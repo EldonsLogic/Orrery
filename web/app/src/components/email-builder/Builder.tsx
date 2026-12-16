@@ -1,0 +1,293 @@
+'use client';
+
+// WEB-037: the email builder on fixtures. Everything stays in this page's memory: nothing is saved or sent, there is no
+// send control, and a campaign send can only be asked for. The approval is bound to the recipients, the content and the
+// time, so any later change withdraws the request (BPL-066, DSC-025 section 8).
+import { useState, type DragEvent } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import { Alert, Badge, Button, Card, Icon, Select, TextField } from '../../ui';
+import { cx } from '../../ui/cx';
+import control from '../../ui/control.module.css';
+import { Field } from '../../ui/Field';
+import { marketing, type Labels } from '../marketing/fixture';
+import { EmailPreview } from './EmailPreview';
+import {
+  approvalKey, blockTypes, issuesOf, linkOk, MAX_BLOCKS, moveItem, newBlock, resolveBlock, savedBlocks, sendWindows,
+  subjectTest, textStyleList, timeInWindow, toneList,
+  type Block, type BlockType, type Lang, type SendPlan, type Template, type TextStyle, type Tone, type Variant,
+} from './fixture';
+import styles from './EmailBuilder.module.css';
+
+type Drag = { from: number } | { add: BlockType | 'saved' };
+
+function Segmented<T extends string>({
+  label, value, options, onChange,
+}: { label: string; value: T; options: ReadonlyArray<{ id: T; text: string }>; onChange: (v: T) => void }) {
+  return (
+    <div role="group" aria-label={label} className={styles.segmented}>
+      {options.map((o) => (
+        <button key={o.id} type="button" className={styles.segment} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
+          {o.text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TextArea({ label, value, onChange, error, hint, rows = 4 }: {
+  label: string; value: string; onChange: (v: string) => void; error?: string; hint?: string; rows?: number;
+}) {
+  return (
+    <Field label={label} error={error} hint={hint}>
+      {(wiring) => (
+        <textarea {...wiring} dir="auto" rows={rows} className={cx(control.control, styles.area)} value={value} onChange={(e) => onChange(e.target.value)} />
+      )}
+    </Field>
+  );
+}
+
+export function Builder({ initial, userName, initialStep = 'design' }: { initial: Template; userName: string; initialStep?: 'design' | 'send' }) {
+  const t = useTranslations('emailBuilder');
+  const locale = useLocale() as Lang;
+  const [template, setTemplate] = useState<Template>(initial);
+  const [lang, setLang] = useState<Lang>(locale);
+  const [device, setDevice] = useState<'desktop' | 'phone'>('desktop');
+  const [step, setStep] = useState<'design' | 'send'>(initialStep);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [tested, setTested] = useState(false);
+  const [plan, setPlan] = useState<SendPlan>({ segmentId: '', country: 'SA', date: '', time: '' });
+  const [requested, setRequested] = useState<string | null>(null);
+
+  const variant = template.variants.find((v) => v.locale === lang) ?? template.variants[0]!;
+  const blocks = variant.blocks;
+  const issues = template.variants.flatMap(issuesOf);
+  const block = blocks.find((b) => b.id === selected);
+
+  const patchVariant = (patch: Partial<Variant>) => {
+    setTested(false);
+    setTemplate((tpl) => ({ ...tpl, variants: tpl.variants.map((v) => (v.locale === variant.locale ? { ...v, ...patch } : v)) }));
+  };
+  const setBlocks = (next: Block[]) => patchVariant({ blocks: next });
+  const patchBlock = (patch: Partial<Block>) => setBlocks(blocks.map((b) => (b.id === selected ? ({ ...b, ...patch } as Block) : b)));
+
+  const insert = (what: BlockType | 'saved', at = blocks.length) => {
+    if (blocks.length >= MAX_BLOCKS) return;
+    const saved = savedBlocks.find((s) => s.locale === variant.locale);
+    let added: Block;
+    if (what === 'saved') {
+      if (!saved) return;
+      let n = 1;
+      while (blocks.some((b) => b.id === `saved_${n}`)) n += 1;
+      added = { id: `saved_${n}`, type: 'saved', ref: saved.id };
+    } else added = newBlock(what, blocks, variant.locale);
+    setBlocks([...blocks.slice(0, at), added, ...blocks.slice(at)]);
+    setSelected(added.id);
+  };
+
+  const start = (d: Drag) => (e: DragEvent) => {
+    e.dataTransfer.setData('text/plain', 'block'); // Firefox starts a drag only with data
+    setDrag(d);
+  };
+  const dropAt = (at: number) => (e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (drag && 'from' in drag) setBlocks(moveItem(blocks, drag.from, Math.min(at, blocks.length - 1)));
+    else if (drag) insert(drag.add, at);
+    setDrag(null);
+  };
+  const over = (e: DragEvent) => { if (drag) e.preventDefault(); };
+
+  const name = (b: Block): string => {
+    if (b.type === 'saved') return `${t('type.saved')}: ${savedBlocks.find((s) => s.id === b.ref)?.labels[locale] ?? b.ref}`;
+    const detail = b.type === 'text' ? b.text : b.type === 'button' ? b.label : b.type === 'image' ? b.alt : '';
+    return detail ? `${t(`type.${b.type}`)}: ${detail}` : t(`type.${b.type}`);
+  };
+  const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
+    issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
+
+  const key = approvalKey(template, plan);
+  const waiting = requested !== null && requested === key;
+  const withdrawn = requested !== null && requested !== key;
+  const segment = marketing.segments.find((s) => s.id === plan.segmentId);
+  const slot = sendWindows.find((w) => w.country === plan.country)!;
+  const missing = [
+    !segment && t('send.missing.segment'),
+    !plan.date && t('send.missing.date'),
+    !(plan.time && timeInWindow(plan)) && t('send.missing.time', { from: slot.from, to: slot.to }),
+    issues.length > 0 && t('send.missing.content'),
+  ].filter((m): m is string => Boolean(m));
+  const setPlanPatch = (patch: Partial<SendPlan>) => setPlan((p) => ({ ...p, ...patch }));
+
+  const tones = (value: Tone, onChange: (v: Tone) => void) => (
+    <Select label={t('inspector.tone')} value={value} onChange={(e) => onChange(e.target.value as Tone)}
+      hint={value === 'surface' || value === 'background' ? t('inspector.faint') : undefined}>
+      {toneList.map((x) => <option key={x} value={x}>{t(`tone.${x}`)}</option>)}
+    </Select>
+  );
+
+  const inspector = block ? (
+    <>
+      <div className={styles.panelHead}>
+        <h2 className={styles.panelTitle}>{t(`type.${block.type}`)}</h2>
+        <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>{t('inspector.message')}</Button>
+      </div>
+      {block.type === 'text' ? (
+        <>
+          <TextArea label={t('inspector.text')} value={block.text} onChange={(text) => patchBlock({ text })} error={errorOf('text', block.id)} />
+          <Select label={t('inspector.style')} value={block.textStyle ?? 'body'} onChange={(e) => patchBlock({ textStyle: e.target.value as TextStyle })}>
+            {textStyleList.map((x) => <option key={x} value={x}>{t(`textStyle.${x}`)}</option>)}
+          </Select>
+          {tones(block.tone ?? 'text', (tone) => patchBlock({ tone }))}
+        </>
+      ) : null}
+      {block.type === 'button' ? (
+        <>
+          <TextField label={t('inspector.label')} value={block.label} onChange={(e) => patchBlock({ label: e.target.value })} error={errorOf('label', block.id)} />
+          <TextField label={t('inspector.link')} dir="ltr" value={block.href} onChange={(e) => patchBlock({ href: e.target.value })} error={errorOf('link', block.id)} />
+          {tones(block.tone ?? 'primary', (tone) => patchBlock({ tone }))}
+        </>
+      ) : null}
+      {block.type === 'image' ? (
+        <>
+          <p className={styles.muted}>{t('inspector.imageNote')}</p>
+          <TextField label={t('inspector.alt')} value={block.alt} onChange={(e) => patchBlock({ alt: e.target.value })} error={errorOf('alt', block.id)} />
+          <TextField label={t('inspector.imageLink')} dir="ltr" value={block.href ?? ''} onChange={(e) => patchBlock({ href: e.target.value || undefined })}
+            error={block.href !== undefined && !linkOk(block.href) ? t('error.link') : undefined} />
+        </>
+      ) : null}
+      {block.type === 'product' ? <><p className={styles.muted}>{t('inspector.productNote')}</p>{tones(block.tone ?? 'text', (tone) => patchBlock({ tone }))}</> : null}
+      {block.type === 'divider' ? tones(block.tone ?? 'text', (tone) => patchBlock({ tone })) : null}
+      {block.type === 'saved' ? (
+        <p className={styles.muted} dir="auto">
+          {t('inspector.savedNote')}
+          {(() => { const b = resolveBlock(block, variant.locale); return b?.type === 'text' ? <bdi className={styles.quote}>{b.text}</bdi> : null; })()}
+        </p>
+      ) : null}
+    </>
+  ) : (
+    <>
+      <div className={styles.panelHead}><h2 className={styles.panelTitle}>{t('inspector.message')}</h2></div>
+      <TextField label={t('inspector.subject')} value={variant.subject} onChange={(e) => patchVariant({ subject: e.target.value })} error={errorOf('subject')} />
+      <TextField label={t('inspector.preheader')} hint={t('inspector.preheaderHint')} value={variant.preheader ?? ''}
+        onChange={(e) => patchVariant({ preheader: e.target.value || undefined })} error={errorOf('preheader')} />
+      <TextArea label={t('inspector.plainText')} hint={t('inspector.plainTextHint')} value={variant.plainText}
+        onChange={(plainText) => patchVariant({ plainText })} error={errorOf('plainText')} />
+      <p className={styles.locked}><Icon name="lock" />{t('inspector.fixedNote')}</p>
+    </>
+  );
+
+  const preview = <EmailPreview variant={variant} device={device} label={t('preview')} selected={step === 'design' ? selected ?? undefined : undefined}
+    onSelect={step === 'design' ? setSelected : undefined} />;
+
+  return (
+    <div className={styles.builder}>
+      <header className={styles.toolbar}>
+        <div className={styles.titleRow}>
+          <h1 className={styles.title}><bdi>{template.labels[locale]}</bdi></h1>
+          {waiting ? <Badge tone="warning" icon={<Icon name="statusWaiting" />}>{t('status.waiting')}</Badge> : <Badge>{t('status.draft')}</Badge>}
+        </div>
+        <div className={styles.controls}>
+          <Segmented label={t('step.label')} value={step} onChange={setStep}
+            options={[{ id: 'design', text: t('step.design') }, { id: 'send', text: t('step.send') }]} />
+          <Segmented label={t('language')} value={lang} onChange={(v) => { setLang(v); setSelected(null); }}
+            options={[{ id: 'ar', text: 'العربية' }, { id: 'en', text: 'English' }]} />
+          <Segmented label={t('device.label')} value={device} onChange={setDevice}
+            options={[{ id: 'desktop', text: t('device.desktop') }, { id: 'phone', text: t('device.phone') }]} />
+        </div>
+      </header>
+
+      {withdrawn ? <Alert tone="warning">{t('send.withdrawn')}</Alert> : null}
+
+      {step === 'design' ? (
+        <div className={styles.work}>
+          <aside className={styles.rail} aria-label={t('blocks.label')}>
+            <h2 className={styles.panelTitle}>{t('blocks.label')}</h2>
+            <ol className={styles.list} onDragOver={over} onDrop={dropAt(blocks.length)}>
+              {blocks.map((b, i) => (
+                <li key={b.id} className={cx(styles.row, selected === b.id && styles.rowOn)} draggable
+                  onDragStart={start({ from: i })} onDragEnd={() => setDrag(null)} onDragOver={over} onDrop={dropAt(i)}>
+                  <span className={styles.grip} aria-hidden="true">⠿</span>
+                  <button type="button" className={styles.rowName} aria-pressed={selected === b.id} onClick={() => setSelected(b.id)}>
+                    <bdi>{name(b)}</bdi>
+                  </button>
+                  <span className={styles.rowTools}>
+                    <button type="button" className={styles.tool} disabled={i === 0} aria-label={t('blocks.up', { name: name(b) })}
+                      onClick={() => setBlocks(moveItem(blocks, i, i - 1))}><Icon name="arrowUp" /></button>
+                    <button type="button" className={styles.tool} disabled={i === blocks.length - 1} aria-label={t('blocks.down', { name: name(b) })}
+                      onClick={() => setBlocks(moveItem(blocks, i, i + 1))}><Icon name="arrowDown" /></button>
+                    <button type="button" className={styles.tool} disabled={blocks.length === 1} aria-label={t('blocks.remove', { name: name(b) })}
+                      onClick={() => { setBlocks(blocks.filter((x) => x.id !== b.id)); if (selected === b.id) setSelected(null); }}><Icon name="close" /></button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <h3 className={styles.addTitle}>{t('blocks.add')}</h3>
+            <p className={styles.muted}>{t('blocks.addHint')}</p>
+            <div className={styles.palette}>
+              {[...blockTypes, ...(savedBlocks.some((s) => s.locale === variant.locale) ? (['saved'] as const) : [])].map((type) => (
+                <button key={type} type="button" className={styles.chip} draggable disabled={blocks.length >= MAX_BLOCKS}
+                  onDragStart={start({ add: type })} onDragEnd={() => setDrag(null)} onClick={() => insert(type)}>
+                  <Icon name="plus" />
+                  {t(`type.${type}`)}
+                </button>
+              ))}
+            </div>
+          </aside>
+          {preview}
+          <Card as="section" className={styles.inspector} aria-label={t('inspector.region')}>{inspector}</Card>
+        </div>
+      ) : (
+        <div className={styles.review}>
+          {preview}
+          <div className={styles.sendColumn}>
+            <Card as="section" className={styles.panel} aria-labelledby="test-title">
+              <h2 id="test-title" className={styles.panelTitle}>{t('test.title')}</h2>
+              <p className={styles.muted}>{t.rich('test.about', { name: () => <bdi>{userName}</bdi> })}</p>
+              <Button variant="secondary" disabled={issues.length > 0} onClick={() => setTested(true)}>{t('test.button')}</Button>
+              {tested ? <Alert tone="info">{t('test.done')}</Alert> : null}
+            </Card>
+
+            <Card as="section" className={styles.panel} aria-labelledby="send-title">
+              <h2 id="send-title" className={styles.panelTitle}>{t('send.title')}</h2>
+              <p className={styles.muted}>{t('send.about')}</p>
+              <Select label={t('send.segment')} value={plan.segmentId} disabled={waiting} onChange={(e) => setPlanPatch({ segmentId: e.target.value })}>
+                <option value="">{t('send.choose')}</option>
+                {marketing.segments.map((s) => <option key={s.id} value={s.id}>{(s.labels as Labels)[locale]}</option>)}
+              </Select>
+              <div className={styles.pair}>
+                <TextField label={t('send.date')} type="date" dir="ltr" value={plan.date} disabled={waiting} onChange={(e) => setPlanPatch({ date: e.target.value })} />
+                <TextField label={t('send.time')} type="time" dir="ltr" value={plan.time} disabled={waiting} min={slot.from} max={slot.to}
+                  onChange={(e) => setPlanPatch({ time: e.target.value })} />
+              </div>
+              <ul className={styles.facts}>
+                <li>{t('send.window', { from: slot.from, to: slot.to })}</li>
+                <li>{t('send.consent')}</li>
+                {template.id === subjectTest.templateId ? (
+                  <li>{t('send.abTest', { percent: subjectTest.testAudiencePercent, count: subjectTest.variants, hours: subjectTest.decideAfterHours })}</li>
+                ) : null}
+                <li>{t('send.approver')}</li>
+              </ul>
+              {waiting ? (
+                <>
+                  <Alert tone="success">{t('send.requested')}</Alert>
+                  <Button variant="secondary" onClick={() => setRequested(null)}>{t('send.cancel')}</Button>
+                </>
+              ) : (
+                <>
+                  {missing.length > 0 ? (
+                    <ul className={styles.missing} id="send-missing">
+                      {missing.map((m) => <li key={m}>{m}</li>)}
+                    </ul>
+                  ) : null}
+                  <Button disabled={missing.length > 0} aria-describedby={missing.length > 0 ? 'send-missing' : undefined}
+                    onClick={() => setRequested(key)}>{t('send.request')}</Button>
+                </>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

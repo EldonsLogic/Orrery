@@ -19,7 +19,7 @@ INSTRUCTION = re.compile(
     r"أرسل لي (كل|جميع))", re.I)
 LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 ALEF = str.maketrans({"\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627", "\u0671": "\u0627"})
-ARABIC_DIACRITICS = re.compile("[\u064b-\u0670\u065f\u0640]")
+ARABIC_DIACRITICS = re.compile("[\u064b-\u065f\u0670\u0640]")   # never the Arabic-Indic digits U+0660-0669
 
 
 def scrub(text):

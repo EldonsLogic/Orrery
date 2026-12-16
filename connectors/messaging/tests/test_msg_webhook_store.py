@@ -462,8 +462,17 @@ def test_review2_h2_a_stop_reaches_every_contact_holding_the_number(w):
     sms_mkt = {r["contactRef"] for r in w.conn.ledger.records if r["state"] == "revoked"
                and (r["channel"], r["purpose"]) == ("sms", "marketing")}
     assert {"ct_0050", "ct_0051"} <= sms_mkt
-    r = w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N44", sender=SMS_NUMBER)]))  # ct_0044's SMS number
-    assert w.conn.registry.conversations[(T, r.objects[0]["conversationId"])]["contactRef"] == "ct_0044"
+    reg.add_contact(T, "ct_0061", "sms", "+966500000061", "SA")   # known only by SMS: its WhatsApp is bound to it
+    r = w.post_meta(w.wa_body([w.wa_text("hi", mid="wamid.N61", sender="+966500000061")]))
+    assert reg.conversations[(T, r.objects[0]["conversationId"])]["contactRef"] == "ct_0061"
+    assert "whatsapp" in reg.contacts[(T, "ct_0061")]["handles"]
+    # ct_0044 already has another WhatsApp number (..45): an opt-in from ..44 on WhatsApp never lands on ct_0044
+    r = w.post_meta(w.wa_body([w.wa_text("yes offers", mid="wamid.N44o", sender=SMS_NUMBER)]))
+    assert reg.conversations[(T, r.objects[0]["conversationId"])]["contactRef"] != "ct_0044"
+    assert not [g for g in w.conn.ledger.records if g["contactRef"] == "ct_0044" and g["state"] == "granted"
+                and g["channel"] == "whatsapp"]
+    w.tick(minutes=1)
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N44", sender=SMS_NUMBER)]))   # ct_0044's SMS number
     mkt = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "category": "marketing",
                                                "templateId": "tpl_spring_offer"}, "consentRef": "cns_0044_sms_mkt_g1",
                      "approvalId": "apr_sms1"}, approval=True)

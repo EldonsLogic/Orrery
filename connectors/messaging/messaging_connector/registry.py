@@ -110,7 +110,8 @@ class Registry:
         key = self.handle_key(channel, handle)
         if (tenant, channel, key) in self.contact_by_handle:
             raise Refused("handle_already_bound")
-        c = self.contacts.setdefault((tenant, contact_ref), {"handles": {}, "countries": {}, "verified": verified})
+        c = self.contacts.setdefault((tenant, contact_ref), {"handles": {}, "countries": {}, "numbers": {},
+                                                             "verified": verified})
         if channel in c["handles"]:
             raise Refused("handle_already_bound")
         c["handles"][channel] = key
@@ -118,7 +119,13 @@ class Registry:
         self.contact_by_handle[(tenant, channel, key)] = contact_ref
         nkey = self.number_key(channel, handle)
         if nkey is not None:
+            c["numbers"][channel] = nkey
             self.contacts_by_number.setdefault((tenant, nkey), set()).add(contact_ref)
+
+    def number_holders(self, tenant, contact_ref, channel):
+        """Every contact of the tenant holding the number this contact has on ``channel`` (itself included)."""
+        nkey = self.contacts.get((tenant, contact_ref), {}).get("numbers", {}).get(channel)
+        return sorted(self.contacts_by_number.get((tenant, nkey), ())) if nkey else [contact_ref]
 
     def add_staff_binding(self, channel_account_ref, channel, handle):
         self.staff.add((channel_account_ref, self.handle_key(channel, handle)))

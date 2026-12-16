@@ -348,3 +348,9 @@ def test_review2_window_a_stop_opens_nothing_and_an_older_message_moves_nothing(
     opened = (conv["lastInboundAt"], conv["windowOpenUntil"])
     w.post_meta(w.wa_body([w.wa_text("older", mid="wamid.W3", ts=str(now - 100))]))
     assert opened[0] and (conv["lastInboundAt"], conv["windowOpenUntil"]) == opened
+
+
+def test_review2_recheck_arabic_indic_digits_are_not_stripped_from_keywords():
+    kw = {"نعم عروض": ("marketing", "mkt-ar-1")}
+    assert sanitise("نعم عروض", 100, kw)[3] == ("marketing", "mkt-ar-1")
+    assert sanitise("نعم عروض ٩", 100, kw)[3] is None and sanitise("ن٠عم عروض", 100, kw)[3] is None

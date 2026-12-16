@@ -199,8 +199,10 @@ def receive(conn, endpoint_id, raw_body, headers, source_ip=None, path_secret=No
             _drop(conn, result, "MSG-013", endpoint_id)   # an unparseable signed body: dropped, never retried forever
             return result
     except StoreUnavailable:
+        conn.alert("store_unavailable", endpoint=endpoint_id)
         return Result(503, drops=["store_unavailable"])  # rule 36: inbound processing stops until restored
     except Exception:
+        conn.alert("internal_error", endpoint=endpoint_id)
         return Result(500, drops=["internal_error"])     # fail closed; the provider retries
     for ev in events:
         try:
@@ -210,6 +212,7 @@ def receive(conn, endpoint_id, raw_body, headers, source_ip=None, path_secret=No
         except Refused as r:
             _drop(conn, result, r.code, endpoint_id, getattr(r, "tenant", None))
         except StoreUnavailable:
+            conn.alert("store_unavailable", endpoint=endpoint_id)
             result.http = 503
             result.drops.append("store_unavailable")      # rule 36; the other entries stop on the same store too
         except StopRevokeFailed:
@@ -343,9 +346,13 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
     received = iso(now)
     dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
+    adopt = False
     if contact is None:
-        # the same number on the other numbered channel is the same contact (review H2)
-        contact = next(iter(reg.contacts_with_number(tenant, channel, handle)), None)
+        # the same number on the other numbered channel is the same contact (review H2), but only a contact with no
+        # number on this channel yet: this number is then bound to it, never written onto another number's records
+        contact = next((c for c in reg.contacts_with_number(tenant, channel, handle)
+                        if channel not in reg.contacts[(tenant, c)]["handles"]), None)
+        adopt = contact is not None
     conv = _find_conversation(reg, tenant, ref, contact) if contact else None
     provider_sent = iso(sent_at) if sent_at is not None else None
     msg = {"kind": "inbound_message", "tenantId": tenant, "messageId": reg.next_id("msg"),
@@ -363,22 +370,22 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
         # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);
         # its revokes are keyed on the provider event, so a repeat appends nothing new
         seen = conn.durable.seen_inbound(dkey)
-        obj = _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
+        obj = _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now)
         conn.durable.claim_inbound(dkey, received)
         return None if seen else obj
     if not conn.durable.claim_inbound(dkey, received):
         return None                # a repeat: acknowledged and dropped
     try:
-        return _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
+        return _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now)
     except BaseException:
         conn.durable.release_inbound(dkey)   # nothing was honoured: let the provider's retry run it again
         raise
 
 
-def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now):
+def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now):
     reg, channel = conn.registry, cap["channel"]
-    if contact is None:
-        contact = reg.next_id("ct")
+    if contact is None or adopt:
+        contact = contact or reg.next_id("ct")
         reg.add_contact(tenant, contact, channel, handle, number_country(channel, handle), verified=True)
     conv = _conversation(conn, tenant, cap, contact)
     msg["conversationId"] = conv["conversationId"]

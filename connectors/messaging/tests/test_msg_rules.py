@@ -337,8 +337,10 @@ def test_review2_m2_send_refusal_and_consent_records(w):
 def test_review2_m3_ledger_append_guards_itself(w):
     theirs = {**tenant_grant(contactRef="ct_0099", supersedes=None), "tenantId": OTHER}
     assert refused(w.conn.ledger.append, theirs, "tenant_user", T) == "MSG-014"
-    assert refused(w.conn.ledger.append, {**theirs, "consentId": GRANT["consentId"]}, "tenant_user",
-                   OTHER) == "duplicate_consent_id"     # tenant A's id, recorded by tenant B
+    w.conn.ledger.append({**theirs, "consentId": MKT["consentRef"]}, "tenant_user", OTHER)  # A's id, used by B
+    assert refused(w.conn.ledger.append, {**theirs, "consentId": MKT["consentRef"]}, "tenant_user",
+                   OTHER) == "duplicate_consent_id"
+    assert w.send(MKT, job=mkt_job())["messageId"]    # B's record never blocks A's own consent
     ghost = {**REGRANT, "consentId": "cns_ghost", "sourceMessageId": "msg_missing"}
     assert refused(w.conn.ledger.append, ghost, "contact_keyword", T) == "keyword_binding"
     assert w.send(DRAFT)["messageId"]
@@ -376,9 +378,12 @@ def test_review2_l1_store_failure_after_the_provider_accepted_is_alerted(w, monk
 def test_review2_l2_a_colleague_cannot_void_a_confirmation_or_approval(w):
     assert refused(w.send, {**DRAFT, "text": "x"}, caller=(T, "usr_0004")) == "caller_not_sender"
     assert refused(w.send, {**DRAFT, "text": "x", "sentBy": "usr_0004"}, caller=(T, "usr_0004")) == "payload_mismatch"
+    own = w.prepare({**DRAFT, "sentBy": "usr_0004", "confirmationId": "cnf_own", "approvalId": "apr_0007"})
+    assert refused(w.send, {**own, "text": "x"}, caller=(T, "usr_0004")) == "payload_mismatch"  # own cnf, their apr
     hijack = {**MKT, "sentBy": "usr_0004", "payloadHash": sha("x")}
     assert refused(w.send, hijack, caller=(T, "usr_0004"), job=mkt_job()) == "payload_mismatch"
     reg = w.conn.registry
+    assert reg.confirmations[(T, "cnf_own")]["void"] is True
     assert not reg.confirmations[(T, "cnf_0011")].get("void") and not reg.approvals[(T, "apr_0007")].get("void")
     assert w.send(DRAFT)["messageId"] and w.send(MKT, job=mkt_job())["messageId"]
 
@@ -406,3 +411,37 @@ def test_review2_l7_arabic_script_links_are_refused():
 def test_review2_l8_approval_is_live_human_and_from_another_user(w, change, reason):
     w.conn.registry.approvals[(T, "apr_0007")].update(change)
     assert refused(w.send, MKT, job=mkt_job()) == reason
+
+
+def test_review2_recheck_refused_send_audit_holds_no_caller_text(w):
+    assert refused(w.send, {**SMS_UTIL, "contactRef": "SECRET MESSAGE TEXT here"})
+    rec = [a for a in w.conn.audit_log if a["event"] == "message.send_refused"][-1]
+    assert "contactRef" not in rec and rec["channel"] == "sms"
+
+
+def test_review2_recheck_a_stop_on_another_contact_with_the_number_blocks_marketing(w):
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N4", sender="+966500000060")]))   # unknown number
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_0060", "sms", "+966500000060", "SA")
+    reg.allowlists[(T, "tal_demo")].add("ct_0060")
+    w.conn.ledger.append({**tenant_grant(contactRef="ct_0060", channel="sms", supersedes=None),
+                          "consentId": "cns_0060_mkt"}, "tenant_user", T)
+    reg.templates[(T, "tpl_spring_offer")].add(("ar", "marketing"))
+    mkt = w.prepare({**SMS_UTIL, "contactRef": "ct_0060", "consentRef": "cns_0060_mkt", "approvalId": "apr_n4",
+                     "template": {**SMS_UTIL["template"], "category": "marketing", "templateId": "tpl_spring_offer"}},
+                    approval=True)
+    assert refused(w.send, mkt) == "MSG-006"
+
+
+def test_review2_recheck_a_stop_revokes_every_key_before_failing(w):
+    from messaging_connector.consent import stop_keys
+    assert len(stop_keys("whatsapp")) == 24
+    real = w.conn.ledger.append
+
+    def one_bad(rec, *a):
+        if (rec["channel"], rec["purpose"], rec["country"]) == ("whatsapp", "utility", "AE"):
+            raise Refused("consent_chain")
+        return real(rec, *a)
+    w.conn.ledger.append = one_bad
+    assert w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N6", sender="+966500000045")])).http == 500
+    assert len([r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]) == 19

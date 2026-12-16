@@ -145,7 +145,7 @@ class ConsentLedger:
         appended."""
         if not isinstance(record, dict) or record.get("tenantId") != tenant:
             raise Refused("MSG-014")
-        if any(r["consentId"] == record.get("consentId") for r in self.records):
+        if any(r["tenantId"] == tenant and r["consentId"] == record.get("consentId") for r in self.records):
             raise Refused("duplicate_consent_id")
         if capture_path == "tenant_user" and record.get("capturedBy") != "tenant_user":
             raise Refused("captured_by_not_from_path")
@@ -185,7 +185,7 @@ class ConsentLedger:
         """A contact STOP keyword: one revoke per key it covers, each a first record or superseding that key's latest
         (rule 17). ``source`` is the verified inbound message; its providerSentAt is copied (null only from an undated
         SMS message, rule 30). A stale revoke is audited and skipped (rule 16)."""
-        out = []
+        out, failed = [], None
         for ch, country, purpose in sorted(stop_keys(channel)):
             if ch == "email":
                 continue  # recorded by the DSC-025 email connector, which follows the same rule
@@ -203,7 +203,13 @@ class ConsentLedger:
                    "supersedes": head["consentId"] if head else None, "revokedAt": now_text,
                    "revokedBy": "contact_keyword", "sourceMessageId": source["messageId"],
                    "providerSentAt": source["providerSentAt"]}
-            appended = self.append(rec, "contact_keyword", tenant, source)
+            try:
+                appended = self.append(rec, "contact_keyword", tenant, source)
+            except Refused as r:
+                failed = failed or r   # every other key is still revoked before the STOP fails for a retry
+                continue
             if appended:
                 out.append(appended)
+        if failed is not None:
+            raise failed
         return out

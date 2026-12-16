@@ -20,7 +20,7 @@ Refusals carry a code only: an MSG catalog code, or an internal code for rules w
 ## Stricter than the contract
 - One provider account binds to exactly one channel account (the contract fixtures let two SMS refs share a test account id); a path-secret callback resolves by its endpoint.
 - A WhatsApp or SMS template send's `country` must be the country of the contact's number on that channel; an unknown country is refused (MSG-005). A keyword opt-in is granted in the country of the number that wrote.
-- A WhatsApp or SMS number that is not international (a local `05...` form) is dropped and alerted, never made a contact. One number on WhatsApp and SMS is one person: a STOP from it revokes every contact of the tenant holding that number.
+- A WhatsApp or SMS number that is not international (a local `05...` form) is dropped and alerted, never made a contact. One number on WhatsApp and SMS is one person: a message from a number known only on the other channel is bound to that contact (never to a contact that already has another number on this channel); a STOP from it revokes every contact of the tenant holding that number, and a template send is refused (MSG-006) while any contact holding the destination number has a standing contact revoke.
 - An approval's approver must not be the sender (AP-MSG-03 SOD-DIFF, still proposed).
 - A STOP is applied on every delivery, also a repeat, and marked seen only after its revokes (its revokes are keyed on the provider event, so a repeat appends nothing).
 - The MSG-009 link check refuses any host-like token (`label.tld`), IP or defanged link, so ordinary text such as `Thanks.See you` or a param like `SO-0012.pdf` is refused too (fails closed; to be tuned with real templates).

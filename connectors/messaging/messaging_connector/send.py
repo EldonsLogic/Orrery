@@ -21,6 +21,10 @@ INVISIBLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u20
 SECRET = re.compile(r"(secret://|-----BEGIN|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|gh[pousr]_[A-Za-z0-9]{20,}"
                     r"|EAA[A-Za-z0-9]{20,}|bearer\s+[A-Za-z0-9._~+/-]{20,})", re.I)
 DEFAULT_DAILY_CAP = 1000  # placeholder (Q-156)
+_REF = re.compile(r"[a-z]{2,4}_[A-Za-z0-9_-]{1,64}")
+AUDIT_FIELDS = {"channel": re.compile("whatsapp|messenger|sms"), "mode": re.compile("session_reply|template"),
+                "origin": re.compile("human|agent_draft|auto_reply"), "channelAccountRef": _REF, "contactRef": _REF,
+                "sentBy": _REF, "draftedBy": _REF, "payloadHash": re.compile("sha256:[0-9a-f]{64}")}
 
 
 def execute_send(conn, send, caller, envelope=None, job=None):
@@ -44,9 +48,9 @@ def _audit_refusal(conn, send, caller, code):
     """A refused send leaves an audit record under the authenticated caller's tenant, refs only (section 10)."""
     tenant = caller[0] if isinstance(caller, tuple) and caller else None
     data = {"code": code}
-    if isinstance(send, dict):
-        data.update({k: send.get(k) for k in ("channel", "channelAccountRef", "contactRef", "mode", "origin",
-                                              "sentBy", "draftedBy", "payloadHash") if isinstance(send.get(k), str)})
+    if isinstance(send, dict):   # only values of a ref, hash or enum shape: never caller text (security re-check)
+        data.update({k: v for k, v in send.items() if k in AUDIT_FIELDS and isinstance(v, str)
+                     and AUDIT_FIELDS[k].fullmatch(v)})
     conn.audit("message.send_refused", tenant, data)
 
 
@@ -81,7 +85,7 @@ def _structural_code(send):
 def outbound_refusal(texts):
     """MSG-009: engine names, links and secret patterns never leave in a message (ADR-0016; section 9)."""
     for t in texts:
-        form = INVISIBLE.sub("", unicodedata.normalize("NFKC", t))
+        form = INVISIBLE.sub("", unicodedata.normalize("NFKC", t)).replace("\u3002", ".")   # ideographic stop
         form = "".join(ch for ch in form if unicodedata.category(ch) != "Cf")
         if ENGINE.search(form) or LINK.search(form) or SECRET.search(form):
             return "MSG-009"
@@ -89,7 +93,12 @@ def outbound_refusal(texts):
 
 
 def consent_refusal(conn, send):
-    """MSG-005 / MSG-006: the latest record by recordedAt for the send's key is its consentRef, granted (rule 12)."""
+    """MSG-005 / MSG-006: the latest record by recordedAt for the send's key is its consentRef, granted (rule 12). A
+    standing contact revoke on any contact holding the same number also blocks it (one number, one person)."""
+    t, ch = send["tenantId"], send["channel"]
+    for holder in conn.registry.number_holders(t, send["contactRef"], ch):
+        if standing_revoke(conn.ledger.of_key((t, holder, ch, send["country"], send["template"]["category"]))):
+            return "MSG-006"
     key = (send["tenantId"], send["contactRef"], send["channel"], send["country"], send["template"]["category"])
     same = conn.ledger.of_key(key)
     if not same:
@@ -188,7 +197,7 @@ def _execute(conn, send, caller, envelope, job):
         raise Refused("caller_not_sender")                  # before anything is voided (review L2)
     computed = payload_hash(send)
     if computed != send["payloadHash"]:
-        conn.void(tenant, caller[1], send.get("confirmationId"), send.get("approvalId"))
+        conn.void(tenant, caller[1], send.get("confirmationId"), send.get("approvalId"), job)
         raise Refused("payload_mismatch")                   # rule 20
     _check_origin(conn, send, caller, envelope, computed)
     if send["mode"] == "session_reply":
@@ -212,9 +221,14 @@ def _execute(conn, send, caller, envelope, job):
 
 
 def _consent_ref_tenant(conn, send):
+    """A consentRef found only under another tenant is MSG-014; ids are unique per tenant, so another tenant's record
+    with the same id never blocks this tenant's own (review M3)."""
+    mine = theirs = False
     for r in conn.ledger.records:
-        if r["consentId"] == send["consentRef"] and r["tenantId"] != send["tenantId"]:
-            raise Refused("MSG-014")
+        if r["consentId"] == send["consentRef"]:
+            mine, theirs = mine or r["tenantId"] == send["tenantId"], theirs or r["tenantId"] != send["tenantId"]
+    if theirs and not mine:
+        raise Refused("MSG-014")
 
 
 def _check_origin(conn, send, caller, envelope, computed):

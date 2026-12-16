@@ -57,15 +57,19 @@ class Connector:
             return None
         return msg, reg.conversations.get((tenant, msg["conversationId"])), reg.keyword_match.get((tenant, message_id))
 
-    def void(self, tenant, user, confirmation_id, approval_id):
+    def void(self, tenant, user, confirmation_id, approval_id, job=None):
         """A payloadHash mismatch voids the confirmation and the approval (rule 20), only when the confirmation is the
-        calling user's own, so nobody can void a colleague's (review L2)."""
+        calling user's own, and the approval only when it binds that confirmation's payload or the platform job's
+        manifest holding it, so nobody can void a colleague's (review L2)."""
         cnf = self.registry.confirmations.get((tenant, confirmation_id))
         if cnf is None or cnf.get("userId") != user:
             return
         cnf["void"] = True
-        if approval_id is not None and (tenant, approval_id) in self.registry.approvals:
-            self.registry.approvals[(tenant, approval_id)]["void"] = True
+        apr = self.registry.approvals.get((tenant, approval_id))
+        in_job = (job is not None and apr is not None and apr["boundHash"] == job.get("approvedManifestHash")
+                  and cnf["payloadHash"] in job.get("payloadHashes", ()))
+        if apr is not None and (apr["boundHash"] == cnf["payloadHash"] or in_job):
+            apr["void"] = True
 
     def connect(self, draft):
         return self.registry.connect(draft, self.send_worker, self.now())

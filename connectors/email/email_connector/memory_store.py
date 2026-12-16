@@ -15,7 +15,9 @@ class StoreUnavailable(Exception):
 
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
-              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "recipient_claims")
+              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "recipient_claims",
+              "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
+              "platform_counters")
 
     def __init__(self):
         self.fail = False
@@ -24,6 +26,8 @@ class MemoryStore:
         self.consents = []
         self.suppressions = []
         self.unsubscribe_tokens = []
+        self.delivery_events = []
+        self.audit = []
         self._lock = threading.Lock()
 
     def _check(self):

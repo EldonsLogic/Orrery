@@ -162,7 +162,7 @@ def test_consent_of_other_tenant_does_not_count():
     refused("EML-004", s, confirm(s, base()))
 
 
-def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_yet():
+def test_suppressed_recipient_refused_under_any_held_key_and_invalid_lift_not_honoured():
     s = make_store()
     s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
@@ -175,7 +175,7 @@ def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_
     s.suppressions.append(dict(entry, suppressionId="sup_2", state="lifted", supersedes="sup_1"))
     send = base()
     send["idempotencyKey"] = "01JF0000000000000000000001"
-    refused("EML-005", s, confirm(s, send))  # lift validation is a later slice: fail closed
+    refused("EML-005", s, confirm(s, send))  # the lift names no basis or lifter: invalid, still suppresses
 
 
 def test_batch_skips_and_counts_refused_recipients():

@@ -15,6 +15,7 @@ import secrets
 from datetime import datetime
 
 from .sandbox_provider import ProviderRefused
+from .suppression import active_matches
 
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
 REF_FIELDS = ("connectionRef", "senderDomainRef", "replyToRef", "contactRef", "consentRef",
@@ -100,20 +101,15 @@ def _check_fields(send):
 
 
 def suppressed(store, tenant, address, purpose):
-    """EML-005: an active entry whose scope covers the purpose, under any held key.
+    """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
-    Lifts are not validated in this slice, so none is honoured: an active entry always suppresses.
+    Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     """
     keys = store.get("hash_keys", tenant) or {}
     if not keys:
         raise SendRefused("unavailable", "no address-hash key for tenant")
     hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
-    for e in store.rows("suppressions"):
-        if (e["tenantId"] == tenant and e["state"] == "active"
-                and (e["addressHashKeyId"], e["addressHash"]) in hashes
-                and (e["scope"] == "all" or e["scope"] == purpose)):
-            return True
-    return False
+    return bool(active_matches(store, tenant, hashes, purpose))
 
 
 def _when(value):
@@ -327,15 +323,29 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
                 "List-Unsubscribe": "<https://%s/u/%s>" % (config["unsubscribe_host"], token),
                 "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
         try:
-            provider.send(message)
+            provider_message_id = provider.send(message)
         except ProviderRefused:
             store.release("recipient_claims", claim_key)  # certainly not sent: a retry may send it
             raise SendRefused("EML-008")
         except Exception:
             raise SendRefused("EML-008")
+        _record_message(store, send, contact_ref, message["to"], provider_message_id)
         record["sent"].append(contact_ref)
         store.put("sends", (tenant, send["idempotencyKey"]), dict(record))
     return {"sent": list(record["sent"]), "skipped": skipped}
+
+
+def _record_message(store, send, contact_ref, address, provider_message_id):
+    """Seshna's own send record per recipient, so a webhook never takes the recipient from its body.
+
+    Keyed (tenant, connection, provider message id); holds the address only as a keyed hash under the
+    tenant's current key (the last one held). A store failure here is after the send: the claim stays.
+    """
+    tenant = send["tenantId"]
+    key_id, key = list(store.get("hash_keys", tenant).items())[-1]
+    store.put("provider_messages", (tenant, send["connectionRef"], provider_message_id), {
+        "sendRef": "snd_" + send["idempotencyKey"], "contactRef": contact_ref, "purpose": send["purpose"],
+        "country": send["country"], "addressHash": address_hash(key, address), "addressHashKeyId": key_id})
 
 
 def _recipient_check(store, tenant, send, contact_ref, allowlist):

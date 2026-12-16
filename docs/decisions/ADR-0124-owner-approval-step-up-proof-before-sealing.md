@@ -5,7 +5,7 @@ Owner: eldon
 Approved by: pending (Q-541 and Q-544 answered 2026-11-26 by Eldon, delegated; this ADR records the port change)
 
 ## Context
-DSC-009's owner approval flow sealed a decision before any step-up was checked when the machine's gate was called next. A session without a fresh MFA step-up could therefore seal a rejection or a request for changes, which blocks a version, or burn the 5-try cap (Q-541, Q-544). The answers to Q-541 and Q-544 require the host to prove a live step-up through a non-consuming check before any decision is written, and to record the proof in the sealed decision. They also hold the Q-505 host adapters and the owner approval screen (WEB-027, WEB-062) back until this ships. `IdentityService.step_up_available(claims)` (SEC-026, ADR-0047 F2) is that non-consuming check.
+DSC-009's owner approval flow sealed a decision before any step-up was checked when the machine's gate was called next. A session without a fresh MFA step-up could therefore seal a rejection or a request for changes, which blocks a version, or burn the 5-try cap (Q-541, Q-544). The answers to Q-541 and Q-544 require the host to prove a live step-up through a non-consuming check before any decision is written, and to record the proof in the sealed decision. They also hold the Q-505 host adapters and the owner approval screen (WEB-027, WEB-062) back until this ships. `IdentityService.step_up_available(claims)` (SEC-026, ADR-0047 F2) is a non-consuming check of the time window only (see Consequences).
 
 ## Decision
 - The owner approval identity port gains a required method, `step_up_available(claims) -> bool`. It is non-consuming, and it answers for the verified claims of the calling session, never for a value from a request.

@@ -11,7 +11,7 @@ Made the docs and test fixes from the PR 760 independent check (items 2, 10, 19)
 ## Files touched
 - docs/open-questions.md: ADR-0124 condition added to the Q-505 row
 - services/discovery/owner_approval/README.md: failed-consumption wording and the adapter condition
-- docs/decisions/ADR-0124-owner-approval-step-up-proof-before-sealing.md: adapter mapping sentence
+- docs/decisions/ADR-0124-owner-approval-step-up-proof-before-sealing.md: adapter mapping sentence, and the Context sentence on `IdentityService.step_up_available` (time window only)
 - services/discovery/tests/owner_approval/test_oa_q544_step_up_proof.py: at draft, a failed consumption seals nothing (fails if the flow's consumption is dropped or swallowed, passes at head)
 
 ## Decisions

@@ -28,7 +28,7 @@ from .suppression import when
 MAX_BODY = 256 * 1024
 FUTURE_SKEW = timedelta(seconds=300)
 LEASE = timedelta(minutes=5)  # an in_progress dedup claim or pending token older than this may be retaken
-UNKNOWN_MESSAGE_GRACE = timedelta(hours=1)  # an unknown message id this recent is retried (send record lag)
+UNKNOWN_MESSAGE_GRACE = timedelta(minutes=10)  # an unknown message id this recent is retried (send record lag)
 V1_TYPES = ("delivered", "bounced", "complained", "unsubscribed", "opened", "clicked")
 REVOKES = {"complained": ("complaint", "all", "provider_block"),
            "unsubscribed": ("unsubscribe", "marketing", "contact_request")}
@@ -100,8 +100,14 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
         if events is None:
             _audit(ctx, None, "invalid_body", alert=True)
             return 400
-        for event in events:
-            _apply(ctx, event)
+        retry = False
+        for event in events:  # each event on its own: one that must be retried never blocks the others
+            try:
+                _apply(ctx, event)
+            except Exception:
+                retry = True
+        if retry:
+            raise Retry()
         if token_key is not None:
             store.put("mailgun_tokens", token_key, {"state": "used", "at": now})
         return 200
@@ -323,7 +329,7 @@ def _process(ctx, ev, dkey):
         return
     sent = store.get("provider_messages", (tenant, connection, ev["providerMessageId"]))
     if sent is None:
-        if occurred is None or now - occurred < UNKNOWN_MESSAGE_GRACE:
+        if occurred is not None and now - occurred < UNKNOWN_MESSAGE_GRACE:
             raise Retry()  # our send record may not be written yet: never ack away a possible suppression
         _audit(ctx, dkey, "EML-002", alert=True)
         return

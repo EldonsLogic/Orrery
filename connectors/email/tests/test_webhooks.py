@@ -301,6 +301,23 @@ def test_recent_event_for_unrecorded_message_is_retried_not_acked():
     assert receive(s, req) == 200 and len(active(s, "complaint")) == 1
 
 
+def test_unknown_message_in_batch_does_not_block_the_rest():
+    s = wh_store("ecdsa_signed_timestamp")
+    good = json.loads(request("ecdsa_signed_timestamp", "complained")["body"])[0]
+    other = dict(good, sg_event_id="ev_other", sg_message_id="sbx_tenant_other_mail")
+    undated = dict(other, sg_event_id="ev_undated", timestamp=None)
+    body = json.dumps([other, undated, good]).encode()
+    ts = str(int(NOW.timestamp()))
+    sig = base64.b64encode(hmac.new(FAKE_ASYM_KEY, ts.encode() + body, hashlib.sha256).digest()).decode()
+    req = {"headers": {"x-twilio-email-event-webhook-timestamp": ts, "x-twilio-email-event-webhook-signature": sig},
+           "body": body, "sourceIp": "198.51.100.7"}
+    assert receive(s, req) == 503  # the recent unknown one is retried
+    assert len(active(s, "complaint")) == 1  # but the complaint was written on the first delivery
+    assert audit_codes(s).count("EML-002") == 1  # the undated unknown one is acknowledged
+    assert receive(s, req, now=NOW + timedelta(minutes=4)) == 503  # retry: still unknown, no duplicate writes
+    assert len(active(s, "complaint")) == 1 and len(s.delivery_events) == 1
+
+
 def test_stuck_in_progress_dedup_claim_is_retaken_after_lease():
     s = wh_store("sns_signature_v2")
     req = request("sns_signature_v2", "bounced")

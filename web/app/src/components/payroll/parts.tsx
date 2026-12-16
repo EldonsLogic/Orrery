@@ -62,12 +62,12 @@ export function Blocked({ title, message }: { title: string; message: 'denied' |
   );
 }
 
-export function Frame({ section, title, subtitle, aside, children }: { section: Section; title: ReactNode; subtitle: ReactNode; aside?: ReactNode; children: ReactNode }) {
+export function Frame({ section, title, subtitle, aside, exports = true, children }: { exports?: boolean; section: Section; title: ReactNode; subtitle: ReactNode; aside?: ReactNode; children: ReactNode }) {
   const { t } = useText();
   return (
     <div className={styles.page}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
-        {([['runs', '/payroll/'], ['exports', '/payroll/exports/']] as const).map(([id, href]) => (
+        {([['runs', '/payroll/'], ['exports', '/payroll/exports/']] as const).filter(([id]) => exports || id !== 'exports').map(([id, href]) => (
           <Link key={id} href={href} className={styles.tab} aria-current={id === section ? 'page' : undefined}>
             {t(`nav.${id}`)}
           </Link>

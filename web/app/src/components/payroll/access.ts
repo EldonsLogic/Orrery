@@ -14,10 +14,10 @@ export function accessFor(roleIds: readonly string[]): PayrollAccess {
 
 export const maySee = (roleIds: readonly string[]): boolean => accessFor(roleIds).view;
 
-/** The run as this caller may see it: without salary access no amount and no total is carried. */
+/** The run as this caller may see it: without salary access no amount, total or per-person issue is carried. */
 export function runFor(run: Run, access: PayrollAccess): Run {
   if (access.salaries) return run;
-  return { ...run, totals: undefined, lines: run.lines.map(({ employeeId }) => ({ employeeId })) };
+  return { ...run, totals: undefined, issues: [], lines: run.lines.map(({ employeeId }) => ({ employeeId })) };
 }
 
 /** Export files carry salaries: only an approved run of that market feeds one. The newest period wins. */

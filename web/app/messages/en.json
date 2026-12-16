@@ -63,7 +63,8 @@
       "sendBack": "Send back",
       "reason": "What needs to change?",
       "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
-      "returnedNow": "Sent back on this screen. Sample data: nobody was notified."
+      "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
+      "returned": "This run was sent back to its preparer. It returns here when they submit it again."
     },
     "components": {
       "basic": "Basic salary",
@@ -128,12 +129,12 @@
       },
       "egyptForms": {
         "title": "Egypt payroll forms",
-        "body": "Figures for the social insurance filing and the salary tax return.",
+        "body": "Figures for the social insurance filing and salary tax.",
         "layout": "The official form layout is still being confirmed. Check these figures with your accountant.",
         "insurance": "Social insurance",
         "tax": "Salary tax",
         "downloadInsurance": "Download insurance filing",
-        "downloadTax": "Download tax return"
+        "downloadTax": "Download tax figures"
       },
       "saudiMudad": {
         "title": "Saudi Mudad wage file",

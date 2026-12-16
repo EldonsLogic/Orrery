@@ -109,7 +109,7 @@ export const runs: readonly Run[] = [
     preparedBy: preparer, headcount: 2, totals: { gross: '31000.00', deductions: '5520.00', net: '25480.00' },
     lines: [
       { employeeId: 'e4', pay: { earnings: [{ key: 'basic', amount: '18000.00' }, { key: 'transport', amount: '2000.00' }], deductions: [{ key: 'socialInsurance', amount: '1760.00' }, { key: 'salaryTax', amount: '2240.00' }], gross: '20000.00', totalDeductions: '4000.00', net: '16000.00', insurableWage: '16000.00', employerInsurance: '3000.00', taxableWage: '18240.00' } },
-      { employeeId: 'e5', pay: { earnings: [{ key: 'basic', amount: '9000.00' }, { key: 'overtime', amount: '2000.00' }], deductions: [{ key: 'socialInsurance', amount: '990.00' }, { key: 'salaryTax', amount: '530.00' }], gross: '11000.00', totalDeductions: '1520.00', net: '9480.00', insurableWage: '9000.00', employerInsurance: '1690.00', taxableWage: '10010.00' } },
+      { employeeId: 'e5', pay: { earnings: [{ key: 'basic', amount: '9000.00' }, { key: 'overtime', amount: '2000.00' }], deductions: [{ key: 'socialInsurance', amount: '990.00' }, { key: 'salaryTax', amount: '530.00' }], gross: '11000.00', totalDeductions: '1520.00', net: '9480.00', insurableWage: '9000.00', employerInsurance: '1687.50', taxableWage: '10010.00' } },
     ],
     issues: [{ key: 'missingBankAccount', employeeId: 'e5', blocking: true }],
   },
@@ -118,7 +118,7 @@ export const runs: readonly Run[] = [
     preparedBy: preparer, approvedBy: owner, headcount: 2, totals: { gross: '29000.00', deductions: '5100.00', net: '23900.00' },
     lines: [
       { employeeId: 'e4', pay: { earnings: [{ key: 'basic', amount: '18000.00' }, { key: 'transport', amount: '2000.00' }], deductions: [{ key: 'socialInsurance', amount: '1760.00' }, { key: 'salaryTax', amount: '2240.00' }], gross: '20000.00', totalDeductions: '4000.00', net: '16000.00', insurableWage: '16000.00', employerInsurance: '3000.00', taxableWage: '18240.00' } },
-      { employeeId: 'e5', pay: { earnings: [{ key: 'basic', amount: '9000.00' }], deductions: [{ key: 'socialInsurance', amount: '990.00' }, { key: 'salaryTax', amount: '110.00' }], gross: '9000.00', totalDeductions: '1100.00', net: '7900.00', insurableWage: '9000.00', employerInsurance: '1690.00', taxableWage: '8010.00' } },
+      { employeeId: 'e5', pay: { earnings: [{ key: 'basic', amount: '9000.00' }], deductions: [{ key: 'socialInsurance', amount: '990.00' }, { key: 'salaryTax', amount: '110.00' }], gross: '9000.00', totalDeductions: '1100.00', net: '7900.00', insurableWage: '9000.00', employerInsurance: '1687.50', taxableWage: '8010.00' } },
     ],
     issues: [],
   },

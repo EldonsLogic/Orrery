@@ -2,7 +2,7 @@
 
 // WEB-047: payroll runs, review and approval on fixtures. Approving changes this screen's own state only: nothing is
 // posted, paid or filed. Every figure is shown as stored.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Alert, Badge, Button, Card, Table, TextField, type TableColumn } from '../../ui';
 import { dayText } from '../../reports/format';
@@ -22,7 +22,7 @@ export function RunList({ access, rows }: { access: PayrollAccess; rows: readonl
   ];
   if (access.salaries) columns.push({ key: 'net', header: t('fields.net'), numeric: true, render: (r) => (r.totals ? <Money value={r.totals.net} currency={r.currency} /> : null) });
   return (
-    <Frame section="runs" title={t('runs.title')} subtitle={t('sampleNotice')}>
+    <Frame section="runs" exports={access.salaries} title={t('runs.title')} subtitle={t('sampleNotice')}>
       {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
       <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={t('runs.empty')} />
     </Frame>
@@ -59,18 +59,30 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   const [reason, setReason] = useState('');
   const decided = status !== run.status;
   const blocked = run.issues.some((i) => i.blocking);
+  // The button just used is gone after a decision, so focus moves to the result.
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (decided) result.current?.focus();
+  }, [decided]);
 
   let body;
-  if (decided) body = <Alert tone={status === 'approved' ? 'success' : 'info'}>{t(status === 'approved' ? 'approval.approvedNow' : 'approval.returnedNow')}</Alert>;
+  if (decided)
+    body = (
+      <Alert tone={status === 'approved' ? 'success' : 'info'} ref={result} tabIndex={-1}>
+        {t(status === 'approved' ? 'approval.approvedNow' : 'approval.returnedNow')}
+        {status === 'returned' ? <p className={styles.confirm}><bdi>{reason}</bdi></p> : null}
+      </Alert>
+    );
   else if (status === 'approved') body = <p className={styles.muted}>{t('approval.approvedBy', { name: run.approvedBy?.[locale] ?? '' })}</p>;
   else if (status === 'draft') body = <p className={styles.muted}>{t('approval.draft')}</p>;
+  else if (status === 'returned') body = <p className={styles.muted}>{t('approval.returned')}</p>;
   else if (!access.approve) body = <p className={styles.muted}>{t('approval.ownerOnly')}</p>;
   else if (step === 'approve')
     body = (
       <>
         <p className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
         <div className={styles.actions}>
-          <Button onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
+          <Button autoFocus onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
           <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
         </div>
       </>
@@ -78,7 +90,7 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'return')
     body = (
       <>
-        <TextField label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <TextField autoFocus label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
           <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
           <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
@@ -97,7 +109,7 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
     );
 
   return (
-    <Card as="section" className={styles.card} aria-live="polite">
+    <Card as="section" className={styles.card}>
       <h2 className={styles.cardTitle}>{t('approval.title')}</h2>
       <p className={styles.muted}>{t('approval.preparedBy', { name: run.preparedBy[locale] })}</p>
       {body}
@@ -105,9 +117,9 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   );
 }
 
-export function RunRecord({ access, id }: { access: PayrollAccess; id: string }) {
+export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; id: string; rows?: readonly Run[] }) {
   const { t, locale, period, employee } = useText();
-  const found = runs.find((r) => r.id === id);
+  const found = rows.find((r) => r.id === id);
   const [status, setStatus] = useState<RunStatus | null>(null);
   if (!access.view) return <Blocked title={t('runs.record')} message="denied" />;
   if (!found) return <Blocked title={t('runs.record')} message="notFound" />;
@@ -138,6 +150,7 @@ export function RunRecord({ access, id }: { access: PayrollAccess; id: string })
   return (
     <Frame
       section="runs"
+      exports={access.salaries}
       title={t('runs.heading', { market: t(`market.${run.market}`), period: period(run.period) })}
       subtitle={<><Code>{run.code}</Code> · {t('runs.payDate', { date: dayText(run.payDate, locale) })}</>}
       aside={<Status status={shown} />}

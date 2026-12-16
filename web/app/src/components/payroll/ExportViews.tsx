@@ -41,7 +41,7 @@ export function ExportIndex({ access }: { access: PayrollAccess }) {
 /** Shared frame of one export: which run feeds it, and why nothing can be downloaded yet. */
 function useExport(access: PayrollAccess, rows: readonly Run[], market: Market) {
   const found = exportRun(rows, market);
-  const newer = rows.find((r) => r.market === market && found && r.period > found.period);
+  const newer = rows.filter((r) => r.market === market && found && r.period > found.period).sort((a, b) => b.period.localeCompare(a.period))[0];
   return { run: found ? runFor(found, access) : undefined, newer };
 }
 

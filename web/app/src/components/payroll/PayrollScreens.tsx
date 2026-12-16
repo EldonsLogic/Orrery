@@ -24,9 +24,11 @@ export function PayrollScreen(props: PayrollScreenProps) {
   switch (props.view) {
     case 'runs':
       return <RunList access={access} rows={runs} />;
-    case 'run':
-      // Keyed by workspace and run so a local approval never carries to another run or caller.
-      return <RunRecord key={`${session.claims.tenantId}:${props.id}`} access={access} id={props.id} />;
+    case 'run': {
+      // Keyed by workspace, person, roles, session and run so a local decision never carries to another run or caller.
+      const { tenantId, personId, roles, sessionVersion } = session.claims;
+      return <RunRecord key={JSON.stringify([tenantId, personId, roles, sessionVersion, props.id])} access={access} id={props.id} />;
+    }
     case 'payslip':
       return <Payslip access={access} runId={props.id} employeeId={props.employeeId} />;
     case 'exports':

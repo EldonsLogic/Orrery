@@ -104,6 +104,21 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     for (const id of ['eg-2026-12', 'qa-2026-11']) expect(render(locale, <RunRecord access={owner} id={id} />)).not.toContain('<button');
     expect(render(locale, <RunRecord access={owner} id="eg-2026-12" />)).toContain(t.issues.blocking);
   });
+  it('blocks approval while a must-fix item is open, and offers no decision on a returned run', () => {
+    const waiting = runs.find((r) => r.id === 'qa-2026-12')!;
+    const stuck = [{ ...waiting, issues: [{ key: 'missingBankAccount' as const, employeeId: 'e1', blocking: true }] }];
+    const out = render(locale, <RunRecord access={owner} id="qa-2026-12" rows={stuck} />);
+    expect(out).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${t.approval.approve}<`));
+    expect(out).toContain(t.approval.blocked.replaceAll('"', '&quot;'));
+    const back = render(locale, <RunRecord access={owner} id="qa-2026-12" rows={[{ ...waiting, status: 'returned' }]} />);
+    expect(back).not.toContain('<button');
+    expect(back).toContain(t.approval.returned);
+  });
+  it('gives a role without salary access no per-person issue and no export tab', () => {
+    const out = render(locale, <RunRecord access={accountant} id="qa-2026-12" />);
+    expect(out).not.toContain(t.issues.unpaidLeave);
+    expect(out).not.toMatch(/href="\/payroll\/exports/);
+  });
   it('hides every salary figure from a role without salary access', () => {
     for (const el of all(accountant)) noFigures(render(locale, el));
     const out = render(locale, <RunRecord access={accountant} id="qa-2026-12" />);

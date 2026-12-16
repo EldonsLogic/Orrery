@@ -1445,3 +1445,20 @@ def test_tag_guard_main_prints_the_base_on_failure_too(monkeypatch, capsys):
     assert p.tag_guard_main(None) == 1
     out = capsys.readouterr().out
     assert "FAIL  plan row X changed" in out and "c" * 40 in out
+
+
+@pytest.mark.parametrize("wrap", ('[x]: /u "\n{line}\n"\n', '[x](/u "t\n{line}\n")\n', "`old:\n{line}\n`\n", "$\n{line}\n$\n",
+                                  "> ```\n{line}\n", " {line}\n"))
+def test_a_hash_line_the_reader_may_not_see_does_not_count(tmp_path, wrap):
+    """Security review of #GOV-088 (a), Medium 1: the hash line counts only at column 0 in a paragraph of plain text."""
+    c, r, dec = _rec_setup(tmp_path, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    line = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("## Context\n", wrap.format(line=line) + "\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_a_criteria_value_that_cannot_be_encoded_is_a_problem_not_a_crash(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    c.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 \\ud800", "AE": "ADR-0076"}}')
+    assert p.exclusion_record_problems(c, r, dec)

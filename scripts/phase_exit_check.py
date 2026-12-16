@@ -283,13 +283,17 @@ def excluded_markets_hash(raw):
 
 def _adr_header_hash(text):
     """The one `Excluded markets hash: sha256:<hex>` line in the ADR header (before the first `## `), outside fences
-    and comments, or None. A second such line anywhere, or one only in the body, fence or comment, gives None."""
+    and comments, at column 0 in a paragraph of plain text (_plain_paragraph: not in a link title, code span, math or
+    blockquote), or None. A second such line anywhere, or one only in the body, fence or comment, gives None."""
     raw = [l for l in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
            if re.match(r"Excluded markets hash", l, re.IGNORECASE)]
     live = _live_text(text).split("\n")
     end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
-    hits = [HASH_LINE.match(l) for l in live[:end] if re.match(r"Excluded markets hash", l, re.IGNORECASE)]
-    if len(raw) != 1 or len(hits) != 1 or not hits[0]:
+    hits = [i for i, l in enumerate(live[:end]) if re.match(r"Excluded markets hash", l, re.IGNORECASE)]
+    if len(raw) != 1 or len(hits) != 1 or not _plain_paragraph(live, hits[0]):
+        return None
+    hits = [HASH_LINE.match(live[hits[0]])]
+    if not hits[0]:
         return None
     return hits[0].group(1)
 
@@ -330,7 +334,10 @@ def exclusion_record_problems(criteria=CRITERIA, record=EXCLUSION_RECORD, decisi
     for m in sorted(set(map(str, excluded)) ^ set(map(str, markets))):
         out.append(f"exclusion record: market {m} is in {'the criteria' if m in excluded else 'the record'} "
                    f"but not in {'the record' if m in excluded else 'the criteria'}")
-    want = excluded_markets_hash(excluded)
+    try:
+        want = excluded_markets_hash(excluded)
+    except UnicodeEncodeError:
+        return ["exclusion record: excluded_markets cannot be encoded as UTF-8; every exclusion is dropped"]
     adrs = _adr_texts(decisions)
     for e in entries:
         m = e["market"]
@@ -358,7 +365,7 @@ def exclusion_record_problems(criteria=CRITERIA, record=EXCLUSION_RECORD, decisi
             out.append(f"exclusion record: market {m}: recorded hash does not match excluded_markets (sha256:{want})")
         elif _adr_header_hash(text) != got:
             out.append(f"exclusion record: market {m}: {ref.group(0)} has no header line "
-                       f"'Excluded markets hash: sha256:{want}'")
+                       f"'Excluded markets hash: sha256:{want}' in a paragraph of plain text")
     return out
 
 
@@ -814,7 +821,11 @@ def main():
         if not isinstance(raw, dict):
             print("FAIL  excluded_markets in the criteria file is not an object")
             return 1
-        print("sha256:" + excluded_markets_hash(raw))
+        try:
+            print("sha256:" + excluded_markets_hash(raw))
+        except UnicodeEncodeError:
+            print("FAIL  excluded_markets cannot be encoded as UTF-8")
+            return 1
         return 0
     phases, err = load_criteria(CRITERIA)
     if err:

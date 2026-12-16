@@ -166,7 +166,7 @@ class ConsentLedger:
             inbound, conv, matched = found if found else (None, None, None)
             if keyword_binding_refusal(rec, inbound, conv, matched) is not None:
                 raise Refused("keyword_binding")
-            if self._lift_refusal(rec, tenant) is not None:
+            if self._lift_refusal(rec) is not None:
                 raise Refused("keyword_binding")
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
             # rule 30: a null time only on a revoke whose source is an undated SMS message, or (0.2.0) an opt-out
@@ -189,20 +189,22 @@ class ConsentLedger:
                                             "method", "supersedes", "evidenceHash", "sourceMessageId")})
         return rec
 
-    def _lift_refusal(self, grant, tenant):
+    def _lift_refusal(self, grant):
         """Stricter than rule 18 (review Lc of 739ab1a9): a keyword opt-in lifts a contact STOP only when sent after
-        the STOP's own compare time, not only after its revokedAt on our clock, so a provider clock ahead of ours
-        (within the 300 s skew) cannot order an earlier opt-in after a later STOP. A STOP time beyond the skew is
-        capped at revokedAt plus the skew, so an implausible time never locks the contact out."""
-        after = grant.get("afterRevocation")
-        if not after or after["revokedBy"] != "contact_keyword":
+        the compare time of every contact STOP on its key since the contact's last grant, not only after the standing
+        revoke's revokedAt on our clock. So a provider clock ahead of ours (within the 300 s skew) cannot order an
+        earlier opt-in after a later STOP, even when an earlier STOP or another revoke arrived last. Each STOP time is
+        capped at its revokedAt plus the skew, so an implausible time never locks the contact out."""
+        if not grant.get("afterRevocation"):
             return None
-        standing = next((r for r in self.records if r["tenantId"] == tenant and r["consentId"] == after["consentId"]),
-                        None)
-        if standing is None:
-            return "standing revoke not found"
-        bound = min(stop_time(standing, self._first_receipts),
-                    instant(standing["revokedAt"]) + timedelta(seconds=FUTURE_SKEW_SECONDS))
+        same = sorted(self.of_key(key_of(grant)), key=lambda r: instant(r["recordedAt"]))
+        last = max((i for i, r in enumerate(same) if r["state"] == "granted" and r["capturedBy"] == "contact"),
+                   default=-1)
+        stops = [r for r in same[last + 1:] if r["state"] == "revoked" and r["revokedBy"] == "contact_keyword"]
+        if not stops:
+            return None
+        bound = max(min(stop_time(r, self._first_receipts),
+                        instant(r["revokedAt"]) + timedelta(seconds=FUTURE_SKEW_SECONDS)) for r in stops)
         if instant(grant["providerSentAt"]) <= bound:
             return "opt-in is not after the stop"
         return None

@@ -578,3 +578,16 @@ def test_v020_review_lc_a_stop_time_beyond_the_skew_bounds_the_lift_at_revoked_a
     assert grants_of(w, "ct_0099") == []
     opt_in_at(w, "wamid.LC6", NOW + timedelta(seconds=350))     # past it: the contact is not locked out for an hour
     assert len(grants_of(w, "ct_0099")) == 1
+
+
+def test_v020_review_lc_an_earlier_stop_arriving_last_does_not_hide_a_later_one(w):
+    from datetime import timedelta
+    for mid, ahead in (("wamid.LC7", 250), ("wamid.LC8", 5)):    # the later STOP (provider time) arrives first
+        w.post_meta(w.wa_body([wa_msg(mid, ts=str(int((NOW + timedelta(seconds=ahead)).timestamp())),
+                                      type="text", text={"body": "STOP"})]))
+        w.tick(seconds=10)
+    w.tick(seconds=270)
+    opt_in_at(w, "wamid.LC9", NOW + timedelta(seconds=240))     # before the first STOP's provider time: refused
+    assert grants_of(w, "ct_0099") == []
+    opt_in_at(w, "wamid.LC10", NOW + timedelta(seconds=280))
+    assert len(grants_of(w, "ct_0099")) == 1

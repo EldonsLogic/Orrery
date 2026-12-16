@@ -10,8 +10,8 @@ Fixed two of the three open Lows from the 0.2.0 security review of PR #739 (head
 
 ## Files touched
 - connectors/messaging/messaging_connector/__init__.py: `first_receipt_for(tenant, message_id)` looks up the source message in the revoke's own tenant only (Low a).
-- connectors/messaging/messaging_connector/consent.py: `stop_time` passes the revoke's tenant; new `_lift_refusal`: a keyword opt-in lifts a contact STOP only when sent after the STOP's compare time, capped at `revokedAt` plus the 300 s skew (Low c, stricter than rule 18, no contract change).
-- connectors/messaging/tests/test_msg_refusals.py: `test_v020_review_la_*` and two `test_v020_review_lc_*` tests; each fails on 739ab1a9 and when its guard is removed.
+- connectors/messaging/messaging_connector/consent.py: `stop_time` passes the revoke's tenant; new `_lift_refusal`: a keyword opt-in lifts a contact STOP only when sent after the compare time of every contact STOP on its key since the contact's last grant, each capped at its `revokedAt` plus the 300 s skew (Low c, stricter than rule 18, no contract change). A Sonnet security review of bc81692d found that the first version checked only the standing revoke (an earlier STOP arriving last hid a later one); fixed with `test_v020_review_lc_an_earlier_stop_arriving_last_does_not_hide_a_later_one`.
+- connectors/messaging/tests/test_msg_refusals.py: `test_v020_review_la_*` and three `test_v020_review_lc_*` tests; each fails on 739ab1a9 and when its guard is removed.
 - connectors/messaging/tests/test_msg_rules.py: the rule 37 test calls the tenant-keyed lookup.
 - docs/decisions/ADR-0123 (Proposed): Consequences list which Lows are fixed and which is left.
 

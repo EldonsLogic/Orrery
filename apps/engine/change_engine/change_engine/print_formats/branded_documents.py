@@ -234,7 +234,9 @@ def render_branded_tax_invoice_html(
         # An AED invoice from a supplier outside the UAE: the UAE layout cannot print it either,
         # so the message does not point there (PR 759 round 1, M4).
         raise UaeTaxInvoiceModeUnavailable("an AED invoice cannot print in the branded neutral "
-                                           "mode; the installed invoice print still prints it")
+                                           "mode; the installed invoice print prints it only "
+                                           "when the supplier's country is given and is not "
+                                           "the UAE")
     errors: list[str] = []
     if mode == "neutral":
         # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line

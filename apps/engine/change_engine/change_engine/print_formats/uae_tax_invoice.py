@@ -133,7 +133,9 @@ def _refuse_unbuilt_cases(data: Mapping[str, Any]) -> None:
         raise UaeTaxInvoiceRefused("uae_tax_invoice_currency_unsupported",
                                    "only AED invoices print as UAE tax invoices for now")
     for key, code, reason in _UNBUILT_FLAGS:
-        if data.get(key):
+        # Only a real True is this case; any other value is refused in _validate as not stated
+        # as false (PR 759, Eldon's line-by-line item 19): the adapter must send booleans.
+        if data.get(key) is True:
             raise UaeTaxInvoiceRefused(code, reason)
     if not _is_uae_seller(data.get("seller")):
         raise UaeTaxInvoiceRefused("uae_tax_invoice_supplier_not_in_uae",
@@ -171,22 +173,27 @@ def _check_party(data: Mapping[str, Any], key: str, need_trn: bool, trn_re: re.P
     if need_trn and not trn:
         errors.append(f"{key} TRN is required")
     if trn and not trn_re.fullmatch(trn):
-        errors.append(f"{key} TRN '{trn}' does not match the AE pack's vatNumberPattern")
+        # The value is caller text and can be personal data: it is never echoed (PR 759 L5).
+        errors.append(f"{key} TRN does not match the AE pack's vatNumberPattern")
 
 
 def _check_recipient_registration(data: Mapping[str, Any], errors: list[str]) -> None:
-    """Art. 59(1)(c): the recipient's TRN "where registered"; the caller states which (M2)."""
+    """Art. 59(1)(c): the recipient's TRN "where registered"; the caller states which (M2).
+
+    Only a real bool counts (PR 759 round 2, M-a): 1, 1.0, 0 or "yes" are refused, so a buyer
+    stated as registered never prints without its TRN.
+    """
     buyer = data.get("buyer")
     if not isinstance(buyer, Mapping):
         return  # refused by _check_party
     registered = buyer.get("vat_registered")
     has_trn = bool(_text(buyer.get("vat_number")))
-    if registered is True and not has_trn:
-        errors.append("buyer TRN is required: the buyer is stated as registered")
-    elif registered is False and has_trn:
-        errors.append("buyer TRN is given but the buyer is stated as not registered")
-    elif registered not in (True, False):
+    if not isinstance(registered, bool):
         errors.append("buyer vat_registered must be stated as true or false")
+    elif registered and not has_trn:
+        errors.append("buyer TRN is required: the buyer is stated as registered")
+    elif not registered and has_trn:
+        errors.append("buyer TRN is given but the buyer is stated as not registered")
 
 
 def _validate(data: Mapping[str, Any], trn_re: re.Pattern[str], errors: list[str]
@@ -204,9 +211,9 @@ def _validate(data: Mapping[str, Any], trn_re: re.Pattern[str], errors: list[str
         errors.append("transaction_type must be 'invoice'")
     if not _field(data, "currency", "currency", errors):
         errors.append("Missing currency")
-    for key in ("preceding_invoice_reference", "amendment_reason", "notes"):
-        # A tax invoice is not a note against an earlier one, and this layout prints no notes:
-        # either would otherwise be dropped from the page without a word (M1, L4).
+    for key in ("preceding_invoice_reference", "amendment_reason", "notes", "terms"):
+        # A tax invoice is not a note against an earlier one, and this layout prints no notes or
+        # terms: each would otherwise be dropped from the page without a word (M1, L4, round 2 L3).
         if data.get(key) not in (None, ""):
             errors.append(f"{key} is not printed on a UAE tax invoice; it is refused")
     if data.get("qr_code_tlv"):
@@ -266,6 +273,13 @@ def _check_vat_total(checked: CheckedAmounts, errors: list[str]) -> None:
                           "cannot be checked against the VAT total; it is refused")
             return
         expected = _CTX.subtract(expected, _CTX.multiply(checked.discount, rates.pop() or _ZERO))
+    if expected == _ZERO:
+        # Lines that carry no VAT (zero-rated only) leave no rounding to allow for: the engine's
+        # VAT must be exactly zero (PR 759, Eldon's line-by-line item 26).
+        if checked.vat != _ZERO:
+            errors.append(f"Total VAT {checked.vat} must be zero: the lines at their VAT rates "
+                          f"carry no VAT; the engine's figures are refused, never corrected")
+        return
     if not _within_one_unit(checked.vat, expected, checked.precision):
         errors.append(f"Total VAT {checked.vat} does not match the lines at their VAT rates "
                       f"({expected.normalize():f}) within one minor unit; the engine's figures "

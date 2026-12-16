@@ -64,6 +64,12 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     "uae_tax_invoice_title": ("فاتورة ضريبية", "Tax Invoice"),
     "trn": ("رقم التسجيل الضريبي", "TRN"),
     "supply_date": ("تاريخ التوريد", "Date of Supply"),
+    # PR 759, Eldon's line-by-line item 7: the installed print's error for a Company with no
+    # country. The English is his wording; the Arabic is a draft for the native review.
+    "company_country_missing": ("لم يتم تحديد دولة الشركة. حدد الدولة في إعدادات الشركة، ثم اطبع "
+                                "الفاتورة مرة أخرى.",
+                                "The company has no country set. Set the country in the company "
+                                "settings, then print the invoice again."),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

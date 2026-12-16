@@ -27,13 +27,14 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
    - (g) line description; (h) unit price, quantity, rate and amount;
    - (i) discounts; (j) gross amount and (k) tax, all in AED.
    Art. 59(4) makes the full tax invoice valid wherever a tax invoice is required.
-2. **Reading of (c).** The Arabic reads "اسم وعنوان المتلقي أو المستلم ورقم التسجيل الضريبي الخاص به في حال كان مسجلاً". "If registered" governs only the TRN, so the recipient's name and address are required on every full tax invoice. This is the stricter reading; a UAE tax lawyer is needed only to relax it. The caller must state `buyer.vat_registered`: true requires the TRN and false refuses one.
+2. **Reading of (c).** The Arabic reads "اسم وعنوان المتلقي أو المستلم ورقم التسجيل الضريبي الخاص به في حال كان مسجلاً". "If registered" governs only the TRN, so the recipient's name and address are required on every full tax invoice. This is the stricter reading; a UAE tax lawyer is needed only to relax it. The caller must state `buyer.vat_registered` as a real true or false: true requires the TRN and false refuses one. Any other value, including `1`, `1.0`, `0` or `"yes"`, is refused.
 3. **Reading of (h): open.** Neither text says whether the per-line "amount payable" includes VAT. The wording leans towards including it: (h) uses "المبلغ المستحق دفعه", and (j) uses "المبلغ الإجمالي المستحق دفعه" for the overall total. The column keeps its current label ("Amount") and prints the engine's line amount before VAT. No tenant uses this layout until a UAE tax lawyer answers (RULES 33).
 4. **Amounts (ADR-0031).** Every printed number is the engine's. The layout only compares and refuses; it never corrects:
    - the tax-invoice amount check, at 2 decimals;
    - taxable + VAT = grand total;
    - each line rate is a fraction from 0 to 1;
    - the engine's total VAT equals the sum of line amount x rate within one minor unit (one fils, the rule the amount check already applies to engine-rounded figures);
+   - when the lines at their rates carry no VAT (for example a zero-rated-only invoice), the engine's total VAT must be exactly zero: there is no rounding to allow for;
    - a document discount the engine did not spread onto lines with different rates is refused.
    Line categories are limited to `S` (rate above 0) and `Z` (rate 0).
 5. **Refused, each with a stable code, until a later slice builds it:**
@@ -49,9 +50,9 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
    | Tax credit and debit notes (Art. 60) | `uae_tax_note_unsupported` |
    | A supplier outside the UAE | `uae_tax_invoice_supplier_not_in_uae` |
 
-   Nothing is assumed: the caller states each case flag as `false` and states the supply date. The layout also refuses, without a stable code:
+   Nothing is assumed: the caller states each case flag as `false` and states the supply date. Only a real `true` counts as the case itself; any other value (`1`, `"yes"`, a blank) is refused as not stated, so the adapter must send real booleans. The layout also refuses, without a stable code:
    - other VAT categories and exemption reasons;
-   - notes and references to an earlier invoice;
+   - notes, terms and references to an earlier invoice;
    - a TRN that does not fully match the AE pack's `tax.vatNumberPattern`, which the caller passes. That pattern is UNVERIFIED in the pack's evidence.
 
    The new Arabic labels are unreviewed (ADR-0033), so the layout is refused outside dev and test.
@@ -62,7 +63,7 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
    - `AE-release` passes (ADR-0104).
    Pointing the pack at the layout earlier would advertise a template no tenant may use.
 7. **Neutral print and AED from a supplier outside the UAE (round-1 finding M4).**
-   - ERP-007's own neutral print refuses a UAE supplier (`uae_tax_invoice_mode_unavailable`). UAE country spellings are normalised before the check. It also refuses an AED invoice whose supplier has no country. On the engine, the installed print also refuses a Company with no country.
+   - ERP-007's own neutral print refuses a UAE supplier (`uae_tax_invoice_mode_unavailable`). UAE country spellings are normalised before the check: case, dots, brackets and invisible Unicode format characters (such as a right-to-left mark) are ignored. A value also names the UAE when it contains `UAE`, `EMIRATES`, the Arabic "امارات" or "إمارات", or an emirate's name as a whole word (Eldon's line-by-line of #759, item 6): for example `UAE - Dubai`, `Dubai, UAE`, `United Arab Emirates (UAE)`, `Abu Dhabi`. `Saudi Arabia`, `Arab Republic of Egypt` and `دولة قطر` do not match. It also refuses an AED invoice whose supplier has no country. On the engine, the installed print also refuses a Company with no country, with the message "The company has no country set. Set the country in the company settings, then print the invoice again." (its Arabic waits for the native review).
    - A supplier whose country is given and is not the UAE, billing in AED, keeps its ERP-007 neutral print, as before CMP-046. The UAE layout refuses that supplier, so refusing the neutral print as well would leave it with no invoice print. Egypt and Qatar are the first markets sold (ADR-0076).
    - The branded neutral print keeps its ERP-016 round-6 rule and refuses any AED invoice, with a message that does not point at the UAE layout.
    - Q-553 can be read either way here. This ADR settles the reading as "UAE suppliers" for ERP-007, and both founders confirm it by accepting this ADR.
@@ -74,7 +75,7 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
 - **Put the layout in the country pack now.** The pack holds declarative metadata only, and the UAE is outside the sold scope until `AE-release` passes.
 
 ## Consequences
-- The UAE layout cannot print a wrong VAT total, a 0% line hiding an exempt supply, an unstated recipient registration or a malformed TRN without being refused.
+- The UAE layout refuses a VAT total more than one fils away from the lines at their rates, any VAT on lines that carry none, a 0% line hiding an exempt supply, a malformed TRN, and a recipient registration not stated as a real true or false (`1`, `0` or `"yes"` are refused, so a buyer stated as registered never prints without its TRN).
 - Callers must send more facts: the case flags, the supply date, `vat_registered`, `vat_category` and the TRN pattern. The adapter does not send them yet; routing it is later CMP-046 work.
 - Still to do before any tenant uses the layout:
   - native Arabic review of the three labels (ADR-0033);
@@ -83,7 +84,15 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
   - the discount mapping of the adapter (round-1 finding L3);
   - routing, and the AE pack `templateRef`;
   - `AE-release` (ADR-0104).
-- Open follow-up (fail-open path not yet closed): a non-AED payload sent directly to a neutral renderer with no supplier country still prints neutral. On the engine, the installed print refuses a blank Company country, and ERP-007 refuses AED with no supplier country. Closing it in every renderer needs the owners of the ERP-007, ERP-016 and CMP-005 neutral test samples to add a supplier country first.
+- **Row-wise tax rounding can refuse a correct invoice.** With the engine's default (tax summed unrounded and rounded once, which the ERP-014 property tests assert on the bench), the total VAT is always within one fils of the lines at their rates. If a UAE site rounds tax per row, each line can drift up to half a fils: three lines of 10.10 at 5% with VAT 1.53 (exact sum 1.515) are refused. Tax-inclusive prices may drift the same way (UNVERIFIED). This fails closed and the tolerance is not widened. Before routing, either the router asserts that row-wise rounding is off for UAE sites, or the caller states the rounding mode and a wider tolerance is decided then, in its own change.
+- **Routing items** (settle before any caller sends UAE invoices here):
+  - the adapter's discount mapping (round-1 finding L3);
+  - the adapter sends `amendment_reason` from the invoice remarks and none of the case flags, so today every routed invoice would be refused (fail closed); the router must send the flags as real booleans and drop the remarks fallback for this layout;
+  - the line rate is only checked to be a fraction from 0 to 1, so a 15% `S` line with a matching total prints; the router should pass the AE pack's standard rate, as it passes the TRN pattern, and refuse other `S` rates;
+  - the row-wise rounding check above.
+- Open follow-up (fail-open paths not yet closed):
+  - A non-AED payload sent directly to a neutral renderer with no supplier country still prints neutral. On the engine, the installed print refuses a blank Company country, and ERP-007 refuses AED with no supplier country. Closing it in every renderer needs the owners of the ERP-007, ERP-016 and CMP-005 neutral test samples to add a supplier country first.
+  - A supplier country that is given but not recognised as the UAE (for example `-`, a misspelt emirate or a spelling not in the list) is treated as a country outside the UAE and prints neutral in ERP-007's own print, in any currency including AED. The normalisation above narrows it; it does not close it. On the engine the Company country is a pick-list value (UNVERIFIED), so the installed print is closed in practice. Closing it fully means refusing every country that does not resolve to a known code, which needs the same neutral sample owners first.
 - Plan ID: CMP-046.
 
 ## Supersedes

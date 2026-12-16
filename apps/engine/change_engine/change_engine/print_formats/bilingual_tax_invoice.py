@@ -21,6 +21,7 @@ import json
 import logging
 import re
 from typing import Any, Mapping
+import unicodedata
 
 from change_engine.i18n.hijri import (
     HijriDateError, canonical_date, display_enabled, format_hijri, localise_digits, to_hijri,
@@ -114,9 +115,10 @@ _VAT_CATEGORY_LABELS: dict[str, tuple[str, str]] = {
 }
 
 # Supplier country values and the currency that make an invoice a UAE one (ERP-016 round 6).
-# Compared after ``_country_key``: upper case, dots dropped, runs of spaces collapsed. Covers the
-# ISO 3166-1 alpha-2, alpha-3 and numeric codes, the English and Arabic names, and any ISO 3166-2
-# emirate code "AE-xx" (PR 759 round 1, M3).
+# Compared after ``_country_key``: Unicode format characters (such as an invisible RTL mark),
+# brackets and dots dropped, upper case, runs of spaces collapsed. Covers the ISO 3166-1 alpha-2,
+# alpha-3 and numeric codes, the English and Arabic names, and any ISO 3166-2 emirate code "AE-xx"
+# (PR 759 round 1, M3).
 _UAE_COUNTRIES = frozenset({
     "AE", "ARE", "784", "UAE", "U A E", "UNITED ARAB EMIRATES", "THE UNITED ARAB EMIRATES",
     "EMIRATES",
@@ -124,6 +126,22 @@ _UAE_COUNTRIES = frozenset({
     "دولة الامارات العربية المتحدة", "الإمارات", "الامارات",
 })
 _UAE_SUBDIVISION_RE = re.compile(r"AE-[A-Z]{2}")
+# A longer country value also names the UAE when it contains "UAE", "EMIRATES" or "امارات"
+# (Eldon's line-by-line of PR 759, item 6): "UAE - Dubai", "Dubai, UAE", "United Arab Emirates
+# (UAE)", "الإمارات" (Arabic attaches the article). No other country's name contains them;
+# "ARAB" alone, "Saudi Arabia" or "Arab Republic of Egypt" never match.
+_UAE_PARTS = ("UAE", "EMIRATES", "امارات")
+# ... or an emirate's name, compared as whole words after any character that is not a letter or
+# digit becomes a space, so a short name such as "دبي" never matches inside another word.
+_UAE_EMIRATE_NAMES = (
+    "ABU DHABI", "ABUDHABI", "DUBAI", "SHARJAH", "AJMAN", "UMM AL QUWAIN", "UMM AL QAIWAIN",
+    "RAS AL KHAIMAH", "FUJAIRAH",
+    # Arabic, in the folded form of ``_arabic_folded``.
+    "ابوظبي", "ابو ظبي", "دبي", "الشارقه", "عجمان", "ام القيوين", "راس الخيمه", "الفجيره",
+)
+_ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
+_NOT_A_WORD_RE = re.compile(r"[\W_]+")
+_BRACKETS = str.maketrans({c: " " for c in "()[]{}"})
 _UAE_CURRENCY = "AED"
 # Every supplier field that can carry a country, at the top level and in the address.
 _COUNTRY_KEYS = ("country_code", "country", "country_name")
@@ -144,22 +162,58 @@ class UaeTaxInvoiceModeUnavailable(ValueError):
         super().__init__(f"{self.code}: {reason}")
 
 
+class CompanyCountryMissing(ValueError):
+    """The installed print refuses a Company with no country (PR 759 round 1, M3).
+
+    The English text is Eldon's wording (PR 759 line-by-line, item 7). Both texts live in the
+    label catalogue under ``company_country_missing``; the Arabic is unreviewed (ADR-0033), so it
+    is kept on ``message_ar`` for a screen that may show it once a native speaker approves it.
+    """
+
+    code = "company_country_missing"
+
+    def __init__(self) -> None:
+        from .document_labels import DOCUMENT_LABELS  # imports this module; read lazily
+
+        self.message_ar, self.message_en = DOCUMENT_LABELS[self.code]
+        super().__init__(self.message_en)
+
+
 def _country(value: Any) -> str:
     return value.strip().upper() if isinstance(value, str) else ""
 
 
 def _country_key(value: Any) -> str:
-    """A country value as compared with ``_UAE_COUNTRIES``; a bare number counts as its text."""
+    """A country value as compared with ``_UAE_COUNTRIES``; a bare number counts as its text.
+
+    Unicode format characters (category Cf, for example an RTL mark) and brackets are dropped
+    (PR 759, Eldon's item 6), so a value made only of them is blank.
+    """
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
         return ""
+    value = "".join(c for c in value if unicodedata.category(c) != "Cf").translate(_BRACKETS)
     return " ".join(value.replace(".", "").split()).upper()
 
 
+def _arabic_folded(key: str) -> str:
+    """For matching only: Arabic marks (shadda, vowels) and tatweel dropped, letters folded."""
+    kept = (c for c in key if not ("\u064b" <= c <= "\u065f" or c in "\u0670\u0640"))
+    return "".join(kept).translate(_ARABIC_FOLD)
+
+
 def _names_uae(value: Any) -> bool:
+    """True when a country value names the UAE: a known spelling, an "AE-xx" emirate code, or a
+    value with "UAE", "EMIRATES", "امارات" or an emirate's name in it (item 6). Idempotent on a
+    key."""
     key = _country_key(value)
-    return key in _UAE_COUNTRIES or bool(_UAE_SUBDIVISION_RE.fullmatch(key))
+    if key in _UAE_COUNTRIES or _UAE_SUBDIVISION_RE.fullmatch(key):
+        return True
+    folded = _arabic_folded(key)
+    words = f" {' '.join(_NOT_A_WORD_RE.sub(' ', folded).split())} "
+    return (any(part in folded for part in _UAE_PARTS)
+            or any(f" {name} " in words for name in _UAE_EMIRATE_NAMES))
 
 
 def _seller_countries(seller: Any) -> list[Any]:
@@ -2084,7 +2138,7 @@ def render_frappe_sales_invoice_html(
         # an unloaded Company record would (PR 678 round 1, L1), so the installed print refuses it
         # too (PR 759 round 1, M3). The adapter itself still returns the payload (ERP-037 relies
         # on that), and without the engine there is no Company record to read, as in that rule.
-        raise ValueError("The supplier's company has no country; the invoice is not printed")
+        raise CompanyCountryMissing()
     # The installed print template invokes {{ render_frappe_sales_invoice_html(doc) }} without
     # resolved per-site settings until CMP-023; keep the Hijri row OFF unless enabled by settings.
     return render_tax_invoice_html(

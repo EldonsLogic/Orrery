@@ -1274,15 +1274,18 @@ REC_CRIT = {"SA": "ADR-0076 item 2", "AE": "ADR-0076 item 2"}
 
 
 def _rec_setup(tmp_path, crit=None, entries=None, adr_hash="auto", approved="Eldon and the partner (sayegh9)",
-               approver="eldon, partner", rec_hash="auto"):
-    """Criteria, record and one ADR-0076 that excludes SA and AE; 'auto' fills in the true hash."""
+               approver="eldon, partner", rec_hash="auto", approved_line="eldon, partner"):
+    """Criteria, record and one ADR-0076 that excludes SA and AE; 'auto' fills in the true hash. The ADR header has
+    the ADR-0104 shape (backticks in its first paragraph) and the two record lines in a plain paragraph of their own."""
     crit = REC_CRIT if crit is None else crit
     h = p.excluded_markets_hash(crit)
     dec = tmp_path / "decisions"
     dec.mkdir(exist_ok=True)
     line = "" if adr_hash is None else "Excluded markets hash: sha256:%s\n" % (h if adr_hash == "auto" else adr_hash)
-    (dec / "ADR-0076-x.md").write_text("# ADR\n\nStatus: Accepted\nApproved by: %s\nExcluded markets: SA, AE\n%s\n"
-                                       "## Context\n" % (approved, line), encoding="utf-8")
+    appr = "" if approved_line is None else "Excluded markets approved by: %s\n" % approved_line
+    (dec / "ADR-0076-x.md").write_text("# ADR\n\nStatus: Accepted\nApproved by: %s (`_adr_accepted`)\n"
+                                       "Excluded markets: SA, AE\n\n%s%s\n## Context\n" % (approved, appr, line),
+                                       encoding="utf-8")
     c = tmp_path / "c.json"
     c.write_text(json.dumps({"phases": {}, "excluded_markets": crit}), encoding="utf-8")
     if entries is None:
@@ -1360,12 +1363,79 @@ def test_the_cited_adr_must_be_accepted_and_exclude_the_market(tmp_path):
     assert p.exclusion_record_problems(c, r, dec)  # two files under one number
 
 
-@pytest.mark.parametrize("approver,approved", (("", "Eldon and the partner"), ("eldon", "Eldon and the partner"),
-                                               ("eldon, partner", "Eldon only"), ("eldon, sam", "Eldon and sam"),
-                                               (None, "Eldon and the partner"), ("eldon, partner, eldon", "Eldon and the partner")))
-def test_the_approver_must_be_both_founders_named_in_the_adr(tmp_path, approver, approved):
-    c, r, dec = _rec_setup(tmp_path, approver=approver, approved=approved)
+@pytest.mark.parametrize("approver,line", (("", "eldon, partner"), ("eldon", "eldon, partner"),
+                                           ("eldon, partner", "eldon"), ("eldon, sam", "eldon, sam"),
+                                           (None, "eldon, partner"), ("eldon, partner, eldon", "eldon, partner"),
+                                           ("eldon, partner", "eldon, partner, eldon"),
+                                           ("eldon, partner", "eldon, partner (pending)"),
+                                           ("eldon, partner", "eldon; partner has not approved"),
+                                           ("eldon, partner", "Eldon, the partner"), ("eldon, partner", None)))
+def test_the_approver_must_be_both_founders_on_the_structured_line(tmp_path, approver, line):
+    """Review of #757, Medium 1: the approver is one exact header line naming both founders, not a word match."""
+    c, r, dec = _rec_setup(tmp_path, approver=approver, approved_line=line)
     assert p.exclusion_record_problems(c, r, dec)
+
+
+@pytest.mark.parametrize("approved", ("Eldon 2026-12-08; the partner has NOT approved", "Eldon (pending partner)"))
+def test_negated_approved_by_text_without_the_structured_line_fails(tmp_path, approved):
+    """Review of #757, Medium 1 probes: a word match accepted these; with no structured line they fail."""
+    c, r, dec = _rec_setup(tmp_path, approved=approved, approved_line=None)
+    assert any("approved by" in o for o in p.exclusion_record_problems(c, r, dec))
+
+
+def test_founder_order_on_the_structured_line_does_not_matter(tmp_path):
+    c, r, dec = _rec_setup(tmp_path, approver="partner, eldon", approved_line="partner, eldon")
+    assert p.exclusion_record_problems(c, r, dec) == []
+    (tmp_path / "x").mkdir()
+    c, r, dec = _rec_setup(tmp_path / "x", approved_line="partner,eldon")
+    assert p.exclusion_record_problems(c, r, dec) == []
+
+
+@pytest.mark.parametrize("line", ("```\n{l}\n```\n", "~~~\n{l}\n~~~\n", "<!-- {l} -->\n", "{l}\n{l}\n", "`x`\n{l}\n",
+                                  "> {l}\n", "    {l}\n", '[x]: /u "\n{l}\n"\n', "$\n{l}\n$\n"))
+def test_the_approver_line_counts_once_in_live_plain_header_text_only(tmp_path, line):
+    """Review of #757, Low 4 and 6: a fenced, commented, duplicated, quoted or non-plain approver line does not count,
+    nor one in the ADR-0104 header paragraph that holds backticks."""
+    c, r, dec = _rec_setup(tmp_path, approved_line=None)
+    adr = dec / "ADR-0076-x.md"
+    l = "Excluded markets approved by: eldon, partner"
+    adr.write_text(adr.read_text().replace("## Context\n", line.format(l=l) + "\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_a_fenced_approver_line_next_to_a_live_one_refuses_the_record(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    adr = dec / "ADR-0076-x.md"
+    adr.write_text(adr.read_text().replace("## Context\n", "```\nExcluded markets approved by: eldon, partner\n```\n\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_the_approver_line_in_the_adr_0104_header_paragraph_is_refused(tmp_path):
+    """Low 6: appended to a header block that holds backticks, the record lines are not in plain text."""
+    c, r, dec = _rec_setup(tmp_path, approved_line=None, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    h = p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("Excluded markets: SA, AE\n", "Excluded markets: SA, AE\nExcluded markets approved by: "
+                                           "eldon, partner\nExcluded markets hash: sha256:%s\n" % h))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_the_approver_line_only_in_the_body_does_not_count(tmp_path):
+    c, r, dec = _rec_setup(tmp_path, approved_line=None)
+    adr = dec / "ADR-0076-x.md"
+    adr.write_text(adr.read_text() + "\nExcluded markets approved by: eldon, partner\n")
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+@pytest.mark.parametrize("wrap", ("```\nApproved by: Eldon and the partner\n```\n", "<!-- Approved by: Eldon -->\n"))
+def test_an_approved_by_line_only_in_a_fence_or_comment_does_not_accept_an_adr(tmp_path, wrap):
+    """Review of #757, Low 4: `_adr_accepted` reads the Approved by line from live text too."""
+    f = tmp_path / "ADR-0099-x.md"
+    f.write_text("# ADR\n\nStatus: Accepted\n%sExcluded markets: SA\n\n## Context\n" % wrap, encoding="utf-8")
+    assert not p._adr_accepted(f)
+    assert not p._adr_accepted(f, "SA")
+    f.write_text("# ADR\n\nStatus: Accepted\nApproved by: Eldon and the partner\nExcluded markets: SA\n\n## Context\n")
+    assert p._adr_accepted(f, "SA")
 
 
 def test_a_hash_mismatch_anywhere_fails_closed(tmp_path):
@@ -1429,6 +1499,41 @@ def test_exclusion_hash_cli_prints_the_hash_of_the_criteria(tmp_path, monkeypatc
     assert capsys.readouterr().out.strip() == "sha256:" + p.excluded_markets_hash(REC_CRIT)
 
 
+@pytest.mark.parametrize("case", ("missing", "bad json", "not object", "no key", "list value", "undecodable"))
+def test_exclusion_hash_cli_fails_when_the_criteria_cannot_be_read(tmp_path, monkeypatch, capsys, case):
+    """Review of #757, Low 9: never print the hash of an empty object for a file it could not read."""
+    c = tmp_path / "c.json"
+    body = {"missing": None, "bad json": b"{", "not object": b"[]", "no key": b'{"phases": {}}',
+            "list value": b'{"excluded_markets": []}', "undecodable": b'{"excluded_markets": {"SA": "\xff"}}'}[case]
+    if body is not None:
+        c.write_bytes(body)
+    monkeypatch.setattr(p, "CRITERIA", c)
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--exclusion-hash"])
+    assert p.main() == 1
+    out = capsys.readouterr().out
+    assert "sha256:" not in out and "FAIL" in out
+
+
+def test_main_drops_every_exclusion_without_the_approver_line(tmp_path, monkeypatch, capsys):
+    (tmp_path / "x").mkdir()
+    c, r, dec = _rec_setup(tmp_path / "x", approved_line=None)
+    log = tmp_path / "exit.md"
+    log.write_text(HEAD.replace("1A", "G1") + "- G1-1: PASS sandbox ok\nReviewed by: partner (codex-5)\n")
+    r_ = [{"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "ZATCA; Market release: SA.", "Depends": "-"}]
+    crit = json.loads(c.read_text())
+    crit["phases"] = {"G1": {"gate": "G1", "evidence": [{"id": "G1-1", "text": "t"}]}}
+    c.write_text(json.dumps(crit))
+    for k, v in (("CRITERIA", c), ("DECISIONS", dec), ("EXCLUSION_RECORD", r)):
+        monkeypatch.setattr(p, k, v)
+    monkeypatch.setattr(p, "parse_plan", lambda: (r_, []))
+    monkeypatch.setattr(p, "log_files", lambda: [log])
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--phase", "G1", "--skip-run"])
+    assert p.main() == 1
+    out = capsys.readouterr().out
+    assert "skipped market-release rows" not in out and "plan row CMP-004 (gate G1) is todo, must be done" in out
+    assert "Excluded markets approved by" in out
+
+
 def test_the_real_record_lists_every_real_excluded_market_once():
     """The committed record names each real excluded market once with the ADR the criteria cite. Its hash and the
     founders' hash line are a founder action (GOV-088), so the real check may fail today; this only pins the shape."""
@@ -1461,4 +1566,29 @@ def test_a_hash_line_the_reader_may_not_see_does_not_count(tmp_path, wrap):
 def test_a_criteria_value_that_cannot_be_encoded_is_a_problem_not_a_crash(tmp_path):
     c, r, dec = _rec_setup(tmp_path)
     c.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 \\ud800", "AE": "ADR-0076"}}')
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+@pytest.mark.parametrize("para", ("{a}\n(pending: the partner has NOT approved)\n{h}\n",
+                                  "The following line is false, partner has not approved.\n{a}\n{h}\n",
+                                  "~~withdrawn\n{a}\n{h}\nwithdrawn~~\n", "{a}\n{h}\nnot yet\n"))
+def test_the_record_lines_need_a_paragraph_of_their_own(tmp_path, para):
+    """Security review of the #757 fix, Medium: other words in the record paragraph render on the same line."""
+    c, r, dec = _rec_setup(tmp_path, approved_line=None, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    a = "Excluded markets approved by: eldon, partner"
+    h = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("## Context\n", para.format(a=a, h=h) + "\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+@pytest.mark.parametrize("head", ("Rejected draft, not approved\n---\n\n", "# Appendix: proposed text\n\n",
+                                  "### Draft\n\n", "Draft\n===\n\n"))
+def test_the_record_lines_must_sit_before_any_heading_after_the_title(tmp_path, head):
+    """Security review of the #757 fix, Low: a later heading of any form ends the header."""
+    c, r, dec = _rec_setup(tmp_path, approved_line=None, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    a = "Excluded markets approved by: eldon, partner"
+    h = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("## Context\n", head + a + "\n" + h + "\n\n## Context\n"))
     assert p.exclusion_record_problems(c, r, dec)

@@ -234,7 +234,9 @@ def _adr_accepted(path, market=None):
         return False
     if any(re.match(r"[ \t>*_-]*\**Superseded\b", l, re.IGNORECASE) for l in lines[:end]):
         return False  # QA-038: a header that names a superseding ADR is not accepted
-    if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in lines[:end]):
+    live_all = _live_text(text).split("\n")  # #757 review Low 4: an Approved by line in a fence or comment does not count
+    live_all_end = next((i for i, l in enumerate(live_all) if l.startswith("## ")), len(live_all))
+    if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in live_all[:live_all_end]):
         return False
     if market:
         excl = [i for i, l in enumerate(lines) if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
@@ -273,6 +275,8 @@ def excluded_market_problems(path=CRITERIA, decisions=DECISIONS):
 EXCLUSION_RECORD = ROOT / "docs" / "specs" / "excluded-markets-record.json"
 RECORD_KEYS = {"market", "adr", "approver", "excluded_markets_sha256"}
 HASH_LINE = re.compile(r"Excluded markets hash:[ \t]*sha256:([0-9a-f]{64})[ \t]*$")
+HEADING = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|=+[ \t]*$|-+[ \t]*$)")  # ATX heading or setext underline
+APPROVER_LINE = re.compile(r"Excluded markets approved by:[ \t]*([a-z]+(?:[ \t]*,[ \t]*[a-z]+)*)[ \t]*$")
 
 
 def excluded_markets_hash(raw):
@@ -281,37 +285,57 @@ def excluded_markets_hash(raw):
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
-def _adr_header_hash(text):
-    """The one `Excluded markets hash: sha256:<hex>` line in the ADR header (before the first `## `), outside fences
-    and comments, at column 0 in a paragraph of plain text (_plain_paragraph: not in a link title, code span, math or
-    blockquote), or None. A second such line anywhere, or one only in the body, fence or comment, gives None."""
-    raw = [l for l in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-           if re.match(r"Excluded markets hash", l, re.IGNORECASE)]
+def _adr_header_line(text, prefix, full):
+    """The value of the one header line (before the first `## ` or any later heading, ATX or setext) that starts with
+    `prefix` (any case), read from live text (outside fences and comments), at column 0, in a paragraph of plain text
+    (_plain_paragraph: not in a link title, code span, math or blockquote) that holds only record lines (approver and
+    hash), and matching `full` as a whole line; else None. A second such line anywhere
+    (raw text, so a fenced or commented copy counts too), or one only in the body, fence or comment, gives None."""
+    raw = [l for l in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if re.match(prefix, l, re.IGNORECASE)]
     live = _live_text(text).split("\n")
-    end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
-    hits = [i for i, l in enumerate(live[:end]) if re.match(r"Excluded markets hash", l, re.IGNORECASE)]
+    title = next((i for i, l in enumerate(live) if l.strip(" \t")), 0)
+    end = next((i for i, l in enumerate(live) if l.startswith("## ") or (i > title and HEADING.match(l))), len(live))
+    hits = [i for i, l in enumerate(live[:end]) if re.match(prefix, l, re.IGNORECASE)]
     if len(raw) != 1 or len(hits) != 1 or not _plain_paragraph(live, hits[0]):
         return None
-    hits = [HASH_LINE.match(live[hits[0]])]
-    if not hits[0]:
+    j, k = hits[0], hits[0]  # the paragraph holds record lines only, so no other words render beside them
+    while j > 0 and live[j - 1].strip(" \t"):
+        j -= 1
+    while k + 1 < len(live) and live[k + 1].strip(" \t"):
+        k += 1
+    if not all(APPROVER_LINE.match(l) or HASH_LINE.match(l) for l in live[j:k + 1]):
         return None
-    return hits[0].group(1)
+    m = full.match(live[hits[0]])
+    return m.group(1) if m else None
 
 
-def _approved_by(text):
-    lines = text.replace("\r\n", "\n").split("\n")
-    end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
-    found = [l for l in lines[:end] if re.match(r"Approved by:", l, re.IGNORECASE)]
-    return found[0] if len(found) == 1 else ""
+def _adr_header_hash(text):
+    """The `Excluded markets hash: sha256:<hex>` header line (_adr_header_line), or None."""
+    return _adr_header_line(text, r"Excluded markets hash", HASH_LINE)
+
+
+def _founder_list(value):
+    """True when `value` names each founder exactly once, comma-separated, lowercase, in any order."""
+    return isinstance(value, str) and sorted(x.strip() for x in value.split(",")) == sorted(FOUNDERS)
+
+
+def _adr_header_approvers(text):
+    """The `Excluded markets approved by: eldon, partner` header line (_adr_header_line) when it names both founders
+    and nothing else, or None (#757 review Medium 1: a structured line, not a word match on Approved by)."""
+    value = _adr_header_line(text, r"Excluded markets approved by", APPROVER_LINE)
+    return value if _founder_list(value) else None
 
 
 def exclusion_record_problems(criteria=CRITERIA, record=EXCLUSION_RECORD, decisions=DECISIONS):
     """GOV-088 (a): the record of excluded markets must match `excluded_markets` in the criteria file exactly, or the
     exit check drops every exclusion (fail closed). One entry per excluded market and none for any other: the market,
     the ADR the criteria cite for it (one file, Status: Accepted, its `Excluded markets:` line lists the market), the
-    approver (both founders, each named on the ADR's `Approved by:` line) and `excluded_markets_sha256`, which must
-    equal the hash of the criteria's `excluded_markets` and the ADR header line `Excluded markets hash: sha256:<hex>`,
-    the hash the founders recorded when they accepted it."""
+    approver (`eldon, partner`, both founders, matching the ADR header line `Excluded markets approved by: eldon,
+    partner`) and `excluded_markets_sha256`, which must equal the hash of the criteria's `excluded_markets` and the ADR
+    header line `Excluded markets hash: sha256:<hex>`, the hash the founders recorded when they accepted it. Both
+    header lines count only once, outside fences and comments, in a paragraph of plain text (_adr_header_line).
+    The record binds consistency, not acceptance: whoever can merge an ADR, a criteria edit and this record in one PR
+    can make them agree; the founders' review of that PR is the control (GATES.md)."""
     try:
         crit = json.loads(Path(criteria).read_text(encoding="utf-8"))
         excluded = crit.get("excluded_markets", {}) if isinstance(crit, dict) else None
@@ -353,11 +377,10 @@ def exclusion_record_problems(criteria=CRITERIA, record=EXCLUSION_RECORD, decisi
                        "Excluded markets line lists it")
             continue
         text = files[0][1]
-        names = [x.strip().lower() for x in e["approver"].split(",")] if isinstance(e["approver"], str) else []
-        line = _approved_by(text).lower()
-        if sorted(names) != sorted(FOUNDERS) or not all(re.search(rf"\b{n}\b", line) for n in names):
-            out.append(f"exclusion record: market {m}: approver must be both founders ({', '.join(FOUNDERS)}), "
-                       f"each named on the Approved by line of {ref.group(0)}")
+        if not _founder_list(e["approver"]) or _adr_header_approvers(text) is None:
+            out.append(f"exclusion record: market {m}: approver must be both founders ({', '.join(FOUNDERS)}), and "
+                       f"{ref.group(0)} needs one header line 'Excluded markets approved by: {', '.join(FOUNDERS)}' "
+                       "in a paragraph of plain text")
         got = e["excluded_markets_sha256"]
         if not got:
             out.append(f"exclusion record: market {m}: no excluded_markets hash recorded by the founders")
@@ -817,9 +840,14 @@ def main():
     if a.tag_guard:
         return tag_guard_main(a.base, a.draft)
     if a.exclusion_hash:
-        raw = _raw_excluded_markets(CRITERIA)
+        try:  # #757 review Low 9: read strictly; never print the hash of {} for a file that could not be read
+            crit = json.loads(Path(CRITERIA).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            print("FAIL  cannot read the criteria file as JSON")
+            return 1
+        raw = crit.get("excluded_markets") if isinstance(crit, dict) else None
         if not isinstance(raw, dict):
-            print("FAIL  excluded_markets in the criteria file is not an object")
+            print("FAIL  excluded_markets in the criteria file is missing or not an object")
             return 1
         try:
             print("sha256:" + excluded_markets_hash(raw))

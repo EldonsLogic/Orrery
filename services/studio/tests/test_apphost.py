@@ -53,7 +53,7 @@ def draft(srv, token=TOKEN):
 def test_both_routes_fail_closed_without_the_token(host, token):
     assert call(host, "POST", "/v1/agent/stream", "{}", token=token,
                 headers={"Content-Type": "application/json"})[0] == 401
-    assert draft(host, token)[0] == 401
+    assert draft(host, token) == (401, {"error": {"code": "permission_denied"}})
 
 
 def test_foreign_origin_and_host_are_refused(host):

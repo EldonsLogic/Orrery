@@ -176,7 +176,7 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
           ...(wt.reducedPeriods ?? []).map((p) => ({ label: msg('settings.reduced', { name: pick(p.labels, locale, p.id) }), value: hours(p.hours), ltr: true })),
         ] : []),
         ...(l.fiscalYear ? [{ label: msg('settings.fiscalYear'), value: msg('settings.fiscalFrom', { date: monthDay(l.fiscalYear.startMonth, l.fiscalYear.startDay, locale) }) }] : []),
-        ...(l.calendar ? [{ label: msg('settings.holidays'), value: msg('settings.holidaysValue', { count: l.holidays?.overrides?.length ?? 0 }) }] : []),
+        { label: msg('settings.holidays'), value: msg('settings.holidaysValue', { count: l.holidays?.overrides?.length ?? 0 }) },
         ...(l.timezone ? [{ label: msg('settings.timezone'), value: l.timezone, ltr: true }] : []),
         ...(l.numberSystem ? [{ label: msg('settings.digits'), value: msg(`digits.${l.numberSystem}`) }] : []),
       ],

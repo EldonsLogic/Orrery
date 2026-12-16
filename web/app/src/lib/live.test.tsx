@@ -8,6 +8,7 @@ import type { Blueprint } from '../blueprint/types';
 
 const bearer = ['synthetic', 'demo'].join('-');
 const live = { url: 'http://127.0.0.1:8766', token: bearer };
+const shaped = { meta: {}, compliance: {}, company: { locale: {} } };
 const reply = (status: number, body: unknown) => vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status }));
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,9 +28,9 @@ describe('live flag', () => {
 
 describe('draft fetch', () => {
   it('sends the bearer token and no cookies, and passes the draft on', async () => {
-    const f = reply(200, { status: 'draft', blueprint: { meta: {} } });
+    const f = reply(200, { status: 'draft', blueprint: shaped });
     vi.stubGlobal('fetch', f);
-    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: { meta: {} } });
+    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: shaped });
     expect(f.mock.calls[0]?.[0]).toBe(`${live.url}/v1/discovery/draft`);
     expect(f.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { authorization: `Bearer ${live.token}` } });
   });
@@ -37,6 +38,13 @@ describe('draft fetch', () => {
     vi.stubGlobal('fetch', reply(code, { status: 'draft', blueprint: {} }));
     await expect(fetchDraft(live)).resolves.toEqual({ status: 'error' });
   });
+  it.each([null, [], { meta: {} }, { meta: {}, compliance: {}, company: {} }, { meta: {}, compliance: {}, company: { locale: 'x' } }])(
+    'shows an error for a draft of the wrong shape (%j)',
+    async (blueprint) => {
+      vi.stubGlobal('fetch', reply(200, { status: 'draft', blueprint }));
+      await expect(fetchDraft(live)).resolves.toEqual({ status: 'error' });
+    },
+  );
   it('does not call out without a token', async () => {
     const f = reply(200, {});
     vi.stubGlobal('fetch', f);

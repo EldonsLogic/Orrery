@@ -106,7 +106,7 @@ class DiscoveryRuntime:
             if session is None or session.state != "complete" or not self._ready(session):
                 return {"status": "incomplete"}
             answers = self.interviewer.draft_input(session)["answers"]
-        return {"status": "draft", "blueprint": instantiate(TEMPLATE, answers)}
+            return {"status": "draft", "blueprint": instantiate(TEMPLATE, answers)}
 
 
 class _Verifier:
@@ -186,8 +186,8 @@ class Handler(BaseHTTPRequestHandler):
             if OWNER not in principal.role_ids:
                 raise AuthFailure(403)
             payload = self.server.deps.runtime.draft(principal)
-        except AuthFailure as exc:
-            return self._json(exc.status, {"error": {"code": "forbidden"}})
+        except AuthFailure as exc:  # same code as the stream route (agui.errors.to_error): 401 and 403 alike, no detail
+            return self._json(exc.status, {"error": {"code": "permission_denied"}})
         except Exception:  # fail closed, no detail on the wire
             return self._json(500, {"error": {"code": "internal_error"}})
         self._json(200, payload)

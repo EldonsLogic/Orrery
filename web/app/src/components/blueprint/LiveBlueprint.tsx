@@ -11,6 +11,11 @@ import { BlueprintDocument } from './BlueprintView';
 
 type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint };
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A minimal check of the top-level parts the viewer reads; a draft without them is shown as an error, never drawn. */
+const draftShape = (b: unknown): b is Blueprint =>
+  isObject(b) && isObject(b.meta) && isObject(b.compliance) && isObject(b.company) && isObject(b.company.locale);
+
 export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Promise<State> {
   try {
     const res = await fetch(`${live.url}/v1/discovery/draft`, {
@@ -22,7 +27,7 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
     });
     const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown }) : null;
     if (body?.status === 'incomplete') return { status: 'incomplete' };
-    if (body?.status === 'draft' && typeof body.blueprint === 'object' && body.blueprint) return { status: 'draft', blueprint: body.blueprint as Blueprint };
+    if (body?.status === 'draft' && draftShape(body.blueprint)) return { status: 'draft', blueprint: body.blueprint };
     return { status: 'error' };
   } catch {
     return { status: 'error' };

@@ -376,3 +376,23 @@ def test_review_recheck_retried_stop_records_each_key_once(w, monkeypatch):
     assert w.post_meta(body).objects
     revokes = [r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]
     assert len(revokes) == 8 + 3 * 4
+
+
+def test_stop_revoke_refused_part_way_makes_the_provider_retry(w, monkeypatch):
+    """Eldon's line-by-line item 21: a Refused during the STOP fan-out answers 500, never 200."""
+    real, calls = w.conn.ledger.append, {"n": 0}
+
+    def refuse_once(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise Refused("consent_chain")
+        return real(*a, **kw)
+    monkeypatch.setattr(w.conn.ledger, "append", refuse_once)
+    body = w.wa_body([w.wa_text("STOP", mid="wamid.part", sender="+966500000045")])
+    first = w.post_meta(body)
+    assert first.http == 500 and first.objects == []
+    assert any(a["code"] == "consent_chain" and a.get("step") == "stop_revoke" for a in w.conn.alerts)
+    retry = w.post_meta(body)
+    assert retry.http == 200 and retry.objects
+    revokes = [r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]
+    assert len(revokes) == 8 + 3 * 4

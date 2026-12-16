@@ -26,6 +26,10 @@ COUNTRY_PREFIX = (("966", "SA"), ("971", "AE"), ("974", "QA"), ("20", "EG"))
 PARK_MINUTES = 10  # placeholder (section 8 item 2)
 
 
+class StopRevokeFailed(Exception):
+    """A STOP could not be fully revoked. Deliberately not Refused, so the call answers 500 and is retried."""
+
+
 @dataclass
 class Result:
     http: int
@@ -290,7 +294,13 @@ def _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age,
     if opt_out:
         if provider_sent is None:
             conn.durable.keep_stop_evidence(dkey, received)
-        conn.ledger.revoke_from_stop(tenant, contact, channel, msg, received)
+        try:
+            conn.ledger.revoke_from_stop(tenant, contact, channel, msg, received)
+        except Refused as r:
+            # a STOP must never be acknowledged half-applied: alert, then fail the call (500) so the provider
+            # retries; the dedup claim is released and revokes already appended are skipped on the retry
+            conn.alert(r.code, messageId=msg["messageId"], step="stop_revoke")
+            raise StopRevokeFailed(r.code) from r
     elif matched is not None:
         _keyword_grant(conn, tenant, cap, msg, conv, matched, now)
     return msg

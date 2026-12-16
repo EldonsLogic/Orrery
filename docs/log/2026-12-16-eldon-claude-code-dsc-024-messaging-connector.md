@@ -24,6 +24,7 @@ DSC-024: built the messaging and SMS connector from connector-messaging 0.1.0 (D
   - Low: outbound filter gaps (zero-width characters, `erp-next`, any host or IP, defanged links).
   - Nits fixed: case-insensitive headers, malformed signed body becomes MSG-013, fixed-width store times, STOP never opens a window, sweep drops alerted.
   - Sonnet re-check: five fixes confirmed. One gap remained (a signed STOP whose provider id breaks the pattern was never honoured); fixed by hashing such ids. STOP revokes are now keyed on the provider event, so a retry records each key once.
+  - Eldon's line-by-line prep item 21 (via the coordinator): a Refused part-way through a STOP's revokes now alerts and answers 500, so the provider retries; test added.
   - Spec gaps left (README "Not built yet"): in-memory ledger and idempotency, unscheduled sweep and purge, provider-block events, confirmation consumption.
 
 ## Decisions

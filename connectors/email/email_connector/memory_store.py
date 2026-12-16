@@ -15,7 +15,8 @@ class StoreUnavailable(Exception):
 
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
-              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "recipient_claims",
+              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
+              "recipient_claims",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
               "platform_counters")
 

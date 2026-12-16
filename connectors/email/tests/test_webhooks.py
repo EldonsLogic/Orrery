@@ -626,3 +626,46 @@ def test_far_future_event_for_unknown_message_is_not_retried_forever():
     s = unrecorded("ecdsa_signed_timestamp")
     req = request("ecdsa_signed_timestamp", "bounced", when=NOW + timedelta(days=2), to=A_ADDR)
     assert receive(s, req) == 200 and active(s) == [] and len(s.unmatched_email_events) == 1
+
+
+
+# --- round-1 review (sayegh9): provider mappings and retry scope ----------------------------------------
+
+@pytest.mark.parametrize("bounce_type,reason", [("BadEmailAddress", "hard_bounce"), ("Unsubscribe", "unsubscribe")])
+def test_postmark_bad_address_is_hard_and_unsubscribe_bounce_is_an_unsubscribe(bounce_type, reason):
+    s = wh_store("basic_auth_ip_allowlist")
+    assert receive(s, request("basic_auth_ip_allowlist", "bounced", bounce=bounce_type)) == 200
+    assert [e["reason"] for e in active(s)] == [reason]
+
+
+def test_sendgrid_id_is_cut_at_filter_not_at_the_first_dot():
+    s = wh_store("ecdsa_signed_timestamp")
+    short = "14c5d75ce93.dfd.64b469"  # the event reference's own example
+    s.provider_messages[(T, "con_main", short)] = s.provider_messages.pop((T, "con_main", "sbx_1"))
+    event = json.loads(request("ecdsa_signed_timestamp", "bounced")["body"])[0]
+    event["sg_message_id"] = short + ".filter0001.16648.5515E0B88.0"
+    assert receive(s, sendgrid_signed([event])) == 200 and len(active(s, "hard_bounce")) == 1
+
+
+def test_sendgrid_async_bounce_without_message_id_is_matched_by_our_send_record():
+    s = wh_store("ecdsa_signed_timestamp")  # recorded send to ct_a at 10:00
+    event = json.loads(request("ecdsa_signed_timestamp", "bounced", to=A_ADDR)["body"])[0]
+    del event["sg_message_id"]
+    assert receive(s, sendgrid_signed([event])) == 200
+    [entry] = active(s, "hard_bounce")
+    assert entry["contactRef"] == "ct_a" and s.unmatched_email_events == []
+
+
+def test_message_id_less_bounce_for_an_address_we_never_mailed_is_alerted():
+    s = wh_store("ecdsa_signed_timestamp")
+    event = json.loads(request("ecdsa_signed_timestamp", "bounced", to="nobody@elsewhere.example.test")["body"])[0]
+    del event["sg_message_id"]
+    assert receive(s, sendgrid_signed([event])) == 200
+    assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_recent_delivered_for_mail_we_did_not_send_is_not_retried(scheme):
+    s = wh_store(scheme)
+    assert receive(s, request(scheme, "delivered", mid="sbx_not_ours")) == 200
+    assert audit_codes(s) == ["EML-002"]

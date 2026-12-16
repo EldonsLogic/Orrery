@@ -21,7 +21,7 @@ https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-star
 Mailgun https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhook-payloads and
 https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/securing-webhooks.
 Still UNVERIFIED there: SendGrid documents no rule for cutting ``sg_message_id`` back to the X-Message-Id
-(split on the first "." is a heuristic), and whether Mailgun's send API id carries angle brackets (the
+(cut at ".filter", as in the reference's example id), and whether Mailgun's send API id carries angle brackets (the
 webhook samples carry none, so both sides are compared without them, gate.message_key). A suppressing
 event whose message id still fails to match is tied to our own pre-send claim (_unrecorded_send).
 """
@@ -269,7 +269,12 @@ def _parse_postmark(body):
         eid = "%s:%s" % (eid, e.get("ChangedAt"))  # one message can change subscription more than once
         if e["MessageID"] is None:  # documented as nullable here: key on the whole body, never the address itself
             eid = "pm-sub:" + hashlib.sha256(body).hexdigest()[:40]
-    bounce = ("hard" if e.get("Type") == "HardBounce" else "soft") if etype == "bounced" else None
+    bounce = None
+    if etype == "bounced":  # bounce types: https://postmarkapp.com/developer/api/bounce-api (2026-12-16)
+        if e.get("Type") == "Unsubscribe":  # "Unsubscribe or Remove request": an unsubscribe, lifted only by opt-in
+            etype = "unsubscribed"
+        else:
+            bounce = "hard" if e.get("Type") in ("HardBounce", "BadEmailAddress") else "soft"
     return [_event(eid, e["MessageID"], etype, _parse_time(e.get(at)), bounce, None, [e.get("Email"), e.get("Recipient")])]
 
 
@@ -284,7 +289,9 @@ def _parse_sendgrid(body):
         try:
             etype = names.get(e["event"], "unknown")
             bounce = ("hard" if e.get("type") == "bounce" else "soft") if etype == "bounced" else None
-            out.append(_event(e["sg_event_id"], e["sg_message_id"].split(".")[0], etype, _epoch(e.get("timestamp")),
+            mid = e.get("sg_message_id")  # absent on delayed (asynchronous) bounces (SendGrid event reference)
+            mid = mid.split(".filter")[0] if isinstance(mid, str) else None
+            out.append(_event(e["sg_event_id"], mid, etype, _epoch(e.get("timestamp")),
                               bounce, e.get("status") if etype == "bounced" else None, [e.get("email")]))
         except (KeyError, TypeError, AttributeError):
             out.append(None)
@@ -359,11 +366,11 @@ def _process(ctx, ev, dkey):
     mid = ev["providerMessageId"]
     sent = store.get("provider_messages", (tenant, connection, mid)) if mid is not None else None
     if sent is None:
+        if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
+            _audit(ctx, dkey, "EML-002", alert=True)  # never retried: may be mail Seshna did not send (review M3)
+            return
         if mid is not None and occurred is not None and -FUTURE_SKEW < now - occurred < UNKNOWN_MESSAGE_GRACE:
             raise Retry()  # our send record may not be written yet: never ack away a possible suppression
-        if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
-            _audit(ctx, dkey, "EML-002", alert=True)
-            return
         sent = _unrecorded_send(ctx, ev, dkey)
         if sent is None:
             return
@@ -413,23 +420,28 @@ def _unrecorded_send(ctx, ev, dkey):
     The send gate writes a recipient claim (with the address hash) before every provider call, and binds
     it to the message id after the send record is written. An unbound claim of this tenant and connection
     whose address hash matches a recipient the event names, claimed within maxEventAgeHours and not after
-    the event, is that send: recipient and contactRef come
-    from the claim, the body address is only the lookup key (contract 5 rule 2). Several contacts on one
+    the event, is that send: recipient and contactRef come from the claim, the body address is only the
+    lookup key (contract 5 rule 2). A signed event with no message id also searches our recorded sends. Several contacts on one
     address: the address itself is suppressed (contactRef null), no consent is revoked, and it is alerted.
     No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
     """
     store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
     occurred, max_age = ev["occurred"], timedelta(hours=ctx["cap"]["webhook"]["maxEventAgeHours"])
     claims = []
-    # A body without a message id (Postmark SubscriptionChange may have none) or an event time is never
-    # matched: Postmark bodies are not signed, so the event must name a message and fall after the claim.
-    if ev["providerMessageId"] is not None and occurred is not None and occurred <= now + FUTURE_SKEW:
+    # An event needs a time and, if unsigned (Postmark), a message id: a Postmark body without one is
+    # alert-only. A signed event without a message id (a SendGrid delayed bounce) may also match our
+    # recorded sends in the window, since it names no message we could otherwise find (review M1).
+    no_id = ev["providerMessageId"] is None
+    if (occurred is not None and occurred <= now + FUTURE_SKEW
+            and not (no_id and ctx["scheme"] == "basic_auth_ip_allowlist")):
         keys = store.get("hash_keys", tenant) or {}
         hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
-        for k, c in store.items("recipient_claims"):
-            if (k[0] != tenant or not isinstance(c, dict) or c.get("connectionRef") != connection
-                    or c.get("providerMessageId") is not None
-                    or (c.get("addressHashKeyId"), c.get("addressHash")) not in hashes):
+        pool = [(k[0], c) for k, c in store.items("recipient_claims")
+                if isinstance(c, dict) and c.get("connectionRef") == connection and c.get("providerMessageId") is None]
+        if no_id:
+            pool += [(k[0], dict(c, connectionRef=k[1])) for k, c in store.items("provider_messages") if k[1] == connection]
+        for owner, c in pool:
+            if owner != tenant or (c.get("addressHashKeyId"), c.get("addressHash")) not in hashes:
                 continue
             claimed = _parse_time(c.get("claimedAt"))
             if claimed is not None and now - max_age <= claimed and claimed - FUTURE_SKEW <= occurred:

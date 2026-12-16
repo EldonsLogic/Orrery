@@ -254,6 +254,27 @@ def test_interrupt_on_the_sent_row_still_writes_spend_record_failed():
     assert [e["outcome"] for e in sink.rows if e["channel"] == "whatsapp"] == ["attempt", "spend_record_failed"]
 
 
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_interrupt_in_the_extra_charge_still_writes_the_sent_row_and_sends_once(interrupt):
+    sink = FlakySink(0)
+    r = Rig(whatsapp=True, budget=10, audit=sink)
+    r.opt_in("whatsapp")
+    sends = []
+    r.wa.send = lambda m: (sends.append(m), channels.SendResult(message_id="wa-1", cost_units=3))[1]
+
+    def charge(t, u):
+        raise interrupt
+
+    r.budget.charge = charge
+    with pytest.raises(interrupt):
+        r.svc.notify(note())
+    rows = [e for e in sink.rows if e["channel"] == "whatsapp"]
+    assert [e["outcome"] for e in rows] == ["attempt", "sent", "spend_record_failed"]
+    assert rows[1]["message_id"] == "wa-1" and rows[2]["cost_units"] == 2 and r.alerts == []
+    d = by_channel(r.svc.notify(note()))["whatsapp"]  # the redelivery is refused: the message is never sent twice
+    assert d.status == "refused" and d.reason == "duplicate" and len(sends) == 1
+
+
 def test_each_attempt_gets_its_own_idempotency_key():
     r = Rig()
     r.opt_in("push")

@@ -149,18 +149,23 @@ class ChannelService:
             clamped = channel == "whatsapp" and cost > self._cfg.whatsapp_max_cost_units  # alert flag only
         except Exception:
             pass
-        extra, charge_failed = cost - reserved if channel == "whatsapp" else 0, False
-        if extra > 0:  # charged before the audit rows, so a slow or dying audit path never leaves the budget low
-            try:
-                self._spend.charge(n.tenant_id, extra)
-            except Exception:
-                charge_failed = True
+        extra = cost - reserved if channel == "whatsapp" else 0
+        charge_failed = extra > 0  # stays True unless the charge completes, so an interrupt in it is recorded too
         try:
-            self._write_durable(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
-        finally:  # also when an interrupt propagates from the sent row
-            if charge_failed:
-                self._write_durable(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id,
-                                    cost=extra)
+            if extra > 0:  # charged before the audit rows, so a slow or dying audit path never leaves the budget low
+                try:
+                    self._spend.charge(n.tenant_id, extra)
+                    charge_failed = False
+                except Exception:
+                    pass
+        finally:  # the message is out: the sent row is written even when an interrupt propagates from the charge
+            try:
+                self._write_durable(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost,
+                                    clamped=clamped)
+            finally:  # also when an interrupt propagates from the sent row
+                if charge_failed:
+                    self._write_durable(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id,
+                                        cost=extra)
         return Delivery(channel, "sent", None, mid)
 
     def _unclaim(self, n, channel) -> None:

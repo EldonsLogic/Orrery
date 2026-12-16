@@ -1582,6 +1582,15 @@ def test_the_record_lines_need_a_paragraph_of_their_own(tmp_path, para):
     assert p.exclusion_record_problems(c, r, dec)
 
 
+def test_the_approver_and_hash_lines_may_sit_in_separate_paragraphs(tmp_path):
+    c, r, dec = _rec_setup(tmp_path, approved_line=None, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    a = "Excluded markets approved by: eldon, partner"
+    h = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("## Context\n", a + "\n\n" + h + "\n\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec) == []
+
+
 @pytest.mark.parametrize("head", ("Rejected draft, not approved\n---\n\n", "# Appendix: proposed text\n\n",
                                   "### Draft\n\n", "Draft\n===\n\n"))
 def test_the_record_lines_must_sit_before_any_heading_after_the_title(tmp_path, head):

@@ -183,10 +183,11 @@ class Scheduler:
         last = self.ledger.last_attempt(key)
         if last is not None and type(last) is not int:
             raise ReconcileError("ledger time must be integer seconds")
-        # an attempt in another slot is due, a later one included (clock stepped back across a slot, a bad row);
-        # one in this slot is not, even a second ahead (an overlapping tick, or a host whose clock runs ahead)
+        # due if the attempt is in an earlier slot, or two or more slots ahead (clock stepped back, a bad row; the
+        # missed check alerts on a future success). Not due in this slot or the next one: an overlapping tick, or
+        # another host whose clock runs ahead across midnight, already ran it.
         slot = self.config.cadence_seconds
-        return last is None or last // slot != now // slot
+        return last is None or last // slot < now // slot or last // slot > now // slot + 1
 
     def due(self, now: int) -> list[tuple[str, str, str]]:
         """Due jobs. A job whose ledger row cannot be read counts as due: its run reads the row again under the lease,

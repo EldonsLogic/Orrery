@@ -285,7 +285,8 @@ def test_clock_stepped_back_is_due_and_a_future_success_is_missed():
     s.tick()
     clock.t -= 3600  # the clock steps back inside the slot: the job already ran in it
     assert s.due(clock.t) == []
-    assert s.due(clock.t - DAY) == [("t1", "a", "R-PAY")]  # back across a slot: due, never "not yet"
+    assert s.due(clock.t - DAY) == []  # one slot back: another host ahead across midnight already ran it
+    assert s.due(clock.t - 2 * DAY) == [("t1", "a", "R-PAY")]  # further back: due, never "not yet"
     assert s.check_missed() == [("t1", "a", "R-PAY")]  # a future success is never "recent"
     assert alerts.kinds() == ["run_missed"]
 

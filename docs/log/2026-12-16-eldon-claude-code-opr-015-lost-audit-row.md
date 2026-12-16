@@ -24,4 +24,4 @@ Unknown.
 OPR-015: receiver behind `AuditAlert` (page + durable replay), back-off between retries, metering-trust note, adapters pass the idempotency key.
 
 ## Delegated tasks
-- Security review (Sonnet agent, read-only) of the diff: pending at commit time; result below.
+- Security review (Sonnet agent, read-only) of the diff: 0 high, 2 medium, 3 low. Fixed: alert must return literal True and differ from the sink (M); retries capped at 10 and sink/alert time bound documented, back-off left open in section 13 (M); extra cost charged before rows (L); incomplete row keeps validated ids (L); BaseException in sink still alerts then propagates, with no false CRITICAL page and the spend_record_failed row still written (L; second issue found by the Opus advisor). Tests added for each.

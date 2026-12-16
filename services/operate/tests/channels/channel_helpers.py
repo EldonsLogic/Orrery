@@ -21,7 +21,7 @@ class Rig:
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.budget, claims=self.claims, alert=lambda e: self.alerts.append(e))
+            spend=self.budget, claims=self.claims, alert=lambda e: self.alerts.append(e) or True)
         args.update(kw)
         self.svc = ChannelService(**args)
 

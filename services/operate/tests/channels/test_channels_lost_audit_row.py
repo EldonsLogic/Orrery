@@ -98,9 +98,10 @@ def test_alert_failure_falls_back_to_critical_log_and_never_raises(caplog):
     assert attempt["attempt_id"] in msg and "sent" in msg
 
 
-def test_alert_returning_false_also_falls_back_to_log(caplog):
+@pytest.mark.parametrize("answer", [False, None, 1, "ok"])
+def test_alert_not_returning_true_falls_back_to_log(caplog, answer):
     sink = FlakySink(99, {"sent"})
-    r = rig_with(sink, alert=lambda e: False)
+    r = rig_with(sink, alert=lambda e: answer)
     with caplog.at_level(logging.CRITICAL, logger="seshna.channels"):
         r.svc.notify(note())
     assert [rec for rec in caplog.records if rec.levelno == logging.CRITICAL]
@@ -176,7 +177,7 @@ def test_outbound_carries_attempt_id_as_provider_idempotency_key():
     assert "t1" not in key and "u1" not in key and "evt-0001" not in key
 
 
-@pytest.mark.parametrize("bad", [0, -1, True, 2.0, "3", 21])
+@pytest.mark.parametrize("bad", [0, -1, True, 2.0, "3", 11])
 def test_audit_retries_must_be_a_small_positive_int(bad):
     with pytest.raises(ValueError):
         channels.ChannelConfig(platform_domain="app.example.test", audit_retries=bad)
@@ -186,3 +187,78 @@ def test_audit_retries_must_be_a_small_positive_int(bad):
 def test_alert_port_is_required_and_callable(bad):
     with pytest.raises(TypeError):
         Rig(alert=bad)
+
+
+def test_audit_sink_cannot_double_as_the_alert():
+    sink = FlakySink(0)
+    with pytest.raises(TypeError):
+        Rig(audit=sink, alert=sink)
+
+
+def test_extra_whatsapp_cost_is_charged_before_the_sent_row():
+    order = []
+    r = Rig(whatsapp=True, budget=10)
+    r.opt_in("whatsapp")
+    r.wa.send = lambda m: channels.SendResult(message_id="wa-1", cost_units=3)
+    charge = r.budget.charge
+    r.budget.charge = lambda t, u: (order.append("charge"), charge(t, u))
+    r.svc._audit = lambda e: order.append(e["outcome"])
+    r.svc.notify(note())
+    assert order.index("charge") < order.index("sent")
+
+
+def test_row_that_cannot_be_built_is_still_written_with_its_ids():
+    sink = FlakySink(0)
+    r = rig_with(sink)
+
+    def broken(*a):
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "bad")
+
+    real = r.svc._event
+    r.svc._event = lambda *a: real(*a) if a[4] == "attempt" else broken(*a)
+    d = by_channel(r.svc.notify(note()))["push"]
+    assert d.status == "sent"
+    row = [e for e in sink.rows if e["outcome"] == "sent"][0]
+    assert row["row_incomplete"] is True and row["event"] == "channel.notification"
+    assert (row["tenant_id"], row["user_id"], row["event_id"]) == ("t1", "u1", "evt-0001")
+
+
+def test_interrupt_in_the_sink_still_alerts_then_propagates(caplog):
+    class Interrupting(FlakySink):
+        def __call__(self, event):
+            if event["outcome"] == "sent":
+                raise KeyboardInterrupt
+            return super().__call__(event)
+
+    r = rig_with(Interrupting(0))
+    with caplog.at_level(logging.CRITICAL, logger="seshna.channels"), pytest.raises(KeyboardInterrupt):
+        r.svc.notify(note())
+    assert len(r.push.sent) == 1 and len(r.alerts) == 1 and r.alerts[0]["row"]["outcome"] == "sent"
+    assert not [rec for rec in caplog.records if rec.levelno == logging.CRITICAL]  # handed over: no false page
+
+
+def test_interrupt_on_the_sent_row_still_writes_spend_record_failed():
+    class Interrupting(FlakySink):
+        def __call__(self, event):
+            if event["outcome"] == "sent":
+                raise KeyboardInterrupt
+            return super().__call__(event)
+
+    sink = Interrupting(0)
+    r = Rig(whatsapp=True, budget=10, audit=sink)
+    r.opt_in("whatsapp")
+    r.wa.send = lambda m: channels.SendResult(message_id="wa-1", cost_units=3)
+    r.budget.fail_charge = True
+    with pytest.raises(KeyboardInterrupt):
+        r.svc.notify(note())
+    assert [e["outcome"] for e in sink.rows if e["channel"] == "whatsapp"] == ["attempt", "spend_record_failed"]
+
+
+def test_each_attempt_gets_its_own_idempotency_key():
+    r = Rig()
+    r.opt_in("push")
+    r.opt_in("push", user="u2")
+    r.svc.notify(note())
+    r.svc.notify(note(user_id="u2"))
+    keys = [m.idempotency_key for m in r.push.sent]
+    assert len(keys) == 2 and len(set(keys)) == 2 and all(keys)

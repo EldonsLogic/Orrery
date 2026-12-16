@@ -61,7 +61,8 @@ any send; once a send was attempted the claim is kept (at most once)."""
 
 class AuditSink(Protocol):
     """Writes one audit event. It must raise on any failure; a return value of False is also treated as a failure.
-    Any other return value means written."""
+    Any other return value means written. It must return or raise within a bounded time (placeholder 2 seconds):
+    a row after a send is retried up to `audit_retries` times inside `notify`."""
 
     def __call__(self, event: dict) -> object: ...
 
@@ -70,7 +71,9 @@ class AuditAlert(Protocol):
     """Raised when an audit row written after a send attempt (`sent`, `adapter_failed`, `spend_record_failed`) could
     not be written after every retry. `event` is {"event": "channel.audit_lost", "reason": "audit_row_lost",
     "tries": n, "row": <the lost row>}; the row holds ids, codes and a content hash only, never the text or the
-    address, so the receiver (on-call page, durable queue) can replay it into the audit store. It must raise on
-    failure; a return value of False is also treated as a failure, and the service then logs at CRITICAL level."""
+    address, so the receiver (on-call page, durable queue) can replay it into the audit store. It returns the literal
+    True only once the row is durably handed over; any other return or an exception counts as a failure and the
+    service then logs at CRITICAL level. It must not be the audit sink itself. Like the audit sink, it must return
+    or raise within a bounded time (placeholder 2 seconds), because it runs after the send, inside `notify`."""
 
     def __call__(self, event: dict) -> object: ...

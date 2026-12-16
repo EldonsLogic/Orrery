@@ -50,7 +50,7 @@ class ChannelConfig:
     catalog_dir: str | None = None  # web catalog folder; None means web/app/messages in this repo
     whatsapp_max_cost_units: int = 10  # placeholder: a provider-reported WhatsApp cost above it is flagged, not cut
     address_max_len: int = 2048  # placeholder limit on a binding address; each adapter adds its own format check
-    audit_retries: int = 3  # placeholder: tries for a row written after a send attempt before the alert (1 to 20)
+    audit_retries: int = 3  # placeholder: tries for a row written after a send attempt before the alert (1 to 10)
 
     def __post_init__(self):
         cap = self.whatsapp_max_cost_units
@@ -58,8 +58,8 @@ class ChannelConfig:
             raise ValueError("whatsapp_max_cost_units must be a positive int")
         if type(self.address_max_len) is not int or self.address_max_len < 1:
             raise ValueError("address_max_len must be a positive int")
-        if type(self.audit_retries) is not int or not 1 <= self.audit_retries <= 20:
-            raise ValueError("audit_retries must be an int from 1 to 20")
+        if type(self.audit_retries) is not int or not 1 <= self.audit_retries <= 10:
+            raise ValueError("audit_retries must be an int from 1 to 10")
         if not (isinstance(self.platform_domain, str) and _HOST.fullmatch(self.platform_domain)):
             raise ValueError("platform_domain must be a lower-case host name")  # fail at start-up, not per send
 
@@ -71,8 +71,8 @@ class ChannelService:
         # audit: AuditSink; it must raise on failure, and a return of False counts as a failure.
         # alert: AuditAlert port, required and callable (checked here, at start-up): a row lost after a send attempt
         # is retried `audit_retries` times, then alerted, then logged at CRITICAL; it is never silently dropped.
-        if not callable(alert):
-            raise TypeError("alert must be a callable AuditAlert")
+        if not callable(alert) or alert is audit:
+            raise TypeError("alert must be a callable AuditAlert other than the audit sink")
         self._alert = alert
         self._cfg, self._adapters = config, dict(adapters)
         self._consent, self._bindings, self._settings = consent, bindings, settings
@@ -149,13 +149,18 @@ class ChannelService:
             clamped = channel == "whatsapp" and cost > self._cfg.whatsapp_max_cost_units  # alert flag only
         except Exception:
             pass
-        self._write_durable(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
-        extra = cost - reserved if channel == "whatsapp" else 0
-        if extra > 0:
+        extra, charge_failed = cost - reserved if channel == "whatsapp" else 0, False
+        if extra > 0:  # charged before the audit rows, so a slow or dying audit path never leaves the budget low
             try:
                 self._spend.charge(n.tenant_id, extra)
             except Exception:
-                self._write_durable(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id, cost=extra)
+                charge_failed = True
+        try:
+            self._write_durable(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
+        finally:  # also when an interrupt propagates from the sent row
+            if charge_failed:
+                self._write_durable(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id,
+                                    cost=extra)
         return Delivery(channel, "sent", None, mid)
 
     def _unclaim(self, n, channel) -> None:
@@ -269,21 +274,34 @@ class ChannelService:
             event = self._event(n, channel, attempt_id, text, outcome, message_id, consent_id, cost, clamped, at)
             if not at_ok:
                 event["at_unavailable"] = True
-        except Exception:  # cannot happen for a validated notification; keep the ids for the log below
-            event = {"attempt_id": attempt_id, "outcome": outcome, "channel": channel}
-        tries = self._cfg.audit_retries
+        except Exception:  # cannot happen for a validated notification; keep the validated ids
+            event = {"event": "channel.notification", "direction": "out", "attempt_id": attempt_id, "at": at,
+                     "tenant_id": n.tenant_id, "user_id": n.user_id, "event_id": n.event_id, "channel": channel,
+                     "outcome": outcome, "message_id": message_id, "row_incomplete": True}
+        tries, interrupt = self._cfg.audit_retries, None
         for _ in range(tries):
             try:
                 if self._audit(dict(event)) is not False:
                     return
             except Exception:
                 pass
-        try:
-            if self._alert({"event": "channel.audit_lost", "reason": "audit_row_lost", "tries": tries,
-                            "row": dict(event)}) is not False:
-                return
+            except BaseException as e:  # e.g. cancellation: still alert or log the row, then let it through
+                interrupt = e
+                break
+        handed = False
+        try:  # only a literal True counts as handed over
+            handed = self._alert({"event": "channel.audit_lost", "reason": "audit_row_lost", "tries": tries,
+                                  "row": dict(event)}) is True
         except Exception:
             pass
+        except BaseException as e:
+            interrupt = interrupt or e
+        if handed:
+            if interrupt is not None:
+                raise interrupt
+            return
         _LOG.critical("channel audit row lost and alert failed: attempt_id=%s outcome=%s channel=%s tenant_id=%s "
                       "event_id=%s message_id=%s", attempt_id, outcome, channel, event.get("tenant_id"),
                       event.get("event_id"), event.get("message_id"))
+        if interrupt is not None:
+            raise interrupt

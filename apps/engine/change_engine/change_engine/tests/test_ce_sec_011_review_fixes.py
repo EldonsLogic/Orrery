@@ -261,7 +261,8 @@ class TestF1RpcOnAMappedSiteIsRefused(unittest.TestCase):
                 self.assertEqual(bench.db.locks, set())
 
     def test_a_mapped_host_shaped_like_another_tenants_default_site_is_refused(self):
-        """``{"t_alpha": "t-beta.other.test"}`` is a valid map: without the resolver the host reads as ``t_beta``."""
+        """``{"t_alpha": "t-beta.other.test"}`` is a valid map: without the resolver the host maps to no tenant and its
+        identity is its own host name, which the tenant's audit or state evidence shows is another identity."""
         for name in ("property_setter", "workflow", "report", "field"):
             for evidence in ("audit", "state"):
                 with self.subTest(rpc=name, evidence=evidence):

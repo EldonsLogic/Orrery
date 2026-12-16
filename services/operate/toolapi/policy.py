@@ -125,6 +125,20 @@ AGENT_FORBIDDEN_KINDS = {"approve", "reject"}
 AGENT_FORBIDDEN_TOOLS = {"approval.decide", "blueprint.propose_change"}
 MAX_AGENT_RISK = "R3"
 
+# Single source for the platform tools' approval block (OPR-021, ADR-0116 finding 2): the generator writes it and the
+# checker recomputes it, so a stored set cannot carry its own. A name not listed here has no block (None).
+_NO_APPROVAL = {"required": False, "rule": None, "rules": [], "conditional": False, "approver_roles": [],
+                "self_approval": False, "agent_required": False}
+PLATFORM_APPROVAL_FLAGS = {"report.run": {}, "metric.query": {}, "approval.list_mine": {},
+                           "approval.decide": {"agent_required": True},
+                           "blueprint.propose_change": {"required": True, "agent_required": True}}
+
+
+def platform_approval(name: str) -> dict | None:
+    """A fresh copy of the approval block a platform tool must carry, or None for an unknown name."""
+    flags = PLATFORM_APPROVAL_FLAGS.get(name)
+    return None if flags is None else {**_NO_APPROVAL, "rules": [], "approver_roles": [], **flags}
+
 # --- transition kind ------------------------------------------------------------------------------------------------
 # Blueprint 0.2.0 (ADR-0037) has an optional `transitions[].kind` (one of TRANSITION_KINDS, same enum); name
 # tokens from the id only ever add restriction. On stock and ledger entities, without an explicit kind, a transition
@@ -166,6 +180,14 @@ LIMITS = {
     "admin": {"rate_per_minute": 10, "max_rows": 0},
 }
 MEDIUM_BUDGET_VERBS = {"list", "export", "report.run", "metric.query"}
+
+
+def tool_limits(name: str, limits_key: str) -> dict:
+    """The limits a tool carries; `limits_key` is read, export, write or admin. The generator and the checker share it."""
+    out = dict(LIMITS[limits_key])
+    out["token_budget_class"] = ("medium" if name.split(".", 1)[-1] in MEDIUM_BUDGET_VERBS or name in MEDIUM_BUDGET_VERBS
+                                 else "small")
+    return out
 
 # --- display labels (never used for ids) -------------------------------------------------------------------------
 VERB_LABELS = {

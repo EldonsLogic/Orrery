@@ -15,7 +15,8 @@ PR #747 line-by-line delta 5, items 1, 6 and 12 (Eldon chose CHANGE, option B on
 
 ## Decisions
 - None new; Eldon's line-by-line answers (delta 5) and the Fable check (engine code read at frappe v15.126.0, UNVERIFIED on a bench) are the source.
-- Security review (in session, diff only): no High or Medium. `FIELD_NAME` forces lowercase snake case, so no spelling variant of `workflow_state` passes; the adapter always names the workflow field `workflow_state`. Side effect, fail closed: a `via` lookup keyed on `workflow_state` is refused. Still a compile-time gate only; the floor check still trusts the declared `ledgerEffect` (Q-898).
+- Security review (Sonnet, different model, diff only): no High or Medium. Every target path (`_targets`, `check_settings`) reaches `RESERVED_KEYS`; `FIELD_NAME` rejects spelling variants; the four new tests assert the reserved-key message at the exact path. Low: `parent`, `name`, `amended_from`, `idx` and `status` are not reserved (existing, follow-up decision for Eldon); only the literal `workflow_state` is reserved, and the Fable check says the adapter always names the workflow field so (UNVERIFIED here). Side effect, fail closed: a `via` lookup keyed on `workflow_state` is refused. Still a compile-time gate only; the floor check still trusts the declared `ledgerEffect` (Q-898).
+- Item 1: the citation also names delta 5 (source of the `workflow_state` key), beyond the item's exact text.
 
 ## Tokens or cost
 Unknown.

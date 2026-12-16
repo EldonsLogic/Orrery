@@ -221,6 +221,7 @@ def _ledger_problem(record: str | None, row: str | None) -> str | None:
 # The fix hint, chosen by the problem (#747 line-by-line item 14). A refused record wins over a name problem, and a
 # name problem over a rigid field or unknown record.
 HINT_REMOVE = "remove this target, or list the field under unmapped; no mapping may write this record"
+HINT_REMOVE_ENTRY = "remove this record from the entry; no mapping may write this record"
 HINT_NAME = "use the engine's exact field or record name, or list the field under unmapped"
 HINT_SETTING = "reach it through a module setting written by the certified component, or list the field under unmapped"
 
@@ -289,7 +290,7 @@ def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> lis
             refused = refused_record(record)
             if why := refused or name_problem(record):
                 out.append(Issue("CMP-MAP-009", ptr("entities", i),
-                                 f"'{name}' names {record!r}: {why}; {HINT_REMOVE if refused else HINT_NAME}"))
+                                 f"'{name}' names {record!r}: {why}; {HINT_REMOVE_ENTRY if refused else HINT_NAME}"))
         scoped = in_scope(em)
         found: dict[str, list[str]] = {}
         hints: dict[str, set[str]] = {}
@@ -442,6 +443,17 @@ def method_problem(method: Any, mapped: set[str]) -> str | None:
         if record not in mapped:
             return f"a record no entry of this mapping maps ({record!r})"
     return None
+
+
+def method_records(method: str) -> tuple[str, ...]:
+    """The engine records a supported `engineMethod` form names (none for a bare verb or an unsupported form)."""
+    match = next((m for m in (f.fullmatch(method) for f in METHOD_FORMS) if m), None)
+    return match.groups() if match else ()
+
+
+def entry_records(em: dict) -> set[str]:
+    """The engine records a mapping entry writes (none for a platform record)."""
+    return _records(em)
 
 
 def check_operations(mapping: dict) -> list[Issue]:

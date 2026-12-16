@@ -95,3 +95,78 @@ def test_a_method_on_a_refused_record_the_mapping_maps_is_refused(record):
 def test_the_method_hint_names_both_articles_of_the_mapped_document_form():
     from compiler.rigid import METHOD_HINT
     assert "make a <Record>" in METHOD_HINT and "make an <Record>" in METHOD_HINT
+
+
+# Rule 3 (ADR-0027; #747 delta-3 Fable check, open defect 1): every submit or cancel of an entry with a ledger effect
+# carries humanFloor true. CMP-MAP-012, in every environment and status. The check trusts the declared ledgerEffect
+# (Q-898 (2) stays open).
+
+def _floor_issues(mp, environment="sandbox"):
+    return [i.path for i in check_mapping(mp, H.blueprint(), {}, environment) if i.code == "CMP-MAP-012"]
+
+
+def _op(mp, op_id):
+    return next(k for k, o in enumerate(mp["operations"]) if o["id"] == op_id)
+
+
+@pytest.mark.parametrize("op_id", ["submit_delivery", "post_invoice"])
+@pytest.mark.parametrize("environment, status", [("sandbox", "draft"), ("production", "verified")])
+def test_a_posting_submit_without_the_human_floor_is_refused(op_id, environment, status):
+    mp = H.mapping()
+    mp["status"] = status
+    k = _op(mp, op_id)
+    mp["operations"][k]["humanFloor"] = False
+    assert _floor_issues(mp, environment) == [f"/operations/{k}/humanFloor"]
+
+
+@pytest.mark.parametrize("op", [
+    {"blueprintAction": "cancel", "engineMethod": "cancel the Sales Invoice document"},
+    {"blueprintAction": "cancel", "toEntity": "sales_invoice", "engineMethod": "cancel"},
+    {"blueprintAction": "submit", "toEntity": "delivery_note", "engineMethod": "submit"},
+    {"blueprintAction": "post", "engineMethod": "submit the Delivery Note document"},
+    {"blueprintAction": "approve", "toEntity": "sales_order", "engineMethod": "submit the Delivery Note document"},
+    {"blueprintAction": "Submit", "toEntity": "sales_invoice", "engineMethod": "insert"},
+    {"blueprintAction": "submit", "engineMethod": "submit"},
+    {"blueprintAction": "cancel", "engineMethod": "cancel"},
+    # Sonnet security review of this check: an unmapped entity, a child of a posting entry, the source entity.
+    {"blueprintAction": "cancel", "toEntity": "purchase_invoice", "engineMethod": "cancel"},
+    {"blueprintAction": "submit", "toEntity": "delivery_note_line", "engineMethod": "submit"},
+    {"blueprintAction": "cancel", "fromEntity": "sales_invoice", "toEntity": "sales_order", "engineMethod": "cancel"},
+], ids=["cancel_by_method", "cancel_by_entity", "plain_submit_to_entity", "other_action_submits",
+        "entity_and_method_differ", "action_case", "unresolved_submit", "unresolved_cancel", "unmapped_entity",
+        "child_of_posting_entry", "from_posting_entity"])
+def test_a_posting_or_unresolved_submit_or_cancel_without_the_human_floor_is_refused(op):
+    mp = H.mapping()
+    mp["operations"].append(dict({"id": "extra", "idempotencyKeyParts": ["tenant"], "humanFloor": False}, **op))
+    k = len(mp["operations"]) - 1
+    assert _floor_issues(mp) == [f"/operations/{k}/humanFloor"]
+    mp["operations"][k]["humanFloor"] = True
+    assert _floor_issues(mp) == []
+
+
+def test_an_entry_on_a_posting_record_that_declares_no_effect_still_needs_the_floor():
+    """Sonnet security review: a second entry on Sales Invoice declaring ledgerEffect none, submitted by toEntity."""
+    mp = H.mapping()
+    invoice = next(em for em in mp["entities"] if em["blueprintEntity"] == "sales_invoice")
+    mp["entities"].append(dict(invoice, blueprintEntity="credit_note", ledgerEffect="none"))
+    mp["operations"].append({"id": "extra", "blueprintAction": "submit", "toEntity": "credit_note",
+                             "engineMethod": "submit", "idempotencyKeyParts": ["tenant"], "humanFloor": False})
+    assert _floor_issues(mp) == [f"/operations/{len(mp['operations']) - 1}/humanFloor"]
+
+
+@pytest.mark.parametrize("op", [
+    {"blueprintAction": "submit", "engineMethod": "submit the Sales Order document"},
+    {"blueprintAction": "cancel", "toEntity": "sales_order", "engineMethod": "cancel"},
+    {"blueprintAction": "create", "toEntity": "sales_invoice",
+     "engineMethod": "mapped document: make a Sales Invoice from the Delivery Note, with stock update switched off"},
+], ids=["no_ledger_effect", "no_ledger_effect_by_entity", "draft_of_a_posting_record"])
+def test_an_operation_that_posts_nothing_needs_no_human_floor(op):
+    mp = H.mapping()
+    mp["operations"].append(dict({"id": "extra", "idempotencyKeyParts": ["tenant"], "humanFloor": False}, **op))
+    assert _floor_issues(mp) == []
+
+
+@pytest.mark.parametrize("name, mapping", _all_mappings(), ids=[n for n, _ in _all_mappings()])
+def test_every_example_carries_the_human_floor_where_rule_3_asks(name, mapping):
+    from compiler.mapping import _check_human_floor
+    assert _check_human_floor(mapping) == []

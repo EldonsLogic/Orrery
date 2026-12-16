@@ -14,7 +14,8 @@ all equal) are followed by hand up to MAX_REDIRECTS, and a redirect to any other
 check with a failure, so the secret header never reaches another origin.
 
 Usage: python3 scripts/check_preview_engine_markers.py URL [--bypass-env NAME] [--max-assets N]
-Exit: 0 clean; 1 load failure or engine marker; 2 preview is protected and no secret was given.
+Exit: 0 clean; 1 load failure, engine marker, refused redirect or a secret that may not be sent
+to this URL; 2 preview is protected and no secret was given.
 """
 import argparse
 import os
@@ -32,6 +33,8 @@ PREVIEW_SUFFIX = ".vercel.app"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 REDIRECTS = (301, 302, 303, 307, 308)
 MAX_REDIRECTS = 5
+MAX_BYTES = 5_000_000
+_PLAIN_NETLOC = re.compile(r"^(?:[a-z0-9.-]+|\[::1\])(?::[0-9]{1,5})?$", re.I)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -115,30 +118,40 @@ def _origin(url):
     return scheme, (p.hostname or ""), port or {"https": 443, "http": 80}.get(scheme)
 
 
-def may_send_secret(url):
-    """The bypass secret goes only over https to a host ending in PREVIEW_SUFFIX."""
-    p = urllib.parse.urlsplit(url)
-    host = (p.hostname or "").rstrip(".")
-    return p.scheme == "https" and host.endswith(PREVIEW_SUFFIX) and len(host) > len(PREVIEW_SUFFIX)
-
-
 def is_allowed_url(url):
-    """https anywhere, or plain http only to an exact local host (no prefix tricks, no userinfo)."""
+    """https anywhere, or plain http only to an exact local host. The host part must be plain
+    (letters, digits, dots, hyphens, optional port): no userinfo, escapes or backslashes that
+    urllib and the resolver could read differently from urlsplit."""
     p = urllib.parse.urlsplit(url)
-    if p.username is not None or p.password is not None or not p.hostname or _origin(url) is None:
+    if not _PLAIN_NETLOC.match(p.netloc) or not p.hostname or _origin(url) is None:
         return False
     return p.scheme == "https" or (p.scheme == "http" and p.hostname in LOCAL_HOSTS)
 
 
+def may_send_secret(url):
+    """The bypass secret goes only over https to a host ending in PREVIEW_SUFFIX (or over http to
+    an exact local host, for local runs and tests)."""
+    if not is_allowed_url(url):
+        return False
+    p = urllib.parse.urlsplit(url)
+    host = p.hostname.rstrip(".")
+    if p.scheme == "http":
+        return True  # is_allowed_url admits http only for LOCAL_HOSTS
+    return host.endswith(PREVIEW_SUFFIX) and len(host) > len(PREVIEW_SUFFIX)
+
+
 def _fetch_once(url, bypass):
+    """One request, no redirects. A URL that is not allowed is never requested (HTTP 0)."""
+    if not is_allowed_url(url):
+        return 0, [], ""
     req = urllib.request.Request(url, headers={"User-Agent": "seshna-preview-smoke/1"})
-    if bypass:
+    if bypass and may_send_secret(url):
         req.add_header(BYPASS_HEADER, bypass)
     try:
         with _OPENER.open(req, timeout=TIMEOUT) as r:
-            return r.status, r.getheaders(), r.read().decode("utf-8", "replace")
+            return r.status, r.getheaders(), r.read(MAX_BYTES).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return e.code, list(e.headers.items()), e.read().decode("utf-8", "replace")
+        return e.code, list(e.headers.items()), e.read(MAX_BYTES).decode("utf-8", "replace")
 
 
 def fetch(url, bypass=None):
@@ -193,8 +206,9 @@ def main(argv=None, fetcher=fetch):
         return 1
     secret = os.environ.get(a.bypass_env) or None
     if secret and not may_send_secret(a.url):
-        print(f"NOTE: bypass secret not sent: URL is not https on a *{PREVIEW_SUFFIX} host")
-        secret = None
+        print(f"FAIL: bypass secret is set but not sent: URL is not https on a *{PREVIEW_SUFFIX} host")
+        print("FAILED")
+        return 1
     code, problems = run(a.url, secret, a.max_assets, fetcher)
     for p in problems:
         print(f"FAIL: {p}" if code else f"NOTE: {p}")

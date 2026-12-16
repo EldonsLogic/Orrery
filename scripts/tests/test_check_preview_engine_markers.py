@@ -173,6 +173,20 @@ class SecretScope(unittest.TestCase):
         self.assertFalse(m.may_send_secret("https://evil.example/"))
         self.assertFalse(m.may_send_secret("https://vercel.app.evil.example/"))
         self.assertFalse(m.may_send_secret("https://evilvercel.app/"))
+        self.assertFalse(m.may_send_secret("https://.vercel.app/"))
+        self.assertTrue(m.may_send_secret("http://127.0.0.1:8000/"))
+
+    def test_odd_hosts_never_requested(self):
+        for url in ("https://evil.com\\@a.vercel.app/", "https://evil.com%23.vercel.app/",
+                    "https://evil.com%2f.vercel.app/", "https://u:p@a.vercel.app/"):
+            self.assertFalse(m.is_allowed_url(url), url)
+            self.assertEqual(m.fetch(url, "s3cret")[0], 0, url)
+
+    def test_secret_for_other_host_fails_closed(self):
+        import os
+        os.environ["SMOKE_TEST_SECRET"] = "s3cret"
+        self.addCleanup(os.environ.pop, "SMOKE_TEST_SECRET")
+        self.assertEqual(m.main(["https://seshna.example/", "--bypass-env", "SMOKE_TEST_SECRET"]), 1)
 
     def test_localhost_prefix_trick_rejected(self):
         self.assertEqual(m.main(["http://localhost.evil.example/"]), 1)

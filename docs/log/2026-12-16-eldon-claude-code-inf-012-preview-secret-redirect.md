@@ -13,7 +13,7 @@ The agent-buildable part of INF-012 (was QA-037, #490 line-by-line item 18): the
 - scripts/tests/test_check_preview_engine_markers.py: real-HTTP tests on two local servers (secret not sent to the other origin, off-origin redirect fails, same-origin redirect followed, loop capped) and tests for the secret scope and the localhost prefix trick.
 
 ## Delegated tasks
-- Security review (Sonnet, different model): result recorded below.
+- Security review (Sonnet, different model): no high or medium findings; redirect handling confirmed (urllib raises HTTPError on every 3xx, nothing re-sent). Fixed in this PR: (1) every hop and asset URL must pass a strict host check (no userinfo, `%` escapes or backslashes that urllib and the resolver read differently from urlsplit), else it is never requested; (2) `_fetch_once` re-checks the secret scope itself; (3) a set secret that may not be sent to the URL now exits 1 instead of a green "not checked"; (6) response reads capped at 5 MB. Not changed: (4) any `*.vercel.app` host is accepted, as the row specifies (needs a write-access dispatcher); (5) assets after a same-origin redirect resolve against the first URL (nit, no leak); (7) a cross-origin SSO redirect now exits 1 instead of 2 (fails closed).
 
 ## Decisions
 - Off-origin redirects fail closed instead of being followed without the header: a preview that redirects elsewhere is not the preview under test.

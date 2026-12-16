@@ -559,7 +559,7 @@ ELSEWHERE = _field("note", None, via={"engineDocType": "Sales Order", "engineFie
 @pytest.mark.parametrize("change, where", [
     (_gl_master([_field("debit", "debit")]), ["gl_row:", "gl_row:fields/0"]),
     (_gl_master([ELSEWHERE]), ["gl_row:"]),
-    (_sales_order_field(engineRow="GL Entry", engineField="debit"), ["sales_order:fields/0"]),
+    (_sales_order_field(engineRow="GL Entry", engineField="debit"), ["sales_order:", "sales_order:fields/0"]),
     (_sales_order_field(engineField=None, via={"engineDocType": "GL Entry", "engineField": "debit", "key": {}}),
      ["sales_order:fields/0"]),
     (_sales_order_field(engineField=None, via={"engineDocType": "Stock Ledger Entry", "engineField": "remarks",
@@ -573,7 +573,7 @@ ELSEWHERE = _field("note", None, via={"engineDocType": "Sales Order", "engineFie
      ["gl_row:", "gl_line:parent/engineField", "gl_line:fields/0"]),
     (lambda mp: _entry(mp, "sales_order").update(engineRows=[{"engineDocType": "GL Entry", "engineField": "gl"}]),
      ["sales_order:"]),
-    (_sales_order_field(engineRow="Gl Entry", engineField="debit"), ["sales_order:fields/0"]),
+    (_sales_order_field(engineRow="Gl Entry", engineField="debit"), ["sales_order:", "sales_order:fields/0"]),
     (_sales_order_field(engineField=None, via={"engineDocType": "gl_entry", "engineField": "debit", "key": {}}),
      ["sales_order:fields/0"]),
 ], ids=["master_with_field", "master_with_only_a_via_field", "engine_row", "via_gl", "via_stock_ledger", "via_payment_ledger",
@@ -602,9 +602,11 @@ def test_l5_a_ledger_record_is_refused_in_a_multi_record_entry(change):
 
 
 @pytest.mark.parametrize("set_by", ["adapter", "certified_component"])
-def test_l5_no_setting_reaches_a_ledger_record_whoever_writes_it(set_by):
+@pytest.mark.parametrize("target", [{"engineDocType": "Stock Ledger Entry", "engineField": "remarks"},
+                                    {"engineDocType": "Work Order", "engineField": "doctype"}], ids=["ledger", "doctype"])
+def test_l5_no_setting_reaches_a_ledger_record_whoever_writes_it(set_by, target):
     bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == set_by)["engineTargets"].append(
-        {"engineDocType": "Stock Ledger Entry", "engineField": "remarks"}))
+        target))
     assert _hits(_issues(bad), "CMP-MAP-011")
 
 
@@ -615,3 +617,25 @@ def test_l5_the_golden_exception_does_not_reach_a_ledger_record(monkeypatch):
     j = _entry(mp, "item")["fields"].index(_item_field(mp, "cost_price"))
     _entry(mp, "item")["fields"][j].update(engineRow="GL Entry")
     assert _at(mp, "item") + f"fields/{j}" in _hits(_golden_issues(mp))
+
+
+# L5 security review (Sonnet): an engineRow with no field, a lookalike row type, and the engine's reserved keys.
+
+@pytest.mark.parametrize("change, where", [
+    (_sales_order_field(engineRow="GL Entry", engineField=None), "sales_order:"),
+    (lambda mp: _entry(mp, "sales_order").update(engineRows=[{"engineDocType": "GL Еntry", "engineField": "gl"}]),
+     "sales_order:"),
+    (lambda mp: _entry(mp, "sales_order").update(engineRows=[{"engineDocType": "GL＠Entry", "engineField": "gl"}]),
+     "sales_order:"),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Sales Order", "engineField": "remarks",
+                                               "key": {"doctype": "GL Entry"}}), "sales_order:fields/0"),
+    (_sales_order_field(engineField="doctype"), "sales_order:fields/0"),
+    (_sales_order_field(engineField="parenttype"), "sales_order:fields/0"),
+    (_sales_order_field(engineField="parentfield"), "sales_order:fields/0"),
+], ids=["engine_row_with_no_field", "cyrillic_row_type", "fullwidth_row_type", "doctype_via_key", "doctype_field",
+        "parenttype_field", "parentfield_field"])
+def test_l5_security_review_cases_are_refused(change, where):
+    mp = H.mapping()
+    change(mp)
+    name, suffix = where.split(":")
+    assert (_at(mp, name) + suffix).rstrip("/") in _hits(_golden_issues(mp))

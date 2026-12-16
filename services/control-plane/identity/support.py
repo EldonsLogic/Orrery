@@ -7,7 +7,9 @@ a grant for themselves. Every step lands in the tenant-visible audit."""
 
 import hashlib
 import json
+import re
 import secrets
+import unicodedata
 from typing import Callable, Optional
 
 from .errors import IdentityError
@@ -21,27 +23,38 @@ MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
 APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
+# bidi override, embedding and isolate characters: they make text read differently
+# from what it holds, so the approver could agree to something else (M1, SEC-026)
+_BIDI_CONTROLS = frozenset(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+_SCOPE_ITEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")  # a plain permission id
 
 
 def support_grant_digest(grant: SupportGrant) -> str:
     """SHA-256 (hex) of what the approver is shown and agrees to: the grant id, the
     staff member, the tenant, the reason, the scope, the request time and the
     duration. The client computes it from the grant it displays, to mint the
-    ticket; `approve` recomputes it from the stored grant, never from the caller."""
+    ticket; `approve` recomputes it from the stored grant, never from the caller.
+
+    Exact encoding: the JSON array
+    `["support.grant/v1", grant_id, staff_id, tenant_id, reason, [scope...],
+    requested_at, duration]` with no whitespace (separators `,` and `:`), non-ASCII
+    text written as raw UTF-8 (`ensure_ascii=False`), the scope items sorted by code
+    point, `requested_at` and `duration` as JSON integers; the hash is over the UTF-8
+    bytes. A fixed example with Arabic text is pinned in
+    `tests/identity/test_sec026_stepup_approvals.py::test_digest_fixed_vector`."""
     body = ["support.grant/v1", grant.grant_id, grant.staff_id, grant.tenant_id, grant.reason,
             sorted(grant.scope), grant.requested_at, grant.duration]
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _utf8(text: str) -> bool:
-    """True when `text` encodes as UTF-8 (no lone surrogates), so the grant digest
-    can always be computed at approve."""
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+def _reason_ok(text: str) -> bool:
+    """`text` (already stripped) has no control character, no lone surrogate (so the
+    grant digest can always be computed at approve) and no bidi override, embedding
+    or isolate character. Marks used in ordinary Arabic typing (U+200F, U+200C) and
+    non-breaking spaces are kept."""
+    return not any(unicodedata.category(ch) in ("Cc", "Cs") or ch in _BIDI_CONTROLS
+                   for ch in text)
 
 
 def _pending_live(grant, now) -> bool:
@@ -91,11 +104,10 @@ class SupportGrantService:
         with self.idn.decision("support.request", Realm.STAFF, None, tenant_id) as ctx:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
-            if (not isinstance(reason, str) or not reason.strip()
-                    or len(reason) > MAX_REASON_LEN
-                    or not reason.isprintable() or not _utf8(reason)
+            reason = reason.strip() if isinstance(reason, str) else None
+            if (not reason or len(reason) > MAX_REASON_LEN or not _reason_ok(reason)
                     or not isinstance(scope, frozenset) or not scope
-                    or not all(isinstance(s, str) and s and _utf8(s) for s in scope)
+                    or not all(isinstance(s, str) and _SCOPE_ITEM.fullmatch(s) for s in scope)
                     or isinstance(duration, bool) or not isinstance(duration, int)
                     or not 0 < duration <= MAX_SUPPORT_SECONDS):
                 raise IdentityError("IDN-043")
@@ -105,7 +117,7 @@ class SupportGrantService:
             # count and insert in one atomic repository step, so concurrent requests
             # cannot each see room under the cap
             if not self.idn.repo.put_grant_if_under_cap(
-                    SupportGrant(grant_id, staff.subject, tenant_id, reason.strip(), scope,
+                    SupportGrant(grant_id, staff.subject, tenant_id, reason, scope,
                                  now, duration), MAX_PENDING, now, PENDING_TTL):
                 raise IdentityError("IDN-045")
             return grant_id
@@ -140,8 +152,10 @@ class SupportGrantService:
                 raise IdentityError("IDN-040")
             if self._step_up is None:
                 raise IdentityError("IDN-064")
-            self._step_up(approver, step_up_ticket, APPROVE_ACTION, grant_id,
-                          support_grant_digest(grant))
+            # only a redeemer that returns None (and does not raise) approves
+            if self._step_up(approver, step_up_ticket, APPROVE_ACTION, grant_id,
+                             support_grant_digest(grant)) is not None:
+                raise IdentityError("IDN-064")
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(

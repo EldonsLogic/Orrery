@@ -3,10 +3,13 @@ ticket bound to this session, the action `support.approve`, the grant id and the
 digest of the stored grant. Everything else is refused, against the real MfaService."""
 
 import dataclasses
+import hashlib
+from types import SimpleNamespace
 
 import pytest
 
 from identity import GrantStatus, IdentityError, SupportGrantService
+from identity.models import SupportGrant
 from identity.support import APPROVE_ACTION, support_grant_digest
 
 SCOPE = frozenset({"read:invoices"})
@@ -120,19 +123,42 @@ def test_role_checked_before_ticket_spent(s):
 
 
 def test_empty_session_id_never_binds(s):
-    """Verified claims cannot carry a blank session id, so the empty-session guards in
-    step_up_for and redeem_step_up are defence in depth, unreachable from them today."""
-    import dataclasses as dc
+    """Verified claims cannot carry a blank session id; the guards in step_up_for and
+    redeem_step_up refuse one anyway (defence in depth), before any ticket work."""
     owner = s.claims("p-owner")
-    assert code(lambda: dc.replace(owner, session_id="")) == "IDN-006"
+    assert code(lambda: dataclasses.replace(owner, session_id="")) == "IDN-006"
+    stand_in = SimpleNamespace(realm=owner.realm, subject=owner.subject, tenant=owner.tenant,
+                               kind=owner.kind, session_id="")
+    svc = s.mfa.svc
+    assert code(lambda: svc.step_up_for(stand_in, "000000", APPROVE_ACTION, "g-1",
+                                        "0" * 64)) == "IDN-065"
+    taken = []
+    svc._caller = lambda claims: (claims.realm, claims.subject)
+    svc.factors.take_step_up = lambda h: taken.append(h)
+    assert code(lambda: svc.redeem_step_up(stand_in, "t" * 64, APPROVE_ACTION, "g-1",
+                                           "0" * 64)) == "IDN-065"
+    assert taken == []  # refused before the ticket store is touched
 
 
-def test_redeem_audit_names_the_grant(s):
+def test_grant_and_redeem_audit_name_the_grant(s):
+    """Audit detail is capped at 200 characters; `support.approve` plus a 22-character
+    grant id fits, so both events name the grant."""
     gid = request(s)
     owner = s.claims("p-owner")
     s.support.approve(owner, gid, s.ticket(owner, gid))
-    ev = [e for e in s.audit.events() if e.action == "mfa.step_up_redeem"][-1]
-    assert ev.decision == "allow" and gid in ev.detail
+    for action in ("mfa.step_up_grant", "mfa.step_up_redeem"):
+        ev = [e for e in s.audit.events() if e.action == action][-1]
+        assert ev.decision == "allow" and ev.detail == f"{APPROVE_ACTION} {gid}"
+
+
+def test_redeemer_result_other_than_none_refused(s):
+    """Only a redeemer that returns None (and does not raise) lets the approval through."""
+    gid = request(s)
+    owner = s.claims("p-owner")
+    for result in (False, True, 0, "ok"):
+        svc = SupportGrantService(s.idn, step_up=lambda *a, r=result: r)
+        assert code(lambda: svc.approve(owner, gid, "t")) == "IDN-064"
+    assert s.repo.get_grant(gid).status is GrantStatus.PENDING
 
 
 def test_no_redeemer_fails_closed(s):
@@ -155,11 +181,47 @@ def test_digest_is_stable_and_covers_the_payload(s):
     assert APPROVE_ACTION == "support.approve"
 
 
+def test_digest_fixed_vector():
+    """Clients must reproduce this exactly: compact JSON, unescaped UTF-8, scope sorted by
+    code point. The expected hex was computed outside Python from the bytes below."""
+    reason = "تذكرة العميل\u200f 12"
+    g = SupportGrant("g-1", "s-1", "t-a", reason,
+                     frozenset({"read:invoices", "blueprint.migrate"}), 1000, 3600)
+    canonical = ('["support.grant/v1","g-1","s-1","t-a","' + reason
+                 + '",["blueprint.migrate","read:invoices"],1000,3600]')
+    assert hashlib.sha256(canonical.encode("utf-8")).hexdigest() == support_grant_digest(g)
+    assert support_grant_digest(g) == (
+        "2c233b7ed365828061fc580a3bfeed422c8688d924ba0be69ef00b336ea1a792")
+
+
+def test_arabic_reason_with_direction_marks_accepted(s):
+    """Ordinary Arabic typing: a right-to-left mark (U+200F), a zero-width non-joiner
+    (U+200C), a non-breaking space and a trailing newline. Stored stripped, approvable."""
+    reason = "طلب دعم\u200f للعميل\u200cرقم\u00a012\n"
+    gid = request(s, reason=reason)
+    g = s.repo.get_grant(gid)
+    assert g.reason == reason.strip()
+    owner = s.claims("p-owner")
+    assert s.support.approve(owner, gid, s.ticket(owner, gid)).status is GrantStatus.APPROVED
+
+
 def test_unencodable_or_unprintable_reason_refused(s):
-    """The digest must always be computable at approve: a lone surrogate or a control
-    character in the reason, or a lone surrogate in a scope item, is refused at request."""
+    """The digest must always be computable at approve, and what the approver reads must
+    be what was typed: a lone surrogate, a control character inside the text or a bidi
+    override, embedding or isolate character is refused at request (IDN-043)."""
     staff = s.staff_claims()
-    for reason in ("\ud800", "ok \udfff", "line\nbreak", "bell\x07"):
+    for reason in ("\ud800", "ok \udfff", "line\nbreak", "bell\x07", "x\x7f",
+                   *(f"pay {chr(c)} 12" for c in range(0x202A, 0x202F)),
+                   *(f"ok {chr(c)}x" for c in range(0x2066, 0x206A))):
         assert code(lambda: s.support.request(staff, "t-a", reason, SCOPE, 3600)) == "IDN-043"
-    assert code(lambda: s.support.request(staff, "t-a", "ok", frozenset({"read\ud800"}),
-                                          3600)) == "IDN-043"
+    assert s.support.request(staff, "t-a", " " + "x" * 500 + "\n", SCOPE, 60)  # length after strip
+
+
+def test_scope_items_are_plain_permission_ids(s):
+    staff = s.staff_claims()
+    for item in ("read\ud800", "read:\u202einvoices", "read invoices", "read\n", "قراءة",
+                 "", "x" * 129, ".read"):
+        assert code(lambda: s.support.request(staff, "t-a", "ok", frozenset({item}),
+                                              3600)) == "IDN-043"
+    for item in ("read", "read:invoices", "blueprint.migrate", "team_reviewer", "a-b"):
+        assert s.support.request(staff, "t-a", "ok", frozenset({item}), 60)

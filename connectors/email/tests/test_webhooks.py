@@ -669,3 +669,18 @@ def test_recent_delivered_for_mail_we_did_not_send_is_not_retried(scheme):
     s = wh_store(scheme)
     assert receive(s, request(scheme, "delivered", mid="sbx_not_ours")) == 200
     assert audit_codes(s) == ["EML-002"]
+
+
+def test_complaint_revokes_the_send_country_as_well_as_the_contacts_current_one():
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s.contacts[(T, "ct_a")]["country"] = "AE"
+    assert receive(s, request("hmac_sha256_timestamp_token", "complained")) == 200
+    assert {c["country"] for c in s.consents if c["status"] == "revoked" and c["contactRef"] == "ct_a"} == {"SA", "AE"}
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_applied_event_is_audited(scheme):
+    s = wh_store(scheme)
+    assert receive(s, request(scheme, "bounced")) == 200
+    [row] = [a for a in s.audit if a.get("code") == "applied"]
+    assert row["dedupKey"].startswith("sha256:") and row["tenantId"] == T

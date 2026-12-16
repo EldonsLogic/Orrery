@@ -386,12 +386,17 @@ def _process(ctx, ev, dkey):
     contact_ref = sent["contactRef"]
     contact = store.get("contacts", (tenant, contact_ref)) or {}
     country = contact.get("country") or sent["country"]
+    # The contact's current country and the country the mail was sent for are both revoked (review L4).
+    countries = [country] + ([sent["country"]] if sent["country"] not in (None, country) else [])
     if etype in REVOKES and occurred is not None:
-        opt_ins = [when(c["capturedAt"]) for c in store.rows("consents")
-                   if (c.get("tenantId"), c.get("contactRef"), c.get("channel"), c.get("country"), c.get("purpose"),
-                       c.get("status"), c.get("capturedBy")) == (tenant, contact_ref, "email", country, "marketing",
-                                                                 "granted", "contact")]
-        if opt_ins and occurred < max(opt_ins):
+        def stale(cty):
+            opt_ins = [when(c["capturedAt"]) for c in store.rows("consents")
+                       if (c.get("tenantId"), c.get("contactRef"), c.get("channel"), c.get("country"),
+                           c.get("purpose"), c.get("status"), c.get("capturedBy"))
+                       == (tenant, contact_ref, "email", cty, "marketing", "granted", "contact")]
+            return bool(opt_ins) and occurred < max(opt_ins)
+        countries = [cty for cty in countries if not stale(cty)]
+        if not countries:
             _audit(ctx, dkey, "stale_revoke")  # a late revoke never cancels the contact's newer opt-in
             return
     suffix = dkey[len("sha256:"):][:32]
@@ -409,9 +414,12 @@ def _process(ctx, ev, dkey):
         event["suppressionId"] = _suppress(store, tenant, sent, reason, scope, "sup_" + suffix, event["eventId"], now)
         if revoked_by:
             event["unsubscribeSource"] = "provider" if etype == "unsubscribed" else None
-            event["consentRevocationRef"] = _revoke(store, tenant, contact_ref, country, revoked_by, "cns_" + suffix, now)
+            refs = [_revoke(store, tenant, contact_ref, cty, revoked_by, "cns_" + suffix + ("" if i == 0 else "_" + cty),
+                            now) for i, cty in enumerate(countries)]
+            event["consentRevocationRef"] = refs[0]
     if not any(e.get("eventId") == event["eventId"] and e.get("tenantId") == tenant for e in store.rows("delivery_events")):
         store.append("delivery_events", {k: v for k, v in event.items() if v is not None})
+    _audit(ctx, dkey, "applied")  # one audit record per applied webhook event (contract section 12, review L5)
 
 
 def _unrecorded_send(ctx, ev, dkey):

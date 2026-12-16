@@ -279,3 +279,101 @@ def test_end_to_end_with_classify_opens_one_proposal_per_fact():
     clock.t += DAY
     s.tick()
     assert len(s.approvals.proposals) == 1
+
+
+# --- review fixes (Sonnet security review) --------------------------------------------------------------------
+def test_clock_stepped_back_is_due_and_a_future_success_is_missed():
+    s, clock, alerts = _setup()
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    s.tick()
+    clock.t -= 3600  # the clock steps back: the last attempt now lies in the future
+    assert s.due(clock.t) == [("t1", "a", "R-PAY")]
+    assert s.check_missed() == [("t1", "a", "R-PAY")]  # a future success is never "recent"
+    assert alerts.kinds() == ["run_missed"]
+
+
+def test_a_broken_ledger_row_does_not_stop_other_tenants():
+    class Ledger(FakeRunLedger):
+        def last_attempt(self, key):
+            if key[0] == "t1":
+                raise KeyError(key)
+            return super().last_attempt(key)
+
+        def last_success(self, key):
+            if key[0] == "t1":
+                raise KeyError(key)
+            return super().last_success(key)
+    clock, alerts = Clock(), Alerts()
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), alerts, clock)
+    good, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", good)
+    s.enrol("t2", "a", "R-PAY", good)
+    assert s.tick()[("t2", "a", "R-PAY")] == "ok"
+    assert s.check_missed() == [("t1", "a", "R-PAY")]  # unreadable counts as missed
+
+
+def test_failed_ledger_enrol_leaves_no_half_enrolled_job():
+    class Ledger(FakeRunLedger):
+        def enrol(self, key, at):
+            raise OSError
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), Alerts(), Clock())
+    collect, _ = _findings([])
+    with pytest.raises(OSError):
+        s.enrol("t1", "a", "R-PAY", collect)
+    assert s.due(0) == [] and s.tick() == {}
+
+
+def test_proposals_are_fenced_by_the_lease():
+    s, clock, alerts = _setup(grace_seconds=0)
+    fact = rc.ProviderFact("t1", "a", "capture", "ch_1", "ref_1", 500, "SAR", True, True, clock.t - 10)
+
+    real_append = s.journal.append
+
+    def append_then_lose(tenant_id, account, head, entry):  # the lease ends right after the journal append
+        seq = real_append(tenant_id, account, head, entry)
+        clock.t += CFG.lease_ttl_seconds + 1
+        return seq
+    s.journal.append = append_then_lose
+
+    def pay(ctx):
+        return rc.classify(ctx.tenant_id, ctx.account, [fact], {}, {}, {"ref_1": "applied"}, ctx.now,
+                           ctx.grace_seconds, ctx.skew_seconds, ctx.state)
+    s.enrol("t1", "a", "R-PAY", pay)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed"}
+    assert s.approvals.proposals == {}
+
+
+def test_fenced_approvals_refuse_another_tenant():
+    lease, clock = FakeLease(), Clock()
+    token = lease.acquire("t1", "a", clock.t, 10)
+    fence = sc.FencedJournal(FakeJournal(), lease, token, "t1", "a", clock)
+    approvals = FakeApprovals()
+    with pytest.raises(rc.ReconcileError):
+        sc.FencedApprovals(approvals, fence, "t1").propose("t2", "prop_x", {})
+    assert approvals.proposals == {}
+
+
+def test_lost_missed_alert_is_reported_for_escalation():
+    clock = Clock()
+
+    def bad_alert(kind, detail):
+        raise OSError
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger(), bad_alert, clock)
+    collect, _ = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    clock.t += DAY * 2
+    assert s.check_missed() == s.alert_lost == [("t1", "a", "R-PAY")]
+
+
+def test_one_module_settling_a_key_does_not_clear_another_modules_aged_item():
+    s, clock, alerts = _setup(max_age_seconds=0)
+    bad, _ = _findings([rc.MISMATCH])
+    good, _ = _findings([rc.MATCHED])  # same key "k:0" on the same chain
+    s.enrol("t1", "a", "R-PAY", bad)
+    s.enrol("t1", "a", "R-MAP", good)
+    s.tick()
+    clock.t += DAY
+    alerts.clear()
+    s.tick()
+    assert alerts.kinds().count("aged_discrepancy") == 1  # R-MAP's match on k:0 does not clear R-PAY's

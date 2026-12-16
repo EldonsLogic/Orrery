@@ -8,7 +8,9 @@ for a cadence plus a tolerance; it is separate so a watchdog can call it while t
 
 Thresholds are founder decisions (section 8 point 1, still open). `ScheduleConfig` defaults are placeholders on the
 cautious side: a wrong value gives a human an extra alert or a refused run, never a silent miss.
-Not built here: a real lease store, a durable run ledger, tenant time zones for the nightly slot, the
+A real lease store must enforce the fencing token inside the append transaction (here the check and the append
+are two calls, so a lease can expire between them; compare-and-append still stops a fork), use its own clock and
+random tokens. Not built here: a real lease store, a durable run ledger, tenant time zones for the nightly slot, the
 `journal_head` audit entry at the end of a run (section 6.3, SEC-040) and the money-kill read-only mode."""
 from __future__ import annotations
 
@@ -83,11 +85,27 @@ class FencedJournal:
         self._own(tenant_id, account)
         return self._j.verify(tenant_id, account)
 
+    def check(self) -> None:
+        if not self._lease.holds(self._bound[0], self._bound[1], self._token, self._clock()):
+            raise ReconcileError("lease lost: the run writes nothing further")
+
     def append(self, tenant_id: str, account: str, expected_head: int, entry: dict) -> int:
         self._own(tenant_id, account)
-        if not self._lease.holds(tenant_id, account, self._token, self._clock()):
-            raise ReconcileError("lease lost: the run writes nothing further")
+        self.check()
         return self._j.append(tenant_id, account, expected_head, entry)
+
+
+class FencedApprovals:
+    """The run's approval port: its own tenant only, and only while the run holds its lease."""
+
+    def __init__(self, approvals: Approvals, fence: FencedJournal, tenant_id: str) -> None:
+        self._a, self._fence, self._tenant = approvals, fence, tenant_id
+
+    def propose(self, tenant_id: str, proposal_id: str, detail: dict) -> None:
+        if tenant_id != self._tenant:
+            raise ReconcileError("proposal for another tenant")
+        self._fence.check()
+        self._a.propose(tenant_id, proposal_id, detail)
 
 
 @dataclass(frozen=True)
@@ -117,6 +135,7 @@ class Scheduler:
         self.config, self.journal, self.approvals, self.lease = config, journal, approvals, lease
         self.ledger, self._on_alert, self._clock = ledger, on_alert, clock
         self._collectors: dict[tuple[str, str, str], Collector] = {}
+        self.alert_lost: list[tuple[str, str, str]] = []
 
     def _now(self) -> int:
         now = self._clock()
@@ -137,14 +156,25 @@ class Scheduler:
             raise ReconcileError("tenant, account and module must be non-empty strings, collector callable")
         if key in self._collectors:
             raise ReconcileError("job already enrolled")
-        self._collectors[key] = collect
         self.ledger.enrol(key, self._now())
+        self._collectors[key] = collect  # only once the ledger holds the job, so `check_missed` always sees it
+
+    def _is_due(self, key: tuple[str, str, str], now: int) -> bool:
+        last = self.ledger.last_attempt(key)
+        if last is not None and type(last) is not int:
+            raise ReconcileError("ledger time must be integer seconds")
+        # a last attempt in the future (clock stepped back, a bad row) counts as due, never as "not yet"
+        return last is None or last > now or now - last >= self.config.cadence_seconds
 
     def due(self, now: int) -> list[tuple[str, str, str]]:
+        """Due jobs. A job whose ledger row cannot be read counts as due: the run itself then fails and alerts."""
         out = []
         for key in sorted(self._collectors):
-            last = self.ledger.last_attempt(key)
-            if last is None or now - last >= self.config.cadence_seconds:
+            try:
+                due = self._is_due(key, now)
+            except Exception:
+                due = True
+            if due:
                 out.append(key)
         return out
 
@@ -178,8 +208,8 @@ class Scheduler:
             findings = self._collectors[key](ctx)
             if not isinstance(findings, list):
                 raise ReconcileError("collector must return a list of findings")
-            run_job(tenant_id, account, module, findings, state, now, fenced, self.approvals, self._on_alert,
-                    cfg.max_age_seconds)
+            run_job(tenant_id, account, module, findings, state, now, fenced,
+                    FencedApprovals(self.approvals, fenced, tenant_id), self._on_alert, cfg.max_age_seconds)
             if not self.lease.holds(tenant_id, account, token, self._now()):
                 raise ReconcileError("lease lost before the run finished")
             self.ledger.record_success(key, now)
@@ -190,15 +220,21 @@ class Scheduler:
     def check_missed(self) -> list[tuple[str, str, str]]:
         """Jobs with no successful run for cadence plus tolerance, counted from enrolment if they never ran. Reads
         only the ledger, so a watchdog can call it while `tick` is not running; each missed job is alerted on its
-        own."""
+        own. A row that cannot be read or lies in the future counts as missed. `self.alert_lost` lists the missed
+        jobs whose alert could not be delivered, for the watchdog to escalate another way."""
         now, cfg = self._now(), self.config
         limit = cfg.cadence_seconds + cfg.missed_tolerance_seconds
-        missed = []
+        missed, self.alert_lost = [], []
         for key in sorted(self.ledger.keys()):
-            last = self.ledger.last_success(key)
-            since = self.ledger.enrolled_at(key) if last is None else last
-            if now - since > limit:
+            try:
+                last = self.ledger.last_success(key)
+                since = self.ledger.enrolled_at(key) if last is None else last
+                late = type(since) is not int or since > now or now - since > limit
+            except Exception:
+                since, late = None, True
+            if late:
                 missed.append(key)
-                self._alert("run_missed", {"tenant_id": key[0], "account": key[1], "module": key[2],
-                                           "since": since})
+                if not self._alert("run_missed", {"tenant_id": key[0], "account": key[1], "module": key[2],
+                                                  "since": since}):
+                    self.alert_lost.append(key)
         return missed

@@ -241,7 +241,8 @@ def run_job(tenant_id: str, account: str, module: str, findings: list[dict], sta
                                                             "currency": f["currency"]})
         elif f["result"] in DISCREPANCIES:
             on_alert(f["result"], detail)
-    for aged in aged_discrepancies(journal.entries(tenant_id, account), now, max_age_seconds):
+    own = [e for e in journal.entries(tenant_id, account) if e.get("module") == module]  # chain shared by modules
+    for aged in aged_discrepancies(own, now, max_age_seconds):
         on_alert("aged_discrepancy", {"tenant_id": tenant_id, "account": account, **aged})
     return head
 

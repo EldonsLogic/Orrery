@@ -329,3 +329,61 @@ def test_scheduler_move_loses_race_and_pin_stays():
     assert r.store.get_pin("tenant-c1", "SA")["version"] == "0.1.0"
     s = w.store.get_schedule(sid)
     assert s["state"] == "held" and s["moves"]["tenant-c1"]["status"] == "failed"
+
+
+# --- security review (Sonnet) fixes ---------------------------------------------------------------------------
+
+def test_audit_ids_differ_across_tenants_for_one_request_id(r):
+    a = r.reg.set_row("req:same", tenant_id="tenant-x", country="SA", site_class="test", cohort="general", actor=SVC)
+    b = r.reg.set_row("req:same", tenant_id="tenant-y", country="SA", site_class="test", cohort="general", actor=SVC)
+    assert a["auditId"] != b["auditId"] and r.audit.entries[a["auditId"]]["tenantId"] == "tenant-x"
+
+
+def test_refused_move_records_an_abort_after_its_intent(r):
+    r.store.on_commit = lambda: r.up("req:up-a")
+    refused(r.up("req:up-b"), "pin_changed", False)
+    phases = sorted(e.get("phase") for e in r.audit.entries.values() if e.get("requestId") == "req:up-b")
+    assert phases == ["aborted", "intent"]
+
+
+def test_lost_answer_on_row_and_floor_writes_is_not_a_refusal(r):
+    r.store.lose_put = True
+    out = r.reg.set_row("req:row-l", tenant_id="tenant-g1", country="SA", site_class="production",
+                        cohort="canary", schedule_ref=SCHED, actor=SVC)
+    assert out["status"] == "written" and r.store.get_row("tenant-g1", "SA")["rowSeq"] == 2
+    r.index.put(idx(4))
+    r.store.lose_put = True
+    assert r.reg.raise_floor("req:floor-l", country="SA", min_index_seq=4, actor=SVC)["status"] == "written"
+
+
+def test_unknown_row_write_outcome_raises(r):
+    r.store.fail_put, r.store.fail_reads_after_put = True, True
+    with pytest.raises(Exception):
+        r.reg.set_row("req:row-u", tenant_id="tenant-g1", country="SA", site_class="production", cohort="general",
+                      actor=SVC)
+
+
+def test_pre_release_versions_are_refused_not_crashed(r):
+    refused(r.back("req:back-rc", to="0.1.0-rc1", expected="0.3.0"), "input_invalid", True)
+    out = r.reg.check_upgrade("req:up-rc", tenant_id="tenant-c1", country="SA", target_version="0.3.0-rc1",
+                              content_digest=D3, publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=SVC,
+                              approval=BOUNDARY)
+    refused(out, "input_invalid", True)
+
+
+def test_malformed_store_records_refuse_registry_unavailable(r):
+    r.store.pins[("tenant-c1", "SA")]["packId"] = None
+    refused(r.up("req:up-m"), "registry_unavailable", False)
+    r.store.rows[("tenant-g1", "SA")]["rowSeq"] = "2"
+    refused(r.reg.set_row("req:row-m", tenant_id="tenant-g1", country="SA", site_class="production",
+                          cohort="general", actor=SVC), "registry_unavailable", False)
+    r.store.floors[("SA", "production")]["floorSeq"] = None
+    r.index.put(idx(4))
+    refused(r.reg.raise_floor("req:floor-m", country="SA", min_index_seq=4, actor=SVC), "registry_unavailable", False)
+
+
+def test_unpinned_row_cannot_move_into_production(r):
+    assert r.reg.set_row("req:row-t1", tenant_id="tenant-t", country="SA", site_class="test", cohort="general",
+                         actor=SVC)["status"] == "written"
+    refused(r.reg.set_row("req:row-t2", tenant_id="tenant-t", country="SA", site_class="production",
+                          cohort="general", actor=FOUNDER), "unsigned_repo_pack", True)

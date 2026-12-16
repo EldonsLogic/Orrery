@@ -5,6 +5,8 @@ import copy
 
 from packpublish.canon import canonical, semver
 
+from .ports import StoreConflict
+
 
 class FakeUpgradeStore:
     def __init__(self):
@@ -179,8 +181,11 @@ class FakePinStore:
         self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
         self.on_commit = self.on_put_row = None
         self.lose_answer = self.fail_commit = self.fail_reads_after_commit = self.commit_tried = False
+        self.lose_put = self.fail_put = self.fail_reads_after_put = self.put_tried = False
 
     def get_row(self, tenant_id, country):
+        if self.fail_reads_after_put and self.put_tried:
+            raise OSError("store down")
         return copy.deepcopy(self.rows.get((tenant_id, country)))
 
     def list_rows(self, country):
@@ -190,6 +195,8 @@ class FakePinStore:
         return copy.deepcopy(self.pins.get((tenant_id, country)))
 
     def get_floor(self, country, key_env):
+        if self.fail_reads_after_put and self.put_tried:
+            raise OSError("store down")
         return copy.deepcopy(self.floors.get((country, key_env)))
 
     def get_request(self, request_id):
@@ -224,7 +231,7 @@ class FakePinStore:
             raise OSError("store down")
         cur = self.rows.get((tenant_id, country))
         if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests:
-            raise RuntimeError("conflict")
+            raise StoreConflict("conflict")
         self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
         self.commits += 1
@@ -232,15 +239,25 @@ class FakePinStore:
             self.lose_answer = False
             raise TimeoutError("lost answer")
 
+    def _lost(self):
+        if self.lose_put:
+            self.lose_put = False
+            raise TimeoutError("lost answer")
+
     def put_row(self, tenant_id, country, expected_row_seq, row):
         self._hook(self, "on_put_row")
+        if self.fail_put:
+            self.put_tried = True  # reads fail from here on (fail_reads_after_put)
+            raise OSError("store down")
         cur = self.rows.get((tenant_id, country))
         if (cur["rowSeq"] if cur else 0) != expected_row_seq:
-            raise RuntimeError("conflict")
+            raise StoreConflict("conflict")
         self.rows[(tenant_id, country)] = copy.deepcopy(row)
+        self._lost()
 
     def put_floor(self, country, key_env, expected_floor_seq, floor):
         cur = self.floors.get((country, key_env))
         if (cur["floorSeq"] if cur else 0) != expected_floor_seq:
-            raise RuntimeError("conflict")
+            raise StoreConflict("conflict")
         self.floors[(country, key_env)] = copy.deepcopy(floor)
+        self._lost()

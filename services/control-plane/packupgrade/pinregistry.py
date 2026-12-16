@@ -23,10 +23,12 @@ from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest, semver
 
+from .ports import StoreConflict
+
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
 TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
+SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # release only, as canon.semver
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 PUBLISH_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 COUNTRIES = ("SA", "AE", "EG", "QA")
@@ -57,6 +59,16 @@ def _read(fn, *a):
         return fn(*a)
     except Exception:
         raise _Refused("registry_unavailable") from None
+
+
+def _int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 1
+
+
+def _row_ok(row, tenant_id, country) -> bool:
+    return (isinstance(row, dict) and row.get("tenantId") == tenant_id and row.get("countryCode") == country
+            and row.get("siteClass") in SITE_CLASSES and row.get("cohort") in COHORTS and _int(row.get("rowSeq"))
+            and ("pinSeq" not in row or _int(row["pinSeq"])))
 
 
 def _refusal(code) -> dict:
@@ -95,8 +107,10 @@ class PinRegistry:
         return datetime.fromtimestamp(self.clock(), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     @staticmethod
-    def _audit_id(request_id, op) -> str:
-        return "audit:pin-" + hashlib.sha256(f"seshna.pinregistry.{op}\n{request_id}".encode()).hexdigest()[:32]
+    def _audit_id(op, request_id, *scope) -> str:
+        """Distinct per operation, request id, tenant or country and new seq, so one id never carries two bodies."""
+        seed = canonical(["seshna.pinregistry", op, request_id, *scope])
+        return "audit:pin-" + hashlib.sha256(seed).hexdigest()[:32]
 
     def _audit(self, audit_id, entry):
         try:
@@ -104,12 +118,15 @@ class PinRegistry:
         except Exception:
             raise _Refused("audit_failed") from None
 
-    def _index(self, country) -> tuple:
+    def _floor_ok(self, floor, country) -> bool:
+        return (isinstance(floor, dict) and floor.get("countryCode") == country and floor.get("keyEnv") == self.key_env
+                and _int(floor.get("minIndexSeq")) and _int(floor.get("floorSeq"))
+                and _full(DIGEST_RE, floor.get("indexDigest")) and _full(REF_RE, floor.get("auditId")))
+
+    def _index(self, country) -> dict:
         """The newest verified index and the floor, checked together (fail closed)."""
         floor = _read(self.store.get_floor, country, self.key_env)
-        _need(isinstance(floor, dict) and isinstance(floor.get("minIndexSeq"), int)
-              and not isinstance(floor["minIndexSeq"], bool) and floor["minIndexSeq"] >= 1
-              and _full(DIGEST_RE, floor.get("indexDigest")), "registry_unavailable")
+        _need(self._floor_ok(floor, country), "registry_unavailable")
         raw = _read(self.index.latest_index, country)
         _need(isinstance(raw, bytes), "registry_unavailable")
         try:
@@ -128,7 +145,7 @@ class PinRegistry:
     def _allowed(idx, version):
         """The published entry when the version is published, not withdrawn and at or above the index floor."""
         hit = next((e for e in idx["published"] if isinstance(e, dict) and e.get("version") == version), None)
-        if hit is None or any(isinstance(w, dict) and w.get("version") == version for w in idx["withdrawn"]) \
+        if hit is None or not (_full(DIGEST_RE, hit.get("contentDigest")) and _full(PUBLISH_RE, hit.get("publishId"))) or any(isinstance(w, dict) and w.get("version") == version for w in idx["withdrawn"]) \
                 or semver(version) < semver(idx["floor"]):
             return None
         return hit
@@ -142,17 +159,20 @@ class PinRegistry:
 
     def _state(self, tenant_id, country):
         row = _read(self.store.get_row, tenant_id, country)
-        _need(isinstance(row, dict) and row.get("tenantId") == tenant_id and row.get("countryCode") == country,
-              "row_missing")
+        _need(row is not None, "row_missing")
+        _need(_row_ok(row, tenant_id, country), "registry_unavailable")
         pin = _read(self.store.get_pin, tenant_id, country)
-        _need(isinstance(pin, dict), "pin_missing")
-        _need(row.get("pinSeq") == pin.get("pinSeq") and _full(SEMVER_RE, pin.get("version")), "registry_unavailable")
+        _need(pin is not None, "pin_missing")
+        _need(isinstance(pin, dict) and _int(pin.get("pinSeq")) and row.get("pinSeq") == pin["pinSeq"]
+              and _full(SEMVER_RE, pin.get("version")) and isinstance(pin.get("packId"), str)
+              and pin.get("tenantId") == tenant_id and pin.get("countryCode") == country
+              and _full(REF_RE, pin.get("auditId")), "registry_unavailable")
         return row, pin
 
     def _commit(self, request_id, fingerprint, tenant_id, country, row, pin, kind, changed_by, idx, entry,
                 approval, from_version, op) -> dict:
-        audit_id = self._audit_id(request_id, op)
         seq = pin["pinSeq"] + 1
+        audit_id = self._audit_id(op, request_id, tenant_id, country, seq)
         new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store",
                    "countryCode": country, "packId": pin["packId"], "version": entry["version"],
                    "contentDigest": entry["contentDigest"], "publishId": entry["publishId"],
@@ -162,19 +182,51 @@ class PinRegistry:
         new_row.update(pinSeq=seq, rowSeq=row["rowSeq"] + 1, changedBy=changed_by, changedAt=new_pin["changedAt"],
                        auditId=audit_id)
         result = {"status": "moved", "fromVersion": from_version, "pinSeq": seq, "auditId": audit_id}
-        self._audit(audit_id, {"action": f"country_pack.pin.{kind}", "tenantId": tenant_id, "countryCode": country,
-                               "fromVersion": from_version, "toVersion": entry["version"], "pinSeq": seq,
-                               "requestId": request_id, "approval": dict(approval), "actor": changed_by})
+        body = {"action": f"country_pack.pin.{kind}", "tenantId": tenant_id, "countryCode": country,
+                "fromVersion": from_version, "toVersion": entry["version"], "pinSeq": seq, "requestId": request_id,
+                "approval": dict(approval), "actor": changed_by}
+        self._audit(audit_id, {**body, "phase": "intent"})
         try:
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result)
+        except StoreConflict:
+            prior = self.store.get_request(request_id)  # a racing retry of this same request may have won
+            if prior is not None and prior[0] == fingerprint:
+                return prior[1]
+            self._abort(audit_id, body)
+            raise _Refused("pin_changed" if prior is None else "request_reused") from None
         except Exception:
-            # the write may have committed with its answer lost: only a stored request proves it did; when the
-            # re-read fails too the outcome is unknown and this raises (never a refusal that might be wrong)
+            # the write may have committed with its answer lost: only a stored request proves it did; otherwise the
+            # outcome is unknown and this raises (never a refusal that might be wrong)
             prior = self.store.get_request(request_id)
             if prior is not None and prior[0] == fingerprint:
                 return prior[1]
-            raise _Refused("pin_changed") from None
+            raise
         return result
+
+    def _abort(self, audit_id, body):
+        """The intent entry stays; a second entry records that the write lost its compare-and-set. Best effort: a
+        failed abort write leaves an intent with no outcome, which the store's state answers."""
+        try:
+            self.audit.write(audit_id.replace("audit:pin-", "audit:pin-abort-"),
+                             {**body, "phase": "aborted", "at": self._now()})
+        except Exception:
+            pass
+
+    def _put(self, put, read, *args, audit_id, body, written, conflict):
+        """Audited intent, then a compare-and-set put. A conflict refuses; a lost answer is resolved by re-reading
+        (the record carrying this audit id means it committed); an unreadable outcome raises."""
+        self._audit(audit_id, {**body, "phase": "intent"})
+        try:
+            put(*args)
+        except StoreConflict:
+            self._abort(audit_id, body)
+            raise _Refused(conflict) from None
+        except Exception:
+            now = read()
+            if isinstance(now, dict) and now.get("auditId") == audit_id:
+                return written
+            raise
+        return written
 
     # --- moves ---------------------------------------------------------------------------------------------------
 
@@ -263,28 +315,28 @@ class PinRegistry:
             if prior is None:
                 _need(cohort != "canary" or schedule_ref is not None, "cohort_change_needs_schedule")
             else:
-                _need(prior.get("tenantId") == tenant_id and prior.get("countryCode") == country, "registry_unavailable")
+                _need(_row_ok(prior, tenant_id, country), "registry_unavailable")
                 _need(prior["siteClass"] != "production" or site_class == "production", "production_site_class_locked")
                 _need(cohort == prior["cohort"] or schedule_ref is not None, "cohort_change_needs_schedule")
-                if site_class == "production" and prior["siteClass"] != "production" and "pinSeq" in prior:
-                    pin = _read(self.store.get_pin, tenant_id, country)
+                if site_class == "production" and prior["siteClass"] != "production":
+                    pin = _read(self.store.get_pin, tenant_id, country) if "pinSeq" in prior else None
                     _need(isinstance(pin, dict) and pin.get("source") == "store", "unsigned_repo_pack")
-            audit_id = self._audit_id(request_id, "row")
+            row_seq = (prior["rowSeq"] + 1) if prior else 1
+            audit_id = self._audit_id("row", request_id, tenant_id, country, row_seq)
             row = {"v": 1, "typ": "country_pack_registry_row", "tenantId": tenant_id, "countryCode": country,
-                   "siteClass": site_class, "cohort": cohort, "rowSeq": (prior["rowSeq"] + 1) if prior else 1,
+                   "siteClass": site_class, "cohort": cohort, "rowSeq": row_seq,
                    "changedBy": changed_by, "changedAt": self._now(), "auditId": audit_id}
             if prior and "pinSeq" in prior:
                 row["pinSeq"] = prior["pinSeq"]
             if schedule_ref is not None:
                 row["scheduleRef"] = schedule_ref
-            self._audit(audit_id, {"action": "country_pack.registry_row", "tenantId": tenant_id,
-                                   "countryCode": country, "siteClass": site_class, "cohort": cohort,
-                                   "rowSeq": row["rowSeq"], "requestId": request_id, "actor": changed_by})
-            try:
-                self.store.put_row(tenant_id, country, prior["rowSeq"] if prior else 0, row)
-            except Exception:
-                raise _Refused("row_changed") from None
-            return {"status": "written", "rowSeq": row["rowSeq"], "auditId": audit_id}
+            body = {"action": "country_pack.registry_row", "tenantId": tenant_id, "countryCode": country,
+                    "siteClass": site_class, "cohort": cohort, "rowSeq": row_seq, "requestId": request_id,
+                    "actor": changed_by}
+            return self._put(self.store.put_row, lambda: self.store.get_row(tenant_id, country), tenant_id, country,
+                             prior["rowSeq"] if prior else 0, row, audit_id=audit_id, body=body,
+                             written={"status": "written", "rowSeq": row_seq, "auditId": audit_id},
+                             conflict="row_changed")
         except _Refused as e:
             return _refusal(e.code)
 
@@ -306,22 +358,23 @@ class PinRegistry:
             index_digest = digest(raw)
             prior = _read(self.store.get_floor, country, self.key_env)
             if prior is not None:
+                _need(self._floor_ok(prior, country), "registry_unavailable")
                 _need(min_index_seq >= prior["minIndexSeq"], "floor_lowered")
                 if min_index_seq == prior["minIndexSeq"]:
                     _need(index_digest == prior["indexDigest"], "floor_equivocation")
                     return {"status": "current", "floorSeq": prior["floorSeq"], "auditId": prior["auditId"]}
-            audit_id = self._audit_id(request_id, "floor")
+            floor_seq = (prior["floorSeq"] + 1) if prior else 1
+            audit_id = self._audit_id("floor", request_id, country, self.key_env, floor_seq)
             floor = {"v": 1, "typ": "country_pack_floor", "countryCode": country, "keyEnv": self.key_env,
                      "minIndexSeq": min_index_seq, "indexDigest": index_digest,
-                     "floorSeq": (prior["floorSeq"] + 1) if prior else 1, "changedBy": changed_by,
+                     "floorSeq": floor_seq, "changedBy": changed_by,
                      "changedAt": self._now(), "auditId": audit_id}
-            self._audit(audit_id, {"action": "country_pack.floor", "countryCode": country, "keyEnv": self.key_env,
-                                   "minIndexSeq": min_index_seq, "indexDigest": index_digest,
-                                   "floorSeq": floor["floorSeq"], "requestId": request_id, "actor": changed_by})
-            try:
-                self.store.put_floor(country, self.key_env, prior["floorSeq"] if prior else 0, floor)
-            except Exception:
-                raise _Refused("floor_changed") from None
-            return {"status": "written", "floorSeq": floor["floorSeq"], "auditId": audit_id}
+            body = {"action": "country_pack.floor", "countryCode": country, "keyEnv": self.key_env,
+                    "minIndexSeq": min_index_seq, "indexDigest": index_digest, "floorSeq": floor_seq,
+                    "requestId": request_id, "actor": changed_by}
+            return self._put(self.store.put_floor, lambda: self.store.get_floor(country, self.key_env), country,
+                             self.key_env, prior["floorSeq"] if prior else 0, floor, audit_id=audit_id, body=body,
+                             written={"status": "written", "floorSeq": floor_seq, "auditId": audit_id},
+                             conflict="floor_changed")
         except _Refused as e:
             return _refusal(e.code)

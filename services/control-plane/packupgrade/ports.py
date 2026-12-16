@@ -73,6 +73,11 @@ class PinMover(Protocol):
         "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""
 
 
+class StoreConflict(Exception):
+    """A `PinStore` compare-and-set lost (the expected seq moved, or the request id is taken): nothing was written.
+    Any other exception from a put means the outcome is unknown."""
+
+
 class IndexHistory(Protocol):
     """Verified country indexes (CMP-047 `PinRegistry`)."""
 
@@ -85,7 +90,7 @@ class IndexHistory(Protocol):
 
 class PinStore(Protocol):
     """The tenant registry's rows, current pins, floors and pin request ids (CMP-047). Every put is an atomic
-    compare-and-set; raise on a conflict."""
+    compare-and-set; raise `StoreConflict` on a conflict and only then."""
 
     def get_row(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def list_rows(self, country: str) -> list: ...

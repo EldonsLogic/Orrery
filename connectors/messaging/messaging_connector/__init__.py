@@ -42,12 +42,13 @@ class Connector:
     def alert(self, code, **data):
         self.alerts.append({"code": code, **data})
 
-    def first_receipt_for(self, message_id):
-        """The kept first receipt of an undated STOP's source message (rule 37)."""
-        for (_, mid), m in self.registry.inbound.items():
-            if mid == message_id:
-                return self.durable.first_receipt(m["webhook"]["dedupKey"]) or m["webhook"]["receivedAt"]
-        return None
+    def first_receipt_for(self, tenant, message_id):
+        """The kept first receipt of an undated STOP's source message (rule 37), looked up in the revoke's own tenant
+        only (review La of 739ab1a9)."""
+        m = self.registry.inbound.get((tenant, message_id))
+        if m is None:
+            return None
+        return self.durable.first_receipt(m["webhook"]["dedupKey"]) or m["webhook"]["receivedAt"]
 
     def keyword_source(self, tenant, message_id):
         """The stored inbound message, its conversation and its matched keyword, for a keyword grant (rules 18, 19)."""

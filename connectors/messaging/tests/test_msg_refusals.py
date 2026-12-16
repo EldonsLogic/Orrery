@@ -528,3 +528,53 @@ def test_v020_review_l5_a_null_time_revoke_must_name_its_source(w):
     with pytest.raises(Refused) as e:
         w.conn.ledger.append(rec, "contact_keyword", T, src)
     assert e.value.code == "null_time_from_dated_source"
+
+
+# security review Lows of 739ab1a9 (ADR-0123): (a) first receipt keyed by tenant, (c) a STOP lift on one clock
+def test_v020_review_la_an_undated_stop_resolves_its_first_receipt_in_its_own_tenant(w):
+    from messaging_connector.consent import stop_time
+    from messaging_connector.contract import instant
+    sms = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.la", "from": SMS_NUMBER,
+                                                   "text": "STOP"}]}
+    src = w.post_sms(sms).objects[0]
+    mid, reg = src["messageId"], w.conn.registry
+    planted = {**src, "tenantId": OTHER,
+               "webhook": {**src["webhook"], "dedupKey": "sha256:" + "5" * 64, "receivedAt": "2099-01-01T00:00:00Z"}}
+    reg.inbound = {(OTHER, mid): planted, **reg.inbound}       # another tenant's message with the same id, first
+    revoke = next(r for r in stops_of(w, "ct_0044") if r["sourceMessageId"] == mid)
+    assert instant(w.conn.first_receipt_for(T, mid)) == instant(src["webhook"]["receivedAt"])
+    assert stop_time(revoke, w.conn.ledger._first_receipts) == instant(src["webhook"]["receivedAt"])
+    assert w.conn.first_receipt_for(OTHER, "msg_absent") is None
+
+
+def opt_in_at(w, mid, provider_ts):
+    return w.post_meta(w.wa_body([wa_msg(mid, ts=str(int(provider_ts.timestamp())), type="text",
+                                         text={"body": "yes offers"})])).objects[0]
+
+
+def grants_of(w, contact):
+    return [r for r in w.conn.ledger.records if (r["contactRef"], r["state"]) == (contact, "granted")]
+
+
+def test_v020_review_lc_an_opt_in_sent_before_the_stop_on_the_provider_clock_never_lifts_it(w):
+    from datetime import timedelta
+    # the provider clock runs 250 s ahead of ours (inside the 300 s skew); the STOP arrives first
+    stop = w.post_meta(w.wa_body([wa_msg("wamid.LC1", ts=str(int((NOW + timedelta(seconds=250)).timestamp())),
+                                         type="text", text={"body": "STOP"})])).objects[0]
+    assert stop["providerSentAt"] is not None and len(stops_of(w, "ct_0099")) == 20
+    w.tick(seconds=290)
+    opt_in_at(w, "wamid.LC2", NOW + timedelta(seconds=240))     # sent 10 s before the STOP, delivered late
+    assert grants_of(w, "ct_0099") == []
+    opt_in_at(w, "wamid.LC3", NOW + timedelta(seconds=280))     # sent after the STOP: lifts it
+    assert len(grants_of(w, "ct_0099")) == 1
+
+
+def test_v020_review_lc_a_stop_time_beyond_the_skew_bounds_the_lift_at_revoked_at_plus_skew(w):
+    from datetime import timedelta
+    w.post_meta(w.wa_body([wa_msg("wamid.LC4", ts=str(int((NOW + timedelta(hours=1)).timestamp())),
+                                  type="text", text={"body": "STOP"})]))
+    w.tick(seconds=400)
+    opt_in_at(w, "wamid.LC5", NOW + timedelta(seconds=290))     # within the skew of the revoke: refused
+    assert grants_of(w, "ct_0099") == []
+    opt_in_at(w, "wamid.LC6", NOW + timedelta(seconds=350))     # past it: the contact is not locked out for an hour
+    assert len(grants_of(w, "ct_0099")) == 1

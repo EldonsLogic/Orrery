@@ -6,8 +6,8 @@ is checked against the authenticated capture path the caller came through, never
 """
 from datetime import timedelta
 
-from .contract import (CHANNELS, COUNTRIES, FUTURE_MARKETING_CHANNELS, PURPOSES, Refused, instant, iso, require_schema,
-                       sha)
+from .contract import (CHANNELS, COUNTRIES, FUTURE_MARKETING_CHANNELS, FUTURE_SKEW_SECONDS, PURPOSES, Refused, instant,
+                       iso, require_schema, sha)
 
 KEY = ("tenantId", "contactRef", "channel", "country", "purpose")
 CONTACT_REVOKE = {"contact_keyword", "contact_request", "provider_block"}
@@ -39,13 +39,13 @@ def stop_time(revoke, first_receipts):
     kept as long as the consent records (rules 16, 30, 37)."""
     if revoke["providerSentAt"] is not None:
         return instant(revoke["providerSentAt"])
-    receipt = first_receipts(revoke["sourceMessageId"])
+    receipt = first_receipts(revoke["tenantId"], revoke["sourceMessageId"])
     if receipt is None:
         raise Refused("undated_stop_without_evidence")
     return instant(receipt)
 
 
-def chain_refusal(history, new, first_receipts=lambda _m: None):
+def chain_refusal(history, new, first_receipts=lambda _t, _m: None):
     """Why ``new`` cannot be appended after ``history`` (all records of the tenant), or None (rules 13 to 16)."""
     same = [r for r in history if key_of(r) == key_of(new)]
     if not same:
@@ -166,6 +166,8 @@ class ConsentLedger:
             inbound, conv, matched = found if found else (None, None, None)
             if keyword_binding_refusal(rec, inbound, conv, matched) is not None:
                 raise Refused("keyword_binding")
+            if self._lift_refusal(rec, tenant) is not None:
+                raise Refused("keyword_binding")
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
             # rule 30: a null time only on a revoke whose source is an undated SMS message, or (0.2.0) an opt-out
             # of any channel whose provider time was missing or malformed
@@ -186,6 +188,24 @@ class ConsentLedger:
                    {k: rec.get(k) for k in ("consentId", "contactRef", "channel", "country", "purpose", "capturedBy",
                                             "method", "supersedes", "evidenceHash", "sourceMessageId")})
         return rec
+
+    def _lift_refusal(self, grant, tenant):
+        """Stricter than rule 18 (review Lc of 739ab1a9): a keyword opt-in lifts a contact STOP only when sent after
+        the STOP's own compare time, not only after its revokedAt on our clock, so a provider clock ahead of ours
+        (within the 300 s skew) cannot order an earlier opt-in after a later STOP. A STOP time beyond the skew is
+        capped at revokedAt plus the skew, so an implausible time never locks the contact out."""
+        after = grant.get("afterRevocation")
+        if not after or after["revokedBy"] != "contact_keyword":
+            return None
+        standing = next((r for r in self.records if r["tenantId"] == tenant and r["consentId"] == after["consentId"]),
+                        None)
+        if standing is None:
+            return "standing revoke not found"
+        bound = min(stop_time(standing, self._first_receipts),
+                    instant(standing["revokedAt"]) + timedelta(seconds=FUTURE_SKEW_SECONDS))
+        if instant(grant["providerSentAt"]) <= bound:
+            return "opt-in is not after the stop"
+        return None
 
     def revoke_from_stop(self, tenant, contact, channel, source, now_text):
         """A contact STOP keyword: one revoke per key it covers, each a first record or superseding that key's latest

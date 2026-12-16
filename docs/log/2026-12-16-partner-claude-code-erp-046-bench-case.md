@@ -6,7 +6,7 @@ Tool and model: claude-code / Sonnet 5.5 (implementation sub-agent of the partne
 Plan IDs: ERP-046
 
 ## Summary
-Slice 2 of ERP-046: the real-bench runner (`run_real_bench_ci.py`) now runs a component-level case against the real engine adapter (real Frappe backend, no test hooks, so the binding refusal is on). It proves a below-level component and a draft component on a production site are refused on plan, preview, apply and rollback, the rollback inverse is checked the same way, a production artifact without level, digest or binding is refused, and a valid certified one still plans. It was NOT run against a real bench (see Tests run). The row stays `doing`.
+Slice 2 of ERP-046: the real-bench runner (`run_real_bench_ci.py`) now runs a component-level case against the real engine adapter (real Frappe backend, no test hooks, so the binding refusal is on by the constructor's default). It proves a below-level component and a draft component on a production site are refused on plan, preview, apply and rollback, the rollback inverse is checked the same way, a production artifact without level, digest or binding is refused, and a valid certified one still plans. It was run against a real local bench with the CI runner: exit 0, the case 6 tests OK. The row stays `doing`.
 
 ## Brief (verbatim; two local absolute paths shortened to placeholders because repo hygiene forbids them)
 Build ERP-046 slice 2 in the worktree <worktree>/erp-046-bench-case (branch erp-046-bench-case, fresh from origin/main). Work only in that worktree.
@@ -26,10 +26,11 @@ Rules for this task:
 
 ## Files touched
 - `infra/dev/docker/run_real_bench_ci.py`: `ERP046_CASE_PY` (the case script, a unittest class of 6 tests run with `python -c` in the engine container; it reuses the CE-SEC-005 bench helpers, which are mounted with the app), `_run_erp046_case` (runs it with `CE_SEC_005_REAL_BENCH=1` and the CE-SEC-005 site, judged by `_judge_live_run`: a skip or fewer than `ERP046_MINIMUM_TESTS` = 6 tests fails the run), the call in `run_real_bench_ci` right after the CE-SEC-005 run, a phase `erp-046 component-level case` (120 s) in `PHASES`. The case provisions its own tenant (production class) on the CE-SEC-005 site; it plans and refuses and applies nothing, so no new site (a new site would have pushed the phase total over the 110-minute job limit: 6870 s against 6300 s; now 6210 s).
-- `infra/dev/docker/tests/test_erp_046_real_bench_case.py` (new): the case script run offline against the engine adapter built as the case builds it (hooks off, Frappe pieces in memory), with and without the schema validator; the runner wiring; the vacuous, skipped and failing runs.
+- `infra/dev/docker/tests/test_erp_046_real_bench_case.py` (new): the case script run offline against the engine adapter built as the case builds it (hooks off, Frappe pieces in memory), run in two environments (with and without `jsonschema` installed); the runner wiring, including that the full run calls the case; the vacuous, skipped and failing runs.
 - `infra/dev/docker/tests/test_ce_sec_005_real_bench_ci.py`, `test_erp_031_real_bench_valuation.py`: their docker fakes answer the new case call with a test count, and the phase list is asserted to name the new phase (no assertion removed).
 
 ## What the case proves on the real engine (tests 01 to 06)
+Scope, stated exactly: the case builds the adapter with `environment="test"` and no test hooks. The bench adds real provisioning of a second tenant, the binding refusal being on by the constructor's default in the real image, and the valid plan in test 06. With `environment="test"` the site record is kept in memory (not in the tenant database a production build uses) and every refusal returns before anything touches the engine, so the refusals themselves run the same code and state as the offline test. This is the same pattern as the existing CE-SEC-005 tests and it is the F3 gap below (served adapter), which stays open.
 1. The adapter built from the real Frappe backend with no test hooks has the binding refusal on (`require_binding`).
 2. Production site, components `tested` and `reviewed` (below the production floor): `component_not_eligible`, stage `validate`, not retryable, pointer `/components/0` only (never a level or digest), on plan, preview, apply (stand-in plan token: eligibility comes before the token) and rollback.
 3. Production site, component `draft`: the same four refusals.
@@ -46,15 +47,15 @@ Rules for this task:
 ## Is the row done? No (stays `doing`)
 Remaining items of the row text, none of which this slice can do:
 1. The forged-level limit is recorded (slice 1), but the row also says it opens a signature-check follow-up row if signing has not landed. Slice 1 asked the partner whether to open it (question 1 in its log) and no row exists; `docs/PLAN.md` beyond the status cell is outside this task's paths.
-2. The new case has not been run on a real bench or in CI (see Tests run); a passing `real-bench-tests` run is the proof this slice needs.
+2. The case passed on a local real bench; the CI `real-bench-tests` run on the PR is still the check of record.
 3. Slice 1 handed its F3 limit (the refusal is on by default only in a build without test hooks; a hooks-on build has it off unless it passes `require_binding=True`) to "the slice that wires the served adapter or the bench slice, whichever comes first". This is the bench slice, and F3 needs adapter and test changes outside this task's paths and the adapter's refusal logic must not change here, so it is still open. The case builds its adapter without hooks, so it proves the production configuration only. "Done before any production site goes live" (ADR-0106) stays the row's gate.
 
 No signature-check follow-up row exists in `docs/PLAN.md` (searched: none for BPL-086 or ERP-046).
 
 ## Tests run
 - `uv run --no-project --with pytest --with pydantic --with jsonschema --with hijridate python -m pytest infra/dev/docker/tests -q`: 135 passed, 3 skipped, 239 subtests passed (no baseline was run before the change).
-- The case script offline against the adapter: 6 tests pass with the schema validator loaded and without it (`test_erp_046_real_bench_case.py`: 6 passed).
-- Not run: the real bench (`python3 infra/dev/docker/run_real_bench_ci.py`; needs the pinned image build, about 20 to 30 minutes, and a 5-minute site), so the case's Frappe-backed parts (provision a second tenant on the CE-SEC-005 site, plan on the real backend) are UNVERIFIED on a bench. The risk is that the second tenant's `provision_site` or valid `plan` behaves differently on the shared site than offline; the table `tabChange Engine Blueprint State` is keyed by tenant and `test_bpl_068_real_bench` already uses its own tenant on that site.
+- The case script offline against the adapter: 6 tests pass with the schema validator loaded and without it (`test_erp_046_real_bench_case.py`: 7 tests at the time, 10 after fix round 1).
+- Real bench, local, whole runner (`python3 infra/dev/docker/run_real_bench_ci.py --compose-project erp046-s2`, fresh image build): exit 0. CE-SEC-005 modules 57 tests OK, the new ERP-046 case 6 tests OK (1.5 s, no skip), ERP-014 layer 7, ERP-015 layer 10, BPL-027 class 10; the stack was torn down. This confirms the constructor default (no hooks, refusal on), a second tenant on the CE-SEC-005 site and plan with the real backend. The CI run (`real-bench-tests`) was not run.
 - `python3 scripts/check_repo_hygiene.py`: OK. `python3 scripts/check_docs.py`: 0 errors (1 warning in an older log).
 - Advisor: 1 call; changed in response: the offline stub now calls the adapter constructor as the case does, a timeout of the case returns 1 instead of stopping the later layers (with a test), test_06 no longer asserts a verdict, this log.
 
@@ -66,4 +67,13 @@ No signature-check follow-up row exists in `docs/PLAN.md` (searched: none for BP
 Not measured. Advisor calls: see the result file.
 
 ## Next step
-Run the runner once on a real bench (CI `real-bench-tests` on the PR) and fix anything the shared-site assumption breaks; decide on the signature-check follow-up row (ERP-046 question 1); then flip ERP-046 to `done`.
+Confirm the CI `real-bench-tests` run on the PR; decide on the signature-check follow-up row (ERP-046 question 1); then flip ERP-046 to `done`.
+
+## Fix round 1 (Claude Sonnet 5.5, after the round-1 review by Claude Fable 5.2)
+- M1 fixed: the CE-SEC-005 orchestrator test now asserts the full run issues the compose call carrying `ERP046_CASE_PY`, and a new test runs the full run with the case failing and expects a non-zero exit and exactly one call. With the case call stubbed out, both fail (checked by patching).
+- M2 fixed: the runner comment and the section "What the case proves" above no longer say the case builds the adapter "the way a production build does"; they name what the bench adds and that site records are in memory and refusals return before the engine.
+- L3 fixed: test 05 (no level, no digest) now also asserts stage `validate` and details (pointer only, no level or digest) for whichever code comes back: `component_not_eligible` with `{"pointer": "/components/0"}`, or `invalid_request` with `{"fields": ["/input/artifact/components/0"]}` (the schema validator's answer, seen with `jsonschema` loaded).
+- L4 fixed: the pre-binding 0.1.0 check also asserts stage `validate` and not retryable.
+- L5 fixed: the "with and without the schema validator" wording and the stale test count above.
+- L6 fixed: after a timeout the runner runs a short best-effort kill script in the engine container (`_kill_erp046_case`, matches processes carrying the case class name, never itself). Offline tests cover the call after a timeout and the script's effect on a local process. Not run on a real bench: it needs the image's `python` on PATH and a readable `/proc`; a failure only prints a line and does not change the exit code. Worst-case time: 6210 s of phase limits plus the 60 s kill = 6270 s against the 6300 s job limit (30 s to spare).
+- Tests after the round: the three runner test files pass offline in the scratch venv (no `jsonschema`), and `test_erp_046_real_bench_case.py` also passes with `jsonschema` loaded (uv; 10 passed); engine-import hooks and repo hygiene OK.

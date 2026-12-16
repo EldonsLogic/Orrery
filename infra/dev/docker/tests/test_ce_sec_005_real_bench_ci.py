@@ -156,6 +156,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
         modules = ("change_engine.tests.test_ce_sec_005_real_bench", "change_engine.tests.test_ce_sec_005_live_http")
         self.assertTrue(any(all(module in args for module in modules) for args in compose_ops))
         self.assertIn(("down", "-v", "--remove-orphans"), compose_ops)
+        self.assertTrue(any(run_real_bench_ci.ERP046_CASE_PY in args for args in compose_ops))  # ERP-046: the case is called
         self.assertTrue(any(kind == "verify" for kind, _ in calls))
 
     def test_orchestrator_shares_a_fresh_internal_token_without_logging_it(self) -> None:

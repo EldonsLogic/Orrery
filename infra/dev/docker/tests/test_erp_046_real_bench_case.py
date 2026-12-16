@@ -120,6 +120,60 @@ class TestRunnerWiring(unittest.TestCase):
             self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 1)
         self.assertIn("timed out", err.getvalue())
 
+    def test_a_timeout_also_stops_the_case_process_inside_the_container(self) -> None:
+        calls = []
+
+        def fake_compose(project, compose_file, env, *args, **kwargs):
+            calls.append(args)
+            if run_real_bench_ci.ERP046_CASE_PY in args:
+                raise subprocess.TimeoutExpired("docker", 1)
+            return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+        with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=fake_compose), \
+             mock.patch("sys.stderr", new_callable=io.StringIO), mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn(run_real_bench_ci.ERP046_KILL_PY, calls[1])
+
+    @unittest.skipUnless(os.path.isdir("/proc"), "needs /proc")
+    def test_the_kill_script_stops_a_process_carrying_the_case_name_and_not_others(self) -> None:
+        marker = "TestErp046" + "ComponentLevelRefusal"
+        victim = subprocess.Popen([sys.executable, "-c", f"import time  # {marker}\ntime.sleep(60)"])
+        bystander = subprocess.Popen([sys.executable, "-c", "import time\ntime.sleep(60)"])
+        try:
+            subprocess.run([sys.executable, "-c", run_real_bench_ci.ERP046_KILL_PY], check=True, timeout=30)
+            self.assertEqual(victim.wait(timeout=10), -9)
+            self.assertIsNone(bystander.poll())
+        finally:
+            for proc in (victim, bystander):
+                proc.kill()
+                proc.wait()
+
+    def test_the_full_run_calls_the_case_and_fails_when_it_fails(self) -> None:
+        seen = []
+
+        def fake_compose(project, compose_file, env, *args, **kwargs):
+            if run_real_bench_ci.ERP046_CASE_PY in args:
+                seen.append(args)
+                return subprocess.CompletedProcess([], 1, stdout="", stderr="Ran 6 tests\nFAILED")
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args:
+                return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
+            if args[:2] == ("ps", "--status"):
+                return subprocess.CompletedProcess([], 0, stdout="engine\nmariadb\nredis-cache\nredis-queue\n", stderr="")
+            return subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+
+        def fake_run(cmd, **kwargs):
+            out = "Ran 99 tests in 1.0s\n\nOK\n" if "unittest" in cmd else "Verified"
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr=out if "unittest" in cmd else "")
+
+        with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=fake_compose), \
+             mock.patch.object(run_real_bench_ci, "_verify_http_ready"), \
+             mock.patch.object(run_real_bench_ci.subprocess, "run", side_effect=fake_run), \
+             mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", new_callable=io.StringIO):
+            rc = run_real_bench_ci.run_real_bench_ci(project="erp046-wiring", engine_port=18998)
+        self.assertEqual(len(seen), 1, "the full run must call the ERP-046 case exactly once")
+        self.assertNotEqual(rc, 0)
+
     def test_a_failing_case_fails_the_run(self) -> None:
         with mock.patch.object(run_real_bench_ci, "_run_compose",
                                return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Ran 6 tests\nFAILED")), \

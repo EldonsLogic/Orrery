@@ -396,8 +396,11 @@ def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], sit
 
 
 # ERP-046 slice 2: the case itself. It runs as `python -c` in the engine container's `sites` directory, reuses the
-# CE-SEC-005 bench helpers (they are mounted with the app) and builds the adapter the way a production build does:
-# real Frappe backend, no test hooks, so the binding refusal is on (ChangeEngineAdapter.require_binding).
+# CE-SEC-005 bench helpers (they are mounted with the app) and builds the adapter with no test hooks, so the binding
+# refusal is on by the constructor's default (ChangeEngineAdapter.require_binding). What the bench adds over the offline
+# test is real provisioning, that default in the real image and the valid plan in test_06. With environment="test" the
+# site record is kept in memory (not the tenant database a production build uses) and every refusal returns before it
+# touches the engine, so the refusals themselves run the same code and state as offline.
 ERP046_CASE_PY = r"""
 import copy
 import sys
@@ -500,8 +503,14 @@ class TestErp046ComponentLevelRefusal(RealBenchTestCase):
                 with self.subTest(case=label, op=op):
                     r = self.call(op, art)
                     self.assertFalse(r["ok"], r)
-                    self.assertIn(r["error"]["code"], ("component_not_eligible", "invalid_request"), r)
-                    self.assertFalse(r["error"]["retryable"], r)
+                    err = r["error"]
+                    self.assertIn(err["code"], ("component_not_eligible", "invalid_request"), r)
+                    self.assertFalse(err["retryable"], r)
+                    self.assertEqual(err["stage"], "validate", err)
+                    # pointers only, never a level or a digest; the two codes name the field differently
+                    expected = {"pointer": "/components/0"} if err["code"] == "component_not_eligible" else {
+                        "fields": ["/input/artifact/components/0"]}
+                    self.assertEqual(err.get("details"), expected, err)
         # a pre-binding (0.1.0) artifact on a production site: refused as a whole (ADP-C-075)
         old = _seal_artifact(clean(copy.deepcopy(_build_initial_customer_artifact())))
         for op in ("plan", "apply"):
@@ -511,8 +520,9 @@ class TestErp046ComponentLevelRefusal(RealBenchTestCase):
                     "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
                 r = self.adapter.call(op, {**_adapter_ctx(self.tenant, "pre" + op), "contractVersion": "0.1.2"}, inp)
                 self.assertFalse(r["ok"], r)
-                self.assertEqual(r["error"]["code"], "component_not_eligible", r)
-                self.assertEqual(r["error"]["details"], {"pointer": "/components"}, r)
+                err = r["error"]
+                self.assertEqual((err["code"], err["stage"], err["retryable"]), ("component_not_eligible", "validate", False), r)
+                self.assertEqual(err["details"], {"pointer": "/components"}, r)
 
     def test_06_a_valid_certified_artifact_still_plans_after_the_refusals(self):
         r = self.call("plan", bound("certified"))
@@ -524,6 +534,27 @@ if __name__ == "__main__":
     sys.argv = sys.argv[:1]
     unittest.main(module="__main__", verbosity=2)
 """
+
+
+# L6: a timed-out `docker compose exec` only stops the client; this stops the case's python inside the container.
+# Best effort (it needs nothing but the image's python); the marker is split so the killer never matches itself.
+ERP046_KILL_PY = (
+    "import os, signal\n"
+    "me = os.getpid()\n"
+    "for p in os.listdir('/proc'):\n"
+    "    try:\n"
+    "        if p.isdigit() and int(p) != me and b'TestErp046' + b'ComponentLevelRefusal' in open('/proc/' + p + '/cmdline', 'rb').read():\n"
+    "            os.kill(int(p), signal.SIGKILL)\n"
+    "    except OSError:\n"
+    "        pass\n"
+)
+
+
+def _kill_erp046_case(project: str, compose_file: Path, env: dict[str, str]) -> None:
+    try:
+        _run_compose(project, compose_file, env, "exec", "-T", "engine", "python", "-c", ERP046_KILL_PY, timeout=60)
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"Could not stop the ERP-046 case process in the engine container: {exc}", file=sys.stderr)
 
 
 def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
@@ -555,6 +586,7 @@ def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site
     except subprocess.TimeoutExpired:
         # a hang must fail this case only: it must not stop the valuation layers and the BPL-027 class after it
         print(f"ERP-046 component-level case timed out after {ERP046_TEST_TIMEOUT} s.", file=sys.stderr)
+        _kill_erp046_case(project, compose_file, env)
         return 1
     return _judge_live_run("ERP-046 component-level case", res, env, ERP046_MINIMUM_TESTS)
 

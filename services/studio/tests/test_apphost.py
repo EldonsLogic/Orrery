@@ -73,6 +73,22 @@ def test_refuses_to_bind_beyond_loopback():
         apphost.make_server(host="0.0.0.0", port=0, token=TOKEN)
 
 
+def test_refuses_a_short_token():
+    with pytest.raises(apphost.StudioConfigError, match="token"):
+        apphost.make_server(port=0, token="t" * (apphost.MIN_TOKEN - 1))
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "http://localhost.evil.example:3000", ""])
+def test_refuses_an_app_origin_beyond_loopback(origin):
+    with pytest.raises(apphost.StudioConfigError, match="origin"):
+        apphost.make_server(port=0, token=TOKEN, origin=origin)
+
+
+@pytest.mark.parametrize("value", ["Frap" "pe Trading", "Sample \ud800 Trading"])
+def test_a_reply_that_cannot_be_sent_is_a_500_with_no_detail(host, monkeypatch, value):
+    monkeypatch.setattr(host.deps.runtime, "draft", lambda principal: {"status": "draft", "blueprint": value})
+    assert draft(host) == (500, {"error": {"code": "internal_error"}})
+
 
 @pytest.mark.parametrize("length", ["\u00b2", "9" * 5000, "-1", "", "1_0"])
 def test_a_bad_content_length_gets_413_not_a_dead_thread(host, length):

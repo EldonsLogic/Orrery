@@ -1,4 +1,4 @@
-// WEB-062: a deployed build (VERCEL_ENV set) refuses the local live-mode variables read by app/src/lib/live.ts.
+// WEB-062: a deployed build (VERCEL or VERCEL_ENV set) refuses the local live-mode variables read by app/src/lib/live.ts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,6 +14,7 @@ test('a deployed build with either live variable is refused', () => {
       assert.match(liveEnvOnDeployError({ VERCEL_ENV: 'preview', [key]: value }), new RegExp(key));
     }
   }
+  assert.match(liveEnvOnDeployError({ VERCEL: '1', NEXT_PUBLIC_DEMO_TOKEN: 'x' }), /NEXT_PUBLIC_DEMO_TOKEN/);
 });
 
 test('a local build may use live mode, and a deployed build without it passes', () => {

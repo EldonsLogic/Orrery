@@ -174,8 +174,12 @@ class Handler(BaseHTTPRequestHandler):
         text = json.dumps(payload, ensure_ascii=False, allow_nan=False)
         if ENGINE_NAME.search(text):  # fail closed: the engine is invisible
             status, text = 500, '{"error": {"code": "internal_error"}}'
+        try:  # before the status line: a lone surrogate from a JSON answer cannot be sent
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:
+            status, data = 500, b'{"error": {"code": "internal_error"}}'
         self._head(status, (("Content-Type", "application/json; charset=utf-8"),))
-        self.wfile.write(text.encode("utf-8"))
+        self.wfile.write(data)
 
     def _host(self):
         """The synthetic tenant for a loopback Host from the app's own origin; otherwise the request is answered."""

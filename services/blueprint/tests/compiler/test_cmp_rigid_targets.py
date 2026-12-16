@@ -843,3 +843,29 @@ def test_delta5_item12_docstatus_on_a_table_field_is_refused_for_production(chan
     messages = {i.path: i.message for i in check_mapping(copy.deepcopy(bad), copy.deepcopy(MOD_BP), {}, "production")
                 if i.code == "CMP-MAP-009"}
     assert "reserved document key 'docstatus'" in messages[path]
+
+
+# PR #747 delta 5 security review Lows (coordinator follow-up): `parent` and `amended_from` are reserved; `name`,
+# `status` and `idx` stay open because library mappings use them or they only order rows.
+
+@pytest.mark.parametrize("change, where", [
+    (_sales_order_field(engineField="amended_from"), "sales_order:fields/0"),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Sales Order", "engineField": "remarks",
+                                               "key": {"amended_from": "SO-1"}}), "sales_order:fields/0"),
+    (lambda mp: _entry(mp, "sales_order_line")["fields"][0].update(engineField="parent"), "sales_order_line:fields/0"),
+], ids=["amended_from_field", "amended_from_via_key", "parent_field_on_a_row"])
+def test_delta5_review_parent_and_amended_from_are_refused_for_production(change, where):
+    mp = H.mapping()
+    mp["status"] = "verified"
+    change(mp)
+    name, suffix = where.split(":")
+    path = (_at(mp, name) + suffix).rstrip("/")
+    assert path in _hits(_golden_issues(mp, environment="production"))
+    assert "reserved document key" in _messages(mp, environment="production")[path]
+
+
+@pytest.mark.parametrize("key", ["name", "status", "idx"])
+def test_delta5_review_name_status_and_idx_stay_open(key):
+    from compiler.rigid import RESERVED_KEYS
+    assert key not in RESERVED_KEYS
+    assert not [c for c, _ in _issues(environment="production")]  # the modules example maps `name` and Task `status`

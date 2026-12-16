@@ -563,7 +563,7 @@ class TestHOnlyTheAdaptersGuardedWritesRevert(unittest.TestCase):
 
 
 # ===========================================================================================
-HOST = "t-alpha.example.test"  # the tenant site's host name: the legacy (pre single-identity) spelling of t_alpha
+HOST = "t-alpha.localhost"  # the tenant site's host name: the legacy (pre single-identity) spelling of t_alpha
 TENANT = "t_alpha"
 
 

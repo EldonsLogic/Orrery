@@ -1,6 +1,7 @@
 """DSC-026 first slice: send-gate rules, sandbox provider, synthetic data only."""
 
 import copy
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from email_connector.memory_store import MemoryStore  # noqa: E402
 from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  # noqa: E402
 
 T, OTHER = "t_alpha", "t_beta"
-CONFIG = {"unsubscribe_host": "unsub.example.test"}
+CONFIG = {"unsubscribe_host": "unsub.example.test",
+          "clock": lambda: datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)}  # fixed send time for tests
 KEY = b"synthetic-test-key-not-a-secret"
 
 
@@ -27,6 +29,7 @@ def make_store():
             "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t}
         s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
         s.hash_keys[t] = {"key_v1": KEY}
+        s.hash_key_current[t] = "key_v1"
         s.users[(t, "usr_sender")] = {"human": True}
         s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
@@ -162,7 +165,7 @@ def test_consent_of_other_tenant_does_not_count():
     refused("EML-004", s, confirm(s, base()))
 
 
-def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_yet():
+def test_suppressed_recipient_refused_under_any_held_key_and_invalid_lift_not_honoured():
     s = make_store()
     s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
@@ -175,7 +178,7 @@ def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_
     s.suppressions.append(dict(entry, suppressionId="sup_2", state="lifted", supersedes="sup_1"))
     send = base()
     send["idempotencyKey"] = "01JF0000000000000000000001"
-    refused("EML-005", s, confirm(s, send))  # lift validation is a later slice: fail closed
+    refused("EML-005", s, confirm(s, send))  # the lift names no basis or lifter: invalid, still suppresses
 
 
 def test_batch_skips_and_counts_refused_recipients():
@@ -550,3 +553,28 @@ def test_info_unknown_enum_values_refused(field, value):
     send = base()
     send[field] = value
     refused("invalid_request", s, confirm(s, send))
+
+
+def test_provider_without_usable_message_id_is_refused_and_not_resent():
+    class NoId(SandboxProvider):
+        def send(self, message):
+            super().send(message)
+            return None
+    s = make_store()
+    send = confirm(s, base())
+    provider = NoId()
+    refused("unavailable", s, send, provider=provider)
+    refused("outcome_unknown", s, send, provider=provider)  # the claim stays: never resent
+    assert len(provider.outbox) == 1 and s.provider_messages == {}
+
+
+def test_send_record_uses_the_explicit_current_key_not_dict_order():
+    s = make_store()
+    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key", "key_v1": KEY}  # v1 current though listed last
+    run(s, confirm(s, base("transactional")))
+    [record] = s.provider_messages.values()
+    assert record["addressHashKeyId"] == "key_v1"
+    del s.hash_key_current[T]
+    tx = base("transactional")
+    tx["idempotencyKey"] = "01JF0000000000000000000003"
+    refused("unavailable", s, confirm(s, tx))  # no current key: fail closed

@@ -1,4 +1,151 @@
 {
+  "payroll": {
+    "loading": "Loading payroll",
+    "denied": "Your role cannot see payroll. Ask the workspace owner for access.",
+    "deniedSalaries": "Your role cannot see salaries. Ask the workspace owner for access.",
+    "notFound": "This record was not found.",
+    "salariesHidden": "Salary amounts are hidden for your role.",
+    "sampleNotice": "Sample data. Nothing here pays anyone or files anything.",
+    "nav": {
+      "label": "Payroll sections",
+      "runs": "Payroll runs",
+      "exports": "Salary files and forms"
+    },
+    "market": {
+      "qa": "Qatar",
+      "eg": "Egypt"
+    },
+    "status": {
+      "draft": "Draft",
+      "awaiting_approval": "Awaiting approval",
+      "approved": "Approved",
+      "returned": "Sent back"
+    },
+    "fields": {
+      "period": "Month",
+      "market": "Country",
+      "status": "Status",
+      "people": "People",
+      "employee": "Employee",
+      "gross": "Gross pay",
+      "deductions": "Total deductions",
+      "net": "Net pay",
+      "payslip": "Payslip"
+    },
+    "runs": {
+      "title": "Payroll runs",
+      "record": "Payroll run",
+      "heading": "{market}, {period}",
+      "payDate": "Pay date {date}",
+      "lines": "People in this run",
+      "linesIn": "People in this run, amounts in {currency}",
+      "empty": "No payroll runs yet."
+    },
+    "issues": {
+      "title": "Check before approving",
+      "blocking": "Must fix",
+      "check": "Check",
+      "newJoiner": "Joined this month.",
+      "unpaidLeave": "Unpaid leave recorded this month.",
+      "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
+    },
+    "approval": {
+      "title": "Approval",
+      "preparedBy": "Prepared by {name}",
+      "approvedBy": "Approved by {name}",
+      "draft": "This run is still a draft. It comes here for approval when the preparer submits it.",
+      "ownerOnly": "Only the workspace owner can approve this run.",
+      "blocked": "Fix the items marked \"Must fix\" before approving.",
+      "approve": "Approve run",
+      "confirm": "Approve the {period} run? Check the totals and the items above first.",
+      "confirmApprove": "Yes, approve",
+      "cancel": "Cancel",
+      "sendBack": "Send back",
+      "reason": "What needs to change?",
+      "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
+      "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
+      "returned": "This run was sent back to its preparer. It returns here when they submit it again."
+    },
+    "components": {
+      "basic": "Basic salary",
+      "housing": "Housing allowance",
+      "transport": "Transport allowance",
+      "overtime": "Overtime",
+      "absence": "Unpaid absence",
+      "loan": "Loan repayment",
+      "socialInsurance": "Social insurance",
+      "salaryTax": "Salary tax"
+    },
+    "payslip": {
+      "title": "Payslip",
+      "view": "View",
+      "open": "Open the payslip of {name}",
+      "back": "Back to the {period} run",
+      "language": "Payslip language",
+      "languages": {
+        "ar": "العربية",
+        "en": "English"
+      },
+      "documentTitle": "Payslip for {period}",
+      "notFinal": "Not final: not approved yet",
+      "earnings": "Earnings ({currency})",
+      "deductions": "Deductions ({currency})",
+      "none": "None",
+      "sample": "Sample payslip with invented figures.",
+      "fields": {
+        "employee": "Employee",
+        "employeeCode": "Employee number",
+        "job": "Job title",
+        "payDate": "Pay date",
+        "nationalId": "ID number",
+        "bankAccount": "Bank account"
+      }
+    },
+    "exports": {
+      "title": "Salary files and forms",
+      "subtitle": "Built from approved payroll runs.",
+      "later": "Coming later",
+      "source": "From the approved {period} run",
+      "newer": "The {period} run is not approved yet, so it is not included.",
+      "noRun": "Approve a payroll run first.",
+      "preview": "Preview, amounts in {currency}",
+      "notConnected": "Downloading is not available on sample data.",
+      "fields": {
+        "qid": "QID",
+        "account": "Bank account",
+        "insuranceNumber": "Insurance number",
+        "insurableWage": "Insurable wage",
+        "employeeShare": "Employee share",
+        "employerShare": "Employer share",
+        "nationalId": "National ID",
+        "taxableWage": "Taxable pay",
+        "tax": "Tax withheld"
+      },
+      "qatarWps": {
+        "title": "Qatar WPS salary file",
+        "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
+        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "download": "Download salary file"
+      },
+      "egyptForms": {
+        "title": "Egypt payroll forms",
+        "body": "Figures for the social insurance filing and salary tax.",
+        "layout": "The official form layout is still being confirmed. Check these figures with your accountant.",
+        "insurance": "Social insurance",
+        "tax": "Salary tax",
+        "downloadInsurance": "Download insurance filing",
+        "downloadTax": "Download tax figures"
+      },
+      "saudiMudad": {
+        "title": "Saudi Mudad wage file",
+        "body": "Wage file for Saudi employers."
+      },
+      "uaeWps": {
+        "title": "UAE WPS salary file",
+        "body": "Salary file for UAE employers."
+      }
+    }
+  },
   "manufacturing": {
     "loading": "Loading manufacturing",
     "denied": "Your role cannot see manufacturing. Ask the workspace owner for access.",
@@ -443,6 +590,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",
@@ -1840,6 +1988,7 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",
@@ -2342,7 +2491,8 @@
       "label": "Marketing sections",
       "campaigns": "Campaigns",
       "segments": "Segments",
-      "consent": "Consent"
+      "consent": "Consent",
+      "email": "Email"
     },
     "campaigns": {
       "title": "Campaigns",
@@ -2477,6 +2627,132 @@
       "noWindow": "Only an approved template can be sent.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
+    }
+  },
+  "emailBuilder": {
+    "loading": "Loading email",
+    "denied": "You do not have permission to see email templates. Ask an owner to grant access.",
+    "sampleNotice": "Sample data. Changes stay on this page, and no email is sent.",
+    "library": {
+      "title": "Email templates",
+      "empty": "No email templates yet.",
+      "back": "Back to templates"
+    },
+    "status": {
+      "draft": "Draft",
+      "waiting": "Waiting for approval"
+    },
+    "step": {
+      "label": "Step",
+      "design": "Design",
+      "send": "Review and send"
+    },
+    "language": "Email language",
+    "device": {
+      "label": "Preview size",
+      "desktop": "Desktop",
+      "phone": "Phone"
+    },
+    "preview": "Email preview",
+    "type": {
+      "text": "Text",
+      "image": "Image",
+      "button": "Button",
+      "product": "Product",
+      "divider": "Divider",
+      "saved": "Saved block"
+    },
+    "blocks": {
+      "label": "Blocks",
+      "add": "Add a block",
+      "addHint": "Drag a block into the list, or select it to add it at the end.",
+      "up": "Move up: {name}",
+      "down": "Move down: {name}",
+      "remove": "Remove: {name}",
+      "moved": "{name} moved to position {position} of {total}",
+      "removed": "{name} removed"
+    },
+    "inspector": {
+      "region": "Settings",
+      "message": "Message settings",
+      "text": "Text",
+      "style": "Text style",
+      "tone": "Brand colour",
+      "faint": "This colour is hard to read on the email background.",
+      "label": "Button text",
+      "link": "Button link",
+      "alt": "Image description",
+      "imageLink": "Image link (optional)",
+      "imageNote": "A sample picture stands in until your brand files are connected.",
+      "productNote": "You pick the product when you prepare the campaign. Its details are filled in from your records.",
+      "savedNote": "This is a saved block shared by your templates:",
+      "subject": "Subject",
+      "preheader": "Preview line",
+      "preheaderHint": "Shown after the subject in the inbox.",
+      "plainText": "Plain text version",
+      "plainTextHint": "For mail apps that show text only. The unsubscribe link and your address are added at the end.",
+      "fixedNote": "The unsubscribe line and your address are always added at the end of the email."
+    },
+    "textStyle": {
+      "display": "Display",
+      "h1": "Heading",
+      "h2": "Subheading",
+      "body": "Body",
+      "caption": "Small"
+    },
+    "tone": {
+      "text": "Text",
+      "primary": "Primary",
+      "accent": "Accent",
+      "surface": "Surface",
+      "background": "Background"
+    },
+    "error": {
+      "subject": "Subject: write up to 150 characters on one line, without hidden characters.",
+      "preheader": "Preview line: use up to 150 characters on one line, without hidden characters.",
+      "plainText": "Plain text version: write the message here, up to 20,000 characters.",
+      "text": "Text: write between 1 and 2,000 characters.",
+      "label": "Button text: write between 1 and 60 characters.",
+      "link": "Link: enter a full web address that starts with https://",
+      "alt": "Image description: write between 1 and 200 characters."
+    },
+    "test": {
+      "title": "Send yourself a test",
+      "about": "A test goes only to your own address, <name></name>. You cannot add other people.",
+      "button": "Send me a test",
+      "done": "This is sample data, so no email was sent."
+    },
+    "send": {
+      "title": "Ask for approval",
+      "about": "A campaign is sent only after another person approves the recipients, the content and the time.",
+      "segment": "Recipients",
+      "choose": "Choose a segment",
+      "date": "Date",
+      "time": "Time",
+      "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
+      "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
+      "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "approver": "Someone other than you approves, and confirms their identity again.",
+      "request": "Request approval",
+      "requested": "Approval requested for this email and plan. Any change withdraws the request.",
+      "cancel": "Withdraw request",
+      "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
+      "missing": {
+        "segment": "Recipients: choose a segment.",
+        "date": "Date: pick the sending date.",
+        "time": "Time: pick a time between {from} and {to}.",
+        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "past": "Date: pick a day and time that have not passed.",
+        "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
+      }
+    },
+    "platform": {
+      "unsubscribeLead": "You receive this because you agreed to our offers.",
+      "unsubscribe": "Unsubscribe"
+    },
+    "languages": {
+      "ar": "العربية",
+      "en": "English"
     }
   }
 }

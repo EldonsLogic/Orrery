@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
 import appAr from '../../../messages/ar.json';
 import appEn from '../../../messages/en.json';
@@ -8,25 +9,21 @@ import contract from '../../../../../contracts/examples/blueprint-modules-minima
 import ProjectsPage from '../../app/(app)/projects/page';
 import { Providers } from '../Providers';
 import { SessionProvider } from '../shell/SessionProvider';
+import { fixtureSession } from '../../lib/session';
 import { BoardView } from './BoardView';
 import { CalendarView } from './CalendarView';
 import { ProjectsScreen } from './ProjectsScreen';
 import { TimelineView } from './TimelineView';
 import { projectsFixture as data } from './fixture';
-import { boardColumns, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate } from './logic';
+import { boardColumns, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate, type Translate } from './logic';
 
 const leaves = (o: unknown, p = ''): Array<[string, string]> =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
     typeof v === 'object' && v !== null ? leaves(v, `${p}${k}.`) : [[`${p}${k}`, String(v)] as [string, string]],
   );
-const translator = (m: unknown) => {
-  const all = new Map(leaves(m));
-  return (key: string) => {
-    const v = all.get(key);
-    if (v === undefined) throw new Error(`missing message ${key}`);
-    return v;
-  };
-};
+const translator = (locale: 'ar' | 'en') =>
+  createTranslator({ locale, messages: locale === 'ar' ? appAr : appEn, namespace: 'projects', onError: (e) => { throw e; } }) as unknown as Translate;
+const textOf = (html: string) => html.replace(/<[^>]+>/g, '');
 const board = data.views.find((v) => v.kind === 'board')!;
 
 describe('projects fixture follows the BPL-053 contract example', () => {
@@ -77,11 +74,8 @@ describe('projects logic', () => {
   });
 });
 
-describe.each([
-  ['en', appEn.projects],
-  ['ar', appAr.projects],
-] as const)('projects screens (%s)', (locale, messages) => {
-  const t = translator(messages);
+describe.each(['en', 'ar'] as const)('projects screens (%s)', (locale) => {
+  const t = translator(locale);
   const common = { t, locale, data };
   const screen = (over: Partial<Parameters<typeof ProjectsScreen>[0]> = {}) =>
     renderToStaticMarkup(<ProjectsScreen {...common} views={data.views} {...over} />);
@@ -117,7 +111,7 @@ describe.each([
   it('timeline: dates, dependencies as text, and a task without dates says so', () => {
     const view = data.views.find((v) => v.kind === 'timeline')!;
     const out = renderToStaticMarkup(<TimelineView {...common} view={view} />);
-    expect(out).toContain(t('timeline.dependsOn'));
+    expect(textOf(out)).toContain(locale === 'ar' ? 'تعتمد على:' : 'Depends on:');
     expect(out).toContain(t('timeline.noDates'));
     expect(out).toContain('inset-inline-start:');
   });
@@ -143,6 +137,84 @@ describe.each([
     expect(out).toContain('2026');
     expect(out).toContain(t('calendar.previous'));
     for (const task of data.tasks.filter((x) => x.start_date?.startsWith('2026-03'))) expect(out).toContain(task.subject[locale]);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('projects review findings (%s)', (locale) => {
+  const t = translator(locale);
+  const ar = locale === 'ar';
+  const common = { t, locale, data };
+  const timeline = data.views.find((v) => v.kind === 'timeline')!;
+  const calendar = data.views.find((v) => v.kind === 'calendar')!;
+  const task = (over: object) => ({ ...data.tasks[0]!, ...over });
+  const render = (view: typeof board, tasks = data.tasks) => {
+    const View = view.kind === 'board' ? BoardView : view.kind === 'timeline' ? TimelineView : CalendarView;
+    return renderToStaticMarkup(<View {...common} data={{ ...data, tasks }} view={view} />);
+  };
+
+  it('timeline: several dependencies are separated, each name isolated', () => {
+    const [a, b] = [data.tasks[0]!, data.tasks[1]!];
+    const out = render(timeline, [a, b, task({ id: 'x', depends_on: [a.id, b.id] })]);
+    const names = [a.subject[locale], b.subject[locale]];
+    expect(textOf(out)).toContain(new Intl.ListFormat(locale).format(names));
+    for (const n of names) expect(out).toContain(`<bdi>${n}</bdi>`);
+  });
+  it('whole sentences: due date and date range', () => {
+    const day = (iso: string) => formatDate(iso, locale, { day: 'numeric', month: 'short' });
+    expect(textOf(render(board, [task({ end_date: '2026-03-03' })]))).toContain(ar ? `الاستحقاق: ${day('2026-03-03')}` : `Due ${day('2026-03-03')}`);
+    expect(textOf(render(timeline, [task({})]))).toContain(ar ? `من ${day('2026-03-01')} إلى ${day('2026-03-03')}` : `${day('2026-03-01')} to ${day('2026-03-03')}`);
+  });
+  it('timeline: one missing date is not "no dates set", and an unreadable date is treated as missing', () => {
+    const one = textOf(render(timeline, [task({ end_date: undefined })]));
+    expect(one).toContain(t('timeline.oneDate'));
+    expect(one).not.toContain(t('timeline.noDates'));
+    const bad = render(timeline, [task({ start_date: 'soon', end_date: 'later' })]);
+    expect(bad).toContain(t('timeline.noDates'));
+    expect(bad).not.toContain('NaN');
+    expect(() => render(calendar, [task({ start_date: 'soon' })])).not.toThrow();
+  });
+  it('calendar: a backwards task shows on its start day, and undated tasks are counted', () => {
+    const wrong = task({ start_date: '2026-03-20', end_date: '2026-03-02' });
+    const out = render(calendar, [wrong, task({ id: 'n', start_date: undefined })]);
+    expect(out).toMatch(new RegExp(`_chip_[^"]*"><bdi>${wrong.subject[locale]}<`));
+    expect(textOf(out)).toContain(t('calendar.undated', { count: 1 }));
+    expect(render(calendar, [task({})])).not.toContain(t('calendar.undated', { count: 1 }));
+  });
+  it('board: counts have words, and columns are level two when there is no swimlane', () => {
+    const lanes = render(board);
+    expect(lanes).toMatch(/<h3/);
+    expect(textOf(lanes)).toContain(t('board.count', { count: 2 }));
+    const flat = render({ ...board, board: { ...board.board!, swimlanes: undefined } });
+    expect(flat).toMatch(/<h2/);
+    expect(flat).not.toMatch(/<h3/);
+  });
+  it('keeps the page heading when denied, and words an undrawable view apart from no access', () => {
+    const screen = (views: typeof data.views) => renderToStaticMarkup(<ProjectsScreen {...common} views={views} />);
+    expect(screen([])).toMatch(/<h1[ >]/);
+    const unknown = screen([{ ...board, kind: 'gantt' }]);
+    expect(unknown).toContain(t('noViews'));
+    expect(unknown).not.toContain(t('denied'));
+  });
+});
+
+describe('projects page role check', () => {
+  const page = (roles: string[]) => {
+    if (fixtureSession.status !== 'ready') throw new Error('fixture session');
+    return renderToStaticMarkup(
+      <Providers>
+        <SessionProvider initial={{ ...fixtureSession, claims: { ...fixtureSession.claims, roles } }}>
+          <ProjectsPage />
+        </SessionProvider>
+      </Providers>,
+    );
+  };
+  it('gives each role only its views, and nothing to a role on none', () => {
+    const sales = page(['sales_rep']);
+    expect(sales).toContain(board.labels.ar);
+    expect(sales).not.toContain(data.views.find((v) => v.kind === 'timeline')!.labels.ar);
+    const none = page(['accountant']);
+    expect(none).toContain(appAr.projects.denied);
+    for (const x of data.tasks) expect(none).not.toContain(x.subject.ar);
   });
 });
 

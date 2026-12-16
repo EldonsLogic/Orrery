@@ -1,6 +1,7 @@
 import { Badge } from '../../ui/Badge';
+import { VisuallyHidden } from '../../ui/VisuallyHidden';
 import type { ProjectView, ProjectsData, Task } from './fixture';
-import { boardColumns, formatDate, pick, type Locale, type Translate } from './logic';
+import { boardColumns, dateOf, formatDate, pick, type Locale, type Translate } from './logic';
 import styles from './Projects.module.css';
 
 export type ViewProps = { t: Translate; locale: Locale; data: ProjectsData; view: ProjectView };
@@ -24,9 +25,9 @@ export function BoardView({ t, locale, data, view }: ViewProps) {
       <li key={task.id} className={styles.card}>
         <span className={styles.cardTitle}><bdi>{pick(task.subject, locale)}</bdi></span>
         {status ? <Badge><bdi>{pick(status.labels, locale)}</bdi></Badge> : null}
-        {task.end_date ? (
+        {task.end_date && dateOf(task, 'end_date') ? (
           <span className={styles.muted}>
-            {t('board.due')} <bdi>{formatDate(task.end_date, locale, { day: 'numeric', month: 'short' })}</bdi>
+            {t.rich('board.due', { date: formatDate(task.end_date, locale, { day: 'numeric', month: 'short' }), d: (c) => <bdi>{c}</bdi> })}
           </span>
         ) : null}
       </li>
@@ -39,15 +40,18 @@ export function BoardView({ t, locale, data, view }: ViewProps) {
         const grouped = boardColumns(columns, lane.tasks);
         const shown = grouped.columns.map((c) => ({ id: c.column.id, label: pick(c.column.labels, locale), tasks: c.tasks }));
         if (grouped.other.length) shown.push({ id: 'other', label: t('board.other'), tasks: grouped.other });
+        // Columns sit under the lane heading; without one they follow the page heading.
+        const ColumnHeading = lane.name ? 'h3' : 'h2';
         return (
           <section key={lane.id} className={styles.lane}>
             {lane.name ? <h2 className={styles.laneTitle}><bdi>{lane.name}</bdi></h2> : null}
             <div className={styles.columns}>
               {shown.map((c) => (
                 <div key={c.id} className={styles.column}>
-                  <h3 className={styles.columnTitle}>
-                    <bdi>{c.label}</bdi> <span className={styles.muted}>{c.tasks.length}</span>
-                  </h3>
+                  <ColumnHeading className={styles.columnTitle}>
+                    <bdi>{c.label}</bdi> <span className={styles.muted} aria-hidden="true">{c.tasks.length}</span>
+                    <VisuallyHidden>{t('board.count', { count: c.tasks.length })}</VisuallyHidden>
+                  </ColumnHeading>
                   {c.tasks.length ? <ul className={styles.cards}>{c.tasks.map(card)}</ul> : <p className={styles.muted}>{t('board.columnEmpty')}</p>}
                 </div>
               ))}

@@ -1963,25 +1963,29 @@
     "denied": "You do not have access to projects. Ask your workspace owner to give you access.",
     "empty": "No tasks yet.",
     "board": {
-      "due": "Due",
+      "due": "Due <d>{date}</d>",
       "other": "Other",
       "columnEmpty": "No tasks here.",
-      "noProject": "No project"
+      "noProject": "No project",
+      "count": "{count, plural, one {# task} other {# tasks}}"
     },
     "timeline": {
       "task": "Task",
       "start": "Start",
       "end": "End",
-      "to": "to",
       "span": "Schedule",
-      "dependsOn": "Depends on:",
+      "dependsOn": "Depends on: <l>{list}</l>",
       "noDates": "No dates set",
-      "badDates": "The end date is before the start date"
+      "badDates": "The end date is before the start date",
+      "range": "<d>{from}</d> to <d>{to}</d>",
+      "oneDate": "No bar: one date is missing"
     },
     "calendar": {
       "previous": "Previous month",
-      "next": "Next month"
-    }
+      "next": "Next month",
+      "undated": "{count, plural, one {# task has no start date} other {# tasks have no start date}}"
+    },
+    "noViews": "No view here can be shown yet."
   },
   "pwa": {
     "name": "Seshna",

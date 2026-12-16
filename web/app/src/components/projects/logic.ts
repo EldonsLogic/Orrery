@@ -1,8 +1,9 @@
 // Pure view logic. Dates are Gregorian ISO strings, read as UTC.
+import type { useTranslations } from 'next-intl';
 import { monthDays, weekdayOf } from '../../ui/dateLogic';
 import type { BoardColumn, Labels, ProjectView, Task } from './fixture';
 
-export type Translate = (key: string) => string;
+export type Translate = ReturnType<typeof useTranslations>;
 export type Locale = 'ar' | 'en';
 export const pick = (labels: Labels, locale: Locale): string => labels[locale] || labels.en || labels.ar;
 
@@ -16,6 +17,12 @@ export function boardColumns(columns: readonly BoardColumn[], tasks: readonly Ta
     columns: columns.map((column) => ({ column, tasks: tasks.filter((t) => column.statuses.includes(t.status)) })),
     other: tasks.filter((t) => !columns.some((c) => c.statuses.includes(t.status))),
   };
+}
+
+/** The task's date in a view's field; a missing or unreadable one is undefined, so it never reaches the formatter. */
+export function dateOf(task: Task, field?: string): string | undefined {
+  const value = field ? (task as unknown as Record<string, string | undefined>)[field] : undefined;
+  return value && !Number.isNaN(Date.parse(value)) ? value : undefined;
 }
 
 const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;

@@ -46,10 +46,6 @@ GOLDEN_EXCEPTION = {
     ("item", "selling_price", "Item Price", None, "price_list"),
 }
 
-# Row types the list keeps as records of their own: CRM Note is the row of the Lead and Opportunity `notes` table
-# (contracts/examples/engine-mapping-modules.json, crm_activity).
-EXTRA_ROWS = {"Lead": frozenset({"CRM Note"}), "Opportunity": frozenset({"CRM Note"})}
-
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -121,7 +117,7 @@ def lookup(record: str | None, row: str | None = None) -> tuple[frozenset[str], 
     if record in types:
         rows = types[record].get("rows", {})
         rigid |= {f for groups in rows.values() for f in _fields_of(groups)}
-        known = row in rows or row in EXTRA_ROWS.get(record, frozenset())
+        known = row in rows
     return frozenset(rigid), known
 
 
@@ -284,8 +280,16 @@ def _blueprint_schema() -> dict:
     return json.loads((CONTRACTS / "blueprint.schema.json").read_text(encoding="utf-8"))
 
 
+# Keys every module block has that are not settings: the component id, concept bindings, roles and provenance.
+NOT_SETTINGS = frozenset({"component", "entities", "roles", "provenance"})
+
+
 def setting_exists(path: str) -> bool:
-    """True when `<module>.<key>...` names a property of that module's block in the Blueprint contract."""
+    """True when `<module>.<key>...` names a property of that module's block in the Blueprint contract, other than
+    the module itself and its component, entities, roles or provenance."""
+    parts = path.split(".")
+    if len(parts) < 2 or parts[1] in NOT_SETTINGS:
+        return False
     schema = _blueprint_schema()
 
     def resolve(node: Any) -> dict:
@@ -294,7 +298,7 @@ def setting_exists(path: str) -> bool:
         return node if isinstance(node, dict) else {}
 
     node = resolve(schema["$defs"]["modules"])
-    for part in path.split("."):
+    for part in parts:
         node = resolve(node).get("properties", {}).get(part)
         if node is None:
             return False

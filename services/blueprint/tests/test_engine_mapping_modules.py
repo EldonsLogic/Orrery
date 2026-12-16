@@ -54,10 +54,6 @@ KNOWN_CONFLICTS = {
 }
 
 
-# Row types the list keeps as records of their own: CRM Note is the `notes` row of Lead and Opportunity.
-EXTRA_ROWS = {"Lead": {"CRM Note"}, "Opportunity": {"CRM Note"}}
-
-
 def _rigid(record, row=None):
     """Rigid field names of a record, of a row of it, or of a row type through every parent that lists it.
 
@@ -68,7 +64,7 @@ def _rigid(record, row=None):
     types = RIGID["recordTypes"]
     if row is not None:
         rows = types.get(record, {}).get("rows", {})
-        if record not in types or (row not in rows and row not in EXTRA_ROWS.get(record, set())):
+        if record not in types or row not in rows:
             return None
         groups = [g for spec in rows.values() for g in spec.values()]
         groups += list(types.get(row, {}).get("fields", {}).values())

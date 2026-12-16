@@ -39,8 +39,8 @@
     "marketing.email_campaign": []
   },
   "recordTypes": {
-    "Lead": { "fields": {} },
-    "Opportunity": { "fields": { "ledger": ["currency", "conversion_rate", "company"] }, "rows": { "Opportunity Item": {} } },
+    "Lead": { "fields": {}, "rows": { "CRM Note": {} } },
+    "Opportunity": { "fields": { "ledger": ["currency", "conversion_rate", "company"] }, "rows": { "Opportunity Item": {}, "CRM Note": {} } },
     "Customer": {
       "fields": {
         "tax": ["tax_category", "tax_withholding_category"],

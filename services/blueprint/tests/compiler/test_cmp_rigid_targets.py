@@ -11,6 +11,7 @@ import json
 import pytest
 
 from compiler.mapping import check_mapping
+from compiler.rigid import setting_exists
 
 import cmp_helpers as H
 
@@ -481,6 +482,27 @@ def test_l1_a_setting_path_must_exist_in_the_blueprint_contract():
     bad = _broken(lambda m: m["moduleSettings"].append(
         {"setting": "crm.noSuch", "engineTargets": [], "setBy": "adapter", "notes": "x"}))
     assert _hits(_issues(bad), "CMP-MAP-011") == [f"/moduleSettings/{len(bad['moduleSettings']) - 1}/setting"]
+
+
+@pytest.mark.parametrize("setting", [
+    "crm", "crm.entities", "crm.entities.opportunity", "crm.roles", "manufacturing.component", "marketing.provenance",
+])
+def test_l1_a_module_name_binding_component_or_provenance_is_not_a_setting(setting):
+    assert not setting_exists(setting)
+
+
+def test_l1_a_concept_binding_as_a_setting_is_refused_by_the_compile():
+    bad = _broken(lambda m: m["moduleSettings"].append(
+        {"setting": "crm.entities.opportunity", "engineTargets": [], "setBy": "adapter", "notes": "x"}))
+    assert _hits(_issues(bad), "CMP-MAP-011") == [f"/moduleSettings/{len(bad['moduleSettings']) - 1}/setting"]
+
+
+def test_crm_note_rows_come_from_the_rigid_list():
+    rigid = json.loads((H.REPO / "contracts" / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+    for record in ("Lead", "Opportunity"):
+        assert "CRM Note" in rigid["recordTypes"][record]["rows"], record
+    import compiler.rigid as R
+    assert not hasattr(R, "EXTRA_ROWS")
 
 
 def test_l4_one_issue_per_field_and_no_none_record():

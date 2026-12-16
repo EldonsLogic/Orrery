@@ -167,6 +167,7 @@ class PinRegistry:
               and _full(SEMVER_RE, pin.get("version")) and isinstance(pin.get("packId"), str)
               and pin.get("tenantId") == tenant_id and pin.get("countryCode") == country
               and _full(REF_RE, pin.get("auditId")), "registry_unavailable")
+        _need(pin.get("source") == "store", "pin_not_store")  # a repo pin is outside upgrade and roll-back
         return row, pin
 
     def _commit(self, request_id, fingerprint, tenant_id, country, row, pin, kind, changed_by, idx, entry,
@@ -342,11 +343,12 @@ class PinRegistry:
 
     def raise_floor(self, request_id, *, country, min_index_seq, actor) -> dict:
         """Raise the floor to the verified index at `min_index_seq`; its `indexDigest` is computed here from that
-        index's payload bytes, never taken from a caller. Never lowers; the same seq is a no-op."""
+        index's payload bytes, never taken from a caller. Founders only. Never lowers; the same seq is a no-op."""
         try:
             _need(_full(REF_RE, request_id) and country in COUNTRIES and isinstance(min_index_seq, int)
                   and not isinstance(min_index_seq, bool) and min_index_seq >= 1, "input_invalid")
             changed_by = self._actor(actor)
+            _need(changed_by["actorKind"] == "staff", "actor_not_allowed")  # market-wide and one-way: founders only
             raw = _read(self.index.index_at, country, min_index_seq)
             try:
                 idx = json.loads(raw) if isinstance(raw, bytes) else None

@@ -34,7 +34,7 @@ class Reg:
         self.reg = PinRegistry(store=self.store, index=self.index, audit=self.audit,
                                trusted=FakeTrustedSigners({}, {FDR: "EldonsLogic"}), key_env="production",
                                scheduler_subjects={"svc:pack-scheduler"}, clock=lambda: self.now)
-        assert self.reg.raise_floor("req:floor-1", country="SA", min_index_seq=3, actor=SVC)["status"] == "written"
+        assert self.reg.raise_floor("req:floor-1", country="SA", min_index_seq=3, actor=FOUNDER)["status"] == "written"
         for t, cohort in (("tenant-c1", "canary"), ("tenant-g1", "general")):
             sched = SCHED if cohort == "canary" else None
             assert self.reg.set_row("req:row-" + t, tenant_id=t, country="SA", site_class="production",
@@ -103,7 +103,7 @@ def test_missing_floor_fails_closed(r):
 
 def test_latest_index_below_floor_fails_closed(r):
     r.index.indexes[("SA", 4)] = idx(4)
-    assert r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=SVC)["status"] == "written"
+    assert r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "written"
     del r.index.indexes[("SA", 4)]  # the store now serves an index older than the floor
     refused(r.up("req:up-1"), "registry_unavailable", False)
 
@@ -262,16 +262,31 @@ def test_floor_never_lowers_and_digest_is_the_index_payload(r):
     floor = r.store.get_floor("SA", "production")
     assert floor["indexDigest"] == digest(canonical(idx(3))) and floor["floorSeq"] == 1
     r.index.put(idx(4))
-    assert r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=SVC)["status"] == "written"
-    refused(r.reg.raise_floor("req:floor-3", country="SA", min_index_seq=3, actor=SVC), "floor_lowered", True)
-    assert r.reg.raise_floor("req:floor-4", country="SA", min_index_seq=4, actor=SVC)["status"] == "current"
-    refused(r.reg.raise_floor("req:floor-5", country="SA", min_index_seq=9, actor=SVC), "index_missing", True)
+    assert r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "written"
+    refused(r.reg.raise_floor("req:floor-3", country="SA", min_index_seq=3, actor=FOUNDER), "floor_lowered", True)
+    assert r.reg.raise_floor("req:floor-4", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "current"
+    refused(r.reg.raise_floor("req:floor-5", country="SA", min_index_seq=9, actor=FOUNDER), "index_missing", True)
     assert r.store.get_floor("SA", "production")["floorSeq"] == 2
+
+
+def test_floor_raise_is_founder_only(r):
+    r.index.put(idx(4))
+    before = dict(r.audit.entries)
+    refused(r.reg.raise_floor("req:floor-s", country="SA", min_index_seq=4, actor=SVC), "actor_not_allowed", True)
+    assert r.store.get_floor("SA", "production")["minIndexSeq"] == 3 and r.audit.entries == before
+    assert r.reg.raise_floor("req:floor-f", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "written"
+
+
+def test_repo_pin_is_never_moved_by_upgrade_or_rollback(r):
+    r.store.pins[("tenant-c1", "SA")]["source"] = "repo"
+    refused(r.up("req:up-repo"), "pin_not_store", True)
+    refused(r.back("req:rb-repo", to="0.1.0", expected="0.2.0"), "pin_not_store", True)
+    assert r.store.get_pin("tenant-c1", "SA")["source"] == "repo" and r.store.commits == 0
 
 
 def test_floor_refuses_index_of_another_key_env(r):
     r.index.indexes[("SA", 4)] = {**idx(4), "keyEnv": "staging"}
-    refused(r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=SVC), "index_missing", True)
+    refused(r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER), "index_missing", True)
 
 
 def test_written_records_match_the_contract_schemas(r):
@@ -353,7 +368,7 @@ def test_lost_answer_on_row_and_floor_writes_is_not_a_refusal(r):
     assert out["status"] == "written" and r.store.get_row("tenant-g1", "SA")["rowSeq"] == 2
     r.index.put(idx(4))
     r.store.lose_put = True
-    assert r.reg.raise_floor("req:floor-l", country="SA", min_index_seq=4, actor=SVC)["status"] == "written"
+    assert r.reg.raise_floor("req:floor-l", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "written"
 
 
 def test_unknown_row_write_outcome_raises(r):
@@ -379,7 +394,7 @@ def test_malformed_store_records_refuse_registry_unavailable(r):
                           cohort="general", actor=SVC), "registry_unavailable", False)
     r.store.floors[("SA", "production")]["floorSeq"] = None
     r.index.put(idx(4))
-    refused(r.reg.raise_floor("req:floor-m", country="SA", min_index_seq=4, actor=SVC), "registry_unavailable", False)
+    refused(r.reg.raise_floor("req:floor-m", country="SA", min_index_seq=4, actor=FOUNDER), "registry_unavailable", False)
 
 
 def test_unpinned_row_cannot_move_into_production(r):

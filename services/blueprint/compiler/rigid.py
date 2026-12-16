@@ -13,13 +13,15 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   record, every entry whose Blueprint entity the Blueprint binds to a concept, and their child entries. `via` key
   fields count as targets. Also refused from any entry: an engine field name that is not plain snake case, a record
   or row name that matches a listed one only after ignoring case, spaces or hidden characters, an entity mapped twice,
-  a `parent` with no mapping entry, and a child entry with no `parent`.
+  a `parent` with no mapping entry, and a child entry with no `parent`. Also refused from any entry, whatever its
+  `ledgerEffect` and with no exception: an entry, engine record, `engineRows` or `asRowsOf` that names a ledger record
+  of the list's `ledgerRecords`, and any target on one (field, row, `via`, child entry or a child of such an entry).
 - CMP-MAP-010: an entry's concepts differ from the Blueprint's binding for that entity, a bound concept has no entry,
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
   or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
-  engine field or record name in any setting; or a consent `engineFlags` target other than `unsubscribed` on Lead or
-  Contact.
+  engine field or record name, or a ledger record, in any setting, whoever writes it; or a consent `engineFlags`
+  target other than `unsubscribed` on Lead or Contact.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
 `selling_price` on Item Price `price_list_rate`. It is honoured only for that exact entity, field and target, on a
@@ -70,6 +72,16 @@ def _concept_records() -> frozenset[str]:
 
 def _key(name: str) -> str:
     return "".join(ch for ch in name.casefold() if ch.isalnum())
+
+
+@lru_cache(maxsize=1)
+def _ledger_keys() -> frozenset[str]:
+    return frozenset(_key(n) for n in _rigid_list()["ledgerRecords"])
+
+
+def is_ledger_record(name: Any) -> bool:
+    """A ledger record of the rigid list (`ledgerRecords`), in any spelling: the engine alone writes these rows."""
+    return isinstance(name, str) and _key(name) in _ledger_keys()
 
 
 @lru_cache(maxsize=1)
@@ -185,7 +197,21 @@ def _excepted(em: dict, bound: dict[str, set[str]], bp_field: str | None, record
             and (em["blueprintEntity"], bp_field, record, row, field) in GOLDEN_EXCEPTION)
 
 
+def _ledger_problem(record: str | None, row: str | None) -> str | None:
+    return "a ledger record the engine alone writes" if is_ledger_record(record) or is_ledger_record(row) else None
+
+
+def _entry_records(em: dict) -> Iterator[str]:
+    """Every engine record or row type an entry itself names (not its fields): its records, rows and asRowsOf."""
+    yield from _records(em)
+    yield from (r["engineDocType"] for r in em.get("engineRows", []))
+    for rec in em.get("engineRecords", []):
+        yield from (rec.get("asRowsOf") or {}).get("engineDocTypes") or []
+
+
 def _target_problem(record: str | None, row: str | None, field: Any, scoped: bool) -> str | None:
+    if problem := _ledger_problem(record, row):
+        return problem
     if not isinstance(field, str) or not FIELD_NAME.fullmatch(field):
         return f"an engine field name that is not plain snake case ({field!r})"
     for name in (record, row):
@@ -232,11 +258,17 @@ def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> lis
                              f"'{name}' names parent '{em['parent']['blueprintEntity']}', which has no mapping entry"))
         if em["kind"] == "child" and "parent" not in em:
             out.append(Issue("CMP-MAP-009", ptr("entities", i, "kind"), f"'{name}' is a child entry with no parent"))
+        ledger = sorted({r for r in _entry_records(em) if is_ledger_record(r)})
+        if ledger:
+            out.append(Issue("CMP-MAP-009", ptr("entities", i),
+                             f"'{name}' maps onto {', '.join(map(repr, ledger))}, a ledger record the engine alone "
+                             f"writes; no mapping writes to it"))
         scoped = in_scope(em)
         found: dict[str, list[str]] = {}
         for where, bp_field, record, row, field in _targets(em, entries, i):
             problem = _target_problem(record, row, field, scoped)
-            if problem is None or _excepted(em, bound, bp_field, record, row, field, mapping, environment):
+            if problem is None or (not _ledger_problem(record, row)
+                                   and _excepted(em, bound, bp_field, record, row, field, mapping, environment)):
                 continue
             found.setdefault(where, []).append(f"{problem} ({_label(record, row, field)})")
         for where, problems in found.items():  # one issue per mapped field, naming every refused target
@@ -317,6 +349,8 @@ def check_settings(mapping: dict) -> list[Issue]:
             rigid, known = lookup(t["engineDocType"])
             if not FIELD_NAME.fullmatch(t["engineField"]):
                 why = "an engine field name that is not plain snake case"
+            elif is_ledger_record(t["engineDocType"]):
+                why = "a ledger record the engine alone writes"
             elif problem := name_problem(t["engineDocType"]):
                 why = problem
             elif writer and t["engineField"] in rigid:

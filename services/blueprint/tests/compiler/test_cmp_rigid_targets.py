@@ -530,3 +530,88 @@ def test_an_engine_flag_other_than_unsubscribed_on_lead_or_contact_is_refused(fl
     bad = _broken(lambda m: m["marketingAudience"]["consent"]["engineFlags"].append(flag))
     n = len(bad["marketingAudience"]["consent"]["engineFlags"]) - 1
     assert _hits(_issues(bad), "CMP-MAP-011") == [f"/marketingAudience/consent/engineFlags/{n}"]
+
+
+# L5 (Eldon, option A): no mapping writes to a ledger record, from any entry, through any target kind. The ledger
+# records come from contracts/engine-rigid-fields.json `ledgerRecords`, not from a list in the compiler.
+
+RIGID_LIST = json.loads((H.REPO / "contracts" / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+
+
+def test_l5_the_ledger_records_come_from_the_rigid_list():
+    assert RIGID_LIST["version"] == "0.3.0"
+    assert RIGID_LIST["ledgerRecords"] == ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry"]
+    source = (H.REPO / "services" / "blueprint" / "compiler" / "rigid.py").read_text(encoding="utf-8")
+    assert not any(name in source for name in RIGID_LIST["ledgerRecords"])
+
+
+def _sales_order_field(**fm):
+    return lambda mp: _entry(mp, "sales_order")["fields"][0].update(fm)
+
+
+def _gl_master(fields):
+    return lambda mp: mp["entities"].append(_master("gl_row", "GL Entry", fields))
+
+
+ELSEWHERE = _field("note", None, via={"engineDocType": "Sales Order", "engineField": "remarks", "key": {}})
+
+
+@pytest.mark.parametrize("change, where", [
+    (_gl_master([_field("debit", "debit")]), ["gl_row:", "gl_row:fields/0"]),
+    (_gl_master([ELSEWHERE]), ["gl_row:"]),
+    (_sales_order_field(engineRow="GL Entry", engineField="debit"), ["sales_order:fields/0"]),
+    (_sales_order_field(engineField=None, via={"engineDocType": "GL Entry", "engineField": "debit", "key": {}}),
+     ["sales_order:fields/0"]),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Stock Ledger Entry", "engineField": "remarks",
+                                               "key": {"voucher_no": "name"}}), ["sales_order:fields/0"]),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Payment Ledger Entry", "engineField": "amount",
+                                               "key": {}}), ["sales_order:fields/0"]),
+    (lambda mp: mp["entities"].append(_child("so_gl", "sales_order", "gl", "GL Entry", [_field("debit", "debit")])),
+     ["so_gl:", "so_gl:fields/0"]),
+    (lambda mp: mp["entities"].extend([_master("gl_row", "GL Entry", [ELSEWHERE]),
+                                       _child("gl_line", "gl_row", "lines", "Sales Order Item", [_field("qty", "qty")])]),
+     ["gl_row:", "gl_line:parent/engineField", "gl_line:fields/0"]),
+    (lambda mp: _entry(mp, "sales_order").update(engineRows=[{"engineDocType": "GL Entry", "engineField": "gl"}]),
+     ["sales_order:"]),
+    (_sales_order_field(engineRow="Gl Entry", engineField="debit"), ["sales_order:fields/0"]),
+    (_sales_order_field(engineField=None, via={"engineDocType": "gl_entry", "engineField": "debit", "key": {}}),
+     ["sales_order:fields/0"]),
+], ids=["master_with_field", "master_with_only_a_via_field", "engine_row", "via_gl", "via_stock_ledger", "via_payment_ledger",
+        "child_entry", "child_of_a_ledger_entry", "engine_rows", "row_spelled_in_case", "via_spelled_snake"])
+def test_l5_a_ledger_record_is_refused_from_an_entry_out_of_scope(change, where):
+    mp = H.mapping()
+    change(mp)
+    want = sorted((_at(mp, w.split(":")[0]) + w.split(":")[1]).rstrip("/") for w in where)
+    assert sorted(_hits(_golden_issues(mp))) == want
+
+
+def test_l5_the_ledger_effect_does_not_matter():
+    for effect in ("none", "gl", "stock_and_gl"):
+        mp = H.mapping()
+        mp["entities"].append(dict(_master("gl_row", "GL Entry", [_field("debit", "debit")]), ledgerEffect=effect))
+        assert _at(mp, "gl_row").rstrip("/") in _hits(_golden_issues(mp)), effect
+
+
+@pytest.mark.parametrize("change", [
+    _activity_record("note", asRowsOf={"engineDocTypes": ["GL Entry"], "engineField": "notes"}),
+    _activity_record("follow_up", engineDocType="Payment Ledger Entry"),
+], ids=["as_rows_of", "engine_record"])
+def test_l5_a_ledger_record_is_refused_in_a_multi_record_entry(change):
+    bad = _broken(change)
+    assert _at(bad, "crm_activity").rstrip("/") in _hits(_issues(bad))
+
+
+@pytest.mark.parametrize("set_by", ["adapter", "certified_component"])
+def test_l5_no_setting_reaches_a_ledger_record_whoever_writes_it(set_by):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == set_by)["engineTargets"].append(
+        {"engineDocType": "Stock Ledger Entry", "engineField": "remarks"}))
+    assert _hits(_issues(bad), "CMP-MAP-011")
+
+
+def test_l5_the_golden_exception_does_not_reach_a_ledger_record(monkeypatch):
+    import compiler.rigid as R
+    monkeypatch.setattr(R, "GOLDEN_EXCEPTION", R.GOLDEN_EXCEPTION | {("item", "cost_price", "Item", "GL Entry", "valuation_rate")})
+    mp = H.mapping()
+    j = _entry(mp, "item")["fields"].index(_item_field(mp, "cost_price"))
+    _entry(mp, "item")["fields"][j].update(engineRow="GL Entry")
+    assert _at(mp, "item") + f"fields/{j}" in _hits(_golden_issues(mp))

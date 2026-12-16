@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "status": "UNVERIFIED",
   "visibility": "internal",
   "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, marketing BPL-059, manufacturing BPL-058 (its record types are in this file, added by BPL-054). Billing selectors count as posting fields: Timesheet Detail is_billable and billing_hours, the Timesheet and Project customer and the Project sales_order pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields, and so are the Project, Task and Opportunity company, the Opportunity currency and conversion_rate and the Customer credit_limits and default_bank_account. Customer default_price_list, payment_terms and default_commission_rate are posting fields: they set prices, terms and commission on the documents the engine posts. All additions confirmed as fields in the pinned erpnext doctype JSON on 2026-12-05. Stock-shaping fields count as posting fields (#397 review): Work Order skip_transfer, from_wip_warehouse and use_multi_level_bom, BOM transfer_material_against and is_default, and the subcontracting warehouses decide which materials move and from where (stock_entry.py at the tag).",
@@ -14,6 +14,8 @@
     "accessed": "2026-11-27"
   },
   "categories": ["valuation", "costing", "posting", "tax", "ledger"],
+  "ledgerRecords": ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry"],
+  "ledgerRecordsNote": "0.3.0 (BPL-062, PR #747 review L5, Eldon option A): the engine's own ledger rows, written only by the engine from a submitted document. No engine mapping entry, field, row, via, child entry, asRowsOf, engine record or module setting may name one, from any entry, whatever its ledgerEffect (compiler CMP-MAP-009 and CMP-MAP-011, contracts/engine-mapping.md rule 10). Names confirmed as doctype names in the pinned erpnext tag on 2026-12-16: erpnext/accounts/doctype/gl_entry/gl_entry.json, erpnext/stock/doctype/stock_ledger_entry/stock_ledger_entry.json and erpnext/accounts/doctype/payment_ledger_entry/payment_ledger_entry.json at https://github.com/frappe/erpnext/tree/v15.124.5 (commit e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce).",
   "concepts": {
     "crm.lead": ["Lead"],
     "crm.opportunity": ["Opportunity"],

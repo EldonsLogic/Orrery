@@ -1,0 +1,288 @@
+"""DSC-024: every MSG-001 to MSG-016 refusal of connector-messaging 0.1.0, driven through the connector's own entry
+points (webhook receiver, send gate, connect and binding). Synthetic data and test accounts only."""
+import copy
+import json
+
+import pytest
+
+from msg_world import (CAP_FB, CAP_SMS, CAP_SMS_PATH, CAP_WA, CONV, DRAFT, FB_PSID, MKT, NOW, OTHER, SMS_NUMBER,
+                       SMS_UTIL, T, WA_NUMBER, World, mkt_job, other_tenant)
+from messaging_connector import Refused
+
+
+@pytest.fixture
+def w(tmp_path):
+    return World(tmp_path)
+
+
+def refused(fn, *a, **kw):
+    with pytest.raises(Refused) as e:
+        fn(*a, **kw)
+    return e.value.code
+
+
+def test_baseline_sends_and_inbound_pass(w):
+    assert w.send(DRAFT)["providerMessageId"].startswith("sbx.")
+    assert w.send(SMS_UTIL)["messageId"]
+    assert w.send(MKT, job=mkt_job())["messageId"]
+    r = w.post_meta(w.wa_body([w.wa_text("hello")]))
+    assert r.http == 200 and len(r.objects) == 1 and r.drops == []
+
+
+# MSG-001: webhook signature missing or wrong: 401, nothing processed.
+@pytest.mark.parametrize("headers", [{}, {"X-Hub-Signature-256": "sha256=" + "0" * 64},
+                                     {"X-Hub-Signature-256": "0" * 64}, {"X-Hub-Signature-256": None}])
+def test_msg_001_meta_signature_missing_or_wrong(w, headers):
+    r = w.post_meta(w.wa_body([w.wa_text("hello")]), headers=headers)
+    assert (r.http, r.drops, r.objects) == (401, ["MSG-001"], [])
+    assert len(w.conn.registry.inbound) == 1  # only the seeded fixture
+
+
+def test_msg_001_tampered_body_fails(w):
+    raw = json.dumps(w.wa_body([w.wa_text("hello")])).encode()
+    headers = w.meta_sign(raw)
+    assert w.conn.receive("meta-wa", raw.replace(b"hello", b"HELLO"), headers).http == 401
+
+
+def test_msg_001_sms_signature_outside_replay_window_and_path_secret(w):
+    body = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.1", "from": SMS_NUMBER,
+                                                    "text": "hi"}]}
+    old = str(int(NOW.timestamp()) - 301)
+    assert w.post_sms(body, ts=old).http == 401
+    assert w.post_sms(body).http == 200
+    path = w.add_capability({**CAP_SMS_PATH, "credentialCheck": {**CAP_SMS_PATH["credentialCheck"],
+                                                                 "providerAccountId": "SMSTEST0002"}})
+    w.conn.register_endpoint("sms-path", "sms_path", path["webhookSecretRef"], path["channelAccountRef"], {"192.0.2.10"})
+    secret = w.whsec[path["webhookSecretRef"]].hex()
+    w.conn.secrets.put(path["webhookSecretRef"], "v1", secret.encode(), "webhook")
+    raw = json.dumps({"events": [{"type": "message", "id": "sms.2", "from": SMS_NUMBER, "text": "hi"}]}).encode()
+    assert w.conn.receive("sms-path", raw, {}, "192.0.2.99", secret).http == 401   # IP not allowlisted
+    assert w.conn.receive("sms-path", raw, {}, "192.0.2.10", "x" + secret[1:]).http == 401
+    ok = w.conn.receive("sms-path", raw, {}, "192.0.2.10", secret)
+    assert ok.http == 200 and ok.objects[0]["webhook"]["signatureVerified"] is False
+
+
+def test_msg_001_entry_for_an_account_verified_by_another_method(w):
+    # a Messenger account entry signed with the WhatsApp secret: the capability's method or secret does not match
+    body = {"object": "page", "entry": [{"id": "100200300500", "messaging": [
+        {"sender": {"id": FB_PSID}, "recipient": {"id": "100200300500"}, "timestamp": 1767268700000,
+         "message": {"mid": "m_1", "text": "hi"}}]}]}
+    r = w.post_meta(body, endpoint="meta-wa")
+    assert r.http == 200 and r.drops == ["MSG-001"] and r.objects == []
+
+
+# MSG-002: unknown or unbound channel account: dropped, alerted, audited, no object; resolved per entry.
+def test_msg_002_unbound_account_dropped_per_entry(w):
+    body = w.wa_body([w.wa_text("hello")])
+    stray = copy.deepcopy(body["entry"][0])
+    stray["changes"][0]["value"]["metadata"]["phone_number_id"] = "999999999999"
+    stray["changes"][0]["value"]["messages"][0]["id"] = "wamid.T2"
+    body["entry"].append(stray)
+    r = w.post_meta(body)
+    assert r.http == 200 and len(r.objects) == 1 and r.drops == ["MSG-002"]
+    assert any(a["code"] == "MSG-002" for a in w.conn.alerts)
+
+
+def test_msg_002_capability_needs_a_bound_account(w):
+    draft = {k: v for k, v in {**CAP_WA, "channelAccountRef": "ca_wa_unbound"}.items() if k != "credentialCheck"}
+    assert refused(w.conn.connect, draft) == "MSG-002"
+
+
+# MSG-003: session reply outside the service window; SMS never has one.
+def test_msg_003_reply_after_the_window(w):
+    w.tick(hours=30)
+    assert refused(w.send, w.prepare(DRAFT)) == "MSG-003"
+
+
+def test_msg_003_reply_with_no_window(w):
+    w.conn.registry.conversations[(T, "conv_0001")]["windowOpenUntil"] = None
+    assert refused(w.send, DRAFT) == "MSG-003"
+
+
+def test_msg_003_sms_session_reply(w):
+    reply = {**DRAFT, "channel": "sms", "channelAccountRef": "ca_sms_test_1"}
+    assert refused(w.send, reply) == "MSG-003"
+
+
+# MSG-004: template not approved for this language and category.
+def test_msg_004_template_language_not_approved(w):
+    s = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "language": "en"}})
+    assert refused(w.send, s) == "MSG-004"
+    s = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "templateId": "tpl_spring_offer"}})
+    assert refused(w.send, s) == "MSG-004"
+
+
+# MSG-005: no granted consent for this contact, channel, country and purpose.
+def test_msg_005_no_consent(w):
+    assert refused(w.send, {k: v for k, v in SMS_UTIL.items() if k != "consentRef"}) == "MSG-005"
+    assert refused(w.send, w.prepare({**SMS_UTIL, "country": "AE"})) == "MSG-005"
+    assert refused(w.send, w.prepare({**SMS_UTIL, "consentRef": "cns_0044_sms_mkt_g1"})) == "MSG-005"
+
+
+# MSG-006: opted out or blocked.
+def test_msg_006_stop_by_webhook_blocks_marketing_and_reply(w):
+    w.tick(days=60)  # after the fixture's keyword re-grant (2026-02-01), so the STOP is not stale
+    r = w.post_meta(w.wa_body([w.wa_text("STOP", ts=str(int(w.clock[0].timestamp()) - 5))]))
+    assert "opt_out_keyword" in r.objects[0]["content"]["flags"]
+    s = w.prepare(MKT)
+    assert refused(w.send, s, job=mkt_job(s)) == "MSG-006"
+    assert refused(w.send, w.prepare(DRAFT)) == "MSG-006"   # the STOP covers utility on its own channel
+
+
+def test_msg_006_blocked_conversation(w):
+    w.conn.registry.conversations[(T, "conv_0001")]["state"] = "blocked"
+    assert refused(w.send, DRAFT) == "MSG-006"
+
+
+def test_msg_006_whatsapp_stop_blocks_sms_marketing_only(w):
+    body = w.wa_body([w.wa_text("إيقاف", sender="+966500000045")])
+    assert w.post_meta(body).objects
+    mkt = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "category": "marketing",
+                                               "templateId": "tpl_spring_offer"}, "consentRef": "cns_0044_sms_mkt_g1",
+                     "approvalId": "apr_sms1"}, approval=True)
+    w.conn.registry.templates[(T, "tpl_spring_offer")].add(("ar", "marketing"))
+    assert refused(w.send, mkt) == "MSG-006"
+    assert w.send(w.prepare(SMS_UTIL))["messageId"]
+
+
+# MSG-007: tenant budget or rate cap reached.
+def test_msg_007_daily_cap(w):
+    w.conn.registry.daily_cap[T] = 1
+    w.send(DRAFT)
+    assert refused(w.send, w.prepare({**DRAFT, "idempotencyKey": "01J8ZK3QW5V6X7Y8Z9A0B1C2F1"})) == "MSG-007"
+
+
+# MSG-008: the provider refused; the idempotency claim is released so a retry can run.
+def test_msg_008_provider_refused(w):
+    w.conn.provider.fail = True
+    assert refused(w.send, DRAFT) == "MSG-008"
+    w.conn.provider.fail = False
+    assert w.send(DRAFT)["messageId"]
+
+
+# MSG-009: outbound filter (engine name, link, secret pattern).
+@pytest.mark.parametrize("text", ["Posted in ERPNext today", "see https://example.test/x", "visit www.example.test",
+                                  "key secret://tenant/t_demo_trading/msg/x", "AKIA" + "ABCDEFGHIJKLMNOP",
+                                  "token EAA" + "B" * 24, "Ｆｒａｐｐｅ"],
+                         ids=["engine", "url", "www", "secret_ref", "aws_key", "meta_token", "fullwidth_engine"])
+def test_msg_009_outbound_filter(w, text):
+    assert refused(w.send, w.prepare({**DRAFT, "text": text})) == "MSG-009"
+
+
+def test_msg_009_template_params_are_filtered(w):
+    s = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "params": ["https://x.example.test"]}})
+    assert refused(w.send, s) == "MSG-009"
+
+
+# MSG-010: an OPR-015 staff binding is never a contact on the same channel account.
+def test_msg_010_staff_number_inbound_and_send(w):
+    w.conn.registry.add_staff_binding("ca_wa_test_1", "whatsapp", WA_NUMBER)
+    r = w.post_meta(w.wa_body([w.wa_text("hello")]))
+    assert r.objects == [] and r.drops == ["MSG-010"]
+    assert refused(w.send, DRAFT) == "MSG-010"
+
+
+# MSG-011: channel account already bound to another tenant.
+def test_msg_011_second_tenant_binding(w):
+    assert refused(w.conn.registry.bind_account, OTHER, "ca_wa_test_1", "100200300400") == "MSG-011"
+    assert refused(w.conn.registry.bind_account, OTHER, "ca_wa_other", "100200300400") == "MSG-011"
+    draft = {k: v for k, v in other_tenant(CAP_WA).items() if k != "credentialCheck"}
+    draft["tokenRef"] = draft["tokenRef"].replace(T, OTHER)
+    draft["webhookSecretRef"] = draft["webhookSecretRef"].replace(T, OTHER)
+    w.conn.secrets.put(draft["tokenRef"], "v1", w.tokens["ca_wa_test_1"], "token")
+    assert refused(w.conn.connect, draft) == "MSG-011"
+
+
+# MSG-012: sandbox connector, recipient not on the test allowlist.
+def test_msg_012_not_on_allowlist(w):
+    s = w.prepare({**DRAFT, "contactRef": "ct_0099"})
+    w.conn.registry.conversations[(T, "conv_0099")] = {**CONV, "conversationId": "conv_0099", "contactRef": "ct_0099"}
+    s = w.prepare({**s, "conversationId": "conv_0099"})
+    assert refused(w.send, s) == "MSG-012"
+    assert refused(w.send, {k: v for k, v in DRAFT.items() if k != "testAllowlistRef"}) == "MSG-012"
+
+
+# MSG-013: unknown webhook event or object type; a status that matches no send of its tenant and account.
+@pytest.mark.parametrize("body", [{"object": "instagram", "entry": []}, {"object": "whatsapp_business_account",
+                                  "entry": [{"changes": [{"field": "account_update", "value": {}}]}]}])
+def test_msg_013_unknown_event_types(w, body):
+    r = w.post_meta(body)
+    assert r.http == 200 and r.objects == [] and r.drops == ["MSG-013"]
+
+
+def test_msg_013_unknown_value_key_and_status(w):
+    assert "MSG-013" in w.post_meta(w.wa_body(extra={"errors": [{"code": 1}]})).drops
+    st = {"id": "wamid.X", "status": "deleted", "timestamp": str(int(NOW.timestamp())), "recipient_id": WA_NUMBER}
+    assert w.post_meta(w.wa_body(statuses=[st])).drops == ["MSG-013"]
+
+
+def test_msg_013_status_for_no_send_is_dropped_after_expiry(w):
+    st = {"id": "wamid.NOSEND", "status": "delivered", "timestamp": str(int(NOW.timestamp())), "recipient_id": "x"}
+    assert w.post_meta(w.wa_body(statuses=[st])).objects == []
+    assert w.conn.durable.parked_count() == 1
+    w.tick(minutes=11)
+    w.conn.sweep()
+    assert w.conn.durable.dropped == [("ca_wa_test_1", "wamid.NOSEND", "delivered")]
+
+
+def test_msg_013_status_of_another_tenants_send(w):
+    w.conn.durable.register_send("msg_other", OTHER, "whatsapp", "ca_wa_test_1", "wamid.OTH", "2026-01-01T11:00:00Z")
+    st = {"id": "wamid.OTH", "status": "delivered", "timestamp": str(int(NOW.timestamp())), "recipient_id": "x"}
+    assert w.post_meta(w.wa_body(statuses=[st])).drops == ["MSG-013"]
+
+
+# MSG-014: a ref belongs to another tenant.
+def test_msg_014_cross_tenant_refs(w):
+    w.conn.registry.conversations[(OTHER, "conv_9001")] = other_tenant({**CONV, "conversationId": "conv_9001"})
+    assert refused(w.send, w.prepare({**DRAFT, "conversationId": "conv_9001"})) == "MSG-014"
+    w.conn.ledger.records.append({**other_tenant(w.conn.ledger.records[-1]), "consentId": "cns_other_1"})
+    assert refused(w.send, w.prepare({**SMS_UTIL, "consentRef": "cns_other_1"})) == "MSG-014"
+    assert refused(w.send, DRAFT, caller=(OTHER, "usr_0003")) == "MSG-014"
+    w.conn.registry.allowlists[(OTHER, "tal_other")] = {"ct_0042"}
+    assert refused(w.send, w.prepare({**DRAFT, "testAllowlistRef": "tal_other"})) == "MSG-014"
+
+
+def test_msg_014_capability_secret_of_another_tenant(w):
+    cap = {**CAP_WA, "tokenRef": "secret://tenant/t_other_co/msg/wa-test-1"}
+    assert refused(w.conn.registry.check_capability, cap) == "MSG-014"
+
+
+# MSG-015: the send does not match its conversation or capability.
+@pytest.mark.parametrize("change", [{"contactRef": "ct_0044"}, {"channel": "messenger"}, {"sandbox": False}])
+def test_msg_015_send_binding(w, change):
+    s = {**DRAFT, **change}
+    if change.get("sandbox") is False:
+        s.pop("testAllowlistRef")
+    assert refused(w.send, w.prepare(s)) == "MSG-015"
+
+
+# MSG-016: credentials or a webhook resolve to another provider account or class, or the class cannot be read.
+@pytest.mark.parametrize("view", [{"accountClass": "live"}, {"accountClass": None}, {"providerAccountId": "999000111"}])
+def test_msg_016_connect_checks_the_provider_account(tmp_path, view):
+    w = World(tmp_path)
+    token = w.tokens["ca_fb_test_1"]
+    w.conn.provider.accounts[token].update(view)
+    draft = {k: v for k, v in CAP_FB.items() if k != "credentialCheck"}
+    assert refused(w.conn.connect, draft) == "MSG-016"
+    assert refused(w.conn.connect, CAP_FB) == "credential_check_not_platform"
+
+
+def test_msg_016_send_after_rotation_to_another_account(w):
+    w.conn.secrets.put(CAP_WA["tokenRef"], "v2", b"rotated-test-token", "token")
+    w.conn.provider.accounts[b"rotated-test-token"] = {"providerAccountId": "555000555", "accountClass": "test"}
+    assert refused(w.send, DRAFT) == "MSG-016"
+
+
+def test_msg_016_webhook_account_differs_from_credential_check(w):
+    w.conn.registry.capabilities["ca_wa_test_1"]["credentialCheck"]["providerAccountId"] = "100200300499"
+    assert w.post_meta(w.wa_body([w.wa_text("hello")])).drops == ["MSG-016"]
+
+
+def test_msg_016_path_secret_body_account_must_be_the_stored_one(w):
+    path = w.add_capability({**CAP_SMS_PATH, "credentialCheck": {**CAP_SMS_PATH["credentialCheck"],
+                                                                 "providerAccountId": "SMSTEST0002"}})
+    w.conn.register_endpoint("sms-path", "sms_path", path["webhookSecretRef"], path["channelAccountRef"], {"192.0.2.10"})
+    w.conn.secrets.put(path["webhookSecretRef"], "v1", b"path-secret-test", "webhook")
+    raw = json.dumps({"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "s1", "from": SMS_NUMBER,
+                                                              "text": "hi"}]}).encode()
+    assert w.conn.receive("sms-path", raw, {}, "192.0.2.10", "path-secret-test").drops == ["MSG-016"]

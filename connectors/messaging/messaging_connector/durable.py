@@ -1,0 +1,169 @@
+"""Durable webhook state (contract section 8 items 2 and 3; validator rules 26, 33 to 37).
+
+SQLite file store. ``dedup.dedupKey`` is a PRIMARY KEY, so a double apply fails on the constraint (the backstop the
+contract requires because in-transaction re-reads can miss each other under READ COMMITTED). The sends registry, the
+parked statuses and the undated-STOP evidence live in the same file, so the park/register/apply steps are single
+transactions. An in-memory database is refused (``dedupStore: durable``); a lost file stops inbound processing.
+"""
+import os
+import sqlite3
+from contextlib import contextmanager
+
+from .contract import Refused
+
+RANK = {"accepted": 1, "sent": 2, "delivered": 3, "read": 4, "failed": 5, "expired": 5}
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS dedup (dedupKey TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stop_evidence (dedupKey TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sends (messageId TEXT PRIMARY KEY, tenantId TEXT NOT NULL, channel TEXT NOT NULL,
+  channelAccountRef TEXT NOT NULL, providerMessageId TEXT NOT NULL, status TEXT, metered INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (channelAccountRef, providerMessageId));
+CREATE TABLE IF NOT EXISTS parked (id INTEGER PRIMARY KEY AUTOINCREMENT, channelAccountRef TEXT NOT NULL,
+  providerMessageId TEXT NOT NULL, tenantId TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL,
+  dedupKey TEXT NOT NULL, costMicroUsd INTEGER, parkedAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
+"""
+MAX_PARKED_PER_ACCOUNT = 1000
+
+
+class StoreUnavailable(Exception):
+    pass
+
+
+class DurableStore:
+    def __init__(self, path):
+        if not path or str(path) == ":memory:" or str(path).startswith("file::memory"):
+            raise Refused("dedup_store_not_durable")
+        self.path = str(path)
+        self._db = sqlite3.connect(self.path, isolation_level=None)
+        self._db.executescript(SCHEMA_SQL)
+        self.applied = []   # (messageId, status) in apply order, for audit and tests
+        self.dropped = []   # (channelAccountRef, providerMessageId, status) dropped as MSG-013 after expiry
+        self.meter = []     # meter.message_sent events: once per messageId
+
+    def _check(self):
+        if not os.path.exists(self.path):
+            raise StoreUnavailable("dedup store lost")
+
+    @contextmanager
+    def tx(self):
+        self._check()
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._db
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+
+    # --- inbound dedup -------------------------------------------------------------------------------------------
+    def claim_inbound(self, dedup_key, received_at):
+        """True when the key is new (and is now recorded); False for a repeat."""
+        with self.tx() as db:
+            try:
+                db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, received_at))
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def first_receipt(self, dedup_key):
+        self._check()
+        row = self._db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()
+        return row[0] if row else None
+
+    def keep_stop_evidence(self, dedup_key, received_at):
+        """rule 37: the first receipt of an undated STOP is kept as long as the consent records; returns it."""
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO stop_evidence VALUES (?, ?)", (dedup_key, received_at))
+            row = db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()
+            return row[0]
+
+    def purge_dedup(self, older_than):
+        """Evict keys first received before ``older_than`` (now minus dedupRetentionHours); STOP evidence stays."""
+        with self.tx() as db:
+            db.execute("DELETE FROM dedup WHERE firstReceivedAt < ?", (older_than,))
+
+    # --- sends registry and statuses -----------------------------------------------------------------------------
+    def _apply(self, db, message_id, status, dedup_key, cost, at_text):
+        try:
+            db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, at_text))
+        except sqlite3.IntegrityError:
+            return False  # a replay: dropped, never applied twice
+        cur = db.execute("SELECT status, metered FROM sends WHERE messageId = ?", (message_id,)).fetchone()
+        if cur[0] is None or RANK[status] > RANK[cur[0]]:
+            db.execute("UPDATE sends SET status = ? WHERE messageId = ?", (status, message_id))
+        if cost is not None and not cur[1]:
+            db.execute("UPDATE sends SET metered = 1 WHERE messageId = ?", (message_id,))
+            self.meter.append({"type": "meter.message_sent", "messageId": message_id, "costMicroUsd": cost})
+        self.applied.append((message_id, status))
+        return True
+
+    def register_send(self, message_id, tenant, channel, account, provider_message_id, now_text):
+        """Records the provider's id; in the same transaction reads and applies parked rows under the same key."""
+        with self.tx() as db:
+            db.execute("INSERT INTO sends (messageId, tenantId, channel, channelAccountRef, providerMessageId) "
+                       "VALUES (?, ?, ?, ?, ?)", (message_id, tenant, channel, account, provider_message_id))
+            self._release(db, account, provider_message_id, now_text)
+
+    def _release(self, db, account, pmid, at_text):
+        send = db.execute("SELECT messageId, tenantId, channel FROM sends WHERE channelAccountRef = ? AND "
+                          "providerMessageId = ?", (account, pmid)).fetchone()
+        if send is None:
+            return
+        rows = db.execute("SELECT id, tenantId, channel, status, dedupKey, costMicroUsd FROM parked WHERE "
+                          "channelAccountRef = ? AND providerMessageId = ? ORDER BY id", (account, pmid)).fetchall()
+        for rid, tenant, channel, status, dkey, cost in rows:
+            if (tenant, channel) == (send[1], send[2]):
+                self._apply(db, send[0], status, dkey, cost, at_text)
+            else:
+                self.dropped.append((account, pmid, status))
+            db.execute("DELETE FROM parked WHERE id = ?", (rid,))
+
+    def lookup_send(self, account, pmid):
+        self._check()
+        row = self._db.execute("SELECT messageId, tenantId, channel, channelAccountRef, providerMessageId FROM sends "
+                               "WHERE channelAccountRef = ? AND providerMessageId = ?", (account, pmid)).fetchone()
+        return None if row is None else dict(zip(("messageId", "tenantId", "channel", "channelAccountRef",
+                                                  "providerMessageId"), row))
+
+    def status_callback(self, tenant, channel, account, pmid, status, dedup_key, cost, now_text, expires_text):
+        """Apply a verified status for a known send, or park it; the park write re-reads the registry in the same
+        transaction (rule 35). Returns 'applied', 'duplicate', 'parked' or 'mismatch' (MSG-013)."""
+        with self.tx() as db:
+            if db.execute("SELECT 1 FROM dedup WHERE dedupKey = ?", (dedup_key,)).fetchone():
+                return "duplicate"
+            send = db.execute("SELECT messageId, tenantId, channel FROM sends WHERE channelAccountRef = ? AND "
+                              "providerMessageId = ?", (account, pmid)).fetchone()
+            if send is not None:
+                if (send[1], send[2]) != (tenant, channel):
+                    return "mismatch"
+                return "applied" if self._apply(db, send[0], status, dedup_key, cost, now_text) else "duplicate"
+            n = db.execute("SELECT COUNT(*) FROM parked WHERE channelAccountRef = ?", (account,)).fetchone()[0]
+            if n >= MAX_PARKED_PER_ACCOUNT:
+                return "mismatch"
+            db.execute("INSERT INTO parked (channelAccountRef, providerMessageId, tenantId, channel, status, dedupKey, "
+                       "costMicroUsd, parkedAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (account, pmid, tenant, channel, status, dedup_key, cost, now_text, expires_text))
+            self._release(db, account, pmid, now_text)   # re-read inside the same transaction
+            return "parked"
+
+    def sweep(self, sweep_started_text):
+        """Reconciliation sweep (mandatory): applies parked rows whose send is now recorded; drops, as MSG-013, only
+        rows whose age limit passed before this sweep began and which still have no send."""
+        with self.tx() as db:
+            keys = db.execute("SELECT DISTINCT channelAccountRef, providerMessageId FROM parked").fetchall()
+            for account, pmid in keys:
+                self._release(db, account, pmid, sweep_started_text)
+            expired = db.execute("SELECT id, channelAccountRef, providerMessageId, status FROM parked WHERE "
+                                 "expiresAt < ?", (sweep_started_text,)).fetchall()
+            for rid, account, pmid, status in expired:
+                self.dropped.append((account, pmid, status))
+                db.execute("DELETE FROM parked WHERE id = ?", (rid,))
+
+    def parked_count(self):
+        self._check()
+        return self._db.execute("SELECT COUNT(*) FROM parked").fetchone()[0]
+
+    def send_status(self, message_id):
+        self._check()
+        row = self._db.execute("SELECT status FROM sends WHERE messageId = ?", (message_id,)).fetchone()
+        return row[0] if row else None

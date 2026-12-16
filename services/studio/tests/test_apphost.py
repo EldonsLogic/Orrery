@@ -1,0 +1,98 @@
+"""WEB-062: the loopback demo host for the app's chat and Blueprint screens (synthetic data only)."""
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+
+import pytest
+
+from services.studio import apphost
+
+TOKEN = "t" * 32
+ORIGIN = "http://localhost:3000"
+
+
+@pytest.fixture()
+def host():
+    srv = apphost.make_server(port=0, token=TOKEN)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def call(srv, method, path, body=None, token=TOKEN, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    h = {"Origin": ORIGIN, **(headers or {})}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    out = r.status, dict(r.getheaders()), r.read().decode("utf-8")
+    c.close()
+    return out
+
+
+def say(srv, text, thread="th-1", run="r-1", locale="en"):
+    body = json.dumps({"threadId": thread, "runId": run, "messages": [{"id": "m", "role": "user", "content": text}]})
+    status, _, raw = call(srv, "POST", "/v1/agent/stream", body, headers={"Accept-Language": locale,
+                                                                         "Content-Type": "application/json"})
+    assert status == 200
+    frames = [json.loads(x[6:]) for x in raw.split("\n\n") if x.startswith("data: ")]
+    assert frames[-1]["type"] == "RUN_FINISHED"
+    return "".join(f.get("delta", "") for f in frames if f["type"] == "TEXT_MESSAGE_CONTENT")
+
+
+def draft(srv, token=TOKEN):
+    status, _, raw = call(srv, "GET", "/v1/discovery/draft", token=token)
+    return status, json.loads(raw)
+
+
+@pytest.mark.parametrize("token", [None, "wrong" * 8])
+def test_both_routes_fail_closed_without_the_token(host, token):
+    assert call(host, "POST", "/v1/agent/stream", "{}", token=token,
+                headers={"Content-Type": "application/json"})[0] == 401
+    assert draft(host, token)[0] == 401
+
+
+def test_foreign_origin_and_host_are_refused(host):
+    assert call(host, "GET", "/v1/discovery/draft", headers={"Origin": "https://evil.example"})[0] == 403
+    assert call(host, "GET", "/v1/discovery/draft", headers={"Host": "evil.example"})[0] == 421
+
+
+def test_preflight_allows_only_the_app_origin(host):
+    status, headers, _ = call(host, "OPTIONS", "/v1/agent/stream", token=None)
+    assert status == 204 and headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert "authorization" in headers["Access-Control-Allow-Headers"]
+
+
+def test_refuses_to_bind_beyond_loopback():
+    with pytest.raises(apphost.StudioConfigError):
+        apphost.make_server(host="0.0.0.0", port=0, token=TOKEN)
+
+
+def test_interview_to_blueprint_draft(host):
+    assert draft(host) == (200, {"status": "incomplete"})
+    first = say(host, "hello")
+    assert "1/" in first  # the greeting is never taken as an answer
+    say(host, "Sample Trading Co. / شركة اختبار للتجارة")
+    say(host, "Saudi Arabia")
+    for i in range(150):
+        if draft(host)[1]["status"] == "draft":
+            break
+        say(host, "I don't know")
+    status, body = draft(host)
+    assert status == 200 and body["status"] == "draft"
+    assert body["blueprint"]["company"]["legalName"]["en"] == "Sample Trading Co."
+    assert body["blueprint"]["meta"]["id"].startswith("bp-sa-")
+
+
+def test_a_new_thread_resumes_without_consuming_the_message(host):
+    say(host, "hi")
+    again = say(host, "Saudi Arabia", thread="th-2")
+    assert "1/" in again
+
+
+def test_arabic_reader_gets_arabic(host):
+    assert any("؀" <= ch <= "ۿ" for ch in say(host, "مرحبا", locale="ar"))

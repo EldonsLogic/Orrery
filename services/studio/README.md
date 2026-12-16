@@ -17,6 +17,9 @@ Engine: `STUDIO_ENGINE=fake` (default) uses the in-memory fake adapter (BPL-025)
 
 Tests: `python3 -m pytest services/studio -q` (or `cd services/studio && python3 -m pytest -q`). They start the server on an ephemeral loopback port. The QR and dictionary tests run `node` and are skipped if Node is not installed.
 
+## App demo host (WEB-062)
+`python3 -m services.studio.apphost` (loopback, port 8766) lets the product app run the Discovery interview and show the resulting Blueprint draft with synthetic data: `POST /v1/agent/stream` (the OPR-020 endpoint code over the interview, no model calls) and `GET /v1/discovery/draft`. One synthetic owner holds the bearer token printed at start (or `DEMO_TOKEN`); state is in memory. It prints the command that starts the app against it: run that in `web/app`, then open `/chat/`, answer (company name as `English / Arabic`, then the country, then "I don't know" for any default) and open `/blueprint/`. A developer tool, not the gateway: no real sign-in, never deploy it.
+
 ## What the UI shows
 - Left, the editor: company legal and trade names (Arabic and English), component switches grouped by area with "required by" hints, entity labels, and the primary brand colour (picker and hex field).
 - Compile tab: recompiles on every change (debounced). OK with step count and artifact id, or the compiler's refusals with code, JSON pointer and a plain-language hint. Steps table filterable by kind.

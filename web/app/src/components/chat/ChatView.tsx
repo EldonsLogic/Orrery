@@ -1,14 +1,24 @@
 'use client';
 
 import { useMemo } from 'react';
+import { useLocale } from 'next-intl';
+import { createAguiPort, AGENT_STREAM_PATH } from '../../chat/aguiPort';
 import { createFixturePort } from '../../chat/fixture';
+import { demoToken, liveServices } from '../../lib/live';
 import { useSession } from '../shell/SessionProvider';
 import { ChatScreen } from './ChatScreen';
 
-/** The /chat route body. Fixture port: the AG-UI client (`createAguiPort`, WEB-026) is built but needs the session's access token (Q-270). */
+/**
+ * The /chat route body. Fixture port unless the live flag is set (WEB-062, `lib/live`); then the AG-UI client talks to the
+ * local demo host and a failure shows as an error, never as fixture answers. A real session token is still Q-270.
+ */
 export function ChatView() {
   const { session } = useSession();
-  const port = useMemo(() => createFixturePort(), []);
+  const locale = useLocale();
+  const port = useMemo(() => {
+    const live = liveServices();
+    return live ? createAguiPort({ url: `${live.url}${AGENT_STREAM_PATH}`, getToken: () => demoToken(live), locale: () => locale }) : createFixturePort();
+  }, [locale]);
   if (session.status !== 'ready') return null;
   return <ChatScreen port={port} roles={session.claims.roles} />;
 }

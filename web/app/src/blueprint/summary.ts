@@ -153,7 +153,8 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
       id: 'settings',
       badges: unverified,
       facts: [
-        { label: msg('settings.currency'), value: l.currency, ltr: true },
+        // A draft fresh from the interview leaves the locale to the country pack: show only what it states.
+        ...(l.currency ? [{ label: msg('settings.currency'), value: l.currency, ltr: true }] : []),
         { label: msg('settings.vatRegistered'), value: yesNo(v?.registered) },
         ...(v?.registered ? [
           { label: msg('settings.vatRate'), value: `${numberText(v.defaultRatePercent ?? 0, locale, sys)}%`, ltr: true },
@@ -161,19 +162,23 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
           { label: msg('settings.vatInclusive'), value: yesNo(v.pricesIncludeVat) },
         ] : []),
         ...(bp.compliance.eInvoicing ? [{ label: msg('settings.einvoice'), value: msg(`einv.${bp.compliance.eInvoicing.mode}`, { stage: msg(`env.${bp.compliance.eInvoicing.environment ?? 'sandbox'}`) }) }] : []),
-        { label: msg('settings.calendar'), value: msg(`calendar.${l.calendar.primary}`) },
-        { label: msg('settings.calendarSecond'), value: msg(`calendar.${l.calendar.secondaryDisplay ?? 'none'}`) },
-        { label: msg('settings.weekStart'), value: dayName(l.week.startDay, locale) },
-        { label: msg('settings.weekend'), value: joinList(l.week.weekendDays.map((d) => dayName(d, locale)), locale) },
+        ...(l.calendar ? [
+          { label: msg('settings.calendar'), value: msg(`calendar.${l.calendar.primary}`) },
+          { label: msg('settings.calendarSecond'), value: msg(`calendar.${l.calendar.secondaryDisplay ?? 'none'}`) },
+        ] : []),
+        ...(l.week ? [
+          { label: msg('settings.weekStart'), value: dayName(l.week.startDay, locale) },
+          { label: msg('settings.weekend'), value: joinList(l.week.weekendDays.map((d) => dayName(d, locale)), locale) },
+        ] : []),
         ...(wt ? [
           { label: msg('settings.workDays'), value: joinList(wt.workDays.map((d) => dayName(d, locale)), locale) },
           { label: msg('settings.workHours'), value: hours(wt.hours), ltr: true },
           ...(wt.reducedPeriods ?? []).map((p) => ({ label: msg('settings.reduced', { name: pick(p.labels, locale, p.id) }), value: hours(p.hours), ltr: true })),
         ] : []),
-        { label: msg('settings.fiscalYear'), value: msg('settings.fiscalFrom', { date: monthDay(l.fiscalYear.startMonth, l.fiscalYear.startDay, locale) }) },
-        { label: msg('settings.holidays'), value: msg('settings.holidaysValue', { count: l.holidays?.overrides?.length ?? 0 }) },
-        { label: msg('settings.timezone'), value: l.timezone, ltr: true },
-        { label: msg('settings.digits'), value: msg(`digits.${l.numberSystem}`) },
+        ...(l.fiscalYear ? [{ label: msg('settings.fiscalYear'), value: msg('settings.fiscalFrom', { date: monthDay(l.fiscalYear.startMonth, l.fiscalYear.startDay, locale) }) }] : []),
+        ...(l.calendar ? [{ label: msg('settings.holidays'), value: msg('settings.holidaysValue', { count: l.holidays?.overrides?.length ?? 0 }) }] : []),
+        ...(l.timezone ? [{ label: msg('settings.timezone'), value: l.timezone, ltr: true }] : []),
+        ...(l.numberSystem ? [{ label: msg('settings.digits'), value: msg(`digits.${l.numberSystem}`) }] : []),
       ],
     });
   }

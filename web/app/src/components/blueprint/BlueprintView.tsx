@@ -11,6 +11,8 @@ import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprin
 import { callerOf } from '../../lib/session';
 import { canDecideBlueprint } from '../../blueprint/access';
 import { useSession } from '../shell/SessionProvider';
+import { liveServices } from '../../lib/live';
+import { LiveBlueprint } from './LiveBlueprint';
 import { MoneyText } from '../records/Cells';
 import { FlowDiagram } from './FlowDiagram';
 import { DecisionPanel, GapsSection, ModulesSection, PriceSection, SectionHead, type DecisionPort } from './Proposal';
@@ -25,6 +27,8 @@ export function BlueprintView() {
   const { session } = useSession();
   const locale = useLocale();
   if (session.status !== 'ready') return null;
+  const live = liveServices();
+  if (live) return <LiveBlueprint services={live} roles={session.claims.roles} locale={locale} />;
   const view = buildBlueprintView(fixtureBlueprint, callerOf(session.claims), locale, fixturePending);
   return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={canDecideBlueprint(fixtureBlueprint, callerOf(session.claims))} locale={locale} />;
 }

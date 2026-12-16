@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon's decision, 2026-12-16 ("Change contract now", relayed by the coordinator for both STOP gaps on PR #739). Pending: the RULES 42 security review by a different model, and the partner's review (`docs/decisions/` is shared).
+Approved by: Eldon's decision, 2026-12-16 ("Change contract now", relayed by the coordinator for both STOP gaps on PR #739, and again for a STOP with an impossible provider time, decision 6). The partner approved head 1515b63e; decision 6 came after it and still needs the partner's review and a RULES 42 security review by a different model (`docs/decisions/` is shared).
 
 ## Context
 [connector-messaging](../../contracts/connector-messaging.md) 0.1.0 ([ADR-0078](ADR-0078-messaging-and-sms-connector.md)) had two ways to lose a contact's STOP (DSC-024, PR #739):
@@ -44,6 +44,11 @@ Sources, accessed 2026-12-16:
 5. **Version.** connector-messaging goes from 0.1.0 to 0.2.0, a minor bump. Because the major is 0, it can break consumers:
    - a consumer that assumes `content.type` is only `text` or `unsupported`;
    - a consumer that assumes a WhatsApp or Messenger message always has `providerSentAt`.
+6. **A STOP with an impossible provider time (Eldon 2026-12-16, "Change contract now").**
+   - An opt-out whose time is well-formed but more than 300 s after, or more than `maxEventAgeHours` (the provider's retry horizon) before, the first receipt of its dedup key is recorded like decision 1, with `providerTimeRejected: "implausible"`: alerted and audited as `bad_timestamp` (the raw value goes to the audit record only), undated, compared as its first receipt, so it revokes.
+   - A time older than the retry horizon cannot be a delayed delivery; inside the bounds the time stays the provider's and rule 16 staleness applies.
+   - The first receipt of every opt-out, dated or not, is kept as long as the contact's consent records (rule 37 widened). A replay after dedup expiry is then aged at its first receipt: an old real STOP keeps its time and stays stale, and a replayed implausible STOP is skipped by its `consentId`.
+   - Any other message with such a time is still dropped (`too_old` or `in_future`).
 
 ## UNVERIFIED
 - Whether Meta ever sends a message without its documented `timestamp`. The path exists so that a STOP is not lost if it does.
@@ -58,6 +63,8 @@ Sources, accessed 2026-12-16:
 - **Record every message with a bad time, undated:** this would let a malformed body open nothing but still create transcript records from unvalidated input. Only an opt-out justifies keeping it.
 - **Scan the label only:** a business may label a STOP button in words that are not on the opt-out list ("No more offers") while its payload says `STOP`. Scanning both fails towards revoking.
 - **Let a button opt-in grant consent:** a button label and payload are set by the business, not typed by the contact, so they are not the contact's own words for a keyword opt-in (rules 18 and 19).
+- **Judge an impossible time against our receive time of each delivery:** a dated STOP that was stale on arrival and is replayed after dedup expiry would become implausible, compare as the replay time and end the contact's later opt-in, which rule 37 exists to prevent. Judging at the kept first receipt keeps such a replay stale.
+- **Keep dating a STOP with an impossible time:** a far-past time makes the STOP silently stale against a later grant, so the opt-out is lost with no alert.
 - **Accept Messenger postbacks now:** the timestamp format conflicts with the documented Messenger format, so it is held until it is settled.
 
 ## Consequences
@@ -68,7 +75,7 @@ Sources, accessed 2026-12-16:
 - Security review (Sonnet 5.5) of 5ae5d925: two Medium findings (a button with no label lost its STOP; a Messenger quick-reply payload was not scanned) and two Lows (payload flags dropped; rule 30 did not check that the source is the record's `sourceMessageId`) are fixed with tests. Its three open Lows of 739ab1a9:
   - Fixed: `first_receipt_for` now looks up the source message in the revoke's own tenant only.
   - Fixed in the connector, stricter than rule 18 (no contract change): a keyword opt-in lifts a contact STOP only when its `providerSentAt` is after the compare time of every contact STOP on its key since the contact's last grant, each capped at its `revokedAt` plus the 300 s skew (an undated STOP is bounded by its `revokedAt`, so a purged source message cannot lock the contact out). On one provider's clock, an opt-in sent before a STOP can no longer lift it, also when an earlier STOP or another revoke arrived last; a STOP time beyond the skew cannot lock the contact out. Residual: a STOP and an opt-in on different providers' clocks are still compared across clocks within that cap; closing it fully means refusing every opt-in within 300 s of a STOP, a product choice for Eldon.
-  - Left for a founder decision: a well-formed but impossible provider time still counts as the provider's. A far-future time on an opt-out only fails safe (never stale, and the lift cap above bounds it). A far-past time makes the STOP stale against a later grant, as rule 16 intends for a real old replay, and the connector cannot tell a provider's wrong time from a replay without a new contract rule (what counts as impossible, and whether it is recorded undated with a new `providerTimeRejected` value).
+  - Decided by Eldon (decision 6): a well-formed but impossible provider time on an opt-out is now `implausible` and revokes undated. Before, a STOP stamped 1970 that arrived after the contact's own keyword grant was skipped as stale with no alert, and marketing stayed granted. Tests: the `test_v020_low_b_*` cases in `connectors/messaging/tests/test_msg_refusals.py` and `contracts/tests/test_messaging_rules.py`.
 - Still open: Messenger postbacks; the MT-17 hold for stop-like text that is not an exact opt-out word (Q-MT-9); provider-block revoke events.
 - Extends [ADR-0078](ADR-0078-messaging-and-sms-connector.md) without editing it.
 

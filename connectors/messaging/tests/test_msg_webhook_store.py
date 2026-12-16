@@ -58,6 +58,7 @@ def test_old_and_future_messages_are_dropped_but_an_old_stop_still_revokes(w):
     before = w.conn.registry.conversations[(T, "conv_0001")]["windowOpenUntil"]
     r = w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.oldstop", ts=old)]))
     assert r.objects and w.conn.registry.conversations[(T, "conv_0001")]["windowOpenUntil"] == before
+    assert r.objects[0]["providerTimeRejected"] == "implausible"   # older than the retry horizon: revoked undated
 
 
 def test_window_comes_from_provider_time_capped_at_receipt(w):

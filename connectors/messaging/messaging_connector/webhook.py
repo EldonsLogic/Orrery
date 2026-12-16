@@ -373,6 +373,18 @@ def _age_refusal(cap, sent_at, now):
     return None
 
 
+def _implausible(conn, cap, sent_at, dkey, now):
+    """rule 27 (0.2.0, Low b): an opt-out's well-formed time is impossible when it is more than the 300 s skew after,
+    or more than maxEventAgeHours (the provider's retry horizon) before, the first receipt of its dedup key. The first
+    receipt of every opt-out is kept (rule 37), so a replay after dedup expiry is aged at its first receipt: an old
+    real STOP keeps its time and stays stale against the contact's later opt-in (rule 16)."""
+    first = conn.durable.first_receipt(dkey)
+    at = instant(first) if first else now
+    max_age = cap["webhook"]["maxEventAgeHours"]
+    return ((sent_at - at).total_seconds() > FUTURE_SKEW_SECONDS
+            or (max_age is not None and at - sent_at > timedelta(hours=max_age)))
+
+
 def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
     reg, channel, ref = conn.registry, cap["channel"], cap["channelAccountRef"]
     handle = ev.get("from")
@@ -383,12 +395,14 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         raise Refused("MSG-010")   # rule 3: a staff binding is never a customer contact on the same account
     content, matched = _content(ev, cap, reg.opt_in_keywords.get(tenant))
     flags = content["flags"]
-    age = _age_refusal(cap, sent_at, now)
     opt_out = "opt_out_keyword" in flags
+    dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
+    if opt_out and sent_at is not None and _implausible(conn, cap, sent_at, dkey, now):
+        sent_at, rejected = None, "implausible"   # Low b (0.2.0, ADR-0123): revoked undated, never skipped as stale
+    age = _age_refusal(cap, sent_at, now)
     if age and not opt_out:
         raise Refused(age)         # rule 25; an opt-out is still processed as a revoke
     received = iso(now)
-    dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
     adopt = False
     if contact is None:
@@ -413,8 +427,10 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
     require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
     if rejected:                   # still alerted and audited like the drop it replaces (rule 27, 0.2.0)
         conn.alert("bad_timestamp", messageId=msg["messageId"], kept="opt_out")
-        conn.audit("webhook.time_rejected", tenant, {"code": "bad_timestamp", "messageId": msg["messageId"],
-                                                     "providerTimeRejected": rejected})
+        detail = {"code": "bad_timestamp", "messageId": msg["messageId"], "providerTimeRejected": rejected}
+        if rejected == "implausible":
+            detail["providerTimestampRaw"] = ev["raw"]   # a format-checked value, kept as evidence in the audit
+        conn.audit("webhook.time_rejected", tenant, detail)
     if opt_out:
         # a STOP is applied on every delivery and marked seen only after its revokes, so neither a crash between the
         # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);
@@ -439,7 +455,7 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
         reg.add_contact(tenant, contact, channel, handle, number_country(channel, handle), verified=True)
     conv = _conversation(conn, tenant, cap, contact)
     msg["conversationId"] = conv["conversationId"]
-    received, dkey, provider_sent = msg["webhook"]["receivedAt"], msg["webhook"]["dedupKey"], msg["providerSentAt"]
+    received, dkey = msg["webhook"]["receivedAt"], msg["webhook"]["dedupKey"]
     chash = msg["content"]["contentHash"]
     reg.inbound[(tenant, msg["messageId"])] = msg
     if matched is not None:
@@ -451,8 +467,7 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
             conv["windowOpenUntil"] = iso(t + timedelta(hours=cap["serviceWindowHours"]))
     conn.audit("message.received", tenant, {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
     if opt_out:
-        if provider_sent is None:
-            conn.durable.keep_stop_evidence(dkey, received)
+        conn.durable.keep_stop_evidence(dkey, received)   # every opt-out, dated or not (rule 37, Low b)
         # every contact of the tenant holding this number, on either numbered channel, is revoked (review H2)
         holders = [contact] + [c for c in reg.contacts_with_number(tenant, channel, handle) if c != contact]
         failed = None

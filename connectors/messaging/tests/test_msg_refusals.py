@@ -569,14 +569,16 @@ def test_v020_review_lc_an_opt_in_sent_before_the_stop_on_the_provider_clock_nev
     assert len(grants_of(w, "ct_0099")) == 1
 
 
-def test_v020_review_lc_a_stop_time_beyond_the_skew_bounds_the_lift_at_revoked_at_plus_skew(w):
+def test_v020_review_lc_a_stop_time_beyond_the_skew_is_implausible_and_bounds_the_lift_at_revoked_at(w):
     from datetime import timedelta
-    w.post_meta(w.wa_body([wa_msg("wamid.LC4", ts=str(int((NOW + timedelta(hours=1)).timestamp())),
-                                  type="text", text={"body": "STOP"})]))
+    # Low b: a STOP time more than the skew ahead is implausible, so the STOP is undated and bounded by its revokedAt
+    stop = w.post_meta(w.wa_body([wa_msg("wamid.LC4", ts=str(int((NOW + timedelta(hours=1)).timestamp())),
+                                         type="text", text={"body": "STOP"})])).objects[0]
+    assert stop["providerTimeRejected"] == "implausible" and len(stops_of(w, "ct_0099")) == 20
     w.tick(seconds=400)
-    opt_in_at(w, "wamid.LC5", NOW + timedelta(seconds=290))     # within the skew of the revoke: refused
+    opt_in_at(w, "wamid.LC5", NOW - timedelta(seconds=10))      # sent before the revoke: refused
     assert grants_of(w, "ct_0099") == []
-    opt_in_at(w, "wamid.LC6", NOW + timedelta(seconds=350))     # past it: the contact is not locked out for an hour
+    opt_in_at(w, "wamid.LC6", NOW + timedelta(seconds=290))     # after it: the contact is not locked out for an hour
     assert len(grants_of(w, "ct_0099")) == 1
 
 
@@ -605,3 +607,90 @@ def test_v020_review_lc_an_undated_stop_whose_transcript_was_purged_never_locks_
     w.post_meta(w.wa_body([wa_msg("wamid.LC11", ts=ts, type="text", text={"body": "yes offers"},
                                   **{"from": "+966500000045"})]))   # ct_0044's WhatsApp number
     assert [g["channel"] for g in grants_of(w, "ct_0044") if g["method"] == "chat_keyword"] == ["whatsapp"]
+
+
+# Low b (Eldon 2026-12-16, ADR-0123): a well-formed but impossible provider time on an opt-out is rejected as
+# implausible, so the STOP still revokes (undated), is alerted and audited; inside the bounds rule 16 still applies
+def stop_at(w, mid, raw):
+    return w.post_meta(w.wa_body([wa_msg(mid, ts=raw, type="text", text={"body": "STOP"})]))
+
+
+def wa_mkt_head(w):
+    from messaging_connector.consent import head_of
+    return head_of(w.conn.ledger.of_key((T, "ct_0099", "whatsapp", "SA", "marketing")))
+
+
+def test_v020_low_b_a_1970_stop_after_the_contacts_own_grant_still_revokes(w):
+    from datetime import timedelta
+    opt_in_at(w, "wamid.LB1", NOW - timedelta(seconds=60))
+    assert wa_mkt_head(w)["state"] == "granted" and wa_mkt_head(w)["capturedBy"] == "contact"
+    w.tick(seconds=10)
+    r = stop_at(w, "wamid.LB2", "0000000001")
+    msg = r.objects[0]
+    assert msg["providerSentAt"] is None and msg["providerTimeRejected"] == "implausible"
+    assert "providerTimestampRaw" not in msg and schema_ok(msg)
+    assert wa_mkt_head(w)["state"] == "revoked" and wa_mkt_head(w)["providerSentAt"] is None
+    assert not [a for a in w.conn.audit_log if a["event"] == "consent.stale_revoke"]
+    assert [a["code"] for a in w.conn.alerts] == ["bad_timestamp"]
+    rejected = [a for a in w.conn.audit_log if a["event"] == "webhook.time_rejected"]
+    assert [(a["providerTimeRejected"], a["providerTimestampRaw"]) for a in rejected] == [("implausible", "0000000001")]
+    sms_mkt = w.conn.ledger.of_key((T, "ct_0099", "sms", "SA", "marketing"))
+    assert sms_mkt and sms_mkt[-1]["state"] == "revoked"                  # the cross-channel marketing revoke too
+
+
+@pytest.mark.parametrize("ahead,implausible", [(299, False), (301, True), (10 ** 6, True)])
+def test_v020_low_b_a_stop_beyond_the_future_skew_is_implausible(w, ahead, implausible):
+    from datetime import timedelta
+    msg = stop_at(w, "wamid.LB3", str(int((NOW + timedelta(seconds=ahead)).timestamp()))).objects[0]
+    assert (msg.get("providerTimeRejected") == "implausible") is implausible
+    assert (msg["providerSentAt"] is None) is implausible and len(stops_of(w, "ct_0099")) == 20
+
+
+def test_v020_low_b_a_stop_inside_the_retry_horizon_keeps_its_time_and_stays_stale(w):
+    from datetime import timedelta
+    opt_in_at(w, "wamid.LB4", NOW - timedelta(seconds=60))
+    msg = stop_at(w, "wamid.LB5", str(int((NOW - timedelta(hours=191)).timestamp()))).objects[0]
+    assert msg["providerSentAt"] is not None and "providerTimeRejected" not in msg
+    assert wa_mkt_head(w)["state"] == "granted" and w.conn.alerts == []
+    assert [a for a in w.conn.audit_log if a["event"] == "consent.stale_revoke"]
+
+
+def test_v020_low_b_a_stale_dated_stop_replayed_after_dedup_expiry_stays_stale(w):
+    from datetime import timedelta
+    opt_in_at(w, "wamid.LB6", NOW - timedelta(seconds=60))
+    body_ts = str(int((NOW - timedelta(seconds=120)).timestamp()))   # sent before the opt-in, delivered after it
+    stop_at(w, "wamid.LB7", body_ts)
+    assert wa_mkt_head(w)["state"] == "granted"
+    w.tick(hours=200)                                                  # past maxEventAgeHours (192) of the body
+    w.conn.durable.purge_dedup("2100-01-01T00:00:00Z")
+    msg = stop_at(w, "wamid.LB7", body_ts).objects[0]                  # the same signed body, replayed
+    assert msg["providerSentAt"] is not None and "providerTimeRejected" not in msg   # aged at its first receipt
+    assert wa_mkt_head(w)["state"] == "granted" and w.conn.alerts == []
+
+
+def test_v020_low_b_a_replayed_implausible_stop_after_dedup_expiry_never_ends_a_later_regrant(w):
+    from datetime import timedelta
+    stop_at(w, "wamid.LB8", "0000000001")
+    assert wa_mkt_head(w)["state"] == "revoked"
+    w.tick(hours=1)
+    opt_in_at(w, "wamid.LB9", NOW + timedelta(minutes=59))           # the contact opts in again, after the STOP
+    assert wa_mkt_head(w)["state"] == "granted"
+    w.tick(hours=200)
+    w.conn.durable.purge_dedup("2100-01-01T00:00:00Z")
+    msg = stop_at(w, "wamid.LB8", "0000000001").objects[0]
+    assert msg["providerTimeRejected"] == "implausible"
+    assert instant_of(w.conn.first_receipt_for(T, msg["messageId"])) == NOW   # compares as its first receipt
+    assert wa_mkt_head(w)["state"] == "granted"
+
+
+def test_v020_low_b_an_impossible_time_on_any_other_message_is_still_dropped(w):
+    for i, raw in enumerate(("0000000001", str(int(NOW.timestamp()) + 10 ** 6))):
+        r = w.post_meta(w.wa_body([wa_msg("wamid.LB1%d" % i, ts=raw, type="text", text={"body": "yes offers"})]))
+        assert r.objects == [] and r.drops in (["too_old"], ["in_future"])
+    assert not [g for g in w.conn.ledger.records if g["contactRef"] == "ct_0099"]
+    assert not [a for a in w.conn.audit_log if a["event"] == "webhook.time_rejected"]
+
+
+def instant_of(text):
+    from messaging_connector.contract import instant
+    return instant(text)

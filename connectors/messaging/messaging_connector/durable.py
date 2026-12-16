@@ -123,7 +123,7 @@ class DurableStore:
         return row[0] if row else None
 
     def keep_stop_evidence(self, dedup_key, received_at):
-        """rule 37: the first receipt of an undated STOP is kept as long as the consent records; returns it."""
+        """rule 37: the first receipt of an opt-out (dated or not, 0.2.0) is kept as long as the consent records; returns it."""
         with self.tx() as db:
             db.execute("INSERT OR IGNORE INTO stop_evidence VALUES (?, ?)", (dedup_key, fixed(received_at)))
             row = db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()

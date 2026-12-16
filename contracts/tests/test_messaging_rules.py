@@ -1000,7 +1000,7 @@ def null_time_refusal(revoke, source):
 
 
 @pytest.mark.parametrize("channel", ["whatsapp", "messenger", "sms"])
-@pytest.mark.parametrize("why", ["missing", "malformed"])
+@pytest.mark.parametrize("why", ["missing", "malformed", "implausible"])
 def test_v020_an_opt_out_with_a_rejected_time_is_an_inbound_message(channel, why):
     assert V.is_valid(rejected(channel, why))
 
@@ -1014,6 +1014,14 @@ def test_v020_an_opt_out_with_a_rejected_time_is_an_inbound_message(channel, why
 ])
 def test_v020_a_rejected_time_is_valid_only_on_an_undated_opt_out(change):
     assert not V.is_valid(rejected(**change))
+
+
+def test_v020_low_b_an_implausible_time_is_valid_only_on_an_undated_opt_out():
+    assert not V.is_valid(rejected(why="implausible", content={**STOP_CONTENT, "text": "hello", "flags": []}))
+    assert not V.is_valid(rejected(why="implausible", providerTimestampRaw="0000000001"))
+    for needle in ("implausible", "first receipt of its dedup key", "kept for every opt-out"):
+        assert needle in RULES, needle
+    assert "implausible" in DOC and "Low b" not in DOC
 
 
 def test_v020_a_meta_message_without_the_marker_still_needs_its_time():

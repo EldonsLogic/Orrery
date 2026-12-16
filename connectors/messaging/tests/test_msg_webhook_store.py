@@ -306,8 +306,11 @@ def test_review_m2_future_dated_opt_in_is_refused(w):
 
 
 def test_review_m3_a_refused_or_failed_message_is_not_marked_seen(w, monkeypatch):
-    bad = w.wa_text("STOP", mid="x" * 500)
-    assert w.post_meta(w.wa_body([bad])).drops == ["schema_invalid"]
+    bad = w.wa_text("STOP", mid="x" * 500)   # an id outside the pattern: the STOP is still honoured, once
+    first = w.post_meta(w.wa_body([bad])).objects[0]
+    assert first["providerMessageId"].startswith("sha256:")
+    stops = [r for r in w.conn.ledger.records if r.get("sourceMessageId") == first["messageId"]]
+    assert stops and w.post_meta(w.wa_body([bad])).objects == []
     good = w.wa_text("STOP", mid="wamid.retry")
     calls = {"n": 0}
     real = w.conn.ledger.revoke_from_stop
@@ -357,3 +360,19 @@ def test_review_nit_sub_second_times_order_in_the_store(tmp_path):
                       "2026-01-01T12:00:00Z", "2026-01-01T12:10:00.5Z")
     s.sweep("2026-01-01T12:10:00.2Z")
     assert s.parked_count() == 1   # 12:10:00.2 is before 12:10:00.5 as an instant
+
+
+def test_review_recheck_retried_stop_records_each_key_once(w, monkeypatch):
+    real, calls = w.conn.ledger.append, {"n": 0}
+
+    def flaky(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 5:
+            raise RuntimeError("ledger down")
+        return real(*a, **kw)
+    monkeypatch.setattr(w.conn.ledger, "append", flaky)
+    body = w.wa_body([w.wa_text("STOP", mid="wamid.half", sender="+966500000045")])
+    assert w.post_meta(body).http == 500
+    assert w.post_meta(body).objects
+    revokes = [r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]
+    assert len(revokes) == 8 + 3 * 4

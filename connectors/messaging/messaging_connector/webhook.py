@@ -6,6 +6,7 @@ credentialCheck (MSG-016) and verification method (MSG-001); check the timestamp
 durable store; sanitise and flag the text; and only then build the object. Every drop is alerted and audited and
 becomes no object. Payload text never sets a tenant, a role or a recipient.
 """
+import hashlib
 import hmac
 import json
 import re
@@ -200,9 +201,19 @@ def _event(conn, ep, ev, now):
         raise Refused("bad_timestamp")
     if not isinstance(ev.get("eventId"), str) or not isinstance(ev.get("providerMessageId"), str):
         raise Refused("MSG-013")
+    # an id outside the contract's pattern is replaced by its hash, so a signed STOP is never lost to its id format;
+    # dedup keeps using the raw event id, which is what the provider resends
+    ev = dict(ev, raw_event_id=ev["eventId"], eventId=_safe_id(ev["eventId"]),
+              providerMessageId=_safe_id(ev["providerMessageId"]))
     if ev["type"] == "status":
         return _status(conn, tenant, cap, method, ev, sent_at, now)
     return _message(conn, tenant, cap, method, ev, sent_at, now)
+
+
+def _safe_id(value):
+    if re.fullmatch(r"[A-Za-z0-9_.:=+/-]{1,128}", value):
+        return value
+    return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _age_refusal(cap, sent_at, now):
@@ -235,7 +246,7 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
     if age and not opt_out:
         raise Refused(age)         # rule 25; an opt-out is still processed as a revoke
     received = iso(now)
-    dkey = inbound_dedup_key(cap["connectorId"], ref, ev["eventId"])
+    dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
     conv = _find_conversation(reg, tenant, ref, contact) if contact else None
     provider_sent = iso(sent_at) if sent_at is not None else None

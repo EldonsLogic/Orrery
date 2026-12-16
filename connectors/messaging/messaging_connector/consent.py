@@ -169,10 +169,11 @@ class ConsentLedger:
                 continue  # recorded by the DSC-025 email connector, which follows the same rule
             key = (tenant, contact, ch, country, purpose)
             head = head_of(self.of_key(key))
-            if head is not None and head["state"] == "revoked" and head.get("sourceMessageId") == source["messageId"]:
+            # keyed on the provider event (dedupKey), so a retried STOP with a new messageId is recorded once per key
+            consent_id = "cns_" + sha("|".join(key) + "|" + source["webhook"]["dedupKey"])[7:31]
+            if any(r["consentId"] == consent_id for r in self.of_key(key)):
                 continue  # this STOP is already recorded on this key
-            rec = {"kind": "consent_record", "tenantId": tenant,
-                   "consentId": "cns_" + sha("|".join(key) + "|" + source["messageId"])[7:31],
+            rec = {"kind": "consent_record", "tenantId": tenant, "consentId": consent_id,
                    "contactRef": contact, "channel": ch, "country": country, "purpose": purpose, "state": "revoked",
                    "capturedAt": now_text, "recordedAt": now_text, "capturedBy": "contact",
                    "method": "sms_keyword" if channel == "sms" else "chat_keyword", "textVersion": "stop-1",

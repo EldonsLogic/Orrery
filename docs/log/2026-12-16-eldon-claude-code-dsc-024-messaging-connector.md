@@ -23,6 +23,7 @@ DSC-024: built the messaging and SMS connector from connector-messaging 0.1.0 (D
   - Low: the send country was not tied to the contact's number country (now MSG-005).
   - Low: outbound filter gaps (zero-width characters, `erp-next`, any host or IP, defanged links).
   - Nits fixed: case-insensitive headers, malformed signed body becomes MSG-013, fixed-width store times, STOP never opens a window, sweep drops alerted.
+  - Sonnet re-check: five fixes confirmed. One gap remained (a signed STOP whose provider id breaks the pattern was never honoured); fixed by hashing such ids. STOP revokes are now keyed on the provider event, so a retry records each key once.
   - Spec gaps left (README "Not built yet"): in-memory ledger and idempotency, unscheduled sweep and purge, provider-block events, confirmation consumption.
 
 ## Decisions

@@ -6,8 +6,9 @@ pins a language's copy, markup and slot wrappers; token values, the logo and slo
 in at render. Untrusted slot values fill body slots only and are refused or escaped (fail closed);
 free text may not carry a link, and amounts are never computed. Branding comes from ERP-016's
 guardrails, colours and fonts from tokens only (inline, light theme). No engine name in any part or
-in an SVG logo (ADR-0016). Arabic copy is UNREVIEWED (ADR-0033): dev and test only. Every invisible
-character in this file is written as a \\u escape.
+in an SVG logo (ADR-0016). The copy lives in ``i18n/email_invoice_notice.json``; an Arabic string
+whose ``reviewed`` flag is false renders only in dev and test (ADR-0033). Every invisible character
+in this file is written as a \\u escape.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from typing import Any, Mapping
 import unicodedata
 import xml.etree.ElementTree as ET
 
+from change_engine.i18n.email_copy import check_catalogue, load_catalogue
+
 from .brand_tokens import resolve_document_branding
 from .document_labels import require_review_exempt_env
 from .document_tokens import document_tokens
@@ -31,7 +34,6 @@ from .document_tokens import document_tokens
 TEMPLATE_ID = "invoice_notice"
 TEMPLATE_VERSION = 1
 LANGUAGES = ("ar", "en")
-_ARABIC_REVIEW_KEY = "email.invoice_notice.ar"
 # slot -> (maximum length, required format or None for free text). ASCII digits only: ``\d``
 # alone would accept Arabic-Indic or mathematical digits in an amount.
 SLOTS: dict[str, tuple[int, re.Pattern[str] | None]] = {
@@ -53,9 +55,11 @@ _INVISIBLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u316
 # ZWNJ and ZWJ shape Persian-script names; kept in names only (the opening importer accepts them).
 _JOINERS = frozenset("\u200c\u200d")
 _ENGINE_NAMES = re.compile(r"frappe|erpnext", re.IGNORECASE)
-# Link shapes, as in services/operate/channels/templates.py (OPR-015): a scheme, '//', 'www.', a
-# bare host such as evil.example, or an IPv4 address. Bare hosts are refused too (fail closed).
-_LINK = re.compile(r"[a-z][a-z0-9+.-]*:(?=\S)|//|www\.|(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}"
+# Link shapes refused in free text (partner decision 4 B, 2026-12-16): a listed scheme followed by
+# text (so 'INV:2026' and 'Tel: 123' pass), '//' (any scheme://), 'www.', an email address, or an
+# IPv4 address. A bare host such as noon.com is allowed. None of these needs a Latin web ending.
+_LINK = re.compile(r"(?<![^\W_])(?:https?|ftp|file|mailto|javascript|vbscript|data):(?=\S)"
+                   r"|//|www\.|[^\s@]@[^\s@]"
                    r"|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", re.IGNORECASE)
 _DOTS = str.maketrans({"\u3002": "."})  # the ideographic full stop separates host labels too
 
@@ -112,7 +116,8 @@ _HTML_SLOTS = {
 _TEXT_SLOTS = {**{key: f"${key}" for key in _HTML_SLOTS}, "amount": "$amount $currency"}
 
 
-def _source(lang: str, direction: str, words: dict[str, str]) -> dict[str, str]:
+def _source(lang: str, direction: str, copy: dict[str, str]) -> dict[str, str]:
+    words = {key if key == "subject" else f"l_{key}": text for key, text in copy.items()}
     fixed = {"lang": lang, "dir": direction, "align": "right" if direction == "rtl" else "left"}
     # Right-to-left text part: each value in FSI ... PDI, so 2026-0042 is not shown as 0042-2026.
     fsi, pdi = (_FSI, _PDI) if direction == "rtl" else ("", "")
@@ -127,39 +132,31 @@ def _source(lang: str, direction: str, words: dict[str, str]) -> dict[str, str]:
                     'margin-bottom:8px"/>'}
 
 
-_SOURCES: dict[str, dict[str, str]] = {
-    "ar": _source("ar", "rtl", {
-        "subject": "فاتورة جديدة من $brand_name",
-        "l_greeting": "مرحباً $customer_name،",
-        "l_intro": "صدرت لكم فاتورة جديدة، وتجدون تفاصيلها أدناه.",
-        "l_invoice_number": "رقم الفاتورة",
-        "l_issue_date": "تاريخ الإصدار",
-        "l_due_date": "تاريخ الاستحقاق",
-        "l_amount": "المبلغ المستحق",
-        "l_closing": "مع التحية،",
-    }),
-    "en": _source("en", "ltr", {
-        "subject": "New invoice from $brand_name",
-        "l_greeting": "Hello $customer_name,",
-        "l_intro": "A new invoice has been issued to you. The details are below.",
-        "l_invoice_number": "Invoice number",
-        "l_issue_date": "Issue date",
-        "l_due_date": "Due date",
-        "l_amount": "Amount due",
-        "l_closing": "Regards,",
-    }),
+# Catalogue key -> the placeholders its copy may use. Every other key is plain copy.
+_COPY_KEYS: dict[str, frozenset[str]] = {
+    "subject": frozenset({"brand_name"}), "greeting": frozenset({"customer_name"}),
+    **{key: frozenset() for key in ("intro", "invoice_number", "issue_date", "due_date", "amount",
+                                    "closing")},
 }
+
+
+def _build(data: Any) -> tuple[dict[str, dict[str, str]], frozenset[str]]:
+    """The pinned sources from a catalogue, and its Arabic keys not yet reviewed. Fails closed."""
+    copy = check_catalogue(data, TEMPLATE_ID, _COPY_KEYS)
+    for lang, words in copy.words.items():
+        for key, text in words.items():
+            checked = _detect(text)
+            if (set(text) & set("<>&\"'") or _INVISIBLE.search(text)
+                    or any(unicodedata.category(c) in _HIDDEN for c in text)
+                    or _LINK.search(checked) or _ENGINE_NAMES.search(checked)):
+                raise EmailTemplateError(f"catalogue copy {key}.{lang} is not plain, safe text")
+    return ({"ar": _source("ar", "rtl", copy.words["ar"]),
+             "en": _source("en", "ltr", copy.words["en"])}, copy.unreviewed_arabic)
 
 
 def canonical_source(lang: str) -> str:
     """The pinned source for ``lang``: subject, HTML, text and logo tag as canonical JSON."""
     return json.dumps(_SOURCES[lang], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-TEMPLATE_HASHES: dict[str, str] = {
-    lang: "sha256:" + hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest()
-    for lang in LANGUAGES
-}
 
 
 class EmailTemplateError(ValueError):
@@ -179,10 +176,18 @@ class RenderedEmail:
 
 def _detect(text: str) -> str:
     """A detection copy, never rendered: compatibility forms folded (NFKD), format characters,
-    combining marks and blanks removed, so ``ERP<ZWNJ>Next`` or full-width letters still match."""
+    all combining marks (Mn, Mc, Me) and blanks removed, so ``ERP<ZWNJ>Next``, full-width letters
+    or ``w<mark>ww.`` still match."""
     return "".join(c for c in unicodedata.normalize("NFKD", text)
-                   if unicodedata.category(c) not in ("Cf", "Mn", "Me")
+                   if unicodedata.category(c) not in ("Cf", "Mn", "Mc", "Me")
                    and not _INVISIBLE.match(c)).translate(_DOTS)
+
+
+_SOURCES, _UNREVIEWED_ARABIC = _build(load_catalogue(TEMPLATE_ID))
+TEMPLATE_HASHES: dict[str, str] = {
+    lang: "sha256:" + hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest()
+    for lang in LANGUAGES
+}
 
 
 def _clean(name: str, value: Any, max_len: int, joiners: frozenset[str] = frozenset()) -> str:
@@ -241,8 +246,8 @@ def render_invoice_notice_email(
     """Render the invoice notice in ``language`` ('ar' or 'en'); raises instead of degrading."""
     if language not in LANGUAGES:
         raise EmailTemplateError(f"language must be one of {list(LANGUAGES)}")
-    if language == "ar":
-        require_review_exempt_env(_ARABIC_REVIEW_KEY)
+    if language == "ar" and _UNREVIEWED_ARABIC:  # any unreviewed Arabic string: dev and test only
+        require_review_exempt_env(f"email.{TEMPLATE_ID}.{min(_UNREVIEWED_ARABIC)}")
     values = _check_slots(params)
     brand = resolve_document_branding(branding)
     preferred = (brand.display_name_ar, brand.display_name_en)

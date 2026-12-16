@@ -1,0 +1,46 @@
+{
+  "about": "ERP-017 invoice-notice email copy. 'reviewed' is the native Arabic review of that string (ADR-0033); an unreviewed Arabic string renders only in dev and test. Editing a string changes the pinned template hash.",
+  "template_id": "invoice_notice",
+  "strings": {
+    "subject": {
+      "en": "New invoice from $brand_name",
+      "ar": "فاتورة جديدة من $brand_name",
+      "reviewed": false
+    },
+    "greeting": {
+      "en": "Hello $customer_name,",
+      "ar": "مرحباً $customer_name،",
+      "reviewed": false
+    },
+    "intro": {
+      "en": "A new invoice has been issued to you. The details are below.",
+      "ar": "صدرت لكم فاتورة جديدة، وتجدون تفاصيلها أدناه.",
+      "reviewed": false
+    },
+    "invoice_number": {
+      "en": "Invoice number",
+      "ar": "رقم الفاتورة",
+      "reviewed": false
+    },
+    "issue_date": {
+      "en": "Issue date",
+      "ar": "تاريخ الإصدار",
+      "reviewed": false
+    },
+    "due_date": {
+      "en": "Due date",
+      "ar": "تاريخ الاستحقاق",
+      "reviewed": false
+    },
+    "amount": {
+      "en": "Amount due",
+      "ar": "المبلغ المستحق",
+      "reviewed": false
+    },
+    "closing": {
+      "en": "Regards,",
+      "ar": "مع التحية،",
+      "reviewed": false
+    }
+  }
+}

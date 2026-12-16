@@ -5,6 +5,7 @@ Every invisible character in this file is written as a \\u escape."""
 from __future__ import annotations
 
 import base64
+import copy
 import dataclasses
 import hashlib
 import html
@@ -19,6 +20,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
+from change_engine.i18n import email_copy
 from change_engine.print_formats import branded_emails as be
 from change_engine.print_formats.brand_assets import SanitizedLogo
 from change_engine.print_formats.brand_tokens import BrandingError
@@ -47,12 +49,25 @@ REFUSED_CHARS = ("\u202e", "\u202a", "\u2066", "\u2068", "\u2069", "\u200e", "\u
 # surrogate, private use, unassigned, combining grapheme joiner, variation selector, blank fillers.
 HIDDEN = ("\u200b", "\u00ad", "\u2060", "\ufeff", "\u180e", "\U000e0041", "\ud800", "\ue000",
           "\u0378", "\u034f", "\ufe0f", "\u115f", "\u3164", "\uffa0", "\u2800")
+# Still refused under decision 4 B: schemes, '//', 'www.', email and IPv4, whatever the web ending,
+# also in full-width, ideographic-dot and mark-split forms.
 LINKS = ("https://evil.example/pay", "account locked, verify at https://evil.example/pay",
-         "www.evil.example/pay", "pay at evil.example", "pay@evil.example", "javascript:alert(1)",
+         "www.evil.example/pay", "pay@evil.example", "javascript:alert(1)",
          "mailto:pay@evil.example", "//evil.example", "\uff57\uff57\uff57\uff0eevil\uff0eexample",
-         "evil\u3002example", "10.0.0.1")
+         "10.0.0.1", "HTTPS://EVIL.EXAMPLE", "ftp:evil", "data:text/html,x",
+         "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fevil", "pay\uff20evil.example",
+         "www\u3002evil\u3002example", "10\u30020\u30020\u30021", "\uff11\uff10.0.0.1",
+         "www.example.\u092d\u093e\u0930\u0924", "https://example.\u092d\u093e\u0930\u0924",
+         "pay@example.\u092d\u093e\u0930\u0924",
+         "www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444",
+         "w\u0301ww.evil.example", "w\u093eww.evil.example", "ht\u0301tps://evil")
+# Allowed under decision 4 B: bare web addresses and title-prefix forms.
 NOT_LINKS = ("Oasis Trading W.L.L.", "Misr Foods S.A.E.", "Al Noor Co. Ltd", "2026-0042",
-             "INV/2026/0042")
+             "INV/2026/0042", "noon.com", "pay at evil.example", "Dr.Ahmed Clinic",
+             "\u0645.\u062e\u0627\u0644\u062f",
+             "\u0639\u064a\u0627\u062f\u0629 \u062f.\u0623\u062d\u0645\u062f",
+             "Acme Co.Ltd", "INV:2026", "example.\u092d\u093e\u0930\u0924",
+             "evil\u3002example", "Gulf Tel: 0112345678", "Metadata:1")
 
 
 def setUpModule():
@@ -140,7 +155,8 @@ class SourcePinning(unittest.TestCase):
         self.assertNotIn("\u2068", en["text"])
 
     def test_sources_have_no_literal_invisible_characters(self):
-        for path in (Path(be.__file__), Path(__file__)):
+        for path in (Path(be.__file__), Path(__file__), Path(email_copy.__file__),
+                     email_copy.catalogue_path(be.TEMPLATE_ID)):
             text = path.read_text(encoding="utf-8")
             hidden = [hex(ord(c)) for c in text if unicodedata.category(c) in ("Cf", "Zl", "Zp", "Co")]
             self.assertEqual(hidden, [], path.name)
@@ -170,8 +186,9 @@ class UntrustedSlots(unittest.TestCase):
                     render(params={slot: link})
             for text in NOT_LINKS:
                 self.assertIn(html.escape(text), render(params={slot: text}).html)
-        with self.assertRaises(be.EmailTemplateError):
-            render(params={"customer_name": "pay at evil\u200c.example"})
+        for split in ("w\u200cww.evil.example", "ht\u200dtps://evil", "pay\u200c@evil.example"):
+            with self.assertRaises(be.EmailTemplateError, msg=repr(split)):
+                render(params={"customer_name": split})
 
     def test_formatted_slots_refuse_anything_but_their_format(self):
         for slot in FORMATTED:
@@ -269,6 +286,12 @@ class EngineInvisible(unittest.TestCase):
             render(params={"customer_name": "ERPNext Partners"})
         self.assertNotIn("import frappe", Path(be.__file__).read_text(encoding="utf-8"))
 
+    def test_engine_words_in_names_stay_refused_decision_5a(self):
+        # Partner decision 5 A (2026-12-16): kept for the first version, revisit before sending.
+        for name in ("Caf\u00e9 Frapp\u00e9", "Frappe House Cafe"):
+            with self.assertRaises(be.EmailTemplateError, msg=name):
+                render(params={"customer_name": name})
+
     def test_engine_name_hidden_by_joiners_width_or_marks_is_refused(self):
         for name in ("ERP\u200cNext Partners", "Fr\u200dappe House", "Frap\u0301pe House",
                      "\uff25\uff32\uff30\uff2e\uff45\uff58\uff54"):
@@ -299,6 +322,75 @@ class EngineInvisible(unittest.TestCase):
                 render(branding={**BRAND, "logo": svg(text)})
         out = render(branding={**BRAND, "logo": svg("Oasis")})
         self.assertEqual(parse(out.html).tags.count("img"), 1)
+
+
+def catalogue():
+    return copy.deepcopy(email_copy.load_catalogue(be.TEMPLATE_ID))
+
+
+class Catalogue(unittest.TestCase):
+    def test_copy_comes_from_the_catalogue_and_a_copy_edit_changes_the_hash(self):
+        data = catalogue()
+        for lang in ("ar", "en"):
+            out = render(lang)
+            self.assertIn(data["strings"]["intro"][lang], out.html)
+            self.assertIn(data["strings"]["closing"][lang], out.text)
+        data["strings"]["intro"]["en"] += " Thank you."
+        sources, _ = be._build(data)
+        edited = json.dumps(sources["en"], sort_keys=True, ensure_ascii=False,
+                            separators=(",", ":")).encode("utf-8")
+        self.assertNotEqual("sha256:" + hashlib.sha256(edited).hexdigest(),
+                            GOLDEN_HASHES[(be.TEMPLATE_VERSION, "en")])
+
+    def test_a_malformed_or_unsafe_catalogue_is_refused(self):
+        def edit(path, value):
+            def apply(data):
+                *head, last = path
+                target = data
+                for key in head:
+                    target = target[key]
+                if value is KeyError:
+                    del target[last]
+                else:
+                    target[last] = value
+            return apply
+        s = ("strings",)
+        cases = [edit(("extra",), 1), edit(("template_id",), "receipt"),
+                 edit(s + ("intro",), KeyError), edit(s + ("footer",), {"ar": "x", "en": "x",
+                                                                         "reviewed": False}),
+                 edit(s + ("intro", "reviewed"), KeyError),
+                 edit(s + ("intro", "reviewed"), "false"),
+                 edit(s + ("intro", "reviewed"), 0), edit(s + ("intro", "en"), "  "),
+                 edit(s + ("intro", "ar"), 7), edit(s + ("intro", "en"), "Pay $amount now"),
+                 edit(s + ("subject", "en"), "Invoice for $customer_name"),
+                 edit(s + ("intro", "en"), "Logo $logo"), edit(s + ("intro", "en"), "Cost $$5"),
+                 edit(s + ("subject", "en"), "From ${brand_name}"),
+                 edit(s + ("intro", "en"), "See <b>this</b>"),
+                 edit(s + ("intro", "en"), "Visit www.example.com"),
+                 edit(s + ("intro", "ar"), "Frappe"), edit(s + ("intro", "en"), "Hi\u200b there"),
+                 edit(s + ("intro", "en"), "Hi\u2800 there")]
+        for case in cases:
+            data = catalogue()
+            case(data)
+            with self.assertRaises((email_copy.EmailCopyError, be.EmailTemplateError)):
+                be._build(data)
+        self.assertEqual(be._build(catalogue())[0], be._SOURCES)
+
+    def test_the_arabic_gate_follows_the_reviewed_flags(self):
+        self.assertEqual(be._UNREVIEWED_ARABIC, frozenset(be._COPY_KEYS))
+        data = catalogue()
+        for entry in data["strings"].values():
+            entry["reviewed"] = True
+        _, none_left = be._build(data)
+        data["strings"]["intro"]["reviewed"] = False
+        _, one_left = be._build(data)
+        self.assertEqual((none_left, one_left), (frozenset(), frozenset({"intro"})))
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "prod"}):
+            with mock.patch.object(be, "_UNREVIEWED_ARABIC", none_left):
+                self.assertTrue(render("ar").html)
+            with mock.patch.object(be, "_UNREVIEWED_ARABIC", one_left):
+                with self.assertRaises(UnreviewedArabicLabelError):
+                    render("ar")
 
 
 class TokensOnly(unittest.TestCase):

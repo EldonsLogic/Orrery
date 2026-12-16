@@ -1,4 +1,6 @@
-"""ERP-017 slice 1: the locked, branded invoice-notice email (Arabic and English). Synthetic data."""
+"""ERP-017 slice 1: the locked, branded invoice-notice email (Arabic and English). Synthetic data.
+
+Every invisible character in this file is written as a \\u escape."""
 
 from __future__ import annotations
 
@@ -6,9 +8,11 @@ import base64
 import dataclasses
 import hashlib
 import html
+import json
 import os
 import re
 import struct
+import unicodedata
 import unittest
 import zlib
 from html.parser import HTMLParser
@@ -22,11 +26,13 @@ from change_engine.print_formats.document_labels import UnreviewedArabicLabelErr
 from change_engine.print_formats.document_tokens import document_tokens
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+REPO = Path(__file__).resolve().parents[5]
 
-# A copy edit to either source must bump TEMPLATE_VERSION and these values on purpose.
+# Append-only, keyed by (TEMPLATE_VERSION, language): a copy or markup change adds the next version's
+# entries and bumps TEMPLATE_VERSION; an existing entry is never edited.
 GOLDEN_HASHES = {
-    "ar": "84b7dcbbcc886b6c154141ce63169852094db5de3b37992ee13743103d5c6719",
-    "en": "d820d5a8a2c79b613d125acba3ed425e3c1f330b1bf026dad0375a2f173e1141",
+    (1, "ar"): "sha256:ac38ad5359e098314db4eba12539b64bdbf780a2cfe202496bb139b2c2c2717b",
+    (1, "en"): "sha256:d1234cf150648c3958e833eb12ce6914a1a5b0502532efda4e849db45b2655ac",
 }
 PARAMS = {"customer_name": "Gulf Trading Co", "invoice_number": "INV-2026-0042",
           "issue_date": "2026-12-01", "due_date": "2026-12-31", "amount": "1,150.00",
@@ -35,8 +41,18 @@ BRAND = {"display_name": {"ar": "متجر الواحة", "en": "Oasis Store"}, "
 FREE_TEXT = ("customer_name", "invoice_number")
 FORMATTED = ("issue_date", "due_date", "amount", "currency")
 PAYLOADS = ("<script>alert(1)</script>", '" onerror="alert(1)', "'><img src=x onerror=alert(1)>")
-REFUSED_CHARS = ("\u202e", "\u202a", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c", "\r",
-                 "\n", "\x00", "\x1b", "\x7f", "\x85", "\u2028", "\u2029")
+REFUSED_CHARS = ("\u202e", "\u202a", "\u2066", "\u2068", "\u2069", "\u200e", "\u200f", "\u061c",
+                 "\r", "\n", "\x00", "\x1b", "\x7f", "\x85", "\u2028", "\u2029")
+# Zero-width space, soft hyphen, word joiner, BOM, Mongolian vowel separator, tag letter, lone
+# surrogate, private use, unassigned, combining grapheme joiner, variation selector, blank fillers.
+HIDDEN = ("\u200b", "\u00ad", "\u2060", "\ufeff", "\u180e", "\U000e0041", "\ud800", "\ue000",
+          "\u0378", "\u034f", "\ufe0f", "\u115f", "\u3164", "\uffa0", "\u2800")
+LINKS = ("https://evil.example/pay", "account locked, verify at https://evil.example/pay",
+         "www.evil.example/pay", "pay at evil.example", "pay@evil.example", "javascript:alert(1)",
+         "mailto:pay@evil.example", "//evil.example", "\uff57\uff57\uff57\uff0eevil\uff0eexample",
+         "evil\u3002example", "10.0.0.1")
+NOT_LINKS = ("Oasis Trading W.L.L.", "Misr Foods S.A.E.", "Al Noor Co. Ltd", "2026-0042",
+             "INV/2026/0042")
 
 
 def setUpModule():
@@ -53,13 +69,24 @@ def render(language="en", **overrides):
                                           branding=overrides.pop("branding", BRAND))
 
 
+def named(name):
+    return {**BRAND, "display_name": {"ar": name, "en": name}}
+
+
+def with_logo(logo):
+    resolved = be.resolve_document_branding(BRAND)
+    return mock.patch.object(be, "resolve_document_branding",
+                             return_value=dataclasses.replace(resolved, logo=logo))
+
+
 class _Tags(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.tags, self.attrs, self.styles = [], [], []
+        self.tags, self.attrs, self.styles, self.elements = [], [], [], []
 
     def handle_starttag(self, tag, attrs):
         self.tags.append(tag)
+        self.elements.append((tag, dict(attrs)))
         self.attrs.extend(name for name, _ in attrs)
         self.styles.extend(value for name, value in attrs if name == "style")
 
@@ -80,16 +107,43 @@ def tiny_png():
         b"\x89PNG\r\n\x1a\n" + body + chunk(b"IEND", b"")).decode("ascii")
 
 
+def svg(text):
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            f'<text x="0" y="5">{text}</text></svg>')
+
+
 class SourcePinning(unittest.TestCase):
-    def test_hash_is_sha256_of_the_canonical_source_and_matches_the_golden_value(self):
+    def test_hash_is_sha256_of_the_canonical_source_in_the_contract_format(self):
+        schema = json.loads((REPO / "contracts" / "connector-email.schema.json").read_text("utf-8"))
+        self.assertEqual(max(version for version, _ in GOLDEN_HASHES), be.TEMPLATE_VERSION)
         for lang in ("ar", "en"):
-            source = be.canonical_source(lang).encode("utf-8")
-            self.assertEqual(be.TEMPLATE_HASHES[lang], hashlib.sha256(source).hexdigest())
-            self.assertEqual(be.TEMPLATE_HASHES[lang], GOLDEN_HASHES[lang])
+            digest = hashlib.sha256(be.canonical_source(lang).encode("utf-8")).hexdigest()
+            self.assertEqual(be.TEMPLATE_HASHES[lang], f"sha256:{digest}")
+            self.assertRegex(be.TEMPLATE_HASHES[lang], schema["$defs"]["hash"]["pattern"])
+            self.assertEqual(be.TEMPLATE_HASHES[lang], GOLDEN_HASHES[(be.TEMPLATE_VERSION, lang)])
             out = render(lang)
             self.assertEqual((out.template_id, out.template_version, out.template_hash),
-                             (be.TEMPLATE_ID, be.TEMPLATE_VERSION, GOLDEN_HASHES[lang]))
-            self.assertIn(f'data-template="{be.TEMPLATE_ID}/{be.TEMPLATE_VERSION}/', out.html)
+                             (be.TEMPLATE_ID, be.TEMPLATE_VERSION, be.TEMPLATE_HASHES[lang]))
+            marker = f"{be.TEMPLATE_ID}/{be.TEMPLATE_VERSION}/{out.template_hash}"
+            self.assertIn(f'data-template="{marker}"', out.html)
+
+    def test_slot_wrappers_and_the_amount_layout_are_in_the_hashed_source(self):
+        ar, en = (json.loads(be.canonical_source(lang)) for lang in ("ar", "en"))
+        for source in (ar, en):
+            self.assertIn("<bdi>$customer_name</bdi>", source["html"])
+            self.assertIn("<bdi>$brand_name</bdi>", source["html"])
+            self.assertIn('<bdi dir="ltr">$invoice_number</bdi>', source["html"])
+            self.assertIn('<bdi dir="ltr">$amount $currency</bdi>', source["html"])
+        self.assertIn("\u2068$invoice_number\u2069", ar["text"])
+        self.assertIn("\u2068$amount $currency\u2069", ar["text"])
+        self.assertIn("$amount $currency", en["text"])
+        self.assertNotIn("\u2068", en["text"])
+
+    def test_sources_have_no_literal_invisible_characters(self):
+        for path in (Path(be.__file__), Path(__file__)):
+            text = path.read_text(encoding="utf-8")
+            hidden = [hex(ord(c)) for c in text if unicodedata.category(c) in ("Cf", "Zl", "Zp", "Co")]
+            self.assertEqual(hidden, [], path.name)
 
 
 class UntrustedSlots(unittest.TestCase):
@@ -109,6 +163,16 @@ class UntrustedSlots(unittest.TestCase):
         self.assertIn("A & B", out.text)
         self.assertNotIn("&amp;", out.text)
 
+    def test_free_text_slots_refuse_links_and_web_addresses(self):
+        for slot in FREE_TEXT:
+            for link in LINKS:
+                with self.assertRaises(be.EmailTemplateError, msg=(slot, link)):
+                    render(params={slot: link})
+            for text in NOT_LINKS:
+                self.assertIn(html.escape(text), render(params={slot: text}).html)
+        with self.assertRaises(be.EmailTemplateError):
+            render(params={"customer_name": "pay at evil\u200c.example"})
+
     def test_formatted_slots_refuse_anything_but_their_format(self):
         for slot in FORMATTED:
             for payload in PAYLOADS + ("", "  "):
@@ -126,6 +190,25 @@ class UntrustedSlots(unittest.TestCase):
             for ch in REFUSED_CHARS:
                 with self.assertRaises(be.EmailTemplateError, msg=(slot, repr(ch))):
                     render("ar", params={slot: PARAMS[slot] + ch})
+
+    def test_invisible_and_unassigned_characters_are_refused_inside_every_slot(self):
+        for slot in PARAMS:
+            for ch in HIDDEN + REFUSED_CHARS:
+                value = PARAMS[slot][:2] + ch + PARAMS[slot][2:]
+                with self.assertRaises(be.EmailTemplateError, msg=(slot, repr(ch))):
+                    render("ar", params={slot: value})
+        for blank in ("\u3164\u3164", "\u200c", " \u200d ", "\u115f", "\u2800"):
+            with self.assertRaises(be.EmailTemplateError, msg=repr(blank)):
+                render(params={"customer_name": blank})
+
+    def test_joiners_are_kept_in_names_only(self):
+        out = render("ar", params={"customer_name": "Gulf\u200cTrading"},
+                     branding=named("Oasis\u200dStore"))
+        for part in (out.html, out.text):
+            self.assertIn("Gulf\u200cTrading", part)
+            self.assertIn("Oasis\u200dStore", part)
+        with self.assertRaises(be.EmailTemplateError):
+            render(params={"invoice_number": "INV\u200c42"})
 
     def test_missing_empty_unknown_and_non_text_slots_fail_closed(self):
         for slot in PARAMS:
@@ -152,6 +235,30 @@ class UntrustedSlots(unittest.TestCase):
             self.assertFalse(set(out.subject) & set("\r\n\u2028\u2029"))
 
 
+class DisplayName(unittest.TestCase):
+    def test_display_name_is_escaped_in_the_title_and_the_body(self):
+        for lang in ("ar", "en"):
+            for payload in PAYLOADS + ("</title><script>x</script>",):
+                out = render(lang, branding=named(payload))
+                parsed = parse(out.html)
+                self.assertNotIn("script", parsed.tags, (lang, payload))
+                self.assertEqual(parsed.tags.count("title"), 1)
+                self.assertFalse([a for a in parsed.attrs if a.startswith("on")])
+                self.assertEqual(parsed.tags.count("img"), 0)
+                self.assertIn(payload, out.subject)
+                self.assertIn(f"<title>{html.escape(out.subject, quote=True)}</title>", out.html)
+                self.assertIn(f"<bdi>{html.escape(payload, quote=True)}</bdi>", out.html)
+
+    def test_display_name_refuses_control_invisible_and_bidi_characters(self):
+        only_ours = ("\u200e", "\u200f", "\u061c", "\u2028", "\u2029") + HIDDEN
+        for lang in ("ar", "en"):
+            for ch in REFUSED_CHARS + HIDDEN:
+                expected = be.EmailTemplateError if ch in only_ours else (
+                    be.EmailTemplateError, BrandingError)
+                with self.assertRaises(expected, msg=(lang, repr(ch))):
+                    render(lang, branding=named(f"Oasis{ch}Store"))
+
+
 class EngineInvisible(unittest.TestCase):
     def test_no_engine_names_in_any_part_and_an_engine_name_in_data_is_refused(self):
         for lang in ("ar", "en"):
@@ -162,12 +269,36 @@ class EngineInvisible(unittest.TestCase):
             render(params={"customer_name": "ERPNext Partners"})
         self.assertNotIn("import frappe", Path(be.__file__).read_text(encoding="utf-8"))
 
+    def test_engine_name_hidden_by_joiners_width_or_marks_is_refused(self):
+        for name in ("ERP\u200cNext Partners", "Fr\u200dappe House", "Frap\u0301pe House",
+                     "\uff25\uff32\uff30\uff2e\uff45\uff58\uff54"):
+            with self.assertRaises(be.EmailTemplateError, msg=repr(name)):
+                render(params={"customer_name": name})
+            with self.assertRaises(be.EmailTemplateError, msg=repr(name)):
+                render("ar", branding=named(name[:20]))
+
+    def test_each_rendered_part_is_scanned_on_its_own(self):
+        for lang in ("ar", "en"):
+            source = be._SOURCES[lang]
+            for patch in ({"subject": "Frappe " + source["subject"],
+                           "html": source["html"].replace("$title", "x")},
+                          {"html": source["html"].replace("</body>", "ERPNext</body>")},
+                          {"text": source["text"] + "ERP\u200cNext"}):
+                with mock.patch.dict(source, patch):
+                    with self.assertRaises(be.EmailTemplateError, msg=(lang, sorted(patch))):
+                        render(lang)
+
     def test_base64_logo_that_spells_an_engine_name_is_not_refused(self):
-        resolved = be.resolve_document_branding(BRAND)
         logo = SanitizedLogo("data:image/png;base64,QUFBFrappeQUFB", "image/png", "0" * 64)
-        with mock.patch.object(be, "resolve_document_branding",
-                               return_value=dataclasses.replace(resolved, logo=logo)):
+        with with_logo(logo):
             self.assertIn("FrappeQUFB", render().html)
+
+    def test_svg_logo_text_that_names_the_engine_is_refused(self):
+        for text in ("ERPNext", "ERP\u200bNext", "<tspan>Frap</tspan><tspan>pe</tspan>"):
+            with self.assertRaises(be.EmailTemplateError, msg=text):
+                render(branding={**BRAND, "logo": svg(text)})
+        out = render(branding={**BRAND, "logo": svg("Oasis")})
+        self.assertEqual(parse(out.html).tags.count("img"), 1)
 
 
 class TokensOnly(unittest.TestCase):
@@ -215,6 +346,23 @@ class Bilingual(unittest.TestCase):
         en_only = render("ar", branding={**BRAND, "display_name": {"en": "Oasis Store"}})
         self.assertIn("<bdi>Oasis Store</bdi>", en_only.html)
 
+    def test_arabic_text_part_isolates_every_value(self):
+        ar = render("ar", params={"invoice_number": "2026-0042"})
+        for value in ("2026-0042", "2026-12-01", "2026-12-31", "1,150.00 SAR", "Gulf Trading Co",
+                      "متجر الواحة"):
+            self.assertIn(f"\u2068{value}\u2069", ar.text)
+        self.assertEqual(ar.text.count("\u2068"), 6)
+        self.assertEqual(ar.text.count("\u2069"), 6)
+        self.assertFalse(set(render("en").text) & {"\u2068", "\u2069"})
+
+    def test_detail_rows_are_a_data_table_with_row_headers(self):
+        for lang in ("ar", "en"):
+            elements = parse(render(lang).html).elements
+            headers = [attrs for tag, attrs in elements if tag == "th"]
+            self.assertEqual(len(headers), 4)
+            self.assertTrue(all(attrs.get("scope") == "row" for attrs in headers))
+            self.assertFalse([tag for tag, attrs in elements if "role" in attrs])
+
     def test_arabic_copy_is_refused_outside_dev_and_test(self):
         for env in ({}, {"CHANGE_ENGINE_ENV": "prod"}):
             with mock.patch.dict(os.environ, env, clear=True):
@@ -230,6 +378,11 @@ class Bilingual(unittest.TestCase):
         out = render(branding={**BRAND, "logo": tiny_png()})
         self.assertEqual(parse(out.html).tags.count("img"), 1)
         self.assertRegex(out.html, r'<img src="data:image/png;base64,[A-Za-z0-9+/=]+" alt=""')
+
+    def test_logo_uri_is_escaped_even_if_a_quote_reached_it(self):
+        logo = SanitizedLogo('data:image/png;base64,AA" onerror="alert(1)', "image/png", "0" * 64)
+        with with_logo(logo):
+            self.assertFalse([a for a in parse(render().html).attrs if a.startswith("on")])
 
 
 if __name__ == "__main__":

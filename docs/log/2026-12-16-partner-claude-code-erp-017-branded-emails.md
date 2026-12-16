@@ -2,51 +2,102 @@
 
 Date: 2026-12-16
 Author: partner
-Tool and model: claude-code, Claude Opus 5.5 (implementation sub-agent; advisor consulted twice)
+Tool and model: claude-code, Claude Opus 5.5 (implementation sub-agent; advisor consulted twice). Round-1 fixes: Claude Opus 5.5 (implementation sub-agent; advisor consulted twice). Round-1 review: Claude Fable 5.2.
 Plan IDs: ERP-017
 
 ## Summary
 ERP-017 slice 1: one locked, tenant-branded invoice-notice email (subject, HTML part, plain-text part) in Arabic or English, built on the ERP-016 branding guardrails. It renders only; nothing sends.
 
+## Builder brief
+Reconstructed from the PR body and the builder's result; the brief itself was not saved.
+- Build ERP-017 slice 1: one locked invoice-notice email, Arabic and English, rendered only. No sending and no connector wiring, because ADR-0081 (email connector) is Proposed. `contracts/` and `connectors/` stay untouched.
+- Follow `contracts/connector-email.md` section 8:
+  - One pinned template hash per language.
+  - Untrusted slot values only in the body, refused or escaped (fail closed).
+  - No links. Amounts are passed in, never computed.
+- Use ERP-016's branding guardrails (contrast-checked primary, sanitised logo, display name). Colours and fonts come from tokens only (ADR-0014). No engine name in any part (ADR-0016). Arabic copy is unreviewed, so it is dev and test only (ADR-0033).
+- Tests first, then a mutation check. Stay inside the task's paths: the new module, a new test file, the ERP-017 PLAN row and this log. No git writes. About 400 changed lines.
+
 ## Files touched
-- `apps/engine/change_engine/change_engine/print_formats/branded_emails.py` (new): `render_invoice_notice_email(language, params, branding)` returns `RenderedEmail` (template id, version, sha256 of the language's canonical source, subject, html, text).
-- `apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py` (new): 15 tests, written first.
+- `apps/engine/change_engine/change_engine/print_formats/branded_emails.py` (new): `render_invoice_notice_email(language, params, branding)` returns `RenderedEmail` (template id, version, `sha256:<hex>` of the language's canonical source, subject, html, text).
+- `apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py` (new): 28 tests, written first.
+- `.github/workflows/tests.yml`: the coordinator added the new test file to the ERP-016 unittest step (CI's unmapped-test guard needs it).
 - `docs/PLAN.md`: ERP-017 `todo` to `doing` (owner partner).
 
 ## What the template guarantees
-- Six labelled slots (customer name, invoice number, issue and due dates, amount, currency), all untrusted text. Missing, unknown, non-text, blank, over-long or malformed values are refused, and so is any C0, DEL, C1, U+2028/2029, bidi embedding, override, isolate or mark (LRM, RLM, ALM). Escaping cannot neutralise these characters, so they are refused, not stripped. Free text is HTML-escaped and isolated in `<bdi>`; numbers, IDs and dates sit in `<bdi dir="ltr">`. Amounts are passed in, never computed.
-- Slot values never reach the subject (fixed copy plus the tenant display name from branding) and there are no links. This follows `contracts/connector-email.md` section 8; the template is not wired to it.
-- Branding goes through `resolve_document_branding` (ERP-016): a primary colour that fails contrast is darkened or refused. Every colour and font in the output is a token value or the checked primary, and the module source has no colour or font literal (tested). Styles are inline because email clients drop `<style>`. The email is light theme only (`color-scheme: light`); no dark email tokens exist yet.
-- Arabic: `lang="ar" dir="rtl"` on `<html>` and on the content wrapper (some clients drop `html` attributes). The Arabic copy is UNREVIEWED (ADR-0033), so Arabic renders only when `CHANGE_ENGINE_ENV` is dev or test.
-- No engine name in any part (ADR-0016). A rendered part that contains one is refused, so a customer whose name contains an engine name is refused too (fails closed, rare false positive).
-- Formatted slots take ASCII digits only. The engine-name scan runs before the logo is inserted, because base64 can spell a name by chance.
-- Each language has one canonical source holding all of its copy and its markup fragments (`<bdi>` wrappers, the logo tag). `TEMPLATE_HASHES` pins it and a golden-hash test forces a deliberate `TEMPLATE_VERSION` bump on any copy edit. The marker is also in `data-template` on `<html>`.
+- **Six labelled slots**, all untrusted text: customer name, invoice number, issue and due dates, amount, currency.
+  - Missing, unknown, non-text, blank, over-long or malformed values are refused.
+  - **Hidden characters are refused by Unicode category:** control, format (zero-width, bidi, tag), surrogate, private use, unassigned, and line and paragraph separators. So are the blank fillers (Hangul and braille blanks), combining grapheme joiners and variation selectors.
+  - **Kept:** ZWNJ and ZWJ, in the customer name and the display name only. The opening importer accepts them in names too.
+  - **No links:** the customer name and invoice number may not hold a link shape (a scheme, `//`, `www.`, a bare host such as `example.com`, or an IPv4 address). They are checked on a normalised copy, so full-width letters, ideographic dots and joiners do not hide one.
+  - **Escaping:** values are HTML-escaped. Free text sits in `<bdi>`; numbers, IDs and dates sit in `<bdi dir="ltr">`.
+  - **Arabic plain text:** every value is wrapped in FSI and PDI (U+2068, U+2069). Checked with FriBidi 1.0.13: `2026-0042` no longer shows as `0042-2026`.
+  - Amounts are passed in, never computed.
+- **Subject and links:** slot values never reach the subject, which is fixed copy plus the tenant display name from branding. The email has no links. This follows `contracts/connector-email.md` section 8; the template is not wired to it.
+- **Display name:** the same character rules apply to it.
+- **Branding:** `resolve_document_branding` (ERP-016) is used, so a primary colour that fails contrast is darkened or refused.
+  - Every colour and font in the output is a token value or the checked primary. The module source has no colour or font literal (tested).
+  - Styles are inline because email clients drop `<style>`.
+  - Light theme only (`color-scheme: light`).
+  - The details table is a data table with row headers (`scope="row"`).
+- **Arabic:** `lang="ar" dir="rtl"` is set on `<html>` and on the content wrapper. The Arabic copy is UNREVIEWED (ADR-0033), so Arabic renders only when `CHANGE_ENGINE_ENV` is dev or test.
+- **No engine name (ADR-0016):** no part may name the engine, and neither may an SVG logo's markup or text.
+  - The scan runs on a detection copy: compatibility forms are folded, and format characters, combining marks and blanks are removed.
+  - So `ERP` plus ZWNJ plus `Next`, a full-width `ERPNext` and `Frap` plus a combining mark plus `pe` are refused.
+  - A customer name that contains an engine name is refused too (fail closed; see the open questions).
+  - The scan runs before a PNG or JPEG logo is inserted, because base64 can spell a name by chance.
+- **Pinned source:** each language has one canonical source holding all of its copy, its markup and how each value is wrapped (`<bdi>`, FSI and PDI, `$amount $currency`, the logo tag).
+  - `TEMPLATE_HASHES` pins it as `sha256:<hex>`, the contract's format.
+  - The golden hashes are keyed by (version, language) and are append-only, so a copy edit needs a deliberate `TEMPLATE_VERSION` bump.
+  - The marker is also in `data-template` on `<html>`.
 
 ## Decisions
-- The email copy lives in `branded_emails.py`, not an i18n catalogue. The print formats keep labels in Python dicts, and ERP-030 (doing) moves them to the catalogue. Keeping the email copy inside the source also keeps it under the template hash.
-- No "Powered by" footer in slice 1. The shared label is gated as a whole, so it would refuse English in production too, and it would sit outside the hash.
+- **Email copy (corrected in round 1):** the copy lives in `branded_emails.py`, where the template hash pins it. An earlier note said ERP-030 moves it to the i18n catalogue. That was wrong: ERP-030 covers only the ERP-007 and ERP-016 document labels. Where the move belongs is an open question to the partner (review M5).
+- **No "Powered by" footer in slice 1.** The shared label is gated as a whole, so it would refuse English in production too, and it would sit outside the hash.
+- **Template version stays 1** after the round-1 fixes; the golden hashes were re-pinned. Version 1 was never merged, so no old revision exists to keep.
 
 ## Tests
-- `PYTHONPATH=apps/engine/change_engine:. python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py`: 15 tests, OK.
-- Mutation check, run in a scratch copy outside the repo: 18 mutations, all caught. Each one removed a guard or changed the copy: escaping, the control and bidi refusal, the missing-slot check, the unknown-slot check, the format check, the real-date check, the length cap, the Arabic gate, the engine-name check, the display-name check, a copy edit (golden hash), markup in `<title>`, a token colour, the `<bdi>` around the customer name, and the contrast-checked primary, `re.ASCII` on the digit patterns, a changed `<bdi>` fragment (caught by the golden hash), and scanning the logo's base64 for engine names.
-- Found and fixed during the session:
+- `PYTHONPATH=apps/engine/change_engine:. python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py`: 28 tests, OK.
+- **Mutation check before round 1:** 18 of 18 caught. Each mutation removed a guard or changed the copy:
+  - slot checks: escaping, the control and bidi refusal, the missing-slot check, the unknown-slot check, the format check, the real-date check, the length cap
+  - gates and checks: the Arabic gate, the engine-name check, the display-name check
+  - pinned source: a copy edit (golden hash), markup in `<title>`, `re.ASCII` on the digit patterns, a changed `<bdi>` fragment (golden hash)
+  - branding: a token colour, the `<bdi>` around the customer name, the contrast-checked primary, scanning the logo's base64 for engine names
+- **Mutation check after round 1:** 44 of 44 caught.
+  - The review's survivors are now caught: the title escape, the brand-name escape, the display-name check, each part dropped from the engine scan, and the logo escape.
+  - So is one mutation for each round-1 guard.
+- **Found and fixed during the session:**
   - `<title>` carried `<bdi>` markup, which clients show as literal text.
   - `\d` accepted non-ASCII digits.
   - The `<bdi>` and logo markup sat outside the hash.
-  - The editor had written literal bidi characters into the source, which are now `\u` escapes.
+  - The editor wrote literal bidi characters into the sources, twice. A test now refuses literal invisible characters in both files.
+- **Proposed review tier:** 3 (security: untrusted text into outbound HTML). The founders may downgrade it to 2.
 
-  Each fix has a test, apart from the escapes, which a grep confirmed.
-- Proposed review tier: 3 (security: untrusted text into outbound HTML). The founders may downgrade it to 2.
+## Review round 1 (Claude Fable 5.2: PASS, 0 Blocker or High, 5 Medium, 7 Low)
+- **Fixed with tests:**
+  - M1: links in free text.
+  - M2: hidden characters, and the engine name hidden by them.
+  - M3: Arabic plain-text order.
+  - M4: display-name guards. The review's six surviving mutations are now caught.
+  - L1: version-keyed golden hashes.
+  - L2: wrappers moved into the hashed source.
+  - L3: `sha256:` prefix.
+  - L5: SVG logo text.
+  - L6: table semantics.
+  - L7: this log.
+- **Open questions to the partner (lane founder), from the result of the fix task:**
+  - M1: bare host names. They are refused for now. False positives include `Acme Co.Ltd` and `INV:2026`.
+  - M5: which row moves the email copy to a catalogue.
+  - L4: names with LRM, RLM or ALM (the importer accepts them), and names that contain an engine word, such as "Frappe House Cafe" or "Frappé". Both are refused for now.
 
 ## Left for later slices
 - Other templates: quote, payment receipt, reminder.
-- Sending through the email connector once ADR-0081 is accepted. It will need the logo as a CID attachment, because Gmail and others block `data:` and SVG images in email.
+- Sending through the email connector once ADR-0081 is accepted. It will need the logo as a CID attachment, because Gmail and others block `data:` and SVG images in email (UNVERIFIED).
 - Optional "Powered by" footer and dark-mode email tokens.
 - Native Arabic review of the email copy (ADR-0033).
-- Wiring the new test into `.github/workflows/tests.yml`, a path outside this task. CI's unmapped-test guard refuses the PR until the test is listed there.
 
 ## Tokens or cost
 Not measured.
 
 ## Next step
-Wire the test into CI and give the PR a cross-model review. Then ERP-017 slice 2.
+Answer the round-1 questions (M1, M5, L4). Then round-2 fix-check, Eldon's review, and ERP-017 slice 2.

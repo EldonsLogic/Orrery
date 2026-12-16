@@ -1,14 +1,18 @@
 """Locked, tenant-branded transactional email: the invoice notice, Arabic or English (ERP-017).
 
 Renders only; sending waits for the email connector (ADR-0081, Proposed). Follows section 8 of
-``contracts/connector-email.md``: ``TEMPLATE_HASHES[lang]`` pins all of a language's copy and markup,
-untrusted slot values fill body slots only (refused or escaped, fail closed), and amounts are never
-computed. Branding comes from ERP-016's guardrails, colours and fonts from tokens only (inline, light
-theme). No engine name in any part (ADR-0016). Arabic copy is UNREVIEWED (ADR-0033): dev and test only.
+``contracts/connector-email.md``: ``TEMPLATE_HASHES[lang]`` (``sha256:<hex>``, the contract's format)
+pins a language's copy, markup and slot wrappers; token values, the logo and slot values are filled
+in at render. Untrusted slot values fill body slots only and are refused or escaped (fail closed);
+free text may not carry a link, and amounts are never computed. Branding comes from ERP-016's
+guardrails, colours and fonts from tokens only (inline, light theme). No engine name in any part or
+in an SVG logo (ADR-0016). Arabic copy is UNREVIEWED (ADR-0033): dev and test only. Every invisible
+character in this file is written as a \\u escape.
 """
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from datetime import date
 import hashlib
@@ -17,6 +21,8 @@ import json
 import re
 from string import Template
 from typing import Any, Mapping
+import unicodedata
+import xml.etree.ElementTree as ET
 
 from .brand_tokens import resolve_document_branding
 from .document_labels import require_review_exempt_env
@@ -36,11 +42,22 @@ SLOTS: dict[str, tuple[int, re.Pattern[str] | None]] = {
     "amount": (32, re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?", re.ASCII)),
     "currency": (3, re.compile(r"[A-Z]{3}", re.ASCII)),
 }
-# C0 (CR and LF included), DEL, C1, line and paragraph separators, bidi embeddings, overrides,
-# isolates and marks (LRM, RLM, ALM). Escaping does not neutralise these, so they are refused.
-_REFUSED_CHARS = re.compile(
-    "[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
+_FSI, _PDI = "\u2068", "\u2069"  # FIRST STRONG ISOLATE, POP DIRECTIONAL ISOLATE
+# Refused anywhere in a value, by Unicode category: control, format (zero-width, bidi, tag),
+# surrogate, private-use, unassigned, line and paragraph separator. Escaping does not neutralise them.
+_HIDDEN = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+# Invisible characters of other categories: combining grapheme joiner, Hangul and braille blanks,
+# Khmer inherent vowels, Mongolian and other variation selectors.
+_INVISIBLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f"
+                        "\uffa0\U000e0100-\U000e01ef]")
+# ZWNJ and ZWJ shape Persian-script names; kept in names only (the opening importer accepts them).
+_JOINERS = frozenset("\u200c\u200d")
 _ENGINE_NAMES = re.compile(r"frappe|erpnext", re.IGNORECASE)
+# Link shapes, as in services/operate/channels/templates.py (OPR-015): a scheme, '//', 'www.', a
+# bare host such as evil.example, or an IPv4 address. Bare hosts are refused too (fail closed).
+_LINK = re.compile(r"[a-z][a-z0-9+.-]*:(?=\S)|//|www\.|(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}"
+                   r"|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)", re.IGNORECASE)
+_DOTS = str.maketrans({"\u3002": "."})  # the ideographic full stop separates host labels too
 
 _HTML = """<!DOCTYPE html>
 <html lang="$lang" dir="$dir" data-template="$marker">
@@ -59,14 +76,14 @@ background:$surface;color:$text;font-family:$font;text-align:$align">
 $brand_name</p></div>
 <p>$l_greeting</p>
 <p>$l_intro</p>
-<table role="presentation" style="width:100%;border-collapse:collapse">
-<tr><th style="text-align:$align;padding:6px 0">$l_invoice_number</th>\
+<table style="width:100%;border-collapse:collapse">
+<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_invoice_number</th>\
 <td style="padding:6px 0">$invoice_number</td></tr>
-<tr><th style="text-align:$align;padding:6px 0">$l_issue_date</th>\
+<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_issue_date</th>\
 <td style="padding:6px 0">$issue_date</td></tr>
-<tr><th style="text-align:$align;padding:6px 0">$l_due_date</th>\
+<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_due_date</th>\
 <td style="padding:6px 0">$due_date</td></tr>
-<tr><th style="text-align:$align;padding:6px 0">$l_amount</th>\
+<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_amount</th>\
 <td style="padding:6px 0"><strong style="color:$primary">$amount</strong></td></tr>
 </table>
 <p>$l_closing<br/>$brand_name</p>
@@ -86,16 +103,26 @@ $l_amount: $amount
 $l_closing
 $brand_name
 """
+# How each value sits in each part. Applied when the source is built, so the hash covers it.
+_HTML_SLOTS = {
+    "brand_name": "<bdi>$brand_name</bdi>", "customer_name": "<bdi>$customer_name</bdi>",
+    **{key: f'<bdi dir="ltr">${key}</bdi>' for key in ("invoice_number", "issue_date", "due_date")},
+    "amount": '<bdi dir="ltr">$amount $currency</bdi>',
+}
+_TEXT_SLOTS = {**{key: f"${key}" for key in _HTML_SLOTS}, "amount": "$amount $currency"}
 
 
 def _source(lang: str, direction: str, words: dict[str, str]) -> dict[str, str]:
     fixed = {"lang": lang, "dir": direction, "align": "right" if direction == "rtl" else "left"}
+    # Right-to-left text part: each value in FSI ... PDI, so 2026-0042 is not shown as 0042-2026.
+    fsi, pdi = (_FSI, _PDI) if direction == "rtl" else ("", "")
 
-    def fill(text: str) -> str:  # fixes the copy; slots and tokens stay as $placeholders
-        return Template(text).safe_substitute({**fixed, **words})
+    def fill(text: str, slots: dict[str, str]) -> str:  # the copy, then each slot's wrapper;
+        copy = Template(text).safe_substitute({**fixed, **words})  # values and tokens stay $names
+        return Template(copy).safe_substitute(slots)
 
-    return {"subject": words["subject"], "html": fill(_HTML), "text": fill(_TEXT),
-            "bdi": "<bdi>$v</bdi>", "bdi_ltr": '<bdi dir="ltr">$v</bdi>',
+    return {"subject": words["subject"], "html": fill(_HTML, _HTML_SLOTS),
+            "text": fill(_TEXT, {key: fsi + value + pdi for key, value in _TEXT_SLOTS.items()}),
             "logo": '<img src="$v" alt="" style="display:block;max-height:48px;max-width:200px;'
                     'margin-bottom:8px"/>'}
 
@@ -125,12 +152,13 @@ _SOURCES: dict[str, dict[str, str]] = {
 
 
 def canonical_source(lang: str) -> str:
-    """The pinned source for ``lang``: subject, HTML and text as canonical JSON."""
+    """The pinned source for ``lang``: subject, HTML, text and logo tag as canonical JSON."""
     return json.dumps(_SOURCES[lang], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 TEMPLATE_HASHES: dict[str, str] = {
-    lang: hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest() for lang in LANGUAGES
+    lang: "sha256:" + hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest()
+    for lang in LANGUAGES
 }
 
 
@@ -149,11 +177,20 @@ class RenderedEmail:
     text: str
 
 
-def _clean(name: str, value: Any, max_len: int) -> str:
-    if not isinstance(value, str) or not value.strip():
+def _detect(text: str) -> str:
+    """A detection copy, never rendered: compatibility forms folded (NFKD), format characters,
+    combining marks and blanks removed, so ``ERP<ZWNJ>Next`` or full-width letters still match."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text)
+                   if unicodedata.category(c) not in ("Cf", "Mn", "Me")
+                   and not _INVISIBLE.match(c)).translate(_DOTS)
+
+
+def _clean(name: str, value: Any, max_len: int, joiners: frozenset[str] = frozenset()) -> str:
+    if not isinstance(value, str) or all(c.isspace() or c in joiners for c in value):
         raise EmailTemplateError(f"{name} is required and must be text")
-    if _REFUSED_CHARS.search(value):
-        raise EmailTemplateError(f"{name} contains control, line-break or bidi characters")
+    if _INVISIBLE.search(value) or any(
+            unicodedata.category(c) in _HIDDEN and c not in joiners for c in value):
+        raise EmailTemplateError(f"{name} contains control, invisible or bidi characters")
     text = value.strip()
     if len(text) > max_len:
         raise EmailTemplateError(f"{name} must be {max_len} characters or fewer")
@@ -168,9 +205,12 @@ def _check_slots(params: Mapping[str, Any]) -> dict[str, str]:
         raise EmailTemplateError(f"unknown slots: {unknown}")
     values: dict[str, str] = {}
     for name, (max_len, pattern) in SLOTS.items():
-        value = _clean(name, params.get(name), max_len)
+        joiners = _JOINERS if name == "customer_name" else frozenset()
+        value = _clean(name, params.get(name), max_len, joiners)
         if pattern is not None and not pattern.fullmatch(value):
             raise EmailTemplateError(f"{name} is not in the required format")
+        if pattern is None and _LINK.search(_detect(value)):
+            raise EmailTemplateError(f"{name} must not contain a link or web address")
         values[name] = value
     for name in ("issue_date", "due_date"):
         try:
@@ -182,6 +222,17 @@ def _check_slots(params: Mapping[str, Any]) -> dict[str, str]:
 
 def _esc(value: str) -> str:
     return html.escape(value, quote=True)
+
+
+def _svg_texts(logo: Any) -> tuple[str, ...]:
+    """An SVG logo's decoded markup and its joined text, for the engine-name scan."""
+    if logo is None or logo.mime != "image/svg+xml":
+        return ()
+    try:
+        markup = base64.b64decode(logo.data_uri.split(",", 1)[1], validate=True).decode("utf-8")
+        return markup, "".join(ET.fromstring(markup).itertext())
+    except (IndexError, ValueError, ET.ParseError) as exc:
+        raise EmailTemplateError("the logo could not be checked") from exc
 
 
 def render_invoice_notice_email(
@@ -196,40 +247,33 @@ def render_invoice_notice_email(
     brand = resolve_document_branding(branding)
     preferred = (brand.display_name_ar, brand.display_name_en)
     name = (preferred if language == "ar" else preferred[::-1])
-    brand_name = _clean("display_name", name[0] or name[1], 40) if any(name) else None
+    brand_name = _clean("display_name", name[0] or name[1], 40, _JOINERS) if any(name) else None
     if brand_name is None:
         raise EmailTemplateError("the sender's display name is required")
 
     tokens = document_tokens()
-    marker = f"{TEMPLATE_ID}/{TEMPLATE_VERSION}/sha256:{TEMPLATE_HASHES[language]}"
     source = _SOURCES[language]
-
-    def frag(kind: str, value: str) -> str:  # markup fragments live in the hashed source too
-        return Template(source[kind]).substitute(v=_esc(value))
-
     subject = Template(source["subject"]).substitute(brand_name=brand_name)
-    amount = f"{values['amount']} {values['currency']}"
     html_values = {
-        "marker": _esc(marker), "title": _esc(subject), "logo": "",
+        "marker": _esc(f"{TEMPLATE_ID}/{TEMPLATE_VERSION}/{TEMPLATE_HASHES[language]}"),
+        "title": _esc(subject), "logo": "",
         "panel": _esc(tokens.background), "surface": _esc(tokens.surface),
         "text": _esc(tokens.text), "primary": _esc(brand.primary_color),
         "font": _esc(tokens.font_stack), "heading_font": _esc(tokens.heading_font_stack),
-        "brand_name": frag("bdi", brand_name), "customer_name": frag("bdi", values["customer_name"]),
-        "amount": frag("bdi_ltr", amount),
-        **{key: frag("bdi_ltr", values[key]) for key in ("invoice_number", "issue_date", "due_date")},
+        **{key: _esc(value) for key, value in values.items()}, "brand_name": _esc(brand_name),
     }
     try:
         html_part = Template(source["html"]).substitute(html_values)
-        text_part = Template(source["text"]).substitute({**values, "brand_name": brand_name,
-                                                         "amount": amount})
+        text_part = Template(source["text"]).substitute({**values, "brand_name": brand_name})
     except (KeyError, ValueError) as exc:
         raise EmailTemplateError("the template source has an unfilled slot") from exc
-    # Scanned before the logo goes in: base64 can spell an engine name by chance.
-    for part in (subject, html_part, text_part):
-        if _ENGINE_NAMES.search(part):
+    # Scanned before the logo goes in, because base64 can spell an engine name by chance; an SVG
+    # logo's own markup and text are scanned instead.
+    for part in (subject, html_part, text_part, *_svg_texts(brand.logo)):
+        if _ENGINE_NAMES.search(_detect(part)):
             raise EmailTemplateError("the rendered email names the engine (ADR-0016)")
     if brand.logo is not None:
-        html_values["logo"] = frag("logo", brand.logo.data_uri)
+        html_values["logo"] = Template(source["logo"]).substitute(v=_esc(brand.logo.data_uri))
         html_part = Template(source["html"]).substitute(html_values)
     return RenderedEmail(TEMPLATE_ID, TEMPLATE_VERSION, TEMPLATE_HASHES[language], language,
                          subject, html_part, text_part)

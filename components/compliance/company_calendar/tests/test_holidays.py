@@ -419,11 +419,15 @@ class TestAnnouncedLayer(unittest.TestCase):
                     *(entry(sourceUrl=u) for u in ("https://?", "https://@", "https://example.test/\x00",
                                                    "https://example.test/\u202e", "https://user:pw@example.test/",
                                                    "https://user@example.test/", "https://example.test:http/",
-                                                   LONG_URL + "a"))):
+                                                   LONG_URL + "a",  # fix round 2 (L5): labels and port range
+                                                   "https://.", "https://-", "https://a..b/x", "https://.a.com/x",
+                                                   "https://a.com./x", "https://a.com:99999/x", "https://a.com:0/x",
+                                                   "https://a.com:65536/x", "https://a.com:00000/x"))):
             with self.subTest(bad=bad):
                 code(self, "invalid_announcement", calendar, "SA", announced=[bad])
         code(self, "invalid_announcement", calendar, "SA", announced={"not": "a list"})
-        for url in ("https://example.test:8443/a/b?c=d#e", LONG_URL):  # port, query, fragment; 2,048 characters
+        for url in ("https://example.test:8443/a/b?c=d#e", LONG_URL,  # port, query, fragment; 2,048 characters
+                    "https://a.com:65535/x", "https://a.com:1/x", "https://x-1.a.com", mod._UAE, mod._SA):
             self.assertEqual(calendar("SA", announced=[entry(sourceUrl=url)]).announcements[0].source_url, url)
         code(self, "unknown_holiday", calendar, "EG", announced=[entry(holidayId="sham_el_nessim")])
         code(self, "conflicting_announcement", calendar, "SA", announced=[entry(), entry(dates=["2027-03-10"])])

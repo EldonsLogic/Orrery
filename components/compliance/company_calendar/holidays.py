@@ -24,7 +24,9 @@ HIJRI_MIN_YEAR = 1365  # Q-145: refuse Hijri dates before 1365 AH until the tabl
 HIJRI_MAX_YEAR = 1500  # last year of the pinned tables (Q-146)
 LAYERS = ("computed", "announced", "override")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # date.fromisoformat alone also accepts 20261210 and week dates
-_HTTPS_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[!-~]*)?")  # ASCII host, no user, printable path
+# ASCII host, no user, printable path; `_https_url_ok` also asks for a letter or digit in each host label and a
+# port of 1 to 65535 (review L5)
+_HTTPS_URL = re.compile(r"https://(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]{1,5}))?(?:/[!-~]*)?")
 _URL_MAX = 2048  # typo and abuse guard on the returned `source`, not a legal limit
 _OVERRIDE_KEYS = {"action", "date", "movedTo", "labels", "reason"}
 _ANNOUNCEMENT_KEYS = {"holidayId", "occurrenceYear", "dates", "announcedOn", "sourceUrl", "accessed"}
@@ -198,13 +200,22 @@ def _parse_override(raw: Any) -> HolidayOverride:
     return HolidayOverride(action, day, moved_to, labels, reason)
 
 
+def _https_url_ok(url: str) -> bool:
+    """`url` has the `_HTTPS_URL` shape, every dot-separated host label holds an ASCII letter or digit (so `.`, `-`,
+    `a..b` and a trailing dot are refused) and an explicit port is 1 to 65535."""
+    match = _HTTPS_URL.fullmatch(url)
+    if match is None or not all(any(c.isalnum() for c in label) for label in match["host"].split(".")):
+        return False
+    return match["port"] is None or 1 <= int(match["port"]) <= 65535
+
+
 def _parse_announcement(raw: Any, rules: dict[str, HolidayRule]) -> Announcement:
     """One pack `holidays.announcedDates` entry, parsed strictly (the pack framework only checks it is an object)."""
     bad = "invalid_announcement"
     if not isinstance(raw, dict) or set(raw) != _ANNOUNCEMENT_KEYS or not isinstance(raw["holidayId"], str) \
             or type(raw["occurrenceYear"]) is not int or not isinstance(raw["dates"], list) or not raw["dates"] \
             or not isinstance(raw["sourceUrl"], str) or len(raw["sourceUrl"]) > _URL_MAX \
-            or not _HTTPS_URL.fullmatch(raw["sourceUrl"]):
+            or not _https_url_ok(raw["sourceUrl"]):
         raise CalendarSettingsError(bad)
     dates = tuple(sorted(_iso(d, bad) for d in raw["dates"]))  # a repeat or a day before announcedOn: __post_init__
     announcement = Announcement(raw["holidayId"], raw["occurrenceYear"], dates, _iso(raw["announcedOn"], bad),

@@ -592,9 +592,9 @@ class MfaService:
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
         with self.idn.decision("mfa.step_up_grant", realm, sid, getattr(claims, "tenant", None),
-                               action if ok else ""):
-            if not ok:
-                raise IdentityError("IDN-065")
+                               f"{action} {target}" if ok else ""):
+            if not ok or not _ok_text(getattr(claims, "session_id", None)):
+                raise IdentityError("IDN-065")  # empty session id: defence in depth, verified claims never carry one
             if getattr(claims, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")
             self._fresh_factor(claims, code)
@@ -613,9 +613,10 @@ class MfaService:
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
         with self.idn.decision("mfa.step_up_redeem", realm, sid, getattr(claims, "tenant", None),
-                               action if ok else ""):
+                               f"{action} {target}" if ok else ""):
             self._caller(claims)
-            if not isinstance(ticket, str) or not 0 < len(ticket) <= MAX_ID:
+            if (not isinstance(ticket, str) or not 0 < len(ticket) <= MAX_ID
+                    or not _ok_text(claims.session_id)):
                 raise IdentityError("IDN-065")
             grant = self._io(self.factors.take_step_up, stepup.ticket_hash(ticket))
             want = (realm.value, sid, claims.tenant, claims.session_id, action, target, digest)

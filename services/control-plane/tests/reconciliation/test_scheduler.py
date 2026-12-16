@@ -421,6 +421,58 @@ def test_a_late_night_does_not_move_later_nights():  # H1
     assert [c.now for c in calls] == [NIGHT_0200 + 6 * 3600, NIGHT_0200 + DAY]
 
 
+@pytest.mark.parametrize("tick_at, t1_takes", [(23 * 3600, 70 * 60), (23 * 3600 + 55 * 60, 10 * 60)])
+def test_a_job_pushed_past_midnight_still_runs_every_night(tick_at, t1_takes):  # round-2 H1
+    # One tick a night just before 00:00 UTC (02:00 or 02:55 in Riyadh); t1 pushes t2's start past midnight.
+    s, clock, _ = _setup()
+
+    def slow(ctx):
+        clock.t += t1_takes
+        return []
+    fast, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", slow)
+    s.enrol("t2", "a", "R-PAY", fast)
+    for night in range(6):
+        clock.t = 20 * DAY + tick_at + night * DAY
+        assert s.tick() == {("t1", "a", "R-PAY"): "ok", ("t2", "a", "R-PAY"): "ok"}
+        assert calls[-1].now == clock.t  # the run itself sees the real time, after midnight
+    assert len(calls) == 6
+
+
+def test_a_tick_across_midnight_and_a_tick_after_it_run_a_job_once_for_each_night():  # round-2 H1
+    s, clock, _ = _setup()
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    clock.t = 21 * DAY - 60  # listed in night 20 at 23:59
+    s.tick()
+    clock.t = 21 * DAY + 300  # a tick in night 21 still runs it for night 21
+    assert s.tick() == {("t1", "a", "R-PAY"): "ok"}
+    clock.t += 300
+    assert s.tick() == {}
+    assert len(calls) == 2
+
+
+def test_a_tick_listed_before_midnight_skips_a_job_a_later_tick_already_ran():  # round-2 H1 with M1
+    clock, alerts = Clock(21 * DAY - 60), Alerts()
+    stores = (FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger())
+    a = sc.Scheduler(CFG, *stores, alerts, clock)
+    b = sc.Scheduler(CFG, *stores, alerts, clock)
+    c1, calls = _findings([])
+    other = {}
+
+    def t0(ctx):  # b listed both jobs at 23:59; while it is busy past midnight, a ticks at 00:05
+        clock.t = 21 * DAY + 300
+        other["status"] = a.tick()
+        return []
+    for s in (a, b):
+        s.enrol("t0", "a", "R-PAY", t0 if s is b else _findings([])[0])
+        s.enrol("t1", "a", "R-PAY", c1)
+    status = b.tick()
+    assert other["status"][("t1", "a", "R-PAY")] == "ok"
+    assert status[("t1", "a", "R-PAY")] == "not_due"  # the next night's run already covers it
+    assert len(calls) == 1
+
+
 def test_two_overlapping_ticks_run_a_job_once_per_night():  # M1
     clock, alerts = Clock(NIGHT_0200), Alerts()
     stores = (FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger())

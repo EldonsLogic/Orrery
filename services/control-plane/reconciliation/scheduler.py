@@ -1,14 +1,17 @@
 """Nightly reconciliation scheduler on fakes (PLT-038, record-ownership.md sections 6.3 and 8 point 1).
 
 One job per (tenant, provider account, module). Time is cut into slots of one cadence from the epoch (for a day:
-UTC midnight to midnight); a job is due once per slot, whenever in the slot it last started, so a slow job ahead of
-it or a late night never moves later nights. `tick` must be called at least once per slot and should be called every
-few minutes: each call runs every job not yet attempted in the current slot. A run takes the lease on its chain
+UTC midnight to midnight); a job is due once per slot. The slot is the one in which the tick started, and every job
+of that tick is recorded in it even when the jobs ahead push its start past midnight, so a slow job ahead of it or a
+late night never moves later nights. `tick` must be called at least once per slot and should be called every few
+minutes: each call runs every job not yet attempted in its slot. Two ticks either side of midnight can run a job
+twice within minutes, once for each slot. A run takes the lease on its chain
 (tenant and provider account: modules on one account share one journal chain), checks again that the job is due,
 reads the journal through a fence that checks the lease before every append, asks the module's collector for
 findings from the journal state (the collector gets no journal) and hands them to `run_job`. A held lease refuses
 the run (overlap); a lease lost mid-run stops every further append. `check_missed` alerts on any job with no
-successful run for a cadence plus a tolerance; it is separate so a watchdog can call it while the scheduler is down.
+successful run in the slot that was due, counted `missed_tolerance_seconds` after the slot starts; it is separate so
+a watchdog can call it while the scheduler is down.
 Each call raises its alerts again (a held lease, a missed job): grouping repeats per job and night is left to the
 alert service.
 
@@ -44,7 +47,10 @@ class ScheduleConfig:
     report shows as a discrepancy for a human sooner, and a posting proposal still needs a human approval and is
     refused a second effect by its natural key, section 6.5); skew five minutes (a provider time further ahead is a
     mismatch); a discrepancy re-alerts as aged after one day; a lease lasts two hours (a run that outlives it fails
-    and alerts, and a crashed holder blocks the next run for at most that long)."""
+    and alerts, and a crashed holder blocks the next run for at most that long).
+    `missed_tolerance_seconds` is counted from the start of the slot (00:00 UTC for a day), not from the planned
+    tick, so it must cover the tick's time in the slot plus the whole nightly queue. With the one-hour placeholder a
+    tick after 01:00 UTC makes `check_missed` alert on healthy jobs every night until it succeeds."""
     cadence_seconds: int = 24 * HOUR
     missed_tolerance_seconds: int = HOUR
     grace_seconds: int = HOUR
@@ -206,12 +212,12 @@ class Scheduler:
 
     def tick(self) -> dict[tuple[str, str, str], str]:
         """Run every due job once, each on its own: one failing, refused or losing its alert never stops another."""
-        status = {}
-        for key in self.due(self._now()):
+        status, slot_now = {}, self._now()  # the slot every job of this tick runs for, however late it starts
+        for key in self.due(slot_now):
             tenant_id, account, module = key
             detail = {"tenant_id": tenant_id, "account": account, "module": module}
             try:
-                status[key] = self._run(key)
+                status[key] = self._run(key, slot_now)
                 if status[key] == OVERLAP_REFUSED and not self._alert(OVERLAP_REFUSED, detail):
                     status[key] = FAILED_ALERT_LOST
             except AlertLost:
@@ -224,7 +230,9 @@ class Scheduler:
                     status[key] = FAILED_ALERT_LOST
         return status
 
-    def _run(self, key: tuple[str, str, str]) -> str:
+    def _run(self, key: tuple[str, str, str], slot_now: int) -> str:
+        """`slot_now` (the tick's start) decides the slot: the due check and the attempt and success stamps. The
+        lease, the fence and the run itself use the real time."""
         tenant_id, account, module = key
         cfg, now = self.config, self._now()
         token = self.lease.acquire(tenant_id, account, now, cfg.lease_ttl_seconds)
@@ -232,9 +240,9 @@ class Scheduler:
             return OVERLAP_REFUSED  # not an attempt: the next tick tries again; `check_missed` covers a stuck holder
         try:
             now = self._now()  # read again under the lease
-            if not self._is_due(key, now):  # under the lease: an overlapping tick may have run it; a bad row raises
+            if not self._is_due(key, slot_now):  # under the lease: another tick may have run it; a bad row raises
                 return NOT_DUE
-            self.ledger.record_attempt(key, now)
+            self.ledger.record_attempt(key, slot_now)
             fenced = FencedJournal(self.journal, self.lease, token, tenant_id, account, self._clock)
             state = read_state(fenced, tenant_id, account)
             ctx = RunContext(tenant_id, account, module, now, cfg.grace_seconds, cfg.skew_seconds, state)
@@ -252,7 +260,7 @@ class Scheduler:
                 raise ReconcileError("lease lost before the run finished")
             if lost:
                 raise AlertLost("an alert of this run was not delivered")  # not a success: `check_missed` escalates
-            self.ledger.record_success(key, now)
+            self.ledger.record_success(key, slot_now)
             return OK
         finally:
             self.lease.release(tenant_id, account, token)

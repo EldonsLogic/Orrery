@@ -1,13 +1,16 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { fakePort } from '../../../reports/fixture';
 import { createHttpReportsPort } from '../../../reports/httpPort';
-import { identityOf, liveDataEnabled, recentPeriods } from '../../../lib/liveData';
+import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
+import styles from '../../../components/reports/Reports.module.css';
+import type { PeriodOption } from '../../../reports/types';
+import { Alert } from '../../../ui';
 
 // WEB-006: sample data unless the live flag is set. The view is rebuilt for every tenant, role set and session.
 export default function ReportsPage() {
@@ -21,9 +24,30 @@ export default function ReportsPage() {
 }
 
 function Page({ claims }: { claims: SessionClaims }) {
+  return liveDataEnabled() ? <LivePage /> : <SamplePage claims={claims} />;
+}
+
+function SamplePage({ claims }: { claims: SessionClaims }) {
   const t = useTranslations('reports');
-  const live = liveDataEnabled();
-  const port = useMemo(() => (live ? createHttpReportsPort() : fakePort(claims.roles)), [live, claims]);
-  const periods = useMemo(() => (live ? recentPeriods(new Date()) : undefined), [live]);
-  return <ReportsView port={port} periods={periods} notice={live ? undefined : t('sampleNotice')} />;
+  const port = useMemo(() => fakePort(claims.roles), [claims]);
+  return <ReportsView port={port} notice={t('sampleNotice')} />;
+}
+
+function LivePage() {
+  const t = useTranslations('reports');
+  const { port, denied } = useListDenied(createHttpReportsPort);
+  // After mount: the page is prerendered, and the month list must be the browser's, not the build's.
+  const [periods, setPeriods] = useState<ReadonlyArray<PeriodOption>>();
+  useEffect(() => setPeriods(recentPeriods(new Date())), []);
+  if (denied) {
+    return (
+      <section className={styles.page} aria-labelledby="reports-title">
+        <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
+        <Alert tone="danger" title={t('errors.title')}>
+          <p>{t('errors.denied')}</p>
+        </Alert>
+      </section>
+    );
+  }
+  return periods ? <ReportsView port={port} periods={periods} /> : null;
 }

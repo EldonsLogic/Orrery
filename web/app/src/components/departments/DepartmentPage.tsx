@@ -4,12 +4,14 @@ import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { fakePort } from '../../departments/fixture';
 import { createHttpDepartmentsPort } from '../../departments/httpPort';
-import { identityOf, liveDataEnabled } from '../../lib/liveData';
+import { identityOf, liveDataEnabled, useListDenied } from '../../lib/liveData';
 import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
 import type { DepartmentId } from '../../departments/types';
+import { Alert } from '../../ui';
 import { useSession } from '../shell/SessionProvider';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
+import styles from './Departments.module.css';
 
 const linkable = fixtureData.entities.map((e) => e.id);
 
@@ -25,8 +27,28 @@ export function DepartmentPage({ dept }: { dept: DepartmentId }) {
 }
 
 function Inner({ claims, dept }: { claims: SessionClaims; dept: DepartmentId }) {
+  return liveDataEnabled() ? <Live dept={dept} /> : <Sample claims={claims} dept={dept} />;
+}
+
+function Sample({ claims, dept }: { claims: SessionClaims; dept: DepartmentId }) {
   const t = useTranslations('departments');
-  const live = liveDataEnabled();
-  const port = useMemo(() => (live ? createHttpDepartmentsPort() : fakePort(claims.roles)), [live, claims]);
-  return <DepartmentsView port={port} department={dept} linkable={linkable} notice={live ? undefined : t('sampleNotice')} />;
+  const port = useMemo(() => fakePort(claims.roles), [claims]);
+  return <DepartmentsView port={port} department={dept} linkable={linkable} notice={t('sampleNotice')} />;
+}
+
+function Live({ dept }: { dept: DepartmentId }) {
+  const t = useTranslations('departments');
+  const { port, denied } = useListDenied(createHttpDepartmentsPort);
+  if (denied) {
+    return (
+      <section className={styles.page} aria-labelledby="departments-title">
+        <h1 id="departments-title" className={styles.heading}>{t(`names.${dept}`)}</h1>
+        <Alert tone="danger" title={t('errors.title')}>
+          <p>{t('errors.denied')}</p>
+        </Alert>
+      </section>
+    );
+  }
+  // No links: the record screens still show sample data.
+  return <DepartmentsView port={port} department={dept} />;
 }

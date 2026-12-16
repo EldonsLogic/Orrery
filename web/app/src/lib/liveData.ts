@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { SessionClaims } from './session';
 
 /**
@@ -7,8 +8,30 @@ import type { SessionClaims } from './session';
  */
 export const liveDataEnabled = () => process.env.NEXT_PUBLIC_LIVE_DATA === '1';
 
-/** A new tenant, role set or session version must drop everything on screen and read again. */
-export const identityOf = (c: SessionClaims) => JSON.stringify([c.tenantId, [...c.roles].sort(), c.sessionVersion]);
+/** A new tenant, person, role set or session version must drop everything on screen and read again. */
+export const identityOf = (c: SessionClaims) => JSON.stringify([c.tenantId, c.personId, [...c.roles].sort(), c.sessionVersion]);
+
+/** A list that could not be read, with the closed code that says why. */
+export class ListRefused extends Error {
+  constructor(readonly code: string) {
+    super('list unavailable');
+  }
+}
+
+/** Tells the page when the list call is refused because the sign-in ended, so it can say so. */
+export function useListDenied<P extends { list(): Promise<unknown> }>(create: () => P) {
+  const [denied, setDenied] = useState(false);
+  const [port] = useState(() => {
+    const inner = create();
+    const list = () =>
+      inner.list().catch((e: unknown) => {
+        if (e instanceof ListRefused && e.code === 'denied') setDenied(true);
+        throw e;
+      });
+    return { ...inner, list } as P;
+  });
+  return { port, denied };
+}
 
 export type HttpOptions = { fetch?: typeof fetch; timeoutMs?: number };
 export type Answer = { ok: true; body: unknown } | { ok: false; code: string };
@@ -32,7 +55,11 @@ export async function requestJson(path: string, opts: HttpOptions, known: Readon
       credentials: 'same-origin',
       redirect: 'error',
     });
-    const json: unknown = await res.json().catch(() => null);
+    // Only a body that is not JSON reads as empty; a connection that drops halfway through an answer is a network error.
+    const json: unknown = await res.json().catch((e: Error) => {
+      if (res.ok && e.name !== 'SyntaxError') throw e;
+      return null;
+    });
     if (res.ok) return { ok: true, body: json };
     const code = isObject(json) && typeof json.code === 'string' && known.includes(json.code) ? json.code : null;
     return { ok: false, code: code ?? (res.status === 401 || res.status === 403 ? 'denied' : 'other') };
@@ -48,6 +75,10 @@ export const isText = (v: unknown, max = 200): v is string => typeof v === 'stri
 export const isMatch = (v: unknown, re: RegExp): v is string => typeof v === 'string' && re.test(v);
 export const isOneOf = <T extends string>(v: unknown, set: ReadonlyArray<T>): v is T => (set as ReadonlyArray<unknown>).includes(v);
 export const listOf = <T>(v: unknown, item: (x: unknown) => x is T, max = 100): v is T[] => Array.isArray(v) && v.length <= max && v.every(item);
+
+/** True when a label key names a group of messages: the screen would show the raw key. */
+export const isGroupKey = (messages: object, key: string) =>
+  typeof key.split('.').reduce<unknown>((at, part) => (isObject(at) && Object.hasOwn(at, part) ? at[part] : undefined), messages) === 'object';
 
 export const ID = /^[a-z0-9_]{1,64}$/;
 export const METRIC = /^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$/;

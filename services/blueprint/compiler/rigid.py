@@ -5,23 +5,31 @@ The compiler computes nothing here. It refuses a mapping that would let a Bluepr
 adapter writes, reach a valuation, costing, posting, tax or ledger field the engine owns
 (contracts/engine-rigid-fields.json), and a mapping whose concepts differ from the Blueprint's binding.
 
-- CMP-MAP-009: a Blueprint field lands on a rigid engine field of any record or row the list knows (from any entry),
-  or, from an entry in scope, on a record or row the rigid list does not know. In scope: every entry with `concepts`,
-  every entry whose engine record is a concept record, every entry whose Blueprint entity the Blueprint binds to a
-  concept, and their child entries. `via` key fields count as targets; an entity mapped twice refuses.
+- CMP-MAP-009: from any entry, a Blueprint field (or a child-table field the entry names) lands on a rigid engine
+  field of a record or row type the list knows. A row counts as rigid in every record that lists that row type, and
+  under a known record every row type of that record counts, whatever the row label says (the engine picks the row
+  type from the table field, not from the label). From an entry in scope it also refuses a record, or a row under a
+  record, the list does not name. In scope: every entry with `concepts`, every entry whose engine record is a concept
+  record, every entry whose Blueprint entity the Blueprint binds to a concept, and their child entries. `via` key
+  fields count as targets. Also refused from any entry: an engine field name that is not plain snake case, a record
+  or row name that matches a listed one only after ignoring case, spaces or hidden characters, an entity mapped twice,
+  a `parent` with no mapping entry, and a child entry with no `parent`.
 - CMP-MAP-010: an entry's concepts differ from the Blueprint's binding for that entity, a bound concept has no entry,
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
-- CMP-MAP-011: a setting the adapter writes, or an adapter-owned field, reaches a rigid field, or a setting the adapter
-  writes reaches a record the rigid list does not know.
+- CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
+  or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
+  engine field or record name in any setting.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
 `selling_price` on Item Price `price_list_rate`. It is honoured only for that exact entity, field and target, on a
-draft mapping, outside production, while the entry has no `concepts` and the Blueprint binds no concept to the entity.
-Anything else refuses; production needs the two fields resolved (moved to `unmapped` or to a certified component).
+draft mapping, outside production, while the entry has no `concepts` and no `parent` and the Blueprint binds no
+concept to the entity. Anything else refuses; production needs the two fields resolved (moved to `unmapped` or to a
+certified component).
 """
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from typing import Any, Iterator
 
@@ -36,6 +44,12 @@ GOLDEN_EXCEPTION = {
     ("item", "selling_price", "Item Price", None, "item_code"),  # the via key the adapter writes on the price row
     ("item", "selling_price", "Item Price", None, "price_list"),
 }
+
+# Row types the list keeps as records of their own: CRM Note is the row of the Lead and Opportunity `notes` table
+# (contracts/examples/engine-mapping-modules.json, crm_activity).
+EXTRA_ROWS = {"Lead": frozenset({"CRM Note"}), "Opportunity": frozenset({"CRM Note"})}
+
+FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 @lru_cache(maxsize=1)
@@ -57,25 +71,57 @@ def _concept_records() -> frozenset[str]:
     return frozenset(r for records in _rigid_list()["concepts"].values() for r in records)
 
 
-def rigid_fields(record: str | None, row: str | None = None) -> frozenset[str] | None:
-    """Rigid field names of a record, of a row of it, or of a row type through every parent that lists it.
+def _key(name: str) -> str:
+    return "".join(ch for ch in name.casefold() if ch.isalnum())
 
-    None when the list knows neither the record nor the row type (callers fail closed)."""
+
+@lru_cache(maxsize=1)
+def _listed_names() -> dict[str, str]:
+    """Normalised key -> exact name, for every record and row type the list names."""
+    return {_key(n): n for n in [*_rigid_list()["recordTypes"], *_row_parents()]}
+
+
+def name_problem(name: Any) -> str | None:
+    """Why a record or row name cannot be trusted, or None. Exact listed names and other plain names pass."""
+    if not isinstance(name, str):
+        return "a record with no name"
+    if not (name.isascii() and name.isprintable()) or " ".join(name.split()) != name:
+        return f"a record name with hidden or irregular characters ({name!r})"
+    exact = _listed_names().get(_key(name))
+    if exact is not None and exact != name:
+        return f"a record name spelled differently from the listed '{exact}' ({name!r})"
+    return None
+
+
+def _fields_of(groups: dict) -> set[str]:
+    return {f for fields in groups.values() for f in fields}
+
+
+def lookup(record: str | None, row: str | None = None) -> tuple[frozenset[str], bool]:
+    """(rigid field names, whether the list names this record or this row under this record).
+
+    A row type the list knows contributes its rigid fields through every parent that lists it, whatever the parent
+    given. Under a known record every row type of that record contributes, so a wrong row label hides nothing."""
     types = _rigid_list()["recordTypes"]
-    if not isinstance(record, str) or (row is not None and not isinstance(row, str)):
-        return None
-    if row:
-        if record not in types or (row not in types[record].get("rows", {}) and row not in types):
-            return None
-        groups = list(types[record].get("rows", {}).get(row, {}).values())
-        groups += list(types.get(row, {}).get("fields", {}).values())
-    elif record in types:
-        groups = list(types[record].get("fields", {}).values())
-    elif record in _row_parents():
-        groups = [g for parent in _row_parents()[record] for g in types[parent]["rows"][record].values()]
-    else:
-        return None
-    return frozenset(f for fields in groups for f in fields)
+    rigid: set[str] = set()
+    known = False
+    if row is None:
+        if record in types:
+            rigid |= _fields_of(types[record].get("fields", {}))
+            known = True
+        if record in _row_parents():
+            rigid |= {f for p in _row_parents()[record] for f in _fields_of(types[p]["rows"][record])}
+            known = True
+        return frozenset(rigid), known
+    if row in _row_parents():
+        rigid |= {f for p in _row_parents()[row] for f in _fields_of(types[p]["rows"][row])}
+    if row in types:
+        rigid |= _fields_of(types[row].get("fields", {}))
+    if record in types:
+        rows = types[record].get("rows", {})
+        rigid |= {f for groups in rows.values() for f in _fields_of(groups)}
+        known = row in rows or row in EXTRA_ROWS.get(record, frozenset())
+    return frozenset(rigid), known
 
 
 def bindings(blueprint: dict) -> dict[str, set[str]]:
@@ -102,20 +148,24 @@ def _records(em: dict) -> set[str]:
     return {em["engineDocType"]} if "engineDocType" in em else set()
 
 
-def _targets(em: dict, entries: dict[str, dict], i: int) -> Iterator[tuple[str, str | None, str | None, str, str]]:
-    """(pointer, blueprintField, record, row, engineField) for every engine field a Blueprint field of `em` reaches."""
-    parent = entries.get((em.get("parent") or {}).get("blueprintEntity"))
+def _targets(em: dict, entries: dict[str, dict], i: int) -> Iterator[tuple[str, str | None, str | None, str | None, str]]:
+    """(pointer, blueprintField, record, row, engineField) for every engine field `em` writes, child-table fields
+    included (a table field is a field of the record that holds the table)."""
+    parent = entries.get(em["parent"]["blueprintEntity"]) if "parent" in em else None
+    parent_record = (parent or {}).get("engineDocType")
+    if "parent" in em:
+        yield ptr("entities", i, "parent", "engineField"), None, parent_record, None, em["parent"]["engineField"]
+    for k, rows in enumerate(em.get("engineRows", [])):
+        yield ptr("entities", i, "engineRows", k, "engineField"), None, em.get("engineDocType"), None, rows["engineField"]
     for j, fm in enumerate(em["fields"]):
         where = ptr("entities", i, "fields", j)
-        if fm.get("engineField") and "engineDocType" not in em:  # no single record: fail closed as unknown
-            yield where, fm["blueprintField"], None, None, fm["engineField"]
-        if fm.get("engineField") and "engineDocType" in em:
-            if parent is not None and "engineDocType" in parent:
-                yield where, fm["blueprintField"], parent["engineDocType"], em["engineDocType"], fm["engineField"]
-            elif parent is not None:  # a child of a multi-record or platform entry: no single parent record
-                yield where, fm["blueprintField"], None, em["engineDocType"], fm["engineField"]
+        if fm.get("engineField"):
+            if "parent" in em:  # a child row: its record is the parent's (None when the parent has no single record)
+                yield where, fm["blueprintField"], parent_record, em.get("engineDocType"), fm["engineField"]
+                if fm.get("engineRow"):  # a row of the child row
+                    yield where, fm["blueprintField"], em.get("engineDocType"), fm["engineRow"], fm["engineField"]
             else:
-                yield where, fm["blueprintField"], em["engineDocType"], fm.get("engineRow"), fm["engineField"]
+                yield where, fm["blueprintField"], em.get("engineDocType"), fm.get("engineRow"), fm["engineField"]
         if "via" in fm:
             for target in [fm["via"]["engineField"], *fm["via"].get("key", {})]:  # key fields are written too
                 yield where, fm["blueprintField"], fm["via"]["engineDocType"], None, target
@@ -123,13 +173,12 @@ def _targets(em: dict, entries: dict[str, dict], i: int) -> Iterator[tuple[str, 
         where = ptr("entities", i, "engineRecords", k)
         fields = [(f, t) for f, t in rec.get("fieldTargets", {}).items() if t]
         fields += [(None, t) for t in rec.get("fixedValues", {})]
-        parents = (rec.get("asRowsOf") or {}).get("engineDocTypes") or [None]
-        for bp_field, target in fields:
-            for p in parents:
-                if p:
-                    yield where, bp_field, p, rec["engineDocType"], target
-                else:
-                    yield where, bp_field, rec["engineDocType"], None, target
+        as_rows = rec.get("asRowsOf")
+        for p in (as_rows or {}).get("engineDocTypes") or [None]:
+            if p:
+                yield ptr("entities", i, "engineRecords", k, "asRowsOf", "engineField"), None, p, None, as_rows["engineField"]
+            for bp_field, target in fields:
+                yield (where, bp_field, p, rec["engineDocType"], target) if p else (where, bp_field, rec["engineDocType"], None, target)
 
 
 def _excepted(em: dict, bound: dict[str, set[str]], bp_field: str | None, record: str | None, row: str | None,
@@ -137,6 +186,26 @@ def _excepted(em: dict, bound: dict[str, set[str]], bp_field: str | None, record
     return (mapping["status"] == "draft" and environment == "sandbox" and "concepts" not in em
             and em["blueprintEntity"] not in bound and "parent" not in em
             and (em["blueprintEntity"], bp_field, record, row, field) in GOLDEN_EXCEPTION)
+
+
+def _target_problem(record: str | None, row: str | None, field: Any, scoped: bool) -> str | None:
+    if not isinstance(field, str) or not FIELD_NAME.fullmatch(field):
+        return f"an engine field name that is not plain snake case ({field!r})"
+    for name in (record, row):
+        if name is not None and (problem := name_problem(name)):
+            return problem
+    rigid, known = lookup(record, row)
+    if field in rigid:
+        return "a rigid engine field"
+    if not known and scoped:
+        return "a record or row the rigid list does not know"
+    return None
+
+
+def _label(record: str | None, row: str | None, field: str) -> str:
+    if record is None:
+        return f"{row + '.' if row else ''}{field}, on an entry with no single engine record"
+    return f"{record}{'/' + row if row else ''}.{field}"
 
 
 def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> list[Issue]:
@@ -160,19 +229,22 @@ def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> lis
         if name in names[:i]:  # a second entry would make parent lookups ambiguous: fail closed
             out.append(Issue("CMP-MAP-009", ptr("entities", i, "blueprintEntity"), f"'{name}' is mapped twice"))
     for i, em in enumerate(mapping["entities"]):
+        name = em["blueprintEntity"]
+        if "parent" in em and em["parent"]["blueprintEntity"] not in entries:
+            out.append(Issue("CMP-MAP-009", ptr("entities", i, "parent", "blueprintEntity"),
+                             f"'{name}' names parent '{em['parent']['blueprintEntity']}', which has no mapping entry"))
+        if em["kind"] == "child" and "parent" not in em:
+            out.append(Issue("CMP-MAP-009", ptr("entities", i, "kind"), f"'{name}' is a child entry with no parent"))
         scoped = in_scope(em)
+        found: dict[str, list[str]] = {}
         for where, bp_field, record, row, field in _targets(em, entries, i):
-            rigid = rigid_fields(record, row)
-            if rigid is not None and field not in rigid:
+            problem = _target_problem(record, row, field, scoped)
+            if problem is None or _excepted(em, bound, bp_field, record, row, field, mapping, environment):
                 continue
-            if rigid is None and not scoped:  # outside rule 8's scope only a known rigid field refuses
-                continue
-            if _excepted(em, bound, bp_field, record, row, field, mapping, environment):
-                continue
-            target = f"{record}{'/' + row if row else ''}.{field}"
-            why = "a record or row the rigid list does not know" if rigid is None else "a rigid engine field"
+            found.setdefault(where, []).append(f"{problem} ({_label(record, row, field)})")
+        for where, problems in found.items():  # one issue per mapped field, naming every refused target
             out.append(Issue("CMP-MAP-009", where,
-                             f"'{em['blueprintEntity']}' maps onto {why} ({target}); reach it through a module "
+                             f"'{name}' maps onto {'; '.join(problems)}; reach it through a module "
                              f"setting written by the certified component, or list the field under unmapped"))
     return out
 
@@ -206,22 +278,51 @@ def check_concepts(mapping: dict, blueprint: dict) -> list[Issue]:
     return out
 
 
+@lru_cache(maxsize=1)
+def _blueprint_schema() -> dict:
+    return json.loads((CONTRACTS / "blueprint.schema.json").read_text(encoding="utf-8"))
+
+
+def setting_exists(path: str) -> bool:
+    """True when `<module>.<key>...` names a property of that module's block in the Blueprint contract."""
+    schema = _blueprint_schema()
+
+    def resolve(node: Any) -> dict:
+        while isinstance(node, dict) and "$ref" in node:
+            node = schema["$defs"][node["$ref"].rsplit("/", 1)[1]]
+        return node if isinstance(node, dict) else {}
+
+    node = resolve(schema["$defs"]["modules"])
+    for part in path.split("."):
+        node = resolve(node).get("properties", {}).get(part)
+        if node is None:
+            return False
+    return True
+
+
 def check_settings(mapping: dict) -> list[Issue]:
     """CMP-MAP-011 (rule 9): only the certified component writes a rigid field through a setting."""
     out: list[Issue] = []
     for i, s in enumerate(mapping.get("moduleSettings", [])):
+        if not setting_exists(s["setting"]):
+            out.append(Issue("CMP-MAP-011", ptr("moduleSettings", i, "setting"),
+                             f"'{s['setting']}' is not a module setting of the Blueprint contract"))
         for j, t in enumerate(s["engineTargets"]):
-            rigid = rigid_fields(t["engineDocType"])
-            adapter = s["setBy"] == "adapter"
-            if rigid is None and (adapter or t.get("adapterOwned")):
-                why = "a record the rigid list does not know"
-            elif rigid is not None and t["engineField"] in rigid and (adapter or t.get("adapterOwned")):
+            writer = s["setBy"] == "adapter" or t.get("adapterOwned")
+            rigid, known = lookup(t["engineDocType"])
+            if not FIELD_NAME.fullmatch(t["engineField"]):
+                why = "an engine field name that is not plain snake case"
+            elif problem := name_problem(t["engineDocType"]):
+                why = problem
+            elif writer and t["engineField"] in rigid:
                 why = "a rigid engine field"
+            elif writer and not known:
+                why = "a record the rigid list does not know"
             else:
                 continue
+            who = (" written by the adapter" if s["setBy"] == "adapter" else " through an adapter-owned field") if writer else ""
             out.append(Issue("CMP-MAP-011", ptr("moduleSettings", i, "engineTargets", j),
-                             f"setting '{s['setting']}' written by the adapter reaches {why} "
-                             f"({t['engineDocType']}.{t['engineField']})"))
+                             f"setting '{s['setting']}'{who} reaches {why} ({t['engineDocType']}.{t['engineField']})"))
     return out
 
 

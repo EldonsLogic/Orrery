@@ -273,3 +273,227 @@ def test_an_entity_mapped_twice_is_refused():
 def test_a_field_engine_field_on_a_multi_record_entry_is_refused():
     bad = _broken(lambda m: _entry(m, "crm_activity")["fields"][0].update(engineField="subject"))
     assert "CMP-MAP-009" in {c for c, _ in _issues(bad)}
+
+
+# --- review findings (Fable, round 1, PR #747) ----------------------------------------------------------------------
+
+def _hits(issues, code="CMP-MAP-009"):
+    return [p for c, p in issues if c == code]
+
+
+def _child(name, parent, table, record, fields, kind="child"):
+    return {"blueprintEntity": name, "engineDocType": record, "kind": kind, "submittable": False, "ledgerEffect": "none",
+            "parent": {"blueprintEntity": parent, "relation": "lines", "engineField": table}, "fields": fields}
+
+
+def _master(name, record, fields):
+    return {"blueprintEntity": name, "engineDocType": record, "kind": "master", "submittable": False,
+            "ledgerEffect": "none", "fields": fields}
+
+
+def _at(mp, name):
+    return f"/entities/{[e['blueprintEntity'] for e in mp['entities']].index(name)}/"
+
+
+def test_h2_a_known_row_type_is_checked_under_a_parent_the_list_does_not_know():
+    """Supplier `accounts` -> Party Account `account`, and Item Group `item_defaults` -> Item Default."""
+    mp = H.mapping()
+    _entry(mp, "customer")["engineDocType"] = "Supplier"
+    mp["entities"] += [_child("supplier_account", "customer", "accounts", "Party Account", [_field("account", "account")]),
+                       _master("item_group", "Item Group", [_field("group_name", "item_group_name")]),
+                       _child("group_default", "item_group", "item_defaults", "Item Default",
+                              [_field("account", "expense_account")])]
+    hits = _hits(_golden_issues(mp))
+    assert hits == [_at(mp, "supplier_account") + "fields/0", _at(mp, "group_default") + "fields/0"]
+
+
+@pytest.mark.parametrize("change", [
+    _activity_record("note", asRowsOf={"engineDocTypes": ["Item"], "engineField": "notes"},
+                     fieldTargets={"subject": "expense_account", "due_at": None}),
+    lambda m: _entry(m, "timesheet")["fields"][0].update(engineRow="CRM Note", engineField="billing_rate"),
+], ids=["note_rows_of_item", "timesheet_row_labelled_crm_note"])
+def test_h3_a_wrong_row_label_does_not_hide_a_rigid_field(change):
+    hits = _hits(_issues(_broken(change)))
+    assert hits, hits
+
+
+def test_h3_a_wrong_row_label_on_an_out_of_scope_parent_is_refused():
+    mp = H.mapping()
+    mp["entities"].append(_child("customer_note", "customer", "notes", "CRM Note", [_field("account", "account")]))
+    assert _hits(_golden_issues(mp)) == [_at(mp, "customer_note") + "fields/0"]
+    msgs = [i.message for i in check_mapping(mp, H.blueprint(), {}, "sandbox") if i.code == "CMP-MAP-009"]
+    assert "a rigid engine field (Customer/CRM Note.account)" in msgs[0]  # rigid in a Customer row, whatever the label
+
+
+def test_h3_an_unlisted_row_label_under_a_known_record_is_refused_in_scope():
+    bad = _broken(lambda m: _entry(m, "timesheet")["fields"][0].update(engineRow="Timesheet Line"))
+    assert _hits(_issues(bad)) == [_at(bad, "timesheet") + "fields/0"]
+
+
+def _via(record, field="description"):
+    return {"engineField": None, "via": {"engineDocType": record, "engineField": field, "key": {}}}
+
+
+@pytest.mark.parametrize("change", [
+    {"engineField": "Grand_Total"},
+    {"engineField": "item_defaults.expense_account"},
+    {"engineField": "grand_total "},
+    {"engineField": "grand_total\n"},
+    _via("item"),
+    _via("Item\u200b"),
+    _via(" Item Default"),
+    _via("Item  Default"),
+    _via("Stock\u200bEntry"),
+    _via("Item", "Valuation_Rate"),
+], ids=["capitalised_field", "dotted_field", "trailing_space", "trailing_newline", "lower_case_record", "hidden_char", "leading_space",
+        "double_space", "hidden_char_unlisted_record", "capitalised_via_field"])
+def test_m1_other_spellings_are_refused_from_an_out_of_scope_entry(change):
+    mp = H.mapping()
+    _entry(mp, "sales_order")["fields"][0].update(change)
+    assert _hits(_golden_issues(mp)) == [_at(mp, "sales_order") + "fields/0"]
+
+
+def test_m1_a_record_name_that_differs_only_in_case_is_refused_on_an_unbound_entry():
+    mp = H.mapping()
+    _entry(mp, "item")["engineDocType"] = "item"
+    assert _hits(_golden_issues(mp))
+
+
+@pytest.mark.parametrize("setting, target", [
+    ("projects.taskStatuses", {"engineDocType": "Task", "engineField": "Status"}),
+    ("projects.taskStatuses", {"engineDocType": "task", "engineField": "status"}),
+    ("projects.taskStatuses", {"engineDocType": "Customer", "engineField": "default_price_list\n"}),
+    ("manufacturing.bom.multiLevel", {"engineDocType": "work order", "engineField": "use_multi_level_bom"}),
+], ids=["field", "record", "trailing_newline", "record_from_certified_component"])
+def test_m1_a_setting_with_another_spelling_is_refused(setting, target):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setting"] == setting)
+                  ["engineTargets"].append(target))
+    assert _hits(_issues(bad), "CMP-MAP-011")
+
+
+def test_m2_a_rigid_table_field_is_a_target():
+    def change(m):
+        m["entities"].append(_child("item_default", "item", "item_defaults", "Item Default",
+                                    [_field("warehouse", "default_warehouse")]))
+        _entry(m, "item")["engineRows"] = [{"engineDocType": "Item Tax", "engineField": "taxes"}]
+        _activity_record("note", asRowsOf={"engineDocTypes": ["Customer"], "engineField": "accounts"})(m)
+    bad = _broken(change)
+    hits = _hits(_issues(bad))
+    note = next(k for k, r in enumerate(_entry(bad, "crm_activity")["engineRecords"]) if "note" in r["activityTypes"])
+    assert _at(bad, "item_default") + "parent/engineField" in hits
+    assert _at(bad, "item") + "engineRows/0/engineField" in hits
+    assert _at(bad, "crm_activity") + f"engineRecords/{note}/asRowsOf/engineField" in hits
+
+
+@pytest.mark.parametrize("change, where", [
+    (lambda m: _entry(m, "sales_order_line")["parent"].update(blueprintEntity="order"), "parent/blueprintEntity"),
+    (lambda m: _entry(m, "sales_order_line").pop("parent"), "kind"),
+], ids=["parent_without_entry", "child_without_parent"])
+def test_m3_a_child_must_hang_off_a_mapped_parent(change, where):
+    mp = H.mapping()
+    change(mp)
+    assert _at(mp, "sales_order_line") + where in _hits(_golden_issues(mp))
+
+
+# M4: one test per scope and exception guard.
+
+def _unknown_customer(drop_concepts=False, drop_binding=False):
+    mp = _broken(lambda m: _entry(m, "customer").update(engineDocType="Journal Entry"))
+    if drop_concepts:
+        _entry(mp, "customer").pop("concepts")
+    bp = copy.deepcopy(MOD_BP)
+    if drop_binding:
+        bp["modules"]["crm"]["entities"].pop("customer")
+    return _hits(_issues(mp, bp))
+
+
+def test_m4_scope_by_concepts_alone():
+    assert _unknown_customer(drop_binding=True)
+
+
+def test_m4_scope_by_binding_alone():
+    assert _unknown_customer(drop_concepts=True)
+
+
+def test_m4_scope_by_concept_record_alone():
+    mp = _broken(lambda m: _entry(m, "lead").pop("concepts"))
+    _entry(mp, "lead")["fields"][0]["engineRow"] = "Lead Line"
+    bp = copy.deepcopy(MOD_BP)
+    bp["modules"]["crm"]["entities"].pop("lead")
+    assert _hits(_issues(mp, bp)) == [_at(mp, "lead") + "fields/0"]
+
+
+def test_m4_scope_through_the_parent():
+    bad = _broken(lambda m: m["entities"].append(_child("bom_line", "bom", "items", "BOM Line", [_field("qty", "qty")])))
+    assert _hits(_issues(bad)) == [_at(bad, "bom_line") + "fields/0"]
+
+
+def test_m4_a_safe_field_of_a_listed_row_passes():
+    bad = _broken(lambda m: m["entities"].append(_child("bom_line", "bom", "items", "BOM Item", [_field("qty", "qty")])))
+    assert _issues(bad) == []
+
+
+def test_m4_a_child_of_a_multi_record_entry_has_no_single_record():
+    bad = _broken(lambda m: m["entities"].append(
+        _child("note_line", "crm_activity", "notes", "CRM Note", [_field("note", "note")])))
+    at = _at(bad, "note_line")
+    assert _hits(_issues(bad)) == [at + "parent/engineField", at + "fields/0"]
+
+
+@pytest.mark.parametrize("change", [
+    lambda e: e.update(concepts=["manufacturing.item"]),
+    lambda e: e.update(parent={"blueprintEntity": "customer", "relation": "items", "engineField": "items"}),
+], ids=["concepts", "parent"])
+def test_m4_the_golden_exception_needs_no_concepts_and_no_parent(change):
+    mp = H.mapping()
+    change(_entry(mp, "item"))
+    j = _entry(mp, "item")["fields"].index(_item_field(mp, "selling_price"))
+    assert _at(mp, "item") + f"fields/{j}" in _hits(_golden_issues(mp))
+
+
+def test_m4_as_rows_of_reaches_the_parent_record():
+    bad = _broken(_activity_record("note", asRowsOf={"engineDocTypes": ["Customer"], "engineField": "notes"},
+                                   fieldTargets={"subject": "advance_account", "due_at": None}))
+    assert _hits(_issues(bad))
+
+
+@pytest.mark.parametrize("fm", [
+    {"engineField": None, "via": {"engineDocType": "Item Default", "engineField": "expense_account", "key": {}}},
+    {"engineRow": "Item", "engineField": "valuation_rate"},
+], ids=["row_type_through_its_parents", "row_label_that_is_a_listed_record"])
+def test_m4_a_rigid_row_field_is_refused_from_an_out_of_scope_entry(fm):
+    mp = H.mapping()
+    _entry(mp, "sales_order")["fields"][0].update(fm)
+    assert _hits(_golden_issues(mp)) == [_at(mp, "sales_order") + "fields/0"]
+
+
+@pytest.mark.parametrize("target", [
+    {"engineDocType": "Stock Entry", "engineField": "remarks", "adapterOwned": True},
+    {"engineDocType": "Item", "engineField": "valuation_rate", "adapterOwned": True},
+], ids=["unknown_record", "rigid_field"])
+def test_m4_an_adapter_owned_field_refuses_whoever_sets_it(target):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == "certified_component")
+                  ["engineTargets"].append(target))
+    assert _hits(_issues(bad), "CMP-MAP-011")
+
+
+def test_l1_a_setting_path_must_exist_in_the_blueprint_contract():
+    bad = _broken(lambda m: m["moduleSettings"].append(
+        {"setting": "crm.noSuch", "engineTargets": [], "setBy": "adapter", "notes": "x"}))
+    assert _hits(_issues(bad), "CMP-MAP-011") == [f"/moduleSettings/{len(bad['moduleSettings']) - 1}/setting"]
+
+
+def test_l4_one_issue_per_field_and_no_none_record():
+    mp = H.mapping()
+    mp["status"] = "verified"
+    assert len(_hits(_golden_issues(mp, environment="production"))) == 2
+    bad = _broken(lambda m: _entry(m, "crm_activity")["fields"][0].update(engineField="subject"))
+    msgs = [i.message for i in check_mapping(bad, copy.deepcopy(MOD_BP), {}, "sandbox") if i.code == "CMP-MAP-009"]
+    assert msgs and all("None" not in m and "no single engine record" in m for m in msgs)
+
+
+def test_security_review_a_row_of_a_child_row_is_looked_up():
+    mp = H.mapping()
+    line = _entry(mp, "sales_order_line")
+    line["fields"][0].update(engineRow="Item Default", engineField="expense_account")
+    assert _at(mp, "sales_order_line") + "fields/0" in _hits(_golden_issues(mp))

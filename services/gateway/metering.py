@@ -58,6 +58,57 @@ class BudgetExceededError(GatewayMeteringError):
         self.projected_value = projected_value
 
 
+class BudgetRefusedError(BudgetExceededError):
+    """A contract `budget_refused` refusal (contracts/model-call.md sections 5 and 6, PLT-011).
+
+    `reason` is one of the contract's closed reasons. It subclasses `BudgetExceededError` so existing
+    callers that catch that error (for example the Operate gateway port) keep failing closed.
+    """
+
+    code = "budget_refused"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str,
+        scope: str,
+        tenant_id: str,
+        limit_kind: str | None = None,
+        limit_value: int = 0,
+        current_value: int = 0,
+        projected_value: int = 0,
+        reservation_released: bool = True,
+    ) -> None:
+        if reason not in BUDGET_REFUSAL_REASONS:
+            raise ValueError(f"unknown budget_refused reason {reason!r}")
+        super().__init__(
+            message,
+            scope=scope,
+            tenant_id=tenant_id,
+            limit_kind=limit_kind or reason,
+            limit_value=limit_value,
+            current_value=current_value,
+            projected_value=projected_value,
+        )
+        self.reason = reason
+        self.reservation_released = reservation_released
+
+
+BUDGET_REFUSAL_REASONS = frozenset({"exceeded", "policy_missing", "meter_unavailable", "layer_unbound"})
+# Nested budget layers, outermost first (contract section 6.1): platform >= tenant >= session >= agent grant >= run.
+LAYER_KINDS = ("platform", "tenant", "session", "grant", "run")
+
+
+@dataclass(frozen=True)
+class BudgetLayer:
+    """One budget layer bound to an id taken from the verified principal or run token, never the body."""
+
+    kind: str
+    layer_id: str
+    policy: BudgetPolicy
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -101,6 +152,11 @@ class GatewayContext:
     session_id: str | None = None
     component: str | None = None
     blueprint_revision: int | None = None
+    # From the signed run token only (contract section 1 rule 2); budget layers and attribution use these.
+    agent_id: str | None = None
+    run_id: str | None = None
+    grant_id: str | None = None
+    grant_version: str | None = None
 
     def __post_init__(self) -> None:
         validate_tenant_id(self.tenant_id)
@@ -120,6 +176,9 @@ class GatewayContext:
             _require_short_str("component", self.component)
         if self.blueprint_revision is not None:
             require_non_negative_int("blueprint_revision", self.blueprint_revision)
+        for name in ("agent_id", "run_id", "grant_id", "grant_version"):
+            if getattr(self, name) is not None:
+                _require_short_str(name, getattr(self, name))
 
     @property
     def effective_session_id(self) -> str:
@@ -406,7 +465,15 @@ class GatewayMeter:
         event_sink: Callable[[dict[str, Any]], Any] | None = None,
         clock: Callable[[], datetime] = _utc_now,
         ulids: UlidGenerator | None = None,
+        required_layers: frozenset[str] = frozenset(),
     ) -> None:
+        unknown = set(required_layers) - set(LAYER_KINDS)
+        if unknown:
+            raise ValueError(f"unknown budget layers {sorted(unknown)}")
+        self._required_layers = frozenset(required_layers)
+        self._platform_budget: BudgetPolicy | None = None
+        self._grant_budgets: dict[tuple[str, str], BudgetPolicy] = {}
+        self._run_budgets: dict[tuple[str, str], BudgetPolicy] = {}
         self._price_book = price_book or PriceBook()
         self._default_budget = default_budget
         self._event_sink = event_sink
@@ -416,10 +483,19 @@ class GatewayMeter:
         self._tenant_budgets: dict[str, BudgetPolicy] = {}
         self._session_budgets: dict[tuple[str, str], BudgetPolicy] = {}
         self._ledgers: dict[str, _TenantLedger] = {}
+        from .budget_store import LocalBudgetStore  # deferred: budget_store imports this module
+
+        # The default budget store belongs to the meter, so every router on one meter shares one set of caps.
+        self._budget_store = LocalBudgetStore()
 
     @property
     def price_book(self) -> PriceBook:
         return self._price_book
+
+    @property
+    def budget_store(self) -> Any:
+        """The meter's in-process `LocalBudgetStore` (not durable, not regional)."""
+        return self._budget_store
 
     def set_tenant_budget(self, tenant_id: str, policy: BudgetPolicy) -> None:
         tid = validate_tenant_id(tenant_id)
@@ -431,6 +507,53 @@ class GatewayMeter:
         sid = _require_short_str("session_id", session_id)
         with self._lock:
             self._session_budgets[(tid, sid)] = policy
+
+    def set_platform_budget(self, policy: BudgetPolicy) -> None:
+        with self._lock:
+            self._platform_budget = policy
+
+    def set_grant_budget(self, tenant_id: str, grant_id: str, policy: BudgetPolicy) -> None:
+        tid = validate_tenant_id(tenant_id)
+        gid = _require_short_str("grant_id", grant_id)
+        with self._lock:
+            self._grant_budgets[(tid, gid)] = policy
+
+    def set_run_budget(self, tenant_id: str, run_id: str, policy: BudgetPolicy) -> None:
+        tid = validate_tenant_id(tenant_id)
+        rid = _require_short_str("run_id", run_id)
+        with self._lock:
+            self._run_budgets[(tid, rid)] = policy
+
+    def budget_layers(self, ctx: GatewayContext) -> tuple[BudgetLayer, ...]:
+        """Resolve the nested budget layers for a call from the verified context only (PLT-011).
+
+        A required layer with no id in the context is `layer_unbound`; a required layer with no policy is
+        `policy_missing`. A layer that is not required is applied only when a policy exists for it.
+        """
+        tid = ctx.tenant_id
+        with self._lock:
+            candidates = (
+                ("platform", "platform", "platform", self._platform_budget),
+                ("tenant", tid, tid, self._effective_tenant_budget(tid)),
+                ("session", ctx.session_id, ctx.effective_session_id,
+                 self._session_budgets.get((tid, ctx.effective_session_id))),
+                ("grant", ctx.grant_id, ctx.grant_id,
+                 self._grant_budgets.get((tid, ctx.grant_id)) if ctx.grant_id else None),
+                ("run", ctx.run_id, ctx.run_id, self._run_budgets.get((tid, ctx.run_id)) if ctx.run_id else None),
+            )
+        layers: list[BudgetLayer] = []
+        for kind, bound_id, layer_id, policy in candidates:
+            required = kind in self._required_layers
+            if required and bound_id is None:
+                raise BudgetRefusedError(f"{kind} budget layer has no id in the verified context",
+                                         reason="layer_unbound", scope=kind, tenant_id=tid)
+            if policy is None:
+                if required:
+                    raise BudgetRefusedError(f"{kind} budget layer has no policy",
+                                             reason="policy_missing", scope=kind, tenant_id=tid)
+                continue
+            layers.append(BudgetLayer(kind=kind, layer_id=layer_id, policy=policy))
+        return tuple(layers)
 
     def _effective_tenant_budget(self, tenant_id: str) -> BudgetPolicy | None:
         return self._tenant_budgets.get(tenant_id, self._default_budget)

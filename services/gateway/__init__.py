@@ -1,8 +1,24 @@
-"""AI model gateway package (PLT-025): token & micro-USD cost metering and tier routing."""
+"""AI model gateway package (PLT-025, PLT-011): token & micro-USD cost metering, budget holds and tier routing."""
+from .budget_store import (
+    Attribution,
+    AttributionSummary,
+    BudgetStore,
+    BudgetStoreUnavailable,
+    CommitOutcome,
+    Hold,
+    LocalBudgetStore,
+    OverrunAlert,
+    RegionalBudgetStores,
+    SingleBudgetStore,
+    Spend,
+)
 from .metering import (
+    LAYER_KINDS,
     BudgetAlert,
     BudgetExceededError,
+    BudgetLayer,
     BudgetPolicy,
+    BudgetRefusedError,
     CallUsage,
     GatewayContext,
     GatewayMeter,
@@ -27,6 +43,7 @@ from .pricing import (
 )
 from .router import (
     MeteredGatewayRouter,
+    ModelCallRefused,
     ModelCallRequest,
     ModelCallResult,
     ModelRoute,
@@ -35,9 +52,24 @@ from .router import (
 from .ulid import UlidGenerator, is_valid_ulid
 
 __all__ = [
+    "Attribution",
+    "AttributionSummary",
     "BudgetAlert",
     "BudgetExceededError",
+    "BudgetLayer",
     "BudgetPolicy",
+    "BudgetRefusedError",
+    "BudgetStore",
+    "BudgetStoreUnavailable",
+    "CommitOutcome",
+    "Hold",
+    "LAYER_KINDS",
+    "LocalBudgetStore",
+    "ModelCallRefused",
+    "OverrunAlert",
+    "RegionalBudgetStores",
+    "SingleBudgetStore",
+    "Spend",
     "CallUsage",
     "CostBreakdown",
     "DEFAULT_ASSUMED_RATES",

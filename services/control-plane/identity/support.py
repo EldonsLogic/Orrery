@@ -1,10 +1,14 @@
 """Staff just-in-time support grants (ADR-0007 item 7; PLT-019 and SEC-008 build
 the screens). A staff member requests access to one tenant with a reason, scope
-and duration; an owner or admin of that tenant approves with a fresh MFA
-step-up; the grant expires on its own. Staff never approve, and nobody approves
+and duration; an owner or admin of that tenant approves with a single-use
+step-up ticket bound to that grant (SEC-026, ADR-0047 F2); the grant expires on
+its own. Staff never approve, and nobody approves
 a grant for themselves. Every step lands in the tenant-visible audit."""
 
+import hashlib
+import json
 import secrets
+from typing import Callable, Optional
 
 from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
@@ -16,6 +20,18 @@ MAX_SUPPORT_SECONDS = 4 * 3600
 MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
+APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
+
+
+def support_grant_digest(grant: SupportGrant) -> str:
+    """SHA-256 (hex) of what the approver is shown and agrees to: the grant id, the
+    staff member, the tenant, the reason, the scope, the request time and the
+    duration. The client computes it from the grant it displays, to mint the
+    ticket; `approve` recomputes it from the stored grant, never from the caller."""
+    body = ["support.grant/v1", grant.grant_id, grant.staff_id, grant.tenant_id, grant.reason,
+            sorted(grant.scope), grant.requested_at, grant.duration]
+    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _pending_live(grant, now) -> bool:
@@ -30,8 +46,12 @@ def _staff_claims(claims, now) -> AccessClaims:
 
 
 class SupportGrantService:
-    def __init__(self, identity: IdentityService):
+    def __init__(self, identity: IdentityService,
+                 step_up: Optional[Callable[..., None]] = None):
+        """`step_up` is `MfaService.redeem_step_up` (claims, ticket, action, target,
+        digest). Without it every approval is refused (IDN-064, fail closed)."""
         self.idn = identity
+        self._step_up = step_up
 
     def _live_staff(self, claims) -> AccessClaims:
         """Re-check the staff identity on every call, even after verify_staff_human_token:
@@ -79,8 +99,13 @@ class SupportGrantService:
                 raise IdentityError("IDN-045")
             return grant_id
 
-    def approve(self, approver: AccessClaims, grant_id: str) -> SupportGrant:
-        """`approver` is a verified customer token for the grant's tenant."""
+    def approve(self, approver: AccessClaims, grant_id: str,
+                step_up_ticket: Optional[str] = None) -> SupportGrant:
+        """`approver` is a verified customer token for the grant's tenant.
+        `step_up_ticket` comes from `MfaService.step_up_for(approver, code,
+        APPROVE_ACTION, grant_id, support_grant_digest(grant))` and is spent here,
+        once, after the role checks: a missing, reused, expired or otherwise bound
+        ticket is IDN-065 and approves nothing."""
         with self.idn.decision("support.approve", Realm.CUSTOMER, None,
                                self._tenant(grant_id), grant_id) as ctx:
             now = self.idn.now()  # one clock read for the TTL check and the approval
@@ -102,7 +127,10 @@ class SupportGrantService:
                 raise IdentityError("IDN-041")
             if not is_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
                 raise IdentityError("IDN-040")
-            self.idn.require_step_up(approver)
+            if self._step_up is None:
+                raise IdentityError("IDN-064")
+            self._step_up(approver, step_up_ticket, APPROVE_ACTION, grant_id,
+                          support_grant_digest(grant))
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(

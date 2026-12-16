@@ -8,12 +8,15 @@ import pytest
 CP = Path(__file__).resolve().parents[2]  # services/control-plane
 sys.path.insert(0, str(CP))
 sys.path.insert(0, str(CP.parent / "blueprint"))
+sys.path.insert(0, str(CP / "tests" / "identity"))  # mfa_helpers: the real MfaService with test fakes
 
 from auditstore import FakeAuditStore  # noqa: E402
 from blueprintmigration import InMemoryDocumentStore, InMemoryGrantRecords, MigrationGrantService  # noqa: E402
 from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, Person,  # noqa: E402
                       Realm, RealmConfig, RoleInfo, StaffIdentity, SupportGrantService, TenantState,
                       TestOnlyHmacSha256Signer, Channel)
+from identity.support import support_grant_digest  # noqa: E402
+from mfa_helpers import MfaWorld  # noqa: E402
 from migrate import Registry  # noqa: E402
 
 T0 = 1_900_000_000
@@ -79,7 +82,6 @@ class World:
                                  TestOnlyHmacSha256Signer(b"c" * 32, "cust-1")),
             staff=RealmConfig(Realm.STAFF, "https://staff-id.example.test", "platform-staff",
                               TestOnlyHmacSha256Signer(b"s" * 32, "staff-1")))
-        self.support = SupportGrantService(self.idn)
         for t in (TENANT, OTHER):
             self.repo.put_tenant(TenantState(t))
             self.repo.put_membership(Membership("p-owner", t))
@@ -88,6 +90,14 @@ class World:
         for sid in ("s-1", "s-2"):
             self.repo.put_staff(StaffIdentity(sid, sid, mfa_enrolled=True,
                                               verified_channels=frozenset({Channel("email", f"{sid}@example.test")})))
+        # SEC-026 F2: the owner approves support grants with a step-up ticket; tickets are
+        # minted with recovery codes so these tests never move the clock
+        self.mfa = MfaWorld(self)
+        claims = self.owner()
+        start = self.mfa.svc.begin_totp_enrolment(claims)
+        self.recovery = list(self.mfa.svc.confirm_totp_enrolment(
+            Realm.CUSTOMER, "p-owner", start.factor_id, self.mfa.code(start.factor_id), claims=claims))
+        self.support = SupportGrantService(self.idn, step_up=self.mfa.svc.redeem_step_up)
         self.audit = FakeAuditStore()
         self.records = InMemoryGrantRecords()
         self.documents = InMemoryDocumentStore()
@@ -117,7 +127,10 @@ class World:
 
     def support_grant(self, staff, tenant=TENANT, scope=frozenset({"blueprint.migrate"}), duration=3600):
         gid = self.support.request(staff, tenant, "schema migration", scope, duration)
-        self.support.approve(self.owner(tenant), gid)
+        owner = self.owner(tenant)
+        ticket = self.mfa.svc.step_up_for(owner, self.recovery.pop(), "support.approve", gid,
+                                          support_grant_digest(self.repo.get_grant(gid)))
+        self.support.approve(owner, gid, ticket)
         return gid
 
     def frozen(self, state="owner_approved"):

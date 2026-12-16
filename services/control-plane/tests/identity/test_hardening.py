@@ -172,20 +172,22 @@ def test_transition_grant_is_compare_and_set(w):
 
 def _racing(w):
     from identity import (AuditLog, IdentityService, SupportGrantService)
+    w.enable_step_up()  # before the copy, so the racing store holds the enrolled sessions
     repo = RacingRepo()
     for name in ("_persons", "_staff", "_tenants", "_members"):
         getattr(repo, name).update(getattr(w.repo, name))
     idn = IdentityService(repo=repo, customer=w.customer_cfg, staff=w.staff_cfg,
                           roles=w.resolver, audit=AuditLog(), clock=w.clock)
-    return repo, SupportGrantService(idn)
+    return repo, SupportGrantService(idn, step_up=w.mfa.svc.redeem_step_up)
 
 
 def test_revoke_racing_approve_stays_revoked(w):
     repo, support = _racing(w)
     gid = support.request(w.staff_claims(), "t-a", "x", SCOPE, 3600)
     owner = w.claims("p-owner")
+    t = w.ticket(owner, gid, repo=repo)
     repo.hook = lambda: support.revoke(owner, gid)  # revoke lands between get and write
-    assert code(lambda: support.approve(owner, gid)) == "IDN-042"
+    assert code(lambda: support.approve(owner, gid, t)) == "IDN-042"
     assert repo.get_grant(gid).status is GrantStatus.REVOKED
 
 
@@ -194,13 +196,15 @@ def test_second_approval_cannot_extend_expiry(w):
     gid = support.request(w.staff_claims(), "t-a", "x", SCOPE, 3600)
     owner = w.claims("p-owner")
     first = {}
+    t2 = w.ticket(owner, gid, repo=repo)
+    t1 = w.ticket(owner, gid, repo=repo)  # minted last, so it outlives the rival's 100 s
 
     def rival():
-        first["g"] = support.approve(owner, gid)
+        first["g"] = support.approve(owner, gid, t2)
         w.clock.advance(100)
 
     repo.hook = rival
-    assert code(lambda: support.approve(owner, gid)) == "IDN-042"
+    assert code(lambda: support.approve(owner, gid, t1)) == "IDN-042"
     assert repo.get_grant(gid).expires_at == first["g"].expires_at
 
 
@@ -209,8 +213,9 @@ def test_revoke_racing_approve_that_commits_first_still_wins(w):
     gid = support.request(w.staff_claims(), "t-a", "x", SCOPE, 3600)
     owner = w.claims("p-owner")
     approved = {}
+    t = w.ticket(owner, gid, repo=repo)
     # revoke reads PENDING, then a rival approve commits before the revoke writes
-    repo.hook = lambda: approved.setdefault("g", support.approve(owner, gid))
+    repo.hook = lambda: approved.setdefault("g", support.approve(owner, gid, t))
     support.revoke(owner, gid)
     g = repo.get_grant(gid)
     assert approved["g"].status is GrantStatus.APPROVED
@@ -224,7 +229,7 @@ def test_revoke_racing_revoke_second_refused(w):
     repo, support = _racing(w)
     gid = support.request(w.staff_claims(), "t-a", "x", SCOPE, 3600)
     owner = w.claims("p-owner")
-    support.approve(owner, gid)
+    support.approve(owner, gid, w.ticket(owner, gid, repo=repo))
     # revoke reads APPROVED, a rival revoke lands first: second revoke is refused
     repo.hook = lambda: support.revoke(owner, gid)
     assert code(lambda: support.revoke(owner, gid)) == "IDN-042"
@@ -247,15 +252,15 @@ def test_pending_cap_holds_under_interleaving(w):
 # -- Q-154 ---------------------------------------------------------------
 def test_pending_grant_expires_on_approve(w):
     from identity.support import PENDING_TTL
+    w.enable_step_up()
     gid = request(w)
+    w.clock.advance(PENDING_TTL - 31)  # minting the ticket takes the clock to PENDING_TTL - 1
     owner = w.claims("p-owner")
-    w.clock.advance(PENDING_TTL - 1)
-    owner = w.claims("p-owner")
-    w.support.approve(owner, gid)  # still inside the window
+    w.support.approve(owner, gid, w.ticket(owner, gid))  # still inside the window
     gid2 = request(w)
     w.clock.advance(PENDING_TTL)
     owner = w.claims("p-owner")
-    assert code(lambda: w.support.approve(owner, gid2)) == "IDN-042"
+    assert code(lambda: w.support.approve(owner, gid2, None)) == "IDN-042"
     assert w.repo.get_grant(gid2).status is GrantStatus.PENDING
 
 
@@ -283,8 +288,10 @@ def test_approved_exactly_at_pending_window_end_refused(w):
 
 
 def test_use_fails_closed_if_expiry_beyond_duration(w):
+    w.enable_step_up()
     gid = request(w, duration=3600)
-    w.support.approve(w.claims("p-owner"), gid)
+    owner = w.claims("p-owner")
+    w.support.approve(owner, gid, w.ticket(owner, gid))
     g = w.repo.get_grant(gid)
     w.repo.put_grant(dataclasses.replace(g, expires_at=g.approved_at + 3601))
     assert code(lambda: w.support.check_access(w.staff_claims(), gid, "t-a",

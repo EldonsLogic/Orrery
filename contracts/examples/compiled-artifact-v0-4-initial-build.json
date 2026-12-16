@@ -1,0 +1,2689 @@
+{
+  "artifactSchema": "0.4.0",
+  "artifactId": "art_80fe32cca914d59f0442fb4ed11876b2",
+  "kind": "forward",
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "blueprint": {
+    "id": "trading-distribution-fixture",
+    "base": null,
+    "diffHash": null,
+    "target": {
+      "hash": "sha256:8e72388a18daff91f4ba141c05c82e036efd9c5d097f58b1438df3df67f49f8a",
+      "revision": 1
+    }
+  },
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "components": [
+    {
+      "id": "compliance.zatca_sa",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80"
+    },
+    {
+      "id": "core.customer",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e"
+    },
+    {
+      "id": "core.item",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2"
+    },
+    {
+      "id": "core.sales_invoice",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348"
+    },
+    {
+      "id": "core.sales_order",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d"
+    },
+    {
+      "id": "core.supplier",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63"
+    },
+    {
+      "id": "finance.payment_entry",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:7574d79eaf09bf0b4c45b5b100199f4f20b415ef1d8568a9e3f3a57f724fac0c"
+    },
+    {
+      "id": "purchasing.purchase_invoice",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:da81d77eb614500a4fba8a7733bad04b6b929bad05515cd757076c84e5a3d3f3"
+    },
+    {
+      "id": "purchasing.purchase_order",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97"
+    },
+    {
+      "id": "purchasing.purchase_receipt",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:12115821d614c9572f4344da49e3089ca548f4f6a4ef3721776711a8739fea0f"
+    },
+    {
+      "id": "sales.credit_note",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:5666758fa7eefdd9267a0c7e50a38382d5c3254334daf297232d308bfe5e01dc"
+    },
+    {
+      "id": "sales.delivery_note",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:6477334cbdbd774bf53ee72058860c04ead18122672d1f22d8c4224509065d8e"
+    },
+    {
+      "id": "sales.price_list",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:3b24f1a8f56c3f076b2907c1cb358717b6f2b044a034e23d7ea5d50ea911779a"
+    },
+    {
+      "id": "sales.quote",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:e9317073d0ff5baf7bf67e277d7856bf943399fd622dafbf73cd80c0e52935ce"
+    },
+    {
+      "id": "stock.ledger",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:3a9848da571ddd9e90a3970093cf6bc36cf7b27409afb432ae8c2da25c86fada"
+    },
+    {
+      "id": "stock.transfer",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:845b32e5581940caa28129c0d703a97a8ffc71e8b0019126296735d4a3ee6fc8"
+    }
+  ],
+  "steps": [
+    {
+      "seq": 1,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/country",
+        "after": "SA"
+      },
+      "sourceOps": [
+        "/company/country"
+      ]
+    },
+    {
+      "seq": 2,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/crNumber",
+        "after": "1010000000"
+      },
+      "sourceOps": [
+        "/company/crNumber"
+      ]
+    },
+    {
+      "seq": 3,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/industry",
+        "after": "trading_distribution"
+      },
+      "sourceOps": [
+        "/company/industry"
+      ]
+    },
+    {
+      "seq": 4,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/languages",
+        "after": {
+          "primary": "ar",
+          "secondary": [
+            "en"
+          ]
+        }
+      },
+      "sourceOps": [
+        "/company/languages"
+      ]
+    },
+    {
+      "seq": 5,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/legalName",
+        "after": {
+          "ar": "شركة الواحة للتوزيع التجاري",
+          "en": "Al Waha Distribution Trading Co."
+        }
+      },
+      "sourceOps": [
+        "/company/legalName"
+      ]
+    },
+    {
+      "seq": 6,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/locale",
+        "after": {
+          "timezone": "Asia/Riyadh",
+          "calendar": {
+            "primary": "gregorian",
+            "secondaryDisplay": "hijri_umm_al_qura"
+          },
+          "week": {
+            "startDay": "sun",
+            "weekendDays": [
+              "fri",
+              "sat"
+            ]
+          },
+          "workingTime": {
+            "workDays": [
+              "sun",
+              "mon",
+              "tue",
+              "wed",
+              "thu"
+            ],
+            "hours": {
+              "from": "08:00",
+              "to": "17:00"
+            },
+            "reducedPeriods": [
+              {
+                "id": "ramadan",
+                "labels": {
+                  "ar": "ساعات رمضان",
+                  "en": "Ramadan hours"
+                },
+                "rule": "ramadan",
+                "hours": {
+                  "from": "09:00",
+                  "to": "14:00"
+                }
+              }
+            ]
+          },
+          "fiscalYear": {
+            "type": "gregorian",
+            "startMonth": 1,
+            "startDay": 1
+          },
+          "holidays": {
+            "calendarRef": {
+              "id": "sa.holidays",
+              "version": "0.1.0"
+            },
+            "overrides": [
+              {
+                "action": "add",
+                "date": "2026-12-31",
+                "labels": {
+                  "ar": "يوم الجرد السنوي",
+                  "en": "Annual stocktake day"
+                },
+                "reason": "Fictional fixture override"
+              }
+            ]
+          },
+          "numberSystem": "western",
+          "currency": "SAR"
+        }
+      },
+      "sourceOps": [
+        "/company/locale"
+      ]
+    },
+    {
+      "seq": 7,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/sizeBand",
+        "after": "25-49"
+      },
+      "sourceOps": [
+        "/company/sizeBand"
+      ]
+    },
+    {
+      "seq": 8,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/tradeName",
+        "after": {
+          "ar": "الواحة",
+          "en": "Al Waha"
+        }
+      },
+      "sourceOps": [
+        "/company/tradeName"
+      ]
+    },
+    {
+      "seq": 9,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "company",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/company",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/vatNumber",
+        "after": "300000000000003"
+      },
+      "sourceOps": [
+        "/company/vatNumber"
+      ]
+    },
+    {
+      "seq": 10,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/country",
+        "after": "SA"
+      },
+      "sourceOps": [
+        "/compliance/country"
+      ]
+    },
+    {
+      "seq": 11,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/countryPack",
+        "after": {
+          "id": "sa",
+          "version": "0.1.0"
+        }
+      },
+      "sourceOps": [
+        "/compliance/countryPack"
+      ]
+    },
+    {
+      "seq": 12,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/documentLanguages",
+        "after": [
+          "ar",
+          "en"
+        ]
+      },
+      "sourceOps": [
+        "/compliance/documentLanguages"
+      ]
+    },
+    {
+      "seq": 13,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/hijriDisplay",
+        "after": {
+          "enabled": true,
+          "primary": "gregorian"
+        }
+      },
+      "sourceOps": [
+        "/compliance/hijriDisplay"
+      ]
+    },
+    {
+      "seq": 14,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/payroll",
+        "after": {
+          "wpsEnabled": false,
+          "socialInsurance": "none"
+        }
+      },
+      "sourceOps": [
+        "/compliance/payroll"
+      ]
+    },
+    {
+      "seq": 15,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/vat",
+        "after": {
+          "registered": true,
+          "defaultRatePercent": 15,
+          "filingPeriod": "monthly",
+          "pricesIncludeVat": false
+        }
+      },
+      "sourceOps": [
+        "/compliance/vat"
+      ]
+    },
+    {
+      "seq": 16,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "i18n",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/i18n",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/defaultLocale",
+        "after": "ar"
+      },
+      "sourceOps": [
+        "/i18n/defaultLocale"
+      ]
+    },
+    {
+      "seq": 17,
+      "phase": 1,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "i18n",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/i18n",
+      "impact": "cosmetic",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/labelOverrides",
+        "after": {
+          "sales_order.title": {
+            "ar": "أمر بيع",
+            "en": "Sales order"
+          },
+          "stock_transfer.title": {
+            "ar": "تحويل بين المستودعات",
+            "en": "Warehouse transfer"
+          },
+          "sales_invoice.title": {
+            "ar": "فاتورة ضريبية",
+            "en": "Tax invoice"
+          }
+        }
+      },
+      "sourceOps": [
+        "/i18n/labelOverrides"
+      ]
+    },
+    {
+      "seq": 18,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "compliance.zatca_sa",
+        "parents": []
+      },
+      "pointer": "/components/compliance.zatca_sa",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "compliance.zatca_sa",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/compliance.zatca_sa"
+      ]
+    },
+    {
+      "seq": 19,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "core.customer",
+        "parents": []
+      },
+      "pointer": "/components/core.customer",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "core.customer",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/core.customer"
+      ]
+    },
+    {
+      "seq": 20,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "core.item",
+        "parents": []
+      },
+      "pointer": "/components/core.item",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "core.item",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/core.item"
+      ]
+    },
+    {
+      "seq": 21,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "core.sales_invoice",
+        "parents": []
+      },
+      "pointer": "/components/core.sales_invoice",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "core.sales_invoice",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/core.sales_invoice"
+      ]
+    },
+    {
+      "seq": 22,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "core.sales_order",
+        "parents": []
+      },
+      "pointer": "/components/core.sales_order",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "core.sales_order",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/core.sales_order"
+      ]
+    },
+    {
+      "seq": 23,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "core.supplier",
+        "parents": []
+      },
+      "pointer": "/components/core.supplier",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "core.supplier",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/core.supplier"
+      ]
+    },
+    {
+      "seq": 24,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "finance.payment_entry",
+        "parents": []
+      },
+      "pointer": "/components/finance.payment_entry",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "finance.payment_entry",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/finance.payment_entry"
+      ]
+    },
+    {
+      "seq": 25,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "purchasing.purchase_invoice",
+        "parents": []
+      },
+      "pointer": "/components/purchasing.purchase_invoice",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "purchasing.purchase_invoice",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/purchasing.purchase_invoice"
+      ]
+    },
+    {
+      "seq": 26,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "purchasing.purchase_order",
+        "parents": []
+      },
+      "pointer": "/components/purchasing.purchase_order",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "purchasing.purchase_order",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/purchasing.purchase_order"
+      ]
+    },
+    {
+      "seq": 27,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "purchasing.purchase_receipt",
+        "parents": []
+      },
+      "pointer": "/components/purchasing.purchase_receipt",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "purchasing.purchase_receipt",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/purchasing.purchase_receipt"
+      ]
+    },
+    {
+      "seq": 28,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "sales.credit_note",
+        "parents": []
+      },
+      "pointer": "/components/sales.credit_note",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales.credit_note",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/sales.credit_note"
+      ]
+    },
+    {
+      "seq": 29,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "sales.delivery_note",
+        "parents": []
+      },
+      "pointer": "/components/sales.delivery_note",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales.delivery_note",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/sales.delivery_note"
+      ]
+    },
+    {
+      "seq": 30,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "sales.price_list",
+        "parents": []
+      },
+      "pointer": "/components/sales.price_list",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales.price_list",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/sales.price_list"
+      ]
+    },
+    {
+      "seq": 31,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "sales.quote",
+        "parents": []
+      },
+      "pointer": "/components/sales.quote",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales.quote",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/sales.quote"
+      ]
+    },
+    {
+      "seq": 32,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "stock.ledger",
+        "parents": []
+      },
+      "pointer": "/components/stock.ledger",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "stock.ledger",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/stock.ledger"
+      ]
+    },
+    {
+      "seq": 33,
+      "phase": 2,
+      "kind": "component.enable",
+      "subject": {
+        "kind": "component",
+        "id": "stock.transfer",
+        "parents": []
+      },
+      "pointer": "/components/stock.transfer",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "stock.transfer",
+          "versionRange": "^0.1.0",
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/components/stock.transfer"
+      ]
+    },
+    {
+      "seq": 34,
+      "phase": 3,
+      "kind": "location.upsert",
+      "subject": {
+        "kind": "location",
+        "id": "branch_jeddah",
+        "parents": []
+      },
+      "pointer": "/locations/branch_jeddah",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "branch_jeddah",
+          "kind": "branch",
+          "labels": {
+            "ar": "فرع جدة",
+            "en": "Jeddah branch"
+          },
+          "city": "Jeddah"
+        }
+      },
+      "sourceOps": [
+        "/locations/branch_jeddah"
+      ]
+    },
+    {
+      "seq": 35,
+      "phase": 3,
+      "kind": "location.upsert",
+      "subject": {
+        "kind": "location",
+        "id": "hq_riyadh",
+        "parents": []
+      },
+      "pointer": "/locations/hq_riyadh",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "hq_riyadh",
+          "kind": "branch",
+          "labels": {
+            "ar": "المقر الرئيسي - الرياض",
+            "en": "Head office - Riyadh"
+          },
+          "city": "Riyadh"
+        }
+      },
+      "sourceOps": [
+        "/locations/hq_riyadh"
+      ]
+    },
+    {
+      "seq": 36,
+      "phase": 3,
+      "kind": "location.upsert",
+      "subject": {
+        "kind": "location",
+        "id": "dept_finance",
+        "parents": []
+      },
+      "pointer": "/locations/dept_finance",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "dept_finance",
+          "kind": "department",
+          "labels": {
+            "ar": "الإدارة المالية",
+            "en": "Finance department"
+          },
+          "city": "Riyadh",
+          "parent": "hq_riyadh"
+        }
+      },
+      "sourceOps": [
+        "/locations/dept_finance"
+      ]
+    },
+    {
+      "seq": 37,
+      "phase": 3,
+      "kind": "location.upsert",
+      "subject": {
+        "kind": "location",
+        "id": "wh_jeddah",
+        "parents": []
+      },
+      "pointer": "/locations/wh_jeddah",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "wh_jeddah",
+          "kind": "warehouse",
+          "labels": {
+            "ar": "مستودع جدة",
+            "en": "Jeddah warehouse"
+          },
+          "city": "Jeddah",
+          "parent": "branch_jeddah"
+        }
+      },
+      "sourceOps": [
+        "/locations/wh_jeddah"
+      ]
+    },
+    {
+      "seq": 38,
+      "phase": 3,
+      "kind": "location.upsert",
+      "subject": {
+        "kind": "location",
+        "id": "wh_riyadh",
+        "parents": []
+      },
+      "pointer": "/locations/wh_riyadh",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "wh_riyadh",
+          "kind": "warehouse",
+          "labels": {
+            "ar": "مستودع الرياض",
+            "en": "Riyadh warehouse"
+          },
+          "city": "Riyadh",
+          "parent": "hq_riyadh"
+        }
+      },
+      "sourceOps": [
+        "/locations/wh_riyadh"
+      ]
+    },
+    {
+      "seq": 39,
+      "phase": 4,
+      "kind": "entity.add",
+      "subject": {
+        "kind": "entity",
+        "id": "customer",
+        "parents": []
+      },
+      "pointer": "/entities/customer",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "customer",
+          "labels": {
+            "ar": "عميل",
+            "en": "Customer"
+          },
+          "pluralLabels": {
+            "ar": "العملاء",
+            "en": "Customers"
+          },
+          "kind": "master",
+          "fields": [
+            {
+              "id": "customer_code",
+              "type": "string",
+              "labels": {
+                "ar": "رمز العميل",
+                "en": "Customer code"
+              },
+              "unique": true,
+              "readOnly": true,
+              "maxLength": 20
+            },
+            {
+              "id": "customer_name",
+              "type": "string",
+              "labels": {
+                "ar": "اسم العميل",
+                "en": "Customer name"
+              },
+              "required": true,
+              "maxLength": 140
+            },
+            {
+              "id": "customer_type",
+              "type": "select",
+              "labels": {
+                "ar": "نوع العميل",
+                "en": "Customer type"
+              },
+              "required": true,
+              "default": "company",
+              "options": [
+                {
+                  "value": "company",
+                  "labels": {
+                    "ar": "منشأة",
+                    "en": "Company"
+                  }
+                },
+                {
+                  "value": "individual",
+                  "labels": {
+                    "ar": "فرد",
+                    "en": "Individual"
+                  }
+                },
+                {
+                  "value": "government",
+                  "labels": {
+                    "ar": "جهة حكومية",
+                    "en": "Government entity"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "customer_group",
+              "type": "select",
+              "labels": {
+                "ar": "مجموعة العملاء",
+                "en": "Customer group"
+              },
+              "default": "wholesale",
+              "options": [
+                {
+                  "value": "wholesale",
+                  "labels": {
+                    "ar": "جملة",
+                    "en": "Wholesale"
+                  }
+                },
+                {
+                  "value": "retail",
+                  "labels": {
+                    "ar": "تجزئة",
+                    "en": "Retail"
+                  }
+                },
+                {
+                  "value": "key_account",
+                  "labels": {
+                    "ar": "عميل رئيسي",
+                    "en": "Key account"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "vat_number",
+              "type": "string",
+              "labels": {
+                "ar": "الرقم الضريبي",
+                "en": "VAT number"
+              },
+              "maxLength": 15
+            },
+            {
+              "id": "cr_number",
+              "type": "string",
+              "labels": {
+                "ar": "السجل التجاري",
+                "en": "Commercial registration"
+              },
+              "maxLength": 10
+            },
+            {
+              "id": "phone",
+              "type": "phone",
+              "labels": {
+                "ar": "الجوال",
+                "en": "Mobile"
+              }
+            },
+            {
+              "id": "email",
+              "type": "email",
+              "labels": {
+                "ar": "البريد الإلكتروني",
+                "en": "Email"
+              }
+            },
+            {
+              "id": "city",
+              "type": "string",
+              "labels": {
+                "ar": "المدينة",
+                "en": "City"
+              },
+              "maxLength": 80
+            },
+            {
+              "id": "payment_terms_days",
+              "type": "integer",
+              "labels": {
+                "ar": "مدة السداد بالأيام",
+                "en": "Payment terms (days)"
+              },
+              "default": 30,
+              "min": 0,
+              "max": 180
+            },
+            {
+              "id": "credit_limit",
+              "type": "money",
+              "labels": {
+                "ar": "حد الائتمان",
+                "en": "Credit limit"
+              },
+              "precision": 2,
+              "min": 0
+            },
+            {
+              "id": "disabled",
+              "type": "boolean",
+              "labels": {
+                "ar": "موقوف",
+                "en": "Disabled"
+              },
+              "default": false
+            }
+          ],
+          "components": [
+            {
+              "component": "core.customer",
+              "mode": "implements"
+            }
+          ],
+          "numbering": {
+            "prefix": "CUS-",
+            "padding": 5,
+            "resetPerFiscalYear": true
+          },
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-006",
+            "humanEdited": true,
+            "editedBy": "owner",
+            "confidence": 0.93
+          }
+        }
+      },
+      "sourceOps": [
+        "/entities/customer"
+      ]
+    },
+    {
+      "seq": 40,
+      "phase": 4,
+      "kind": "entity.add",
+      "subject": {
+        "kind": "entity",
+        "id": "item",
+        "parents": []
+      },
+      "pointer": "/entities/item",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "item",
+          "labels": {
+            "ar": "صنف",
+            "en": "Item"
+          },
+          "pluralLabels": {
+            "ar": "الأصناف",
+            "en": "Items"
+          },
+          "kind": "master",
+          "fields": [
+            {
+              "id": "item_code",
+              "type": "string",
+              "labels": {
+                "ar": "رمز الصنف",
+                "en": "Item code"
+              },
+              "required": true,
+              "unique": true,
+              "maxLength": 40
+            },
+            {
+              "id": "item_name",
+              "type": "string",
+              "labels": {
+                "ar": "اسم الصنف",
+                "en": "Item name"
+              },
+              "required": true,
+              "maxLength": 140
+            },
+            {
+              "id": "item_group",
+              "type": "select",
+              "labels": {
+                "ar": "مجموعة الأصناف",
+                "en": "Item group"
+              },
+              "required": true,
+              "options": [
+                {
+                  "value": "food_dry",
+                  "labels": {
+                    "ar": "مواد غذائية جافة",
+                    "en": "Dry foods"
+                  }
+                },
+                {
+                  "value": "beverages",
+                  "labels": {
+                    "ar": "مشروبات",
+                    "en": "Beverages"
+                  }
+                },
+                {
+                  "value": "cleaning",
+                  "labels": {
+                    "ar": "مواد تنظيف",
+                    "en": "Cleaning supplies"
+                  }
+                },
+                {
+                  "value": "packaging",
+                  "labels": {
+                    "ar": "مواد تغليف",
+                    "en": "Packaging"
+                  }
+                },
+                {
+                  "value": "stationery",
+                  "labels": {
+                    "ar": "قرطاسية",
+                    "en": "Stationery"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "unit",
+              "type": "select",
+              "labels": {
+                "ar": "الوحدة",
+                "en": "Unit"
+              },
+              "required": true,
+              "default": "carton",
+              "options": [
+                {
+                  "value": "piece",
+                  "labels": {
+                    "ar": "حبة",
+                    "en": "Piece"
+                  }
+                },
+                {
+                  "value": "carton",
+                  "labels": {
+                    "ar": "كرتون",
+                    "en": "Carton"
+                  }
+                },
+                {
+                  "value": "kg",
+                  "labels": {
+                    "ar": "كيلوغرام",
+                    "en": "Kilogram"
+                  }
+                },
+                {
+                  "value": "pallet",
+                  "labels": {
+                    "ar": "طبلية",
+                    "en": "Pallet"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "barcode",
+              "type": "string",
+              "labels": {
+                "ar": "الباركود",
+                "en": "Barcode"
+              },
+              "maxLength": 40
+            },
+            {
+              "id": "cost_price",
+              "type": "money",
+              "labels": {
+                "ar": "سعر التكلفة",
+                "en": "Cost price"
+              },
+              "precision": 2,
+              "min": 0,
+              "visibleToRoles": [
+                "owner",
+                "general_manager",
+                "accountant",
+                "purchasing_officer",
+                "auditor"
+              ]
+            },
+            {
+              "id": "selling_price",
+              "type": "money",
+              "labels": {
+                "ar": "سعر البيع",
+                "en": "Selling price"
+              },
+              "precision": 2,
+              "min": 0
+            },
+            {
+              "id": "vat_rate",
+              "type": "percent",
+              "labels": {
+                "ar": "نسبة الضريبة",
+                "en": "VAT rate"
+              },
+              "default": 15,
+              "precision": 2,
+              "min": 0,
+              "max": 100
+            },
+            {
+              "id": "reorder_level",
+              "type": "decimal",
+              "labels": {
+                "ar": "حد إعادة الطلب",
+                "en": "Reorder level"
+              },
+              "precision": 3,
+              "min": 0
+            },
+            {
+              "id": "total_stock",
+              "type": "decimal",
+              "labels": {
+                "ar": "إجمالي المخزون",
+                "en": "Total stock"
+              },
+              "readOnly": true,
+              "precision": 3,
+              "computed": {
+                "function": "stock.ledger.on_hand",
+                "inputs": [
+                  "item_code"
+                ]
+              }
+            },
+            {
+              "id": "disabled",
+              "type": "boolean",
+              "labels": {
+                "ar": "موقوف",
+                "en": "Disabled"
+              },
+              "default": false
+            }
+          ],
+          "components": [
+            {
+              "component": "core.item",
+              "mode": "implements"
+            },
+            {
+              "component": "stock.ledger",
+              "mode": "extends"
+            }
+          ],
+          "numbering": {
+            "prefix": "ITM-",
+            "padding": 5,
+            "resetPerFiscalYear": true
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/entities/item"
+      ]
+    },
+    {
+      "seq": 41,
+      "phase": 4,
+      "kind": "entity.add",
+      "subject": {
+        "kind": "entity",
+        "id": "price_list",
+        "parents": []
+      },
+      "pointer": "/entities/price_list",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "price_list",
+          "labels": {
+            "ar": "قائمة أسعار",
+            "en": "Price list"
+          },
+          "pluralLabels": {
+            "ar": "قوائم الأسعار",
+            "en": "Price lists"
+          },
+          "kind": "master",
+          "fields": [
+            {
+              "id": "price_list_name",
+              "type": "string",
+              "labels": {
+                "ar": "اسم القائمة",
+                "en": "Price list name"
+              },
+              "required": true,
+              "maxLength": 100
+            },
+            {
+              "id": "customer_group",
+              "type": "select",
+              "labels": {
+                "ar": "مجموعة العملاء",
+                "en": "Customer group"
+              },
+              "options": [
+                {
+                  "value": "wholesale",
+                  "labels": {
+                    "ar": "جملة",
+                    "en": "Wholesale"
+                  }
+                },
+                {
+                  "value": "retail",
+                  "labels": {
+                    "ar": "تجزئة",
+                    "en": "Retail"
+                  }
+                },
+                {
+                  "value": "key_account",
+                  "labels": {
+                    "ar": "عميل رئيسي",
+                    "en": "Key account"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "valid_from",
+              "type": "date",
+              "labels": {
+                "ar": "ساري من",
+                "en": "Valid from"
+              }
+            },
+            {
+              "id": "valid_to",
+              "type": "date",
+              "labels": {
+                "ar": "ساري حتى",
+                "en": "Valid to"
+              }
+            },
+            {
+              "id": "is_default",
+              "type": "boolean",
+              "labels": {
+                "ar": "القائمة الافتراضية",
+                "en": "Default list"
+              },
+              "default": false
+            }
+          ],
+          "relations": [],
+          "components": [
+            {
+              "component": "sales.price_list",
+              "mode": "implements"
+            }
+          ],
+          "provenance": {
+            "source": "imported",
+            "ref": "import-0002",
+            "humanEdited": true,
+            "editedBy": "team_reviewer"
+          }
+        }
+      },
+      "sourceOps": [
+        "/entities/price_list"
+      ]
+    },
+    {
+      "seq": 42,
+      "phase": 4,
+      "kind": "entity.add",
+      "subject": {
+        "kind": "entity",
+        "id": "price_list_item",
+        "parents": []
+      },
+      "pointer": "/entities/price_list_item",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "price_list_item",
+          "labels": {
+            "ar": "بند قائمة الأسعار",
+            "en": "Price list item"
+          },
+          "kind": "child",
+          "fields": [
+            {
+              "id": "item",
+              "type": "link",
+              "labels": {
+                "ar": "الصنف",
+                "en": "Item"
+              },
+              "required": true,
+              "target": "item"
+            },
+            {
+              "id": "rate",
+              "type": "money",
+              "labels": {
+                "ar": "السعر",
+                "en": "Rate"
+              },
+              "required": true,
+              "precision": 2,
+              "min": 0
+            },
+            {
+              "id": "min_quantity",
+              "type": "decimal",
+              "labels": {
+                "ar": "الحد الأدنى للكمية",
+                "en": "Minimum quantity"
+              },
+              "default": 1,
+              "precision": 3,
+              "min": 0
+            }
+          ],
+          "components": [
+            {
+              "component": "sales.price_list",
+              "mode": "implements"
+            }
+          ],
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/entities/price_list_item"
+      ]
+    },
+    {
+      "seq": 43,
+      "phase": 5,
+      "kind": "relation.add",
+      "subject": {
+        "kind": "relation",
+        "id": "lines",
+        "parents": [
+          {
+            "kind": "entity",
+            "id": "price_list"
+          }
+        ]
+      },
+      "pointer": "/entities/price_list/relations/lines",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "lines",
+          "target": "price_list_item",
+          "cardinality": "many",
+          "kind": "child_table",
+          "required": true,
+          "onDelete": "cascade",
+          "labels": {
+            "ar": "بنود القائمة",
+            "en": "List items"
+          }
+        }
+      },
+      "sourceOps": [
+        "/entities/price_list"
+      ]
+    },
+    {
+      "seq": 44,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "accountant",
+        "parents": []
+      },
+      "pointer": "/roles/accountant",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "accountant",
+          "labels": {
+            "ar": "محاسب",
+            "en": "Accountant"
+          },
+          "function": "finance",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [],
+            "quickActions": []
+          },
+          "canUseChatActions": true,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-011",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/accountant"
+      ]
+    },
+    {
+      "seq": 45,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "auditor",
+        "parents": []
+      },
+      "pointer": "/roles/auditor",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "auditor",
+          "labels": {
+            "ar": "مراجع (للقراءة فقط)",
+            "en": "Auditor (read only)"
+          },
+          "function": "read_only",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "custom",
+            "reports": []
+          },
+          "canUseChatActions": false,
+          "provenance": {
+            "source": "manual",
+            "humanEdited": true,
+            "editedBy": "owner"
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/auditor"
+      ]
+    },
+    {
+      "seq": 46,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "branch_sales_manager",
+        "parents": []
+      },
+      "pointer": "/roles/branch_sales_manager",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "branch_sales_manager",
+          "labels": {
+            "ar": "مدير مبيعات الفرع",
+            "en": "Branch sales manager"
+          },
+          "function": "sales",
+          "scope": {
+            "type": "branch",
+            "values": [
+              "branch_jeddah"
+            ]
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ],
+              "hiddenFields": [
+                "credit_limit"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [],
+            "quickActions": []
+          },
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-017",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/branch_sales_manager"
+      ]
+    },
+    {
+      "seq": 47,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "general_manager",
+        "parents": []
+      },
+      "pointer": "/roles/general_manager",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "general_manager",
+          "labels": {
+            "ar": "المدير العام",
+            "en": "General manager"
+          },
+          "function": "general_manager",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "owner_overview",
+            "reports": [],
+            "quickActions": []
+          },
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-005",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/general_manager"
+      ]
+    },
+    {
+      "seq": 48,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "owner",
+        "parents": []
+      },
+      "pointer": "/roles/owner",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "owner",
+          "labels": {
+            "ar": "المالك",
+            "en": "Owner"
+          },
+          "function": "owner",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "owner_overview",
+            "reports": [],
+            "quickActions": []
+          },
+          "isAdmin": true,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-004",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/owner"
+      ]
+    },
+    {
+      "seq": 49,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "purchasing_officer",
+        "parents": []
+      },
+      "pointer": "/roles/purchasing_officer",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "purchasing_officer",
+          "labels": {
+            "ar": "مسؤول المشتريات",
+            "en": "Purchasing officer"
+          },
+          "function": "purchasing",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "task_list",
+            "reports": [],
+            "quickActions": []
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/purchasing_officer"
+      ]
+    },
+    {
+      "seq": 50,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "sales_rep",
+        "parents": []
+      },
+      "pointer": "/roles/sales_rep",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales_rep",
+          "labels": {
+            "ar": "مندوب مبيعات",
+            "en": "Sales representative"
+          },
+          "function": "sales",
+          "scope": {
+            "type": "own_records"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "hiddenFields": [
+                "credit_limit"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "task_list",
+            "reports": [],
+            "quickActions": []
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/sales_rep"
+      ]
+    },
+    {
+      "seq": 51,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "warehouse_keeper",
+        "parents": []
+      },
+      "pointer": "/roles/warehouse_keeper",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "warehouse_keeper",
+          "labels": {
+            "ar": "أمين مستودع",
+            "en": "Warehouse keeper"
+          },
+          "function": "warehouse",
+          "scope": {
+            "type": "warehouse",
+            "values": [
+              "wh_riyadh",
+              "wh_jeddah"
+            ]
+          },
+          "permissions": [
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price",
+                "selling_price"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [],
+            "quickActions": []
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/warehouse_keeper"
+      ]
+    },
+    {
+      "seq": 52,
+      "phase": 10,
+      "kind": "settings.set",
+      "subject": {
+        "kind": "compliance",
+        "id": null,
+        "parents": []
+      },
+      "pointer": "/compliance",
+      "impact": "compliance",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/eInvoicing",
+        "after": {
+          "mode": "zatca_phase2",
+          "environment": "sandbox",
+          "componentId": "compliance.zatca_sa"
+        }
+      },
+      "sourceOps": [
+        "/compliance/eInvoicing"
+      ]
+    }
+  ],
+  "skippedOps": [
+    {
+      "pointer": "/branding",
+      "reason": "branding"
+    },
+    {
+      "pointer": "/i18n/glossary",
+      "reason": "i18n_glossary"
+    },
+    {
+      "pointer": "/meta",
+      "reason": "meta"
+    }
+  ],
+  "postConditions": [
+    {
+      "id": "pc_001",
+      "check": "exists",
+      "pointer": "/company"
+    },
+    {
+      "id": "pc_002",
+      "check": "exists",
+      "pointer": "/compliance"
+    },
+    {
+      "id": "pc_003",
+      "check": "count_equals",
+      "pointer": "/components",
+      "expected": 16
+    },
+    {
+      "id": "pc_004",
+      "check": "exists",
+      "pointer": "/components/compliance.zatca_sa"
+    },
+    {
+      "id": "pc_005",
+      "check": "exists",
+      "pointer": "/components/core.customer"
+    },
+    {
+      "id": "pc_006",
+      "check": "exists",
+      "pointer": "/components/core.item"
+    },
+    {
+      "id": "pc_007",
+      "check": "exists",
+      "pointer": "/components/core.sales_invoice"
+    },
+    {
+      "id": "pc_008",
+      "check": "exists",
+      "pointer": "/components/core.sales_order"
+    },
+    {
+      "id": "pc_009",
+      "check": "exists",
+      "pointer": "/components/core.supplier"
+    },
+    {
+      "id": "pc_010",
+      "check": "exists",
+      "pointer": "/components/finance.payment_entry"
+    },
+    {
+      "id": "pc_011",
+      "check": "exists",
+      "pointer": "/components/purchasing.purchase_invoice"
+    },
+    {
+      "id": "pc_012",
+      "check": "exists",
+      "pointer": "/components/purchasing.purchase_order"
+    },
+    {
+      "id": "pc_013",
+      "check": "exists",
+      "pointer": "/components/purchasing.purchase_receipt"
+    },
+    {
+      "id": "pc_014",
+      "check": "exists",
+      "pointer": "/components/sales.credit_note"
+    },
+    {
+      "id": "pc_015",
+      "check": "exists",
+      "pointer": "/components/sales.delivery_note"
+    },
+    {
+      "id": "pc_016",
+      "check": "exists",
+      "pointer": "/components/sales.price_list"
+    },
+    {
+      "id": "pc_017",
+      "check": "exists",
+      "pointer": "/components/sales.quote"
+    },
+    {
+      "id": "pc_018",
+      "check": "exists",
+      "pointer": "/components/stock.ledger"
+    },
+    {
+      "id": "pc_019",
+      "check": "exists",
+      "pointer": "/components/stock.transfer"
+    },
+    {
+      "id": "pc_020",
+      "check": "count_equals",
+      "pointer": "/entities",
+      "expected": 4
+    },
+    {
+      "id": "pc_021",
+      "check": "exists",
+      "pointer": "/entities/customer"
+    },
+    {
+      "id": "pc_022",
+      "check": "order_equals",
+      "pointer": "/entities/customer/fields",
+      "expected": [
+        "customer_code",
+        "customer_name",
+        "customer_type",
+        "customer_group",
+        "vat_number",
+        "cr_number",
+        "phone",
+        "email",
+        "city",
+        "payment_terms_days",
+        "credit_limit",
+        "disabled"
+      ]
+    },
+    {
+      "id": "pc_023",
+      "check": "exists",
+      "pointer": "/entities/item"
+    },
+    {
+      "id": "pc_024",
+      "check": "order_equals",
+      "pointer": "/entities/item/fields",
+      "expected": [
+        "item_code",
+        "item_name",
+        "item_group",
+        "unit",
+        "barcode",
+        "cost_price",
+        "selling_price",
+        "vat_rate",
+        "reorder_level",
+        "total_stock",
+        "disabled"
+      ]
+    },
+    {
+      "id": "pc_025",
+      "check": "exists",
+      "pointer": "/entities/price_list"
+    },
+    {
+      "id": "pc_026",
+      "check": "order_equals",
+      "pointer": "/entities/price_list/fields",
+      "expected": [
+        "price_list_name",
+        "customer_group",
+        "valid_from",
+        "valid_to",
+        "is_default"
+      ]
+    },
+    {
+      "id": "pc_027",
+      "check": "exists",
+      "pointer": "/entities/price_list/relations/lines"
+    },
+    {
+      "id": "pc_028",
+      "check": "exists",
+      "pointer": "/entities/price_list_item"
+    },
+    {
+      "id": "pc_029",
+      "check": "order_equals",
+      "pointer": "/entities/price_list_item/fields",
+      "expected": [
+        "item",
+        "rate",
+        "min_quantity"
+      ]
+    },
+    {
+      "id": "pc_030",
+      "check": "exists",
+      "pointer": "/i18n"
+    },
+    {
+      "id": "pc_031",
+      "check": "count_equals",
+      "pointer": "/locations",
+      "expected": 5
+    },
+    {
+      "id": "pc_032",
+      "check": "exists",
+      "pointer": "/locations/branch_jeddah"
+    },
+    {
+      "id": "pc_033",
+      "check": "exists",
+      "pointer": "/locations/dept_finance"
+    },
+    {
+      "id": "pc_034",
+      "check": "exists",
+      "pointer": "/locations/hq_riyadh"
+    },
+    {
+      "id": "pc_035",
+      "check": "exists",
+      "pointer": "/locations/wh_jeddah"
+    },
+    {
+      "id": "pc_036",
+      "check": "exists",
+      "pointer": "/locations/wh_riyadh"
+    },
+    {
+      "id": "pc_037",
+      "check": "count_equals",
+      "pointer": "/roles",
+      "expected": 8
+    },
+    {
+      "id": "pc_038",
+      "check": "exists",
+      "pointer": "/roles/accountant"
+    },
+    {
+      "id": "pc_039",
+      "check": "exists",
+      "pointer": "/roles/auditor"
+    },
+    {
+      "id": "pc_040",
+      "check": "exists",
+      "pointer": "/roles/branch_sales_manager"
+    },
+    {
+      "id": "pc_041",
+      "check": "exists",
+      "pointer": "/roles/general_manager"
+    },
+    {
+      "id": "pc_042",
+      "check": "exists",
+      "pointer": "/roles/owner"
+    },
+    {
+      "id": "pc_043",
+      "check": "exists",
+      "pointer": "/roles/purchasing_officer"
+    },
+    {
+      "id": "pc_044",
+      "check": "exists",
+      "pointer": "/roles/sales_rep"
+    },
+    {
+      "id": "pc_045",
+      "check": "exists",
+      "pointer": "/roles/warehouse_keeper"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "cosmetic": 2,
+      "config": 28,
+      "data_shape": 4,
+      "destructive": 0,
+      "compliance": 11,
+      "access": 8,
+      "branding": 1
+    },
+    "total": 54,
+    "maxImpact": "data_shape",
+    "touchesCompliance": true,
+    "touchesAccess": true,
+    "needsDdlPlanGate": true,
+    "touchesLedgerOrTax": true,
+    "requiresTeamReview": true,
+    "irreversibleSteps": 0
+  },
+  "inverse": null,
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:80fe32cca914d59f0442fb4ed11876b2629adc6408553dabd9fb83d1080d1871",
+    "signature": null
+  }
+}

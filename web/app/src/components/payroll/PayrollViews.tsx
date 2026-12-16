@@ -1,0 +1,180 @@
+'use client';
+
+// WEB-047: payroll runs, review and approval on fixtures. Approving changes this screen's own state only: nothing is
+// posted, paid or filed. Every figure is shown as stored.
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Alert, Badge, Button, Card, Table, TextField, type TableColumn } from '../../ui';
+import { dayText } from '../../reports/format';
+import { runFor, type PayrollAccess } from './access';
+import { runs, type Issue, type Line, type Run, type RunStatus } from './fixture';
+import { Amount, Blocked, Code, Data, Frame, Money, Status, payslipHref, runHref, useText } from './parts';
+import styles from './Payroll.module.css';
+
+export function RunList({ access, rows }: { access: PayrollAccess; rows: readonly Run[] }) {
+  const { t, period } = useText();
+  if (!access.view) return <Blocked title={t('runs.title')} message="denied" />;
+  const columns: Array<TableColumn<Run>> = [
+    { key: 'period', header: t('fields.period'), rowHeader: true, render: (r) => <Link href={runHref(r.id)} className={styles.link}>{period(r.period)}</Link> },
+    { key: 'market', header: t('fields.market'), render: (r) => t(`market.${r.market}`) },
+    { key: 'status', header: t('fields.status'), render: (r) => <Status status={r.status} /> },
+    { key: 'headcount', header: t('fields.people'), numeric: true, render: (r) => <Amount value={String(r.headcount)} /> },
+  ];
+  if (access.salaries) columns.push({ key: 'net', header: t('fields.net'), numeric: true, render: (r) => (r.totals ? <Money value={r.totals.net} currency={r.currency} /> : null) });
+  return (
+    <Frame section="runs" exports={access.salaries} title={t('runs.title')} subtitle={t('sampleNotice')}>
+      {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
+      <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={t('runs.empty')} />
+    </Frame>
+  );
+}
+
+function Issues({ issues }: { issues: readonly Issue[] }) {
+  const { t, locale, employee } = useText();
+  if (issues.length === 0) return null;
+  return (
+    <Card as="section" className={styles.card}>
+      <h2 className={styles.cardTitle}>{t('issues.title')}</h2>
+      <ul className={styles.issues}>
+        {issues.map((i) => (
+          <li key={`${i.key}-${i.employeeId}`} className={styles.issue}>
+            <Badge tone={i.blocking ? 'danger' : 'warning'}>{t(i.blocking ? 'issues.blocking' : 'issues.check')}</Badge>
+            <span>
+              <Data>{employee(i.employeeId)?.name[locale]}</Data>
+              <span className={styles.muted}> · {t(`issues.${i.key}`)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+type Step = 'idle' | 'approve' | 'return';
+
+/** The human decision (ADR-0027). Local to the screen on fixtures. */
+function Decision({ run, access, status, onStatus }: { run: Run; access: PayrollAccess; status: RunStatus; onStatus: (s: RunStatus) => void }) {
+  const { t, locale, period } = useText();
+  const [step, setStep] = useState<Step>('idle');
+  const [reason, setReason] = useState('');
+  const decided = status !== run.status;
+  const blocked = run.issues.some((i) => i.blocking);
+  // The button just used is gone after a decision, so focus moves to the result.
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (decided) result.current?.focus();
+  }, [decided]);
+
+  let body;
+  if (decided)
+    body = (
+      <Alert tone={status === 'approved' ? 'success' : 'info'} ref={result} tabIndex={-1}>
+        {t(status === 'approved' ? 'approval.approvedNow' : 'approval.returnedNow')}
+        {status === 'returned' ? <p className={styles.confirm}><bdi>{reason}</bdi></p> : null}
+      </Alert>
+    );
+  else if (status === 'approved') body = <p className={styles.muted}>{t('approval.approvedBy', { name: run.approvedBy?.[locale] ?? '' })}</p>;
+  else if (status === 'draft') body = <p className={styles.muted}>{t('approval.draft')}</p>;
+  else if (status === 'returned') body = <p className={styles.muted}>{t('approval.returned')}</p>;
+  else if (!access.approve) body = <p className={styles.muted}>{t('approval.ownerOnly')}</p>;
+  else if (step === 'approve')
+    body = (
+      <>
+        <p className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
+        <div className={styles.actions}>
+          <Button autoFocus onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
+          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+        </div>
+      </>
+    );
+  else if (step === 'return')
+    body = (
+      <>
+        <TextField autoFocus label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div className={styles.actions}>
+          <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
+          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+        </div>
+      </>
+    );
+  else
+    body = (
+      <>
+        {blocked ? <p className={styles.muted}>{t('approval.blocked')}</p> : null}
+        <div className={styles.actions}>
+          <Button disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
+          <Button variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
+        </div>
+      </>
+    );
+
+  return (
+    <Card as="section" className={styles.card}>
+      <h2 className={styles.cardTitle}>{t('approval.title')}</h2>
+      <p className={styles.muted}>{t('approval.preparedBy', { name: run.preparedBy[locale] })}</p>
+      {body}
+    </Card>
+  );
+}
+
+export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; id: string; rows?: readonly Run[] }) {
+  const { t, locale, period, employee } = useText();
+  const found = rows.find((r) => r.id === id);
+  const [status, setStatus] = useState<RunStatus | null>(null);
+  if (!access.view) return <Blocked title={t('runs.record')} message="denied" />;
+  if (!found) return <Blocked title={t('runs.record')} message="notFound" />;
+  const run = runFor(found, access);
+  const shown = status ?? run.status;
+  const columns: Array<TableColumn<Line>> = [
+    {
+      key: 'employee', header: t('fields.employee'), rowHeader: true, wrap: true,
+      render: (l) => {
+        const e = employee(l.employeeId);
+        return (
+          <span className={styles.person}>
+            <Data>{e?.name[locale]}</Data>
+            <span className={styles.unit}><Code>{e?.code}</Code> · <Data>{e?.job[locale]}</Data></span>
+          </span>
+        );
+      },
+    },
+  ];
+  if (access.salaries) {
+    columns.push(
+      { key: 'gross', header: t('fields.gross'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.gross} /> : null) },
+      { key: 'deductions', header: t('fields.deductions'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.totalDeductions} /> : null) },
+      { key: 'net', header: t('fields.net'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.net} /> : null) },
+      { key: 'payslip', header: t('fields.payslip'), render: (l) => <Link href={payslipHref(run.id, l.employeeId)} className={styles.link} aria-label={t('payslip.open', { name: employee(l.employeeId)?.name[locale] ?? '' })}>{t('payslip.view')}</Link> },
+    );
+  }
+  return (
+    <Frame
+      section="runs"
+      exports={access.salaries}
+      title={t('runs.heading', { market: t(`market.${run.market}`), period: period(run.period) })}
+      subtitle={<><Code>{run.code}</Code> · {t('runs.payDate', { date: dayText(run.payDate, locale) })}</>}
+      aside={<Status status={shown} />}
+    >
+      {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
+      {run.totals ? (
+        <dl className={styles.stats}>
+          {([['gross', run.totals.gross], ['deductions', run.totals.deductions], ['net', run.totals.net]] as const).map(([key, value]) => (
+            <div key={key} className={styles.stat}>
+              <dt className={styles.muted}>{t(`fields.${key}`)}</dt>
+              <dd className={styles.statValue}><Money value={value} currency={run.currency} /></dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <Issues issues={run.issues} />
+      <Table
+        caption={access.salaries ? t('runs.linesIn', { currency: run.currency }) : t('runs.lines')}
+        columns={columns}
+        rows={run.lines}
+        rowKey={(l) => l.employeeId}
+        empty={t('runs.empty')}
+      />
+      <Decision run={run} access={access} status={shown} onStatus={setStatus} />
+    </Frame>
+  );
+}

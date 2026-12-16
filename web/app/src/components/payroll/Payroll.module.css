@@ -1,0 +1,298 @@
+/* Payroll screens (WEB-047). Foundation roles only (styles/foundation.css); logical properties, no shadows. */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-block-end: var(--hairline);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-1_5);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  text-decoration: none;
+  border-block-end: var(--focus-ring-width) solid transparent;
+}
+
+.tab[aria-current='page'] {
+  color: var(--color-text);
+  border-block-end-color: var(--color-primary);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.headText {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h2-line-ar);
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
+}
+
+.number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unit {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.link {
+  color: var(--color-text);
+  font-weight: var(--text-strong-weight);
+  text-underline-offset: 0.2em;
+}
+
+.tab:focus-visible,
+.link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.stat {
+  display: grid;
+  gap: var(--space-0_5);
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.statValue {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  font-weight: var(--text-h2-weight);
+}
+
+.card,
+.form,
+.download {
+  display: grid;
+  gap: var(--space-1_5);
+  justify-items: start;
+}
+
+.form {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  min-inline-size: 0;
+}
+
+.form > button,
+.form .download > button {
+  justify-self: start;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  font-weight: var(--text-strong-weight);
+}
+
+.issues,
+.tiles {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.confirm {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.person {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-8) * 6)), 1fr));
+  gap: var(--space-2);
+}
+
+.tiles li {
+  display: grid;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+/* The whole tile is the link's target; the heading stays the accessible name. */
+.tileLink {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.tileLink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.tile:has(.tileLink):hover {
+  border-color: var(--color-primary);
+}
+
+.tileLink:focus-visible::after {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.slip {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+  max-inline-size: calc(var(--space-8) * 12);
+}
+
+.slip p,
+.facts,
+.facts dd {
+  margin: 0;
+}
+
+.slipHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: var(--hairline);
+}
+
+.draft {
+  align-self: start;
+  padding: var(--space-0_5) var(--space-1);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+}
+
+.slipParts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 4), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.slipTable {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.slipTable caption {
+  text-align: start;
+  font-weight: var(--text-strong-weight);
+  padding-block-end: var(--space-1);
+}
+
+.slipTable th,
+.slipTable td {
+  padding-block: var(--space-1);
+  border-block-end: var(--hairline);
+  font-weight: 400;
+}
+
+.slipTable th {
+  text-align: start;
+}
+
+.slipTable td {
+  text-align: end;
+}
+
+.slipTable tfoot th,
+.slipTable tfoot td {
+  font-weight: var(--text-strong-weight);
+}
+
+.netPay {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.netPay strong {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+}

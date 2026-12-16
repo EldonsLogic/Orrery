@@ -3,6 +3,7 @@
 (#395 review M3). Synthetic data only."""
 import copy
 import json
+import sys
 
 import cmp_helpers as H
 from bpdiff import diff
@@ -51,7 +52,12 @@ def test_changing_a_modules_block_is_refused():
     assert _module_issues(issues) == [("CMP-ART-001", "/modules/crm/pipeline/stages/qualify/probabilityPercent")]
 
 
-def test_full_compile_with_modules_is_refused():
+def test_full_compile_with_modules_is_refused(monkeypatch):
+    # The trading fixture cannot carry a CRM module, so the validator refuses it (BPL-060). Leave those cross-rules
+    # out here to pin the compiler's own refusal behind them.
+    assert not H.compile_fixture(bp=_with_modules(H.blueprint())).ok
+    validate_module = sys.modules["validator.validate"]
+    monkeypatch.setattr(validate_module, "RULES", [r for r in validate_module.RULES if r[0] != "module_cross"])
     r = H.compile_fixture(bp=_with_modules(H.blueprint()))
     assert not r.ok and r.artifact is None
     assert [(i.code, i.path) for i in r.errors] == [("CMP-ART-001", "/modules")]

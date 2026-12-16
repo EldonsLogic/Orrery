@@ -288,6 +288,41 @@ def _fmt_money(val: Any, field_name: str = "amount") -> str:
     return f"{dec.quantize(_TWO_DECIMALS):,.2f}"
 
 
+_LINE_ALLOCATION_FIELD = "distributed_discount_amount"
+
+
+def _held_line_allocation(line: Mapping[str, Any], idx: int) -> Decimal | None:
+    """The line's share of a document discount as the engine holds it; None when absent or zero.
+
+    Display only (ERP-030): never computed, rounded or subtracted here. A negative share or one
+    off the two-decimal grid the invoice prints is refused, never corrected.
+    """
+    raw = line.get(_LINE_ALLOCATION_FIELD)
+    if raw in (None, ""):
+        return None
+    value = _to_dec(raw, f"line {idx} {_LINE_ALLOCATION_FIELD}")
+    if value < _ZERO:
+        raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} {value} cannot be negative")
+    if value != value.quantize(_TWO_DECIMALS):
+        raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} {value} must already be "
+                         "rounded to 2 decimals")
+    return value if value > _ZERO else None
+
+
+def _line_allocation_html(allocation: Decimal) -> str:
+    """The allocation under the line discount, labelled through ``label_pair`` (ADR-0033)."""
+    from .document_labels import label_pair  # imports this module; read lazily
+
+    ar, en = label_pair("invoice_discount_included")
+    return (
+        '<div class="line-alloc">'
+        f'<span class="line-alloc-ar">{_esc(ar)}</span>'
+        f'<span class="line-alloc-en">{_esc(en)}</span>'
+        f"{_ltr(f'{allocation:,.2f}')}"
+        "</div>"
+    )
+
+
 def _fmt_qty(val: Any) -> str:
     dec = _to_dec(val, "quantity")
     normalized = dec.normalize()
@@ -497,6 +532,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
                              locale: dict[str, Any] | None = None,
                              compliance_profile: dict[str, Any] | None = None,
                              country_default: bool | None = None,
+                             show_line_allocation: bool = False,
                              ) -> TaxInvoiceView:
     """Validate the invoice (fail closed) and build the escaped HTML fragments both layouts use.
 
@@ -508,6 +544,10 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
 
     ``locale``, ``compliance_profile`` and ``country_default`` decide the secondary Hijri date
     row exactly as in ``render_tax_invoice_html`` (CMP-005).
+
+    ``show_line_allocation`` (ERP-007's own print, ERP-030) prints each line's share of a document
+    discount, ``distributed_discount_amount`` as the engine holds it, under the line discount. The
+    branded invoice leaves it off: its locked layout shows the included total instead (ERP-016).
     """
     raw_dict = dict(invoice_data)
     qr_tlv: str | None = None
@@ -642,10 +682,17 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
         ex_code = str(line.get("exemption_reason_code") or "").strip()
         ex_text = str(line.get("exemption_reason_text") or "").strip()
 
+        allocation = _held_line_allocation(line, idx) if show_line_allocation else None
+        allocation_html = _line_allocation_html(allocation) if allocation is not None else ""
+
         if line.get("line_total") not in (None, ""):
             line_amount_str = _fmt_money(line["line_total"], f"line {idx} line_total")
         elif line.get("line_net_amount") not in (None, ""):
             line_amount_str = _fmt_money(line["line_net_amount"], f"line {idx} line_net_amount")
+        elif allocation is not None:
+            # The fallback below knows nothing of the allocation; refuse, never guess (ERP-030).
+            raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} needs the engine's line "
+                             "amount (line_total or line_net_amount)")
         else:
             # Display gross less discount only if engine didn't pass line_net_amount;
             # document totals below always come strictly from engine `totals` (ADR-0031).
@@ -681,7 +728,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
             f'<td class="desc-col">{desc_cell}</td>'
             f'<td class="num-col">{_ltr(qty_str)}</td>'
             f'<td class="num-col">{_ltr(unit_price_str)}</td>'
-            f'<td class="num-col">{_ltr(discount_str)}</td>'
+            f'<td class="num-col">{_ltr(discount_str)}{allocation_html}</td>'
             f'<td class="num-col">{_ltr(vat_rate_str)}</td>'
             f'<td class="cat-col">{cat_cell}</td>'
             f'<td class="num-col">{_ltr(line_amount_str)}</td>'
@@ -844,7 +891,8 @@ def render_tax_invoice_html(
     resolved_branding = resolve_invoice_branding(branding)
     view = prepare_tax_invoice_view(invoice_data, mode, locale=locale,
                                     compliance_profile=compliance_profile,
-                                    country_default=country_default)
+                                    country_default=country_default,
+                                    show_line_allocation=True)
     mode = view.mode
     invoice_id = view.invoice_id
     title_ar = view.title_ar
@@ -1203,6 +1251,19 @@ def render_tax_invoice_html(
   .cat-en {{
     direction: ltr;
   }}
+  .line-alloc {{
+    white-space: normal;
+    font-size: 8.2pt;
+    color: var(--doc-text);
+    opacity: 0.73;
+    margin-top: 0.8mm;
+  }}
+  .line-alloc-ar, .line-alloc-en {{
+    display: block;
+  }}
+  .line-alloc-en {{
+    direction: ltr;
+  }}
   .summary-section {{
     display: table;
     width: 100%;
@@ -1547,11 +1608,12 @@ def _extract_doc_tax_rate(doc: Any) -> Decimal | None:
     return None
 
 
-def _extract_line_vat_rate(item: Any, doc_default_rate: Decimal | None) -> Decimal:
+def _line_vat_rate_and_source(item: Any, doc_default_rate: Decimal | None) -> tuple[Decimal, bool]:
+    """The line's rate, and True when it came from the line itself (its own rate or item tax)."""
     explicit = _get_attr_or_key(item, "vat_rate")
     if explicit not in (None, ""):
         dec = _doc_num_to_dec(explicit, "item vat_rate")
-        return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+        return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
     item_tax_rate_raw = _get_attr_or_key(item, "item_tax_rate")
     if isinstance(item_tax_rate_raw, str) and item_tax_rate_raw.strip():
         try:
@@ -1559,16 +1621,16 @@ def _extract_line_vat_rate(item: Any, doc_default_rate: Decimal | None) -> Decim
             if isinstance(parsed, dict) and parsed:
                 first_rate = next(iter(parsed.values()))
                 dec = _doc_num_to_dec(first_rate, "item_tax_rate")
-                return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+                return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
         except Exception:
             pass
     elif isinstance(item_tax_rate_raw, Mapping) and item_tax_rate_raw:
         first_rate = next(iter(item_tax_rate_raw.values()))
         dec = _doc_num_to_dec(first_rate, "item_tax_rate")
-        return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+        return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
     if doc_default_rate is not None:
-        return doc_default_rate
-    return _ZERO
+        return doc_default_rate, False
+    return _ZERO, False
 
 
 def sales_invoice_to_zatca_dict(
@@ -1593,8 +1655,11 @@ def sales_invoice_to_zatca_dict(
     fm = _resolve_frappe_module(frappe_module)
 
     company_name = _get_attr_or_key(doc, "company")
+    company_unloaded = False
     if company_doc is None and company_name:
         company_doc = _load_doc_safe(fm, "Company", company_name)
+        # The engine is there but the Company record is not: its country is unknown (PR 678, L1).
+        company_unloaded = fm is not None and company_doc is None
 
     comp_addr_name = _get_attr_or_key(doc, "company_address")
     if company_address_doc is None and comp_addr_name:
@@ -1639,6 +1704,10 @@ def sales_invoice_to_zatca_dict(
         "name_ar": seller_name_ar,
         "cr_number": seller_cr,
     }
+    # The Company record's country, also when the invoice has no company address: the branded
+    # neutral mode refuses a UAE supplier (ERP-037, the ERP-016 re-review). Not printed by ERP-007.
+    if seller_country:
+        seller_dict["country_code"] = seller_country
     seller_addr = _extract_address_dict(company_address_doc, default_country=seller_country)
     if seller_addr:
         seller_dict["address"] = seller_addr
@@ -1677,6 +1746,9 @@ def sales_invoice_to_zatca_dict(
         resolved_mode = "zatca_sa" if (is_ksa_company or is_ksa_sar) else "neutral"
     else:
         resolved_mode = mode
+    if resolved_mode == "neutral" and company_unloaded:
+        # Without the country the neutral UAE refusal cannot run, so refuse (PR 678 round 1, L1).
+        raise ValueError("The supplier's company record could not be loaded; the invoice is not printed")
 
     explicit_inv_type = str(_get_attr_or_key(doc, "custom_zatca_invoice_type") or "").strip().lower()
     if explicit_inv_type in ("standard", "simplified"):
@@ -1718,7 +1790,7 @@ def sales_invoice_to_zatca_dict(
         if negate_return and qty_dec < _ZERO:
             qty_dec = abs(qty_dec)
         rate_dec = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
-        vat_rate = _extract_line_vat_rate(item, doc_default_rate)
+        vat_rate, rate_from_line = _line_vat_rate_and_source(item, doc_default_rate)
         ex_code = _get_attr_or_key(item, "custom_exemption_reason_code") or _get_attr_or_key(
             item, "exemption_reason_code"
         )
@@ -1766,6 +1838,12 @@ def sales_invoice_to_zatca_dict(
             "exemption_reason_code": ex_code,
             "exemption_reason_text": ex_text,
         }
+        if (resolved_mode == "neutral" and not rate_from_line
+                and (doc_default_rate is None or doc_default_rate == _ZERO) and tax_total != _ZERO):
+            # No rate found for the line while the totals carry VAT: send none rather than 0.00,
+            # so the branded neutral renderer refuses it (PR 678 round 1, M1). ERP-007 prints an
+            # absent rate as 0% exactly as before; ZATCA mode is untouched.
+            del line_dict["vat_rate"]
         if line_amount_dec is not None:
             line_dict["line_net_amount"] = _fmt_engine_total(line_amount_dec)
         # The engine's spread of a document discount onto this line, passed through as it is

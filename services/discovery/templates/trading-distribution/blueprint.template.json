@@ -23,7 +23,13 @@
     {"id": "finance.payment_entry", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
     {"id": "stock.transfer", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
     {"id": "stock.ledger", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
-    {"id": "compliance.zatca_sa", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}}
+    {"id": "compliance.zatca_sa", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.sales_overview", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.receivables_aging", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.payables_aging", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.stock_on_hand", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.vat_summary", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}},
+    {"id": "reports.my_orders", "versionRange": "^0.1.0", "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}}
   ],
   "entities": [{"$include": "parts/entities-1.json"}, {"$include": "parts/entities-2.json"}],
   "workflows": [{"$include": "parts/workflows.json"}],

@@ -50,11 +50,12 @@ REQUEST = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$
 RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/response"})
 
 WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice",
-          "post_payroll_journal", "record_payment")
+          "post_payroll_journal", "record_payment", "reverse_payroll_journal")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
 READS = ("read_employee_records",)  # 0.4.0 (GOV-095, ADR-0108): read only, no idempotency key, no effect
 PAYMENT_DIGEST = ("providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt", "invoiceRef")
-APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment")  # section 4.2 Approval column
+APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment",
+            "reverse_payroll_journal")  # section 4.2 Approval column
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
           "slow_commit", "grace_elapsed", "clock_advance", "approval_lapses"}
@@ -275,7 +276,8 @@ class TenantEngine:
                 "import_bank_statement": lambda: ("statement", inp["idempotencyKey"]),  # per attempt; lines are the natural keys
                 "submit_approved_invoice": lambda: ("invoice", inp["invoiceRef"]),
                 "post_payroll_journal": lambda: ("payroll", inp["payrollRunRef"]),
-                "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
+                "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"]),
+                "reverse_payroll_journal": lambda: ("reversal", inp["payrollRunRef"])}[op]()  # one reversal per journal
 
     def handle(self, req, inject=None):
         resp = self._handle(req, inject)
@@ -531,6 +533,20 @@ class TenantEngine:
             return self._err("reconcile_required")
         if nat in self.inflight or line_keys & set(self.inflight):
             return self._err("in_progress", retryable=True)
+        if op == "reverse_payroll_journal":  # the journal to reverse must be settled first (section 5.2)
+            target = ("payroll", inp["payrollRunRef"])
+            if target in self.locked:
+                return self._err("reconcile_required")
+            if target in self.inflight:
+                return self._err("in_progress", retryable=True)
+            # R4 (action-policy table section 4; AP-FIN-02 is the model row): the approval for this run, this date, this
+            # reason and the mirror lines the engine side builds from the journal it holds; no journal held, no digest
+            a = self.approvals.get(inp["approvalId"])
+            if self._held_journal(inp["payrollRunRef"]) is None \
+                    or not self._approval_passes(a, rerun, expiry_required=True) \
+                    or a["subjectRef"] != inp["payrollRunRef"] or a["digest"] != inp["expectedDigest"] \
+                    or a["digest"] != self._digest(op, inp) or not self._reversal_approver_eligible(a):
+                return self._err("approval_required")
         if op in ("submit_approved_invoice", "post_payroll_journal"):
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
             digest = inp.get("expectedDigest") or inp.get("sourceDigest")
@@ -670,6 +686,41 @@ class TenantEngine:
         need = self._payment_approvals_required(inp)
         return need is not None and len(approvers) >= need
 
+    def _held_journal(self, run):
+        """Section 5.2: the payroll journal this tenant holds for the run, posted through this contract and settled;
+        its input (lines, currency, posting date) is what the engine side mirrors. None when there is none."""
+        nat = ("payroll", run)
+        if nat in self.effects and self.effects[nat]["operation"] == "post_payroll_journal":
+            return self.inputs[nat]
+        return None
+
+    @staticmethod
+    def _mirror(lines):
+        """The reversing lines: each posted line with its debit and credit swapped, every other field kept, same order."""
+        return [{**ln, "debit": ln["credit"], "credit": ln["debit"]} for ln in lines]
+
+    @staticmethod
+    def _reversal_approver_eligible(a):
+        """Section 5.2, R4 (action-policy table sections 4 and 6; AP-FIN-02 is the model row), judged by the approval store
+        at the read from its own record: a human initiator; an approver who is a human holding `owner` and is not the
+        initiator; any further approver the same and a different person; no self-approval and no break-glass."""
+        def text(v):
+            return isinstance(v, str) and bool(v.strip())
+
+        ini = a.get("initiator")
+        if "breakGlass" in a or not isinstance(ini, dict) or ini.get("kind") != "user" or not text(ini.get("id")):
+            return False  # a reversal is a person's decision: never the platform, a service or an agent; never break-glass
+        approvers = [a.get("approver")] + ([a["secondApprover"]] if "secondApprover" in a else [])
+        for apr in approvers:
+            if not isinstance(apr, dict) or apr.get("kind") != "user" or not text(apr.get("id")):
+                return False
+            roles = apr.get("roleIds")
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles) or "owner" not in roles:
+                return False
+            if apr["id"] == ini["id"]:
+                return False  # R4: never self-approved, not even by the owner (Q-41)
+        return len({apr["id"] for apr in approvers}) == len(approvers)
+
     @staticmethod
     def _exact_numbers(node):
         """Section 4.2: a JSON number in the digested projection must be an integer of magnitude at most 2^53 - 1
@@ -697,6 +748,12 @@ class TenantEngine:
         elif op == "record_payment":
             # the operation is in the digest so an approval for another operation on the same payment never matches
             body = {"operation": op, **{k: inp[k] for k in PAYMENT_DIGEST if k in inp}}
+        elif op == "reverse_payroll_journal":
+            # built from the journal the engine side holds, never from the caller; the operation keeps the posting's own
+            # approval (same run, same subject) from ever matching a reversal (section 5.2)
+            held = self._held_journal(inp["payrollRunRef"])
+            body = {"operation": op, "payrollRunRef": inp["payrollRunRef"], "postingDate": inp["postingDate"],
+                    "reason": inp["reason"], "currency": held["currency"], "lines": self._mirror(held["lines"])}
         else:
             body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
         return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
@@ -728,6 +785,8 @@ class TenantEngine:
             one_sided = all((Decimal(ln["debit"]) > 0) != (Decimal(ln["credit"]) > 0) for ln in inp["lines"])
             if dr != cr or not one_sided:
                 return self._err("unbalanced_journal")
+        if op == "reverse_payroll_journal" and inp["postingDate"] < self._held_journal(inp["payrollRunRef"])["postingDate"]:
+            return self._err("invalid_request", params={"field": "/postingDate"})  # never dated before the journal it reverses
         return None
 
     def _apply(self, op, inp, op_id):
@@ -763,7 +822,8 @@ class TenantEngine:
             return {**base, "effectRefs": refs or [self._id("bst")], "items": items}
         if op == "record_payment":
             self.payloads[self.natural(op, inp)] = {f: inp.get(f) for f in ("amount", "currency", "partyRef", "invoiceRef")}
-        prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay"}[op]
+        prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay",
+                  "reverse_payroll_journal": "rev"}[op]
         return {**base, "effectRefs": [self._id(prefix)]}
 
 
@@ -971,7 +1031,7 @@ def test_error_has_no_free_text_and_binds_the_message_key():
 def test_mismatch_names_only_input_fields():
     enum = set(SCHEMA["$defs"]["error"]["properties"]["details"]["properties"]["mismatch"]["items"]["enum"])
     natural = {"reserve_stock": {"holdRef"}, "release_stock": {"reservationId"}, "submit_approved_invoice": {"invoiceRef"},
-               "post_payroll_journal": {"payrollRunRef"}}
+               "post_payroll_journal": {"payrollRunRef"}, "reverse_payroll_journal": {"payrollRunRef"}}
     for op, nat in natural.items():
         assert set(SCHEMA["$defs"][f"input_{op}"]["properties"]) - {"idempotencyKey"} - nat <= enum, op
     assert {"amount", "currency", "partyRef"} <= enum
@@ -1249,3 +1309,75 @@ def test_a_read_cursor_is_bound_to_the_principal_kind_and_id():
     resp = eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": nxt}, vf, 3))
     assert not resp["ok"] and resp["error"].get("params") == {"field": "/cursor"}
     assert eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": nxt}, vf, 4))["ok"]
+
+
+# ---------------------------------------------------------------- 6. the payroll journal reversal (0.5.0, GOV-096, ADR-0114)
+
+def test_reversal_input_carries_no_figures_and_no_free_text():
+    """Section 5.2: the caller names the run, the date and a closed reason; the engine side builds the lines itself, so no
+    amount, line or account can be sent, and no untrusted free text reaches the reversal."""
+    inp = SCHEMA["$defs"]["input_reverse_payroll_journal"]
+    assert set(inp["properties"]) == {"idempotencyKey", "payrollRunRef", "approvalId", "expectedDigest", "postingDate", "reason"}
+    assert inp["additionalProperties"] is False and set(inp["required"]) == set(inp["properties"])
+    assert set(inp["properties"]["reason"]["enum"]) == {"wrong_figures", "wrong_accounts", "wrong_cost_centres",
+                                                        "wrong_employees", "wrong_posting_date"}
+    assert "reverse_payroll_journal" in SCHEMA["$defs"]["writeOperation"]["enum"]
+
+
+def test_reversal_digest_is_the_mirror_of_the_held_journal():
+    """Section 5.2: the approval's digest is over the mirror entry of the posted journal (debit and credit swapped), with
+    the operation, run, date and reason; the posting's own approval and a digest over the unmirrored lines never match."""
+    post = next(s["input"] for v in VECTORS["vectors"] if v["id"] == "BO-C-078" for s in v["steps"]
+                if s["op"] == "post_payroll_journal")
+    approvals = {a["approvalId"]: a for a in VECTORS["state"]["approvals"]}
+
+    def body(lines, reason="wrong_figures"):
+        return {"operation": "reverse_payroll_journal", "payrollRunRef": post["payrollRunRef"], "postingDate": "2026-12-04",
+                "reason": reason, "currency": post["currency"], "lines": lines}
+    mirror = TenantEngine._mirror(post["lines"])
+    assert [(m["debit"], m["credit"]) for m in mirror] == [(p["credit"], p["debit"]) for p in post["lines"]]
+    assert approvals["APR-REV-1"]["digest"] == "sha256:" + hashlib.sha256(canonical(body(mirror))).hexdigest()
+    assert approvals["APR-REV-UNMIRRORED"]["digest"] == "sha256:" + hashlib.sha256(canonical(body(post["lines"]))).hexdigest()
+    assert approvals["APR-PAY-1"]["subjectRef"] == approvals["APR-REV-1"]["subjectRef"], "same subject: only the digest tells them apart"
+    assert len({approvals[k]["digest"] for k in ("APR-PAY-1", "APR-REV-1", "APR-REV-UNMIRRORED", "APR-REV-2")}) == 4
+
+
+def test_reversal_approval_is_r4():
+    """Section 5.2: one owner approver who is not the initiator, a human initiator, no break-glass, no self-approval."""
+    ok = {"initiator": {"kind": "user", "id": "u1"}, "approver": {"kind": "user", "id": "u2", "roleIds": ["owner"]}}
+    assert TenantEngine._reversal_approver_eligible(ok)
+    bad = [
+        {**ok, "initiator": {"kind": "system", "id": "payroll_service-fixture"}},
+        {**ok, "initiator": {"kind": "agent", "id": "agt_1"}},
+        {**ok, "approver": {"kind": "user", "id": "u1", "roleIds": ["owner"]}},
+        {**ok, "approver": {"kind": "agent", "id": "u2", "roleIds": ["owner"]}},
+        {**ok, "approver": {"kind": "user", "id": "u2", "roleIds": ["finance_approver"]}},
+        {**ok, "approver": {"kind": "user", "id": "u2", "roleIds": "owner"}},
+        {**ok, "breakGlass": {"reason": "month end"}},
+        {**ok, "breakGlass": None},
+        {**ok, "secondApprover": {"kind": "user", "id": "u2", "roleIds": ["owner"]}},
+        {**ok, "secondApprover": {"kind": "user", "id": "u1", "roleIds": ["owner"]}},
+        {"approver": ok["approver"]},
+        {"initiator": ok["initiator"]},
+    ]
+    assert not [b for b in bad if TenantEngine._reversal_approver_eligible(b)]
+
+
+def test_a_reversal_vector_pins_every_line_field_and_the_order():
+    """Section 5.2 item 1: an engine side that drops `costCentreRef` or `employeeRef` from the mirror, or reorders or
+    truncates the lines, must fail a vector: BO-C-084 reverses an uneven journal of three or more lines carrying both."""
+    vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-084")
+    lines = next(s["input"]["lines"] for s in vec["steps"] if s["op"] == "post_payroll_journal")
+    assert len(lines) >= 3 and len({ln["debit"] for ln in lines}) >= 3
+    assert any("costCentreRef" in ln for ln in lines) and any("employeeRef" in ln for ln in lines)
+    ok = next(s for s in vec["steps"] if s["op"] == "reverse_payroll_journal" and s["expect"]["ok"])
+    approved = {a["approvalId"]: a for a in VECTORS["state"]["approvals"]}[ok["input"]["approvalId"]]["digest"]
+    body = {"operation": "reverse_payroll_journal", "payrollRunRef": ok["input"]["payrollRunRef"],
+            "postingDate": ok["input"]["postingDate"], "reason": ok["input"]["reason"], "currency": "SAR"}
+
+    def digest(lines_):
+        return "sha256:" + hashlib.sha256(canonical({**body, "lines": lines_})).hexdigest()
+    mirror = TenantEngine._mirror(lines)
+    assert digest(mirror) == approved
+    dropped = [{k: v for k, v in ln.items() if k not in ("costCentreRef", "employeeRef")} for ln in mirror]
+    assert approved not in {digest(dropped), digest(mirror[::-1]), digest(mirror[:-1])}

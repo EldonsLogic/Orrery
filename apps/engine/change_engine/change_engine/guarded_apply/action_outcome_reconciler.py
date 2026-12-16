@@ -6,14 +6,20 @@ one (crash or outcome-write failure), is resolved only by an exact engine read-b
 by the admitted idempotency key; nothing here retries an effect or releases a claim.
 Each run appends its transitions to a keyed hash chain in one transaction, or refuses
 and writes nothing; every error fails closed.
+
+Q-558 (a): the stuck threshold is set per action and must be at least twice the handler
+deadline. Q-558 (c) and Q-428: each entry records the id of the key that sealed it, and a
+retired key verifies only the entries up to the last one it sealed.
 """
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import hmac
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
 import threading
+from types import MappingProxyType
 from typing import Callable
 
 from .action_policy_enforcer import canonical_json
@@ -24,7 +30,7 @@ _REASONS = frozenset({
     "recorded", "readback", "readback_pending", "readback_invalid", "readback_mismatch",
     "reader_error", "admission_unbound", "handler_in_flight", "outcome_conflict", "conflict_hold",
 })
-_COLUMNS = ("sequence", "tenant_id", "request_id", "state", "reason", "stuck", "timestamp", "mac")
+_COLUMNS = ("sequence", "tenant_id", "request_id", "state", "reason", "stuck", "timestamp", "key_id", "mac")
 _SEQUENCE_CHECK = "CHECK (sequence > 0)"
 
 
@@ -62,6 +68,26 @@ class _Entry:
     timestamp: datetime
 
 
+@dataclass(frozen=True)
+class RetiredJournalKey:
+    """A key retired by rotation, with the last entry it sealed (Q-428).
+
+    At rotation the host stops every reconciler, verifies the journal and records the
+    `last_sequence` and `last_mac` of the last entry this key sealed (the head, if this key
+    sealed it; a key that sealed nothing is not supplied), per database, and keeps them with
+    the key, outside the database. No call returns the seal yet: the host runs one last
+    `reconcile()` on the old key (it verifies first and must not be refused), stops, and reads
+    the head row from the journal; a verify-and-seal helper comes with the key service.
+    Verification refuses any entry under this key after `last_sequence`, and refuses the
+    journal unless the entry at `last_sequence` has this key id and exactly this MAC. The
+    key never appears in `repr`.
+    """
+
+    key: bytes = field(repr=False)
+    last_sequence: int
+    last_mac: str
+
+
 class ReconciliationRefused(Exception):
     """The run stopped before writing anything it could not prove."""
 
@@ -74,32 +100,69 @@ def _identifier(value: object) -> bool:
     return type(value) is str and 0 < len(value) <= 256 and bool(value.strip())
 
 
+def _journal_key(value: object) -> bool:
+    return type(value) is bytes and len(value) >= 32
+
+
+def _retired_key(value: object) -> bool:
+    return (type(value) is RetiredJournalKey and _journal_key(value.key)
+            and type(value.last_sequence) is int and value.last_sequence > 0
+            and type(value.last_mac) is str and len(value.last_mac) == 64
+            and all(c in "0123456789abcdef" for c in value.last_mac))
+
+
 class ActionOutcomeReconciler:
     """Reconcile one tenant's admitted actions against an injected, read-only engine view."""
 
     def __init__(
         self, path: str | Path, *, tenant_id: str,
         read_engine_state: Callable[[str, str, str], EngineReadback],
-        journal_key: bytes, clock: Callable[[], datetime], stuck_after: timedelta,
-        handler_deadline: timedelta,
+        journal_key: bytes, journal_key_id: str, clock: Callable[[], datetime],
+        stuck_after: Mapping[str, timedelta], handler_deadline: timedelta,
+        retired_journal_keys: Mapping[str, RetiredJournalKey] | None = None,
     ):
+        """`stuck_after` maps each action id to its stuck threshold (Q-558 (a)).
+
+        `journal_key` seals new entries under `journal_key_id`; `retired_journal_keys`
+        (key id to key and its last sealed entry) only verify entries sealed before a
+        rotation (Q-428). Every key must have different bytes.
+        """
         if not _identifier(tenant_id):
             raise ValueError("Reconciliation requires a bound tenant")
-        if type(journal_key) is not bytes or len(journal_key) < 32:
-            raise ValueError("Reconciliation requires a journal key of at least 32 bytes")
-        if type(stuck_after) is not timedelta or stuck_after <= timedelta(0):
-            raise ValueError("Reconciliation requires a positive stuck threshold")
-        if type(handler_deadline) is not timedelta or not timedelta(0) < handler_deadline < stuck_after:
-            raise ValueError("Reconciliation requires a positive handler deadline below the stuck threshold")
+        if not _journal_key(journal_key) or not _identifier(journal_key_id):
+            raise ValueError("Reconciliation requires a journal key of at least 32 bytes and its key id")
+        # Copy every mapping before checking it, so the caller cannot change it once accepted.
+        retired = {} if retired_journal_keys is None else (
+            dict(retired_journal_keys) if isinstance(retired_journal_keys, Mapping) else None)
+        if retired is None or not all(
+                _identifier(kid) and kid != journal_key_id and _retired_key(seal) for kid, seal in retired.items()):
+            raise ValueError("Reconciliation requires retired journal keys of at least 32 bytes under other key ids, "
+                             "each with its last sealed entry")
+        if len({journal_key, *(seal.key for seal in retired.values())}) != len(retired) + 1:
+            raise ValueError("Reconciliation requires a different key for each key id")
+        if type(handler_deadline) is not timedelta or handler_deadline <= timedelta(0):
+            raise ValueError("Reconciliation requires a positive handler deadline")
+        thresholds = dict(stuck_after) if isinstance(stuck_after, Mapping) else None
+        if not thresholds or not all(
+                _identifier(action) and type(after) is timedelta for action, after in thresholds.items()):
+            raise ValueError("Reconciliation requires a stuck threshold for each action")
+        try:
+            floor = 2 * handler_deadline
+        except OverflowError:
+            raise ValueError("Reconciliation requires a handler deadline it can double") from None
+        if any(after < floor for after in thresholds.values()):
+            raise ValueError("Reconciliation requires each stuck threshold to be at least twice the handler deadline")
         if not callable(read_engine_state) or not callable(clock):
             raise ValueError("Reconciliation requires an engine reader and a clock")
         self._store = ActionPolicyStore(path)  # Refuses non-durable storage.
         self._uri = Path(path).resolve().as_uri() + "?mode=rw"
         self._tenant = tenant_id
         self._read = read_engine_state
-        self._key = journal_key
+        self._key_id = journal_key_id
+        self._keys = MappingProxyType({**{kid: seal.key for kid, seal in retired.items()}, journal_key_id: journal_key})
+        self._seals = MappingProxyType({kid: (seal.last_sequence, seal.last_mac) for kid, seal in retired.items()})
         self._clock = clock
-        self._stuck_after = stuck_after
+        self._stuck_after = MappingProxyType(thresholds)
         self._handler_deadline = handler_deadline
         self._lock = threading.Lock()  # One run at a time per instance.
         with sqlite3.connect(self._uri, uri=True) as db:
@@ -110,7 +173,7 @@ class ActionOutcomeReconciler:
                     state TEXT NOT NULL CHECK (state IN ('applied', 'failed', 'unknown')),
                     reason TEXT NOT NULL,
                     stuck INTEGER NOT NULL CHECK (stuck IN (0, 1) AND (stuck = 0 OR state = 'unknown')),
-                    timestamp TEXT NOT NULL, mac TEXT NOT NULL
+                    timestamp TEXT NOT NULL, key_id TEXT NOT NULL, mac TEXT NOT NULL
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS action_outcome_reconciliation_terminal
                 ON action_outcome_reconciliation (tenant_id, request_id)
@@ -164,6 +227,7 @@ class ActionOutcomeReconciler:
             finally:
                 db.close()
             self._check_clock(admissions, now)  # Before any read-back or write.
+            self._check_thresholds(admissions, selected)
             planned = {}
             for rid in selected:
                 if not self._is_settled(rid):
@@ -191,6 +255,18 @@ class ActionOutcomeReconciler:
         if any(now < audit.timestamp for audit in admissions.values()) or any(
                 now < entry.timestamp for entry in self._latest.values()):
             raise ReconciliationRefused("clock_unavailable")
+
+    def _check_thresholds(self, admissions: dict[str, ActionAudit], selected: list[str]) -> None:
+        """Refuse the whole run when a request it would decide has no configured stuck threshold.
+
+        A request already journaled as final or in conflict needs no threshold, so removing
+        an action's setting never blocks the tenant on those entries. A request not yet
+        journaled final still needs one, even when its recorded outcome is final.
+        """
+        missing = tuple(rid for rid in selected if not self._is_settled(rid) and not (
+            type(admissions[rid].action_id) is str and admissions[rid].action_id in self._stuck_after))
+        if missing:
+            raise ReconciliationRefused("stuck_threshold_missing", missing)
 
     def _conflicts(self) -> list[str]:
         conflicts = []
@@ -239,12 +315,12 @@ class ActionOutcomeReconciler:
         planned: dict[str, tuple[str, str]], now: datetime,
     ) -> tuple[ReconciledOutcome, ...]:
         db = sqlite3.connect(self._uri, uri=True)
-        saved = (self._sequence, self._prev, dict(self._latest))
+        saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
         try:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 self._verify(db)  # Entries a concurrent run appended since the first check.
-                saved = (self._sequence, self._prev, dict(self._latest))
+                saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
                 self._check_clock(admissions, now)
                 for rid in self._conflicts():
                     self._insert(db, rid, "unknown", "outcome_conflict", True, now)
@@ -262,59 +338,77 @@ class ActionOutcomeReconciler:
                     elif state == "failed" and conflict_open:
                         state, reason = "unknown", "conflict_hold"
                     # Human floor: escalate once, never retry or release the claim.
-                    stuck = state == "unknown" and now - admissions[rid].timestamp >= self._stuck_after
+                    stuck_after = self._stuck_after[admissions[rid].action_id]  # Checked before any read-back.
+                    stuck = state == "unknown" and now - admissions[rid].timestamp >= stuck_after
                     if latest is None or state in _TERMINAL or reason != latest.reason or (stuck and not latest.stuck):
                         self._insert(db, rid, state, reason, stuck, now)
                     results.append(ReconciledOutcome(self._tenant, rid, state, reason, stuck))
             return tuple(results)
         except sqlite3.IntegrityError:
-            self._sequence, self._prev, self._latest = saved
+            self._sequence, self._prev, self._prev_key_id, self._latest = saved
             raise ReconciliationRefused("journal_tampered") from None
         except Exception:
-            self._sequence, self._prev, self._latest = saved
+            self._sequence, self._prev, self._prev_key_id, self._latest = saved
             raise
         finally:
             db.close()
 
     def _insert(self, db: sqlite3.Connection, rid: str, state: str, reason: str, stuck: bool, now: datetime) -> None:
         sequence = self._sequence + 1
-        fields = (self._tenant, rid, state, reason, int(stuck), now.isoformat())
+        fields = (self._tenant, rid, state, reason, int(stuck), now.isoformat(), self._key_id)
         mac = self._mac(sequence, fields)
-        db.execute("INSERT INTO action_outcome_reconciliation VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO action_outcome_reconciliation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (sequence, *fields, mac))
-        self._sequence, self._prev = sequence, mac
+        self._sequence, self._prev, self._prev_key_id = sequence, mac, self._key_id
         self._latest[rid] = _Entry(state, reason, stuck, now)
 
     def _reset(self) -> None:
-        self._sequence, self._prev = 0, ""
+        self._sequence, self._prev, self._prev_key_id = 0, "", None
         self._latest: dict[str, _Entry] = {}
 
     def _mac(self, sequence: int, fields: tuple) -> str:
-        tenant_id, request_id, state, reason, stuck, timestamp = fields
+        """HMAC with the key the entry's own key id names; the key id is inside the MAC."""
+        tenant_id, request_id, state, reason, stuck, timestamp, key_id = fields
         body = canonical_json({
             "prev": self._prev, "sequence": sequence, "tenant_id": tenant_id, "request_id": request_id,
-            "state": state, "reason": reason, "stuck": stuck, "timestamp": timestamp,
+            "state": state, "reason": reason, "stuck": stuck, "timestamp": timestamp, "key_id": key_id,
         })
-        return hmac.new(self._key, body, sha256).hexdigest()
+        return hmac.new(self._keys[key_id], body, sha256).hexdigest()
 
     def _verify(self, db: sqlite3.Connection) -> None:
         """Check the chain across every tenant's entries; act only on this tenant's.
 
         Every row in the table is verified in sequence order from 1..n, so a gap,
         a duplicate, a sequence <= 0 or a shrinkage from an earlier check is refused.
+        Each row is checked with the key its key id names. Each id is one unbroken run,
+        an id never returns once the chain left it, and nothing follows the current key's
+        run. A retired key verifies only rows up to its sealed `last_sequence`, and the row
+        there must carry its id and sealed MAC, so a leaked retired key cannot add or replace
+        a later entry, and the journal cannot be cut back below a seal. Deleting the newest
+        entries after the newest seal needs no key and a fresh instance cannot detect it;
+        the external head anchor (design note section 7 item 6) closes that.
         """
         floor = self._sequence
-        saved = (self._sequence, self._prev, dict(self._latest))
+        saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
         self._reset()
+        used: set[object] = set()
+        sealed: set[str] = set()
         try:
             rows = db.execute(
-                "SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, mac "
+                "SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, key_id, mac "
                 "FROM action_outcome_reconciliation ORDER BY sequence"
             ).fetchall()
-            for sequence, tenant_id, request_id, state, reason, stuck, timestamp, mac in rows:
-                fields = (tenant_id, request_id, state, reason, stuck, timestamp)
+            for sequence, tenant_id, request_id, state, reason, stuck, timestamp, key_id, mac in rows:
+                fields = (tenant_id, request_id, state, reason, stuck, timestamp, key_id)
+                if key_id != self._prev_key_id:
+                    if key_id in used or self._prev_key_id == self._key_id:
+                        raise ReconciliationRefused("journal_tampered")
+                    used.add(key_id)
                 if (sequence != self._sequence + 1
-                        or not all(type(v) is str for v in (tenant_id, request_id, state, reason, timestamp, mac))
+                        or not all(type(v) is str
+                                   for v in (tenant_id, request_id, state, reason, timestamp, key_id, mac))
+                        or key_id not in self._keys
+                        or (key_id in self._seals and sequence > self._seals[key_id][0])
                         or reason not in _REASONS or type(stuck) is not int or stuck not in (0, 1)
                         or not hmac.compare_digest(mac.encode(), self._mac(sequence, fields).encode())):
                     raise ReconciliationRefused("journal_tampered")
@@ -324,11 +418,15 @@ class ActionOutcomeReconciler:
                     instant = None
                 if not valid_instant(instant):
                     raise ReconciliationRefused("journal_tampered")
-                self._sequence, self._prev = sequence, mac
+                if key_id in self._seals and sequence == self._seals[key_id][0]:
+                    if not hmac.compare_digest(mac.encode(), self._seals[key_id][1].encode()):
+                        raise ReconciliationRefused("journal_tampered")
+                    sealed.add(key_id)
+                self._sequence, self._prev, self._prev_key_id = sequence, mac, key_id
                 if tenant_id == self._tenant:
                     self._latest[request_id] = _Entry(state, reason, bool(stuck), instant)
-            if self._sequence < floor:
+            if self._sequence < floor or sealed != set(self._seals):  # A sealed entry is missing.
                 raise ReconciliationRefused("journal_tampered")
         except Exception:
-            self._sequence, self._prev, self._latest = saved
+            self._sequence, self._prev, self._prev_key_id, self._latest = saved
             raise

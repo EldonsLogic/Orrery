@@ -163,3 +163,11 @@ try:
 finally:
     sys.setswitchinterval(old_switch)
 assert not errors, errors
+
+# 18. Monogram letter is the first letter or digit (PR #671 review M4): bidi and zero-width controls, quotes and emoji
+# are skipped; NFC first, so a decomposed Arabic letter keeps its hamza; no letter or digit at all falls back to "?".
+# The web preview (web/app/src/settings/branding/favicon.ts, monogramLetter) applies the same rule.
+seen = []
+for nm in ["‏Nile", "​‮Nile", "\"Nile\"", "\U0001F1EA\U0001F1ECNile", "\U0001F600", "أbc", "7 Seas", "!!!"]:
+    T.build_tenant_icons(nm, PRIMARY, glyph=spy)
+assert seen == ["N", "N", "N", "N", "?", "أ", "7", "?"], seen

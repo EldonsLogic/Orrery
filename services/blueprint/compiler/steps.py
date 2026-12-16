@@ -63,8 +63,9 @@ def _step(kind: str, subject: dict, pointer: str, impact: str, params: dict, sou
             "params": params, "sourceOps": [source]}
 
 
-def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]]:
-    """(steps sorted and numbered, skippedOps sorted, issues for ops no rule covers)."""
+def steps_from_ops(ops: list[dict], *, backward: bool = False) -> tuple[list[dict], list[dict], list[Issue]]:
+    """(steps sorted and numbered, skippedOps sorted, issues for ops no rule covers). `backward`: the 0.4.0 order with
+    backward references only (backward.py, ADR-0115)."""
     steps, skipped, issues = [], [], []
     for op in ops:
         path, pointer = op["path"], op["pointer"]
@@ -84,11 +85,14 @@ def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]
                                {"definition": copy.deepcopy(op["after"])}, pointer))
         else:
             issues.append(Issue("CMP-ART-001", pointer, "no compile rule covers this Blueprint operation"))
+    if backward:
+        from .backward import detach
+        steps = detach(steps)
     # Contract 9.4 orders by (phase, pointer, kind); several settings.set steps share one subject pointer, so the
     # property breaks the tie (ADR-0057 Q-51).
     steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"],
                               s["params"]["property"] if s["kind"] == "settings.set" else ""))
-    steps, cycles = order_by_links(steps)
+    steps, cycles = order_by_links(steps, backward=backward)
     issues += cycles
     for i, s in enumerate(steps, 1):
         s["seq"] = i
@@ -104,21 +108,26 @@ def builtin_entities() -> frozenset[str]:
     return frozenset(doc["entities"])
 
 
-def _edges(by_id: dict) -> tuple[list[tuple], list[tuple]]:
+def _edges(by_id: dict, builtin_soft: bool = False) -> tuple[list[tuple], list[tuple]]:
     """(hard, soft) edges among the entities of `by_id`, each (pointer, target, entity, element id): the target must
     come before the entity. Hard: a field of type `link`, which the adapter creates with the entity. Soft: a relation, an
     ordering preference only, because the adapter does not create inline relations on entity.add (#391 review). A
-    self-link, a link outside the group and a link into a built-in type add no edge."""
+    self-link, a link outside the group and a link into a built-in type add no edge; with `builtin_soft` (0.4.0,
+    ADR-0115) a link into a built-in type is a soft edge, so it points backward unless that would close a cycle."""
     hard, soft = [], []
     for e, s in by_id.items():
         d = s["params"]["definition"]
         if not isinstance(d, dict):
             continue
-        into = set(by_id) - builtin_entities() - {e}
-        for coll, out in (("fields", hard), ("relations", soft)):
+        into = set(by_id) - {e}
+        for coll in ("fields", "relations"):
             for el in d.get(coll) or []:
                 if isinstance(el, dict) and isinstance(el.get("target"), str) and el["target"] in into \
                         and (coll == "relations" or el.get("type") == "link"):
+                    builtin = el["target"] in builtin_entities()
+                    if builtin and not builtin_soft:
+                        continue
+                    out = hard if coll == "fields" and not builtin else soft
                     out.append((f"{s['pointer']}/{coll}/{_esc(el.get('id'))}", el["target"], e, el.get("id")))
     return sorted(hard), sorted(soft)
 
@@ -276,13 +285,13 @@ def _split(step: dict, links: list[tuple]) -> list[dict]:
     return out
 
 
-def _topo(group: list[dict], dependants_first: bool) -> list[dict]:
+def _topo(group: list[dict], dependants_first: bool, builtin_soft: bool = False) -> list[dict]:
     """Kahn's algorithm over the edges among `group` (_edges, _graph), ties by pointer. A hard cycle left here (a
     quarantine, or a restore) is broken at the smallest remaining pointer."""
     by_id = {s["subject"]["id"]: s for s in group}
     if len(by_id) != len(group):  # a duplicate subject: leave the order alone, CMP-ART-006 refuses it
         return group
-    before = _graph(by_id, *_edges(by_id))
+    before = _graph(by_id, *_edges(by_id, builtin_soft))
     after = before if not dependants_first else {e: {t for t in by_id if e in before[t]} for e in by_id}
     need = {e: sum(e in a for a in after.values()) for e in by_id}
     ptr = {e: by_id[e]["pointer"] for e in by_id}
@@ -304,17 +313,19 @@ def _topo(group: list[dict], dependants_first: bool) -> list[dict]:
     return order
 
 
-def order_by_links(steps: list[dict], *, restores: bool = False) -> tuple[list[dict], list[Issue]]:
+def order_by_links(steps: list[dict], *, restores: bool = False, backward: bool = False) -> tuple[list[dict], list[Issue]]:
     """BPL-051 (Q-691, ADR-0075): reorder the entity.add steps (phase 4) so every Link target is created before the
     entities that link to it, and the entity.quarantine steps (phase 16) so dependants go first. `steps` must already
     be in the 9.4 sort order; every other step keeps its place. A hard Link cycle among new entities is split: its
     closing Link fields (_closing_links) move to a later field.add, so the compile never refuses for a cycle. A
     quarantine cycle is broken by pointer, as quarantine keeps the stored entity; so is an add cycle when `restores`
     (an inverse, whose entity.add steps only re-activate entities the forward quarantined: the stored types still
-    exist, so their Links resolve in any order). Returns (steps, issues); no Link graph refuses, so issues is empty."""
+    exist, so their Links resolve in any order). Returns (steps, issues); no Link graph refuses, so issues is empty.
+    `backward` (0.4.0, ADR-0115): an inverse's cycle is split too, and locations are ordered parent first."""
     out = list(steps)
     adds = {s["subject"]["id"]: s for s in out if s["kind"] == "entity.add"}
-    links = _closing_links(adds) if not restores and len(adds) == sum(s["kind"] == "entity.add" for s in out) else []
+    links = _closing_links(adds) if (not restores or backward) and \
+        len(adds) == sum(s["kind"] == "entity.add" for s in out) else []
     if links:
         by_entity: dict[str, list[tuple]] = {}
         for link in links:
@@ -325,8 +336,11 @@ def order_by_links(steps: list[dict], *, restores: bool = False) -> tuple[list[d
         out.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"]))  # stable: settings.set keep their property order
     for kind, dependants_first in (("entity.add", False), ("entity.quarantine", True)):
         idx = [i for i, s in enumerate(out) if s["kind"] == kind]
-        for i, s in zip(idx, _topo([out[i] for i in idx], dependants_first)):
+        for i, s in zip(idx, _topo([out[i] for i in idx], dependants_first, backward)):
             out[i] = s
+    if backward:
+        from .backward import order_locations
+        out = order_locations(out)
     return out, []
 
 

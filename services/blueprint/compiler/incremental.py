@@ -241,8 +241,8 @@ def _coalesce(step: dict, path: list, spec: tuple, base: dict, target: dict, pro
     return True
 
 
-def steps_from_diff(d: dict, base: dict, target: dict, *, restores: bool = False) -> tuple[list[dict], list[dict],
-                                                                                         list[Issue]]:
+def steps_from_diff(d: dict, base: dict, target: dict, *, restores: bool = False,
+                    backward: bool = False) -> tuple[list[dict], list[dict], list[Issue]]:
     """(steps sorted and numbered, skippedOps sorted, issues). Ops with the same (kind, pointer) coalesce into one step
     whose sourceOps lists them all (settings.set: same property). `restores` is true for an inverse, whose adds bring
     back what the forward quarantined."""
@@ -282,8 +282,12 @@ def steps_from_diff(d: dict, base: dict, target: dict, *, restores: bool = False
             issues.append(Issue("CMP-ART-001", s["pointer"] + prop, "precision change not yet supported by the adapter"))
         s["ddlImpact"] = "additive" if kind in ADDITIVE else "semantic" if prop in SEMANTIC.get(kind, ()) else "none"
         s["reversible"] = irreversible_reason(s) is None
-    steps = sorted(by_key.values(), key=lambda s: (s["phase"], s["pointer"], s["kind"], s["params"].get("property", "")))
-    steps, cycles = order_by_links(steps, restores=restores)  # BPL-051: targets added first, dependants removed first
+    steps = list(by_key.values())
+    if backward:  # 0.4.0 (ADR-0115): relations and workflow links leave entity.add, 0.4.0 phases
+        from .backward import detach
+        steps = detach(steps)
+    steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"], s["params"].get("property", "")))
+    steps, cycles = order_by_links(steps, restores=restores, backward=backward)  # BPL-051: targets added first, dependants removed first
     issues += cycles
     for i, s in enumerate(steps, 1):
         s["seq"] = i

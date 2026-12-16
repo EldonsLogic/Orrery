@@ -27,6 +27,7 @@ from gateway import (  # noqa: E402
     GatewayContext,
     GatewayMeter,
     MeteredGatewayRouter,
+    ModelCallRefused,
     ModelCallRequest,
     ModelRate,
     ModelRoute,
@@ -353,19 +354,23 @@ class MeteringAndIsolationTests(unittest.TestCase):
         self.assertEqual(transport_calls, 1)
         self.assertEqual(res.metering.cost_micro_usd, 480_000)
 
-        # Next call that overshoots remaining 20k budget is committed (say 60k) -> ledger hits 540k
-        # Wait: precheck passes since est=0 and 480k < 500k; then subsequent call MUST be rejected
-        router.execute(
-            ctx,
-            ModelCallRequest(tier="small", purpose="build", payload={"prompt": "overflow"}),
-        )
-        self.assertEqual(meter.tenant_summary("t_routed").totals.cost_micro_usd, 960_000)
+        # PLT-011 fix round 1 (M1): a zero estimate under a cap is refused before dispatch, so it can no longer
+        # overshoot the cap (it used to pass and take the ledger to 960k); an estimate that does not fit the
+        # remaining 20k is refused by the hold.
+        with self.assertRaises(ModelCallRefused) as err:
+            router.execute(
+                ctx,
+                ModelCallRequest(tier="small", purpose="build", payload={"prompt": "overflow"}),
+            )
+        self.assertEqual((err.exception.code, err.exception.reservation_released), ("invalid_request", True))
         with self.assertRaises(BudgetExceededError):
             router.execute(
                 ctx,
-                ModelCallRequest(tier="small", purpose="build", payload={"prompt": "blocked"}),
+                ModelCallRequest(tier="small", purpose="build", payload={"prompt": "blocked"},
+                                 estimated_input_tokens=10_000, estimated_output_tokens=10_000),
             )
-        self.assertEqual(transport_calls, 2)
+        self.assertEqual(meter.tenant_summary("t_routed").totals.cost_micro_usd, 480_000)
+        self.assertEqual(transport_calls, 1)
 
 
 class CliAndContractConformanceTests(unittest.TestCase):

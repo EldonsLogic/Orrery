@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending (Tier 3 auth ADR: the partner's review and a security review per AGENTS.md)
+Approved by: Eldon accepted it on 2026-12-10, including the recommended answers under "Open questions before Accepted" ("Accept", said in chat to his coordinator; recorded in [the session log](../log/2026-12-10-eldon-claude-code-record-decisions.md)). Pending: the partner's review and a security review per AGENTS.md (Tier 3 auth ADR); status stays Proposed until then.
 
 ## Context
 The identity core (`services/control-plane/identity/service.py`) can revoke a membership's sessions, end every session of a person, suspend or remove a membership and suspend a tenant. Each method says "callers authorise first", and nothing in the core checks the caller (Q-155 LOW-14). [ADR-0007](ADR-0007-identity.md) does not say who may call them (Q-149). Q-149 was answered on 2026-11-26 (Eldon, delegated, safest option) and asked for a new ADR that extends ADR-0007 rather than an edit. This record writes that answer down. SEC-026 (this PR) adds the single-use, action-bound step-up grant (ADR-0047 F2) that the rules below depend on.
@@ -18,6 +18,8 @@ The identity core (`services/control-plane/identity/service.py`) can revoke a me
 8. **Where it is enforced.** The checks live in the identity core next to the methods they guard, not only at the gateway, so that every caller gets them. Until that code lands, these methods stay internal. No route may call them (Q-155).
 
 ## Open questions before Accepted, with Eldon's recommended answers (line-by-line on #651, 2026-12-09; the partner has not answered)
+Eldon accepted all four answers below on 2026-12-10. The partner has not answered.
+
 - **Acting on an owner.** Only an owner may revoke an owner's sessions, or suspend or remove an owner. An `is_admin` member who is not an owner may act only on non-owners. This narrows items 2 and 3.
 - **Last-owner guard.** The guard in item 3 is one atomic check in the store (count the active owners and write in one transaction or conditional write), so two owners removing each other at the same moment cannot both pass.
 - **Urgent suspension.** Keep two staff admins for every tenant suspension, as item 4 says. Whether a short emergency hold by one admin, confirmed later by a second, is wanted is a separate decision; until it is made, there is none.

@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 
-Source: [../research/03-regulations.md](../research/03-regulations.md) (prepared 2026-11-04; all source access dates 2026-11-04). NOT legal advice. Evidence labels from the research: VERIFIED-OFFICIAL, SECONDARY (treat as UNVERIFIED), UNVERIFIED. Rows below keep the research ID. "Status" = our evidence state, not our implementation state (implementation tracked in [../PLAN.md](../PLAN.md)). Many official PDFs could not be parsed in the research.
+Source: [../research/03-regulations.md](../research/03-regulations.md) (prepared 2026-11-04; all source access dates 2026-11-04). NOT legal advice. Evidence labels from the research: VERIFIED-OFFICIAL, SECONDARY (treat as UNVERIFIED), UNVERIFIED. Rows below keep the research ID. "Status" = our evidence state, not our implementation state (implementation tracked in [../PLAN.md](../PLAN.md)). Many official PDFs could not be parsed in the research. The KSA and UAE rows were re-verified on 2026-12-10 in [../research/cmp-001-reverification.md](../research/cmp-001-reverification.md) (CMP-001); its status per row wins over the Status column below.
 
 ## KSA
 | ID | Area | Requirement (short) | Source (accessed 2026-11-04) | Effect on product | v1 must-have | Status |

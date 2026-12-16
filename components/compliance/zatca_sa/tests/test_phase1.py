@@ -589,6 +589,13 @@ class TestMandatoryFieldsAndTime(unittest.TestCase):
             with self.assertRaises(ZatcaValidationError):
                 generate_phase1_invoice(self.base(**overrides))
 
+    def test_zone_must_be_an_exact_company_zone_name(self):
+        """The country pack rule (CMP-026): `localtime` would follow the server's setting; names are not trimmed."""
+        for name in ("localtime", "posixrules", "Factory", " Asia/Riyadh", "Asia/Riyadh ", "asia/riyadh",
+                     "posix/Asia/Riyadh", "right/Asia/Riyadh", 3):
+            with self.subTest(name=name), self.assertRaises(ZatcaValidationError):
+                generate_phase1_invoice(self.base(timezone=name))
+
     def test_arabic_seller_name_over_255_bytes_fails(self):
         """Arabic letters are 2 bytes in UTF-8, so 128 of them exceed the 1-byte TLV length."""
         data = self.base()

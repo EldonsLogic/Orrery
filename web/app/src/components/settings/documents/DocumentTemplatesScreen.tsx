@@ -62,9 +62,9 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
 
   return (
     <section aria-labelledby="documents-title" className={styles.page}>
-      <header>
-        <h1 id="documents-title">{t('title')}</h1>
-        <p>{t('intro')}</p>
+      <header className={styles.title}>
+        <h1 id="documents-title" className={styles.heading}>{t('title')}</h1>
+        <p className={styles.muted}>{t('intro')}</p>
       </header>
       <nav aria-label={t('list')}>
         <ul className={styles.kinds}>
@@ -78,7 +78,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
         </ul>
       </nav>
       <div className={styles.layout}>
-        <Stack>
+        <div className={styles.controls}>
           <Card as="section" aria-label={t('settings')}>
             <Stack>
               <Select label={t('logo.label')} value={cur.logoPosition} disabled={!editable} onChange={(e) => ctrl.edit({ logoPosition: e.target.value as LogoPlacement })}>
@@ -105,20 +105,37 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             </Stack>
           </Card>
           <Card as="section" aria-labelledby="documents-locked">
-            <h2 id="documents-locked">{t('locked.title')}</h2>
-            <p>{t('locked.note')}</p>
-            <ul className={styles.locked}>
-              {regions.map((r) => (
-                <li key={r} data-locked-region={r}>
-                  {t(`regions.${r}`)} <span className={styles.lock}>{t('locked.badge')}</span>
-                </li>
-              ))}
-            </ul>
+            <Stack>
+              <h2 id="documents-locked" className={styles.subTitle}>{t('locked.title')}</h2>
+              <p className={styles.muted}>{t('locked.note')}</p>
+              <ul className={styles.locked}>
+                {regions.map((r) => (
+                  <li key={r} data-locked-region={r}>
+                    {t(`regions.${r}`)} <span className={styles.lock}>{t('locked.badge')}</span>
+                  </li>
+                ))}
+              </ul>
+            </Stack>
           </Card>
-        </Stack>
-        <section aria-labelledby="documents-preview">
-          <h2 id="documents-preview">{t('preview.title')}</h2>
-          <p>{t('preview.note')}</p>
+          <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
+          {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
+          {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
+          <div className={styles.actions}>
+            <Button onClick={() => void ctrl.save()} loading={status === 'saving'} disabled={!editable || !ctrl.valid()}>
+              {status === 'saving' ? t('saving') : t('save')}
+            </Button>
+          </div>
+          <div aria-live="polite">
+            {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
+            {status === 'forbidden' ? <Alert tone="danger">{t('errForbidden')}</Alert> : null}
+            {status === 'invalid' ? <Alert tone="danger">{t('errInvalid')}</Alert> : null}
+            {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}
+          </div>
+        </div>
+        {/* Focusable because it scrolls on short screens (WCAG 2.1.1). */}
+        <section aria-labelledby="documents-preview" className={styles.preview} tabIndex={0}>
+          <h2 id="documents-preview" className={styles.subTitle}>{t('preview.title')}</h2>
+          <p className={styles.muted}>{t('preview.note')}</p>
           <div className={styles.paper} data-accent={cur.accentOnDocuments && kind !== 'tax_invoice' ? 'on' : 'off'} role="group" aria-label={t(`kinds.${kind}`)}>
             {regions.map((r) => (
               <div key={r} data-locked-region={r} className={r === 'header' ? styles.header : r === 'lines' ? styles.lines : styles.region}>
@@ -133,22 +150,8 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
               </div>
             ))}
           </div>
+          {cur.accentOnDocuments && kind === 'tax_invoice' ? <p className={styles.muted}>{t('preview.accentLocked')}</p> : null}
         </section>
-      </div>
-      {cur.accentOnDocuments && kind === 'tax_invoice' ? <p>{t('preview.accentLocked')}</p> : null}
-      <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
-      {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
-      {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
-      <div className={styles.actions}>
-        <Button onClick={() => void ctrl.save()} loading={status === 'saving'} disabled={!editable || !ctrl.valid()}>
-          {status === 'saving' ? t('saving') : t('save')}
-        </Button>
-      </div>
-      <div aria-live="polite">
-        {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
-        {status === 'forbidden' ? <Alert tone="danger">{t('errForbidden')}</Alert> : null}
-        {status === 'invalid' ? <Alert tone="danger">{t('errInvalid')}</Alert> : null}
-        {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}
       </div>
     </section>
   );

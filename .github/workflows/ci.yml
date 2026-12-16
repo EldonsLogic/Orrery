@@ -112,3 +112,7 @@ jobs:
         run: |
           BASE_SHA=$(git merge-base "$BASE_SHA" "$HEAD_SHA")  # diff against the branch point, not the moved main
           python3 scripts/check_pr_trail.py --base "$BASE_SHA" --head "$HEAD_SHA"
+      - name: Market-release tag guard (a tag edit needs a logged line citing an Accepted ADR that states the row's tag, GOV-092)
+        run: |
+          git fetch --no-tags origin main
+          python3 scripts/phase_exit_check.py --tag-guard

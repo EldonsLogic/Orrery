@@ -48,9 +48,13 @@ How the platform handles dates, weeks, working time, fiscal years, numbers and t
 - A change of fiscal year type is a rigid-zone change: team review, and it only applies to future periods.
 
 ## Time zones
-- Store UTC; display in `locale.timezone` (IANA: Asia/Riyadh, Asia/Dubai, Africa/Cairo).
-- KSA, UAE and Qatar have no daylight saving (Qatar UNVERIFIED). Egypt reintroduced daylight saving in 2023 (UNVERIFIED, confirm and watch for changes); rely on the IANA tz database, updated through the normal dependency path, and test around transitions.
+- Store UTC; display in `locale.timezone` (IANA: Asia/Riyadh, Asia/Dubai, Africa/Cairo, Asia/Qatar).
+- KSA, UAE and Qatar have no daylight saving (Qatar UNVERIFIED).
+- Egypt daylight saving, verified from an official source: under Law No. 24 of 2023 the legal time is 60 minutes ahead from the last Friday of April to the end of the last Thursday of October each year ([Egyptian Cabinet, quoting the law](https://www.cabinet.gov.eg/News/Details/72013), page dated 2023-10-26, accessed 2026-12-10). The Official Gazette text was not read, later amendments were not searched in an official source, and a lawyer confirms before this drives scope (RULES 33).
+- The IANA tz database (tested with 2026f) moves Cairo clocks at 00:00 and 24:00, so 00:00 to 00:59 on that Friday does not happen and 23:00 to 23:59 on that Thursday happens twice. The exact clock times are the tz maintainers' stated assumption ([tzdb `africa` file](https://data.iana.org/time-zones/tzdb/africa), accessed 2026-12-10).
+- Rely on the IANA tz database, updated through the normal dependency path (restart services after an update), never on hand-coded offsets, and test around transitions.
 - "Today" for a document is the company's local date, not UTC.
+- Code (CMP-026): `components/compliance/company_calendar/timezones.py` has `to_local`, `business_date` and `to_utc`. It refuses unknown zones, naive or non-UTC instants and skipped local times, and asks the caller which one is meant for a repeated local time.
 
 ## Tests and evals
 | Area | Cases |

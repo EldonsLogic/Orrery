@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:business-operations:0.4.0",
-  "version": "0.4.0",
+  "$id": "urn:platform:contract:business-operations:0.5.0",
+  "version": "0.5.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
-  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100; 0.3.0: DSC-033, ADR-0105; 0.4.0: GOV-095, ADR-0108). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
+  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100; 0.3.0: DSC-033, ADR-0105; 0.4.0: GOV-095, ADR-0108; 0.5.0: GOV-096, ADR-0114). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
   "$defs": {
     "semver": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
@@ -71,9 +71,10 @@
         "record_payment",
         "get_outcome",
         "reconcile_unknown",
-        "read_employee_records"
+        "read_employee_records",
+        "reverse_payroll_journal"
       ],
-      "description": "The closed list of operations. There is no generic or batch write; a new business operation, read or write, needs a minor version and an ADR. read_employee_records (0.4.0, ADR-0108) is read only: no idempotency key, no effect, never a lookup target."
+      "description": "The closed list of operations. There is no generic or batch write; a new business operation, read or write, needs a minor version and an ADR. read_employee_records (0.4.0, ADR-0108) is read only: no idempotency key, no effect, never a lookup target. reverse_payroll_journal (0.5.0, ADR-0114) reverses one payroll journal posted through this contract; there is no generic reversal."
     },
     "writeOperation": {
       "enum": [
@@ -82,7 +83,8 @@
         "import_bank_statement",
         "submit_approved_invoice",
         "post_payroll_journal",
-        "record_payment"
+        "record_payment",
+        "reverse_payroll_journal"
       ]
     },
     "serviceId": {
@@ -279,6 +281,23 @@
         "invoiceRef": {"$ref": "#/$defs/ref"}
       }
     },
+    "input_reverse_payroll_journal": {
+      "type": "object",
+      "required": ["idempotencyKey", "payrollRunRef", "approvalId", "expectedDigest", "postingDate", "reason"],
+      "additionalProperties": false,
+      "description": "Section 5.2 (ADR-0114). Names the payroll journal by its run; carries no line, amount, account or free text: the engine side builds the mirror entry from the journal it holds.",
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "payrollRunRef": {"$ref": "#/$defs/ref", "description": "The run of the payroll journal to reverse, posted through post_payroll_journal in this tenant; one reversal per journal."},
+        "approvalId": {"$ref": "#/$defs/ref"},
+        "expectedDigest": {
+          "$ref": "#/$defs/sha256",
+          "description": "The approved digest: sha256 of the RFC 8785 JSON of {operation, payrollRunRef, postingDate, reason, currency, lines}, where currency and lines (the posted lines with debit and credit swapped) come from the journal the engine side holds; the engine side recomputes it (contract section 5.2)."
+        },
+        "postingDate": {"$ref": "#/$defs/date"},
+        "reason": {"enum": ["wrong_figures", "wrong_accounts", "wrong_cost_centres", "wrong_employees", "wrong_posting_date"]}
+      }
+    },
     "input_get_outcome": {
       "type": "object",
       "required": ["idempotencyKey", "operation"],
@@ -376,6 +395,10 @@
         {
           "if": {"properties": {"operation": {"const": "read_employee_records"}}},
           "then": {"properties": {"input": {"$ref": "#/$defs/input_read_employee_records"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "reverse_payroll_journal"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_reverse_payroll_journal"}}}
         }
       ]
     },

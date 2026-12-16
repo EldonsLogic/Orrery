@@ -1,0 +1,159 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NextIntlClientProvider } from 'next-intl';
+import { describe, expect, it } from 'vitest';
+import ar from '../../../messages/ar.json';
+import en from '../../../messages/en.json';
+import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
+import { boms, items, manufacturing, maySee, operations, workOrders, workOrderStatuses, workstations } from './fixture';
+import { BomList, BomRecord, WorkOrderList, WorkOrderRecord } from './ManufacturingViews';
+import { SideNav } from '../shell/SideNav';
+import { fixtureSession } from '../../lib/session';
+
+const render = (locale: 'ar' | 'en', el: ReactElement) =>
+  renderToStaticMarkup(
+    <NextIntlClientProvider locale={locale} messages={{ manufacturing: locale === 'ar' ? ar.manufacturing : en.manufacturing }} timeZone="UTC" onError={(e) => { throw e; }}>
+      {el}
+    </NextIntlClientProvider>,
+  );
+const entries = (o: unknown, p = ''): Array<[string, string]> =>
+  Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
+    typeof v === 'object' && v !== null ? entries(v, `${p}${k}.`) : [[`${p}${k}`, String(v)] as [string, string]],
+  );
+const ids = (list: ReadonlyArray<{ id: string }>) => list.map((x) => x.id);
+
+describe('manufacturing fixture follows the BPL-054 contract', () => {
+  const m = contract.modules.manufacturing;
+  it('mirrors the example roles, BOM and operations settings', () => {
+    expect(manufacturing.roles).toEqual(m.roles);
+    expect(manufacturing.bom).toEqual(m.bom);
+    expect(manufacturing.operations).toEqual(m.operations);
+  });
+  it('references only declared items, BOMs, operations and workstations', () => {
+    const lineItems = [...boms.flatMap((b) => [b.itemId, ...b.lines.map((l) => l.itemId)]), ...workOrders.flatMap((o) => o.materials.map((x) => x.itemId))];
+    for (const id of lineItems) expect(ids(items)).toContain(id);
+    for (const b of boms) for (const l of b.lines) if (l.bomId) expect(boms.find((x) => x.id === l.bomId)?.itemId).toBe(l.itemId);
+    for (const x of [...boms.flatMap((b) => b.operations), ...workOrders.flatMap((o) => o.jobCards)]) {
+      expect(ids(operations)).toContain(x.operationId);
+      expect(ids(workstations)).toContain(x.workstationId);
+    }
+    for (const o of workOrders) {
+      expect(ids(boms)).toContain(o.bomId);
+      expect(workOrderStatuses).toContain(o.status);
+    }
+  });
+  it('holds no cost, rate or valuation field (rigid zone)', () => {
+    const keys = new Set<string>();
+    JSON.stringify({ items, boms, workOrders }, (k, v) => (keys.add(k), v));
+    for (const k of keys) expect(k).not.toMatch(/cost|rate|amount|price|valuation|account|tax/i);
+  });
+  it('lets only the module roles in', () => {
+    expect(maySee(['owner'])).toBe(true);
+    expect(maySee(['sales_rep'])).toBe(false);
+    expect(maySee([])).toBe(false);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('manufacturing screens (%s)', (locale) => {
+  const t = (locale === 'ar' ? ar : en).manufacturing;
+  const running = workOrders.find((o) => o.status === 'in_progress')!;
+  const table = boms.find((b) => b.lines.some((l) => l.bomId))!;
+  const name = (id: string) => items.find((i) => i.id === id)!.name[locale];
+  const screens = (allowed: boolean) => [
+    <WorkOrderList key="1" allowed={allowed} rows={workOrders} />,
+    <WorkOrderRecord key="2" allowed={allowed} id={running.id} />,
+    <BomList key="3" allowed={allowed} rows={boms} />,
+    <BomRecord key="4" allowed={allowed} id={table.id} />,
+  ];
+
+  it('lists work orders with status and a link to each record', () => {
+    const out = render(locale, <WorkOrderList allowed rows={workOrders} />);
+    for (const o of workOrders) {
+      expect(out).toMatch(new RegExp(`href="/manufacturing/work-orders/${o.id}/?"`));
+      expect(out).toContain(t.status[o.status]);
+    }
+  });
+  it('shows a work order with its BOM, materials and job cards', () => {
+    const out = render(locale, <WorkOrderRecord allowed id={running.id} />);
+    expect(out).toMatch(new RegExp(`href="/manufacturing/boms/${running.bomId}/?"`));
+    for (const m of running.materials) expect(out).toContain(name(m.itemId));
+    for (const c of running.jobCards) expect(out).toContain(c.code);
+    expect(out).toContain('3.2');
+  });
+  it('lists BOMs with a link to each record', () => {
+    const out = render(locale, <BomList allowed rows={boms} />);
+    for (const b of boms) expect(out).toMatch(new RegExp(`href="/manufacturing/boms/${b.id}/?"`));
+  });
+  it('shows BOM components, the sub-assembly link and operations', () => {
+    const out = render(locale, <BomRecord allowed id={table.id} />);
+    for (const l of table.lines) expect(out).toContain(name(l.itemId));
+    expect(out).toMatch(/href="\/manufacturing\/boms\/bom-frame\/?"/);
+    expect(out).toContain(operations.find((o) => o.id === 'assemble')!.labels[locale]);
+  });
+  it('offers no write control on any screen', () => {
+    for (const el of screens(true)) expect(render(locale, el)).not.toMatch(/<(button|input|select|textarea|form)\b/);
+  });
+  it('shows the denied message and no data when not allowed', () => {
+    for (const el of screens(false)) {
+      const out = render(locale, el);
+      expect(out).toContain(t.denied);
+      expect(out).not.toContain(running.code);
+      expect(out).not.toContain(table.code);
+      expect(out).toMatch(/<h1[ >]/);
+    }
+  });
+  it('keeps a heading when the record is not found', () => {
+    for (const el of [<WorkOrderRecord key="w" allowed id="nope" />, <BomRecord key="b" allowed id="nope" />]) {
+      const out = render(locale, el);
+      expect(out).toContain(t.notFound);
+      expect(out).toMatch(/<h1[ >]/);
+    }
+  });
+  it('shows empty states', () => {
+    expect(render(locale, <WorkOrderList allowed rows={[]} />)).toContain(t.workOrders.empty);
+    expect(render(locale, <BomList allowed rows={[]} />)).toContain(t.boms.empty);
+    expect(render(locale, <WorkOrderRecord allowed id="wo-4" />)).toContain(t.materials.empty);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('manufacturing sidebar link and title (%s)', (locale) => {
+  const all = locale === 'ar' ? ar : en;
+  const nav = (roles: string[]) => {
+    if (fixtureSession.status !== 'ready') throw new Error('fixture session');
+    return renderToStaticMarkup(
+      <NextIntlClientProvider locale={locale} messages={{ shell: all.shell, marks: all.marks }} timeZone="UTC">
+        <SideNav claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
+      </NextIntlClientProvider>,
+    );
+  };
+  it('links to manufacturing only for the module roles', () => {
+    expect(nav(['owner'])).toMatch(/href="\/manufacturing\/?"/);
+    expect(nav(['owner'])).toContain(all.shell.nav.manufacturing);
+    expect(nav(['accountant'])).not.toMatch(/href="\/manufacturing/);
+  });
+  it('has a page title', () => {
+    expect(all.pwa.pageTitle.manufacturing).toBeTruthy();
+    expect(readFileSync(join(__dirname, '../RouteTitle.tsx'), 'utf8')).toMatch(/ROUTES = \[[^\]]*'manufacturing'/);
+  });
+});
+
+describe('manufacturing i18n, tokens and names', () => {
+  const files = readdirSync(__dirname).filter((f) => !f.includes('.test.'));
+  const source = files.map((f) => readFileSync(join(__dirname, f), 'utf8')).join('\n');
+  it('has matching keys and placeholders, and Arabic text in Arabic', () => {
+    const e = new Map(entries(en.manufacturing));
+    const a = new Map(entries(ar.manufacturing));
+    expect([...a.keys()].sort()).toEqual([...e.keys()].sort());
+    for (const [, v] of a) expect(v).toMatch(/[؀-ۿ]/);
+  });
+  it('uses tokens only', () => {
+    for (const f of files.filter((x) => x.endsWith('.css'))) {
+      expect(readFileSync(join(__dirname, f), 'utf8')).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
+    }
+  });
+  it('shows no engine name', () => {
+    for (const n of ['fra' + 'ppe', 'erp' + 'next']) expect((source + JSON.stringify([en.manufacturing, ar.manufacturing])).toLowerCase()).not.toContain(n);
+  });
+});

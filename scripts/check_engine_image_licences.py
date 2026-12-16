@@ -7,7 +7,8 @@ Checks three kinds of input against docs/legal/licence-register.md and scripts/l
       have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB.
     * installed apps: `git clone`, `bench get-app`, `bench install-app` and `pip install ... /apps/<name>`
       name an app; each needs a register row. An apps.txt under those folders is read the same way.
- 2. Runtime, when given (what a real build would pipe in; the repo has no such wiring yet):
+ 2. Runtime, when given (scripts/engine_image_inventory.py takes all three from a built image, and
+    .github/workflows/engine-image-licences.yml runs it, QA-043):
     --apps FILE    `bench list-apps` output or apps.txt: first word of every line is an app name.
     --pip FILE     JSON list of {name, version, licence}: `check_licence_inventory.py --collect` run inside
                    the image, or any list with those keys (licence may be missing).
@@ -24,9 +25,10 @@ Rules (each failing item prints one line):
    Hub names are normalised, tag and digest are dropped), and a clone or get-app URL must be a source the row
    records; the clone's source decides the app, never its destination folder;
  * a blocklisted licence (AGPL, SSPL, BUSL, Elastic, PolyForm, Commons-Clause) fails wherever it appears;
- * GPL is allowed only for ERPNext, HRMS, Webshop and the separate MariaDB program (a register row is still
-   needed; Webshop has none today, so adding it fails until the register has one); LGPL needs its register row;
-   "Proprietary" only for our own change engine.
+ * GPL is allowed only for ERPNext, HRMS, Webshop and the separate MariaDB program, and for three Python
+   packages in the engine image: frappe-bench, barcodenumber and Unidecode (founders, 2026-12-10; register
+   section 1f; lawyer to confirm). A register row is still needed (Webshop has none today, so adding it fails
+   until the register has one); LGPL needs its register row; "Proprietary" only for our own change engine.
 A licence is read from the register row's Licence column (apps, layers) or from the package metadata (pip).
 Free text that names no known licence fails closed.
 Fail closed: a missing register, policy or infra/ folder, no input at all, an empty or unreadable input file.
@@ -48,7 +50,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_licences as cl  # noqa: E402
 
-GPL_OK = {"erpnext", "hrms", "webshop", "mariadb"}  # ADR-0074 rule 7; register section 1 and 3
+GPL_OK = {
+    "erpnext", "hrms", "webshop", "mariadb",  # ADR-0074 rule 7; register section 1 and 3
+    "frappe-bench", "barcodenumber", "unidecode",  # QA-043, engine image only; register section 1f
+}
 OWN_PROPRIETARY = {"change-engine"}
 ALIASES = {"frappe": "frappe-framework", "zatca-erpgulf": "erpgulf-zatca", "change-engine": "change-engine-module"}
 BLOCKED_TEXT = (
@@ -60,6 +65,8 @@ PERMISSIVE_TEXT = (
     (r"\bMPL", "MPL-2.0"), (r"Proprietary", "LicenseRef-Proprietary"),
 )
 OPTS_WITH_ARG = {"--branch", "-b", "--depth", "--origin", "-o", "--name", "--cache-key", "--platform", "--config"}
+# GPL by short or long name, but not AGPL or LGPL; always searched ignoring case
+GPL_NAME = r"(?<![AL])GPL|(?<!Lesser[ _.-])(?<!Affero[ _.-])General[ _.-]*Public[ _.-]*Licen[cs]e"
 
 
 def short(name):
@@ -129,7 +136,7 @@ def find(rows, name):
 
 def ids_from_text(text):
     ids = [i for pat, i in BLOCKED_TEXT if re.search(pat, text, re.I)]
-    if re.search(r"(?<![AL])GPL", text) or re.search(r"(?<!Lesser )(?<!Affero )General Public Licen[cs]e", text, re.I):
+    if re.search(GPL_NAME, text, re.I):
         ids.append("GPL-3.0")
     if re.search(r"\bLGPL|Lesser General Public", text):
         ids.append("LGPL-3.0-or-later")
@@ -147,9 +154,11 @@ def id_problem(name, lic, policy, has_row, authorized=True):
         return f"{lic} is blocklisted"
     if lic == "LicenseRef-Proprietary":
         return None if n in OWN_PROPRIETARY else "proprietary licence on a third-party item"
-    if cl.matches(lic, policy["neverAllowed"]):
+    # GPL_NAME anywhere in the id: also bare "GPL", "gpl3+", "GNU-GPL-3.0", "LicenseRef-GPL"
+    if cl.matches(lic, policy["neverAllowed"]) or re.search(GPL_NAME, lic, re.I):
         return None if n in GPL_OK and has_row else (
-            f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, each with a register row")
+            f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, and the packages frappe-bench, "
+            "barcodenumber and Unidecode, each with a register row")
     if lic in policy["allowed"]:
         return None
     return None if has_row and authorized else (
@@ -386,6 +395,11 @@ def check_image(ref, where, rows, policy):
     return [f"{where}: image layer {ident} ({row['licence']}): {why}"] if why else []
 
 
+def one_line(text):
+    """A problem as one log line with no `::`: package metadata is untrusted and CI reads `::` as a command."""
+    return re.sub(r":(?=:)", ": ", " ".join(text.splitlines()))
+
+
 def read_lines(path):
     return [ln.split("#")[0].strip() for ln in Path(path).read_text(encoding="utf-8").splitlines()
             if ln.split("#")[0].strip()]
@@ -471,7 +485,7 @@ def main():
         else:
             problems += check_pip(inventory, rows, policy, rel(args.pip))
     if problems:
-        print("\n".join(problems))
+        print("\n".join(one_line(p) for p in problems))
         print("Fix: remove the item, or record its licence in docs/legal/licence-register.md (ADR-0074 rule 7).")
         return 1
     print("OK")

@@ -23,6 +23,8 @@ const view = (locale: Locale, logo: BrandingSettings['logo'], workspaceName = 'N
   );
 // renderToString escapes text; compare against the escaped catalogue string.
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+// The letter sits in a <bdi> (PR 671 partner review L1): the catalogue marks it with <l>{letter}</l>.
+const sentence = (l: Locale, letter: string) => fav(l).letter.split('<l>{letter}</l>').map(esc).join(`<bdi>${letter}</bdi>`);
 const warningText = (l: Locale, w: FaviconWarning) => {
   const key = FAVICON_WARNING_KEY[w].split('.').pop() as string;
   return (fav(l).warning as Record<string, string>)[key];
@@ -39,6 +41,20 @@ describe('favicon warning catalogue (BRD-008)', () => {
   });
 });
 
+describe('favicon copy (PR 671 review M2, M3)', () => {
+  it('speaks of the icon in the future: no tenant icon is applied yet', () => {
+    expect(messages.en.branding.favicon.letter).toMatch(/^Your browser tab icon will show /);
+    expect(messages.en.branding.favicon.mark).toMatch(/^Your browser tab icon will show /);
+    expect(messages.ar.branding.favicon.letter).toMatch(/^ستعرض /);
+    expect(messages.ar.branding.favicon.mark).toMatch(/^ستعرض /);
+  });
+  it.each(['ar', 'en'] as const)('the pending-scan text does not promise a PNG or JPEG logo as the icon (%s)', (l) => {
+    const text = warningText(l, 'logo_pending_scan');
+    expect(text).toContain('PNG');
+    expect(text).toContain('JPEG');
+  });
+});
+
 describe('branding preview: browser tab icon (BRD-008)', () => {
   it.each(['ar', 'en'] as const)('no logo: the letter tile and the monogram warning (%s)', (l) => {
     const out = view(l, null);
@@ -51,7 +67,8 @@ describe('branding preview: browser tab icon (BRD-008)', () => {
   it.each(['ar', 'en'] as const)('logo waiting for the scan: letter kept, scan warning shown (%s)', (l) => {
     const out = view(l, { assetId: 'a', fileName: 'logo.png', status: 'pending_scan' });
     expect(out).toContain(esc(warningText(l, 'logo_pending_scan')));
-    expect(out).toContain(esc(warningText(l, 'monogram_fallback')));
+    // A logo was received: never say none is set (PR 671 review M1).
+    expect(out).not.toContain(esc(warningText(l, 'monogram_fallback')));
   });
   it.each(['ar', 'en'] as const)('clean PNG logo: never promises the logo as the icon (%s)', (l) => {
     const out = view(l, { assetId: 'a', fileName: 'logo.png', status: 'clean' });
@@ -64,7 +81,23 @@ describe('branding preview: browser tab icon (BRD-008)', () => {
   });
   it('the tile has a text description naming the letter for assistive technology', () => {
     const out = view('en', null);
-    expect(out).toContain(esc(fav('en').letter.replace('{letter}', 'N')));
+    expect(fav('en').letter).toContain('<l>{letter}</l>');
+    expect(fav('ar').letter).toContain('<l>{letter}</l>');
+    expect(out).toContain(sentence('en', 'N'));
+    expect(view('ar', null)).toContain(sentence('ar', 'N'));
+  });
+  it.each(['ar', 'en'] as const)('a name with no letter or digit says so instead of "the letter ?" (PR 671 partner review L2) (%s)', (l) => {
+    for (const name of ['', '\u{1F600}']) {
+      const out = view(l, null, name);
+      expect(out).toContain(esc(fav(l).noLetter));
+      expect(out).not.toContain(sentence(l, '?'));
+    }
+  });
+  it('the tile carries only the two colour variables it reads (PR 671 partner review L4)', () => {
+    const tile = view('en', null).match(/<span[^>]*data-favicon-tile="true"[^>]*>/)?.[0] ?? '';
+    expect(tile).toContain('--color-primary:');
+    expect(tile).toContain('--color-primary-label:');
+    expect(tile.match(/--color-/g)).toHaveLength(2);
   });
   it('shows no tile while the colour is rejected (the preview shows the rejection instead)', () => {
     expect(view('en', null, 'Nile Foods', data.samples.grey)).not.toContain('data-favicon-tile');
@@ -80,7 +113,7 @@ describe('branding preview: browser tab icon (BRD-008)', () => {
         </SessionProvider>
       </NextIntlClientProvider>,
     );
-    expect(out).toContain(esc(messages.en.branding.favicon.letter.replace('{letter}', 'E')));
-    expect(out).not.toContain(esc(messages.en.branding.favicon.letter.replace('{letter}', 'S')));
+    expect(out).toContain(sentence('en', 'E'));
+    expect(out).not.toContain(sentence('en', 'S'));
   });
 });

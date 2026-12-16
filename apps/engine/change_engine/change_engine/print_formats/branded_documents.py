@@ -10,13 +10,20 @@ engine-supplied totals after checking taxable + VAT = grand total (ADR-0031).
 Rendering is deterministic and fails closed: invalid data, rejected branding or any deviation from
 the locked layout raises, it never falls back to a weaker page.
 
+The quote and purchase order can print a numeric Hijri (Umm al-Qura) issue date beside the
+Gregorian one (ERP-019); see ``_hijri_rows``.
+
 Arabic copy new in ERP-016 is UNREVIEWED (ADR-0033); see ``document_labels``.
 """
 
 from __future__ import annotations
 
+import logging
+import re
 from datetime import date
 from typing import Any, Mapping
+
+from change_engine.i18n.hijri import HijriDateError, display_enabled, localise_digits, to_hijri
 
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
@@ -31,7 +38,12 @@ from .bilingual_tax_invoice import (
     prepare_tax_invoice_view,
 )
 from .brand_tokens import ResolvedDocumentBranding, resolve_document_branding
-from .document_labels import DOCUMENT_LABELS, QUOTE_STATUSES, label_pair
+from .document_labels import (
+    DOCUMENT_LABELS,
+    QUOTE_STATUSES,
+    label_pair,
+    require_review_exempt_env,
+)
 from .document_reconciliation import (
     CheckedAmounts,
     check_amounts,
@@ -50,6 +62,14 @@ _UAE_CURRENCY = "AED"
 # ZATCA invoice type -> locked layout kind; anything else is refused.
 _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
                 "simplified": "tax_invoice_zatca_sa_simplified"}
+# CMP-005 marks its printed Arabic Hijri text with the catalogue's review status. Anything but an
+# approved status stays unreviewed copy (ADR-0033) and prints only in dev and test (ERP-037).
+_HIJRI_REVIEW_STATUS_RE = re.compile(r'data-review-status="([^"]*)"')
+_HIJRI_APPROVED_STATUS = "reviewed"
+# Q-145: no Hijri date before 1365 AH until the pinned table is confirmed (the holiday calendar's
+# floor too). The converter itself refuses dates past the end of its table (1500 AH).
+_HIJRI_MIN_YEAR = 1365
+_log = logging.getLogger(__name__)
 
 
 class UaeTaxInvoiceModeUnavailable(ValueError):
@@ -226,6 +246,10 @@ def render_branded_tax_invoice_html(
     if mode == "neutral" and _is_uae_invoice(snapshot):
         raise UaeTaxInvoiceModeUnavailable()
     errors: list[str] = []
+    if mode == "neutral":
+        # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line
+        # would print 0% while the totals carry VAT (ERP-037, the ERP-016 re-review).
+        _check_vat_rates(snapshot.get("lines"), errors)
     checked = check_amounts(snapshot, errors, tax_invoice=True)
     if errors or checked is None:
         raise ValueError("; ".join(errors))
@@ -239,6 +263,9 @@ def render_branded_tax_invoice_html(
                                     included_discount_row=included, locale=locale,
                                     compliance_profile=compliance_profile,
                                     country_default=country_default)
+    statuses = set(_HIJRI_REVIEW_STATUS_RE.findall(view.meta_rows_html))
+    if statuses - {_HIJRI_APPROVED_STATUS}:
+        require_review_exempt_env("hijri_month_names")
 
     header = _header_region(
         brand,
@@ -326,6 +353,20 @@ def _check_party(data: Mapping[str, Any], key: str, errors: list[str]) -> None:
         errors.append(f"{key} name is required")
 
 
+def _lacks_vat_rate(line: Mapping[str, Any]) -> bool:
+    """A line without its rate would print 0% while the totals carry VAT (round 6, ERP-037)."""
+    rate = line.get("vat_rate")
+    return rate is None or (isinstance(rate, str) and not rate.strip())
+
+
+def _check_vat_rates(lines: Any, errors: list[str]) -> None:
+    if not isinstance(lines, list):
+        return  # the amount check refuses it
+    for idx, line in enumerate(lines, start=1):
+        if isinstance(line, Mapping) and _lacks_vat_rate(line):
+            errors.append(f"Line {idx}: vat_rate is required")
+
+
 def _check_lines(data: Mapping[str, Any], errors: list[str]) -> None:
     lines = data.get("lines")
     if not isinstance(lines, list) or not lines:
@@ -337,9 +378,7 @@ def _check_lines(data: Mapping[str, Any], errors: list[str]) -> None:
             continue
         if not str(line.get("description") or "").strip():
             errors.append(f"Line {idx}: description is required")
-        # A line without its rate would print 0% while the totals carry VAT (round 6).
-        rate = line.get("vat_rate")
-        if rate is None or (isinstance(rate, str) and not rate.strip()):
+        if _lacks_vat_rate(line):
             errors.append(f"Line {idx}: vat_rate is required")
         for field, minimum_exclusive in (("quantity", True), ("unit_price", False)):
             try:
@@ -465,14 +504,52 @@ def _validate_commercial(data: Mapping[str, Any], *, id_key: str, due_key: str,
     return doc_id, issue, due, currency, checked
 
 
+def _hijri_rows(issue: str, locale: dict[str, Any] | None,
+                compliance_profile: dict[str, Any] | None) -> list[tuple[tuple[str, str], str]]:
+    """The numeric Hijri issue-date row of a quote, purchase order or delivery note, or no row.
+
+    Computed from the Gregorian ``issue_date``, which stays the date of record (RULES 31); a
+    payload value is never read. Off unless the settings enable it, and unusable settings raise.
+    As on the tax invoice, a date the calendar cannot give (outside the Umm al-Qura range, or no
+    converter) omits the row and logs why: the document stays valid on its Gregorian date.
+    """
+    locale = {} if locale is None else locale
+    profile = {} if compliance_profile is None else compliance_profile
+    enabled = display_enabled(locale, profile, country_default=False)
+    number_system = locale.get("numberSystem", "western")
+    localise_digits("", number_system)  # explicit settings errors fail closed
+    if not enabled:
+        return []
+    try:
+        hijri = to_hijri(issue)
+        if int(hijri[:4]) < _HIJRI_MIN_YEAR:
+            raise HijriDateError("calendar_range")
+    except HijriDateError as error:
+        if error.code not in ("calendar_unavailable", "calendar_range"):
+            raise
+        _log.warning("Hijri date omitted from a commercial document print: %s", error.code)
+        return []
+    value = localise_digits(hijri, number_system)
+    if number_system == "eastern_arabic":
+        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
+        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
+        value = value.replace("-", "\u200e-\u200e")
+    return [(_pair("hijri_date"), _ltr(value))]
+
+
 @in_print_context
 def render_branded_quote_html(
     quote_data: Mapping[str, Any],
     *,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
+    locale: dict[str, Any] | None = None,
+    compliance_profile: dict[str, Any] | None = None,
 ) -> str:
-    """Tenant-branded bilingual quotation (not a tax invoice; no QR)."""
+    """Tenant-branded bilingual quotation (not a tax invoice; no QR).
+
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     quote_id, issue, valid_until, currency, checked = _validate_commercial(
         snapshot_document(quote_data), id_key="quote_id", due_key="valid_until",
@@ -493,6 +570,7 @@ def render_branded_quote_html(
     meta = [
         (_pair("quote_number"), _ltr(quote_id)),
         (_pair("issue_date"), _ltr(issue)),
+        *_hijri_rows(issue, locale, compliance_profile),
         (_pair("valid_until"), _ltr(valid_until)),
     ]
     reference = str(quote_data.get("reference") or "").strip()
@@ -519,8 +597,13 @@ def render_branded_purchase_order_html(
     *,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
+    locale: dict[str, Any] | None = None,
+    compliance_profile: dict[str, Any] | None = None,
 ) -> str:
-    """Tenant-branded bilingual purchase order (not a tax invoice; no QR)."""
+    """Tenant-branded bilingual purchase order (not a tax invoice; no QR).
+
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     po_id, issue, required_by, currency, checked = _validate_commercial(
         snapshot_document(po_data), id_key="po_id", due_key="required_by",
@@ -530,6 +613,7 @@ def render_branded_purchase_order_html(
     meta = [
         (_pair("po_number"), _ltr(po_id)),
         (_pair("issue_date"), _ltr(issue)),
+        *_hijri_rows(issue, locale, compliance_profile),
         (_pair("required_by"), _ltr(required_by)),
     ]
     payment_terms = str(po_data.get("payment_terms") or "").strip()

@@ -11,10 +11,22 @@ import inspect
 import json
 import os
 import re
+import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 
+from change_engine.tests.live_sec_004_bench_attacks import (
+    SEC021_CLEANUP_REFUSED,
+    SEC021_CLEANUP_SUPPORTED,
+    sec021_by_id_routes,
+    sec021_count_routes,
+    sec021_list_routes,
+    sec021_more_by_id_routes,
+    sec021_more_list_routes,
+)
 from change_engine.tests.test_ce_sec_005_real_bench import RealBenchTestCase
 
 try:
@@ -335,6 +347,219 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             finally:
                 endpoints.unregister_runtime_policy(policy["policy_id"], doctype=dt)
                 frappe.db.commit()
+
+
+    # ------------------------------------------------------------------ SEC-021 guard-on (R-032)
+    def _raw(self, verb: str, path: str, auth: Optional[str], with_internal_token: bool, body: Optional[dict] = None):
+        port = os.environ.get("ENGINE_PORT", "8000")
+        headers = {"Host": self._site, "Accept": "application/json"}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        if auth:
+            headers["Authorization"] = auth
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=verb)
+        if with_internal_token:
+            req.add_unredirected_header("X-Internal-Token", os.environ["ENGINE_INTERNAL_TOKEN"])
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+
+    @staticmethod
+    def _other_db_sessions() -> set:
+        """This site's DB sessions other than the test's own (without PROCESS a user sees only its own)."""
+        return set(frappe.db.sql(
+            "SELECT ID FROM information_schema.PROCESSLIST "
+            "WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND ID <> CONNECTION_ID()", pluck=True))
+
+    def _end_sessions_left_open(self, before: set) -> set:
+        """KILL the DB sessions a request opened and left open (a user may kill its own sessions); return them.
+
+        When the response raises while it is built and upstream's error handler raises again on the same document
+        (frappe/app.py `handle_exception`), the exception leaves `application` before `frappe.destroy` is set up.
+        Without the engine's `end_unanswered_request` after-request hook (round 10), the worker thread keeps its
+        connection and the request's read transaction until it serves another request, and the metadata locks of
+        that transaction stall any DDL on the tables it read (round 9: BPL-068's `create_custom_fields` on Sales
+        Order Item hung the CI suite). A normal request closes its session at once. The caller asserts that none
+        was left; the KILL only keeps a failure here from hanging the rest of the suite."""
+        deadline = time.monotonic() + 5
+        while (left := self._other_db_sessions() - before) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        for session in left:
+            try:
+                frappe.db.sql(f"KILL {int(session)}")
+            except Exception as exc:
+                if not exc.args or exc.args[0] != 1094:  # ER_NO_SUCH_THREAD: it closed on its own meanwhile
+                    raise
+        return left
+
+    def _assert_no_transaction_holds(self, *doctypes: str) -> None:
+        """No session still holds the tables a request read: `LOCK TABLES ... WRITE` waits on the same metadata
+        locks as `ALTER TABLE` (whose wait, `lock_wait_timeout`, is a day by default), here for 10 seconds."""
+        frappe.db.commit()  # LOCK TABLES ends the test's own transaction
+        frappe.db.sql("SET SESSION lock_wait_timeout = 10")
+        try:
+            frappe.db.sql("LOCK TABLES " + ", ".join(f"`tab{doctype}` WRITE" for doctype in doctypes))
+        except Exception as exc:
+            message = f"a request left a transaction open on {doctypes}; later DDL on them would hang: {exc}"
+            print(message, file=sys.stderr, flush=True)  # unittest reports failures at the end, which a hang cuts off
+            self.fail(message)
+        finally:
+            frappe.db.sql("UNLOCK TABLES")
+            frappe.db.sql("SET SESSION lock_wait_timeout = DEFAULT")
+
+    def test_10_background_job_routes_are_not_served_through_the_guard(self) -> None:
+        """SEC-021 guard-on: every route that lists, reads, counts or deletes background jobs answers the
+        guard's blanket 404, with or without the gateway credential, even for a System Manager token.
+        Round 2 (ADR-0099 3.3): the raw-bench (guard-off) tables in live_sec_004_bench_attacks.py are sent
+        here too, so every guard-off route has its guard-on pair.
+        Round 3: the sibling tables (v2 copy, reportview.get and get_list) are sent here too.
+        Round 5: the sibling by-id table now also holds the Desk read, the doc-method routes and v1 PUT / v2 PATCH."""
+        job_id = f"{self._site}::sec021-{self._run_tag}"
+        job = urllib.parse.quote(job_id, safe="")
+        failed = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]
+        listing = {"doctype": "RQ Job", "filters": [["RQ Job", "status", "=", "failed"]]}
+        cleanup = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+        routes = [
+            ("GET", "/api/resource/RQ%20Job", None),
+            ("GET", f"/api/resource/RQ%20Job/{job}", None),
+            ("DELETE", f"/api/resource/RQ%20Job/{job}", None),
+            ("GET", "/api/v2/document/RQ%20Job", None),
+            ("GET", "/api/method/frappe.core.doctype.rq_job.rq_job.remove_failed_jobs", None),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.rq_job.remove_failed_jobs", {}),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.rq_job.stop_job", {"job_id": "x"}),
+            ("POST", "/api/method/frappe.client.get_list", listing),
+            ("POST", "/api/method/frappe.client.get_count", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get_list", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get_count", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get", listing),
+            # Round 1: the upload callbacks and re-exported aliases that skip the cleanup override.
+            ("POST", "/api/method/upload_file", {"method": cleanup}),
+            ("POST", "/api/method/uploadfile", {"method": cleanup}),
+            ("POST", "/api/v2/method/upload_file", {"method": cleanup}),
+            ("POST", "/api/method/frappe.tests.test_background_jobs.remove_failed_jobs", {}),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs", {}),
+            # Round 2: the shared guard-off tables (cleanup refused and supported, by-id, list, count).
+            *(("POST", path, form) for path, form in SEC021_CLEANUP_REFUSED + SEC021_CLEANUP_SUPPORTED),
+            *((verb, path, form) for _, verb, path, form in sec021_by_id_routes(job_id)),
+            *(("GET", path, None) for _, path in sec021_list_routes(failed) + sec021_count_routes(failed)),
+            # Round 3: the sibling tables (v2 copy by id; reportview.get and get_list as GET).
+            *((verb, path, form) for _, verb, path, form in sec021_more_by_id_routes(job_id)),
+            *(("GET", path, None) for _, path in sec021_more_list_routes(failed)),
+        ]
+        # Positive control: the same credential reaches an allowlisted route through the guard.
+        status, body = self._rpc(METHOD + "get_runtime_policies", self._admin())
+        self.assertEqual(status, 200, body)
+        for verb, path, body in routes:
+            for internal in (True, False):
+                with self.subTest(verb=verb, path=path, internal_token=internal):
+                    status, raw = self._raw(verb, path, self._admin(), internal, body)
+                    self.assertEqual((status, raw), (404, b"Not Found"))
+
+    def test_11_property_setter_options_on_a_virtual_field_spare_the_prefix_twins_jobs(self) -> None:
+        """SEC-021 round 7, guard on: upstream evaluates a virtual field's `options` (with the full exec globals) on
+        every read. A read through the guard must not delete another site's job: neither through the upstream cleanup
+        (needs a System Manager reader) nor through the Redis client of a job (any reader). Round 8 (ADR-0099 D3): the
+        guarded property-setter engine refuses `options` on a virtual field, asserted in-process because the adapter
+        RPC on this CI site refuses earlier with `site_unresolvable` (its answer is not asserted). The same property
+        setter is then written directly, as a pre-round-8 or out-of-band value would be, so the sinks are still tested.
+        Round 9: the refused read leaves the worker's DB session open with its read transaction (upstream's error
+        handler raises again); the test ends that session and checks that no transaction still holds the tables.
+        Round 10: the engine's after-request hook closes that session itself, so none may be left for the test to end.
+        The cleanup alias case has a positive control: the reader's own site's failed job is deleted, so the read
+        did run the cleanup, and only the twin's job survives.
+        Round 11 (Eldon item 13): the Redis-client read must be refused (HTTP 500), and the same expression, evaluated
+        in this process as the read evaluates it, must raise the sink's refusal. So the twin's job survives because
+        the sink refused the read, not because the field was never evaluated."""
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+        from frappe.utils.background_jobs import get_queue, get_redis_conn
+        from frappe.utils.safe_exec import get_safe_globals
+        from rq.job import Job, JobStatus
+
+        import change_engine.sec_021_rq_sinks  # noqa: F401  (installs the sinks here, as every engine entry does)
+        from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
+
+        conn, queue = get_redis_conn(), get_queue("short")
+        reader = self._token_user("sec021-reader", "System Manager")
+        frappe.get_doc("User", f"ce005-sec021-reader-{self._run_tag}@example.invalid").add_roles("Sales User")
+        order = frappe.new_doc("Sales Order")
+        order.name = f"SEC021-{self._run_tag}"
+        order.db_insert()
+        frappe.db.commit()
+        filters = {"doc_type": "Sales Order", "field_name": "last_scanned_warehouse", "property": "options"}
+        cases = (
+            ("cleanup alias", reader, lambda _: "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')"),
+            ("job's Redis client", self._staff(),
+             lambda twin: f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{twin}')"),
+        )
+        planted = []
+        try:
+            for label, auth, options in cases:
+                with self.subTest(route=label):
+                    twin = f"{self._site}.sa::sec021-{self._run_tag}-{label[:3]}"  # a prefix twin's failed job
+                    job = Job.create("frappe.ping", id=twin, connection=conn, origin=queue.name, status=JobStatus.FAILED)
+                    job.save()
+                    queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
+                    planted.append(twin)
+                    own = None
+                    if label == "cleanup alias":  # positive control: the cleanup runs and deletes this site's job
+                        own = f"{self._site}::sec021-{self._run_tag}-own"
+                        job = Job.create("frappe.ping", id=own, connection=conn, origin=queue.name,
+                                         status=JobStatus.FAILED)
+                        job.save()
+                        queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
+                        planted.append(own)
+                    self._rpc(
+                        METHOD + "apply_property_setter_change", self._admin(), doctype="Sales Order",
+                        fieldname="last_scanned_warehouse", property_name="options", value=options(twin),
+                    )
+                    refused = execute_property_setter_deployment(
+                        db=endpoints.FrappeDeploymentAdapter(), deployment_id=f"dep_ps_sec021_{self._run_tag}_{label[:3]}",
+                        site_id=self._site, doctype="Sales Order", fieldname="last_scanned_warehouse",
+                        property_name="options", value=options(twin), property_type="Text", user_roles=["System Manager"],
+                    )
+                    self.assertEqual((refused["status"], refused["disposition"]), ("REJECTED", "ZONE_SAFETY_VIOLATION"),
+                                     refused)
+                    self.assertIn("Virtual Field Options Violation", refused["reason"])
+                    self.assertFalse(frappe.db.exists("Property Setter", {**filters, "value": options(twin)}),
+                                     "the refused apply wrote a property setter")
+                    make_property_setter("Sales Order", "last_scanned_warehouse", "options", options(twin), "Text")
+                    frappe.db.commit()  # the HTTP worker is another process
+                    before = self._other_db_sessions()
+                    left = set()
+                    try:
+                        status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)
+                    finally:
+                        left = self._end_sessions_left_open(before)
+                    self.assertNotIn(status, (401, 403, 404), raw[:300])  # the guard served the read
+                    self.assertTrue(Job.exists(twin, connection=conn), f"the read deleted a prefix twin's job ({status})")
+                    if own:
+                        self.assertFalse(Job.exists(own, connection=conn),
+                                         f"positive control: the read did not run the cleanup ({status})")
+                    self.assertEqual(left, set(), f"the read ({status}) left its DB session open")
+                    self._assert_no_transaction_holds("Sales Order", "Sales Order Item")
+                    if label == "job's Redis client":
+                        # The read evaluated the field and the sink refused it. Upstream raises while it builds the
+                        # answer and again in its error handler, so the server answers its bare 500 page, which has no
+                        # text to check. Here the same expression is evaluated as the read evaluates it (upstream
+                        # model/document.py `get_valid_dict`), and it must raise the sink's refusal.
+                        self.assertEqual(status, 500, f"the read was not refused: {raw[:300]!r}")
+                        with self.assertRaises(SyntaxError) as here:
+                            frappe.safe_eval(code=options(twin), eval_globals=get_safe_globals(),
+                                             eval_locals={"doc": order})
+                        self.assertEqual(str(here.exception), "Reading Job attributes is not allowed")
+                        self.assertTrue(Job.exists(twin, connection=conn), "the evaluation here deleted the twin's job")
+        finally:
+            for twin in planted:
+                queue.failed_job_registry.remove(twin, delete_job=Job.exists(twin, connection=conn))
+            for name in frappe.get_all("Property Setter", filters=filters, pluck="name"):
+                frappe.delete_doc("Property Setter", name, force=True, ignore_permissions=True)
+            frappe.db.delete("Sales Order", {"name": order.name})
+            frappe.db.commit()
+            frappe.clear_cache(doctype="Sales Order")
 
 
 if __name__ == "__main__":

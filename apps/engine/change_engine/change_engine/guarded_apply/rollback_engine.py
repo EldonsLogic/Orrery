@@ -18,6 +18,7 @@ try:
 except ImportError:
     frappe = None
 
+from .property_setter_engine import _refuse_options_on_virtual_field
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
     acquire_scoped_locks,
@@ -482,6 +483,9 @@ def execute_rollback(
             property_type = record.get("property_type") or baseline_snapshot.get("property_type", "Data")
 
             if had_existing and baseline_value is not None:
+                if property_name == "options":
+                    # SEC-021 round 10: the same check as the apply (ADR-0099 D3); a virtual field holds the revert.
+                    _refuse_options_on_virtual_field(db, doctype, fieldname)
                 # Restores the baseline property value captured before mutation
                 db.apply_property_setter(
                     doctype=doctype,

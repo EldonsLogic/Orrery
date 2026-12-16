@@ -355,6 +355,77 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         exported = h.call("export_config", _ctx(), {})["result"]["export"]
         self.assertEqual(exported["engineTarget"]["adapter"], "change_engine")
 
+    def _assert_reads_report_change_engine_and_keep_the_stored_column(self, stored_id: str) -> None:
+        """ERP-044: store a site row holding `stored_id`, then check after every read that the answer says
+        `change_engine` and the column on disk is still byte for byte what was stored."""
+        stored = json.dumps({"adapter": stored_id, "versionSet": "set-example"})
+        current = {"adapter": "change_engine", "versionSet": "set-example"}
+        provision = {"countryPack": "sa", "siteClass": "production", "blueprintId": "example-trading-001"}
+        artifact = _make_initial_build()
+        reads = [
+            ("site_status", {}, lambda r: r["engineTarget"]),
+            ("export_config", {}, lambda r: r["export"]["engineTarget"]),
+            ("health", {}, None),
+            ("capabilities", {}, None),
+            ("plan", {"artifact": artifact}, None),
+            ("preview", {"artifact": artifact, "includeExport": True}, lambda r: r["predictedExport"]["engineTarget"]),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = str(Path(tmpdir) / "adapter_state.sqlite")
+
+            def column() -> str:
+                # A connection of its own: this sees what is committed, not what the adapter holds.
+                conn = sqlite3.connect(db_file)
+                try:
+                    return conn.execute("SELECT engine_target_json FROM adapter_sites").fetchone()[0]
+                finally:
+                    conn.close()
+
+            adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            prov = adapter.call(
+                "provision_site",
+                _ctx(),
+                {**provision, "idempotencyKey": "prov_read_00000001", "engineTarget": current},
+            )
+            self.assertTrue(prov["ok"], prov)
+            adapter.store.conn.execute("UPDATE adapter_sites SET engine_target_json = ?", (stored,))
+            adapter.store.conn.raw.commit()
+            self.assertEqual(column(), stored)
+
+            # Twice: on the running adapter, then on a new one opened on the same file (a restart).
+            for run in range(2):
+                # Asking to provision the site that already exists only reads it, under either id.
+                repeats = [
+                    (
+                        "provision_site",
+                        {
+                            **provision,
+                            "idempotencyKey": f"prov_read_again_{run}_{asked}",
+                            "engineTarget": {**current, "adapter": asked},
+                        },
+                        lambda r: r["engineTarget"],
+                    )
+                    for asked in ("change_engine", "frappe")
+                ]
+                for operation, inp, target_of in reads + repeats:
+                    with self.subTest(run=run, operation=operation):
+                        res = adapter.call(operation, _ctx(), inp)
+                        self.assertTrue(res["ok"], res)
+                        self.assertNotIn('"frappe"', json.dumps(res))
+                        if target_of is not None:
+                            self.assertEqual(target_of(res["result"]), current)
+                        self.assertEqual(column(), stored)
+                adapter.store.conn.close()
+                adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+                self.assertEqual(column(), stored)
+            adapter.store.conn.close()
+
+    def test_reading_a_site_stored_as_frappe_reports_change_engine_and_does_not_rewrite_it(self):
+        self._assert_reads_report_change_engine_and_keep_the_stored_column("frappe")
+
+    def test_reading_a_site_stored_as_change_engine_leaves_it_unchanged(self):
+        self._assert_reads_report_change_engine_and_keep_the_stored_column("change_engine")
+
     def test_provision_site_refuses_an_unknown_adapter_id(self):
         _, prov = self._provision("other_engine")
         self.assertFalse(prov["ok"])

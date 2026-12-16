@@ -31,3 +31,8 @@ Unknown.
 - DSC-024: the partner's fix-check of this commit; the security review by a different model and Eldon's line-by-line record should name the new head.
 - Open, left as-is: `keyword_form` ignores emoji (Q-MT-9 interim rule), so the keyword "نعم 👍" also matches a plain "نعم" message (reviewer note under N1).
 - When a keyword setter is built: refuse a keyword whose form is empty (N1).
+
+## Follow-up: two consent gaps asked by the coordinator (no code change)
+- STOP with a malformed timestamp (`webhook.py:292-295`): not built. Recording it conflicts with `contracts/connector-messaging.md`: line 79 (a timestamp off the connector's format is dropped, alerted and audited; `providerSentAt` derives only after the check), line 16 (`providerSentAt` and `providerTimestampRaw` required on Meta channels) and line 62 (a WhatsApp or Messenger STOP copies a real time, a null is refused, no time is invented). Connector tests `test_timestamp_format_fails_closed` and `test_bad_whatsapp_timestamp_is_dropped` assert today's drop. Needs a contract decision (ADR and security review), outside `connectors/messaging/`.
+- STOP as a WhatsApp quick-reply button (`webhook.py:110-114`): not built. The contract has no button, interactive or quick-reply inbound shape, and v1 `inboundContent` is `["text"]` (line 12), so a button STOP arrives as `unsupported` and revokes nothing. Already listed in the README under "Not built yet". Needs a contract change first.
+- Advisor (Opus) consulted on both before deciding.

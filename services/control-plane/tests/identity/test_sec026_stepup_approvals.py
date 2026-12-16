@@ -235,22 +235,30 @@ def test_scope_items_are_plain_permission_ids(s):
     0x3000, 0x2003, 0x205F, 0x1680,  # separators other than the plain and no-break space
     0xE000, 0xF8FF, 0xF0000, 0x10FFFD,  # private use
     0x0378, 0xFFFF, 0x10FFFF,  # unassigned and noncharacters
-    0x3164, 0x115F, 0xFFA0, 0x034F, 0xFE0F, 0xE0100,  # invisible fillers and selectors
+    0x3164, 0x115F, 0x1160, 0xFFA0, 0x034F, 0x17B4, 0x17B5, 0x180B, 0x180F,  # fillers
+    0xFE0F, 0xE0100, 0x16FE4,  # variation selectors and other invisible marks
+    0x2800, 0xFFFC, 0x13441, 0x13442, 0x1D159,  # blank glyphs
 ])
 def test_invisible_format_separator_private_unassigned_refused(s, bad):
     reason = f"pay {chr(bad)}invoice 12"
     assert code(lambda: request(s, reason=reason)) == "IDN-043"
 
 
-@pytest.mark.parametrize("reason", ["‏", "‌‎", "؜‍", "ً",
-                                    "‏ ‎", "َّ"])
+@pytest.mark.parametrize("reason", ["\u200f", "\u200c\u200e", "\u061c\u200d",
+                                    "\u064b", "\u200f\u00a0\u200e", "\u0651\u064e",
+                                    "\u2800" * 20, "\u0338ok 12", "\u0301\u0637\u0644\u0628 12"])
 def test_reason_needs_visible_text(s, reason):
+    """Only marks or blanks, or a leading mark that would join the text before it."""
     assert code(lambda: request(s, reason=reason)) == "IDN-043"
 
 
+AR = "\u0637\u0644\u0628"  # an Arabic word
+
+
 @pytest.mark.parametrize("reason", [
-    "طلب‌دعم 12", "طلب‍دعم 12", "‎Ref 12 طلب", "طلب دعم‏ 12",
-    "؜المبلغ 12", "مُحَمَّد يطلب الدعم", "Ticket 12 for client", "Case #12: VAT €5",
+    AR + "\u200c" + AR + " 12", AR + "\u200d" + AR + " 12", "\u200eRef 12 " + AR,
+    AR + "\u200f 12", "\u061c" + AR + " 12", "\u0645\u064f\u062d\u064e\u0645\u0651\u064e\u062f " + AR,
+    "Ticket\u00a012 for client", "Case #12: VAT \u20ac5",
 ])
 def test_visible_reason_with_arabic_marks_and_spaces_accepted(s, reason):
     gid = request(s, reason=reason)

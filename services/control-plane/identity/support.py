@@ -29,8 +29,10 @@ APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must
 # format, control, separator, private-use, surrogate or unassigned character is refused.
 _REASON_CATEGORIES = ("L", "M", "N", "P", "S")
 _REASON_EXTRA = frozenset("\u0020\u00a0\u200c\u200d\u200e\u200f\u061c")
-# default-ignorable characters outside the format class: they render as nothing
+# default-ignorable characters outside the format class and blank glyphs: they
+# render as nothing or as an empty box
 _INVISIBLE = frozenset(map(chr, [0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0,
+                                 0x2800, 0xFFFC, 0x13441, 0x13442, 0x16FE4, 0x1D159,
                                  *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
                                  *range(0xE0100, 0xE01F0)]))
 _SCOPE_ITEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")  # a plain permission id
@@ -61,6 +63,8 @@ def _reason_ok(text: str) -> bool:
     one visible letter, number, punctuation mark or symbol. So no control, bidi
     override, tag, zero-width space, line or paragraph separator, private-use,
     surrogate (the digest stays computable) or unassigned character gets through."""
+    if unicodedata.category(text[:1] or "x")[0] == "M":
+        return False  # a leading mark would join the text shown before the reason
     visible = False
     for ch in text:
         if ch in _REASON_EXTRA:

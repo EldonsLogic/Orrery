@@ -17,6 +17,9 @@ PR #734 fix: the support-grant reason check is now an allow-list by Unicode cate
 - Lone surrogates stay refused (Cs), so the approve digest is always computable.
 - Not covered: homoglyph or mixed-script confusables, long combining-mark stacks within the 500 code point cap, NFC normalisation. Category data follows the running Python's Unicode version.
 
+- Sonnet review of 5e91da3d: no Blocker or High. Fixed: blank glyphs (U+2800, U+FFFC, U+13441/2, U+1D159, U+16FE4) counted as visible; a leading combining mark could join the UI text. Open (Low): U+200F/U+061C can reorder numbers in display (approver UI should isolate the reason with `dir=auto`/`<bdi>`), long runs of NBSP or marks within 500 code points, some marks that render as nothing outside their script (U+2D7F, U+17D2), and `approve` does not recheck reasons stored under the old rule.
+- Test source now uses `\u` escapes only; 5e91da3d had raw invisible characters in it.
+
 ## Decisions
 - Spaces other than U+0020 and U+00A0 (for example U+3000, U+2003) are refused as separators.
 

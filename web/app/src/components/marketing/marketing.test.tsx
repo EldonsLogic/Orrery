@@ -131,6 +131,15 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
     expect(render(locale, <CampaignRecord allowed id="cmp-4" />)).toContain(t.campaigns.noMessages);
     expect(render(locale, <CampaignRecord allowed id="nope" />)).toContain(t.notFound);
   });
+  it('marks the section tab, not as the current page, on a campaign record', () => {
+    const record = render(locale, <CampaignRecord allowed id="cmp-1" />);
+    expect(record).toMatch(/<a(?=[^>]*aria-current="true")(?=[^>]*href="\/marketing\/?")/);
+    expect(record).not.toContain('aria-current="page"');
+    expect(render(locale, <CampaignList allowed rows={campaigns} />)).toContain('aria-current="page"');
+    const css = readFileSync(join(__dirname, '../crm/Crm.module.css'), 'utf8');
+    expect(css).toContain('.tab[aria-current] {');
+    expect(css).not.toContain('.tab[aria-current=');
+  });
   it('shows each segment rule as a whole sentence, with no member count', () => {
     const out = render(locale, <SegmentList allowed rows={marketing.segments} />);
     for (const s of marketing.segments) expect(out).toContain(s.labels[locale]);

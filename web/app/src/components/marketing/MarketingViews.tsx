@@ -38,12 +38,13 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
   );
 }
 
-export function SectionTabs({ current }: { current: Section }) {
+/** A record page sits inside its section, so its tab is marked 'true' and the current page is left unclaimed. */
+export function SectionTabs({ current, record }: { current: Section; record?: boolean }) {
   const { t } = useText();
   return (
     <nav aria-label={t('nav.label')} className={styles.tabs}>
       {sections.map(([id, href]) => (
-        <Link key={id} href={href} className={styles.tab} aria-current={id === current ? 'page' : undefined}>
+        <Link key={id} href={href} className={styles.tab} aria-current={id === current ? (record ? 'true' : 'page') : undefined}>
           {t(`nav.${id}`)}
         </Link>
       ))}
@@ -51,10 +52,10 @@ export function SectionTabs({ current }: { current: Section }) {
   );
 }
 
-function Frame({ section, title, subtitle, children }: { section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
+function Frame({ section, title, subtitle, record, children }: { section: Section; title: ReactNode; subtitle: string; record?: boolean; children: ReactNode }) {
   return (
     <div className={styles.page}>
-      <SectionTabs current={section} />
+      <SectionTabs current={section} record={record} />
       <header className={styles.head}>
         <h1 className={styles.title}>{title}</h1>
         <p className={styles.muted}>{subtitle}</p>
@@ -118,7 +119,7 @@ export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }
   const template = marketing.emailTemplates.find((x) => x.id === email?.templateId);
   const onOff = (on: boolean) => t(on ? 'on' : 'off');
   return (
-    <Frame section="campaigns" title={<Data>{campaign.name}</Data>} subtitle={t('campaigns.record')}>
+    <Frame section="campaigns" title={<Data>{campaign.name}</Data>} subtitle={t('campaigns.record')} record>
       <Alert tone="info">{t('campaigns.approvalNotice')}</Alert>
       {!messaging && !email ? <Card><p className={styles.muted}>{t('campaigns.noMessages')}</p></Card> : null}
       {messaging ? (

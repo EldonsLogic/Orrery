@@ -18,6 +18,9 @@ Dependencies: `jsonschema`, `referencing` and `rfc3339-validator` (MIT, already 
 Refusals carry a code only: an MSG catalog code, or an internal code for rules with no catalog entry (`no_policy_row`, `production_hold`, `payload_mismatch`, `taint_mismatch`, `consent_chain`, ...).
 
 ## Not built yet
-Real Meta and SMS provider adapters (and how each marks a test account, UNVERIFIED per provider), the fixed reply to unsupported media, provider-block revoke events, Messenger read events, cost reporting from providers, retention expiry (D-10 open), events delivery to the event stream (records are kept in `audit_log`), rate limits beyond the per-tenant daily cap (placeholder, Q-156).
+- Real Meta and SMS provider adapters (and how each marks a test account, UNVERIFIED per provider), the Meta `hub.challenge` handshake, the fixed reply to unsupported media, provider-block revoke events (nothing sets a conversation `blocked` yet), Messenger read events, non-text replies (buttons) read as STOP, cost reporting from providers (so `meter.message_sent` only fires from the store when a cost arrives).
+- Persistence beyond the durable store: the consent ledger, idempotency claims, daily counts and registry records are in memory here; they move to the platform database with the service that hosts the connector, with a lock on the idempotency claim (concurrent identical sends are not serialised yet).
+- Scheduling: the reconciliation sweep and `purge_dedup` (to `dedupRetentionHours`) are callable but not scheduled; parked statuses applied by a registration or sweep emit no `delivery_status` object yet.
+- Confirmations and approvals are not consumed or expired after a send; retention expiry (D-10 open); delivery to the event stream (records are kept in `audit_log`); rate limits beyond the per-tenant daily cap (placeholder, Q-156).
 
 Tests: `python3 -m pytest connectors/messaging/tests -q`. `tests/test_msg_coverage.py` maps every `x-validator-rules` entry and every MSG code to tests and fails when the contract adds one without a test.

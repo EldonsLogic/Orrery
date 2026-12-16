@@ -12,8 +12,11 @@ from .consent import head_of, key_of, standing_revoke
 from .durable import StoreUnavailable
 from .sandbox_provider import ProviderRefused
 
-ENGINE = re.compile(r"frappe|erp\s*next", re.I)
-LINK = re.compile(r"(https?://|www\.|\b[a-z0-9-]{1,63}\.(com|net|org|io|co|sa|ae|eg|qa|me|ly|link|app|xyz)\b)", re.I)
+ENGINE = re.compile(r"frappe|erp[\W_]*next", re.I)
+# any host-like token (label.label with a letter TLD), IP address, scheme, or defanged dot counts as a link
+LINK = re.compile(r"([a-z][a-z0-9+.-]*://|\bwww\.|\bhxxps?\b|\[\.\]|\(\.\)|"
+                  r"\b[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,63}\b|\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b)", re.I)
+INVISIBLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 SECRET = re.compile(r"(secret://|-----BEGIN|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|gh[pousr]_[A-Za-z0-9]{20,}"
                     r"|EAA[A-Za-z0-9]{20,}|bearer\s+[A-Za-z0-9._~+/-]{20,})", re.I)
 DEFAULT_DAILY_CAP = 1000  # placeholder (Q-156)
@@ -48,7 +51,8 @@ def _structural_code(send):
 def outbound_refusal(texts):
     """MSG-009: engine names, links and secret patterns never leave in a message (ADR-0016; section 9)."""
     for t in texts:
-        form = unicodedata.normalize("NFKC", t)
+        form = INVISIBLE.sub("", unicodedata.normalize("NFKC", t))
+        form = "".join(ch for ch in form if unicodedata.category(ch) != "Cf")
         if ENGINE.search(form) or LINK.search(form) or SECRET.search(form):
             return "MSG-009"
     return None
@@ -132,6 +136,8 @@ def _execute(conn, send, caller, envelope, job):
         raise Refused("unknown_contact")                    # rule 48
     if (send["channelAccountRef"], contact["handles"][send["channel"]]) in reg.staff:
         raise Refused("MSG-010")
+    if contact["numberCountry"] is not None and send["country"] != contact["numberCountry"]:
+        raise Refused("MSG-005")                            # consent is keyed by the contact's verified country
     if cap["sandbox"]:
         allow = reg.tenant_ref(reg.allowlists, tenant, send["testAllowlistRef"])
         if send["contactRef"] not in allow:

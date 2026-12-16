@@ -72,7 +72,11 @@ class Connector:
         return execute_send(self, send, caller, envelope, job)
 
     def sweep(self):
+        before = len(self.durable.dropped)
         self.durable.sweep(self._iso_now())
+        for account, pmid, status in self.durable.dropped[before:]:
+            self.alert("MSG-013", channelAccountRef=account, providerMessageId=pmid, status=status)
+            self.audit("message.status_dropped", None, {"channelAccountRef": account, "status": status})
 
     def _iso_now(self):
         from .contract import iso

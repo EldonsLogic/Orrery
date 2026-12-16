@@ -45,7 +45,18 @@ class Registry:
         self._seq += 1
         return "%s_%s%06d" % (prefix, secrets.token_hex(4), self._seq)
 
+    @staticmethod
+    def canonical_handle(channel, handle):
+        """One form per number, so "+966...", "966..." and "00966..." are one contact (review High 1)."""
+        if channel in ("whatsapp", "sms") and isinstance(handle, str):
+            h = re.sub(r"[\s()-]", "", handle)
+            h = h[1:] if h.startswith("+") else (h[2:] if h.startswith("00") else h)
+            if re.fullmatch(r"[0-9]{6,15}", h):
+                return "+" + h
+        return handle
+
     def handle_key(self, channel, handle):
+        handle = self.canonical_handle(channel, handle)
         return hmac.new(self._handle_key, ("%s|%s" % (channel, handle)).encode("utf-8"), hashlib.sha256).hexdigest()
 
     # --- tenancy -------------------------------------------------------------------------------------------------

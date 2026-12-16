@@ -15,7 +15,15 @@ DSC-024: built the messaging and SMS connector from connector-messaging 0.1.0 (D
 
 ## Delegated tasks
 - Advisor (Opus) before the approach: rule/code coverage registry, reference tables as oracles, Python pitfalls, CI listing. Followed.
-- Security review by a different model (Sonnet agent, read-only): running; findings and fixes recorded below.
+- Security review by a different model (Sonnet agent, read-only): 1 High, 2 Medium, 3 Low, plus nits. All fixed in this PR with regression tests:
+  - High: an unprefixed WhatsApp number made a new contact, so STOP missed the real one (handles canonicalised).
+  - Medium: a future-dated opt-in made a later STOP look stale (future opt-ins refused; staleness compares against min of time and recordedAt).
+  - Medium: dedup was claimed before the message was honoured (validate first, release the claim on failure).
+  - Low: parked-status replay filled the park table (unique dedupKey on parked rows).
+  - Low: the send country was not tied to the contact's number country (now MSG-005).
+  - Low: outbound filter gaps (zero-width characters, `erp-next`, any host or IP, defanged links).
+  - Nits fixed: case-insensitive headers, malformed signed body becomes MSG-013, fixed-width store times, STOP never opens a window, sweep drops alerted.
+  - Spec gaps left (README "Not built yet"): in-memory ledger and idempotency, unscheduled sweep and purge, provider-block events, confirmation consumption.
 
 ## Decisions
 - Size exception: about 2,600 added lines; the row's acceptance (every rule and refusal of one contract) cannot be split without leaving refusals untested. Stated in PR #739.
@@ -25,4 +33,4 @@ DSC-024: built the messaging and SMS connector from connector-messaging 0.1.0 (D
 Unknown.
 
 ## Next step
-Write MSG-001..016 refusal tests, then the connector; security review by a different model.
+DSC-024 stays `doing` until #739 is reviewed and merged. Follow-ups listed in connectors/messaging/README.md "Not built yet".

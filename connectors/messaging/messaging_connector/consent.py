@@ -59,7 +59,8 @@ def chain_refusal(history, new, first_receipts=lambda _m: None):
         if head["state"] == "revoked" and new["revokedBy"] == "tenant_user":
             return "a tenant revoke cannot supersede a revoke"
         if (new["revokedBy"] == "contact_keyword" and head["state"] == "granted" and head["capturedBy"] == "contact"
-                and stop_time(new, first_receipts) < instant(head.get("providerSentAt") or head["recordedAt"])):
+                and stop_time(new, first_receipts) < min(instant(head.get("providerSentAt") or head["recordedAt"]),
+                                                         instant(head["recordedAt"]))):
             return "stop older than the grant"
         return None
     standing = standing_revoke(same)

@@ -1,6 +1,7 @@
 """DSC-024: webhook timing, sanitising, windows, capabilities and the durable store (section 8; rules 10, 24 to 29,
 32, 35, 36, 41 to 45)."""
 import copy
+import json
 import os
 from datetime import timedelta
 
@@ -287,3 +288,72 @@ def test_send_to_an_unknown_or_unverified_contact_is_refused(w):
     assert refused(w.send, w.prepare({**SMS_UTIL, "contactRef": "ct_9999"})) == "unknown_ref"
     w.conn.registry.contacts[(T, "ct_0044")]["verified"] = False
     assert refused(w.send, SMS_UTIL) == "unknown_contact"
+
+
+# --- security review (Sonnet) findings, fixed in this PR ---------------------------------------------------------
+def test_review_h1_unprefixed_whatsapp_sender_is_the_same_contact(w):
+    r = w.post_meta(w.wa_body([w.wa_text("STOP", sender="966500000042")]))
+    assert r.objects[0]["conversationId"] == "conv_0001"
+    revoked = [x for x in w.conn.ledger.records if x["contactRef"] == "ct_0042" and x["state"] == "revoked"
+               and x.get("sourceMessageId") == r.objects[0]["messageId"]]
+    assert revoked
+
+
+def test_review_m2_future_dated_opt_in_is_refused(w):
+    future = str(int((NOW + timedelta(seconds=250)).timestamp()))
+    msg = w.post_meta(w.wa_body([w.wa_text("yes offers", sender="+966500000099", ts=future)])).objects[0]
+    assert not [g for g in w.conn.ledger.records if g.get("sourceMessageId") == msg["messageId"]]
+
+
+def test_review_m3_a_refused_or_failed_message_is_not_marked_seen(w, monkeypatch):
+    bad = w.wa_text("STOP", mid="x" * 500)
+    assert w.post_meta(w.wa_body([bad])).drops == ["schema_invalid"]
+    good = w.wa_text("STOP", mid="wamid.retry")
+    calls = {"n": 0}
+    real = w.conn.ledger.revoke_from_stop
+
+    def flaky(*a):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("ledger down")
+        return real(*a)
+    monkeypatch.setattr(w.conn.ledger, "revoke_from_stop", flaky)
+    assert w.post_meta(w.wa_body([good])).http == 500
+    retry = w.post_meta(w.wa_body([good]))           # the provider's retry is processed, not deduplicated
+    assert retry.objects and calls["n"] == 2
+
+
+def test_review_l4_parked_replay_adds_no_row(tmp_path):
+    s = DurableStore(tmp_path / "p.db")
+    assert callback(s) == "parked"
+    assert callback(s) == "duplicate" and s.parked_count() == 1
+
+
+def test_review_l5_send_country_is_the_contacts_number_country(w):
+    from msg_world import SMS_UTIL
+    w.conn.ledger.records.append({**w.conn.ledger.records[-2], "consentId": "cns_ae", "country": "AE"})
+    assert refused(w.send, w.prepare({**SMS_UTIL, "country": "AE", "consentRef": "cns_ae"})) == "MSG-005"
+
+
+@pytest.mark.parametrize("text", ["see example.dev", "evil.ai/x", "192.168.1.1/a", "hxxps://x", "example[.]com",
+                                  "Fr​appe", "erp-next", "ERP_Next"])
+def test_review_l6_outbound_filter_gaps_closed(text):
+    from messaging_connector.send import outbound_refusal
+    assert outbound_refusal([text]) == "MSG-009"
+
+
+def test_review_nits_headers_case_and_malformed_body_and_zero_width_stop(w):
+    raw = json.dumps(w.wa_body([w.wa_text("ST​OP")])).encode()
+    sig = w.meta_sign(raw)["X-Hub-Signature-256"]
+    r = w.conn.receive("meta-wa", raw, {"x-hub-signature-256": sig})
+    assert r.http == 200 and "opt_out_keyword" in r.objects[0]["content"]["flags"]
+    bad = json.dumps({"object": "whatsapp_business_account", "entry": 5}).encode()
+    assert w.conn.receive("meta-wa", bad, w.meta_sign(bad)).drops == ["MSG-013"]
+
+
+def test_review_nit_sub_second_times_order_in_the_store(tmp_path):
+    s = DurableStore(tmp_path / "q.db")
+    s.status_callback(T, "whatsapp", "ca_wa_test_1", "wamid.Q", "sent", "sha256:" + "9" * 64, None,
+                      "2026-01-01T12:00:00Z", "2026-01-01T12:10:00.5Z")
+    s.sweep("2026-01-01T12:10:00.2Z")
+    assert s.parked_count() == 1   # 12:10:00.2 is before 12:10:00.5 as an instant

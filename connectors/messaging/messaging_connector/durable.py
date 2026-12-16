@@ -9,7 +9,12 @@ import os
 import sqlite3
 from contextlib import contextmanager
 
-from .contract import Refused
+from .contract import Refused, instant
+
+
+def fixed(t):
+    """Fixed-width UTC text (6 fraction digits), so SQL text order is instant order (rule 32)."""
+    return instant(t).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 RANK = {"accepted": 1, "sent": 2, "delivered": 3, "read": 4, "failed": 5, "expired": 5}
 SCHEMA_SQL = """
@@ -20,7 +25,7 @@ CREATE TABLE IF NOT EXISTS sends (messageId TEXT PRIMARY KEY, tenantId TEXT NOT 
   UNIQUE (channelAccountRef, providerMessageId));
 CREATE TABLE IF NOT EXISTS parked (id INTEGER PRIMARY KEY AUTOINCREMENT, channelAccountRef TEXT NOT NULL,
   providerMessageId TEXT NOT NULL, tenantId TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL,
-  dedupKey TEXT NOT NULL, costMicroUsd INTEGER, parkedAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
+  dedupKey TEXT NOT NULL UNIQUE, costMicroUsd INTEGER, parkedAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
 """
 MAX_PARKED_PER_ACCOUNT = 1000
 
@@ -60,10 +65,15 @@ class DurableStore:
         """True when the key is new (and is now recorded); False for a repeat."""
         with self.tx() as db:
             try:
-                db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, received_at))
+                db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, fixed(received_at)))
                 return True
             except sqlite3.IntegrityError:
                 return False
+
+    def release_inbound(self, dedup_key):
+        """Undo a claim whose message was not honoured, so the provider's retry is processed."""
+        with self.tx() as db:
+            db.execute("DELETE FROM dedup WHERE dedupKey = ?", (dedup_key,))
 
     def first_receipt(self, dedup_key):
         self._check()
@@ -73,19 +83,19 @@ class DurableStore:
     def keep_stop_evidence(self, dedup_key, received_at):
         """rule 37: the first receipt of an undated STOP is kept as long as the consent records; returns it."""
         with self.tx() as db:
-            db.execute("INSERT OR IGNORE INTO stop_evidence VALUES (?, ?)", (dedup_key, received_at))
+            db.execute("INSERT OR IGNORE INTO stop_evidence VALUES (?, ?)", (dedup_key, fixed(received_at)))
             row = db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()
             return row[0]
 
     def purge_dedup(self, older_than):
         """Evict keys first received before ``older_than`` (now minus dedupRetentionHours); STOP evidence stays."""
         with self.tx() as db:
-            db.execute("DELETE FROM dedup WHERE firstReceivedAt < ?", (older_than,))
+            db.execute("DELETE FROM dedup WHERE firstReceivedAt < ?", (fixed(older_than),))
 
     # --- sends registry and statuses -----------------------------------------------------------------------------
     def _apply(self, db, message_id, status, dedup_key, cost, at_text):
         try:
-            db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, at_text))
+            db.execute("INSERT INTO dedup VALUES (?, ?)", (dedup_key, fixed(at_text)))
         except sqlite3.IntegrityError:
             return False  # a replay: dropped, never applied twice
         cur = db.execute("SELECT status, metered FROM sends WHERE messageId = ?", (message_id,)).fetchone()
@@ -131,6 +141,8 @@ class DurableStore:
         with self.tx() as db:
             if db.execute("SELECT 1 FROM dedup WHERE dedupKey = ?", (dedup_key,)).fetchone():
                 return "duplicate"
+            if db.execute("SELECT 1 FROM parked WHERE dedupKey = ?", (dedup_key,)).fetchone():
+                return "duplicate"   # a replay of a parked status never adds a row (review Low 4)
             send = db.execute("SELECT messageId, tenantId, channel FROM sends WHERE channelAccountRef = ? AND "
                               "providerMessageId = ?", (account, pmid)).fetchone()
             if send is not None:
@@ -142,7 +154,7 @@ class DurableStore:
                 return "mismatch"
             db.execute("INSERT INTO parked (channelAccountRef, providerMessageId, tenantId, channel, status, dedupKey, "
                        "costMicroUsd, parkedAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (account, pmid, tenant, channel, status, dedup_key, cost, now_text, expires_text))
+                       (account, pmid, tenant, channel, status, dedup_key, cost, fixed(now_text), fixed(expires_text)))
             self._release(db, account, pmid, now_text)   # re-read inside the same transaction
             return "parked"
 
@@ -154,7 +166,7 @@ class DurableStore:
             for account, pmid in keys:
                 self._release(db, account, pmid, sweep_started_text)
             expired = db.execute("SELECT id, channelAccountRef, providerMessageId, status FROM parked WHERE "
-                                 "expiresAt < ?", (sweep_started_text,)).fetchall()
+                                 "expiresAt < ?", (fixed(sweep_started_text),)).fetchall()
             for rid, account, pmid, status in expired:
                 self.dropped.append((account, pmid, status))
                 db.execute("DELETE FROM parked WHERE id = ?", (rid,))

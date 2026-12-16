@@ -160,7 +160,8 @@ def test_undated_stop_replay_after_dedup_expiry_compares_as_its_first_receipt(w)
     w.conn.durable.purge_dedup("2100-01-01T00:00:00Z")  # dedup retention long past
     replay = w.post_sms(sms_message("STOP", "sms.stop.9")).objects[0]
     assert replay["webhook"]["dedupKey"] == first["webhook"]["dedupKey"]
-    assert w.conn.first_receipt_for(replay["messageId"]) == first_at
+    from messaging_connector.contract import instant
+    assert instant(w.conn.first_receipt_for(replay["messageId"])) == instant(first_at)
 
 
 def test_null_provider_time_only_from_an_undated_sms_source(w):

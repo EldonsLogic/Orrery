@@ -41,9 +41,11 @@ def _verify_hmac(secret, raw, header_value, prefix_payload=b""):
 
 def number_country(channel, handle):
     """The verified number country of a WhatsApp or SMS sender (E.164 digits); Messenger has none (rule 5)."""
-    if channel not in ("whatsapp", "sms") or not re.fullmatch(r"\+?[0-9]{8,15}", handle or ""):
+    from .registry import Registry
+    handle = Registry.canonical_handle(channel, handle)
+    if channel not in ("whatsapp", "sms") or not re.fullmatch(r"\+[0-9]{8,15}", handle or ""):
         return None
-    digits = handle.lstrip("+")
+    digits = handle[1:]
     return next((c for p, c in COUNTRY_PREFIX if digits.startswith(p)), None)
 
 
@@ -117,12 +119,12 @@ def receive(conn, endpoint_id, raw_body, headers, source_ip=None, path_secret=No
             return Result(401, drops=["MSG-001"])
         try:
             body = json.loads(raw_body)
-        except ValueError:
-            conn.alert("MSG-013", endpoint=endpoint_id)
+            events = list(_events_meta(body) if ep["kind"] == "meta" else _events_sms(body))
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+            conn.alert("MSG-013", endpoint=endpoint_id)   # a malformed signed body: dropped, never retried forever
             return Result(200, drops=["MSG-013"])
-        events = _events_meta(body) if ep["kind"] == "meta" else _events_sms(body)
         result = Result(200)
-        for ev in list(events):
+        for ev in events:
             try:
                 obj = _event(conn, ep, ev, now)
                 if obj is not None:
@@ -133,6 +135,8 @@ def receive(conn, endpoint_id, raw_body, headers, source_ip=None, path_secret=No
         return result
     except StoreUnavailable:
         return Result(503, drops=["store_unavailable"])  # rule 36: inbound processing stops until restored
+    except Exception:
+        return Result(500, drops=["internal_error"])     # fail closed; the provider retries
 
 
 def _verified(conn, ep, raw, headers, source_ip, path_secret, now):
@@ -142,15 +146,16 @@ def _verified(conn, ep, raw, headers, source_ip, path_secret, now):
             return False
         return source_ip in ep["ipAllowlist"]
     _, secret = conn.secrets.read(ep["secretRef"], "webhook_endpoint")
+    headers = {str(k).lower(): v for k, v in headers.items()}
     if ep["kind"] == "meta":
-        return _verify_hmac(secret, raw, headers.get("X-Hub-Signature-256"))
+        return _verify_hmac(secret, raw, headers.get("x-hub-signature-256"))
     if ep["kind"] == "sms_signature":
-        ts = headers.get("X-Sms-Timestamp")
+        ts = headers.get("x-sms-timestamp")
         if not isinstance(ts, str) or not re.fullmatch(r"[0-9]{10}", ts):
             return False
         if abs(now.timestamp() - int(ts)) > ep["replayWindowSeconds"]:
             return False
-        return _verify_hmac(secret, raw, headers.get("X-Sms-Signature"), ts.encode("ascii") + b".")
+        return _verify_hmac(secret, raw, headers.get("x-sms-signature"), ts.encode("ascii") + b".")
     return False
 
 
@@ -231,27 +236,41 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
         raise Refused(age)         # rule 25; an opt-out is still processed as a revoke
     received = iso(now)
     dkey = inbound_dedup_key(cap["connectorId"], ref, ev["eventId"])
-    if not conn.durable.claim_inbound(dkey, received):
-        return None                # a repeat: acknowledged and dropped
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
-    if contact is None:
-        contact = reg.next_id("ct")
-        reg.add_contact(tenant, contact, channel, handle, number_country(channel, handle), verified=True)
-    conv = _conversation(conn, tenant, cap, contact)
+    conv = _find_conversation(reg, tenant, ref, contact) if contact else None
     provider_sent = iso(sent_at) if sent_at is not None else None
     msg = {"kind": "inbound_message", "tenantId": tenant, "messageId": reg.next_id("msg"),
-           "providerMessageId": ev["providerMessageId"], "conversationId": conv["conversationId"], "channel": channel,
+           "providerMessageId": ev["providerMessageId"],
+           "conversationId": conv["conversationId"] if conv else "conv_pending", "channel": channel,
            "providerSentAt": provider_sent, "trust": "untrusted", "retentionClass": "transcript", "content": content,
            "webhook": {"verification": method, "signatureVerified": method != "secret_path_ip_allowlist",
                        "eventType": "message", "providerEventId": ev["eventId"], "dedupKey": dkey,
                        "receivedAt": received}}
     if channel != "sms":
         msg["providerTimestampRaw"] = ev["raw"]
-    require_schema(msg)
+    require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
+    if not conn.durable.claim_inbound(dkey, received):
+        return None                # a repeat: acknowledged and dropped
+    try:
+        return _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age, opt_out, matched, now)
+    except BaseException:
+        conn.durable.release_inbound(dkey)   # nothing was honoured: let the provider's retry run it again
+        raise
+
+
+def _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age, opt_out, matched, now):
+    reg, channel = conn.registry, cap["channel"]
+    if contact is None:
+        contact = reg.next_id("ct")
+        reg.add_contact(tenant, contact, channel, handle, number_country(channel, handle), verified=True)
+    conv = _conversation(conn, tenant, cap, contact)
+    msg["conversationId"] = conv["conversationId"]
+    received, dkey, provider_sent = msg["webhook"]["receivedAt"], msg["webhook"]["dedupKey"], msg["providerSentAt"]
+    chash = msg["content"]["contentHash"]
     reg.inbound[(tenant, msg["messageId"])] = msg
     if matched is not None:
         reg.keyword_match[(tenant, msg["messageId"])] = matched
-    if not age and sent_at is not None and conv["state"] != "blocked" and cap["serviceWindowHours"]:
+    if not age and not opt_out and sent_at is not None and conv["state"] != "blocked" and cap["serviceWindowHours"]:
         t = min(sent_at, now)      # rule 24: provider time capped at our receive time
         if conv["lastInboundAt"] is None or t > instant(conv["lastInboundAt"]):
             conv["lastInboundAt"] = iso(t)
@@ -262,15 +281,22 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
             conn.durable.keep_stop_evidence(dkey, received)
         conn.ledger.revoke_from_stop(tenant, contact, channel, msg, received)
     elif matched is not None:
-        _keyword_grant(conn, tenant, cap, msg, conv, matched)
+        _keyword_grant(conn, tenant, cap, msg, conv, matched, now)
     return msg
+
+
+def _find_conversation(reg, tenant, account_ref, contact):
+    for (t, _), c in reg.conversations.items():
+        if t == tenant and c["channelAccountRef"] == account_ref and c["contactRef"] == contact:
+            return c
+    return None
 
 
 def _conversation(conn, tenant, cap, contact):
     reg = conn.registry
-    for (t, _), c in reg.conversations.items():
-        if t == tenant and c["channelAccountRef"] == cap["channelAccountRef"] and c["contactRef"] == contact:
-            return c
+    found = _find_conversation(reg, tenant, cap["channelAccountRef"], contact)
+    if found is not None:
+        return found
     conv = {"kind": "conversation", "tenantId": tenant, "conversationId": reg.next_id("conv"), "channel": cap["channel"],
             "channelAccountRef": cap["channelAccountRef"], "contactRef": contact, "state": "open",
             "windowOpenUntil": None, "lastInboundAt": None, "assignedTo": None}
@@ -278,12 +304,13 @@ def _conversation(conn, tenant, cap, contact):
     return conv
 
 
-def _keyword_grant(conn, tenant, cap, msg, conv, matched):
+def _keyword_grant(conn, tenant, cap, msg, conv, matched, now):
     """A contact's keyword opt-in becomes a grant only when bound to a signed, dated message (rules 5, 18, 19)."""
     contact = conn.registry.contacts[(tenant, conv["contactRef"])]
     # the opt-in arrived on a numbered channel, so the number country applies; Messenger has none (rule 5)
     country = contact["numberCountry"] if cap["channel"] in ("whatsapp", "sms") else None
-    if country is None or msg["providerSentAt"] is None or not msg["webhook"]["signatureVerified"]:
+    if (country is None or msg["providerSentAt"] is None or not msg["webhook"]["signatureVerified"]
+            or instant(msg["providerSentAt"]) > now):   # a future-dated opt-in would make a real STOP look stale
         conn.audit("consent.grant_refused", tenant, {"messageId": msg["messageId"]})
         return None
     purpose, text_version = matched

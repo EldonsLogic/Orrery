@@ -122,6 +122,7 @@ def test_msg_005_no_consent(w):
 # MSG-006: opted out or blocked.
 def test_msg_006_stop_by_webhook_blocks_marketing_and_reply(w):
     w.tick(days=60)  # after the fixture's keyword re-grant (2026-02-01), so the STOP is not stale
+    w.post_meta(w.wa_body([w.wa_text("hello", mid="wamid.H", ts=str(int(w.clock[0].timestamp()) - 9))]))  # opens a window
     r = w.post_meta(w.wa_body([w.wa_text("STOP", ts=str(int(w.clock[0].timestamp()) - 5))]))
     assert "opt_out_keyword" in r.objects[0]["content"]["flags"]
     s = w.prepare(MKT)

@@ -24,7 +24,8 @@ ARABIC_DIACRITICS = re.compile("[ً-ٰٟـ]")
 
 
 def keyword_form(text):
-    t = unicodedata.normalize("NFKC", text).casefold().strip()
+    t = unicodedata.normalize("NFKC", text)
+    t = "".join(ch for ch in t if unicodedata.category(ch) != "Cf").casefold().strip()
     t = ARABIC_DIACRITICS.sub("", t)
     t = re.sub(r"\s+", " ", t)
     return t.strip(" .!؟?،,")

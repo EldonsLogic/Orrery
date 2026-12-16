@@ -11,7 +11,7 @@ DSC-009's owner approval flow sealed a decision before any step-up was checked w
 - The owner approval identity port gains a required method, `step_up_available(claims) -> bool`. It is non-consuming, and it answers for the verified claims of the calling session, never for a value from a request.
 - `OwnerApproval.decide` calls it after resolving the owner and after its own state checks. It always calls it before consuming a step-up and before sealing anything. Only exactly `True` passes. Any other value, or an error, refuses with OA-003 (detail `step_up`): nothing is sealed, nothing is consumed and no try is counted.
 - Every sealed decision carries `stepUp: "available"`. When the log is read back, a decision record without that value is OA-009, so the proof cannot be dropped silently.
-- The check is a precondition, not the authority. A decision still needs one consumed step-up: the machine's gate consumes it when called, and otherwise the flow does (Q-520). If the check passes but the consumption then fails (a race), the result is sealed as a refused gate call, which counts for nothing, as before.
+- The check is a precondition, not the authority. A decision still needs one consumed step-up: the machine's gate consumes it when called, and otherwise the flow does (Q-520). The check can pass and the consumption then fail (a race, for one). For a forwarded decision, which is already sealed, the outcome is sealed as a refused gate call: it takes no effect, but with the gate's code (BS-003) it counts as a try. For a decision that is not forwarded, the flow's own consumption fails with OA-003 and nothing is sealed.
 - No schema version bump. No durable store holds owner approval records yet (the service runs `ephemeral` only), so no older record exists.
 
 ## Alternatives rejected
@@ -22,7 +22,8 @@ DSC-009's owner approval flow sealed a decision before any step-up was checked w
 ## Consequences
 - Every identity adapter wired to this flow must implement `step_up_available`. An adapter without it refuses every decision, which fails closed.
 - The Q-505 identity adapter must map this method to the identity service's non-consuming check, and its `resolve(..., step_up=True)` must map to a consumed step-up (ADR-0047 F2 ticket). Neither adapter exists yet.
-- Q-544's blocker on the flow is closed. The host wiring (Q-505) and a real sign-in and step-up path for any screen are still open.
+- Closing the Q-544 try-burn depends on the identity adapter: `step_up_available` must answer for the same credential the gate consumes. This is a condition on Q-505. `IdentityService.step_up_available` reads the sign-in time window, while consumption needs a single-use ticket (ADR-0047 F2), so a session with the window and no usable ticket passes the check, has its forwarded decision sealed and is refused by the gate with BS-003. Five such tries block that owner on that version (OA-007 `tries`). An adapter that cannot meet the condition requires the flow to stop counting BS-003 refusals as tries, with log growth still bounded.
+- With that condition, Q-544's blocker on the flow is closed. The host wiring (Q-505) and a real sign-in and step-up path for any screen are still open.
 
 ## Supersedes
 none (extends the DSC-009 port contract; ADR-0047 F2 unchanged)

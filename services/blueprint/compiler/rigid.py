@@ -17,7 +17,7 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   `ledgerEffect` and with no exception: an entry, engine record, `engineRows`, `asRowsOf` or field `engineRow` that
   names a record of the list's `ledgerRecords`, `ledgerRepostRecords` or `engineConfigRecords` (or a name with hidden or irregular characters), any target on
   one (field, row, `via`, child entry or a child of such an entry), and a target or `via` key named `doctype`,
-  `parenttype` or `parentfield`. Also refused, in every environment and status: an `operations[].engineMethod` (free
+  `parenttype`, `parentfield` or `docstatus`. Also refused, in every environment and status: an `operations[].engineMethod` (free
   text, "never a raw ledger write" in the schema) that is not one of the supported document-operation forms
   (METHOD_FORMS), or whose record is not an engine record the mapping maps, a record of those three lists or an irregular name. Each
   message ends with a fix hint chosen by the problem.
@@ -54,8 +54,9 @@ GOLDEN_EXCEPTION = {
 }
 
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-# The engine's own document keys: a target or `via` key named so would change which record type is written.
-RESERVED_KEYS = frozenset({"doctype", "parenttype", "parentfield"})
+# The engine's own document keys: a target or `via` key named so would change which record type is written, or
+# (docstatus) submit or cancel the document past the human floor check (#747 line-by-line delta 4 item 9).
+RESERVED_KEYS = frozenset({"doctype", "parenttype", "parentfield", "docstatus"})
 
 
 @lru_cache(maxsize=1)
@@ -85,7 +86,7 @@ def _key(name: str) -> str:
 # them through `refused_record`, so the names live only in contracts/engine-rigid-fields.json.
 REFUSED_KEYS = {
     "ledgerRecords": "a ledger record the engine alone writes",
-    "ledgerRepostRecords": "a record that rewrites or deletes ledger history",
+    "ledgerRepostRecords": "a record that rewrites or deletes ledger history, or posts or queues posting",
     "engineConfigRecords": "an engine configuration, code or access record",
 }
 

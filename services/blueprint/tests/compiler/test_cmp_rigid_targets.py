@@ -547,7 +547,9 @@ def test_l5_the_ledger_records_come_from_the_rigid_list():
                                            "Loyalty Point Entry"]
     assert RIGID_LIST["ledgerRepostRecords"] == ["Repost Item Valuation", "Repost Accounting Ledger",
                                                  "Repost Payment Ledger", "Ledger Merge", "Transaction Deletion Record",
-                                                 "Unreconcile Payment", "Process Payment Reconciliation"]
+                                                 "Unreconcile Payment", "Process Payment Reconciliation",
+                                                 "Process Deferred Accounting", "POS Invoice Merge Log",
+                                                 "Process Period Closing Voucher", "Process Subscription"]
     assert RIGID_LIST["engineConfigRecords"] == [
         "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
         "User", "Has Role", "Role", "Role Profile", "User Permission", "DocField", "Customize Form", "Data Import",
@@ -646,8 +648,9 @@ def test_l5_the_golden_exception_does_not_reach_a_ledger_record(monkeypatch):
     (_sales_order_field(engineField="doctype"), "sales_order:fields/0"),
     (_sales_order_field(engineField="parenttype"), "sales_order:fields/0"),
     (_sales_order_field(engineField="parentfield"), "sales_order:fields/0"),
+    (_sales_order_field(engineField="docstatus"), "sales_order:fields/0"),
 ], ids=["engine_row_with_no_field", "cyrillic_row_type", "fullwidth_row_type", "doctype_via_key", "doctype_field",
-        "parenttype_field", "parentfield_field"])
+        "parenttype_field", "parentfield_field", "docstatus_field"])
 def test_l5_security_review_cases_are_refused(change, where):
     mp = H.mapping()
     change(mp)
@@ -677,7 +680,9 @@ def test_item5_a_via_or_row_on_a_refused_record_is_refused(record):
 
 
 @pytest.mark.parametrize("record", ["Repost Item Valuation", "Unreconcile Payment", "Process Payment Reconciliation",
-                                    "Auto Repeat", "Loyalty Point Entry", "OAuth Bearer Token"])
+                                    "Auto Repeat", "Loyalty Point Entry", "OAuth Bearer Token",
+                                    "Process Deferred Accounting", "POS Invoice Merge Log",
+                                    "Process Period Closing Voucher", "Process Subscription"])
 def test_item5_a_repost_entry_with_a_plain_submit_is_refused(record):
     """Fable probe: an out-of-scope entry on Repost Item Valuation (ledgerEffect none) and a submit with no human
     floor passed every check at 9ade9d81. Both the entry and the operation are now refused, for production too."""
@@ -751,3 +756,48 @@ def test_item14_the_entry_level_message_carries_a_hint(record, hint):
     mp["entities"].append(_master("odd_row", record, [ELSEWHERE]))
     msg = _messages(mp)[_at(mp, "odd_row").rstrip("/")]
     assert hint in msg and (hint == EXACT or "unmapped" not in msg)
+
+
+# PR #747 line-by-line delta 4 item 9 (Eldon): `docstatus` is a reserved document key. An insert that writes it would
+# submit the document, so a mapping could describe a posting submit the human floor check (CMP-MAP-012) never sees.
+
+def test_delta4_item9_an_insert_that_writes_docstatus_is_refused_for_production():
+    """Fable probe at e73ee9fd: a docstatus field on the posting Sales Invoice entry and an insert with no human
+    floor raised neither CMP-MAP-009 nor CMP-MAP-012 for a verified mapping in production."""
+    mp = H.mapping()
+    mp["status"] = "verified"
+    invoice = _entry(mp, "sales_invoice")
+    invoice["fields"].append(_field("posted", "docstatus"))
+    mp["operations"].append({"id": "insert_posted", "description": "insert", "blueprintAction": "create",
+                             "toEntity": "sales_invoice",
+                             "engineMethod": "insert a draft Sales Invoice through the document API",
+                             "idempotencyKeyParts": ["tenant"], "humanFloor": False})
+    where = _at(mp, "sales_invoice") + f"fields/{len(invoice['fields']) - 1}"
+    assert where in _hits(_golden_issues(mp, environment="production"))
+
+
+@pytest.mark.parametrize("change", [
+    _sales_order_field(engineField=None, via={"engineDocType": "Sales Order", "engineField": "remarks",
+                                              "key": {"docstatus": "1"}}),
+    _sales_order_field(engineField=None, via={"engineDocType": "Sales Order", "engineField": "docstatus", "key": {}}),
+], ids=["via_key", "via_field"])
+def test_delta4_item9_a_via_named_docstatus_is_refused_for_production(change):
+    mp = H.mapping()
+    mp["status"] = "verified"
+    change(mp)
+    assert _at(mp, "sales_order") + "fields/0" in _hits(_golden_issues(mp, environment="production"))
+
+
+def test_delta4_item9_a_fixed_value_named_docstatus_is_refused_for_production():
+    bad = _broken(_activity_record("call", fixedValues={"docstatus": "1"}))
+    bad["status"] = "verified"
+    record = next(k for k, r in enumerate(_entry(bad, "crm_activity")["engineRecords"]) if "call" in r["activityTypes"])
+    assert _at(bad, "crm_activity") + f"engineRecords/{record}" in _hits(_issues(bad, environment="production"))
+
+
+@pytest.mark.parametrize("set_by", ["adapter", "certified_component"])
+def test_delta4_item9_no_setting_writes_docstatus_whoever_writes_it(set_by):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == set_by)["engineTargets"].append(
+        {"engineDocType": "Work Order", "engineField": "docstatus"}))
+    bad["status"] = "verified"
+    assert _hits(_issues(bad, environment="production"), "CMP-MAP-011")

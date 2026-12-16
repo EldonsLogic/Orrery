@@ -573,6 +573,26 @@ def test_mailgun_message_id_matches_with_or_without_angle_brackets():
     assert len(active(s, "hard_bounce")) == 1
 
 
+def mailgun_without_message_id(etype, to=A_ADDR, **kw):
+    req = request("hmac_sha256_timestamp_token", etype, to=to, **kw)  # the signature covers timestamp and token only
+    body = json.loads(req["body"])
+    del body["event-data"]["message"]
+    return dict(req, body=json.dumps(body).encode())
+
+
+def test_mailgun_complaint_without_message_id_takes_the_no_id_path_not_a_400():
+    s = wh_store("hmac_sha256_timestamp_token")
+    assert receive(s, mailgun_without_message_id("complained")) == 200
+    [entry] = active(s, "complaint")
+    assert entry["contactRef"] == "ct_a"
+
+
+def test_mailgun_complaint_without_message_id_for_an_unknown_address_is_alerted():
+    s = wh_store("hmac_sha256_timestamp_token")
+    assert receive(s, mailgun_without_message_id("complained", to="nobody@elsewhere.example.test")) == 200
+    assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
 def test_sendgrid_blocked_is_a_soft_bounce():
     s = wh_store("ecdsa_signed_timestamp")
     assert receive(s, request("ecdsa_signed_timestamp", "bounced", bounce="blocked")) == 200

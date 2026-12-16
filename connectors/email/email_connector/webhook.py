@@ -307,7 +307,7 @@ def _parse_mailgun(body):
     if etype == "bounced":
         bounce = "hard" if d.get("severity") == "permanent" else "soft"
         smtp = (d.get("delivery-status") or {}).get("enhanced-code")
-    return [_event(d["id"], d["message"]["headers"]["message-id"], etype, _epoch(d.get("timestamp")), bounce, smtp,
+    return [_event(d["id"], ((d.get("message") or {}).get("headers") or {}).get("message-id"), etype, _epoch(d.get("timestamp")), bounce, smtp,
                    [d.get("recipient")])]
 
 

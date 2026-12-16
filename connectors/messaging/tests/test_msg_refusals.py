@@ -354,3 +354,12 @@ def test_review2_recheck_arabic_indic_digits_are_not_stripped_from_keywords():
     kw = {"نعم عروض": ("marketing", "mkt-ar-1")}
     assert sanitise("نعم عروض", 100, kw)[3] == ("marketing", "mkt-ar-1")
     assert sanitise("نعم عروض ٩", 100, kw)[3] is None and sanitise("ن٠عم عروض", 100, kw)[3] is None
+
+
+@pytest.mark.parametrize("keyword", ["👍", "...", "‍"])
+def test_review3_n1_a_keyword_with_an_empty_form_never_matches(keyword):
+    kw = {keyword: ("marketing", "mkt-en-1"), "yes offers": ("marketing", "mkt-en-1")}
+    for text in ("👍", "👎", "?", "...", ""):
+        assert sanitise(text, 100, kw)[3] is None
+        assert "opt_in_keyword" not in sanitise(text, 100, kw)[1]
+    assert sanitise("yes offers!", 100, kw)[3] == ("marketing", "mkt-en-1")

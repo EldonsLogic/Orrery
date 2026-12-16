@@ -69,8 +69,9 @@ def sanitise(text, max_length, opt_in_keywords=None):
     if form in OPT_OUT:
         flags.append("opt_out_keyword")
     matched = None
-    opt_in = {keyword_form(k): v for k, v in (opt_in_keywords or {}).items()}
-    if form in opt_in and form not in OPT_OUT:
+    # a keyword whose form is empty (symbols or emoji only) is never used: it would match any symbol-only message
+    opt_in = {f: v for f, v in ((keyword_form(k), v) for k, v in (opt_in_keywords or {}).items()) if f}
+    if form and form in opt_in and form not in OPT_OUT:
         flags.append("opt_in_keyword")
         matched = opt_in[form]
     return cleaned, flags, sha(cleaned), matched

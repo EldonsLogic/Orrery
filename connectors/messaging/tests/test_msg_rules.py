@@ -365,6 +365,27 @@ def test_review2_m7_agent_draft_is_tainted_unless_the_envelope_says_false(w):
     assert w.conn.execute_send(clean, (T, "usr_0003"), {**env, "tainted": False})["messageId"]
 
 
+def test_review3_n2_a_tainted_envelope_makes_a_human_send_tainted(w):
+    # a human-written utility template to a contact with no inbound thread: only the envelope marks it tainted
+    s = w.prepare(SMS_UTIL)
+    env = {"user_id": "usr_0003", "agent_id": None, "approval_id": None}
+    assert refused(w.conn.execute_send, s, (T, "usr_0003"), {**env, "tainted": True}) == "taint_mismatch"
+    assert w.conn.execute_send(s, (T, "usr_0003"), {**env, "tainted": False})["messageId"]
+
+
+def test_review3_n2_send_country_is_the_country_of_this_channels_number(w):
+    countries = w.conn.registry.contacts[(T, "ct_0044")]["countries"]
+    countries.clear()
+    countries.update(whatsapp="SA", sms="AE")                       # the other channel's number listed first
+    assert refused(w.send, w.prepare(SMS_UTIL)) == "MSG-005"          # SA is the other channel's number
+    countries.update(sms="SA", whatsapp="AE")
+    utl = next(r for r in w.conn.ledger.records if r["consentId"] == SMS_UTIL["consentRef"])
+    w.conn.ledger.records.append({**utl, "consentId": "cns_0044_sms_utl_ae", "country": "AE",
+                                  "evidenceHash": sha("sms utility grant AE")})
+    assert refused(w.send, w.prepare({**SMS_UTIL, "country": "AE", "consentRef": "cns_0044_sms_utl_ae"})) == "MSG-005"
+    assert w.send(w.prepare(SMS_UTIL))["messageId"]
+
+
 def test_review2_l1_store_failure_after_the_provider_accepted_is_alerted(w, monkeypatch):
     def down(*a):
         raise RuntimeError("store down")

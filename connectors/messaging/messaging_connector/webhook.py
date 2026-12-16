@@ -61,10 +61,6 @@ def _clean(value):
     return scrub(value) if isinstance(value, str) else value
 
 
-def _dicts(value):
-    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
-
-
 def _events_meta(body):
     """Normalised events from a Meta body, one entry, change and message at a time (rule 2). An unknown object, field
     or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1)."""

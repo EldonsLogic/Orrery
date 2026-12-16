@@ -18,7 +18,9 @@ The owner approval flow now requires the host's non-consuming step-up proof (Q-5
 - ADR-0124 (Proposed): identity port gains `step_up_available`; proof sealed in every decision.
 
 ## Delegated tasks
-- Advisor (Opus) consulted before the approach and after the scope widened.
+- Advisor (Opus) consulted before the approach, after the scope widened, and before done.
+- In-session security review (general-purpose subagent): no findings at confidence 8/10 or above. Lows: `STEP_UP_PROOF` is a fixed marker, not bound to a session; logs sealed before this change read as OA-009 (no durable store exists).
+- Open: `evals/tests/test_e2e_rehearsal.py` (13 failed, 10 passed): its `Ident` fake has no `step_up_available`. The file is outside this task's paths and was reported, not fixed.
 
 ## Tests
 - `services/discovery/tests`: 819 passed, 5 xfailed. `services/blueprint/tests/build_state`: 257 passed.

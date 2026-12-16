@@ -22,7 +22,8 @@ GOV-088 part (a): the checked record of excluded markets and its fail-closed che
 - Security review finding from this session's own reading (recorded, not fixed): the tag guard reads ADRs at HEAD, so a PR can add its own ADR marked Accepted and cover its own tag change. The control is the other founder's review of any new ADR in the PR.
 
 ## CI proof (part c)
-- Fail half: see the result lines below, added after the run.
+- Fail half, proven: test PR #758 (draft, stacked on #757's commit 23ee5b72, closed unmerged) changed LEG-011's tag from SA to SA, AE with no `Market tag change` line. CI run https://github.com/EldonsLogic/Orrery/actions/runs/49875998156 (job https://github.com/EldonsLogic/Orrery/actions/runs/49875998156/job/153698647708): the pr-log-gate job failed at the market-release tag guard step only (the log, lane guard and trail check steps passed). The step printed the LEG-011 problem and `FAIL  market tag guard (base 5fe3e69ddd64a6fc57890c711542b4bb613c594d)`, which is the origin/main tip at run time; the checkout is the PR's merge commit, so the merge base is main's tip.
+- Pass half, not run: it needs an Accepted ADR with a `Market tag:` line (see Decisions).
 
 ## Tokens or cost
 Unknown.

@@ -2,12 +2,15 @@
 points (webhook receiver, send gate, connect and binding). Synthetic data and test accounts only."""
 import copy
 import json
+import os
 
 import pytest
 
 from msg_world import (CAP_FB, CAP_SMS, CAP_SMS_PATH, CAP_WA, CONV, DRAFT, FB_PSID, MKT, NOW, OTHER, SMS_NUMBER,
                        SMS_UTIL, T, WA_NUMBER, World, mkt_job, other_tenant)
-from messaging_connector import Refused
+from messaging_connector import Connector, Refused
+from messaging_connector.durable import DurableStore, StoreUnavailable
+from messaging_connector.sanitise import sanitise
 
 
 @pytest.fixture
@@ -224,6 +227,8 @@ def test_msg_013_status_for_no_send_is_dropped_after_expiry(w):
     w.tick(minutes=11)
     w.conn.sweep()
     assert w.conn.durable.dropped == [("ca_wa_test_1", "wamid.NOSEND", "delivered")]
+    assert [a["code"] for a in w.conn.alerts] == ["MSG-013"]   # the sweep's drop is alerted and audited
+    assert w.conn.audit_log[-1]["event"] == "message.status_dropped"
 
 
 def test_msg_013_status_of_another_tenants_send(w):
@@ -287,3 +292,59 @@ def test_msg_016_path_secret_body_account_must_be_the_stored_one(w):
     raw = json.dumps({"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "s1", "from": SMS_NUMBER,
                                                               "text": "hi"}]}).encode()
     assert w.conn.receive("sms-path", raw, {}, "192.0.2.10", "path-secret-test").drops == ["MSG-016"]
+
+
+# --- partner review round 1 at 4287099a: drops, store start, opt-out words, replay window, numbers, window ----
+def test_review2_m1_every_drop_is_alerted_and_audited(w):
+    w.post_meta(w.wa_body([w.wa_text("hi", ts="bad")]))
+    w.post_meta(w.wa_body([w.wa_text("hi", mid="wamid.U")], account="999000111"))
+    w.post_meta(w.wa_body([w.wa_text("hi")]), headers={})
+    drops = [(a["code"], a["tenantId"]) for a in w.conn.audit_log if a["event"] == "webhook.dropped"]
+    assert drops == [("bad_timestamp", T), ("MSG-002", None), ("MSG-001", None)]
+    assert [a["code"] for a in w.conn.alerts] == ["bad_timestamp", "MSG-002", "MSG-001"]
+
+
+def test_review2_m5_a_lost_store_is_refused_after_a_restart(w):
+    path = w.conn.durable.path
+    os.remove(path)
+    with pytest.raises(StoreUnavailable):
+        Connector(path, lambda: NOW)
+    assert not os.path.exists(path)          # never recreated silently
+    open(path, "w").close()
+    with pytest.raises(StoreUnavailable):    # a file that is not a store is refused too
+        DurableStore(path)
+    os.remove(path)
+    DurableStore.create(path)
+    assert refused(DurableStore.create, path) == "store_exists"
+
+
+@pytest.mark.parametrize("text", ["إلغاء الإشتراك", "أوقف", "وقف", "إيقاف الرسائل", "STOP ALL", '"stop"', "STOP 🙏"])
+def test_review2_m8_common_opt_outs_match(text):
+    assert "opt_out_keyword" in sanitise(text, 100)[1]
+
+
+def test_review2_l4_replay_window_is_the_capabilitys(w):
+    w.conn.registry.capabilities["ca_sms_test_1"]["webhook"]["replayWindowSeconds"] = 60
+    body = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.l4", "from": SMS_NUMBER,
+                                                    "text": "hi"}]}
+    assert w.post_sms(body, ts=str(int(NOW.timestamp()) - 100)).http == 401
+    assert w.post_sms(body).http == 200
+
+
+def test_review2_l6_a_local_number_is_dropped_not_a_new_contact(w):
+    r = w.post_meta(w.wa_body([w.wa_text("STOP", sender="0500000042")]))
+    assert (r.drops, r.objects) == (["number_not_international"], [])
+    assert w.conn.alerts[-1]["code"] == "number_not_international"
+    assert refused(w.conn.registry.add_contact, T, "ct_x", "sms", "0500000042", "SA") == "number_not_international"
+
+
+def test_review2_window_a_stop_opens_nothing_and_an_older_message_moves_nothing(w):
+    conv = w.conn.registry.conversations[(T, "conv_0001")]
+    conv.update(lastInboundAt=None, windowOpenUntil=None)
+    now = int(NOW.timestamp())
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.W1", ts=str(now - 5))]))
+    assert conv["windowOpenUntil"] is None
+    w.post_meta(w.wa_body([w.wa_text("hello", mid="wamid.W2", ts=str(now - 10))]))
+    opened = (conv["lastInboundAt"], conv["windowOpenUntil"])
+    w.post_meta(w.wa_body([w.wa_text("older", mid="wamid.W3", ts=str(now - 100))]))
+    assert opened[0] and (conv["lastInboundAt"], conv["windowOpenUntil"]) == opened

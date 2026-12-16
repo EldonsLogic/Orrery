@@ -24,8 +24,10 @@ class Registry:
         self.account_by_ref = {}        # channelAccountRef -> (tenant, providerAccountId)
         self.capabilities = {}          # channelAccountRef -> capability
         self.staff = set()              # (channelAccountRef, handleKey): OPR-015 staff bindings
-        self.contacts = {}              # (tenant, contactRef) -> {"handles": {channel: handleKey}, "numberCountry", ...}
+        self.contacts = {}              # (tenant, contactRef) -> {"handles": {channel: handleKey}, "countries": {channel:
+        #                                 country of that channel's number}, "verified"}
         self.contact_by_handle = {}     # (tenant, channel, handleKey) -> contactRef
+        self.contacts_by_number = {}    # (tenant, numberKey) -> {contactRef, ...}: one phone number on WhatsApp or SMS
         self.conversations = {}         # (tenant, conversationId) -> conversation
         self.inbound = {}               # (tenant, messageId) -> inbound_message
         self.keyword_match = {}         # (tenant, messageId) -> (purpose, textVersion), the message's audit record
@@ -47,17 +49,33 @@ class Registry:
 
     @staticmethod
     def canonical_handle(channel, handle):
-        """One form per number, so "+966...", "966..." and "00966..." are one contact (review High 1)."""
-        if channel in ("whatsapp", "sms") and isinstance(handle, str):
-            h = re.sub(r"[\s()-]", "", handle)
-            h = h[1:] if h.startswith("+") else (h[2:] if h.startswith("00") else h)
-            if re.fullmatch(r"[0-9]{6,15}", h):
-                return "+" + h
-        return handle
+        """One form per number, so "+966...", "966..." and "00966..." are one contact (review High 1). A WhatsApp or SMS
+        handle that is not an international number (a local "05..." form or anything else) gives None."""
+        if channel not in ("whatsapp", "sms"):
+            return handle
+        if not isinstance(handle, str):
+            return None
+        h = re.sub(r"[\s()-]", "", handle)
+        h = h[1:] if h.startswith("+") else (h[2:] if h.startswith("00") else h)
+        return "+" + h if re.fullmatch(r"[1-9][0-9]{7,14}", h) else None
+
+    def _hmac(self, text):
+        return hmac.new(self._handle_key, text.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
     def handle_key(self, channel, handle):
-        handle = self.canonical_handle(channel, handle)
-        return hmac.new(self._handle_key, ("%s|%s" % (channel, handle)).encode("utf-8"), hashlib.sha256).hexdigest()
+        canon = self.canonical_handle(channel, handle)
+        if canon is None:
+            raise Refused("number_not_international")
+        return self._hmac("%s|%s" % (channel, canon))
+
+    def number_key(self, channel, handle):
+        """The channel-free key of a WhatsApp or SMS number (review H2); None for Messenger."""
+        canon = self.canonical_handle(channel, handle) if channel in ("whatsapp", "sms") else None
+        return None if canon is None else self._hmac("number|" + canon)
+
+    def contacts_with_number(self, tenant, channel, handle):
+        key = self.number_key(channel, handle)
+        return sorted(self.contacts_by_number.get((tenant, key), ())) if key else []
 
     # --- tenancy -------------------------------------------------------------------------------------------------
     def bind_account(self, tenant, channel_account_ref, provider_account_id):
@@ -88,15 +106,19 @@ class Registry:
         return cap
 
     def add_contact(self, tenant, contact_ref, channel, handle, number_country, verified=True):
+        """``number_country`` is the country of this channel's number (review M4); None for Messenger."""
         key = self.handle_key(channel, handle)
         if (tenant, channel, key) in self.contact_by_handle:
             raise Refused("handle_already_bound")
-        c = self.contacts.setdefault((tenant, contact_ref), {"handles": {}, "numberCountry": number_country,
-                                                             "verified": verified})
+        c = self.contacts.setdefault((tenant, contact_ref), {"handles": {}, "countries": {}, "verified": verified})
         if channel in c["handles"]:
             raise Refused("handle_already_bound")
         c["handles"][channel] = key
+        c["countries"][channel] = number_country
         self.contact_by_handle[(tenant, channel, key)] = contact_ref
+        nkey = self.number_key(channel, handle)
+        if nkey is not None:
+            self.contacts_by_number.setdefault((tenant, nkey), set()).add(contact_ref)
 
     def add_staff_binding(self, channel_account_ref, channel, handle):
         self.staff.add((channel_account_ref, self.handle_key(channel, handle)))
@@ -127,8 +149,15 @@ class Registry:
 
     def connect(self, draft, send_worker, now):
         """Connect a capability. The caller never supplies credentialCheck; the send worker writes it (rule 43)."""
+        if not isinstance(draft, dict) or not all(isinstance(draft.get(k), str)
+                                                  for k in ("tenantId", "tokenRef", "webhookSecretRef")):
+            raise Refused("schema_invalid")
         if "credentialCheck" in draft:
             raise Refused("credential_check_not_platform")
+        for ref in (draft["tokenRef"], draft["webhookSecretRef"]):
+            m = TENANT_SEGMENT.fullmatch(ref)
+            if m and m.group(1) != draft["tenantId"]:
+                raise Refused("MSG-014")   # checked before the worker reads any secret (review L3)
         check = send_worker.read_credential(draft["tokenRef"], now)
         if check["accountClass"] != ("test" if draft.get("sandbox") is True else "live"):
             raise Refused("MSG-016")    # a live token behind a sandbox capability, or the reverse (section 12)
@@ -149,8 +178,8 @@ class SendWorker:
     def read_credential(self, token_ref, now):
         try:
             version, token = self._secrets.read(token_ref, "send_worker")
-        except KeyError:
-            raise Refused("MSG-016")
+        except (KeyError, PermissionError):
+            raise Refused("MSG-016")   # a missing ref, or one that is not a token
         view = self._provider.read_account(token)
         if view is None or view.get("accountClass") not in ("test", "live") or not view.get("providerAccountId"):
             raise Refused("MSG-016")  # the adapter cannot tell test from live: fail closed

@@ -13,9 +13,10 @@ from .durable import StoreUnavailable
 from .sandbox_provider import ProviderRefused
 
 ENGINE = re.compile(r"frappe|erp[\W_]*next", re.I)
-# any host-like token (label.label with a letter TLD), IP address, scheme, or defanged dot counts as a link
+# any host-like token (label.label with a letter TLD, in any script, review L7), IP address, scheme, or defanged dot
+# counts as a link
 LINK = re.compile(r"([a-z][a-z0-9+.-]*://|\bwww\.|\bhxxps?\b|\[\.\]|\(\.\)|"
-                  r"\b[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,63}\b|\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b)", re.I)
+                  r"\b[^\W_][\w-]{0,62}(\.[\w-]{1,63})*\.[^\W\d_]{2,63}\b|\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b)", re.I)
 INVISIBLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 SECRET = re.compile(r"(secret://|-----BEGIN|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|gh[pousr]_[A-Za-z0-9]{20,}"
                     r"|EAA[A-Za-z0-9]{20,}|bearer\s+[A-Za-z0-9._~+/-]{20,})", re.I)
@@ -26,13 +27,42 @@ def execute_send(conn, send, caller, envelope=None, job=None):
     """Execute one send_request. ``caller`` is the authenticated (tenantId, userId); ``envelope`` the Tool API section 8
     envelope ({user_id, agent_id, approval_id, tainted}); ``job`` the platform job that created the send, if any."""
     try:
-        return _execute(conn, send, caller, envelope or {}, job)
-    except Refused:
+        try:
+            return _execute(conn, send, caller, envelope or {}, job)
+        except Refused:
+            raise
+        except StoreUnavailable:
+            raise Refused("store_unavailable")
+        except Exception:
+            raise Refused("internal_error")
+    except Refused as r:
+        _audit_refusal(conn, send, caller, r.code)
         raise
-    except StoreUnavailable:
-        raise Refused("store_unavailable")
-    except Exception:
-        raise Refused("internal_error")
+
+
+def _audit_refusal(conn, send, caller, code):
+    """A refused send leaves an audit record under the authenticated caller's tenant, refs only (section 10)."""
+    tenant = caller[0] if isinstance(caller, tuple) and caller else None
+    data = {"code": code}
+    if isinstance(send, dict):
+        data.update({k: send.get(k) for k in ("channel", "channelAccountRef", "contactRef", "mode", "origin",
+                                              "sentBy", "draftedBy", "payloadHash") if isinstance(send.get(k), str)})
+    conn.audit("message.send_refused", tenant, data)
+
+
+def _send_record(send, computed, message_id):
+    """The section 10 send record: refs and hashes, each read from a send_request field; never message text."""
+    tpl = send.get("template") or {}
+    rec = {"messageId": message_id, "payloadHash": computed, "channel": send["channel"],
+           "channelAccountRef": send["channelAccountRef"], "contactRef": send["contactRef"], "mode": send["mode"],
+           "origin": send["origin"], "tainted": send["tainted"], "sentBy": send["sentBy"],
+           "draftedBy": send.get("draftedBy"), "confirmationId": send.get("confirmationId"),
+           "approvalId": send.get("approvalId"), "templateId": tpl.get("templateId"),
+           "templateLanguage": tpl.get("language"), "consentRef": send.get("consentRef"),
+           "country": send.get("country")}
+    if "batch" in send:
+        rec["batchId"] = send["batch"]["batchId"]
+    return rec
 
 
 def _structural_code(send):
@@ -136,9 +166,9 @@ def _execute(conn, send, caller, envelope, job):
         raise Refused("unknown_contact")                    # rule 48
     if (send["channelAccountRef"], contact["handles"][send["channel"]]) in reg.staff:
         raise Refused("MSG-010")
-    if (send["mode"] == "template" and contact["numberCountry"] is not None
-            and send["country"] != contact["numberCountry"]):
-        raise Refused("MSG-005")                            # consent is keyed by the contact's verified country
+    if send["mode"] == "template" and send["channel"] in ("whatsapp", "sms"):
+        if send["country"] != contact["countries"].get(send["channel"]):
+            raise Refused("MSG-005")                        # the country of the number this send goes to (review M4)
     if cap["sandbox"]:
         allow = reg.tenant_ref(reg.allowlists, tenant, send["testAllowlistRef"])
         if send["contactRef"] not in allow:
@@ -148,12 +178,17 @@ def _execute(conn, send, caller, envelope, job):
         conv = reg.tenant_ref(reg.conversations, tenant, send["conversationId"])
         if any(send[k] != conv[k] for k in ("contactRef", "channel", "channelAccountRef")):
             raise Refused("MSG-015")
-    if must_be_tainted(conn, send) or envelope.get("tainted") is True:
+    # Tool API: an agent call is tainted unless its run context says exactly tainted False (review M7)
+    envelope_tainted = envelope.get("tainted") is True or (send["origin"] == "agent_draft"
+                                                           and envelope.get("tainted") is not False)
+    if must_be_tainted(conn, send) or envelope_tainted:
         if send["tainted"] is not True:
             raise Refused("taint_mismatch")                 # rule 22
+    if caller[1] != send["sentBy"]:
+        raise Refused("caller_not_sender")                  # before anything is voided (review L2)
     computed = payload_hash(send)
     if computed != send["payloadHash"]:
-        conn.void(tenant, send.get("confirmationId"), send.get("approvalId"))
+        conn.void(tenant, caller[1], send.get("confirmationId"), send.get("approvalId"))
         raise Refused("payload_mismatch")                   # rule 20
     _check_origin(conn, send, caller, envelope, computed)
     if send["mode"] == "session_reply":
@@ -184,8 +219,6 @@ def _consent_ref_tenant(conn, send):
 
 def _check_origin(conn, send, caller, envelope, computed):
     reg, tenant = conn.registry, send["tenantId"]
-    if caller[1] != send["sentBy"]:
-        raise Refused("caller_not_sender")
     user = reg.tenant_ref(reg.users, tenant, send["sentBy"])
     if not user.get("human"):
         raise Refused("sender_not_human")                   # rule 21
@@ -226,6 +259,8 @@ def _check_batch_and_approval(conn, send, job, computed):
     approver = reg.users.get((tenant, apr["approverId"]), {})
     if apr.get("void") or apr["boundHash"] != bound or not approver.get("human"):
         raise Refused("approval_mismatch")
+    if apr["approverId"] == send["sentBy"]:
+        raise Refused("approver_is_sender")                 # AP-MSG-03 SOD-DIFF: a different approver (review L8)
     if needs_approval and not apr.get("stepUp"):
         raise Refused("step_up_missing")                    # interim R3 rule (section 3, Q-720)
 
@@ -253,13 +288,26 @@ def _dispatch(conn, send, cap, computed, now):
         del conn.idempotency[key]
         raise Refused("MSG-008")
     except Exception:
-        conn.idempotency[key]["state"] = "outcome_unknown"
+        _outcome_unknown(conn, send, computed, key, None, "provider")
         raise
     conn.sent_today[(tenant, day)] = used + 1
     message_id = conn.registry.next_id("msg")
-    conn.durable.register_send(message_id, tenant, send["channel"], send["channelAccountRef"], pmid, iso(now))
+    before = len(conn.durable.dropped)
+    try:
+        conn.durable.register_send(message_id, tenant, send["channel"], send["channelAccountRef"], pmid, iso(now))
+    except Exception:
+        # the provider accepted it: the message is out, so it is alerted and audited, never silent (review L1)
+        _outcome_unknown(conn, send, computed, key, message_id, "store")
+        raise
+    conn.report_dropped(before)
     result = {"messageId": message_id, "providerMessageId": pmid}
     conn.idempotency[key] = {"payloadHash": computed, "state": "done", "result": result}
-    conn.audit("message.send_requested", tenant, {"messageId": message_id, "payloadHash": computed,
-                                                  "origin": send["origin"], "tainted": send["tainted"]})
+    conn.audit("message.send_requested", tenant, _send_record(send, computed, message_id))
     return dict(result)
+
+
+def _outcome_unknown(conn, send, computed, key, message_id, step):
+    conn.idempotency[key] = {"payloadHash": computed, "state": "outcome_unknown"}
+    conn.alert("send_outcome_unknown", tenantId=send["tenantId"], messageId=message_id, step=step)
+    conn.audit("message.send_outcome_unknown", send["tenantId"], dict(_send_record(send, computed, message_id),
+                                                                      step=step))

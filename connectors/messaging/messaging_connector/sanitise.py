@@ -17,18 +17,30 @@ INSTRUCTION = re.compile(
     r"(ignore (all |your |the |previous )*(rules|instructions)|system prompt|you are now|act as|disregard|"
     r"developer mode|send me (all|every)|forward (all|every)|تجاهل|تعليمات|انس(َ)? (كل )?(القواعد|التعليمات)|"
     r"أرسل لي (كل|جميع))", re.I)
-# Opt-out words (OPR-015 section 9): STOP and its Arabic equivalents, matched as the whole message after trimming.
-OPT_OUT = {"stop", "stopall", "unsubscribe", "cancel", "end", "quit", "optout", "opt out", "opt-out",
-           "توقف", "قف", "ايقاف", "إيقاف", "الغاء", "إلغاء", "الغاء الاشتراك", "إلغاء الاشتراك", "الغاء الإشتراك"}
-ARABIC_DIACRITICS = re.compile("[ً-ٰٟـ]")
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+ALEF = str.maketrans({"\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627", "\u0671": "\u0627"})
+ARABIC_DIACRITICS = re.compile("[\u064b-\u0670\u065f\u0640]")
+
+
+def scrub(text):
+    """A lone surrogate (valid JSON, not valid UTF-8) becomes U+FFFD, so hashing and storing never fail on it."""
+    return LONE_SURROGATE.sub("\ufffd", text)
 
 
 def keyword_form(text):
-    t = unicodedata.normalize("NFKC", text)
-    t = "".join(ch for ch in t if unicodedata.category(ch) != "Cf").casefold().strip()
-    t = ARABIC_DIACRITICS.sub("", t)
-    t = re.sub(r"\s+", " ", t)
-    return t.strip(" .!؟?،,")
+    """NFKC, format characters, quotes, punctuation, symbols and emoji removed, case-folded, alef forms and
+    diacritics normalised, spaces collapsed (Q-MT-9 interim rule)."""
+    t = unicodedata.normalize("NFKC", scrub(text))
+    t = "".join(" " if unicodedata.category(ch)[0] in "PSZ" else ch for ch in t
+                if unicodedata.category(ch) not in ("Cf", "Mn"))
+    t = ARABIC_DIACRITICS.sub("", t.casefold()).translate(ALEF)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+# Opt-out words (OPR-015 section 9): STOP and its Arabic equivalents, matched as the whole message after keyword_form.
+OPT_OUT = {keyword_form(w) for w in (
+    "stop", "stopall", "stop all", "unsubscribe", "cancel", "end", "quit", "optout", "opt out", "opt-out",
+    "توقف", "قف", "وقف", "أوقف", "ايقاف", "ايقاف الرسائل", "الغاء", "الغاء الاشتراك")}
 
 
 def sanitise(text, max_length, opt_in_keywords=None):
@@ -38,6 +50,7 @@ def sanitise(text, max_length, opt_in_keywords=None):
     flags = []
     if not isinstance(text, str):
         raise TypeError("inbound text must be a string")
+    text = scrub(text)
     stripped = BIDI.sub("", text)
     if stripped != text:
         flags.append("bidi_override_stripped")
@@ -56,7 +69,8 @@ def sanitise(text, max_length, opt_in_keywords=None):
     if form in OPT_OUT:
         flags.append("opt_out_keyword")
     matched = None
-    if opt_in_keywords and form in opt_in_keywords and form not in OPT_OUT:
+    opt_in = {keyword_form(k): v for k, v in (opt_in_keywords or {}).items()}
+    if form in opt_in and form not in OPT_OUT:
         flags.append("opt_in_keyword")
-        matched = opt_in_keywords[form]
+        matched = opt_in[form]
     return cleaned, flags, sha(cleaned), matched

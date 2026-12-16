@@ -5,8 +5,8 @@ import copy
 
 import pytest
 
-from msg_world import (AUTO, CAP_WA, CONV, CROSS_STOP, DRAFT, FIRST_STOP, GRANT, INBOUND, MKT, NOW, REGRANT,
-                       SMS_STOP, SMS_UTIL, STATUS, STOP, T, World, fx, mkt_job)
+from msg_world import (AUTO, CAP_WA, CONV, CROSS_STOP, DRAFT, FIRST_STOP, GRANT, INBOUND, MKT, NOW, OTHER, REGRANT,
+                       SMS_STOP, SMS_UTIL, STATUS, STOP, T, World, fx, mkt_job, other_tenant)
 from messaging_connector import Refused
 from messaging_connector.consent import chain_refusal, keyword_binding_refusal, standing_revoke, stop_keys
 from messaging_connector.contract import (SCHEMA, inbound_dedup_key, manifest_hash, payload_hash, schema_ok, sha,
@@ -103,16 +103,16 @@ def test_old_stop_cannot_end_a_later_contact_grant_but_tenant_grants_never_make_
 
 
 def test_ledger_refuses_a_tenant_path_writing_contact_capture(w):
-    assert refused(w.conn.ledger.append, {**REGRANT}, "tenant_user") == "captured_by_not_from_path"
+    assert refused(w.conn.ledger.append, {**REGRANT, "consentId": "cns_new"}, "tenant_user", T) == "captured_by_not_from_path"
     head = w.conn.ledger.of_key((T, "ct_0042", "whatsapp", "SA", "marketing"))
     assert len(head) == 3
     bad = tenant_grant(supersedes=None)  # null supersedes after a STOP: the M3 bypass
-    assert refused(w.conn.ledger.append, bad, "tenant_user") == "consent_chain"
+    assert refused(w.conn.ledger.append, bad, "tenant_user", T) == "consent_chain"
 
 
 def test_ledger_sets_recorded_at_and_appends_tenant_grant(w):
     rec = tenant_grant(contactRef="ct_0099", supersedes=None, recordedAt="1999-01-01T00:00:00Z")
-    out = w.conn.ledger.append(rec, "tenant_user")
+    out = w.conn.ledger.append(rec, "tenant_user", T)
     assert out["recordedAt"] == "2026-01-01T12:00:00Z"
 
 
@@ -167,7 +167,7 @@ def test_undated_stop_replay_after_dedup_expiry_compares_as_its_first_receipt(w)
 def test_null_provider_time_only_from_an_undated_sms_source(w):
     src = w.conn.registry.inbound[(T, INBOUND["messageId"])]
     rec = {**FIRST_STOP, "providerSentAt": None, "supersedes": None, "consentId": "cns_x"}
-    assert refused(w.conn.ledger.append, rec, "contact_keyword", src) == "null_time_from_dated_source"
+    assert refused(w.conn.ledger.append, rec, "contact_keyword", T, src) == "null_time_from_dated_source"
 
 
 # --- keyword opt-in (rules 5, 18, 19) ----------------------------------------------------------------------------
@@ -288,6 +288,7 @@ def test_auto_reply_checks(w, send, replied, reason):
     ({"batch": {**MKT["batch"], "manifestHash": sha("other")}}, mkt_job(), "batch_mismatch"),
     ({}, None, "batch_not_from_job"),
     ({}, {**mkt_job(), "payloadHashes": [sha("x")]}, "batch_mismatch"),
+    ({"batch": {**MKT["batch"], "size": 2}}, mkt_job(), "batch_mismatch"),
 ])
 def test_batch_membership(w, change, job, reason):
     s = copy.deepcopy(MKT)
@@ -312,3 +313,96 @@ def test_outbound_filter_keeps_ordinary_text():
 
 def test_every_validator_rule_is_listed():
     assert len(RULES) == 49
+
+
+# --- partner review round 1 at 4287099a (M2, M3, M4, M7, L1 to L3, L7, L8, L10) ----------------------------------
+def test_review2_m2_send_refusal_and_consent_records(w):
+    w.send(SMS_UTIL)
+    rec = [a for a in w.conn.audit_log if a["event"] == "message.send_requested"][-1]
+    want = {"channel": "sms", "templateId": SMS_UTIL["template"]["templateId"], "consentRef": SMS_UTIL["consentRef"],
+            "country": SMS_UTIL["country"], "sentBy": "usr_0003", "confirmationId": SMS_UTIL["confirmationId"],
+            "templateLanguage": SMS_UTIL["template"]["language"]}
+    assert {k: rec[k] for k in want} == want and "draftedBy" in rec
+    assert refused(w.send, w.prepare({**SMS_UTIL, "country": "AE"})) == "MSG-005"
+    assert refused(w.send, other_tenant(SMS_UTIL)) == "MSG-014"
+    refusals = [(a["code"], a["tenantId"]) for a in w.conn.audit_log if a["event"] == "message.send_refused"]
+    assert refusals == [("MSG-005", T), ("MSG-014", T)]   # under the caller's tenant, never the payload's
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.M2", sender="+966500000045")]))
+    assert any(a["event"] == "consent.revoked" and a["contactRef"] == "ct_0044" for a in w.conn.audit_log)
+    w.conn.ledger.append(tenant_grant(contactRef="ct_0099", supersedes=None), "tenant_user", T)
+    assert w.conn.audit_log[-1]["event"] == "consent.recorded"
+    assert all("text" not in a for a in w.conn.audit_log)
+
+
+def test_review2_m3_ledger_append_guards_itself(w):
+    theirs = {**tenant_grant(contactRef="ct_0099", supersedes=None), "tenantId": OTHER}
+    assert refused(w.conn.ledger.append, theirs, "tenant_user", T) == "MSG-014"
+    assert refused(w.conn.ledger.append, {**theirs, "consentId": GRANT["consentId"]}, "tenant_user",
+                   OTHER) == "duplicate_consent_id"     # tenant A's id, recorded by tenant B
+    ghost = {**REGRANT, "consentId": "cns_ghost", "sourceMessageId": "msg_missing"}
+    assert refused(w.conn.ledger.append, ghost, "contact_keyword", T) == "keyword_binding"
+    assert w.send(DRAFT)["messageId"]
+
+
+def test_review2_m4_country_is_per_number(w):
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_m4", "sms", "+971500000010", "AE")
+    reg.add_contact(T, "ct_m4", "whatsapp", "+966500000010", "SA")
+    msg = w.post_meta(w.wa_body([w.wa_text("yes offers", mid="wamid.M4", sender="+966500000010")])).objects[0]
+    assert [g["country"] for g in w.conn.ledger.records if g.get("sourceMessageId") == msg["messageId"]] == ["SA"]
+    reg.contacts[(T, "ct_0044")]["countries"]["sms"] = None   # unknown number country: the send fails closed
+    assert refused(w.send, SMS_UTIL) == "MSG-005"
+
+
+def test_review2_m7_agent_draft_is_tainted_unless_the_envelope_says_false(w):
+    # a utility template drafted by an agent, to a contact with no inbound thread: only the envelope decides
+    clean = w.prepare({**SMS_UTIL, "origin": "agent_draft", "draftedBy": DRAFT["draftedBy"], "tainted": False})
+    env = {"user_id": "usr_0003", "agent_id": DRAFT["draftedBy"], "approval_id": SMS_UTIL.get("approvalId")}
+    assert refused(w.conn.execute_send, clean, (T, "usr_0003"), env) == "taint_mismatch"
+    assert refused(w.conn.execute_send, clean, (T, "usr_0003"), {**env, "tainted": True}) == "taint_mismatch"
+    assert w.conn.execute_send(clean, (T, "usr_0003"), {**env, "tainted": False})["messageId"]
+
+
+def test_review2_l1_store_failure_after_the_provider_accepted_is_alerted(w, monkeypatch):
+    def down(*a):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(w.conn.durable, "register_send", down)
+    assert refused(w.send, DRAFT) == "internal_error" and len(w.conn.provider.outbox) == 1
+    assert w.conn.alerts[-1]["code"] == "send_outcome_unknown"
+    assert any(a["event"] == "message.send_outcome_unknown" for a in w.conn.audit_log)
+    assert refused(w.send, DRAFT) == "request_in_progress"
+
+
+def test_review2_l2_a_colleague_cannot_void_a_confirmation_or_approval(w):
+    assert refused(w.send, {**DRAFT, "text": "x"}, caller=(T, "usr_0004")) == "caller_not_sender"
+    assert refused(w.send, {**DRAFT, "text": "x", "sentBy": "usr_0004"}, caller=(T, "usr_0004")) == "payload_mismatch"
+    hijack = {**MKT, "sentBy": "usr_0004", "payloadHash": sha("x")}
+    assert refused(w.send, hijack, caller=(T, "usr_0004"), job=mkt_job()) == "payload_mismatch"
+    reg = w.conn.registry
+    assert not reg.confirmations[(T, "cnf_0011")].get("void") and not reg.approvals[(T, "apr_0007")].get("void")
+    assert w.send(DRAFT)["messageId"] and w.send(MKT, job=mkt_job())["messageId"]
+
+
+def test_review2_l3_connect_checks_the_token_ref_before_reading_it(w, monkeypatch):
+    reads, real = [], w.conn.secrets.read
+    monkeypatch.setattr(w.conn.secrets, "read", lambda ref, who: reads.append(ref) or real(ref, who))
+    draft = {k: v for k, v in CAP_WA.items() if k != "credentialCheck"}
+    stolen = {**draft, "tenantId": OTHER, "channelAccountRef": "ca_x",
+              "webhookSecretRef": "secret://tenant/t_other_co/msg/x-whsec"}
+    assert refused(w.conn.connect, stolen) == "MSG-014" and reads == []
+    assert refused(w.conn.connect, {**draft, "tokenRef": "secret://tenant/t_demo_trading/msg/missing"}) == "MSG-016"
+    assert refused(w.conn.connect, {**draft, "tokenRef": draft["webhookSecretRef"]}) == "MSG-016"
+    assert refused(w.conn.connect, {k: v for k, v in draft.items() if k != "tokenRef"}) == "schema_invalid"
+
+
+def test_review2_l7_arabic_script_links_are_refused():
+    assert outbound_refusal(["زوروا متجر.السعودية"]) == "MSG-009"
+    assert outbound_refusal(["طلبك جاهز. شكرا"]) is None
+
+
+@pytest.mark.parametrize("change,reason", [({"void": True}, "approval_mismatch"),
+                                           ({"approverId": "usr_svc"}, "approval_mismatch"),
+                                           ({"approverId": "usr_0003"}, "approver_is_sender")])
+def test_review2_l8_approval_is_live_human_and_from_another_user(w, change, reason):
+    w.conn.registry.approvals[(T, "apr_0007")].update(change)
+    assert refused(w.send, MKT, job=mkt_job()) == reason

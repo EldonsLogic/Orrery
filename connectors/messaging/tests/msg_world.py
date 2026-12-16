@@ -18,6 +18,7 @@ EX = REPO / "contracts" / "examples"
 
 from messaging_connector import Connector  # noqa: E402
 from messaging_connector.contract import payload_hash, sha  # noqa: E402
+from messaging_connector.durable import DurableStore  # noqa: E402
 
 T, OTHER = "t_demo_trading", "t_other_co"
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -56,6 +57,7 @@ def other_tenant(obj):
 class World:
     def __init__(self, tmp_path, now=NOW):
         self.clock = [now]
+        DurableStore.create(tmp_path / "messaging.db")   # the explicit setup step
         self.conn = c = Connector(tmp_path / "messaging.db", lambda: self.clock[0])
         self.whsec, self.tokens = {}, {}
         self.add_capability(CAP_WA)
@@ -63,10 +65,11 @@ class World:
         self.add_capability(CAP_SMS)
         c.register_endpoint("meta-wa", "meta", CAP_WA["webhookSecretRef"])
         c.register_endpoint("meta-fb", "meta", CAP_FB["webhookSecretRef"])
-        c.register_endpoint("sms-signed", "sms_signature", CAP_SMS["webhookSecretRef"], replay_window_seconds=300)
+        c.register_endpoint("sms-signed", "sms_signature", CAP_SMS["webhookSecretRef"])
         reg = c.registry
         for t in (T, OTHER):
             reg.users[(t, "usr_0003")] = {"human": True}
+            reg.users[(t, "usr_0004")] = {"human": True}   # the approver: never the sender (AP-MSG-03 SOD-DIFF)
             reg.users[(t, "usr_svc")] = {"human": False}
             reg.templates[(t, "tpl_spring_offer")] = {("ar", "marketing")}
             reg.templates[(t, "tpl_order_update")] = {("ar", "utility")}
@@ -87,7 +90,7 @@ class World:
                                  "purpose": "marketing", "evidenceHash": sha("sms marketing grant")})
         for send, cnf in ((DRAFT, "cnf_0011"), (MKT, "cnf_0012"), (SMS_UTIL, "cnf_0021")):
             reg.confirmations[(T, cnf)] = {"userId": "usr_0003", "payloadHash": send["payloadHash"]}
-        reg.approvals[(T, "apr_0007")] = {"approverId": "usr_0003", "boundHash": MKT["batch"]["manifestHash"],
+        reg.approvals[(T, "apr_0007")] = {"approverId": "usr_0004", "boundHash": MKT["batch"]["manifestHash"],
                                           "stepUp": True}
 
     def add_capability(self, fixture, account_class="test", tenant=None):
@@ -148,7 +151,7 @@ class World:
                 "userId": s.get("sentBy"), "payloadHash": s["payloadHash"]}
         if approval:
             self.conn.registry.approvals[(s["tenantId"], s["approvalId"])] = {
-                "approverId": "usr_0003", "boundHash": s["payloadHash"], "stepUp": True}
+                "approverId": "usr_0004", "boundHash": s["payloadHash"], "stepUp": True}
         return s
 
     def send(self, send, caller=(T, "usr_0003"), envelope=None, job=None):

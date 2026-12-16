@@ -49,7 +49,8 @@ def require_schema(obj):
 
 
 def sha(text):
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+    # surrogatepass: a lone surrogate from a JSON body still hashes (and distinctly) instead of raising
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def instant(t):

@@ -15,9 +15,9 @@ from datetime import timedelta
 
 from .contract import (FUTURE_SKEW_SECONDS, Refused, inbound_dedup_key, instant, iso, parse_provider_time,
                        require_schema, status_dedup_key)
-from .consent import head_of, keyword_binding_refusal, standing_revoke
+from .consent import head_of, standing_revoke
 from .durable import StoreUnavailable
-from .sanitise import sanitise
+from .sanitise import sanitise, scrub
 
 WA_STATUS = {"sent": "sent", "delivered": "delivered", "read": "read", "failed": "failed"}
 SMS_STATUS = {"accepted": "accepted", "sent": "sent", "delivered": "delivered", "failed": "failed",
@@ -47,101 +47,180 @@ def _verify_hmac(secret, raw, header_value, prefix_payload=b""):
 def number_country(channel, handle):
     """The verified number country of a WhatsApp or SMS sender (E.164 digits); Messenger has none (rule 5)."""
     from .registry import Registry
+    if channel not in ("whatsapp", "sms"):
+        return None
     handle = Registry.canonical_handle(channel, handle)
-    if channel not in ("whatsapp", "sms") or not re.fullmatch(r"\+[0-9]{8,15}", handle or ""):
+    if handle is None:
         return None
     digits = handle[1:]
     return next((c for p, c in COUNTRY_PREFIX if digits.startswith(p)), None)
 
 
+def _clean(value):
+    """Lone surrogates in provider strings become U+FFFD (review H1); other types pass for the checks below."""
+    return scrub(value) if isinstance(value, str) else value
+
+
+def _dicts(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
 def _events_meta(body):
-    """Normalised events from a Meta body. An unknown object, field or event type yields an MSG-013 marker."""
+    """Normalised events from a Meta body, one entry, change and message at a time (rule 2). An unknown object, field
+    or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1)."""
     obj = body.get("object") if isinstance(body, dict) else None
     if obj == "whatsapp_business_account":
-        for entry in body.get("entry", []):
-            for change in entry.get("changes", []):
-                v = change.get("value", {})
-                if change.get("field") != "messages" or not isinstance(v.get("metadata"), dict):
-                    yield {"type": "unknown"}
-                    continue
-                account = v["metadata"].get("phone_number_id")
-                for m in v.get("messages", []):
-                    text = (m.get("text") or {}).get("body") if m.get("type") == "text" else None
-                    yield {"type": "message", "account": account, "eventId": m.get("id"), "providerMessageId": m.get("id"),
-                           "from": m.get("from"), "raw": m.get("timestamp"), "text": text,
-                           "contentType": "text" if m.get("type") == "text" else "unsupported"}
-                for s in v.get("statuses", []):
-                    yield {"type": "status", "account": account, "providerMessageId": s.get("id"),
-                           "status": WA_STATUS.get(s.get("status")), "raw": s.get("timestamp"),
-                           "eventId": "%s:%s" % (s.get("id"), s.get("status"))}
-                for k in set(v) - {"messaging_product", "metadata", "contacts", "messages", "statuses"}:
-                    yield {"type": "unknown"}
+        if not isinstance(body.get("entry"), list):
+            yield {"type": "unknown"}
+            return
+        for entry in body["entry"]:
+            changes = entry.get("changes") if isinstance(entry, dict) else None
+            if not isinstance(changes, list):
+                yield {"type": "unknown"}
+                continue
+            for change in changes:
+                yield from _wa_change(change)
     elif obj == "page":
-        for entry in body.get("entry", []):
-            for m in entry.get("messaging", []):
-                account = (m.get("recipient") or {}).get("id")
-                if "message" in m:
-                    msg = m["message"]
-                    has_text = isinstance(msg.get("text"), str) and not msg.get("attachments")
-                    yield {"type": "message", "account": account, "eventId": msg.get("mid"),
-                           "providerMessageId": msg.get("mid"), "from": (m.get("sender") or {}).get("id"),
-                           "raw": m.get("timestamp"), "text": msg.get("text") if has_text else None,
-                           "contentType": "text" if has_text else "unsupported"}
-                elif "delivery" in m:
-                    for mid in m["delivery"].get("mids", []):
-                        yield {"type": "status", "account": account,
-                               "providerMessageId": mid, "status": "delivered", "raw": m.get("timestamp"),
-                               "eventId": "%s:delivered" % mid}
-                else:
-                    yield {"type": "unknown"}
+        if not isinstance(body.get("entry"), list):
+            yield {"type": "unknown"}
+            return
+        for entry in body["entry"]:
+            items = entry.get("messaging") if isinstance(entry, dict) else None
+            if not isinstance(items, list):
+                yield {"type": "unknown"}
+                continue
+            for m in items:
+                yield from _page_item(m)
+    else:
+        yield {"type": "unknown"}
+
+
+def _wa_change(change):
+    if not isinstance(change, dict) or change.get("field") != "messages":
+        yield {"type": "unknown"}
+        return
+    v = change.get("value")
+    if not isinstance(v, dict) or not isinstance(v.get("metadata"), dict):
+        yield {"type": "unknown"}
+        return
+    account = _clean(v["metadata"].get("phone_number_id"))
+    for key in ("messages", "statuses"):
+        if key in v and not isinstance(v[key], list):
+            yield {"type": "unknown"}
+    for m in v.get("messages", []) if isinstance(v.get("messages"), list) else []:
+        if not isinstance(m, dict):
+            yield {"type": "unknown"}
+            continue
+        is_text = m.get("type") == "text" and isinstance(m.get("text"), dict)
+        text = _clean(m["text"].get("body")) if is_text else None
+        yield {"type": "message", "account": account, "eventId": _clean(m.get("id")),
+               "providerMessageId": _clean(m.get("id")), "from": _clean(m.get("from")), "raw": m.get("timestamp"),
+               "text": text, "contentType": "text" if is_text else "unsupported"}
+    for st in v.get("statuses", []) if isinstance(v.get("statuses"), list) else []:
+        if not isinstance(st, dict):
+            yield {"type": "unknown"}
+            continue
+        sid, status = _clean(st.get("id")), st.get("status")
+        yield {"type": "status", "account": account, "providerMessageId": sid,
+               "status": WA_STATUS.get(status) if isinstance(status, str) else None, "raw": st.get("timestamp"),
+               "eventId": "%s:%s" % (sid, _clean(status))}
+    for _ in set(v) - {"messaging_product", "metadata", "contacts", "messages", "statuses"}:
+        yield {"type": "unknown"}
+
+
+def _page_item(m):
+    if not isinstance(m, dict):
+        yield {"type": "unknown"}
+        return
+    account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
+    sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
+    if isinstance(m.get("message"), dict):
+        msg = m["message"]
+        has_text = isinstance(msg.get("text"), str) and not msg.get("attachments")
+        yield {"type": "message", "account": account, "eventId": _clean(msg.get("mid")),
+               "providerMessageId": _clean(msg.get("mid")), "from": sender, "raw": m.get("timestamp"),
+               "text": _clean(msg.get("text")) if has_text else None,
+               "contentType": "text" if has_text else "unsupported"}
+    elif isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
+        for mid in m["delivery"]["mids"]:
+            mid = _clean(mid)
+            yield {"type": "status", "account": account, "providerMessageId": mid, "status": "delivered",
+                   "raw": m.get("timestamp"), "eventId": "%s:delivered" % mid}
     else:
         yield {"type": "unknown"}
 
 
 def _events_sms(body):
-    account = body.get("accountId") if isinstance(body, dict) else None
-    for e in (body.get("events", []) if isinstance(body, dict) else [None]):
+    account = _clean(body.get("accountId")) if isinstance(body, dict) else None
+    events = body.get("events") if isinstance(body, dict) else None
+    for e in events if isinstance(events, list) else [None]:
         if not isinstance(e, dict) or e.get("type") not in ("message", "status"):
             yield {"type": "unknown"}
         elif e["type"] == "message":
-            yield {"type": "message", "account": account, "eventId": e.get("id"), "providerMessageId": e.get("id"),
-                   "from": e.get("from"), "raw": e.get("timestamp"), "text": e.get("text"),
-                   "contentType": "text" if isinstance(e.get("text"), str) else "unsupported"}
+            yield {"type": "message", "account": account, "eventId": _clean(e.get("id")),
+                   "providerMessageId": _clean(e.get("id")), "from": _clean(e.get("from")), "raw": e.get("timestamp"),
+                   "text": _clean(e.get("text")), "contentType": "text" if isinstance(e.get("text"), str) else "unsupported"}
         else:
-            yield {"type": "status", "account": account, "providerMessageId": e.get("messageId"),
-                   "status": SMS_STATUS.get(e.get("status")), "raw": e.get("timestamp"), "eventId": e.get("id")}
+            status = e.get("status")
+            yield {"type": "status", "account": account, "providerMessageId": _clean(e.get("messageId")),
+                   "status": SMS_STATUS.get(status) if isinstance(status, str) else None, "raw": e.get("timestamp"),
+                   "eventId": _clean(e.get("id"))}
+
+
+# an unparseable signed body is dropped as MSG-013; bad data inside one entry becomes that entry's MSG-013 marker
+SHAPE_ERRORS = (TypeError, KeyError, AttributeError, ValueError, UnicodeError, RecursionError)
+
+
+def _drop(conn, result, code, endpoint_id, tenant=None):
+    """Every drop is alerted and audited (review M1) and becomes no object."""
+    conn.alert(code, endpoint=endpoint_id)
+    conn.audit("webhook.dropped", tenant, {"code": code, "endpoint": endpoint_id})
+    result.drops.append(code)
 
 
 def receive(conn, endpoint_id, raw_body, headers, source_ip=None, path_secret=None):
-    """Handle one webhook call. Returns a Result; 401 means nothing was processed."""
+    """Handle one webhook call. Returns a Result; 401 means nothing was processed. Entries are handled one by one: a
+    bad entry is dropped on its own; a transient failure in one entry still lets the others finish, then the call
+    answers 500 (or 503 for a lost store) so the provider retries, and dedup skips what already went through."""
+    result = Result(200)
     try:
         ep = conn.registry.endpoints.get(endpoint_id)
         if ep is None or not isinstance(raw_body, (bytes, bytearray)):
-            return Result(401, drops=["MSG-001"])
+            _drop(conn, result, "MSG-001", endpoint_id)
+            return Result(401, drops=result.drops)
         now = conn.now()
         if not _verified(conn, ep, bytes(raw_body), headers or {}, source_ip, path_secret, now):
-            conn.alert("MSG-001", endpoint=endpoint_id)
-            return Result(401, drops=["MSG-001"])
+            _drop(conn, result, "MSG-001", endpoint_id)
+            return Result(401, drops=result.drops)
         try:
             body = json.loads(raw_body)
             events = list(_events_meta(body) if ep["kind"] == "meta" else _events_sms(body))
-        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
-            conn.alert("MSG-013", endpoint=endpoint_id)   # a malformed signed body: dropped, never retried forever
-            return Result(200, drops=["MSG-013"])
-        result = Result(200)
-        for ev in events:
-            try:
-                obj = _event(conn, ep, ev, now)
-                if obj is not None:
-                    result.objects.append(obj)
-            except Refused as r:
-                conn.alert(r.code, endpoint=endpoint_id)
-                result.drops.append(r.code)
-        return result
+        except SHAPE_ERRORS:
+            _drop(conn, result, "MSG-013", endpoint_id)   # an unparseable signed body: dropped, never retried forever
+            return result
     except StoreUnavailable:
         return Result(503, drops=["store_unavailable"])  # rule 36: inbound processing stops until restored
     except Exception:
         return Result(500, drops=["internal_error"])     # fail closed; the provider retries
+    for ev in events:
+        try:
+            obj = _event(conn, ep, ev, now)
+            if obj is not None:
+                result.objects.append(obj)
+        except Refused as r:
+            _drop(conn, result, r.code, endpoint_id, getattr(r, "tenant", None))
+        except StoreUnavailable:
+            result.http = 503
+            result.drops.append("store_unavailable")      # rule 36; the other entries stop on the same store too
+        except StopRevokeFailed:
+            result.http = max(result.http, 500)
+            result.drops.append("stop_revoke_failed")     # alerted where it happened
+        except Exception:
+            # an unexpected error is not read as bad data: a STOP must not be lost to a bug, so this entry is retried
+            conn.alert("internal_error", endpoint=endpoint_id)
+            result.http = max(result.http, 500)            # fail closed for this entry; the provider retries
+            result.drops.append("internal_error")
+    return result
 
 
 def _verified(conn, ep, raw, headers, source_ip, path_secret, now):
@@ -158,7 +237,11 @@ def _verified(conn, ep, raw, headers, source_ip, path_secret, now):
         ts = headers.get("x-sms-timestamp")
         if not isinstance(ts, str) or not re.fullmatch(r"[0-9]{10}", ts):
             return False
-        if abs(now.timestamp() - int(ts)) > ep["replayWindowSeconds"]:
+        windows = [c["webhook"]["replayWindowSeconds"] for c in conn.registry.capabilities.values()
+                   if c["webhookSecretRef"] == ep["secretRef"] and c["webhook"]["verification"] == "provider_signature"]
+        if not windows or not all(isinstance(x, int) for x in windows):
+            return False
+        if abs(now.timestamp() - int(ts)) > min(windows):   # the capability's window, never the endpoint's (L4)
             return False
         return _verify_hmac(secret, raw, headers.get("x-sms-signature"), ts.encode("ascii") + b".")
     return False
@@ -199,6 +282,14 @@ def _event(conn, ep, ev, now):
     if ev["type"] not in ("message", "status"):
         raise Refused("MSG-013")   # rule 47
     tenant, cap, method = _resolve(conn, ep, ev)
+    try:
+        return _tenant_event(conn, tenant, cap, method, ev, now)
+    except Refused as r:
+        r.tenant = tenant          # the drop's audit record names the resolved tenant
+        raise
+
+
+def _tenant_event(conn, tenant, cap, method, ev, now):
     try:
         sent_at = parse_provider_time(ev.get("raw"), cap["webhook"]["timestampFormat"])
     except Refused:
@@ -252,6 +343,9 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
     received = iso(now)
     dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
+    if contact is None:
+        # the same number on the other numbered channel is the same contact (review H2)
+        contact = next(iter(reg.contacts_with_number(tenant, channel, handle)), None)
     conv = _find_conversation(reg, tenant, ref, contact) if contact else None
     provider_sent = iso(sent_at) if sent_at is not None else None
     msg = {"kind": "inbound_message", "tenantId": tenant, "messageId": reg.next_id("msg"),
@@ -264,16 +358,24 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
     if channel != "sms":
         msg["providerTimestampRaw"] = ev["raw"]
     require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
+    if opt_out:
+        # a STOP is applied on every delivery and marked seen only after its revokes, so neither a crash between the
+        # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);
+        # its revokes are keyed on the provider event, so a repeat appends nothing new
+        seen = conn.durable.seen_inbound(dkey)
+        obj = _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
+        conn.durable.claim_inbound(dkey, received)
+        return None if seen else obj
     if not conn.durable.claim_inbound(dkey, received):
         return None                # a repeat: acknowledged and dropped
     try:
-        return _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age, opt_out, matched, now)
+        return _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
     except BaseException:
         conn.durable.release_inbound(dkey)   # nothing was honoured: let the provider's retry run it again
         raise
 
 
-def _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age, opt_out, matched, now):
+def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now):
     reg, channel = conn.registry, cap["channel"]
     if contact is None:
         contact = reg.next_id("ct")
@@ -294,15 +396,18 @@ def _record_message(conn, tenant, cap, msg, contact, handle, hkey, sent_at, age,
     if opt_out:
         if provider_sent is None:
             conn.durable.keep_stop_evidence(dkey, received)
+        # every contact of the tenant holding this number, on either numbered channel, is revoked (review H2)
+        holders = [contact] + [c for c in reg.contacts_with_number(tenant, channel, handle) if c != contact]
         try:
-            conn.ledger.revoke_from_stop(tenant, contact, channel, msg, received)
+            for holder in holders:
+                conn.ledger.revoke_from_stop(tenant, holder, channel, msg, received)
         except Refused as r:
             # a STOP must never be acknowledged half-applied: alert, then fail the call (500) so the provider
             # retries; the dedup claim is released and revokes already appended are skipped on the retry
             conn.alert(r.code, messageId=msg["messageId"], step="stop_revoke")
             raise StopRevokeFailed(r.code) from r
     elif matched is not None:
-        _keyword_grant(conn, tenant, cap, msg, conv, matched, now)
+        _keyword_grant(conn, tenant, cap, msg, conv, matched, handle, now)
     return msg
 
 
@@ -325,11 +430,10 @@ def _conversation(conn, tenant, cap, contact):
     return conv
 
 
-def _keyword_grant(conn, tenant, cap, msg, conv, matched, now):
+def _keyword_grant(conn, tenant, cap, msg, conv, matched, handle, now):
     """A contact's keyword opt-in becomes a grant only when bound to a signed, dated message (rules 5, 18, 19)."""
-    contact = conn.registry.contacts[(tenant, conv["contactRef"])]
-    # the opt-in arrived on a numbered channel, so the number country applies; Messenger has none (rule 5)
-    country = contact["numberCountry"] if cap["channel"] in ("whatsapp", "sms") else None
+    # the country of the number that wrote, never another number of the contact; Messenger has none (rule 5, M4)
+    country = number_country(cap["channel"], handle)
     if (country is None or msg["providerSentAt"] is None or not msg["webhook"]["signatureVerified"]
             or instant(msg["providerSentAt"]) > now):   # a future-dated opt-in would make a real STOP look stale
         conn.audit("consent.grant_refused", tenant, {"messageId": msg["messageId"]})
@@ -349,11 +453,8 @@ def _keyword_grant(conn, tenant, cap, msg, conv, matched, now):
     if target is not None:
         grant["afterRevocation"] = {"consentId": target["consentId"], "revokedBy": target["revokedBy"],
                                     "revokedAt": target["revokedAt"]}
-    if keyword_binding_refusal(grant, msg, conv, matched) is not None:
-        conn.audit("consent.grant_refused", tenant, {"messageId": msg["messageId"]})
-        return None
     try:
-        return conn.ledger.append(grant, "contact_keyword")
+        return conn.ledger.append(grant, "contact_keyword", tenant)   # the ledger checks the binding (rules 18, 19)
     except Refused:
         conn.audit("consent.grant_refused", tenant, {"messageId": msg["messageId"]})
         return None
@@ -368,8 +469,10 @@ def _status(conn, tenant, cap, method, ev, sent_at, now):
     ref, channel = cap["channelAccountRef"], cap["channel"]
     raw = ev.get("raw")
     dkey = status_dedup_key(channel, ref, ev["providerMessageId"], status, raw)
+    before = len(conn.durable.dropped)
     outcome = conn.durable.status_callback(tenant, channel, ref, ev["providerMessageId"], status, dkey, None,
                                            iso(now), iso(now + timedelta(minutes=PARK_MINUTES)))
+    conn.report_dropped(before)
     if outcome == "mismatch":
         raise Refused("MSG-013")   # rule 33
     if outcome != "applied":

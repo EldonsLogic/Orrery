@@ -23,7 +23,7 @@ class Connector:
         self.secrets = SecretStore()
         self.provider = SandboxProvider()
         self.send_worker = SendWorker(self.secrets, self.provider)
-        self.ledger = ConsentLedger(self.now, self.first_receipt_for)
+        self.ledger = ConsentLedger(self.now, self.first_receipt_for, self.keyword_source, self.audit)
         self.idempotency = {}
         self.sent_today = {}
         self.audit_log = []
@@ -49,21 +49,32 @@ class Connector:
                 return self.durable.first_receipt(m["webhook"]["dedupKey"]) or m["webhook"]["receivedAt"]
         return None
 
-    def void(self, tenant, confirmation_id, approval_id):
-        """A payloadHash mismatch voids the confirmation and the approval (rule 20)."""
-        for table, ref in ((self.registry.confirmations, confirmation_id), (self.registry.approvals, approval_id)):
-            if ref is not None and (tenant, ref) in table:
-                table[(tenant, ref)]["void"] = True
+    def keyword_source(self, tenant, message_id):
+        """The stored inbound message, its conversation and its matched keyword, for a keyword grant (rules 18, 19)."""
+        reg = self.registry
+        msg = reg.inbound.get((tenant, message_id))
+        if msg is None:
+            return None
+        return msg, reg.conversations.get((tenant, msg["conversationId"])), reg.keyword_match.get((tenant, message_id))
+
+    def void(self, tenant, user, confirmation_id, approval_id):
+        """A payloadHash mismatch voids the confirmation and the approval (rule 20), only when the confirmation is the
+        calling user's own, so nobody can void a colleague's (review L2)."""
+        cnf = self.registry.confirmations.get((tenant, confirmation_id))
+        if cnf is None or cnf.get("userId") != user:
+            return
+        cnf["void"] = True
+        if approval_id is not None and (tenant, approval_id) in self.registry.approvals:
+            self.registry.approvals[(tenant, approval_id)]["void"] = True
 
     def connect(self, draft):
         return self.registry.connect(draft, self.send_worker, self.now())
 
-    def register_endpoint(self, endpoint_id, kind, secret_ref, channel_account_ref=None, ip_allowlist=(),
-                          replay_window_seconds=None):
+    def register_endpoint(self, endpoint_id, kind, secret_ref, channel_account_ref=None, ip_allowlist=()):
+        """The replay window is the capability's ``webhook.replayWindowSeconds``, never an endpoint value (review L4)."""
         self.registry.endpoints[endpoint_id] = {"kind": kind, "secretRef": secret_ref,
                                                 "channelAccountRef": channel_account_ref,
-                                                "ipAllowlist": frozenset(ip_allowlist),
-                                                "replayWindowSeconds": replay_window_seconds}
+                                                "ipAllowlist": frozenset(ip_allowlist)}
 
     def receive(self, endpoint_id, raw_body, headers, source_ip=None, path_secret=None):
         return receive(self, endpoint_id, raw_body, headers, source_ip, path_secret)
@@ -74,6 +85,10 @@ class Connector:
     def sweep(self):
         before = len(self.durable.dropped)
         self.durable.sweep(self._iso_now())
+        self.report_dropped(before)
+
+    def report_dropped(self, before):
+        """Alert and audit parked statuses the store dropped since ``before`` (sweep, registration or park, review L9)."""
         for account, pmid, status in self.durable.dropped[before:]:
             self.alert("MSG-013", channelAccountRef=account, providerMessageId=pmid, status=status)
             self.audit("message.status_dropped", None, {"channelAccountRef": account, "status": status})

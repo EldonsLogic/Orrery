@@ -3,10 +3,13 @@
 SQLite file store. ``dedup.dedupKey`` is a PRIMARY KEY, so a double apply fails on the constraint (the backstop the
 contract requires because in-transaction re-reads can miss each other under READ COMMITTED). The sends registry, the
 parked statuses and the undated-STOP evidence live in the same file, so the park/register/apply steps are single
-transactions. An in-memory database is refused (``dedupStore: durable``); a lost file stops inbound processing.
+transactions. An in-memory database is refused (``dedupStore: durable``). The file is made only by the explicit setup
+step ``DurableStore.create``; opening a missing file is refused, so a lost store stops inbound processing, also after a
+restart (review M5).
 """
 import os
 import sqlite3
+from pathlib import Path
 from contextlib import contextmanager
 
 from .contract import Refused, instant
@@ -17,6 +20,17 @@ def fixed(t):
     return instant(t).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 RANK = {"accepted": 1, "sent": 2, "delivered": 3, "read": 4, "failed": 5, "expired": 5}
+DELIVERED = ("delivered", "read")
+FAILED = ("failed", "expired")
+
+
+def moves_to(current, status):
+    """A status moves forward by rank, except that a late failed or expired never replaces delivered or read (L5)."""
+    if current is None:
+        return True
+    if current in DELIVERED and status in FAILED:
+        return False
+    return RANK[status] > RANK[current]
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS dedup (dedupKey TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS stop_evidence (dedupKey TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
@@ -34,13 +48,37 @@ class StoreUnavailable(Exception):
     pass
 
 
+def _durable_path(path):
+    if not path or str(path) == ":memory:" or str(path).startswith("file:"):
+        raise Refused("dedup_store_not_durable")
+    return Path(path).resolve()
+
+
 class DurableStore:
+    @classmethod
+    def create(cls, path):
+        """Setup step: make a new store file. Refused when one exists, so setup never hides a lost or replaced file."""
+        p = _durable_path(path)
+        if p.exists():
+            raise Refused("store_exists")
+        db = sqlite3.connect(str(p), isolation_level=None)
+        try:
+            db.executescript(SCHEMA_SQL)
+        finally:
+            db.close()
+        return cls(p)
+
     def __init__(self, path):
-        if not path or str(path) == ":memory:" or str(path).startswith("file::memory"):
-            raise Refused("dedup_store_not_durable")
-        self.path = str(path)
-        self._db = sqlite3.connect(self.path, isolation_level=None)
-        self._db.executescript(SCHEMA_SQL)
+        p = _durable_path(path)
+        self.path = str(p)
+        try:
+            # mode=rw never creates the file: a missing store is refused instead of silently starting empty
+            self._db = sqlite3.connect(p.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+            tables = {r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        except sqlite3.Error:
+            raise StoreUnavailable("dedup store missing")
+        if not {"dedup", "stop_evidence", "sends", "parked"} <= tables:
+            raise StoreUnavailable("dedup store incomplete")
         self.applied = []   # (messageId, status) in apply order, for audit and tests
         self.dropped = []   # (channelAccountRef, providerMessageId, status) dropped as MSG-013 after expiry
         self.meter = []     # meter.message_sent events: once per messageId
@@ -69,6 +107,10 @@ class DurableStore:
                 return True
             except sqlite3.IntegrityError:
                 return False
+
+    def seen_inbound(self, dedup_key):
+        self._check()
+        return self._db.execute("SELECT 1 FROM dedup WHERE dedupKey = ?", (dedup_key,)).fetchone() is not None
 
     def release_inbound(self, dedup_key):
         """Undo a claim whose message was not honoured, so the provider's retry is processed."""
@@ -99,7 +141,7 @@ class DurableStore:
         except sqlite3.IntegrityError:
             return False  # a replay: dropped, never applied twice
         cur = db.execute("SELECT status, metered FROM sends WHERE messageId = ?", (message_id,)).fetchone()
-        if cur[0] is None or RANK[status] > RANK[cur[0]]:
+        if moves_to(cur[0], status):
             db.execute("UPDATE sends SET status = ? WHERE messageId = ?", (status, message_id))
         if cost is not None and not cur[1]:
             db.execute("UPDATE sends SET metered = 1 WHERE messageId = ?", (message_id,))

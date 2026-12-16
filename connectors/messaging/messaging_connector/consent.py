@@ -115,11 +115,15 @@ def stop_keys(channel):
 class ConsentLedger:
     """Append-only consent records of every tenant, with the platform clock."""
 
-    def __init__(self, clock, first_receipts):
+    def __init__(self, clock, first_receipts, keyword_source=lambda _t, _m: None, emit=lambda *_a: None):
+        """``keyword_source(tenant, messageId)`` returns the stored (inbound, conversation, matched keyword) or None;
+        ``emit(event, tenant, data)`` receives the section 10 consent events (refs and hashes only)."""
         self.records = []
         self.audit = []
         self._clock = clock
         self._first_receipts = first_receipts
+        self._keyword_source = keyword_source
+        self._emit = emit
 
     def of_key(self, key):
         return [r for r in self.records if key_of(r) == key]
@@ -131,11 +135,18 @@ class ConsentLedger:
             now = instant(head["recordedAt"]) + timedelta(microseconds=1)
         return iso(now)
 
-    def append(self, record, capture_path, source=None):
-        """Append ``record`` through ``capture_path`` (``tenant_user``, ``contact_keyword`` or ``provider``).
+    def append(self, record, capture_path, tenant, source=None):
+        """Append ``record`` through ``capture_path`` (``tenant_user``, ``contact_keyword`` or ``provider``) for the
+        authenticated ``tenant``.
 
         ``recordedAt`` is set here. A tenant-user path can only write ``capturedBy: tenant_user`` (rule 4); contact
-        and provider records are written only by the webhook path below. Refusals are not appended."""
+        and provider records are written only by the webhook path below. The record's tenant must be the caller's,
+        its consentId new, and a keyword grant bound to its stored opt-in message (review M3). Refusals are not
+        appended."""
+        if not isinstance(record, dict) or record.get("tenantId") != tenant:
+            raise Refused("MSG-014")
+        if any(r["consentId"] == record.get("consentId") for r in self.records):
+            raise Refused("duplicate_consent_id")
         if capture_path == "tenant_user" and record.get("capturedBy") != "tenant_user":
             raise Refused("captured_by_not_from_path")
         if capture_path == "contact_keyword" and record.get("capturedBy") != "contact":
@@ -146,6 +157,13 @@ class ConsentLedger:
             raise Refused("captured_by_not_from_path")
         rec = dict(record, recordedAt=self._record_time(key_of(record)))
         require_schema(rec)
+        if rec["state"] == "granted" and rec["method"] in KEYWORD_METHODS:
+            if capture_path != "contact_keyword":
+                raise Refused("captured_by_not_from_path")
+            found = self._keyword_source(tenant, rec.get("sourceMessageId"))
+            inbound, conv, matched = found if found else (None, None, None)
+            if keyword_binding_refusal(rec, inbound, conv, matched) is not None:
+                raise Refused("keyword_binding")
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
             # rule 30: a null time only on a revoke whose source is an undated SMS message
             if source is None or source["channel"] != "sms" or source["providerSentAt"] is not None:
@@ -153,10 +171,14 @@ class ConsentLedger:
         why = chain_refusal(self.records, rec, self._first_receipts)
         if why == "stop older than the grant":
             self.audit.append({"event": "consent.stale_revoke", "consentId": rec["consentId"]})
+            self._emit("consent.stale_revoke", tenant, {"consentId": rec["consentId"], "contactRef": rec["contactRef"]})
             return None
         if why is not None:
             raise Refused("consent_chain")
         self.records.append(rec)
+        self._emit("consent.revoked" if rec["state"] == "revoked" else "consent.recorded", tenant,
+                   {k: rec.get(k) for k in ("consentId", "contactRef", "channel", "country", "purpose", "capturedBy",
+                                            "method", "supersedes", "evidenceHash", "sourceMessageId")})
         return rec
 
     def revoke_from_stop(self, tenant, contact, channel, source, now_text):
@@ -181,7 +203,7 @@ class ConsentLedger:
                    "supersedes": head["consentId"] if head else None, "revokedAt": now_text,
                    "revokedBy": "contact_keyword", "sourceMessageId": source["messageId"],
                    "providerSentAt": source["providerSentAt"]}
-            appended = self.append(rec, "contact_keyword", source)
+            appended = self.append(rec, "contact_keyword", tenant, source)
             if appended:
                 out.append(appended)
         return out

@@ -7,10 +7,12 @@ from datetime import timedelta
 
 import pytest
 
-from msg_world import CAP_FB, CAP_SMS, CAP_WA, DRAFT, INBOUND, NOW, T, WA_NUMBER, World
+from msg_world import CAP_FB, CAP_SMS, CAP_WA, DRAFT, INBOUND, NOW, OTHER, SMS_NUMBER, SMS_UTIL, T, WA_NUMBER, World
 from messaging_connector import Connector, Refused
+from messaging_connector import durable as durable_module
 from messaging_connector import registry as registry_module
-from messaging_connector.contract import iso, parse_provider_time, schema_ok
+from messaging_connector import webhook as webhook_module
+from messaging_connector.contract import inbound_dedup_key, iso, parse_provider_time, schema_ok
 from messaging_connector.durable import DurableStore
 from messaging_connector.sanitise import sanitise
 
@@ -180,7 +182,7 @@ T0, T1 = "2026-01-01T12:00:00Z", "2026-01-01T12:10:00Z"
 
 
 def store(tmp_path):
-    return DurableStore(tmp_path / "s.db")
+    return DurableStore.create(tmp_path / "s.db")
 
 
 def callback(s, status="delivered", dkey="sha256:" + "b" * 64):
@@ -276,7 +278,7 @@ def test_times_are_utc_z_and_compared_as_instants():
 
 
 def test_meter_is_emitted_once_per_message(tmp_path):
-    s = DurableStore(tmp_path / "m.db")
+    s = DurableStore.create(tmp_path / "m.db")
     s.register_send("msg_1", T, "whatsapp", "ca_wa_test_1", "wamid.M", T0)
     s.status_callback(T, "whatsapp", "ca_wa_test_1", "wamid.M", "sent", "sha256:" + "e" * 64, 1200, T0, T1)
     s.status_callback(T, "whatsapp", "ca_wa_test_1", "wamid.M", "delivered", "sha256:" + "f" * 64, 1200, T0, T1)
@@ -327,7 +329,7 @@ def test_review_m3_a_refused_or_failed_message_is_not_marked_seen(w, monkeypatch
 
 
 def test_review_l4_parked_replay_adds_no_row(tmp_path):
-    s = DurableStore(tmp_path / "p.db")
+    s = DurableStore.create(tmp_path / "p.db")
     assert callback(s) == "parked"
     assert callback(s) == "duplicate" and s.parked_count() == 1
 
@@ -355,7 +357,7 @@ def test_review_nits_headers_case_and_malformed_body_and_zero_width_stop(w):
 
 
 def test_review_nit_sub_second_times_order_in_the_store(tmp_path):
-    s = DurableStore(tmp_path / "q.db")
+    s = DurableStore.create(tmp_path / "q.db")
     s.status_callback(T, "whatsapp", "ca_wa_test_1", "wamid.Q", "sent", "sha256:" + "9" * 64, None,
                       "2026-01-01T12:00:00Z", "2026-01-01T12:10:00.5Z")
     s.sweep("2026-01-01T12:10:00.2Z")
@@ -396,3 +398,109 @@ def test_stop_revoke_refused_part_way_makes_the_provider_retry(w, monkeypatch):
     assert retry.http == 200 and retry.objects
     revokes = [r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]
     assert len(revokes) == 8 + 3 * 4
+
+
+# --- partner review round 1 at 4287099a (H1, H2, M1, M5, M6, M8, L4 to L6, L9, L10) ------------------------------
+def revokes(w, contact, tenant=T):
+    return [r for r in w.conn.ledger.records if (r["tenantId"], r["contactRef"], r["state"]) == (tenant, contact, "revoked")]
+
+
+def wa_entry(account, message):
+    return {"id": "waba_test", "changes": [{"field": "messages", "value": {
+        "messaging_product": "whatsapp", "metadata": {"phone_number_id": account}, "messages": [message]}}]}
+
+
+def test_review2_h1_a_bad_entry_never_blocks_another_tenants_stop(w):
+    platform = "secret://platform/msg/meta-app-whsec"   # one Meta app secret for two tenants
+    for tenant, ref, account in ((T, "ca_wa_a", "100200300401"), (OTHER, "ca_wa_b", "100200300402")):
+        cap = copy.deepcopy(CAP_WA)
+        cap.update(tenantId=tenant, channelAccountRef=ref, webhookSecretRef=platform,
+                   tokenRef="secret://tenant/%s/msg/%s" % (tenant, ref.replace("_", "-")))
+        cap["credentialCheck"] = {**cap["credentialCheck"], "providerAccountId": account}
+        w.add_capability(cap)
+    w.conn.register_endpoint("meta-app", "meta", platform)
+    body = {"object": "whatsapp_business_account", "entry": [
+        wa_entry("100200300401", w.wa_text("x \ud83d", mid="wamid.A")),   # a lone surrogate in tenant A's text
+        wa_entry("100200300402", w.wa_text("STOP", mid="wamid.B", sender="+966500000077"))]}
+    r = w.post_meta(body, endpoint="meta-app")
+    assert r.http == 200 and r.drops == [] and len(r.objects) == 2
+    assert "\ufffd" in r.objects[0]["content"]["text"]
+    contact = w.conn.registry.conversations[(OTHER, r.objects[1]["conversationId"])]["contactRef"]
+    assert len(revokes(w, contact, OTHER)) == 8 + 3 * 4
+
+
+def test_review2_h1_a_malformed_entry_or_odd_id_beside_a_stop(w):
+    body = w.wa_body([w.wa_text("STOP", mid="wamid.\ud83d", sender="+966500000045")])
+    body["entry"].insert(0, {"id": "bad", "changes": 5})
+    r = w.post_meta(body)
+    assert (r.http, r.drops) == (200, ["MSG-013"]) and r.objects[0]["providerMessageId"].startswith("sha256:")
+    assert len(revokes(w, "ct_0044")) == 8 + 3 * 4
+
+
+def test_review2_h1_an_unexpected_error_in_one_entry_lets_the_others_finish(w, monkeypatch):
+    real = webhook_module._message
+
+    def bug(conn, tenant, cap, method, ev, *a):
+        if ev["eventId"] == "wamid.BUG":
+            raise RuntimeError("bug")
+        return real(conn, tenant, cap, method, ev, *a)
+    monkeypatch.setattr(webhook_module, "_message", bug)
+    body = w.wa_body([w.wa_text("hi", mid="wamid.BUG"), w.wa_text("STOP", mid="wamid.OK", sender="+966500000045")])
+    r = w.post_meta(body)
+    assert r.http == 500 and r.drops == ["internal_error"] and len(r.objects) == 1
+    assert len(revokes(w, "ct_0044")) == 8 + 3 * 4
+    monkeypatch.setattr(webhook_module, "_message", real)
+    retry = w.post_meta(body)                  # the failed entry now runs; the STOP is a repeat (no new object)
+    assert retry.http == 200 and [o["providerMessageId"] for o in retry.objects] == ["wamid.BUG"]
+
+
+def test_review2_h2_a_stop_reaches_every_contact_holding_the_number(w):
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_0050", "sms", "+966500000050", "SA")
+    reg.add_contact(T, "ct_0051", "whatsapp", "+966500000050", "SA")
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N50", sender="+966500000050")]))
+    sms_mkt = {r["contactRef"] for r in w.conn.ledger.records if r["state"] == "revoked"
+               and (r["channel"], r["purpose"]) == ("sms", "marketing")}
+    assert {"ct_0050", "ct_0051"} <= sms_mkt
+    r = w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N44", sender=SMS_NUMBER)]))  # ct_0044's SMS number
+    assert w.conn.registry.conversations[(T, r.objects[0]["conversationId"])]["contactRef"] == "ct_0044"
+    mkt = w.prepare({**SMS_UTIL, "template": {**SMS_UTIL["template"], "category": "marketing",
+                                               "templateId": "tpl_spring_offer"}, "consentRef": "cns_0044_sms_mkt_g1",
+                     "approvalId": "apr_sms1"}, approval=True)
+    reg.templates[(T, "tpl_spring_offer")].add(("ar", "marketing"))
+    assert refused(w.send, mkt) == "MSG-006"
+
+
+def test_review2_m6_a_stop_seen_before_its_revokes_is_applied_on_the_retry(w):
+    stop = w.wa_body([w.wa_text("STOP", mid="wamid.M6", sender="+966500000045")])
+    w.conn.durable.claim_inbound(inbound_dedup_key(CAP_WA["connectorId"], "ca_wa_test_1", "wamid.M6"), iso(NOW))
+    assert w.post_meta(stop).objects == []   # marked seen, then a crash: the retry still revokes
+    assert len(revokes(w, "ct_0044")) == 8 + 3 * 4
+    w.conn.ledger.records[:] = [r for r in w.conn.ledger.records if r not in revokes(w, "ct_0044")]  # a restart
+    assert w.post_meta(stop).http == 200 and len(revokes(w, "ct_0044")) == 8 + 3 * 4
+
+
+def test_review2_l5_late_failure_never_replaces_delivered_or_read(tmp_path):
+    s = store(tmp_path)
+    s.register_send("msg_1", T, "whatsapp", "ca_wa_test_1", "wamid.P", T0)
+    assert callback(s, "read", "sha256:" + "c" * 64) == "applied"
+    assert callback(s, "failed", "sha256:" + "e" * 64) == "applied"
+    assert callback(s, "expired", "sha256:" + "f" * 64) == "applied"
+    assert s.send_status("msg_1") == "read"
+
+
+def test_review2_l9_a_parked_status_dropped_at_registration_is_alerted(w):
+    w.conn.durable.status_callback(OTHER, "whatsapp", "ca_wa_test_1", "sbx.000001", "delivered", "sha256:" + "e" * 64,
+                                   None, iso(NOW), iso(NOW + timedelta(minutes=10)))
+    assert w.send(DRAFT)["providerMessageId"] == "sbx.000001"
+    assert w.conn.alerts[-1] == {"code": "MSG-013", "channelAccountRef": "ca_wa_test_1",
+                                 "providerMessageId": "sbx.000001", "status": "delivered"}
+    assert w.conn.audit_log[-2]["event"] == "message.status_dropped"
+
+
+def test_review2_parked_rows_per_account_are_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(durable_module, "MAX_PARKED_PER_ACCOUNT", 2)
+    s = store(tmp_path)
+    outcomes = [s.status_callback(T, "whatsapp", "ca_wa_test_1", "wamid.%d" % i, "sent", "sha256:" + str(i) * 64,
+                                  None, T0, T1) for i in range(3)]
+    assert outcomes == ["parked", "parked", "mismatch"]

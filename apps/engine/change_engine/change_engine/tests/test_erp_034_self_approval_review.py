@@ -336,12 +336,12 @@ def test_scheduled_entry_reports_only_the_site_tenant(monkeypatch, tmp_path):
     path = tmp_path / "p.sqlite3"
     store = journal.ActionPolicyStore(path)
     since, _ = review.review_window(datetime.now(timezone.utc))
-    put(store, audit("tenant_a", "mine", since))
-    put(store, audit("tenant_b", "other", since))
-    delivery = scheduled(monkeypatch, {"tenant_id": "tenant_a", "action_policy_store": str(path),
+    put(store, audit("t_tenant_a", "mine", since))
+    put(store, audit("t_tenant_b", "other", since))
+    delivery = scheduled(monkeypatch, {"tenant_id": "t_tenant_a", "action_policy_store": str(path),
                                        "self_approval_review_delivery": "reviewed.owner_delivery"})
     assert review.deliver_scheduled_reviews() == 1
-    assert [(r.tenant_id, [x.request_id for x in r.records]) for r in delivery.received] == [("tenant_a", ["mine"])]
+    assert [(r.tenant_id, [x.request_id for x in r.records]) for r in delivery.received] == [("t_tenant_a", ["mine"])]
 
 
 @pytest.mark.parametrize("conf, request_, error", [
@@ -349,7 +349,10 @@ def test_scheduled_entry_reports_only_the_site_tenant(monkeypatch, tmp_path):
     ({"action_policy_store": "p", "self_approval_review_delivery": "tests.fake"}, None, "not a reviewed delivery"),
     ({"action_policy_store": "p", "self_approval_review_delivery": "reviewed.owner_delivery"}, None, "tenant"),
     ({"action_policy_store": "p", "self_approval_review_delivery": "reviewed.owner_delivery",
-      "tenant_id": "tenant_a"}, None, "journal not found"),
+      "tenant_id": "t_tenant_a"}, None, "journal not found"),
+    # ERP-039: an id outside the shared tenant id rule (no `t_` prefix) is refused before any journal read.
+    ({"action_policy_store": "p", "self_approval_review_delivery": "reviewed.owner_delivery",
+      "tenant_id": "tenant_a"}, None, "tenant"),
     ({}, object(), "background job"),
 ])
 def test_scheduled_entry_fails_closed(monkeypatch, tmp_path, conf, request_, error):
@@ -362,5 +365,5 @@ def test_scheduled_entry_fails_closed(monkeypatch, tmp_path, conf, request_, err
 
 
 def test_scheduled_entry_skips_a_site_without_a_journal(monkeypatch, tmp_path):
-    delivery = scheduled(monkeypatch, {"tenant_id": "tenant_a"})
+    delivery = scheduled(monkeypatch, {"tenant_id": "t_tenant_a"})
     assert review.deliver_scheduled_reviews() == 0 and delivery.received == []

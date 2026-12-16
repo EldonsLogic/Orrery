@@ -16,8 +16,8 @@ import {
 import styles from '../crm/Crm.module.css';
 import own from './Marketing.module.css';
 
-type Section = 'campaigns' | 'segments' | 'consent';
-const sections = [['campaigns', '/marketing/'], ['segments', '/marketing/segments/'], ['consent', '/marketing/consent/']] as const;
+type Section = 'campaigns' | 'segments' | 'consent' | 'email';
+const sections = [['campaigns', '/marketing/'], ['segments', '/marketing/segments/'], ['consent', '/marketing/consent/'], ['email', '/marketing/email/']] as const;
 
 function useText() {
   const locale = useLocale() as 'ar' | 'en';
@@ -38,17 +38,23 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
   );
 }
 
-function Frame({ section, title, subtitle, children }: { section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
+export function SectionTabs({ current }: { current: Section }) {
   const { t } = useText();
   return (
+    <nav aria-label={t('nav.label')} className={styles.tabs}>
+      {sections.map(([id, href]) => (
+        <Link key={id} href={href} className={styles.tab} aria-current={id === current ? 'page' : undefined}>
+          {t(`nav.${id}`)}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function Frame({ section, title, subtitle, children }: { section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
+  return (
     <div className={styles.page}>
-      <nav aria-label={t('nav.label')} className={styles.tabs}>
-        {sections.map(([id, href]) => (
-          <Link key={id} href={href} className={styles.tab} aria-current={id === section ? 'page' : undefined}>
-            {t(`nav.${id}`)}
-          </Link>
-        ))}
-      </nav>
+      <SectionTabs current={section} />
       <header className={styles.head}>
         <h1 className={styles.title}>{title}</h1>
         <p className={styles.muted}>{subtitle}</p>

@@ -247,9 +247,7 @@ class _Gen(TransitionTools, PlatformTools):
             kind_key, extra=None, source_component=None, limits_key=None):
         if not roles:
             return  # contract 3.2: a tool exists only if at least one role may call it
-        rk = limits_key or ("read" if kind == "read" else kind)
-        limits = dict(P.LIMITS[rk])
-        limits["token_budget_class"] = "medium" if name.split(".", 1)[1] in P.MEDIUM_BUDGET_VERBS or name in P.MEDIUM_BUDGET_VERBS else "small"
+        limits = P.tool_limits(name, limits_key or kind)
         t = {
             "name": name, "version": 1, "kind": kind, "labels": labels, "description": desc, "entity": entity,
             "requires": {

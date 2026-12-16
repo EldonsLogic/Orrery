@@ -1,5 +1,5 @@
 """The compiler refuses a mapping that reaches a rigid engine field or whose concepts differ from the Blueprint's
-binding (contracts/engine-mapping.md 0.3.0 rules 8 and 9, How a concept reaches the adapter; ADR-0121; BPL-062).
+binding (contracts/engine-mapping.md 0.4.0 rules 8 to 10, How a concept reaches the adapter; ADR-0121; BPL-062).
 
 CMP-MAP-009: a Blueprint field lands on a rigid engine field, or on a record or row the rigid list does not know.
 CMP-MAP-010: a mapping entry's concepts differ from the Blueprint's binding, or its records from the rigid list's.

@@ -1,4 +1,4 @@
-"""Rigid engine targets and module concepts in an engine mapping (contracts/engine-mapping.md 0.3.0 rules 8 and 9,
+"""Rigid engine targets and module concepts in an engine mapping (contracts/engine-mapping.md 0.4.0 rules 8 to 10,
 "How a concept reaches the adapter"; ADR-0121; BPL-062). Ledger-adjacent rigid zone: every unknown fails closed.
 
 The compiler computes nothing here. It refuses a mapping that would let a Blueprint field, or a module setting the
@@ -22,8 +22,8 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
   or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
-  engine field or record name, a reserved document key or a ledger record, in any setting, whoever writes it; or a consent `engineFlags`
-  target other than `unsubscribed` on Lead or Contact.
+  engine field or record name, a reserved document key or a ledger record, in any setting, whoever writes it; or a
+  consent `engineFlags` target other than `unsubscribed` on Lead or Contact.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
 `selling_price` on Item Price `price_list_rate`. It is honoured only for that exact entity, field and target, on a

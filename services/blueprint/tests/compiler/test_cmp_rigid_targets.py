@@ -869,3 +869,33 @@ def test_delta5_review_name_status_and_idx_stay_open(key):
     from compiler.rigid import RESERVED_KEYS
     assert key not in RESERVED_KEYS
     assert not [c for c, _ in _issues(environment="production")]  # the modules example maps `name` and Task `status`
+
+
+# PR #747 line-by-line delta 6 item 5 (Eldon): the engine's ownership, timestamp, numbering and tree keys are reserved.
+DELTA6_KEYS = ["owner", "creation", "modified", "modified_by", "naming_series", "lft", "rgt", "old_parent"]
+
+
+@pytest.mark.parametrize("key", DELTA6_KEYS)
+@pytest.mark.parametrize("change, where", [
+    (lambda k: _sales_order_field(engineField=k), "sales_order:fields/0"),
+    (lambda k: _sales_order_field(engineField=None, via={"engineDocType": "Sales Order", "engineField": "remarks",
+                                                         "key": {k: "x"}}), "sales_order:fields/0"),
+    (lambda k: lambda mp: _entry(mp, "sales_order_line")["fields"][0].update(engineField=k),
+     "sales_order_line:fields/0"),
+], ids=["field", "via_key", "row_field"])
+def test_delta6_item5_engine_document_keys_are_refused_for_production(change, where, key):
+    mp = H.mapping()
+    mp["status"] = "verified"
+    change(key)(mp)
+    name, suffix = where.split(":")
+    path = (_at(mp, name) + suffix).rstrip("/")
+    assert path in _hits(_golden_issues(mp, environment="production"))
+    assert f"reserved document key {key!r}" in _messages(mp, environment="production")[path]
+
+
+@pytest.mark.parametrize("key", DELTA6_KEYS)
+def test_delta6_item5_no_setting_writes_an_engine_document_key(key):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == "certified_component")
+                  ["engineTargets"].append({"engineDocType": "Work Order", "engineField": key}))
+    bad["status"] = "verified"
+    assert _hits(_issues(bad, environment="production"), "CMP-MAP-011")

@@ -17,7 +17,8 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   `ledgerEffect` and with no exception: an entry, engine record, `engineRows`, `asRowsOf` or field `engineRow` that
   names a record of the list's `ledgerRecords`, `ledgerRepostRecords` or `engineConfigRecords` (or a name with hidden or irregular characters), any target on
   one (field, row, `via`, child entry or a child of such an entry), and a target or `via` key named `doctype`,
-  `parenttype`, `parentfield`, `parent`, `docstatus`, `workflow_state` or `amended_from`. Also refused, in every environment and status: an `operations[].engineMethod` (free
+  `parenttype`, `parentfield`, `parent`, `docstatus`, `workflow_state`, `amended_from`, `owner`, `creation`,
+  `modified`, `modified_by`, `naming_series`, `lft`, `rgt` or `old_parent`. Also refused, in every environment and status: an `operations[].engineMethod` (free
   text, "never a raw ledger write" in the schema) that is not one of the supported document-operation forms
   (METHOD_FORMS), or whose record is not an engine record the mapping maps, a record of those three lists or an irregular name. Each
   message ends with a fix hint chosen by the problem.
@@ -58,13 +59,17 @@ FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # (docstatus) submit or cancel the document past the human floor check (#747 line-by-line delta 4 item 9), or
 # (workflow_state) move its approval state outside the workflow action (delta 5 item 6; contracts/tool-api.md), or
 # (parent) move a row to another document, or (amended_from) make a draft the amendment of another document outside
-# the engine's amend action (delta 5 review). Left open, each needed or harmless: `name` (a master's own name, mapped
+# the engine's amend action (delta 5 review), or (owner, creation) change who owns a record, which the engine's
+# `if_owner` permission reads, or (modified, modified_by) break or pass the engine's stale-copy check, or
+# (naming_series) choose a new document's number series, invoices included, or (lft, rgt, old_parent) corrupt a
+# tree's nested-set ranges (delta 6 item 5). Left open, each needed or harmless: `name` (a master's own name, mapped
 # by the manufacturing operation; the engine renames only through its rename action), `status` (Task status is a
 # certified module setting; submittable controllers recompute status, and the Tool API keeps workflow status fields
 # output only) and `idx` (row order only). The workflow field is always `workflow_state` (the adapter's workflow
 # config), and FIELD_NAME refuses any other spelling of it.
 RESERVED_KEYS = frozenset({"doctype", "parenttype", "parentfield", "parent", "docstatus", "workflow_state",
-                           "amended_from"})
+                           "amended_from", "owner", "creation", "modified", "modified_by", "naming_series", "lft",
+                           "rgt", "old_parent"})
 
 
 @lru_cache(maxsize=1)

@@ -19,8 +19,10 @@ PR #747 line-by-line delta 5, items 1, 6 and 12 (Eldon chose CHANGE, option B on
 - Item 1: the citation also names delta 5 (source of the `workflow_state` key), beyond the item's exact text.
 - Follow-up on the review Lows (coordinator, findings fixed in the PR): `parent` (would move a row to another document) and `amended_from` (would make a draft the amendment of another document outside the amend action) are reserved, with tests that fail without them. Left open, reason in the `rigid.py` comment and rule 10: `name` (the modules example maps Operation `name`; renaming needs the engine's rename action), `status` (Task status is a certified module setting; submittable records recompute it; the Tool API keeps workflow status fields output only), `idx` (row order only). Other workflow field spellings: the adapter's workflow config fixes the field as `workflow_state` (frappe_backend.py:1496, read here) and `FIELD_NAME` refuses case variants.
 
+- Delta 6 item 5 (Eldon, line-by-line; reasoning in the Fable check, engine source read at frappe v15.126.0, UNVERIFIED on a bench): `owner`, `creation`, `modified`, `modified_by`, `naming_series`, `lft`, `rgt` and `old_parent` are reserved; rule 10 gives each reason. No contract example or library mapping targets any of them. Tests: each key as a field, a `via` key, a row field and a certified setting target, in production; all 32 fail without the keys.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-- Checks: services/blueprint/tests 4444 passed after the follow-up (4438 before); evals/tests and contracts/tests 1920 passed, 22 xfailed (scratch venv). Human line-by-line review of this delta still needed (Tier 3). Fable's note: add POS Closing Entry to Q-898's list (not in this PR).
+- Checks: services/blueprint/tests 4476 passed after delta 6 item 5 (4444, 4438 before); evals/tests and contracts/tests 1920 passed, 22 xfailed (scratch venv). Human line-by-line review of this delta still needed (Tier 3). Fable's note: add POS Closing Entry to Q-898's list (not in this PR).

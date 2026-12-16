@@ -27,3 +27,12 @@ Unknown.
 
 ## Next step
 DSC-026: index for the claim lookup in the real store; confirm SendGrid `sg_message_id` cut and Mailgun send-id brackets against a live test send; real SNS/SendGrid verifiers.
+
+## Round 1 (sayegh9 review at 78801798): fixes
+- H1, L2, L3 (5d094c44): 1 MiB cap with an audited 413; nested JSON and missing webhook config are refused, never raised.
+- M1, M3, L7 (8089a8e6): Postmark BadEmailAddress counts as hard, and an Unsubscribe bounce counts as an unsubscribe. A SendGrid delayed bounce with no message id is matched to our recorded sends by address hash; the id is cut at ".filter". Only suppressing events are retried. The current hash key is named explicitly. Mailgun brackets were already handled in 3aa7142e.
+- M4, L6 (fc625f10): a lift must name the verified caller, carry kind, a new id and providerSync, and gets a server-set createdAt.
+- L4, L5 (eb003edb): both the send country and the contact country are revoked; each applied event is audited.
+- L8, M2 test (49267a2c): one test per unpinned check, each proved by removing its check; Mailgun's 401 after the window is pinned.
+- Docs (743278c4): README and contract 5. Mailgun retry signing must be confirmed before connecting (the window is not widened).
+- Left: M5 (intended, fail closed), L1 (schema change needs a founder decision). 216 email tests and 110 contract tests pass.

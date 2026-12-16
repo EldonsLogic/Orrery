@@ -29,6 +29,11 @@ def check_relpath(rel: str) -> str:
     return rel
 
 
+def _unreadable(exc: OSError) -> None:
+    """os.walk skips a folder it cannot read unless told otherwise: refuse instead of copying a partial component."""
+    raise E.FacError(E.SPECIAL_FILE, f"cannot read a folder ({type(exc).__name__})")
+
+
 def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits()) -> int:
     """Copy src into the existing empty folder dst. Returns the file count. Raises FacError on any violation."""
     src = Path(src)
@@ -41,7 +46,7 @@ def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits())
     if not stat.S_ISDIR(st.st_mode):
         raise E.FacError(E.CANDIDATE, "candidate is not a folder")
     files = total = 0
-    for root, dirs, names in os.walk(src, followlinks=False):
+    for root, dirs, names in os.walk(src, onerror=_unreadable, followlinks=False):
         dirs.sort()
         rel_root = Path(root).relative_to(src)
         for d in list(dirs):

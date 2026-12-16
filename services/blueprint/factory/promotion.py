@@ -3,7 +3,8 @@
 The drafter writes drafts to a sandbox; this module is the only step that turns one into a candidate. A candidate is
 still `certification.level: draft` (its tests never ran: no OS sandbox before INF-014) and lives in a caller-given
 candidates root outside the repo, never `components/` or the library. Fail closed, every outcome audited:
-- the reviewer is the verified principal (platform staff, a human user, MFA satisfied), never a call argument;
+- the reviewer is the verified principal (platform staff, a human user, MFA satisfied, holding the
+  `component_reviewer` role: `factory.review`, Q-470), never a call argument;
 - the reviewer is not the requester, compared after NFKC, trimming and casefold; the requester comes from the trusted
   `drafted` audit record (looked up by the caller in the audit store), never from `draft.json`, which sits in the
   writable sandbox and must equal that record;
@@ -12,7 +13,10 @@ candidates root outside the repo, never `components/` or the library. Fail close
   place, so a change after review (an edited, added or removed file) is refused and nothing is copied blindly;
 - order: a `pending` audit record before anything is placed, then the move, then the final `candidate` record; if the
   sink fails the candidate is removed; if the sink is down altogether, `promote()` raises.
-A draft is promoted at most once (exclusive `mkdir` of the target).
+A draft is promoted at most once per candidates root: an existing target is refused before the move, and the move
+itself fails on a non-empty target (a racing empty folder may be replaced; it holds nothing). Once a candidate is moved
+out of that root, only the host can stop a second promotion, by checking the audit store for an earlier `candidate`
+record of the draft.
 """
 from __future__ import annotations
 
@@ -38,6 +42,8 @@ from .scan import copy_component
     f"PRM-{i:03d}" for i in range(1, 9))
 DRAFT_RE, SHA_RE = re.compile(r"crq_[a-z0-9_]{1,40}-[0-9a-f]{8}"), re.compile(r"[0-9a-f]{64}")
 REVIEW_KEYS = {"draft", "manifest_sha256", "files_sha256"}
+REVIEWER_ROLE = "component_reviewer"                 # `factory.review` maps to this role only (Q-470)
+MAX_DRAFT_JSON_BYTES = 256_000
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent or a delegated session never approves (ADR-0048)
 STALE_TMP_SECONDS = 3600
 
@@ -52,11 +58,13 @@ class Outcome:
 
 
 def _norm(actor) -> str:
-    """NFKC, invisible (Cf) characters dropped, trimmed, casefolded: near-identical ids compare equal."""
+    """NFKC, invisible (Cf) characters dropped, trimmed, casefolded, then NFKC again (dropping a character can leave a
+    sequence that composes): near-identical ids compare equal."""
     if not isinstance(actor, str):
         return ""
     s = unicodedata.normalize("NFKC", actor)
-    return "".join(c for c in s if unicodedata.category(c) != "Cf").strip().casefold()
+    s = "".join(c for c in s if unicodedata.category(c) != "Cf").strip().casefold()
+    return unicodedata.normalize("NFKC", s)
 
 
 def manifest_sha(component: Path) -> str:
@@ -68,7 +76,7 @@ def files_sha(component: Path) -> str:
     """The drafter's files hash over every file but manifest.json: an added or removed file changes it too, and a
     folder that holds no file (such as an empty `.git/hooks`) is refused, since the hash cannot see it."""
     out = []
-    for root, dirs, names in os.walk(component, followlinks=False):
+    for root, dirs, names in os.walk(component, onerror=_raise, followlinks=False):
         dirs.sort()
         if not dirs and not names and Path(root) != component:
             raise ValueError("empty folder")
@@ -78,6 +86,28 @@ def files_sha(component: Path) -> str:
             if rel != "manifest.json":
                 out.append([rel, hashlib.sha256(p.read_bytes()).hexdigest()])
     return _sha(sorted(out))
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def _read_record(path: Path) -> dict:
+    """`draft.json` sits in the writable sandbox: open it without following a symlink or blocking on a FIFO, require a
+    regular file and cap the size, so a planted file cannot hang promotion before its audit record."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with os.fdopen(fd, "rb") as fh:
+            fd = None
+            data = fh.read(MAX_DRAFT_JSON_BYTES + 1)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if len(data) > MAX_DRAFT_JSON_BYTES:
+        raise ValueError("too big")
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates)
 
 
 def _dir(path: Path, code: str, reason: str) -> Path:
@@ -104,7 +134,9 @@ class Promoter:
     """`principal` is the verified reviewer identity the host builds from live claims. `drafted(name)` returns the final
     `drafted` audit record of that draft from the audit store (None if unknown). `audit` receives one record per
     outcome. The host builds one Promoter per request from live claims, so staff and MFA status are current.
-    A consumer trusts a candidate only with its final `candidate` audit record; `promotion.json` is a copy."""
+    A consumer trusts a candidate only when the latest `factory.promotion` record of the draft is `candidate`: a sink
+    that stores the `candidate` record and then raises leaves `candidate` followed by `refused` (the candidate removed).
+    `promotion.json` is a copy."""
     principal: dict | None
     sandbox_root: Path
     candidates_root: Path
@@ -114,7 +146,7 @@ class Promoter:
     def promote(self, review, now: str) -> Outcome:
         p = self.principal if isinstance(self.principal, dict) else {}
         rec = {"type": "factory.promotion", "at": now, "draft": None, "request_id": None, "component_id": None,
-               "requester": None, "reviewer": None, "reviewer_tenant_id": None, "manifest_sha256": None,
+               "requester": None, "reviewer": None, "reviewer_role": None, "reviewer_tenant_id": None, "manifest_sha256": None,
                "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft"}
         tmp = placed = None
         try:
@@ -123,6 +155,10 @@ class Promoter:
             if not _norm(p.get("actor_id")) or p.get("realm") != STAFF_REALM or p.get("actor_kind") != "user" \
                     or p.get("mfa_satisfied") is not True or any(p.get(k) is not None for k in DELEGATION_KEYS):
                 raise Refused(NO_REVIEWER, "verified_staff_reviewer_required")
+            roles = p.get("role_ids")
+            if not isinstance(roles, list) or not all(type(r) is str for r in roles) or REVIEWER_ROLE not in roles:
+                raise Refused(NO_REVIEWER, "component_reviewer_role_required")
+            rec["reviewer_role"] = REVIEWER_ROLE
             if not isinstance(review, dict) or set(review) != REVIEW_KEYS or not isinstance(review["draft"], str) \
                     or not DRAFT_RE.fullmatch(review["draft"]) \
                     or not all(isinstance(review[k], str) and SHA_RE.fullmatch(review[k])
@@ -150,7 +186,7 @@ class Promoter:
             if os.path.islink(src) or not src.is_dir():
                 raise Refused(NOT_FOUND, "draft_missing")
             try:
-                on_disk = json.loads((src / "draft.json").read_text(encoding="utf-8"), object_pairs_hook=_no_duplicates)
+                on_disk = _read_record(src / "draft.json")
             except (OSError, ValueError, RecursionError):
                 raise Refused(CHANGED, "draft_record_changed")
             if on_disk != d:
@@ -173,7 +209,7 @@ class Promoter:
             (tmp / "promotion.json").write_text(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                                                 encoding="utf-8")
             try:
-                os.rename(tmp, final)                   # one atomic move; refused if anything is there (POSIX)
+                os.rename(tmp, final)                   # one atomic move; fails on a non-empty target (POSIX)
             except OSError:
                 raise Refused(EXISTS, "already_promoted")
             tmp, placed = None, final

@@ -212,3 +212,93 @@ def test_failed_placement_leaves_no_partial_candidate(made, tmp_path, monkeypatc
     monkeypatch.setattr(P.os, "rename", lambda *a: (_ for _ in ()).throw(FileExistsError("race")))
     out = p.promote(review, LATER)
     assert out.code == P.EXISTS and nothing_promoted(tmp_path) and [r["status"] for r in audit] == ["pending", "refused"]
+
+
+@pytest.mark.parametrize("roles", ["missing", None, [], ["support_agent"], ["platform_admin"], "component_reviewer",
+                                   [["component_reviewer"]], [None], ("component_reviewer",)])
+def test_promotion_refused_without_the_reviewer_role(made, tmp_path, roles):
+    """Q-470: `factory.review` belongs to `component_reviewer` only; a missing or malformed role list is refused."""
+    _, review, promoter = made
+    principal = {k: v for k, v in REVIEWER.items() if k != "role_ids"}
+    if roles != "missing":
+        principal["role_ids"] = roles
+    p, audit = promoter(principal)
+    out = p.promote(review, LATER)
+    assert out.code == P.NO_REVIEWER and nothing_promoted(tmp_path) and len(audit) == 1
+    assert audit[0]["reason"] == "component_reviewer_role_required" and audit[0]["reviewer_role"] is None
+
+
+def test_promotion_record_names_the_reviewer_role(made, tmp_path):
+    _, review, promoter = made
+    p, audit = promoter(dict(REVIEWER, role_ids=["support_agent", "component_reviewer"]))
+    assert p.promote(review, LATER).status == "promoted"
+    assert [r["reviewer_role"] for r in audit] == ["component_reviewer", "component_reviewer"]
+
+
+def _draft_json_fifo(d):
+    (d / "draft.json").unlink()
+    os.mkfifo(d / "draft.json")
+
+
+def _draft_json_symlink(d):
+    """Same content behind a symlink: still refused, the record file must be a regular file."""
+    (d / "draft.copy.json").write_bytes((d / "draft.json").read_bytes())
+    (d / "draft.json").unlink()
+    (d / "draft.json").symlink_to(d / "draft.copy.json")
+
+
+def _draft_json_huge(d):
+    with open(d / "draft.json", "ab") as fh:
+        fh.write(b" " * (P.MAX_DRAFT_JSON_BYTES + 1))
+
+
+@pytest.mark.parametrize("change", [_draft_json_fifo, _draft_json_symlink, _draft_json_huge])
+def test_draft_json_must_be_a_small_regular_file(made, tmp_path, change):
+    """A FIFO must not hang promotion (and so skip the audit record); a symlink or an oversized file is refused."""
+    d, review, promoter = made
+    change(d)
+    p, audit = promoter()
+    out = p.promote(review, LATER)
+    assert out.code == P.CHANGED and nothing_promoted(tmp_path)
+    assert len(audit) == 1 and audit[0]["reason"] == "draft_record_changed"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_copy_refuses_a_file_swapped_after_lstat(tmp_path, monkeypatch, kind):
+    """The swap lands between `lstat` and `open`: the non-blocking `O_NOFOLLOW` open and `fstat` must catch it."""
+    from factory import errors as E, scan
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    if kind == "fifo":
+        os.mkfifo(src / "swap.py")
+    else:
+        (src / "swap.py").symlink_to(src / "ok.py")
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        return real(src / "ok.py") if Path(path).name == "swap.py" else real(path, *a, **k)
+    monkeypatch.setattr(scan.os, "lstat", lstat)
+    with pytest.raises(E.FacError) as exc:
+        scan.copy_component(src, dst)
+    assert exc.value.code == E.SPECIAL_FILE and not (dst / "swap.py").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_unreadable_added_folder_is_refused(made, tmp_path):
+    d, review, promoter = made
+    locked = d / "component" / "locked"
+    locked.mkdir()
+    (locked / "x.py").write_text("x = 1\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        p, audit = promoter()
+        out = p.promote(review, LATER)
+    finally:
+        locked.chmod(0o700)
+    assert out.code == P.CHANGED and nothing_promoted(tmp_path) and audit[0]["code"] == P.CHANGED
+
+
+def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
+    assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")

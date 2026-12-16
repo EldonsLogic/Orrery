@@ -156,7 +156,7 @@ def _check_human_floor(mapping: dict) -> list[Issue]:
     """CMP-MAP-012 (engine-mapping.md rule 3, ADR-0027): every submit or cancel of an entry with a ledger effect
     carries `humanFloor: true`, in every environment and status. An operation submits or cancels when its
     `blueprintAction` or the verb of its `engineMethod` says so. It acts on its `toEntity` and `fromEntity` entries,
-    their parent entries, and every engine record those entries or its method name; it posts when one of those
+    the entries whose engine record its method names, their parent and child entries, and their engine records; it posts when one of those
     entries has a ledger effect or one of those records is the record of an entry that has. An operation that names
     no entry, or an entity with no mapping entry, fails closed. The declared `ledgerEffect` is trusted (Q-898)."""
     entries = {em["blueprintEntity"]: em for em in mapping["entities"]}
@@ -170,6 +170,7 @@ def _check_human_floor(mapping: dict) -> list[Issue]:
         named = set(rigid.method_records(method))
         acted = [op[key] for key in ("toEntity", "fromEntity") if key in op]
         unknown = not (acted or named)
+        acted += [em["blueprintEntity"] for em in mapping["entities"] if rigid.entry_records(em) & named]
         posts = bool(named & records)
         seen: set[str] = set()
         while acted:
@@ -184,6 +185,8 @@ def _check_human_floor(mapping: dict) -> list[Issue]:
             posts = posts or em["ledgerEffect"] != "none" or bool(rigid.entry_records(em) & records)
             if "parent" in em:
                 acted.append(em["parent"]["blueprintEntity"])
+            acted += [c["blueprintEntity"] for c in mapping["entities"]
+                      if (c.get("parent") or {}).get("blueprintEntity") == name]
         if posts:
             why = "acts on an entry with a ledger effect; set humanFloor to true (a person approves it)"
         elif unknown:

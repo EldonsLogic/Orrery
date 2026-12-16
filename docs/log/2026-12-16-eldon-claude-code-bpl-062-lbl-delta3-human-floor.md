@@ -18,10 +18,10 @@ PR #747 line-by-line delta 3, items 3, 4, 5 and 14 applied as the Fable check wr
 ## Decisions
 - Rule 3 enforcement trusts the declared `ledgerEffect`; Journal Entry and Period Closing Voucher declared `none` stay open under Q-898 (2), a founder decision.
 - Q-895 in the delta-2 log means Q-898 (renumbered when main was merged).
-- Security review (Sonnet, different model) of the floor check: two Medium (a `toEntity` resolved by name only, so a second entry on a posting record declaring `none` passed; an unmapped `toEntity` did not fail closed) and two Low (child of a posting entry; `fromEntity` ignored). All four fixed with tests.
+- Security review (Sonnet, different model) of the floor check: two Medium (a `toEntity` resolved by name only, so a second entry on a posting record declaring `none` passed; an unmapped `toEntity` did not fail closed) and two Low (child of a posting entry; `fromEntity` ignored). All four fixed with tests. Re-review of 370688fe: those four closed, no High or Medium; two Low (a row record named only in the method; a child entry with a ledger effect under the submitted parent) fixed with tests in the follow-up commit.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-- Checks: services/blueprint/tests 4417 passed, evals/tests 611 passed and 22 xfailed, contracts/tests 1309 passed, repo hygiene OK (Python 3.12 scratch venv). Human line-by-line review of this delta still needed (Tier 3). Q-898 for Eldon.
+- Checks: services/blueprint/tests 4419 passed, evals/tests 611 passed and 22 xfailed, contracts/tests 1309 passed, repo hygiene OK (Python 3.12 scratch venv). Human line-by-line review of this delta still needed (Tier 3). Q-898 for Eldon.

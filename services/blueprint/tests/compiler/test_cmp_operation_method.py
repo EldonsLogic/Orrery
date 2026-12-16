@@ -132,9 +132,10 @@ def test_a_posting_submit_without_the_human_floor_is_refused(op_id, environment,
     {"blueprintAction": "cancel", "toEntity": "purchase_invoice", "engineMethod": "cancel"},
     {"blueprintAction": "submit", "toEntity": "delivery_note_line", "engineMethod": "submit"},
     {"blueprintAction": "cancel", "fromEntity": "sales_invoice", "toEntity": "sales_order", "engineMethod": "cancel"},
+    {"blueprintAction": "submit", "toEntity": "sales_order", "engineMethod": "submit the Delivery Note Item document"},
 ], ids=["cancel_by_method", "cancel_by_entity", "plain_submit_to_entity", "other_action_submits",
         "entity_and_method_differ", "action_case", "unresolved_submit", "unresolved_cancel", "unmapped_entity",
-        "child_of_posting_entry", "from_posting_entity"])
+        "child_of_posting_entry", "from_posting_entity", "row_record_of_posting_entry"])
 def test_a_posting_or_unresolved_submit_or_cancel_without_the_human_floor_is_refused(op):
     mp = H.mapping()
     mp["operations"].append(dict({"id": "extra", "idempotencyKeyParts": ["tenant"], "humanFloor": False}, **op))
@@ -152,6 +153,14 @@ def test_an_entry_on_a_posting_record_that_declares_no_effect_still_needs_the_fl
     mp["operations"].append({"id": "extra", "blueprintAction": "submit", "toEntity": "credit_note",
                              "engineMethod": "submit", "idempotencyKeyParts": ["tenant"], "humanFloor": False})
     assert _floor_issues(mp) == [f"/operations/{len(mp['operations']) - 1}/humanFloor"]
+
+
+def test_a_parent_of_a_posting_child_entry_needs_the_floor():
+    """Sonnet re-review: a child entry declaring a ledger effect makes its parent's submit a posting one."""
+    mp = H.mapping()
+    next(em for em in mp["entities"] if em["blueprintEntity"] == "sales_order_line")["ledgerEffect"] = "stock"
+    k = _op(mp, "submit_sales_order")
+    assert f"/operations/{k}/humanFloor" in _floor_issues(mp)
 
 
 @pytest.mark.parametrize("op", [

@@ -17,7 +17,7 @@ The Tool API checker now recomputes the platform tools' approval block, every to
 
 ## Delegated tasks
 - Advisor (Opus) before the approach: rate-limited, not available; went ahead on the ADR-0116 text.
-- Security review (Sonnet agent): see below.
+- Security review (Sonnet agent, different model): 3 Medium findings, all fixed with tests: (1) Python `==` let `agent_required: 1` or `rate_per_minute: 120.0` pass, so platform approval and limits now compare as canonical JSON; (2) `scopes_by_role` values are now checked against the Blueprint scope shape; (3) entity approval blocks must agree with their rules (`required`, `conditional`, `self_approval`, `approver_roles`), `per_transition` must be true and guards must have the Blueprint guard shape. Not provable without the Blueprint and left to the signature: which scope a role has, which approver roles a rule names, and transition `allowed_roles` within the tool's roles.
 
 ## Decisions
 - A mismatch is refused, never repaired: the stored block is not read as an input to the expected block.

@@ -229,3 +229,55 @@ def test_requires_by_value_empty_role_list_refused(defs):
 def test_malformed_values_give_issues_not_exceptions(defs, field, bad):
     tool(defs, "report.run")[field] = bad
     assert rechecked(defs)
+
+
+# ---- security review (Sonnet) findings ------------------------------------------------------------------------------
+@pytest.mark.parametrize("name,field,change", [
+    ("approval.decide", "approval", {"agent_required": 1}),
+    ("blueprint.propose_change", "approval", {"required": 1}),
+    ("report.run", "approval", {"required": 0, "self_approval": 0.0}),
+    ("report.run", "limits", {"rate_per_minute": 120.0}),
+    ("blueprint.propose_change", "limits", {"max_rows": False}),
+])
+def test_json_type_aliases_refused(defs, name, field, change):
+    """1 == True and 120.0 == 120 in Python; a consumer reading `is True` would see a different value."""
+    tool(defs, name)[field].update(change)
+    assert rechecked(defs) & {"TAPI-APPROVAL-003", "TAPI-LIMITS-001"}
+
+
+@pytest.mark.parametrize("bad", [
+    {"type": "everything"}, {"type": "company", "values": ["x1"]}, {"type": "branch"}, {"type": "branch", "values": [1]},
+    {"type": "own_records", "extra": True}, "company", [],
+])
+def test_scope_value_shape(defs, bad):
+    t = entity_tool(defs, "get")
+    t["requires"]["scopes_by_role"][t["requires"]["roles"][0]] = bad
+    assert "TAPI-SHAPE-005" in rechecked(defs)
+
+
+@pytest.mark.parametrize("change", [
+    {"required": False, "rules": ["x"], "rule": "x"},
+    {"required": True},
+    {"self_approval": True},
+    {"conditional": True},
+    {"approver_roles": ["owner"]},
+])
+def test_entity_approval_tied_to_its_rules(defs, change):
+    t = next(t for t in defs["tools"] if t["entity"] is not None and not t["approval"]["rules"])
+    t["approval"].update(change)
+    assert "TAPI-SHAPE-005" in rechecked(defs)
+
+
+def test_per_transition_must_be_true(defs):
+    entity_tool(defs, "transition")["approval"]["per_transition"] = False
+    assert "TAPI-SHAPE-005" in rechecked(defs)
+
+
+@pytest.mark.parametrize("bad", [[1], [{"field": "amount"}], [{"field": "amount", "op": "like"}],
+                                 [{"field": "Amount", "op": "eq", "value": 1}],
+                                 [{"field": "amount", "op": "eq", "value": 1, "money": {}}],
+                                 [{"field": "amount", "op": "in", "money": {"amount": "1", "currency": "SAR"}}],
+                                 [{"field": "amount", "op": "eq", "skip": True}]])
+def test_guard_shape(defs, bad):
+    entity_tool(defs, "transition")["transitions"][0]["guards"] = bad
+    assert "TAPI-SHAPE-005" in rechecked(defs)

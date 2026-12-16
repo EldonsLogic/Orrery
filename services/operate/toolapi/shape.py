@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from .result import SET_VERSION
+from .result import SET_VERSION, canonical
 
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _TOOL_LOCALES = {"ar", "en"}
@@ -22,6 +22,46 @@ TRANSITION_KEYS = frozenset({"id", "from", "to", "kind", "labels", "risk_class",
                              "declared_kind"})
 REQUIRES_KEYS = frozenset({"permission", "roles", "scope", "scopes_by_role"})
 FIELD_ACCESS_KEYS = frozenset({"hidden_by_role", "read_only_by_role"})
+# Blueprint `$defs/scope` and `$defs/guard` (contracts/blueprint.schema.json), copied by the generator unchanged.
+_SCOPE_TYPES = {"company", "branch", "warehouse", "department", "own_records", "assigned_records"}
+_SCOPE_WITH_VALUES = {"branch", "warehouse", "department"}
+_GUARD_FIELD = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$")
+_GUARD_OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"}
+_MONEY_OPS = {"eq", "neq", "gt", "gte", "lt", "lte"}
+_MONEY_AMOUNT = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,6})?$")
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+def same(a, b) -> bool:
+    """Equal as JSON, types included: Python's 1 == True and 120.0 == 120 must not let a stored value pass."""
+    try:
+        return canonical(a) == canonical(b)
+    except (ValueError, TypeError):
+        return False
+
+
+def _scope_ok(v) -> bool:
+    if v is None:
+        return True
+    if not isinstance(v, dict) or not set(v) <= {"type", "values"} or v.get("type") not in _SCOPE_TYPES:
+        return False
+    if v["type"] in _SCOPE_WITH_VALUES:
+        return "values" in v and isinstance(v["values"], list) and all(
+            isinstance(x, str) and _ID.match(x) for x in v["values"])
+    return "values" not in v
+
+
+def _guard_ok(g) -> bool:
+    if not isinstance(g, dict) or not set(g) <= {"field", "op", "value", "money"} or not {"field", "op"} <= set(g):
+        return False
+    if not isinstance(g["field"], str) or not _GUARD_FIELD.match(g["field"]) or g["op"] not in _GUARD_OPS:
+        return False
+    if "money" in g:
+        m = g["money"]
+        return ("value" not in g and g["op"] in _MONEY_OPS and isinstance(m, dict) and set(m) == {"amount", "currency"}
+                and isinstance(m["amount"], str) and bool(_MONEY_AMOUNT.match(m["amount"]))
+                and isinstance(m["currency"], str) and bool(_CURRENCY.match(m["currency"])))
+    return True
 
 
 def _id_list(v, allow_empty=True) -> bool:
@@ -67,8 +107,11 @@ def _approval(ap, add, p, extra=frozenset()) -> None:
     rules = ap["rules"]
     if (not all(isinstance(ap[k], bool) for k in flags) or not _id_list(ap["approver_roles"])
             or not isinstance(rules, list) or not all(isinstance(r, str) and r for r in rules)
-            or rules != sorted(set(rules)) or ap["rule"] != (rules[0] if rules else None)):
-        add("TAPI-SHAPE-005", p, "approval block values do not have the generator's shape")
+            or rules != sorted(set(rules)) or ap["rule"] != (rules[0] if rules else None)
+            or ap["required"] is not bool(rules)
+            or (not rules and (ap["conditional"] or ap["self_approval"] or ap["approver_roles"]))
+            or ("per_transition" in extra and (ap["per_transition"] is not True or ap["agent_required"] is not True))):
+        add("TAPI-SHAPE-005", p, "approval block values do not have the generator's shape or disagree with its rules")
 
 
 def _requires(t, add, p) -> list:
@@ -84,8 +127,9 @@ def _requires(t, add, p) -> list:
             and (perm["action"] == t.get("name") if ent is None else bool(_ID.match(perm["action"])))):
         add("TAPI-SHAPE-005", p + "/requires/permission", "permission must name this tool's own entity and action")
     sbr = req["scopes_by_role"]
-    if not isinstance(sbr, dict) or set(sbr) != set(roles):
-        add("TAPI-SHAPE-005", p + "/requires/scopes_by_role", "scopes_by_role must have exactly the tool's roles")
+    if not isinstance(sbr, dict) or set(sbr) != set(roles) or not all(_scope_ok(v) for v in sbr.values()):
+        add("TAPI-SHAPE-005", p + "/requires/scopes_by_role",
+            "scopes_by_role must give exactly the tool's roles a Blueprint scope")
     return roles
 
 
@@ -122,8 +166,8 @@ def _transitions(t, roles, add, p) -> None:
         if not _keys(tr, TRANSITION_KEYS, add, tp, "transition"):
             continue
         _labels(tr["labels"], add, tp + "/labels")
-        if not isinstance(tr["guards"], list):
-            add("TAPI-SHAPE-005", tp + "/guards", "guards must be a list")
+        if not isinstance(tr["guards"], list) or not all(_guard_ok(g) for g in tr["guards"]):
+            add("TAPI-SHAPE-005", tp + "/guards", "guards must be a list of Blueprint guards")
         if not _id_list(tr["allowed_roles"], allow_empty=False) or not set(tr["allowed_roles"]) <= set(roles):
             add("TAPI-ROLE-003", tp + "/allowed_roles", "allowed roles must be some of the tool's roles")
         _approval(tr["approval"], add, tp + "/approval")

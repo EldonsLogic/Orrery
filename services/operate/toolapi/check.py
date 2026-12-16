@@ -13,7 +13,7 @@ from . import classify as C
 from . import policy as P
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
-from .shape import check_set_version, check_tool_shape
+from .shape import check_set_version, check_tool_shape, same
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
@@ -232,7 +232,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if t.get("idempotency") != ("none" if kind == "read" else "required"):
             add("TAPI-IDEM-001", p, "write and admin tools require an idempotency key; read tools take none")
         lkey = "export" if ent is not None and name.endswith(".export") else kind
-        if lkey not in P.LIMITS or t.get("limits") != P.tool_limits(name, lkey):
+        if not isinstance(lkey, str) or lkey not in P.LIMITS or not same(t.get("limits"), P.tool_limits(name, lkey)):
             add("TAPI-LIMITS-001", p, "stored limits differ from policy")
         eff = t.get("effects") if isinstance(t.get("effects"), dict) else {}
         ap = t.get("approval") if isinstance(t.get("approval"), dict) else {}
@@ -255,7 +255,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
                     P.PLATFORM_RISK[name], {k: False for k in P.EFFECT_KEYS},
                     _RANK[P.PLATFORM_RISK[name]] <= _RANK[P.MAX_AGENT_RISK] and name not in P.AGENT_FORBIDDEN_TOOLS):
                 add("TAPI-RISK-003", p, "platform tool risk, effects or agent flag differ from policy")
-            if t.get("approval") != P.platform_approval(name):  # never read from the set: recomputed from policy
+            if not same(t.get("approval"), P.platform_approval(name)):  # never read from the set: recomputed from policy
                 add("TAPI-APPROVAL-003", p, "platform tool approval block differs from policy")
             continue
         cls = policy.entity_class(str(ent))

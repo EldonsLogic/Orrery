@@ -6,11 +6,13 @@ from .budget_store import (
     BudgetStoreUnavailable,
     CommitOutcome,
     Hold,
+    HoldNotFound,
     LocalBudgetStore,
     OverrunAlert,
     RegionalBudgetStores,
     SingleBudgetStore,
     Spend,
+    UnsettledCharge,
 )
 from .metering import (
     LAYER_KINDS,
@@ -47,6 +49,7 @@ from .router import (
     ModelCallRequest,
     ModelCallResult,
     ModelRoute,
+    ProviderNotReached,
     ProviderResponse,
 )
 from .ulid import UlidGenerator, is_valid_ulid
@@ -61,6 +64,7 @@ __all__ = [
     "BudgetRefusedError",
     "BudgetStore",
     "BudgetStoreUnavailable",
+    "HoldNotFound",
     "CommitOutcome",
     "Hold",
     "LAYER_KINDS",
@@ -70,6 +74,7 @@ __all__ = [
     "RegionalBudgetStores",
     "SingleBudgetStore",
     "Spend",
+    "UnsettledCharge",
     "CallUsage",
     "CostBreakdown",
     "DEFAULT_ASSUMED_RATES",
@@ -84,6 +89,7 @@ __all__ = [
     "ModelRate",
     "ModelRoute",
     "PriceBook",
+    "ProviderNotReached",
     "ProviderResponse",
     "SessionUsageSummary",
     "TOKENS_PER_MTOK",

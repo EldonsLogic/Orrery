@@ -474,6 +474,9 @@ class GatewayMeter:
         self._platform_budget: BudgetPolicy | None = None
         self._grant_budgets: dict[tuple[str, str], BudgetPolicy] = {}
         self._run_budgets: dict[tuple[str, str], BudgetPolicy] = {}
+        # Tenants with at least one grant or run policy: for them that layer is configured (fail closed). Session
+        # caps stay opt-in per session (PLT-025); a deployment can require the session layer via required_layers.
+        self._configured: dict[str, set[str]] = {"grant": set(), "run": set()}
         self._price_book = price_book or PriceBook()
         self._default_budget = default_budget
         self._event_sink = event_sink
@@ -491,6 +494,10 @@ class GatewayMeter:
     @property
     def price_book(self) -> PriceBook:
         return self._price_book
+
+    @property
+    def required_layers(self) -> frozenset[str]:
+        return self._required_layers
 
     @property
     def budget_store(self) -> Any:
@@ -517,34 +524,37 @@ class GatewayMeter:
         gid = _require_short_str("grant_id", grant_id)
         with self._lock:
             self._grant_budgets[(tid, gid)] = policy
+            self._configured["grant"].add(tid)
 
     def set_run_budget(self, tenant_id: str, run_id: str, policy: BudgetPolicy) -> None:
         tid = validate_tenant_id(tenant_id)
         rid = _require_short_str("run_id", run_id)
         with self._lock:
             self._run_budgets[(tid, rid)] = policy
+            self._configured["run"].add(tid)
 
     def budget_layers(self, ctx: GatewayContext) -> tuple[BudgetLayer, ...]:
         """Resolve the nested budget layers for a call from the verified context only (PLT-011).
 
-        A required layer with no id in the context is `layer_unbound`; a required layer with no policy is
-        `policy_missing`. A layer that is not required is applied only when a policy exists for it.
+        A layer is configured when it is required, or, for grant and run, when the tenant has any policy on it. A configured layer with no id in the context is `layer_unbound`; a configured layer with no policy for
+        the id is `policy_missing`. Any other layer is applied only when a policy exists for it. The session id is
+        the verified `session_id` only, never the body's `correlation_id`.
         """
         tid = ctx.tenant_id
         with self._lock:
             candidates = (
-                ("platform", "platform", "platform", self._platform_budget),
-                ("tenant", tid, tid, self._effective_tenant_budget(tid)),
-                ("session", ctx.session_id, ctx.effective_session_id,
-                 self._session_budgets.get((tid, ctx.effective_session_id))),
-                ("grant", ctx.grant_id, ctx.grant_id,
-                 self._grant_budgets.get((tid, ctx.grant_id)) if ctx.grant_id else None),
-                ("run", ctx.run_id, ctx.run_id, self._run_budgets.get((tid, ctx.run_id)) if ctx.run_id else None),
+                ("platform", "platform", self._platform_budget),
+                ("tenant", tid, self._effective_tenant_budget(tid)),
+                ("session", ctx.session_id,
+                 self._session_budgets.get((tid, ctx.session_id)) if ctx.session_id else None),
+                ("grant", ctx.grant_id, self._grant_budgets.get((tid, ctx.grant_id)) if ctx.grant_id else None),
+                ("run", ctx.run_id, self._run_budgets.get((tid, ctx.run_id)) if ctx.run_id else None),
             )
+            configured = {kind for kind, tenants in self._configured.items() if tid in tenants}
         layers: list[BudgetLayer] = []
-        for kind, bound_id, layer_id, policy in candidates:
-            required = kind in self._required_layers
-            if required and bound_id is None:
+        for kind, layer_id, policy in candidates:
+            required = kind in self._required_layers or kind in configured
+            if required and layer_id is None:
                 raise BudgetRefusedError(f"{kind} budget layer has no id in the verified context",
                                          reason="layer_unbound", scope=kind, tenant_id=tid)
             if policy is None:

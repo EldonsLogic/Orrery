@@ -7,26 +7,33 @@ measures latency, and records per-call and per-tenant token usage.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 import threading
 import time
 from typing import Any, Callable
 
 from .budget_store import (
+    STORE_FAILURES,
     Attribution,
     BudgetStore,
+    CommitOutcome,
     Hold,
+    HoldNotFound,
     OverrunAlert,
     RegionalBudgetStores,
     SingleBudgetStore,
+    UnsettledCharge,
 )
 from .metering import (
+    BudgetLayer,
     BudgetRefusedError,
     CallUsage,
     GatewayContext,
     GatewayMeter,
     GatewayMeteringError,
     MeteredCallRecord,
+    _require_short_str,
 )
 from .pricing import compute_call_cost, require_non_negative_int
 
@@ -39,6 +46,12 @@ class ModelCallRefused(GatewayMeteringError):
         self.code = code
         self.reason = reason
         self.reservation_released = reservation_released
+
+
+class ProviderNotReached(Exception):
+    """Raised by a transport only when the provider certainly received nothing (connection refused before the
+    request was written, a 429 or overload answered before acceptance). Only this error releases the hold; any other
+    transport error may follow a send and is charged at the hold (contract section 6.3)."""
 
 
 def _meter_unavailable(ctx: GatewayContext, released: bool) -> BudgetRefusedError:
@@ -113,8 +126,15 @@ class MeteredGatewayRouter:
         self._meter = meter
         self._routes = dict(routes)
         self._transport = transport
-        if budget_stores is not None and hold_ttl_s is None:
-            raise ValueError("a regional budget store needs hold_ttl_s (contract section 6.3)")
+        if budget_stores is not None:
+            # A regional deployment fails closed on configuration: a TTL floor it can check, an alert sink, and
+            # the platform and tenant layers required (a missing policy refuses, contract section 6.1).
+            if hold_ttl_s is None or max_attempt_timeout_s is None:
+                raise ValueError("a regional budget store needs hold_ttl_s and max_attempt_timeout_s (contract 6.3)")
+            if alert_sink is None:
+                raise ValueError("a regional budget store needs an alert_sink for overrun alerts")
+            if not {"platform", "tenant"} <= meter.required_layers:
+                raise ValueError("a regional budget store needs the platform and tenant layers required")
         if hold_ttl_s is not None:
             if hold_ttl_s <= 0:
                 raise ValueError("hold_ttl_s must be positive")
@@ -124,24 +144,72 @@ class MeteredGatewayRouter:
         self._stores = budget_stores or SingleBudgetStore(meter.budget_store)
         self._hold_ttl_s = hold_ttl_s
         self._alert_sink = alert_sink
-        self._failed_stores: set[int] = set()  # stores whose commit failed: refuse until an operator clears
-        self._failed_lock = threading.Lock()
+        self._undelivered: list[OverrunAlert] = []  # alerts with no sink, or whose sink failed
+        self._undelivered_lock = threading.Lock()
 
-    def clear_store_failure(self, store: BudgetStore) -> None:
-        with self._failed_lock:
-            self._failed_stores.discard(id(store))
+    def clear_store_failure(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
+        """Operator step after settling: clears the latch for every router and returns the unsettled charges."""
+        return STORE_FAILURES.clear(store)
 
-    def _commit(self, ctx: GatewayContext, store: BudgetStore, hold: Hold, cost: int, tokens: int):
+    def unsettled_charges(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
+        return STORE_FAILURES.unsettled(store)
+
+    def undelivered_alerts(self) -> tuple[OverrunAlert, ...]:
+        with self._undelivered_lock:
+            return tuple(self._undelivered)
+
+    def _deliver(self, alerts: tuple[OverrunAlert, ...]) -> None:
+        # Never raises: a paid, metered reply is not turned into an error by the alert path, and no alert is lost.
+        for alert in alerts:
+            try:
+                if self._alert_sink is None:
+                    raise LookupError("no alert sink")
+                self._alert_sink(alert)
+            except Exception:
+                with self._undelivered_lock:
+                    self._undelivered.append(alert)
+
+    def _settle(self, ctx: GatewayContext, store: BudgetStore, usage: CallUsage, call_id: str | None, *,
+                cost: int, tokens: int, hold: Hold | None = None,
+                layers: tuple[BudgetLayer, ...] = ()) -> tuple[CommitOutcome, MeteredCallRecord]:
+        """Commit the cost once dispatch began, deliver its alerts, then meter it once (contract 6.3, section 8).
+
+        A failed commit or a failed meter write latches the store for every router (`meter_unavailable`, content
+        withheld) and records the unsettled charge for an operator.
+        """
+        attribution = Attribution(ctx.agent_id, ctx.grant_id)
         try:
-            return store.commit(hold.hold_id, cost_micro_usd=cost, tokens=tokens)
+            if hold is not None:
+                try:
+                    outcome = store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost,
+                                           tokens=tokens)
+                except HoldNotFound:
+                    # This router commits each of its holds once, so the hold was released at its TTL and then
+                    # pruned: charge the late reply on the call's own layers (all overrun, alerted) instead of
+                    # latching the store, which would refuse every tenant in the region over one slow reply.
+                    outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
+                                                      attribution=attribution, late=True)
+            else:
+                outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
+                                                  attribution=attribution)
         except Exception as exc:
-            # Fail closed: withhold the content, emit no usage event, refuse later calls on this store.
-            with self._failed_lock:
-                self._failed_stores.add(id(store))
+            STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, hold.hold_id if hold else None,
+                                                        cost, tokens, call_id, ctx, usage))
             raise _meter_unavailable(ctx, False) from exc
+        self._deliver(outcome.alerts)
+        try:
+            record = self._meter.record_call(ctx, usage, call_id=call_id, enforce_budget=False)
+        except Exception as exc:
+            STORE_FAILURES.latch(store, UnsettledCharge("meter", ctx.tenant_id, outcome.hold_id, cost, tokens,
+                                                        call_id, ctx, usage))
+            raise _meter_unavailable(ctx, False) from exc
+        return outcome, record
 
     def _usage(self, request: ModelCallRequest, ctx: GatewayContext, model_id: str, tier: str, inp: int, out: int,
                cached: int, latency_ms: int) -> CallUsage:
+        # A run-token context names the agent; the body value is a PLT-025 fallback for the event only when the
+        # call has no run token at all, never a layer or attribution id.
+        has_run_token = ctx.agent_id is not None or ctx.run_id is not None
         return CallUsage(
             model_id=model_id,
             tier=tier,
@@ -149,8 +217,7 @@ class MeteredGatewayRouter:
             input_tokens=inp,
             output_tokens=out,
             cached_tokens=cached,
-            # Prefer the run-token agent; the body value is a PLT-025 fallback for the event only, never a layer id.
-            agent_id=ctx.agent_id if ctx.agent_id is not None else request.agent_id,
+            agent_id=ctx.agent_id if has_run_token else request.agent_id,
             prompt_version=request.prompt_version,
             tool=request.tool,
             audit_id=request.audit_id,
@@ -170,6 +237,16 @@ class MeteredGatewayRouter:
         call_id: str | None = None,
     ) -> ModelCallResult:
         route = self.route_for(request.tier)
+        # Every field the usage event needs is checked before anything is reserved or sent, so a call that was
+        # dispatched can always be metered (contract section 1 rule 4). Charges after dispatch meter this template.
+        try:
+            if call_id:
+                _require_short_str("call_id", call_id)
+            planned = self._usage(request, ctx, route.model_id, route.tier, request.estimated_input_tokens,
+                                  request.estimated_output_tokens, 0, 0)
+        except ValueError as exc:
+            raise ModelCallRefused("invalid request field", code="invalid_request", reason="schema",
+                                   reservation_released=True) from exc
         rate = self._meter.price_book.resolve(route.model_id, route.tier)
         est_cost = compute_call_cost(
             rate,
@@ -178,15 +255,26 @@ class MeteredGatewayRouter:
             cached_tokens=0,
         )
         est_tokens = request.estimated_input_tokens + request.estimated_output_tokens
-        store, hold = None, None
-        # Deterministic `code` calls with nothing to spend stay available when AI budgets are exhausted.
-        if not (route.tier == "code" and est_cost.cost_micro_usd == 0 and est_tokens == 0):
+        store: BudgetStore | None = None
+        hold: Hold | None = None
+        layers: tuple[BudgetLayer, ...] | None = None
+        if route.tier == "code" and est_cost.cost_micro_usd == 0 and est_tokens == 0:
+            # Deterministic `code` calls with nothing to spend stay available when AI budgets are exhausted. If
+            # one still reports usage, it is charged after the call so the caps see it.
+            try:
+                layers = self._meter.budget_layers(ctx)
+                store = self._stores.store_for(ctx.tenant_id)
+            except Exception:
+                store, layers = None, None
+        else:
             layers = self._meter.budget_layers(ctx)
+            if layers and (request.estimated_input_tokens == 0 or request.estimated_output_tokens == 0):
+                # A zero hold would let any number of concurrent calls past a cap (contract 6.1 and 6.6).
+                raise ModelCallRefused("a budgeted call needs non-zero estimates", code="invalid_request",
+                                       reason="schema", reservation_released=True)
             try:
                 store = self._stores.store_for(ctx.tenant_id)
-                with self._failed_lock:
-                    latched = id(store) in self._failed_stores
-                if latched:
+                if STORE_FAILURES.is_latched(store):
                     raise _meter_unavailable(ctx, True)
                 # Attribution ids come from the verified context only, never from the request body.
                 hold = store.reserve(ctx.tenant_id, layers, cost_micro_usd=est_cost.cost_micro_usd,
@@ -200,18 +288,27 @@ class MeteredGatewayRouter:
         t0 = time.monotonic()
         try:
             resp = self._transport(route, request, ctx)
-        except BaseException:
-            # Slice 1 treats a transport error as "provider received nothing": release the hold. The TTL
-            # sweep still ends it if this release fails. Charging a timeout after send is the PLT-009 chain.
+        except ProviderNotReached as exc:
             if hold is not None:
                 try:
-                    store.release(hold.hold_id)
+                    store.release(hold.hold_id, tenant_id=ctx.tenant_id)
                 except Exception:
-                    pass
-            raise
-        latency_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+                    pass  # the TTL sweep still ends it
+            raise ModelCallRefused("provider not reached", code="model_unavailable", reason="chain_exhausted",
+                                   reservation_released=True) from exc
+        except Exception as exc:
+            # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched and its hold
+            # stays open until `release` or the TTL sweep ends it (counted against the caps meanwhile).
+            if hold is None:
+                raise
+            # The request may have reached the provider (a timeout or reset after send): charge the hold and
+            # meter it once (contract section 6.3); no content.
+            self._settle(ctx, store, dataclasses.replace(planned, latency_ms=_elapsed_ms(t0)), call_id,
+                         cost=hold.cost_micro_usd, tokens=hold.tokens, hold=hold, layers=layers)
+            raise ModelCallRefused("attempt failed after send", code="model_unavailable", reason="chain_exhausted",
+                                   reservation_released=False) from exc
+        latency_ms = _elapsed_ms(t0)
 
-        outcome = None
         try:
             actual_model = resp.model_id or route.model_id
             usage = self._usage(request, ctx, actual_model, route.tier, resp.input_tokens, resp.output_tokens,
@@ -223,21 +320,24 @@ class MeteredGatewayRouter:
             if hold is None:
                 raise
             # Dispatch began, so the cost is committed whatever happens: charge the hold, as for a timeout after
-            # send (contract section 6.3), meter it once, and return no content.
-            self._commit(ctx, store, hold, hold.cost_micro_usd, hold.tokens)
-            self._meter.record_call(ctx, self._usage(request, ctx, route.model_id, route.tier,
-                                                     request.estimated_input_tokens,
-                                                     request.estimated_output_tokens, 0, latency_ms),
-                                    call_id=call_id, enforce_budget=False)
+            # send (contract section 6.3), meter it once from the checked template, and return no content.
+            self._settle(ctx, store, dataclasses.replace(planned, latency_ms=latency_ms), call_id,
+                         cost=hold.cost_micro_usd, tokens=hold.tokens, hold=hold, layers=layers)
             raise ModelCallRefused("unusable provider response", code="model_unavailable", reason="chain_exhausted",
                                    reservation_released=False) from exc
+
+        outcome = None
         if hold is not None:
-            outcome = self._commit(ctx, store, hold, actual.cost_micro_usd, actual.total_tokens)
-        # The actual spend is committed; the in-process meter records it and emits `meter.ai_usage` once.
-        record = self._meter.record_call(ctx, usage, call_id=call_id, enforce_budget=False)
-        if outcome is not None and self._alert_sink is not None:
-            for alert in outcome.alerts:
-                self._alert_sink(alert)
+            outcome, record = self._settle(ctx, store, usage, call_id, cost=actual.cost_micro_usd,
+                                           tokens=actual.total_tokens, hold=hold, layers=layers)
+        elif store is not None and layers is not None and (actual.cost_micro_usd or actual.total_tokens):
+            _, record = self._settle(ctx, store, usage, call_id, cost=actual.cost_micro_usd,
+                                     tokens=actual.total_tokens, layers=layers)
+        else:
+            try:
+                record = self._meter.record_call(ctx, usage, call_id=call_id, enforce_budget=False)
+            except Exception as exc:
+                raise _meter_unavailable(ctx, False) from exc
         if outcome is not None and outcome.late:
             # The hold was released at its TTL while the call ran: the attempt counts as timed out, the cost
             # is committed as an overrun, and the late content is discarded (contract section 6.3).
@@ -249,3 +349,7 @@ class MeteredGatewayRouter:
             model_id=actual_model,
             metering=record,
         )
+
+
+def _elapsed_ms(t0: float) -> int:
+    return max(0, int(round((time.monotonic() - t0) * 1000)))

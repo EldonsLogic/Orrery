@@ -212,6 +212,17 @@ def validate_context(context: Any) -> list[str]:
     return sorted(set(bad))[:32]
 
 
+# The top-level input keys of the operations that carry an artifact, as (required, allowed), from their request schemas
+# (additionalProperties false). Without a schema validator the fallback below still refuses a missing or an unknown key,
+# so no build checks one artifact and runs another (RULES 42 H1 on ERP-046); a test pins these to the schema files.
+ARTIFACT_OP_INPUT_KEYS = {
+    "plan": ({"artifact"}, {"artifact"}),
+    "preview": ({"artifact"}, {"artifact", "includeExport"}),
+    "apply": ({"idempotencyKey", "artifact", "planToken", "approvals"},) * 2,
+    "rollback": ({"idempotencyKey", "forwardArtifact", "reason", "approvals"},) * 2,
+}
+
+
 def validate_operation_request(op: str, context: dict[str, Any], inp: dict[str, Any]) -> list[str]:
     """Validate full {context, input} against the operation schema."""
     schema_name, schema_def = SCHEMA_OF[op]
@@ -227,4 +238,8 @@ def validate_operation_request(op: str, context: dict[str, Any], inp: dict[str, 
         if inp:
             return [f"/input/{_esc(k)}" for k in sorted(inp)]
         return []
+    if op in ARTIFACT_OP_INPUT_KEYS:
+        required, allowed = ARTIFACT_OP_INPUT_KEYS[op]
+        bad = [f"/input/{_esc(k)}" for k in inp if k not in allowed]
+        return sorted(bad + (["/input"] if not required <= set(inp) else []))
     return []

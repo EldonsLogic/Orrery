@@ -19,7 +19,9 @@ def test_grant_lifecycle(w):
     gid = request(w)
     staff = w.staff_claims()
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-042"
-    g = w.support.approve(w.claims("p-owner"), gid)
+    w.enable_step_up()
+    owner = w.claims("p-owner")
+    g = w.support.approve(owner, gid, w.ticket(owner, gid))
     assert g.status is GrantStatus.APPROVED and g.approved_by == "p-owner"
     w.support.check_access(staff, gid, "t-a", "read:invoices")
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "write:invoices")) == "IDN-044"
@@ -59,9 +61,9 @@ def test_approver_of_other_tenant_denied(w):
 
 def test_approval_needs_fresh_step_up(w):
     gid = request(w)
-    owner = w.claims("p-owner")
-    w.clock.advance(301)
-    assert code(lambda: w.support.approve(owner, gid)) == "IDN-013"
+    w.enable_step_up()
+    owner = w.claims("p-owner")  # a fresh MFA sign-in is not enough: a bound ticket is (F2)
+    assert code(lambda: w.support.approve(owner, gid)) == "IDN-065"
 
 
 def test_grant_requests_validated(w):
@@ -75,8 +77,10 @@ def test_grant_requests_validated(w):
 def test_no_access_without_grant_or_for_other_staff(w):
     from identity import StaffIdentity
     w.repo.put_staff(StaffIdentity("s-2", "Two", mfa_enrolled=True))
+    w.enable_step_up()
     gid = request(w)
-    w.support.approve(w.claims("p-owner"), gid)
+    owner = w.claims("p-owner")
+    w.support.approve(owner, gid, w.ticket(owner, gid))
     assert code(lambda: w.support.check_access(w.staff_claims("s-2"), gid, "t-a",
                                                "read:invoices")) == "IDN-042"
     assert code(lambda: w.support.check_access(w.staff_claims(), "missing", "t-a",
@@ -85,9 +89,10 @@ def test_no_access_without_grant_or_for_other_staff(w):
 
 def test_revoke_and_double_approve(w):
     gid = request(w)
+    w.enable_step_up()
     owner = w.claims("p-owner")
-    w.support.approve(owner, gid)
-    assert code(lambda: w.support.approve(owner, gid)) == "IDN-042"
+    w.support.approve(owner, gid, w.ticket(owner, gid))
+    assert code(lambda: w.support.approve(owner, gid, w.ticket(owner, gid))) == "IDN-042"
     assert code(lambda: w.support.revoke(w.claims("p-clerk", mfa=False), gid)) == "IDN-040"
     w.support.revoke(owner, gid)
     assert code(lambda: w.support.check_access(w.staff_claims(), gid, "t-a",

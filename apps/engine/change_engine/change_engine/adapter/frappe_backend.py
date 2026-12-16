@@ -37,6 +37,7 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
+from change_engine.adapter.store_api import is_production
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply.property_setter_engine import (
     PROPERTY_TYPE_MAP,
@@ -103,6 +104,30 @@ _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of
 
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
 _NO_CONSTRAINT = SimpleNamespace(unique=0, search_index=0)
+
+# Eldon F4 on ERP-046: the step kinds `execute_step` has a branch for. A kind outside this list and the next one is
+# refused before a session opens, and the engine adapter refuses it at plan, so it can never report `applied`.
+# BPL-050 adds the option and reorder branches.
+ENGINE_STEP_KINDS = frozenset({
+    "settings.set", "location.upsert", "location.disable", "entity.add", "entity.quarantine",
+    "field.add", "field.set_property", "field.quarantine", "relation.add", "relation.set_property", "relation.quarantine",
+    "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "report.upsert", "report.disable",
+})
+# Kinds with no engine write yet (only the adapter's own document changes). Eldon's lock on #674 (item 9): they run in
+# an explicit dev or test environment only; anywhere else (unset, empty or unknown counts as production, ADR-0041) they
+# are refused at plan and before any session, so no real site reports one `applied`, until each has an engine write
+# or a recorded statement of which other layer enforces it. `approval.upsert` comes first when real writes start.
+ENGINE_NO_WRITE_KINDS = frozenset({
+    "component.enable", "component.configure", "component.disable", "entity.set_property",
+    "approval.upsert", "approval.disable",
+})
+
+
+def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
+    """Whether the engine backend runs `kind`; the no-write kinds only outside production (Eldon's lock)."""
+    if not isinstance(kind, str):
+        return False
+    return kind in ENGINE_STEP_KINDS or (production is False and kind in ENGINE_NO_WRITE_KINDS)
 
 
 class FrappeBackendError(Exception):
@@ -212,6 +237,8 @@ class FrappeRuntimeBackend:
         if offline_ddl_simulator and os.environ.get(ENGINE_ENV_VAR, "").strip().lower() not in OFFLINE_SIMULATOR_ENVS:
             raise FrappeBackendError("offline_ddl_simulator_forbidden", stage="validate")
         self._offline_ddl_simulator = offline_ddl_simulator
+        # Eldon's lock: read once, here, with the adapter's rule (an unset, empty or unknown environment is production).
+        self._production = is_production(False)
         self.site_resolver = site_resolver or FrappeSiteResolver()
         self._frappe_factory = frappe_factory
         self._actor_roles = list(actor_roles) if actor_roles is not None else list(GOVERNANCE_ACTOR_ROLES)
@@ -636,8 +663,15 @@ class FrappeRuntimeBackend:
         }
 
     # ------------------------------------------------------------------ step execution
+    def accepts_step_kind(self, kind: Any) -> bool:
+        """Whether `execute_step` runs this kind here; the engine adapter refuses every other kind at plan (Eldon F4 and
+        his lock on the no-write kinds outside dev and test)."""
+        return engine_accepts_step_kind(kind, production=getattr(self, "_production", True) is not False)
+
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
         kind = step["kind"]
+        if not self.accepts_step_kind(kind):
+            raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
         pointer = step["pointer"]
         subject = step["subject"]
         params = step.get("params") or {}
@@ -809,6 +843,12 @@ class FrappeRuntimeBackend:
                         params.get("after") if has_after else None,
                         unset=not has_after,
                     )
+
+                elif kind in ENGINE_NO_WRITE_KINDS and getattr(self, "_production", True) is False:
+                    pass  # dev and test only (Eldon's lock, see ENGINE_NO_WRITE_KINDS): no engine write
+
+                else:
+                    raise self._refuse("unsupported_step_kind")  # second line behind the check above
             except Exception:
                 if hasattr(f, "db") and hasattr(f.db, "rollback"):
                     try:

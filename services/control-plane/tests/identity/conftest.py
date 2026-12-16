@@ -97,6 +97,30 @@ class World:
     def claims(self, pid, tenant="t-a", mfa=True):
         return self.idn.verify_customer_token(self.login(pid, tenant, mfa).access_token, tenant)
 
+    def enable_step_up(self, pids=("p-owner", "p-acct")):
+        """SEC-026 F2: a real MfaService with a TOTP factor for each of `pids`, wired
+        into `self.support`. Enrolment ends earlier sessions: take claims after this."""
+        from mfa_helpers import MfaWorld
+        self.mfa = MfaWorld(self)
+        self.factor = {}
+        for pid in pids:
+            claims = self.claims(pid)
+            start = self.mfa.svc.begin_totp_enrolment(claims)
+            self.mfa.svc.confirm_totp_enrolment(Realm.CUSTOMER, pid, start.factor_id,
+                                                self.mfa.code(start.factor_id), claims=claims)
+            self.factor[pid] = start.factor_id
+        self.support = SupportGrantService(self.idn, step_up=self.mfa.svc.redeem_step_up)
+
+    def ticket(self, claims, grant_id, action="support.approve", digest=None, repo=None):
+        """Mint a ticket for `claims` the way a client would: a fresh code, bound
+        to the action, the grant and the digest of the grant as stored."""
+        from identity.support import support_grant_digest
+        self.clock.advance(30)  # a new TOTP step, so each mint has an unused code
+        if digest is None:
+            digest = support_grant_digest((repo or self.repo).get_grant(grant_id))
+        return self.mfa.svc.step_up_for(claims, self.mfa.code(self.factor[claims.subject]),
+                                        action, grant_id, digest)
+
     def staff_claims(self, sid="s-1"):
         token = self.idn.issue_staff_token(sid, mfa_satisfied=True, auth_time=self.clock())
         return self.idn.verify_staff_human_token(token.access_token)

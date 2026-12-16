@@ -11,6 +11,11 @@ guarantee them, this package cannot):
   `Principal.step_up` True only then. This package requires both.
 - An owner is a tenant-realm principal bound to exactly one tenant; `roles` come from the identity service's role
   resolver. A staff principal (realm "staff") can never decide for an owner.
+identity.step_up_available(claims) -> bool (Q-541, Q-544, ADR-0047 F2): NON-consuming. True only when a fresh MFA step-up
+of this live session could be consumed now. `decide` calls it before any decision is sealed (only exactly True passes;
+anything else or an error is OA-003 `step_up`) and records the proof in the sealed decision. It is a precondition,
+never the authority: the decision's authority is still the step-up consumed by `resolve(..., step_up=True)` here or by
+the machine's gate.
 blueprints.load(tenant_id, blueprint_id) -> dict           the current content from the host store.
 quotes.load(tenant_id, blueprint_id) -> dict               the current quote draft (DSC-008) from the host store.
 gaps.load(tenant_id, blueprint_id) -> dict                 the gap report (DSC-006) the quote was made from.

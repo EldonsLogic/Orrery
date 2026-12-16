@@ -11,6 +11,8 @@ import { employees, runs } from './fixture';
 import { EgyptForms, ExportIndex, QatarWps } from './ExportViews';
 import { Payslip } from './Payslip';
 import { RunList, RunRecord } from './PayrollViews';
+import { SideNav } from '../shell/SideNav';
+import { fixtureSession } from '../../lib/session';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
@@ -167,6 +169,27 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     for (const el of [<RunRecord key="r" access={owner} id="nope" />, <Payslip key="p" access={owner} runId="qa-2026-12" employeeId="nope" />]) {
       expect(render(locale, el)).toContain(t.notFound);
     }
+  });
+});
+
+describe.each(['en', 'ar'] as const)('payroll sidebar link and title (%s)', (locale) => {
+  const all = locale === 'ar' ? ar : en;
+  const nav = (roles: string[]) => {
+    if (fixtureSession.status !== 'ready') throw new Error('fixture session');
+    return renderToStaticMarkup(
+      <NextIntlClientProvider locale={locale} messages={{ shell: all.shell, marks: all.marks }} timeZone="UTC">
+        <SideNav claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
+      </NextIntlClientProvider>,
+    );
+  };
+  it('links to payroll only for the payroll roles', () => {
+    for (const role of ['owner', 'payroll_officer', 'accountant']) expect(nav([role])).toMatch(/href="\/payroll\/?"/);
+    expect(nav(['owner'])).toContain(all.shell.nav.payroll);
+    expect(nav(['sales_rep'])).not.toMatch(/href="\/payroll/);
+  });
+  it('has a page title', () => {
+    expect(all.pwa.pageTitle.payroll).toBeTruthy();
+    expect(readFileSync(join(__dirname, '../RouteTitle.tsx'), 'utf8')).toMatch(/ROUTES = \[[^\]]*'payroll'/);
   });
 });
 

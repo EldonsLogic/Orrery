@@ -590,6 +590,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",

@@ -19,7 +19,7 @@ Built the WEB-047 payroll screens on fixtures: run list, run review and approval
 - Payroll roles are fixture settings (approve: owner; salaries: owner, payroll_officer; view: plus accountant), because the Blueprint contract has no payroll module yet.
 - Salary hiding is screen-level on fixtures; the fixture figures are in the static bundle. The real service must not send salary fields to a caller without salary access.
 - Qatar and Egypt file layouts are unconfirmed (docs/compliance research), so the screens preview figures, say so, and offer no download. No Egypt form numbers are named.
-- Sidebar link and page-title route (`SideNav.tsx`, `RouteTitle.tsx`) are outside this task's allowed paths; asked the coordinator.
+- Sidebar link and page-title route added in `SideNav.tsx` and `RouteTitle.tsx` after the coordinator allowed those two paths.
 - The advisor tool was rate-limited, so no advisor call was made.
 
 ## Tokens or cost

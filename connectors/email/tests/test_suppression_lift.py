@@ -13,10 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from email_connector.gate import SendRefused, address_hash  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
 from email_connector.suppression import LiftRefused, record_lift  # noqa: E402
 from test_send_gate import KEY, T, base, confirm, make_store, run  # noqa: E402
 
 N = [0]
+LIFT_AT = datetime(2026, 12, 9, tzinfo=timezone.utc)
+
+
+def do_lift(store, tenant, lift_row, actor=None):
+    """record_lift as the authenticated actor (the lifter, unless a test names another)."""
+    return record_lift(store, tenant, lift_row, actor or lift_row.get("liftedBy"), LIFT_AT)
 
 
 def entry(reason="unsubscribe", contact="ct_a", scope=None):
@@ -71,7 +79,7 @@ def send_code(s):
 def test_contacts_own_later_opt_in_lifts_unsubscribe():
     e = entry()
     s = store_with(e, consent())
-    record_lift(s, T, lift(e))
+    do_lift(s, T, lift(e))
     assert send_code(s) == "sent"
 
 
@@ -111,7 +119,7 @@ def test_lift_without_contacts_own_opt_in_refused_and_still_suppresses(reason, n
         s.consents.extend([consent("cr_then_revoked", at="2026-12-07T00:00:00Z"),
                            consent("cr_rev2", status="revoked", at="2026-12-10T00:00:00Z")])
     with pytest.raises(LiftRefused):
-        record_lift(s, T, bad)
+        do_lift(s, T, bad)
     s.suppressions.append(bad)  # even if it reached the store some other way, it is not honoured
     assert send_code(s) == "EML-005"
 
@@ -120,24 +128,24 @@ def test_entry_without_contact_cannot_be_lifted_by_opt_in():
     e = entry(contact=None)
     s = store_with(e, consent())
     with pytest.raises(LiftRefused):
-        record_lift(s, T, lift(e))
+        do_lift(s, T, lift(e))
 
 
 def test_hard_bounce_lifted_by_tenant_user_reverification_only():
     e = entry("hard_bounce")
     s = store_with(e, consent())
     with pytest.raises(LiftRefused):
-        record_lift(s, T, lift(e, liftBasis="contact_opt_in"))
+        do_lift(s, T, lift(e, liftBasis="contact_opt_in"))
     with pytest.raises(LiftRefused):
-        record_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_unknown", liftConsentRef=None))
-    record_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_sender", liftConsentRef=None))
+        do_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_unknown", liftConsentRef=None))
+    do_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_sender", liftConsentRef=None))
     assert send_code(s) == "sent"
 
 
 def test_manual_entry_lifted_by_tenant_user():
     e = entry("manual", scope="marketing")
     s = store_with(e, consent())
-    record_lift(s, T, lift(e, liftBasis="tenant_user", liftedBy="usr_sender", liftConsentRef=None))
+    do_lift(s, T, lift(e, liftBasis="tenant_user", liftedBy="usr_sender", liftConsentRef=None))
     assert send_code(s) == "sent"
 
 
@@ -145,7 +153,7 @@ def test_lift_of_another_tenants_entry_refused():
     e = entry()
     s = store_with(e, consent())
     with pytest.raises(LiftRefused):
-        record_lift(s, "t_beta", dict(lift(e), tenantId="t_beta"))
+        do_lift(s, "t_beta", dict(lift(e), tenantId="t_beta"))
 
 
 def test_store_outage_refuses_lift():
@@ -153,11 +161,45 @@ def test_store_outage_refuses_lift():
     s = store_with(e, consent())
     s.fail = True
     with pytest.raises(LiftRefused):
-        record_lift(s, T, lift(e))
+        do_lift(s, T, lift(e))
 
 
 def test_lift_with_unknown_keys_refused():
     e = entry()
     s = store_with(e, consent())
     with pytest.raises(LiftRefused):
-        record_lift(s, T, dict(lift(e), note="free text"))
+        do_lift(s, T, dict(lift(e), note="free text"))
+
+
+def test_lift_in_another_users_name_refused():
+    s = store_with(entry("hard_bounce"))
+    with pytest.raises(LiftRefused):
+        do_lift(s, T, lift(entry("hard_bounce"), liftBasis="address_reverified", liftedBy="usr_sender",
+                           liftConsentRef=None), actor="usr_approver")
+    assert len(s.suppressions) == 1
+
+
+@pytest.mark.parametrize("missing", ["kind", "suppressionId", "providerSync"])
+def test_lift_missing_required_fields_refused(missing):
+    e = entry("hard_bounce")
+    s = store_with(e)
+    bad = lift(e, liftBasis="address_reverified", liftedBy="usr_sender", liftConsentRef=None)
+    del bad[missing]
+    with pytest.raises(LiftRefused):
+        do_lift(s, T, bad)
+
+
+def test_lift_reusing_an_existing_suppression_id_refused():
+    e = entry("hard_bounce")
+    s = store_with(e)
+    with pytest.raises(LiftRefused):
+        do_lift(s, T, lift(e, suppressionId="sup_1", liftBasis="address_reverified", liftedBy="usr_sender",
+                           liftConsentRef=None))
+
+
+def test_lift_created_at_is_stamped_by_the_server():
+    e = entry("hard_bounce")
+    s = store_with(e)
+    do_lift(s, T, lift(e, createdAt="2020-01-01T00:00:00Z", liftBasis="address_reverified", liftedBy="usr_sender",
+                       liftConsentRef=None))
+    assert s.suppressions[-1]["createdAt"] == "2026-12-09T00:00:00Z"

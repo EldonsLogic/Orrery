@@ -6,7 +6,7 @@ each read, so a lift that reached the store without ``record_lift`` is not honou
 A complaint or unsubscribe is cleared only by the contact's own new opt-in (Eldon, 2026-12-10).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 LIFT_BASIS = {"hard_bounce": "address_reverified", "soft_bounce_repeated": "address_reverified",
               "complaint": "contact_opt_in", "unsubscribe": "contact_opt_in", "manual": "tenant_user"}
@@ -73,9 +73,24 @@ def active_matches(store, tenant, hashes, purpose):
             and not any(lift_valid(store, tenant, e, lift) for lift in lifts if lift.get("supersedes") == e.get("suppressionId"))]
 
 
-def record_lift(store, tenant, lift):
-    """Append ``lift`` if it validly lifts the active entry it supersedes; otherwise raise LiftRefused."""
+REQUIRED_LIFT = ("kind", "suppressionId", "providerSync", "liftedBy")
+
+
+def record_lift(store, tenant, lift, actor, now):
+    """Append ``lift`` if it validly lifts the active entry it supersedes; otherwise raise LiftRefused.
+
+    ``actor`` is the verified caller (tenant user or contact) from the session, never the payload: the
+    lift must name it as ``liftedBy`` (review M4). ``createdAt`` is stamped here from ``now`` (review L6).
+    """
     try:
+        if lift.get("liftedBy") != actor or not isinstance(actor, str):
+            raise LiftRefused("lifter is not the caller")
+        if lift.get("kind") != "suppression_entry" or not all(isinstance(lift.get(k), str) for k in REQUIRED_LIFT):
+            raise LiftRefused("missing field")
+        if any(e.get("tenantId") == tenant and e.get("suppressionId") == lift["suppressionId"]
+               for e in store.rows("suppressions")):
+            raise LiftRefused("suppressionId already used")
+        lift = dict(lift, createdAt=now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         active = next((e for e in store.rows("suppressions") if e.get("tenantId") == tenant
                        and e.get("suppressionId") == lift.get("supersedes") and e.get("state") == "active"), None)
         if active is None or not lift_valid(store, tenant, active, lift):

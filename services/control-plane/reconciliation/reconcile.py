@@ -295,7 +295,8 @@ def aged_discrepancies(entries: list[dict], now: int, max_age_seconds: int) -> l
 def run_nightly(jobs: Iterable[tuple[str, str, str, Callable[[], int]]],
                 on_alert: Callable[[str, dict], None]) -> dict[tuple[str, str, str], str]:
     """Run each (tenant, account, module) job on its own: one failing, or a failing alert channel, never stops
-    the others."""
+    the others. Replaced by `scheduler.Scheduler.tick` (lease, fence, run ledger); not for new callers, and removed
+    with its tests in a later slice."""
     status = {}
     for tenant_id, account, module, job in jobs:
         try:

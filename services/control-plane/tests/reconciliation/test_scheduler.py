@@ -235,20 +235,16 @@ def test_a_collector_cannot_write_into_another_tenant():
     assert alerts.kinds("t2") == []
 
 
-def test_context_journal_is_fenced_to_its_own_chain():
-    s, _, _ = _setup()
-    seen = {}
-
-    def peek(ctx):
-        seen["state"] = ctx.state
+def test_fenced_journal_is_bound_to_its_own_chain():
+    lease, clock, journal = FakeLease(), Clock(), FakeJournal()
+    token = lease.acquire("t1", "a", clock.t, 10)
+    fence = sc.FencedJournal(journal, lease, token, "t1", "a", clock)
+    for call in (lambda: fence.append("t2", "a", 0, {"key": "x", "result": rc.MATCHED}),
+                 lambda: fence.entries("t2", "a"), lambda: fence.verify("t2", "a"),
+                 lambda: fence.verify("t1", "b")):
         with pytest.raises(rc.ReconcileError):
-            ctx.journal.append("t2", "a", 0, {"key": "x", "result": rc.MATCHED})
-        with pytest.raises(rc.ReconcileError):
-            ctx.journal.entries("t2", "a")
-        return []
-    s.enrol("t1", "a", "R-PAY", peek)
-    assert s.tick() == {("t1", "a", "R-PAY"): "ok"}
-    assert s.journal.verify("t2", "a") == 0
+            call()
+    assert journal.verify("t2", "a") == 0 and fence.verify("t1", "a") == 0
 
 
 def test_one_tenant_failing_does_not_stop_the_next_and_success_is_per_tenant():
@@ -377,3 +373,240 @@ def test_one_module_settling_a_key_does_not_clear_another_modules_aged_item():
     alerts.clear()
     s.tick()
     assert alerts.kinds().count("aged_discrepancy") == 1  # R-MAP's match on k:0 does not clear R-PAY's
+
+
+# --- round-1 partner review -----------------------------------------------------------------------------------
+NIGHT_0200 = 20 * DAY + 2 * 3600  # 02:00 UTC on a day boundary-aligned clock
+
+
+def test_a_slow_first_tenant_does_not_make_the_next_one_miss_a_night():  # H1
+    s, clock, _ = _setup()
+    clock.t = NIGHT_0200
+
+    def slow(ctx):
+        clock.t += 600  # t1 takes ten minutes
+        return []
+    fast, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", slow)
+    s.enrol("t2", "a", "R-PAY", fast)
+    for night in range(4):
+        clock.t = NIGHT_0200 + night * DAY  # one tick a night, at 02:00
+        assert s.tick() == {("t1", "a", "R-PAY"): "ok", ("t2", "a", "R-PAY"): "ok"}
+    assert len(calls) == 4
+
+
+def test_a_tick_slightly_earlier_than_the_night_before_still_runs():  # H1
+    s, clock, _ = _setup()
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    clock.t = NIGHT_0200
+    s.tick()
+    clock.t = NIGHT_0200 + DAY - 2
+    assert s.tick() == {("t1", "a", "R-PAY"): "ok"}
+    assert len(calls) == 2
+
+
+def test_a_late_night_does_not_move_later_nights():  # H1
+    s, clock, _ = _setup()
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    clock.t = NIGHT_0200 + 6 * 3600  # a six-hour outage: tonight's run starts at 08:00
+    s.tick()
+    clock.t = NIGHT_0200 + DAY  # the next night is back at 02:00
+    assert s.tick() == {("t1", "a", "R-PAY"): "ok"}
+    clock.t += 300
+    assert s.tick() == {}  # once per night
+    assert [c.now for c in calls] == [NIGHT_0200 + 6 * 3600, NIGHT_0200 + DAY]
+
+
+def test_two_overlapping_ticks_run_a_job_once_per_night():  # M1
+    clock, alerts = Clock(NIGHT_0200), Alerts()
+    stores = (FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger())
+    a = sc.Scheduler(CFG, *stores, alerts, clock)
+    b = sc.Scheduler(CFG, *stores, alerts, clock)
+    c1, calls = _findings([rc.MISMATCH])
+    other = {}
+
+    def t0(ctx):  # while b is busy on t0, a runs its whole tick
+        other["status"] = a.tick()
+        return []
+    for s in (a, b):
+        s.enrol("t0", "a", "R-PAY", t0 if s is b else _findings([])[0])
+        s.enrol("t1", "a", "R-PAY", c1)
+    status = b.tick()  # b built its due list before a ran t1
+    assert other["status"][("t1", "a", "R-PAY")] == "ok"
+    assert status[("t1", "a", "R-PAY")] == "not_due"
+    assert len(calls) == 1 and stores[0].verify("t1", "a") == 1
+    assert alerts.kinds("t1") == [rc.MISMATCH]
+
+
+def test_an_unreadable_ledger_row_fails_and_alerts_its_own_job():  # M2, M5 (:176)
+    class Ledger(FakeRunLedger):
+        def last_attempt(self, key):
+            if key[0] == "t1":
+                raise KeyError(key)
+            return super().last_attempt(key)
+    clock, alerts = Clock(), Alerts()
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), alerts, clock)
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    for _ in range(3):
+        assert s.tick() == {("t1", "a", "R-PAY"): "failed"}
+        clock.t += 300
+    assert calls == []  # the provider is never read
+    assert alerts.kinds("t1") == ["job_failed"] * 3
+    assert s.ledger.last_success(("t1", "a", "R-PAY")) is None
+
+
+def test_a_ledger_time_of_the_wrong_type_fails_the_job():  # M5 (:164)
+    class Ledger(FakeRunLedger):
+        def last_attempt(self, key):
+            return 1_000_000.0  # a float in this very slot would otherwise read as "already ran"
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), Alerts(), Clock())
+    collect, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", collect)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed"} and calls == []
+
+
+def test_the_collector_gets_no_journal():  # M3
+    s, _, _ = _setup()
+    seen = {}
+
+    def peek(ctx):
+        seen["ctx"] = ctx
+        return []
+    s.enrol("t1", "a", "R-PAY", peek)
+    s.tick()
+    assert not hasattr(seen["ctx"], "journal")
+    assert {"append", "entries", "verify"}.isdisjoint(dir(seen["ctx"]))
+
+
+def test_a_run_with_nothing_to_append_still_fails_on_a_lost_lease():  # M5 (:213)
+    s, clock, alerts = _setup()
+
+    def slow(ctx):
+        clock.t += CFG.lease_ttl_seconds + 1
+        return []
+    s.enrol("t1", "a", "R-PAY", slow)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed"}
+    assert s.ledger.last_success(("t1", "a", "R-PAY")) is None
+    assert alerts.kinds() == ["job_failed"]
+
+
+def _broken_alerts_scheduler():
+    clock = Clock()
+
+    def bad_alert(kind, detail):
+        raise OSError
+    return sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger(), bad_alert, clock), clock
+
+
+def test_an_overlap_whose_alert_is_lost_is_reported():  # M5 (:190)
+    s, clock = _broken_alerts_scheduler()
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    s.lease.acquire("t1", "a", clock.t, CFG.lease_ttl_seconds)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed_alert_lost"}
+
+
+def test_a_failure_whose_alert_is_lost_is_reported():  # M5 (:194)
+    s, _ = _broken_alerts_scheduler()
+
+    def boom(ctx):
+        raise RuntimeError
+    s.enrol("t1", "a", "R-PAY", boom)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed_alert_lost"}
+
+
+def test_collector_output_must_be_a_list():  # M5 (:209)
+    s, _, _ = _setup()
+    s.enrol("t1", "a", "R-PAY", lambda ctx: ({"tenant_id": "t1", "account": "a", "key": "k",
+                                              "result": rc.MATCHED},))
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed"}
+    assert s.journal.verify("t1", "a") == 0
+
+
+def test_clock_must_give_integer_seconds():  # M5 (:142)
+    s, clock, _ = _setup()
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    clock.t = 1_000_000.5
+    with pytest.raises(rc.ReconcileError):
+        s.tick()
+    with pytest.raises(rc.ReconcileError):
+        s.check_missed()
+
+
+def test_a_success_time_of_the_wrong_type_counts_as_missed():  # M5 (:232)
+    class Ledger(FakeRunLedger):
+        def last_success(self, key):
+            return float(super().enrolled_at(key))
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), Alerts(), Clock())
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    assert s.check_missed() == [("t1", "a", "R-PAY")]
+
+
+def test_enrolling_again_keeps_the_first_enrolment_time():  # M5 (fakes.py:92), L1
+    ledger, clock = FakeRunLedger(), Clock()
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), ledger, Alerts(), clock)
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    first = clock.t
+    clock.t += CFG.cadence_seconds  # a restart: a new scheduler enrols the same job on the same ledger
+    s2 = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), ledger, Alerts(), clock)
+    s2.enrol("t1", "a", "R-PAY", _findings([])[0])
+    assert ledger.enrolled_at(("t1", "a", "R-PAY")) == first
+    clock.t += CFG.missed_tolerance_seconds + 1
+    assert s2.check_missed() == [("t1", "a", "R-PAY")]  # a job that never succeeded is not hidden
+
+
+def test_a_lost_finding_alert_does_not_stop_the_rest_of_the_job():  # L3
+    clock = Clock()
+    sent = []
+
+    def first_fails(kind, detail):
+        if not sent:
+            sent.append(None)
+            raise OSError
+        sent.append((kind, detail))
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger(), first_fails, clock)
+    s.enrol("t1", "a", "R-PAY", _findings([rc.MISMATCH, rc.MISMATCH, rc.MISMATCH])[0])
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed_alert_lost"}
+    assert [e["key"] for e in s.journal.entries("t1", "a")] == ["k:0", "k:1", "k:2"]
+    assert [d["key"] for k, d in sent[1:] if k == rc.MISMATCH] == ["k:1", "k:2"]
+    assert s.ledger.last_success(("t1", "a", "R-PAY")) is None  # not a success: the watchdog escalates
+
+
+def test_system_exit_in_one_job_does_not_stop_the_next():  # L4
+    s, _, alerts = _setup()
+
+    def leave(ctx):
+        raise SystemExit(1)
+    good, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", leave)
+    s.enrol("t2", "a", "R-PAY", good)
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed", ("t2", "a", "R-PAY"): "ok"}
+    assert len(calls) == 1 and alerts.kinds("t1") == ["job_failed"]
+
+
+def test_keyboard_interrupt_still_stops_the_tick():  # L4: an operator can still stop it
+    s, _, _ = _setup()
+
+    def stop(ctx):
+        raise KeyboardInterrupt
+    s.enrol("t1", "a", "R-PAY", stop)
+    with pytest.raises(KeyboardInterrupt):
+        s.tick()
+    assert s.lease.acquire("t1", "a", 0, 1) is not None  # the lease was released
+
+
+def test_malformed_ledger_keys_do_not_stop_the_missed_check():  # L5
+    class Ledger(FakeRunLedger):
+        def keys(self):
+            return [(None, "a", "m"), ("t", "a"), *super().keys()]
+    clock, alerts = Clock(), Alerts()
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), alerts, clock)
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    clock.t += 2 * DAY
+    missed = s.check_missed()
+    assert ("t1", "a", "R-PAY") in missed and len(missed) == 3
+    assert alerts.kinds("t1") == ["run_missed"]
+    assert alerts.kinds().count("run_ledger_invalid") == 2
+    assert all(d == {} for k, d in alerts if k == "run_ledger_invalid")  # nothing of the bad row is echoed

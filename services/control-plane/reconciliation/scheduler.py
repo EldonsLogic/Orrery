@@ -1,17 +1,26 @@
 """Nightly reconciliation scheduler on fakes (PLT-038, record-ownership.md sections 6.3 and 8 point 1).
 
-One job per (tenant, provider account, module). A run takes the lease on its chain (tenant and provider account:
-modules on one account share one journal chain), reads the journal through a fence that checks the lease before
-every append, asks the module's collector for findings and hands them to `run_job`. A held lease refuses the run
-(overlap); a lease lost mid-run stops every further append. `check_missed` alerts on any job with no successful run
-for a cadence plus a tolerance; it is separate so a watchdog can call it while the scheduler itself is down.
+One job per (tenant, provider account, module). Time is cut into slots of one cadence from the epoch (for a day:
+UTC midnight to midnight); a job is due once per slot, whenever in the slot it last started, so a slow job ahead of
+it or a late night never moves later nights. `tick` must be called at least once per slot and should be called every
+few minutes: each call runs every job not yet attempted in the current slot. A run takes the lease on its chain
+(tenant and provider account: modules on one account share one journal chain), checks again that the job is due,
+reads the journal through a fence that checks the lease before every append, asks the module's collector for
+findings from the journal state (the collector gets no journal) and hands them to `run_job`. A held lease refuses
+the run (overlap); a lease lost mid-run stops every further append. `check_missed` alerts on any job with no
+successful run for a cadence plus a tolerance; it is separate so a watchdog can call it while the scheduler is down.
+Each call raises its alerts again (a held lease, a missed job): grouping repeats per job and night is left to the
+alert service.
 
 Thresholds are founder decisions (section 8 point 1, still open). `ScheduleConfig` defaults are placeholders on the
 cautious side: a wrong value gives a human an extra alert or a refused run, never a silent miss.
 A real lease store must enforce the fencing token inside the append transaction (here the check and the append
 are two calls, so a lease can expire between them; compare-and-append still stops a fork), use its own clock and
 random tokens. Not built here: a real lease store, a durable run ledger, tenant time zones for the nightly slot, the
-`journal_head` audit entry at the end of a run (section 6.3, SEC-040) and the money-kill read-only mode."""
+`journal_head` audit entry at the end of a run (section 6.3, SEC-040), the money-kill read-only mode, and removing a
+job (a tenant that leaves is read until a restart, then raises `run_missed` until its ledger row goes).
+Required before real collectors are connected: a time limit per job (jobs run one after another, so a hung
+collector blocks every job sorted after it) and running `check_missed` in its own process."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,6 +30,11 @@ from .reconcile import Approvals, Journal, JournalState, ReconcileError, _nonneg
 
 HOUR = 3600
 OK, FAILED, OVERLAP_REFUSED, FAILED_ALERT_LOST = "ok", "failed", "overlap_refused", "failed_alert_lost"
+NOT_DUE = "not_due"  # another tick ran the job in this slot after this tick listed it
+
+
+class AlertLost(ReconcileError):
+    """Every finding was journaled, but at least one alert could not be delivered."""
 
 
 @dataclass(frozen=True)
@@ -56,7 +70,8 @@ class Lease(Protocol):
 
 
 class RunLedger(Protocol):
-    """Durable per-job record, outside the journal (a run with no findings appends nothing)."""
+    """Durable per-job record, outside the journal (a run with no findings appends nothing). `enrol` on a key that
+    is already there keeps its first `enrolled_at`: resetting it on a restart would hide a job that never succeeded."""
     def enrol(self, key: tuple[str, str, str], at: int) -> None: ...
     def keys(self) -> list[tuple[str, str, str]]: ...
     def enrolled_at(self, key: tuple[str, str, str]) -> int: ...
@@ -116,8 +131,7 @@ class RunContext:
     now: int
     grace_seconds: int
     skew_seconds: int
-    state: JournalState
-    journal: FencedJournal
+    state: JournalState  # what the run read; the collector gets no journal, so it cannot append around the checks
 
 
 Collector = Callable[[RunContext], list]
@@ -125,6 +139,10 @@ Collector = Callable[[RunContext], list]
 
 def _id_ok(value: object) -> bool:
     return isinstance(value, str) and bool(value)
+
+
+def _key_ok(key: object) -> bool:
+    return isinstance(key, tuple) and len(key) == 3 and all(_id_ok(x) for x in key)
 
 
 class Scheduler:
@@ -147,7 +165,9 @@ class Scheduler:
         try:
             self._on_alert(kind, detail)
             return True
-        except Exception:
+        except KeyboardInterrupt:
+            raise
+        except BaseException:
             return False
 
     def enrol(self, tenant_id: str, account: str, module: str, collect: Collector) -> None:
@@ -164,10 +184,12 @@ class Scheduler:
         if last is not None and type(last) is not int:
             raise ReconcileError("ledger time must be integer seconds")
         # a last attempt in the future (clock stepped back, a bad row) counts as due, never as "not yet"
-        return last is None or last > now or now - last >= self.config.cadence_seconds
+        slot = self.config.cadence_seconds
+        return last is None or last > now or last // slot < now // slot
 
     def due(self, now: int) -> list[tuple[str, str, str]]:
-        """Due jobs. A job whose ledger row cannot be read counts as due: the run itself then fails and alerts."""
+        """Due jobs. A job whose ledger row cannot be read counts as due: its run reads the row again under the lease,
+        fails before the collector is called, and alerts."""
         out = []
         for key in sorted(self._collectors):
             try:
@@ -188,7 +210,11 @@ class Scheduler:
                 status[key] = self._run(key)
                 if status[key] == OVERLAP_REFUSED and not self._alert(OVERLAP_REFUSED, detail):
                     status[key] = FAILED_ALERT_LOST
-            except Exception as exc:
+            except AlertLost:
+                status[key] = FAILED_ALERT_LOST  # the channel already failed; the missed check escalates
+            except KeyboardInterrupt:
+                raise  # an operator stop; the run's lease is already released
+            except BaseException as exc:  # SystemExit from a collector included: contained per job
                 status[key] = FAILED
                 if not self._alert("job_failed", {**detail, "error": type(exc).__name__}):
                     status[key] = FAILED_ALERT_LOST
@@ -201,17 +227,26 @@ class Scheduler:
         if token is None:
             return OVERLAP_REFUSED  # not an attempt: the next tick tries again; `check_missed` covers a stuck holder
         try:
+            if not self._is_due(key, now):  # under the lease: an overlapping tick may have run it; a bad row raises
+                return NOT_DUE
             self.ledger.record_attempt(key, now)
             fenced = FencedJournal(self.journal, self.lease, token, tenant_id, account, self._clock)
             state = read_state(fenced, tenant_id, account)
-            ctx = RunContext(tenant_id, account, module, now, cfg.grace_seconds, cfg.skew_seconds, state, fenced)
+            ctx = RunContext(tenant_id, account, module, now, cfg.grace_seconds, cfg.skew_seconds, state)
             findings = self._collectors[key](ctx)
             if not isinstance(findings, list):
                 raise ReconcileError("collector must return a list of findings")
+            lost = []
+
+            def alert(kind: str, detail: dict) -> None:  # a lost alert never stops the rest of the job's journal
+                if not self._alert(kind, detail):
+                    lost.append(kind)
             run_job(tenant_id, account, module, findings, state, now, fenced,
-                    FencedApprovals(self.approvals, fenced, tenant_id), self._on_alert, cfg.max_age_seconds)
+                    FencedApprovals(self.approvals, fenced, tenant_id), alert, cfg.max_age_seconds)
             if not self.lease.holds(tenant_id, account, token, self._now()):
                 raise ReconcileError("lease lost before the run finished")
+            if lost:
+                raise AlertLost("an alert of this run was not delivered")  # not a success: `check_missed` escalates
             self.ledger.record_success(key, now)
             return OK
         finally:
@@ -220,12 +255,18 @@ class Scheduler:
     def check_missed(self) -> list[tuple[str, str, str]]:
         """Jobs with no successful run for cadence plus tolerance, counted from enrolment if they never ran. Reads
         only the ledger, so a watchdog can call it while `tick` is not running; each missed job is alerted on its
-        own. A row that cannot be read or lies in the future counts as missed. `self.alert_lost` lists the missed
-        jobs whose alert could not be delivered, for the watchdog to escalate another way."""
+        own. A row that cannot be read or lies in the future counts as missed; a malformed key is reported as
+        `run_ledger_invalid` with none of its content. `self.alert_lost` lists the missed jobs whose alert could not
+        be delivered, for the watchdog to escalate another way."""
         now, cfg = self._now(), self.config
         limit = cfg.cadence_seconds + cfg.missed_tolerance_seconds
         missed, self.alert_lost = [], []
-        for key in sorted(self.ledger.keys()):
+        keys = list(self.ledger.keys())
+        for key in [k for k in keys if not _key_ok(k)]:
+            missed.append(key)
+            if not self._alert("run_ledger_invalid", {}):
+                self.alert_lost.append(key)
+        for key in sorted(k for k in keys if _key_ok(k)):
             try:
                 last = self.ledger.last_success(key)
                 since = self.ledger.enrolled_at(key) if last is None else last

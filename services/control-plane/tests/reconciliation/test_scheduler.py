@@ -154,14 +154,14 @@ def test_missed_run_is_detected_and_alerted():
     s, clock, alerts = _setup()
     collect, _ = _findings([])
     s.enrol("t1", "a", "R-PAY", collect)
+    ran = clock.t
     s.tick()
-    clock.t += CFG.cadence_seconds + CFG.missed_tolerance_seconds
-    assert s.check_missed() == []  # exactly at the limit: not yet
+    clock.t = (ran // DAY + 1) * DAY + CFG.missed_tolerance_seconds - 1  # the next night, inside the tolerance
+    assert s.check_missed() == []
     clock.t += 1
     missed = s.check_missed()  # the scheduler did not tick: a watchdog calls this on its own
     assert missed == [("t1", "a", "R-PAY")]
-    assert alerts == [("run_missed", {"tenant_id": "t1", "account": "a", "module": "R-PAY",
-                                      "since": clock.t - CFG.cadence_seconds - CFG.missed_tolerance_seconds - 1})]
+    assert alerts == [("run_missed", {"tenant_id": "t1", "account": "a", "module": "R-PAY", "since": ran})]
 
 
 def test_never_run_and_always_failing_jobs_count_as_missed():
@@ -283,8 +283,9 @@ def test_clock_stepped_back_is_due_and_a_future_success_is_missed():
     collect, calls = _findings([])
     s.enrol("t1", "a", "R-PAY", collect)
     s.tick()
-    clock.t -= 3600  # the clock steps back: the last attempt now lies in the future
-    assert s.due(clock.t) == [("t1", "a", "R-PAY")]
+    clock.t -= 3600  # the clock steps back inside the slot: the job already ran in it
+    assert s.due(clock.t) == []
+    assert s.due(clock.t - DAY) == [("t1", "a", "R-PAY")]  # back across a slot: due, never "not yet"
     assert s.check_missed() == [("t1", "a", "R-PAY")]  # a future success is never "recent"
     assert alerts.kinds() == ["run_missed"]
 
@@ -427,7 +428,8 @@ def test_two_overlapping_ticks_run_a_job_once_per_night():  # M1
     c1, calls = _findings([rc.MISMATCH])
     other = {}
 
-    def t0(ctx):  # while b is busy on t0, a runs its whole tick
+    def t0(ctx):  # while b is busy on t0, a runs its whole tick, a second later
+        clock.t += 1
         other["status"] = a.tick()
         return []
     for s in (a, b):
@@ -610,3 +612,46 @@ def test_malformed_ledger_keys_do_not_stop_the_missed_check():  # L5
     assert alerts.kinds("t1") == ["run_missed"]
     assert alerts.kinds().count("run_ledger_invalid") == 2
     assert all(d == {} for k, d in alerts if k == "run_ledger_invalid")  # nothing of the bad row is echoed
+
+
+def test_a_whole_skipped_night_is_missed_even_after_a_late_run():  # security review round 2, High
+    s, clock, alerts = _setup()
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    clock.t = NIGHT_0200 - 2 * 3600 + DAY - 60  # 23:59 of night N
+    s.tick()
+    for t in range(clock.t, clock.t + DAY + 2 * 3600, 600):  # the scheduler is down all of night N+1
+        clock.t = t
+        if s.check_missed():
+            break
+    assert alerts.kinds() == ["run_missed"]
+    assert clock.t <= NIGHT_0200 - 2 * 3600 + DAY + CFG.missed_tolerance_seconds + 600  # by 01:00 of N+1
+
+
+def test_a_lost_alert_night_is_missed_when_the_next_night_succeeds():  # security review round 2, High
+    clock, sent = Clock(NIGHT_0200 - 2 * 3600 + DAY - 60), []
+    channel = {"up": True}
+
+    def alert(kind, detail):
+        if not channel["up"]:
+            raise OSError
+        sent.append(kind)
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger(), alert, clock)
+    s.enrol("t1", "a", "R-PAY", _findings([rc.MISMATCH])[0])
+    s.tick()  # 23:59 of night N: ok
+    clock.t += 60
+    channel["up"] = False
+    assert s.tick() == {("t1", "a", "R-PAY"): "failed_alert_lost"}  # 00:00 of N+1
+    channel["up"] = True
+    clock.t += CFG.missed_tolerance_seconds + 1
+    assert s.check_missed() == [("t1", "a", "R-PAY")] and sent[-1] == "run_missed"
+
+
+def test_a_missed_alert_never_echoes_a_bad_ledger_value():  # security review round 2, Low
+    class Ledger(FakeRunLedger):
+        def last_success(self, key):
+            return "secret <script>"
+    alerts = Alerts()
+    s = sc.Scheduler(CFG, FakeJournal(), FakeApprovals(), FakeLease(), Ledger(), alerts, Clock())
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    assert s.check_missed() == [("t1", "a", "R-PAY")]
+    assert alerts[-1][1]["since"] is None

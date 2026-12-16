@@ -183,9 +183,10 @@ class Scheduler:
         last = self.ledger.last_attempt(key)
         if last is not None and type(last) is not int:
             raise ReconcileError("ledger time must be integer seconds")
-        # a last attempt in the future (clock stepped back, a bad row) counts as due, never as "not yet"
+        # an attempt in another slot is due, a later one included (clock stepped back across a slot, a bad row);
+        # one in this slot is not, even a second ahead (an overlapping tick, or a host whose clock runs ahead)
         slot = self.config.cadence_seconds
-        return last is None or last > now or last // slot < now // slot
+        return last is None or last // slot != now // slot
 
     def due(self, now: int) -> list[tuple[str, str, str]]:
         """Due jobs. A job whose ledger row cannot be read counts as due: its run reads the row again under the lease,
@@ -227,6 +228,7 @@ class Scheduler:
         if token is None:
             return OVERLAP_REFUSED  # not an attempt: the next tick tries again; `check_missed` covers a stuck holder
         try:
+            now = self._now()  # read again under the lease
             if not self._is_due(key, now):  # under the lease: an overlapping tick may have run it; a bad row raises
                 return NOT_DUE
             self.ledger.record_attempt(key, now)
@@ -253,13 +255,14 @@ class Scheduler:
             self.lease.release(tenant_id, account, token)
 
     def check_missed(self) -> list[tuple[str, str, str]]:
-        """Jobs with no successful run for cadence plus tolerance, counted from enrolment if they never ran. Reads
+        """Jobs with no successful run in the slot that was due: the current slot once `missed_tolerance_seconds` of it
+        have passed, before that the previous slot. A job that never ran counts from its enrolment slot. Reads
         only the ledger, so a watchdog can call it while `tick` is not running; each missed job is alerted on its
         own. A row that cannot be read or lies in the future counts as missed; a malformed key is reported as
         `run_ledger_invalid` with none of its content. `self.alert_lost` lists the missed jobs whose alert could not
         be delivered, for the watchdog to escalate another way."""
         now, cfg = self._now(), self.config
-        limit = cfg.cadence_seconds + cfg.missed_tolerance_seconds
+        required = (now - cfg.missed_tolerance_seconds) // cfg.cadence_seconds  # the slot that must have succeeded
         missed, self.alert_lost = [], []
         keys = list(self.ledger.keys())
         for key in [k for k in keys if not _key_ok(k)]:
@@ -270,12 +273,12 @@ class Scheduler:
             try:
                 last = self.ledger.last_success(key)
                 since = self.ledger.enrolled_at(key) if last is None else last
-                late = type(since) is not int or since > now or now - since > limit
+                late = type(since) is not int or since > now or since // cfg.cadence_seconds < required
             except Exception:
                 since, late = None, True
             if late:
                 missed.append(key)
                 if not self._alert("run_missed", {"tenant_id": key[0], "account": key[1], "module": key[2],
-                                                  "since": since}):
+                                                  "since": since if type(since) is int else None}):
                     self.alert_lost.append(key)
         return missed

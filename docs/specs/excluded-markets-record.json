@@ -1,0 +1,7 @@
+{
+  "_note": "GOV-088 (a): one entry per market in excluded_markets of phase-exit-criteria.json; scripts/phase_exit_check.py (exclusion_record_problems) drops every exclusion on any mismatch. excluded_markets_sha256 is the hash the founders record on an `Excluded markets hash: sha256:<hex>` header line of the cited Accepted ADR (python3 scripts/phase_exit_check.py --exclusion-hash prints it); it is null until they do. Changing this file is a criteria change (RULES 48).",
+  "entries": [
+    {"market": "AE", "adr": "ADR-0104", "approver": "eldon, partner", "excluded_markets_sha256": null},
+    {"market": "SA", "adr": "ADR-0104", "approver": "eldon, partner", "excluded_markets_sha256": null}
+  ]
+}

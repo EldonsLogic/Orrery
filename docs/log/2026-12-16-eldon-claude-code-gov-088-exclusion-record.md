@@ -1,0 +1,30 @@
+# Session log: gov-088-exclusion-record
+
+Date: 2026-12-16
+Author: eldon
+Tool and model: claude-code / opus-5.5
+Plan IDs: GOV-088
+
+## Summary
+GOV-088 part (a): the checked record of excluded markets and its fail-closed check in `scripts/phase_exit_check.py`, tests first; part (c): the tag guard prints the resolved base SHA on a fail too, and its CI proof on test PRs. The row stays `doing`: the founders' hash record and the pass half of the CI proof need founder action (below).
+
+## Files touched
+- scripts/phase_exit_check.py: `excluded_markets_hash` (sha256 of `excluded_markets` as canonical JSON: sorted keys, no spaces, UTF-8), `exclusion_record_problems` (one entry per excluded market and none for any other; the ADR the criteria cite, one readable Accepted file whose `Excluded markets:` line lists the market; approver both founders, each named on its `Approved by:` line; the recorded hash equal to the computed hash and to the ADR header line `Excluded markets hash: sha256:<hex>`, once, outside fences and comments). In `--phase`, any record problem fails the run and drops every exclusion. New `--exclusion-hash` prints the hash. `--tag-guard` prints the base SHA on a fail.
+- scripts/tests/test_phase_exit_check.py: 26 new tests (written first, all failed before the change); the older main skip test stubs the record check.
+- docs/specs/excluded-markets-record.json: entries for AE and SA, ADR-0104, approver `eldon, partner` (from ADR-0104's Approved by line), hash `null`.
+- docs/PLAN.md: GOV-088 row, state of what is left.
+
+## Decisions
+- The founders' agreement the hash binds to is a header line in the Accepted ADR the criteria cite. Accepted ADRs are not edited, so ADR-0104 cannot carry it; no hash exists in any ADR or log today (searched docs/decisions, docs/legal, docs/log). Nothing was invented: the record's hash is `null` and every `--phase` run reports two record problems until a founder acts.
+- Founder action needed for (a): (1) both founders accept a new ADR whose header has `Status: Accepted`, `Approved by:` naming Eldon and the partner, `Excluded markets: SA, AE` and `Excluded markets hash: sha256:<hex>`; (2) `excluded_markets` in `docs/specs/phase-exit-criteria.json` cites that ADR for SA and AE (a criteria change, RULES 48); (3) `<hex>` is the output of `python3 scripts/phase_exit_check.py --exclusion-hash` after step 2; (4) the record's entries cite that ADR and carry the same hash. Today's hash, with ADR-0104 cited, is sha256:6f6aea1c2f50ced9de44543df9d78f0dee385c86de0370392d737b25ab79579b; it changes when the citation changes.
+- Pass half of the (c) proof not run: it needs an Accepted ADR with a `Market tag: <ID> -> <tag>` line, and none exists. A planted ADR marked Accepted would be an invented founder acceptance, so it was not made. It can be proven on the first real tag change with a founder-accepted ADR, or on a test PR with a fixture ADR if both founders say so.
+- Security review finding (recorded, not fixed): the tag guard reads ADRs at HEAD, so a PR can add its own ADR marked Accepted and cover its own tag change. The control is the other founder's review of any new ADR in the PR.
+
+## CI proof (part c)
+- Fail half: see the result lines below, added after the run.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+GOV-088: the founder action above for (a); the pass half of the (c) proof.

@@ -1,3 +1,4 @@
+import json
 import pytest
 import re
 import sys
@@ -237,6 +238,7 @@ def test_main_skips_an_excluded_market_row_and_prints_it(tmp_path, monkeypatch, 
          {"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "ZATCA; Market release: SA.", "Depends": "-"}]
     monkeypatch.setattr(p, "CRITERIA", crit)
     monkeypatch.setattr(p, "DECISIONS", dec)
+    monkeypatch.setattr(p, "exclusion_record_problems", lambda *a: [])  # the record is tested in the GOV-088 (a) tests
     monkeypatch.setattr(p, "parse_plan", lambda: (r, []))
     monkeypatch.setattr(p, "log_files", lambda: [log])
     monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--phase", "G1", "--skip-run"])
@@ -1265,3 +1267,181 @@ def test_the_real_adr_0104_header_can_still_cover_a_tag_change(tmp_path):
     dec.mkdir()
     (dec / "ADR-0003-x.md").write_text(src + TAG + "\n\n## Context\n", encoding="utf-8")
     assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+
+
+# ---- GOV-088 (a): checked record of excluded markets --------------------------------------------------------------------
+REC_CRIT = {"SA": "ADR-0076 item 2", "AE": "ADR-0076 item 2"}
+
+
+def _rec_setup(tmp_path, crit=None, entries=None, adr_hash="auto", approved="Eldon and the partner (sayegh9)",
+               approver="eldon, partner", rec_hash="auto"):
+    """Criteria, record and one ADR-0076 that excludes SA and AE; 'auto' fills in the true hash."""
+    crit = REC_CRIT if crit is None else crit
+    h = p.excluded_markets_hash(crit)
+    dec = tmp_path / "decisions"
+    dec.mkdir(exist_ok=True)
+    line = "" if adr_hash is None else "Excluded markets hash: sha256:%s\n" % (h if adr_hash == "auto" else adr_hash)
+    (dec / "ADR-0076-x.md").write_text("# ADR\n\nStatus: Accepted\nApproved by: %s\nExcluded markets: SA, AE\n%s\n"
+                                       "## Context\n" % (approved, line), encoding="utf-8")
+    c = tmp_path / "c.json"
+    c.write_text(json.dumps({"phases": {}, "excluded_markets": crit}), encoding="utf-8")
+    if entries is None:
+        entries = [{"market": m, "adr": "ADR-0076", "approver": approver,
+                    "excluded_markets_sha256": h if rec_hash == "auto" else rec_hash} for m in sorted(crit)]
+    r = tmp_path / "record.json"
+    r.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    return c, r, dec
+
+
+def test_the_exclusion_hash_is_sha256_of_the_canonical_json():
+    import hashlib
+    want = hashlib.sha256(b'{"AE":"x","SA":"y"}').hexdigest()
+    assert p.excluded_markets_hash({"SA": "y", "AE": "x"}) == want
+    assert p.excluded_markets_hash({"SA": "y", "AE": "x "}) != want
+
+
+def test_a_matching_exclusion_record_has_no_problems(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    assert p.exclusion_record_problems(c, r, dec) == []
+
+
+def test_no_exclusions_and_an_empty_record_have_no_problems(tmp_path):
+    c, r, dec = _rec_setup(tmp_path, crit={}, entries=[])
+    assert p.exclusion_record_problems(c, r, dec) == []
+
+
+@pytest.mark.parametrize("case", ("missing", "bad json", "not object", "no entries", "entry not object", "extra key"))
+def test_an_unreadable_or_malformed_record_fails_closed(tmp_path, case):
+    c, r, dec = _rec_setup(tmp_path)
+    good = json.loads(r.read_text())
+    if case == "missing":
+        r.unlink()
+    elif case == "bad json":
+        r.write_bytes(b'{"entries": [\xff')
+    elif case == "not object":
+        r.write_text("[]")
+    elif case == "no entries":
+        r.write_text("{}")
+    elif case == "entry not object":
+        r.write_text(json.dumps({"entries": ["SA"]}))
+    else:
+        good["entries"][0]["note"] = "x"
+        r.write_text(json.dumps(good))
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_each_excluded_market_needs_exactly_one_entry_and_no_more(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    entries = json.loads(r.read_text())["entries"]
+    for bad in (entries[:1], entries + entries[:1], entries + [dict(entries[0], market="EG")]):
+        r.write_text(json.dumps({"entries": bad}))
+        assert p.exclusion_record_problems(c, r, dec), bad
+
+
+def test_an_entry_must_cite_the_adr_the_criteria_cite(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    (dec / "ADR-0077-y.md").write_text((dec / "ADR-0076-x.md").read_text())
+    entries = json.loads(r.read_text())["entries"]
+    for adr in ("ADR-0077", "ADR-0076 item 2", "", None):
+        r.write_text(json.dumps({"entries": [dict(entries[0], adr=adr), entries[1]]}))
+        out = p.exclusion_record_problems(c, r, dec)
+        assert out and any("AE" in o or "SA" in o for o in out), adr
+
+
+def test_the_cited_adr_must_be_accepted_and_exclude_the_market(tmp_path):
+    c, r, dec = _rec_setup(tmp_path)
+    adr = dec / "ADR-0076-x.md"
+    t = adr.read_text()
+    for bad in (t.replace("Status: Accepted", "Status: Proposed"), t.replace("Excluded markets: SA, AE", "Excluded markets: SA")):
+        adr.write_text(bad)
+        assert p.exclusion_record_problems(c, r, dec), bad
+    adr.write_text(t)
+    (dec / "ADR-0076-twin.md").write_text(t)
+    assert p.exclusion_record_problems(c, r, dec)  # two files under one number
+
+
+@pytest.mark.parametrize("approver,approved", (("", "Eldon and the partner"), ("eldon", "Eldon and the partner"),
+                                               ("eldon, partner", "Eldon only"), ("eldon, sam", "Eldon and sam"),
+                                               (None, "Eldon and the partner"), ("eldon, partner, eldon", "Eldon and the partner")))
+def test_the_approver_must_be_both_founders_named_in_the_adr(tmp_path, approver, approved):
+    c, r, dec = _rec_setup(tmp_path, approver=approver, approved=approved)
+    assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_a_hash_mismatch_anywhere_fails_closed(tmp_path):
+    c, r, dec = _rec_setup(tmp_path, rec_hash=None)
+    assert any("no excluded_markets hash" in o for o in p.exclusion_record_problems(c, r, dec))
+    for kw in ({"rec_hash": "0" * 64}, {"adr_hash": "0" * 64}, {"adr_hash": None}, {"rec_hash": "A" * 64}):
+        d = tmp_path / str(len(list(tmp_path.iterdir())))
+        d.mkdir()
+        c, r, dec = _rec_setup(d, **kw)
+        assert p.exclusion_record_problems(c, r, dec), kw
+    # the criteria change after the founders recorded the hash: record and ADR still match each other, not the file
+    c.write_text(json.dumps({"phases": {}, "excluded_markets": dict(REC_CRIT, SA="ADR-0076 item 3")}))
+    assert any("hash" in o for o in p.exclusion_record_problems(c, r, dec))
+
+
+@pytest.mark.parametrize("line", ("```\nExcluded markets hash: sha256:{h}\n```\n", "<!-- Excluded markets hash: sha256:{h} -->\n",
+                                  "Excluded markets hash: sha256:{h}\nExcluded markets hash: sha256:{h}\n"))
+def test_the_adr_hash_line_counts_once_in_live_header_text_only(tmp_path, line):
+    c, r, dec = _rec_setup(tmp_path, adr_hash=None)
+    adr = dec / "ADR-0076-x.md"
+    h = p.excluded_markets_hash(REC_CRIT)
+    adr.write_text(adr.read_text().replace("## Context\n", line.format(h=h) + "\n## Context\n"))
+    assert p.exclusion_record_problems(c, r, dec)
+    adr.write_text(adr.read_text().split("## Context")[0] + "## Context\nExcluded markets hash: sha256:%s\n" % h)
+    assert p.exclusion_record_problems(c, r, dec)  # only in the body
+
+
+def test_main_drops_every_exclusion_when_the_record_does_not_match(tmp_path, monkeypatch, capsys):
+    (tmp_path / "x").mkdir()
+    c, r, dec = _rec_setup(tmp_path / "x", rec_hash="0" * 64)
+    log = tmp_path / "exit.md"
+    log.write_text(HEAD.replace("1A", "G1") + "- G1-1: PASS sandbox ok\nReviewed by: partner (codex-5)\n")
+    r_ = [{"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "ZATCA; Market release: SA.", "Depends": "-"}]
+    crit = json.loads(c.read_text())
+    crit["phases"] = {"G1": {"gate": "G1", "evidence": [{"id": "G1-1", "text": "t"}]}}
+    c.write_text(json.dumps(crit))
+    monkeypatch.setattr(p, "CRITERIA", c)
+    monkeypatch.setattr(p, "DECISIONS", dec)
+    monkeypatch.setattr(p, "EXCLUSION_RECORD", r)
+    monkeypatch.setattr(p, "parse_plan", lambda: (r_, []))
+    monkeypatch.setattr(p, "log_files", lambda: [log])
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--phase", "G1", "--skip-run"])
+    assert p.main() == 1
+    out = capsys.readouterr().out
+    assert "skipped market-release rows" not in out
+    assert "plan row CMP-004 (gate G1) is todo, must be done" in out
+    assert "hash" in out
+    rec = json.loads(r.read_text())
+    for e in rec["entries"]:
+        e["excluded_markets_sha256"] = p.excluded_markets_hash(REC_CRIT)
+    r.write_text(json.dumps(rec))
+    assert p.main() == 2
+    assert "skipped market-release rows (market excluded): CMP-004" in capsys.readouterr().out
+
+
+def test_exclusion_hash_cli_prints_the_hash_of_the_criteria(tmp_path, monkeypatch, capsys):
+    c, r, dec = _rec_setup(tmp_path)
+    monkeypatch.setattr(p, "CRITERIA", c)
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--exclusion-hash"])
+    assert p.main() == 0
+    assert capsys.readouterr().out.strip() == "sha256:" + p.excluded_markets_hash(REC_CRIT)
+
+
+def test_the_real_record_lists_every_real_excluded_market_once():
+    """The committed record names each real excluded market once with the ADR the criteria cite. Its hash and the
+    founders' hash line are a founder action (GOV-088), so the real check may fail today; this only pins the shape."""
+    raw = p._raw_excluded_markets(p.CRITERIA)
+    rec = json.loads(p.EXCLUSION_RECORD.read_text(encoding="utf-8"))
+    assert sorted(e["market"] for e in rec["entries"]) == sorted(raw)
+    for e in rec["entries"]:
+        assert e["adr"] == p.ADR_REF.search(raw[e["market"]]).group(0)
+
+
+def test_tag_guard_main_prints_the_base_on_failure_too(monkeypatch, capsys):
+    monkeypatch.setattr(p, "run", lambda cmd: (0, "c" * 40))
+    monkeypatch.setattr(p, "tag_guard", lambda base, draft=False: ["plan row X changed"])
+    assert p.tag_guard_main(None) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  plan row X changed" in out and "c" * 40 in out

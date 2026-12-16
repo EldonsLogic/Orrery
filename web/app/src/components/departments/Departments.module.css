@@ -1,31 +1,45 @@
+/* Department home screens (WEB-025, design WEB-029). Foundation roles only (styles/foundation.css): a header, a tab
+   strip for the departments, then evenly spaced sections. */
 .page {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 3);
-  max-inline-size: 64rem;
+  gap: var(--space-4);
+  max-inline-size: 72rem;
 }
 
 .page h1,
 .page h2,
-.page h3 {
+.page h3,
+.page p {
   margin: 0;
-}
-
-.muted {
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
-  font-size: var(--text-small-size);
-  line-height: var(--text-small-line);
-  margin: 0;
-}
-
-:lang(ar) .muted {
-  line-height: var(--text-small-line-ar);
 }
 
 .title {
   display: flex;
   flex-direction: column;
-  gap: var(--space-unit);
+  gap: var(--space-1);
+}
+
+.heading {
+  font-family: var(--font-heading);
+  font-size: var(--text-h1-fluid);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
+}
+
+:lang(ar) .heading {
+  line-height: var(--text-h1-line-ar);
+}
+
+.muted {
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
 }
 
 .tabs {
@@ -34,7 +48,8 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-unit);
+  column-gap: var(--space-3);
+  border-block-end: var(--hairline);
 }
 
 .tab {
@@ -42,12 +57,16 @@
   align-items: center;
   min-block-size: var(--touch-target);
   box-sizing: border-box;
-  padding: 0 calc(var(--space-unit) * 2);
-  color: var(--color-text);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
   text-decoration: none;
-  background: var(--color-surface);
-  border: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
-  border-radius: var(--radius-control);
+  border-block-end: 2px solid transparent;
+}
+
+.tab:hover {
+  color: var(--color-text);
 }
 
 .tab:focus-visible,
@@ -57,14 +76,39 @@
 }
 
 .tab[aria-current='page'] {
-  border-color: var(--color-primary);
-  border-width: 2px;
+  color: var(--color-text);
+  border-block-end-color: var(--color-primary);
+}
+
+/* High-contrast mode paints transparent borders, so only the current tab keeps one. */
+@media (forced-colors: active) {
+  .tab:not([aria-current='page']) {
+    border-block-end-width: 0;
+  }
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
 }
 
 .section {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 1.5);
+  gap: var(--space-1_5);
+}
+
+.subTitle {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .subTitle {
+  line-height: var(--text-h3-line-ar);
 }
 
 .tiles {
@@ -72,38 +116,55 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: calc(var(--space-unit) * 2);
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--space-2);
+}
+
+.tiles > li {
+  display: grid;
 }
 
 .tile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-unit);
+  gap: var(--space-1);
+}
+
+.tileLabel {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
+}
+
+:lang(ar) .tileLabel {
+  line-height: var(--text-small-line-ar);
 }
 
 .figure {
   font-family: var(--font-heading);
-  font-size: var(--text-h2-size);
-  line-height: 1.2;
+  font-size: var(--text-kpi-size);
+  line-height: var(--text-kpi-line);
+  font-weight: var(--text-kpi-weight);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  margin: 0;
 }
 
 .cur {
-  font-size: var(--text-small-size);
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
-  margin-inline-end: var(--space-unit);
+  font-family: var(--font-body);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  color: var(--color-text-muted);
+  margin-inline-end: var(--space-1);
 }
 
 .queue {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-unit);
+  background: var(--color-surface);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
 }
 
 .queueRow {
@@ -111,7 +172,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: calc(var(--space-unit) * 2);
+  gap: var(--space-0_5) var(--space-2);
+  padding: var(--space-1_5) var(--space-2);
+}
+
+.queueRow + .queueRow {
+  border-block-start: var(--hairline);
 }
 
 .actions {
@@ -120,9 +186,41 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-unit);
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
 }
 
 .link {
   color: var(--color-primary);
+}
+
+/* A quick start that has a page looks like a control; one without stays plain muted text. */
+.actions .link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--control-md);
+  box-sizing: border-box;
+  padding-inline: var(--space-2);
+  color: var(--color-text);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  text-decoration: none;
+  background: var(--color-surface);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+}
+
+.actions .link:hover {
+  border-color: var(--color-primary);
+}
+
+.actions span {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+}
+
+@media (pointer: coarse) {
+  .actions .link {
+    min-block-size: var(--touch-target);
+  }
 }

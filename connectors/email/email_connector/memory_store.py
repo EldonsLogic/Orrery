@@ -1,7 +1,7 @@
 """In-memory store for tests and the sandbox (synthetic data only).
 
 Every read goes through ``get`` or ``rows``; ``fail = True`` makes them raise,
-so tests can show that a store outage refuses the send (fail closed).
+so tests can show that a store outage refuses the send (fail closed); ``fail_tables`` fails one table only.
 Keys are always (tenantId, ref): a ref of another tenant is simply not found.
 Claims are atomic under one lock, as a real store's create-if-absent must be.
 """
@@ -15,35 +15,47 @@ class StoreUnavailable(Exception):
 
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
-              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "recipient_claims")
+              "documents", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
+              "recipient_claims",
+              "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
+              "platform_counters")
 
     def __init__(self):
         self.fail = False
+        self.fail_tables = set()
         for name in self.TABLES:
             setattr(self, name, {})
         self.consents = []
         self.suppressions = []
         self.unsubscribe_tokens = []
+        self.delivery_events = []
+        self.audit = []
+        self.unmatched_email_events = []  # platform level: suppressing webhook events no send of ours matched
         self._lock = threading.Lock()
 
-    def _check(self):
-        if self.fail:
+    def _check(self, table=None):
+        if self.fail or table in self.fail_tables:
             raise StoreUnavailable("store unavailable")
 
     def get(self, table, key):
-        self._check()
+        self._check(table)
         return getattr(self, table).get(key)
 
     def rows(self, table):
-        self._check()
+        self._check(table)
         return list(getattr(self, table))
 
+    def items(self, table):
+        """(key, value) pairs of a keyed table; a real store answers this from an index, not a scan."""
+        self._check(table)
+        return list(getattr(self, table).items())
+
     def put(self, table, key, value):
-        self._check()
+        self._check(table)
         getattr(self, table)[key] = value
 
     def append(self, table, value):
-        self._check()
+        self._check(table)
         getattr(self, table).append(value)
 
     def claim(self, table, key, value, may_take):

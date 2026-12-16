@@ -31,6 +31,7 @@ class Outbound:
     text: str
     link: str
     address: str  # opaque delivery address from the binding (device or sealed number reference)
+    idempotency_key: str | None = None  # the attempt id; a real adapter passes it to the provider to de-duplicate
 
 
 @dataclass(frozen=True)

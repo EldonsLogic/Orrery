@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Badge, Button, Card, Spinner, Table } from '../../ui';
+import { Alert, Button, Card, Spinner, Table } from '../../ui';
 import { dayText, figureText, periodText } from '../../departments/format';
 import { departmentMessages } from '../../departments/messages';
 import type { DepartmentHome, DepartmentId, DepartmentsPort, HomeAnswer, HomeFigure, RecentRecord } from '../../departments/types';
@@ -41,12 +41,12 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
   return (
     <>
       <section className={styles.section} aria-labelledby={`${home.id}-figures`}>
-        <h2 id={`${home.id}-figures`}>{t('sections.figures')}</h2>
+        <h2 className={styles.subTitle} id={`${home.id}-figures`}>{t('sections.figures')}</h2>
         <ul className={styles.tiles}>
           {home.figures.map((f) => (
             <li key={f.metric_id}>
               <Card className={styles.tile}>
-                <h3 className={styles.muted}>{label(f)}</h3>
+                <h3 className={styles.tileLabel}>{label(f)}</h3>
                 <p className={styles.figure}>
                   <bdi dir="ltr">
                     {f.currency ? <span className={styles.cur}>{f.currency}</span> : null}
@@ -60,28 +60,22 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
         </ul>
       </section>
       <section className={styles.section} aria-labelledby={`${home.id}-attention`}>
-        <h2 id={`${home.id}-attention`}>{t('sections.attention')}</h2>
+        <h2 className={styles.subTitle} id={`${home.id}-attention`}>{t('sections.attention')}</h2>
         {attn.length === 0 ? (
           <Alert tone="info" title={t('attention.empty')} />
         ) : (
           <ul className={styles.queue}>
             {attn.map((a) => (
-              <li key={a.key}>
-                <Card className={styles.queueRow}>
-                  <span>
-                    <MaybeLink entity={a.entity} linkable={linkable}>{t.has(`attention.items.${a.key}`) ? t(`attention.items.${a.key}`) : t('state.unknownLabel')}</MaybeLink>
-                    <br />
-                    <span className={styles.muted}>{t('attention.count', { count: a.count })}</span>
-                  </span>
-                  <Badge>{figureText(a.count, locale, 'latn')}</Badge>
-                </Card>
+              <li key={a.key} className={styles.queueRow}>
+                <MaybeLink entity={a.entity} linkable={linkable}>{t.has(`attention.items.${a.key}`) ? t(`attention.items.${a.key}`) : t('state.unknownLabel')}</MaybeLink>
+                <span className={styles.muted}>{t('attention.count', { count: a.count })}</span>
               </li>
             ))}
           </ul>
         )}
       </section>
       <section className={styles.section} aria-labelledby={`${home.id}-quick`}>
-        <h2 id={`${home.id}-quick`}>{t('sections.quick')}</h2>
+        <h2 className={styles.subTitle} id={`${home.id}-quick`}>{t('sections.quick')}</h2>
         <ul className={styles.actions}>
           {home.quick.map((q) => (
             <li key={q.key}>
@@ -91,7 +85,7 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
         </ul>
       </section>
       <section className={styles.section} aria-labelledby={`${home.id}-recent`}>
-        <h2 id={`${home.id}-recent`}>{t('sections.recent')}</h2>
+        <h2 className={styles.subTitle} id={`${home.id}-recent`}>{t('sections.recent')}</h2>
         <Table
           caption={t('recent.caption', { name })}
           captionHidden
@@ -180,7 +174,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
       ) : (
         <>
           <div className={styles.title}>
-            <h1 id="departments-title">{selected ? t(`names.${selected}`) : t('nav.label')}</h1>
+            <h1 id="departments-title" className={styles.heading}>{selected ? t(`names.${selected}`) : t('nav.label')}</h1>
             {selected ? <p className={styles.muted}>{t(`intro.${selected}`)}</p> : null}
           </div>
           <nav aria-label={t('nav.label')}>
@@ -194,7 +188,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
               ))}
             </ul>
           </nav>
-          <div aria-live="polite">{body()}</div>
+          <div className={styles.body} aria-live="polite">{body()}</div>
         </>
       )}
     </section>

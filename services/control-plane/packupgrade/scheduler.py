@@ -588,7 +588,8 @@ class UpgradeScheduler:
                                          content_digest=s["contentDigest"], publish_id=s["publishId"],
                                          schedule_ref=s["id"], actor=_who(actor),
                                          approval={"kind": "accountant_boundary", "ref": s["approval"]["ref"],
-                                                   "scheduleRef": s["id"]})
+                                                   "scheduleRef": s["id"]},
+                                         expected_version=m["fromVersion"])  # compare-and-set (CMP-047)
         except Exception:
             r = None
         s["moves"][tenant].pop("prior", None)

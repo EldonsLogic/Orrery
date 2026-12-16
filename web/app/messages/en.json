@@ -2491,7 +2491,8 @@
       "label": "Marketing sections",
       "campaigns": "Campaigns",
       "segments": "Segments",
-      "consent": "Consent"
+      "consent": "Consent",
+      "email": "Email"
     },
     "campaigns": {
       "title": "Campaigns",
@@ -2626,6 +2627,132 @@
       "noWindow": "Only an approved template can be sent.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
+    }
+  },
+  "emailBuilder": {
+    "loading": "Loading email",
+    "denied": "You do not have permission to see email templates. Ask an owner to grant access.",
+    "sampleNotice": "Sample data. Changes stay on this page, and no email is sent.",
+    "library": {
+      "title": "Email templates",
+      "empty": "No email templates yet.",
+      "back": "Back to templates"
+    },
+    "status": {
+      "draft": "Draft",
+      "waiting": "Waiting for approval"
+    },
+    "step": {
+      "label": "Step",
+      "design": "Design",
+      "send": "Review and send"
+    },
+    "language": "Email language",
+    "device": {
+      "label": "Preview size",
+      "desktop": "Desktop",
+      "phone": "Phone"
+    },
+    "preview": "Email preview",
+    "type": {
+      "text": "Text",
+      "image": "Image",
+      "button": "Button",
+      "product": "Product",
+      "divider": "Divider",
+      "saved": "Saved block"
+    },
+    "blocks": {
+      "label": "Blocks",
+      "add": "Add a block",
+      "addHint": "Drag a block into the list, or select it to add it at the end.",
+      "up": "Move up: {name}",
+      "down": "Move down: {name}",
+      "remove": "Remove: {name}",
+      "moved": "{name} moved to position {position} of {total}",
+      "removed": "{name} removed"
+    },
+    "inspector": {
+      "region": "Settings",
+      "message": "Message settings",
+      "text": "Text",
+      "style": "Text style",
+      "tone": "Brand colour",
+      "faint": "This colour is hard to read on the email background.",
+      "label": "Button text",
+      "link": "Button link",
+      "alt": "Image description",
+      "imageLink": "Image link (optional)",
+      "imageNote": "A sample picture stands in until your brand files are connected.",
+      "productNote": "You pick the product when you prepare the campaign. Its details are filled in from your records.",
+      "savedNote": "This is a saved block shared by your templates:",
+      "subject": "Subject",
+      "preheader": "Preview line",
+      "preheaderHint": "Shown after the subject in the inbox.",
+      "plainText": "Plain text version",
+      "plainTextHint": "For mail apps that show text only. The unsubscribe link and your address are added at the end.",
+      "fixedNote": "The unsubscribe line and your address are always added at the end of the email."
+    },
+    "textStyle": {
+      "display": "Display",
+      "h1": "Heading",
+      "h2": "Subheading",
+      "body": "Body",
+      "caption": "Small"
+    },
+    "tone": {
+      "text": "Text",
+      "primary": "Primary",
+      "accent": "Accent",
+      "surface": "Surface",
+      "background": "Background"
+    },
+    "error": {
+      "subject": "Subject: write up to 150 characters on one line, without hidden characters.",
+      "preheader": "Preview line: use up to 150 characters on one line, without hidden characters.",
+      "plainText": "Plain text version: write the message here, up to 20,000 characters.",
+      "text": "Text: write between 1 and 2,000 characters.",
+      "label": "Button text: write between 1 and 60 characters.",
+      "link": "Link: enter a full web address that starts with https://",
+      "alt": "Image description: write between 1 and 200 characters."
+    },
+    "test": {
+      "title": "Send yourself a test",
+      "about": "A test goes only to your own address, <name></name>. You cannot add other people.",
+      "button": "Send me a test",
+      "done": "This is sample data, so no email was sent."
+    },
+    "send": {
+      "title": "Ask for approval",
+      "about": "A campaign is sent only after another person approves the recipients, the content and the time.",
+      "segment": "Recipients",
+      "choose": "Choose a segment",
+      "date": "Date",
+      "time": "Time",
+      "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
+      "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
+      "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "approver": "Someone other than you approves, and confirms their identity again.",
+      "request": "Request approval",
+      "requested": "Approval requested for this email and plan. Any change withdraws the request.",
+      "cancel": "Withdraw request",
+      "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
+      "missing": {
+        "segment": "Recipients: choose a segment.",
+        "date": "Date: pick the sending date.",
+        "time": "Time: pick a time between {from} and {to}.",
+        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "past": "Date: pick a day and time that have not passed.",
+        "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
+      }
+    },
+    "platform": {
+      "unsubscribeLead": "You receive this because you agreed to our offers.",
+      "unsubscribe": "Unsubscribe"
+    },
+    "languages": {
+      "ar": "العربية",
+      "en": "English"
     }
   }
 }

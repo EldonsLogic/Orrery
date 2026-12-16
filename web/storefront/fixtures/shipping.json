@@ -1,0 +1,40 @@
+{
+  "t_demo_trading": [
+    {
+      "kind": "capability",
+      "tenantId": "t_demo_trading",
+      "connectorId": "shipping.bosta",
+      "connectorVersion": "0.1.0",
+      "connectionRef": "con_bosta1",
+      "country": "EG",
+      "environment": "sandbox",
+      "sandboxVerified": false,
+      "apiKeyRef": "secret://tenant/t_demo_trading/shipping/bosta/api_key",
+      "codSupported": true,
+      "webhook": {
+        "mode": "poll",
+        "pollIntervalMinutes": 60,
+        "dedupRetentionHours": 192,
+        "dedupStore": "durable"
+      }
+    },
+    {
+      "kind": "capability",
+      "tenantId": "t_demo_trading",
+      "connectorId": "shipping.aramex",
+      "connectorVersion": "0.1.0",
+      "connectionRef": "con_aramex1",
+      "country": "EG",
+      "environment": "sandbox",
+      "sandboxVerified": false,
+      "apiKeyRef": "secret://tenant/t_demo_trading/shipping/aramex/api_key",
+      "codSupported": false,
+      "webhook": {
+        "mode": "poll",
+        "pollIntervalMinutes": 60,
+        "dedupRetentionHours": 192,
+        "dedupStore": "durable"
+      }
+    }
+  ]
+}

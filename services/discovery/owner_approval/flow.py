@@ -19,6 +19,9 @@ How it stays honest (the PLT-013, BPL-019, BPL-020 and DSC-016 lessons, applied)
   re-checks it (ADR-0050 amendment). A rejection, a request for changes on a version, a changed quote or a hold stops it.
 - Multi-owner rule (Q-540): any rejection blocks the Blueprint digest for good; any request for changes blocks that
   version (digest and quote) until the draft or the quote changes; otherwise one owner's approval is enough.
+- No decision without a live step-up (Q-541, Q-544): before anything is sealed the host's non-consuming
+  `identity.step_up_available(claims)` must answer exactly True, and the sealed decision records that proof. A session
+  without one seals nothing, spends nothing and burns no try. The check is a precondition, not the authority.
 - One step-up per decision (Q-520): when the machine's gate is called it consumes the step-up, otherwise this flow does.
   A decision the gate refused does not count: the owner may approve again (explicit states: sealed decision, then the
   outcome confirmed or refused). Rejections and requests for changes are final, even when their rollback failed,
@@ -60,7 +63,8 @@ SCHEMA = "owner_approval/1"
 _WHO = contextvars.ContextVar("owner_approval_who", default=None)
 MAX_SKEW = 300  # seconds a record may be behind the newest one (host clock steps), per record
 MAX_TRIES = 5   # decisions one owner may seal on one version (refused approvals included)
-_DATA = {"decision": {"decision", "reason", "note", "bpDigest", "quoteDigest", "gapDigest", "forward", "rollbacks"},
+STEP_UP_PROOF = "available"   # sealed in every decision: the host proved a live step-up before it was written (Q-544)
+_DATA = {"decision": {"decision", "reason", "note", "bpDigest", "quoteDigest", "gapDigest", "forward", "rollbacks", "stepUp"},
          "forward_outcome": {"decisionSeq", "outcome", "code"}}
 
 
@@ -170,6 +174,15 @@ class OwnerApproval:
             raise OwnerApprovalError("OA-003", "step_up")
         return p
 
+    def _step_up_available(self, claims) -> None:
+        """The host's non-consuming step-up proof (Q-544). Only exactly True passes; anything else, or an error, refuses."""
+        try:
+            ok = self._idn.step_up_available(claims)
+        except Exception:
+            ok = None
+        if ok is not True:
+            raise OwnerApprovalError("OA-003", "step_up")
+
     # ----- the log: one rule set for write time and read time ---------------------------------------------
     def _fold(self, t, bp, records) -> dict:
         decisions, outcomes, max_at, latest, rej, chg, spent = [], {}, 0, {}, {}, {}, set()
@@ -193,7 +206,7 @@ class OwnerApproval:
                     for k in ("bpDigest", "quoteDigest", "gapDigest"):
                         if type(d[k]) is not str or not DIGEST_RE.fullmatch(d[k]):
                             raise _corrupt()
-                    if type(d["rollbacks"]) is not int or d["rollbacks"] < 0:
+                    if type(d["rollbacks"]) is not int or d["rollbacks"] < 0 or d["stepUp"] != STEP_UP_PROOF:
                         raise _corrupt()
                     key = (a["subject"], d["bpDigest"], d["quoteDigest"])
                     prev = latest.get(key)
@@ -474,6 +487,9 @@ class OwnerApproval:
             m = ctx["machine"]
             if m == "live" or (decision == "approve" and m != "draft"):
                 raise OwnerApprovalError("OA-005")
+            # Q-541, Q-544: no decision is written without a live step-up, proved by the host's NON-consuming check, so a
+            # session without one seals nothing and burns no try. The authority is still the consumed step-up below.
+            self._step_up_available(claims)
             # One step-up per decision (Q-520): when the machine's own gate is called it consumes the step-up; when no
             # gate call follows, this flow consumes it here. A single step-up never has to cover two calls.
             forward = decision == "approve" or m != "draft"
@@ -481,7 +497,7 @@ class OwnerApproval:
                 p = self._actor(claims, t, gate=True)
             actor = {"subject": p.subject, "role": OWNER, "kind": "human", "realm": "tenant"}
             data = {"decision": decision, "reason": reason, "note": text, "bpDigest": ctx["bpDigest"], "quoteDigest": ctx["quoteDigest"],
-                    "gapDigest": ctx["gapDigest"], "forward": "gate" if forward else "none", "rollbacks": ctx["rollbacks"]}
+                    "gapDigest": ctx["gapDigest"], "forward": "gate" if forward else "none", "rollbacks": ctx["rollbacks"], "stepUp": STEP_UP_PROOF}
 
             def check(existing):
                 folded = self._fold(t, bp, existing)

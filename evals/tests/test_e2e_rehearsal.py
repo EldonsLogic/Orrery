@@ -106,6 +106,10 @@ class Ident:
         p = self.base.resolve(claims, step_up=step_up)
         return p if self.cls is None else self.cls(p.subject, p.kind, p.realm, p.tenant_id, p.roles, p.step_up)
 
+    def step_up_available(self, claims):
+        """Non-consuming step-up check (Q-544): the real service answers a bool; the rehearsal session always has one."""
+        return True
+
 
 class Store:
     def __init__(self, v):

@@ -801,3 +801,45 @@ def test_delta4_item9_no_setting_writes_docstatus_whoever_writes_it(set_by):
         {"engineDocType": "Work Order", "engineField": "docstatus"}))
     bad["status"] = "verified"
     assert _hits(_issues(bad, environment="production"), "CMP-MAP-011")
+
+
+# PR #747 line-by-line delta 5 (Eldon). Item 6: `workflow_state` is reserved too; a write to it would move the approval
+# state outside the workflow action (contracts/tool-api.md: output only). Item 12: `docstatus` is refused on each
+# child-table field target, not only on fields, `via` and settings.
+
+def test_delta5_item6_a_field_that_writes_workflow_state_is_refused_for_production():
+    mp = H.mapping()
+    mp["status"] = "verified"
+    order = _entry(mp, "sales_order")
+    order["fields"].append(_field("approval", "workflow_state"))
+    where = (_at(mp, "sales_order") + f"fields/{len(order['fields']) - 1}").rstrip("/")
+    assert where in _hits(_golden_issues(mp, environment="production"))
+    assert "reserved document key 'workflow_state'" in _messages(mp, environment="production")[where]
+
+
+def _docstatus_child(m):
+    m["entities"].append(_child("item_default", "item", "docstatus", "Item Default", [ELSEWHERE]))
+
+
+def _docstatus_rows(m):
+    _entry(m, "item")["engineRows"] = [{"engineDocType": "Item Tax", "engineField": "docstatus"}]
+
+
+def _docstatus_as_rows(m):
+    _activity_record("note", asRowsOf={"engineDocTypes": ["Lead"], "engineField": "docstatus"})(m)
+
+
+@pytest.mark.parametrize("change, entity, where", [
+    (_docstatus_child, "item_default", "parent/engineField"),
+    (_docstatus_rows, "item", "engineRows/0/engineField"),
+    (_docstatus_as_rows, "crm_activity", "engineRecords/{note}/asRowsOf/engineField"),
+], ids=["parent", "engine_rows", "as_rows_of"])
+def test_delta5_item12_docstatus_on_a_table_field_is_refused_for_production(change, entity, where):
+    bad = _broken(change)
+    bad["status"] = "verified"
+    note = next(k for k, r in enumerate(_entry(bad, "crm_activity")["engineRecords"]) if "note" in r["activityTypes"])
+    path = _at(bad, entity) + where.format(note=note)
+    assert path in _hits(_issues(bad, environment="production"))
+    messages = {i.path: i.message for i in check_mapping(copy.deepcopy(bad), copy.deepcopy(MOD_BP), {}, "production")
+                if i.code == "CMP-MAP-009"}
+    assert "reserved document key 'docstatus'" in messages[path]

@@ -220,7 +220,8 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
         length = (self.headers.get("Content-Length") or "").strip()
-        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+        # ASCII digits only and a bounded length: isdigit() alone accepts a superscript two, which int() rejects.
+        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
             self.close_connection = True
             return self._json(413, {"error": {"code": "invalid_request"}})
         res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host,

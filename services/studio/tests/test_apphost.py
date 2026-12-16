@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import threading
 
 import pytest
@@ -71,6 +72,15 @@ def test_refuses_to_bind_beyond_loopback():
     with pytest.raises(apphost.StudioConfigError):
         apphost.make_server(host="0.0.0.0", port=0, token=TOKEN)
 
+
+
+@pytest.mark.parametrize("length", ["\u00b2", "9" * 5000, "-1", "", "1_0"])
+def test_a_bad_content_length_gets_413_not_a_dead_thread(host, length):
+    head = (f"POST /v1/agent/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\nContent-Length: {length}\r\n\r\n")
+    with socket.create_connection(("127.0.0.1", host.server_address[1]), timeout=10) as s:
+        s.sendall(head.encode("latin-1"))
+        assert s.recv(64).split(b" ")[1] == b"413"
 
 @pytest.mark.parametrize("locale", ["en", "ar"])
 def test_interview_to_blueprint_draft(host, locale):

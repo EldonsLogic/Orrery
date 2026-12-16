@@ -142,15 +142,22 @@
   font-weight: var(--text-body-weight);
 }
 
-@media (min-width: 48rem) {
+@container (min-width: 48rem) {
   .rowBasis {
     display: none;
   }
 }
 
-@media (max-width: 47.999rem) {
+@container (max-width: 47.999rem) {
   .basisColumn {
     display: none;
+  }
+}
+
+/* High-contrast mode drops the fill and paints every border, so the chosen report gets a thicker one. */
+@media (forced-colors: active) {
+  .pick[aria-current='true'] {
+    border-width: 2px;
   }
 }
 

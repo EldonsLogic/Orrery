@@ -55,11 +55,15 @@
   line-height: var(--text-h3-line-ar);
 }
 
-.kinds { display: inline-flex; flex-wrap: wrap; gap: var(--space-0_5); margin: 0; padding: var(--space-0_5); list-style: none; justify-self: start; align-self: flex-start; background: var(--color-surface); border: var(--hairline); border-radius: var(--radius-md); }
+.kinds { display: inline-flex; flex-wrap: wrap; gap: var(--space-0_5); margin: 0; padding: var(--space-0_5); list-style: none; background: var(--color-surface); border: var(--hairline); border-radius: var(--radius-md); }
 .kind { min-block-size: var(--control-sm); padding-inline: var(--space-1_5); border: var(--border-width) solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-label-size); font-weight: var(--text-label-weight); cursor: pointer; }
 .kind:hover { background: var(--state-hover); color: var(--color-text); }
 .kind[aria-current='true'] { background: var(--state-selected); border-color: var(--color-primary); color: var(--color-text); }
 .kind:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
+
+@media (forced-colors: active) {
+  .kind[aria-current='true'] { border-width: 2px; }
+}
 
 @media (pointer: coarse) {
   .kind { min-block-size: var(--touch-target); }
@@ -72,6 +76,8 @@
   .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .preview { position: sticky; inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3)); max-block-size: calc(100vh - var(--shell-bar-offset, 0rem) - var(--space-6)); overflow-y: auto; }
 }
+
+.preview:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
 
 .locked { margin: 0; padding: 0; list-style: none; border: var(--hairline); border-radius: var(--radius-sm); }
 .locked li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1); padding: var(--space-1) var(--space-1_5); font-size: var(--text-label-size); line-height: var(--text-label-line); }

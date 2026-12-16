@@ -23,6 +23,10 @@ WEB-029 design pass on Reports (`/reports`), department homes (`/departments/[de
 - Screenshots (kept outside the repo) before and after, en and ar, light and dark, 1440 and 375; after also 768 and 1024. No horizontal page overflow.
 - Not checked: screen reader, Safari, Firefox, the Owner dashboard tiles view and the Quote and Purchase order tabs by screenshot.
 
+## Review
+- Claude Opus on the diff: nothing serious. Fixed: preview scroller reachable by keyboard, chosen item visible in forced-colors mode, table and layout share one container breakpoint, CSS and indentation nits. Lint, typecheck, tests and build rerun.
+- PR https://github.com/EldonsLogic/Orrery/pull/740
+
 ## Decisions
 - None.
 

@@ -106,15 +106,15 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           </Card>
           <Card as="section" aria-labelledby="documents-locked">
             <Stack>
-            <h2 id="documents-locked" className={styles.subTitle}>{t('locked.title')}</h2>
-            <p className={styles.muted}>{t('locked.note')}</p>
-            <ul className={styles.locked}>
-              {regions.map((r) => (
-                <li key={r} data-locked-region={r}>
-                  {t(`regions.${r}`)} <span className={styles.lock}>{t('locked.badge')}</span>
-                </li>
-              ))}
-            </ul>
+              <h2 id="documents-locked" className={styles.subTitle}>{t('locked.title')}</h2>
+              <p className={styles.muted}>{t('locked.note')}</p>
+              <ul className={styles.locked}>
+                {regions.map((r) => (
+                  <li key={r} data-locked-region={r}>
+                    {t(`regions.${r}`)} <span className={styles.lock}>{t('locked.badge')}</span>
+                  </li>
+                ))}
+              </ul>
             </Stack>
           </Card>
           <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
@@ -132,7 +132,8 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}
           </div>
         </div>
-        <section aria-labelledby="documents-preview" className={styles.preview}>
+        {/* Focusable because it scrolls on short screens (WCAG 2.1.1). */}
+        <section aria-labelledby="documents-preview" className={styles.preview} tabIndex={0}>
           <h2 id="documents-preview" className={styles.subTitle}>{t('preview.title')}</h2>
           <p className={styles.muted}>{t('preview.note')}</p>
           <div className={styles.paper} data-accent={cur.accentOnDocuments && kind !== 'tax_invoice' ? 'on' : 'off'} role="group" aria-label={t(`kinds.${kind}`)}>

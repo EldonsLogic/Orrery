@@ -775,6 +775,13 @@ class TestLineDiscountAllocation(unittest.TestCase):
         samples = {"zatca": (_sample_zatca_standard(), "zatca_sa"),
                    "neutral": (_sample_neutral_golden_path(), "neutral"),
                    "explicit zeros": (zero_fields, "neutral")}
+        # A whitespace-only cash discount flag is blank, as the check reads it (Eldon, #716 2/10).
+        for where in ("top level", "totals"):
+            for flag in ("  ", "\t"):
+                data = _sample_neutral_golden_path()
+                (data if where == "top level" else data["totals"])[
+                    "is_cash_or_non_trade_discount"] = flag
+                samples[f"whitespace cash flag {flag!r} at {where}"] = (data, "neutral")
         target = "change_engine.print_formats.document_reconciliation.check_amounts"
         with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}), \
                 patch(target, side_effect=AssertionError("checked")):
@@ -793,6 +800,76 @@ class TestLineDiscountAllocation(unittest.TestCase):
         strict["totals"].update({"discount_amount": "5.00", "apply_discount_on": "Net Total"})
         with self.assertRaisesRegex(ValueError, "currency 'JPY' is not supported"):
             render_tax_invoice_html(strict, mode="neutral")
+
+    def test_a_line_only_discount_is_not_checked(self):
+        # A line's own discount is no share of a document discount: the print does not send it to
+        # the check (Eldon, #716 2/10) and prints it as before ERP-030.
+        neutral = _sample_neutral_golden_path()  # 10 x 15.00 - 5.00 = 145.00
+        neutral["lines"][0].update({"discount": "5.00", "line_net_amount": "145.00"})
+        neutral["totals"] = {"total_taxable_amount": "145.00", "total_vat_amount": "0.00",
+                             "grand_total": "145.00"}
+        zatca = _sample_zatca_standard()  # 2 x 100.00 - 10.00 = 190.00 at 15%
+        zatca["lines"][0].update({"discount": "10.00", "line_net_amount": "190.00"})
+        zatca["totals"] = {"total_taxable_amount": "190.00", "total_vat_amount": "28.50",
+                           "grand_total": "218.50"}
+        target = "change_engine.print_formats.document_reconciliation.check_amounts"
+        with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}), \
+                patch(target, side_effect=AssertionError("checked")):
+            for mode, data, discount, net in (("neutral", neutral, "5.00", "145.00"),
+                                              ("zatca_sa", zatca, "10.00", "190.00")):
+                with self.subTest(mode):
+                    doc_html = render_tax_invoice_html(data, mode=mode)
+                    self.assertIn(f'<td class="num-col"><bdi dir="ltr">{discount}</bdi></td>',
+                                  doc_html)
+                    self.assertIn(f'<bdi dir="ltr">{net}</bdi>', doc_html)
+                    totals = _totals_table(doc_html)
+                    self.assertNotIn("info-row", totals)
+                    self.assertNotIn(">Discount<", totals)
+
+    def test_a_grand_total_share_is_held_to_one_unit(self):
+        # Grand Total basis (Eldon, #716 6/10): the lines' share must be within one unit (0.01) of
+        # discount x the lines before it / the grand total before it. Within prints; outside, by
+        # less than two units, is refused by that rule itself.
+        def neutral(share):  # 10 x 15.00 with a 25.00 Grand Total discount, no VAT
+            data = _sample_neutral_golden_path()
+            net = format(Decimal("150.00") - Decimal(share), "f")
+            data["lines"][0].update({"distributed_discount_amount": share,
+                                     "line_net_amount": net})
+            data["totals"] = {"total_taxable_amount": net, "total_vat_amount": "0.00",
+                              "grand_total": net, "discount_amount": "25.00",
+                              "apply_discount_on": "Grand Total"}
+            return data
+
+        def zatca(share, net, vat, grand):  # 2 x 100.00 at 15% with a 10.00 Grand Total discount
+            data = _sample_zatca_standard()
+            data["lines"][0].update({"distributed_discount_amount": share,
+                                     "line_net_amount": net})
+            data["totals"] = {"total_taxable_amount": net, "total_vat_amount": vat,
+                              "grand_total": grand, "discount_amount": "10.00",
+                              "apply_discount_on": "Grand Total"}
+            return data
+
+        with patch.dict("os.environ", self._TEST_ENV):
+            # 25.00 x 150.00 / 150.01 = 24.9983: 24.99 is within one unit.
+            totals = _totals_table(render_tax_invoice_html(neutral("24.99"), mode="neutral"))
+            self.assertNotIn("info-row", totals)
+            self.assertNotIn(">Discount<", totals)  # the lines carry all of it
+            # 10.00 x 200.00 / 230.00 = 8.6957: the engine's 8.70 is within one unit.
+            totals = _totals_table(render_tax_invoice_html(
+                zatca("8.70", "191.30", "28.70", "220.00"), mode="zatca_sa"))
+            self.assertIn('<bdi dir="ltr">8.70 SAR</bdi>', totals.split("info-row", 1)[1])
+            self.assertNotIn(">Discount<", totals)
+            refused = {
+                # 25.00 x 150.00 / 150.02 = 24.9967; 24.98 is 0.0167 off.
+                "neutral": (neutral("24.98"), r"carry 24\.98 of the Grand Total discount 25\.00; "
+                                              r"the engine spreads"),
+                # 10.00 x 200.00 / 230.02 = 8.6949; 8.68 is 0.0149 off.
+                "zatca_sa": (zatca("8.68", "191.32", "28.70", "220.02"),
+                             r"carry 8\.68 of the Grand Total discount 10\.00; the engine spreads"),
+            }
+            for mode, (data, message) in refused.items():
+                with self.subTest(mode), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(data, mode=mode)
 
     def test_a_discount_the_check_cannot_honour_is_refused(self):
         neutral = self._neutral

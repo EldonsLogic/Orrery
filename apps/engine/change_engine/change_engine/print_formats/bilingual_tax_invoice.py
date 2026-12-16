@@ -334,14 +334,15 @@ def _names_a_discount(raw: Any) -> bool:
 
 
 def _carries_document_discount(invoice_data: Mapping[str, Any]) -> bool:
-    """True when any discount field the branded check knows carries a value (ERP-030).
+    """True when a document discount field, or a line's share of one, carries a value (ERP-030).
 
     Also True for a shape this cannot read (the invoice, its totals or a line not a mapping), so
-    the check refuses it instead of the print going ahead unchecked.
+    the check refuses it instead of the print going ahead unchecked. A line's own ``discount``
+    alone is deliberately not a trigger (see the lines loop below).
     """
     from .document_reconciliation import (  # imports this module; read lazily
         CASH_DISCOUNT_FIELD, DOCUMENT_DISCOUNT_FIELD, LINE_ALLOCATION_FIELD,
-        OTHER_DOCUMENT_DISCOUNT_FIELDS, OTHER_LINE_ALLOCATION_FIELDS, PERCENTAGE_FIELD,
+        OTHER_DOCUMENT_DISCOUNT_FIELDS, OTHER_LINE_ALLOCATION_FIELDS, PERCENTAGE_FIELD, _blank,
     )
 
     if not isinstance(invoice_data, Mapping):
@@ -355,13 +356,21 @@ def _carries_document_discount(invoice_data: Mapping[str, Any]) -> bool:
         for name in (DOCUMENT_DISCOUNT_FIELD, *OTHER_DOCUMENT_DISCOUNT_FIELDS, PERCENTAGE_FIELD):
             if _names_a_discount(container.get(name)):
                 return True
-        if container.get(CASH_DISCOUNT_FIELD) not in (None, "", 0, False, "0"):
+        # Exactly the check's rule (``_refuse_cash_discount``): blank, including whitespace-only
+        # text, is no flag; 0, False and "0" are off; anything else goes to the check.
+        cash = container.get(CASH_DISCOUNT_FIELD)
+        if not _blank(cash) and cash not in (0, False, "0"):
             return True
     lines = invoice_data.get("lines")
     if lines in (None, ""):
         return False
     if not isinstance(lines, (list, tuple)):
         return True  # cannot be read without consuming it; the check refuses it
+    # A line's own ``discount`` is intentionally not a trigger: it is no share of a document
+    # discount, so there is nothing of one to check, and the engine path never sets it (it posts
+    # the net rate and passes "0.00"). It prints as before ERP-030, not cross-checked (ZATCA mode
+    # only bounds it to the line gross); the check is stricter (currency, unit price decimals)
+    # and would refuse invoices that print today.
     return any(
         not isinstance(line, Mapping)  # cannot be read; the snapshot or the check refuses it
         or any(_names_a_discount(line.get(name))

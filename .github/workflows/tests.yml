@@ -183,6 +183,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -m pytest connectors/email/tests -q
 
+      - name: Messaging connector tests (DSC-024)
+        if: ${{ !cancelled() }}
+        run: |
+          pip install jsonschema referencing rfc3339-validator==0.1.4
+          python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py -q
+
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)
         if: steps.filter.outputs.brand == 'true' && !cancelled()

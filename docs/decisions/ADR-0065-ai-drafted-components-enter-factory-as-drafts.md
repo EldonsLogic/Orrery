@@ -25,7 +25,8 @@ BPL-017 lets the model draft component code and tests from a request (principle 
 
 ## Consequences
 - Safe slice: a draft exists only in the sandbox and cannot reach a tenant. Word lists cause false refusals (fail closed); those go to a human.
-- Not built yet: the promotion step and its reviewer check, the link from an approved BPL-016 record, a live gateway adapter, i18n labels for the codes (internal tool today), and running tests under INF-014.
+- Promotion is built (`factory/promotion.py`, codes `PRM-001` to `PRM-008`): a verified staff reviewer holding `component_reviewer` (Q-470), not the requester, turns a draft into a candidate that stays `draft`, in a candidates root outside the repo, bound to the hashes reviewed.
+- Not built yet: the link from an approved BPL-016 record, a live gateway adapter, i18n labels for the codes (internal tool today), and running tests under INF-014.
 
 ## Notes
 - The drafter reads `realm` and `mfa_satisfied` from the principal the host builds; it does not import the identity claims (Q-432). That the host copies both from live, verified `AccessClaims` (and checks the staff record is active) is UNVERIFIED until the host adapter exists.

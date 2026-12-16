@@ -1,0 +1,304 @@
+"""BPL-017 promotion: a named reviewer who is not the requester turns a sandbox draft into a candidate (ADR-0034,
+ADR-0065 item 7). Drafts are made by the real drafter through the PLT-026 fake port; no live model calls."""
+import copy
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+import test_drafting as T
+from factory import promotion as P
+
+REVIEWER = dict(T.PRINCIPAL, actor_id="reviewer-2", role_ids=["component_reviewer"], session_id="s2", token_id="tok_2")
+LATER = "2026-11-24T09:00:00Z"
+
+
+@pytest.fixture
+def made(tmp_path):
+    """A drafted component in tmp/sbx, the trusted audit store of `drafted` records, and a promoter factory."""
+    (tmp_path / "sbx").mkdir()
+    (tmp_path / "cand").mkdir()
+    port = T.FakeModelCallPort(principal=copy.deepcopy(T.PRINCIPAL), registry=T.REGISTRY, reply_text=T.draft_doc())
+    store = []
+    out = T.D.Drafter(port, copy.deepcopy(T.PRINCIPAL), tmp_path / "sbx", "eldon-test", store.append).draft(T.req(), T.NOW)
+    assert out.status == "drafted", out.reason
+    rec = out.record
+    review = {"draft": out.draft_dir.name, "manifest_sha256": rec["manifest_sha256"], "files_sha256": rec["files_sha256"]}
+
+    def lookup(name):
+        return next((copy.deepcopy(r) for r in store if r.get("status") == "draft" and r.get("draft_dir")
+                     and Path(r["draft_dir"]).name == name), None)
+
+    def promoter(principal=REVIEWER, sink=None):
+        audit = []
+        p = P.Promoter(copy.deepcopy(principal) if principal is not None else None, tmp_path / "sbx",
+                       tmp_path / "cand", lookup, sink or audit.append)
+        return p, audit
+    return out.draft_dir, review, promoter
+
+
+def nothing_promoted(tmp_path):
+    return list((tmp_path / "cand").iterdir()) == []
+
+
+@pytest.mark.parametrize("principal", [
+    None, {}, {k: v for k, v in REVIEWER.items() if k != "actor_id"}, dict(REVIEWER, actor_id=""),
+    dict(REVIEWER, realm="tenant"), dict(REVIEWER, mfa_satisfied=False), dict(REVIEWER, mfa_satisfied="true"),
+    dict(REVIEWER, actor_kind="agent"), dict(REVIEWER, agent_id="ag_1"), dict(REVIEWER, on_behalf_of="u_9")])
+def test_promotion_refused_without_a_verified_reviewer(made, tmp_path, principal):
+    _, review, promoter = made
+    p, audit = promoter(principal)
+    out = p.promote(review, LATER)
+    assert (out.status, out.code) == ("refused", P.NO_REVIEWER) and nothing_promoted(tmp_path)
+    assert len(audit) == 1 and audit[0]["code"] == P.NO_REVIEWER and audit[0]["promoted"] is False
+
+
+@pytest.mark.parametrize("actor", ["requester-1", "Requester-1", " requester-1 ", "REQUESTER-1\t",
+                                   "requester\u200b-1", "\ufeffrequester-1", "ｒequester-1"])
+def test_promotion_refused_when_reviewer_is_the_requester(made, tmp_path, actor):
+    _, review, promoter = made
+    p, audit = promoter(dict(REVIEWER, actor_id=actor))
+    out = p.promote(review, LATER)
+    assert out.code == P.SELF_REVIEW and nothing_promoted(tmp_path)
+    assert audit[0]["requester"] == "requester-1" and audit[0]["status"] == "refused"
+
+
+def _edit_file(d):
+    (d / "component" / "visit.py").write_text(T.CODE + "import os\n", encoding="utf-8")
+
+
+def _add_file(d):
+    (d / "component" / "extra.py").write_text("x = 1\n", encoding="utf-8")
+
+
+def _edit_manifest(d):
+    p = d / "component" / "manifest.json"
+    m = json.loads(p.read_text(encoding="utf-8"))
+    m["description"] = "Changed after review."
+    p.write_text(json.dumps(m), encoding="utf-8")
+
+
+def _edit_and_cover(d):
+    """Change a file and rewrite draft.json so its hashes match the change: the trusted record still differs."""
+    _edit_file(d)
+    rec = json.loads((d / "draft.json").read_text(encoding="utf-8"))
+    rec["files_sha256"] = P.files_sha(d / "component")
+    (d / "draft.json").write_text(json.dumps(rec), encoding="utf-8")
+
+
+def _symlink(d):
+    (d / "component" / "link.py").symlink_to(d / "component" / "visit.py")
+
+
+def _empty_dir(d):
+    (d / "component" / ".git" / "hooks").mkdir(parents=True)
+
+
+def _fifo(d):
+    os.mkfifo(d / "component" / "pipe.py")
+
+
+def _dup_key(d):
+    p = d / "component" / "manifest.json"
+    p.write_text(p.read_text(encoding="utf-8").replace('{', '{"id": "x",', 1), encoding="utf-8")
+
+
+@pytest.mark.parametrize("change", [_edit_file, _add_file, _edit_manifest, _edit_and_cover, _symlink, _empty_dir,
+                                    _fifo, _dup_key])
+def test_promotion_refused_when_the_draft_changed_after_review(made, tmp_path, change):
+    d, review, promoter = made
+    change(d)
+    p, audit = promoter()
+    out = p.promote(review, LATER)
+    assert out.code == P.CHANGED and nothing_promoted(tmp_path) and audit[0]["code"] == P.CHANGED
+
+
+def test_promotion_refused_when_the_review_is_for_other_content(made, tmp_path):
+    _, review, promoter = made
+    p, _ = promoter()
+    assert p.promote(dict(review, files_sha256="0" * 64), LATER).code == P.CHANGED and nothing_promoted(tmp_path)
+
+
+def test_promotion_refused_when_draft_json_names_another_requester(made, tmp_path):
+    """draft.json sits in the writable sandbox: the requester comes from the trusted audit record only."""
+    d, review, promoter = made
+    rec = json.loads((d / "draft.json").read_text(encoding="utf-8"))
+    (d / "draft.json").write_text(json.dumps(dict(rec, requester="someone-else")), encoding="utf-8")
+    p, _ = promoter(dict(REVIEWER, actor_id="requester-1"))
+    assert p.promote(review, LATER).code in (P.SELF_REVIEW, P.CHANGED) and nothing_promoted(tmp_path)
+
+
+@pytest.mark.parametrize("review", [None, {}, {"draft": "../sbx", "manifest_sha256": "a", "files_sha256": "b"},
+                                    {"draft": "crq_visit_1-00000000", "manifest_sha256": "a" * 64, "files_sha256": "b" * 64}])
+def test_unknown_or_malformed_review_is_refused(made, tmp_path, review):
+    _, _, promoter = made
+    p, audit = promoter()
+    out = p.promote(review, LATER)
+    assert out.code in (P.INVALID, P.NOT_FOUND) and nothing_promoted(tmp_path) and len(audit) == 1
+
+
+def test_promotion_succeeds_and_is_audited(made, tmp_path):
+    d, review, promoter = made
+    p, audit = promoter()
+    out = p.promote(review, LATER)
+    assert (out.status, out.code) == ("promoted", None), out.reason
+    assert [r["status"] for r in audit] == ["pending", "candidate"]
+    rec = audit[-1]
+    assert rec["type"] == "factory.promotion" and rec["at"] == LATER and rec["promoted"] is True
+    assert (rec["reviewer"], rec["requester"], rec["draft"]) == ("reviewer-2", "requester-1", d.name)
+    assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
+    assert (rec["request_id"], rec["component_id"]) == ("crq_visit_1", "field.visit_checklist")
+    cand = out.candidate_dir
+    assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
+    m = json.loads((cand / "component" / "manifest.json").read_text())
+    assert m["certification"]["level"] == "draft"          # tests never ran (FAC-012): no level is raised here
+    assert P.files_sha(cand / "component") == review["files_sha256"]
+    assert (d / "component").is_dir()                      # the draft is left as it was
+    assert not (T.ROOT / "components" / "field").exists()
+
+
+def test_second_promotion_of_the_same_draft_is_refused(made, tmp_path):
+    _, review, promoter = made
+    p, _ = promoter()
+    assert p.promote(review, LATER).status == "promoted"
+    p2, audit = promoter(dict(REVIEWER, actor_id="reviewer-3"))
+    out = p2.promote(review, LATER)
+    assert out.code == P.EXISTS and len(list((tmp_path / "cand").iterdir())) == 1 and audit[0]["code"] == P.EXISTS
+
+
+def test_failing_audit_sink_leaves_no_candidate(made, tmp_path):
+    _, review, promoter = made
+    calls = []
+
+    def sink(rec):
+        calls.append(rec["status"])
+        if rec["status"] == "candidate":
+            raise OSError("sink down")
+    p, _ = promoter(sink=sink)
+    out = p.promote(review, LATER)
+    assert out.code == P.INTERNAL and nothing_promoted(tmp_path) and calls == ["pending", "candidate", "refused"]
+
+
+def test_sink_down_altogether_raises_and_leaves_nothing(made, tmp_path):
+    _, review, promoter = made
+
+    def sink(rec):
+        raise OSError("sink down")
+    p, _ = promoter(sink=sink)
+    with pytest.raises(OSError):
+        p.promote(review, LATER)
+    assert nothing_promoted(tmp_path)
+
+
+def test_candidate_root_inside_repo_is_refused(made, tmp_path):
+    _, review, promoter = made
+    p, audit = promoter()
+    p.candidates_root = T.ROOT / "components"
+    assert p.promote(review, LATER).code == P.SANDBOX and audit[0]["code"] == P.SANDBOX
+
+
+def test_candidates_root_inside_the_sandbox_is_refused(made, tmp_path):
+    _, review, promoter = made
+    p, _ = promoter()
+    (tmp_path / "sbx" / "cand").mkdir()
+    p.candidates_root = tmp_path / "sbx" / "cand"
+    assert p.promote(review, LATER).code == P.SANDBOX and nothing_promoted(tmp_path)
+
+
+def test_failed_placement_leaves_no_partial_candidate(made, tmp_path, monkeypatch):
+    _, review, promoter = made
+    p, audit = promoter()
+    monkeypatch.setattr(P.os, "rename", lambda *a: (_ for _ in ()).throw(FileExistsError("race")))
+    out = p.promote(review, LATER)
+    assert out.code == P.EXISTS and nothing_promoted(tmp_path) and [r["status"] for r in audit] == ["pending", "refused"]
+
+
+@pytest.mark.parametrize("roles", ["missing", None, [], ["support_agent"], ["platform_admin"], "component_reviewer",
+                                   [["component_reviewer"]], [None], ("component_reviewer",)])
+def test_promotion_refused_without_the_reviewer_role(made, tmp_path, roles):
+    """Q-470: `factory.review` belongs to `component_reviewer` only; a missing or malformed role list is refused."""
+    _, review, promoter = made
+    principal = {k: v for k, v in REVIEWER.items() if k != "role_ids"}
+    if roles != "missing":
+        principal["role_ids"] = roles
+    p, audit = promoter(principal)
+    out = p.promote(review, LATER)
+    assert out.code == P.NO_REVIEWER and nothing_promoted(tmp_path) and len(audit) == 1
+    assert audit[0]["reason"] == "component_reviewer_role_required" and audit[0]["reviewer_role"] is None
+
+
+def test_promotion_record_names_the_reviewer_role(made, tmp_path):
+    _, review, promoter = made
+    p, audit = promoter(dict(REVIEWER, role_ids=["support_agent", "component_reviewer"]))
+    assert p.promote(review, LATER).status == "promoted"
+    assert [r["reviewer_role"] for r in audit] == ["component_reviewer", "component_reviewer"]
+
+
+def _draft_json_fifo(d):
+    (d / "draft.json").unlink()
+    os.mkfifo(d / "draft.json")
+
+
+def _draft_json_symlink(d):
+    """Same content behind a symlink: still refused, the record file must be a regular file."""
+    (d / "draft.copy.json").write_bytes((d / "draft.json").read_bytes())
+    (d / "draft.json").unlink()
+    (d / "draft.json").symlink_to(d / "draft.copy.json")
+
+
+def _draft_json_huge(d):
+    with open(d / "draft.json", "ab") as fh:
+        fh.write(b" " * (P.MAX_DRAFT_JSON_BYTES + 1))
+
+
+@pytest.mark.parametrize("change", [_draft_json_fifo, _draft_json_symlink, _draft_json_huge])
+def test_draft_json_must_be_a_small_regular_file(made, tmp_path, change):
+    """A FIFO must not hang promotion (and so skip the audit record); a symlink or an oversized file is refused."""
+    d, review, promoter = made
+    change(d)
+    p, audit = promoter()
+    out = p.promote(review, LATER)
+    assert out.code == P.CHANGED and nothing_promoted(tmp_path)
+    assert len(audit) == 1 and audit[0]["reason"] == "draft_record_changed"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_copy_refuses_a_file_swapped_after_lstat(tmp_path, monkeypatch, kind):
+    """The swap lands between `lstat` and `open`: the non-blocking `O_NOFOLLOW` open and `fstat` must catch it."""
+    from factory import errors as E, scan
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    if kind == "fifo":
+        os.mkfifo(src / "swap.py")
+    else:
+        (src / "swap.py").symlink_to(src / "ok.py")
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        return real(src / "ok.py") if Path(path).name == "swap.py" else real(path, *a, **k)
+    monkeypatch.setattr(scan.os, "lstat", lstat)
+    with pytest.raises(E.FacError) as exc:
+        scan.copy_component(src, dst)
+    assert exc.value.code == E.SPECIAL_FILE and not (dst / "swap.py").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_unreadable_added_folder_is_refused(made, tmp_path):
+    d, review, promoter = made
+    locked = d / "component" / "locked"
+    locked.mkdir()
+    (locked / "x.py").write_text("x = 1\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        p, audit = promoter()
+        out = p.promote(review, LATER)
+    finally:
+        locked.chmod(0o700)
+    assert out.code == P.CHANGED and nothing_promoted(tmp_path) and audit[0]["code"] == P.CHANGED
+
+
+def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
+    assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")

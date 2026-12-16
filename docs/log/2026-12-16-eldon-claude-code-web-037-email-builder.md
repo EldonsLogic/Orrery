@@ -23,4 +23,4 @@ WEB-037: email template library and builder on BPL-066 fixtures (blocks, drag an
 Unknown.
 
 ## Next step
-Different-model review of the PR, then CI. Screenshots checked: light and dark, Arabic and English, desktop and phone width. Seen on main, not fixed here: next-intl logs INVALID_KEY for the dotted keys under console.audit.actions.
+Opus review done; its five defects and five nits are fixed in this PR. Waiting on the merge decision; row stays doing. Screenshots checked: light and dark, Arabic and English, desktop and phone width. Seen on main, not fixed here: next-intl logs INVALID_KEY for the dotted keys under console.audit.actions.

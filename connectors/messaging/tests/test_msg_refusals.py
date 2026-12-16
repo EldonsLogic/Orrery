@@ -591,3 +591,17 @@ def test_v020_review_lc_an_earlier_stop_arriving_last_does_not_hide_a_later_one(
     assert grants_of(w, "ct_0099") == []
     opt_in_at(w, "wamid.LC10", NOW + timedelta(seconds=280))
     assert len(grants_of(w, "ct_0099")) == 1
+
+
+def test_v020_review_lc_an_undated_stop_whose_transcript_was_purged_never_locks_the_contact_out(w):
+    from datetime import timedelta
+    sms = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.lc", "from": SMS_NUMBER,
+                                                   "text": "STOP"}]}
+    src = w.post_sms(sms).objects[0]
+    assert src["providerSentAt"] is None
+    del w.conn.registry.inbound[(T, src["messageId"])]          # transcript purged, consent records kept
+    w.tick(seconds=60)
+    ts = str(int((NOW + timedelta(seconds=30)).timestamp()))   # after the STOP's revokedAt
+    w.post_meta(w.wa_body([wa_msg("wamid.LC11", ts=ts, type="text", text={"body": "yes offers"},
+                                  **{"from": "+966500000045"})]))   # ct_0044's WhatsApp number
+    assert [g["channel"] for g in grants_of(w, "ct_0044") if g["method"] == "chat_keyword"] == ["whatsapp"]

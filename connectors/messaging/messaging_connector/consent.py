@@ -194,7 +194,8 @@ class ConsentLedger:
         the compare time of every contact STOP on its key since the contact's last grant, not only after the standing
         revoke's revokedAt on our clock. So a provider clock ahead of ours (within the 300 s skew) cannot order an
         earlier opt-in after a later STOP, even when an earlier STOP or another revoke arrived last. Each STOP time is
-        capped at its revokedAt plus the skew, so an implausible time never locks the contact out."""
+        capped at its revokedAt plus the skew, so an implausible time never locks the contact out. An undated STOP is
+        bounded by its revokedAt (our clock, at or after its first receipt), so a purged source message cannot either."""
         if not grant.get("afterRevocation"):
             return None
         same = sorted(self.of_key(key_of(grant)), key=lambda r: instant(r["recordedAt"]))
@@ -203,8 +204,9 @@ class ConsentLedger:
         stops = [r for r in same[last + 1:] if r["state"] == "revoked" and r["revokedBy"] == "contact_keyword"]
         if not stops:
             return None
-        bound = max(min(stop_time(r, self._first_receipts),
-                        instant(r["revokedAt"]) + timedelta(seconds=FUTURE_SKEW_SECONDS)) for r in stops)
+        bound = max(instant(r["revokedAt"]) if r["providerSentAt"] is None    # undated: our clock, no lookup
+                    else min(instant(r["providerSentAt"]),
+                             instant(r["revokedAt"]) + timedelta(seconds=FUTURE_SKEW_SECONDS)) for r in stops)
         if instant(grant["providerSentAt"]) <= bound:
             return "opt-in is not after the stop"
         return None

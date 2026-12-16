@@ -97,5 +97,87 @@ class Live(unittest.TestCase):
         self.assertEqual(m.main(["http://example.com/"]), 1)
 
 
+class Redirects(unittest.TestCase):
+    """INF-012 (was QA-037): the bypass secret never reaches another origin through a redirect."""
+
+    def server(self, handler_body):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get(m.BYPASS_HEADER)))
+                handler_body(self)
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return srv.server_port, seen
+
+    def ok(self, h):
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html")
+        h.end_headers()
+        h.wfile.write(HTML.replace('<script src="/a.js"></script>', "").encode())
+
+    def redirect(self, location):
+        def body(h):
+            h.send_response(302)
+            h.send_header("Location", location)
+            h.end_headers()
+        return body
+
+    def test_secret_not_sent_to_other_origin(self):
+        other_port, other_seen = self.server(self.ok)
+        port, seen = self.server(self.redirect(f"http://127.0.0.1:{other_port}/landing"))
+        status, _, _ = m.fetch(f"http://127.0.0.1:{port}/", "s3cret")
+        self.assertEqual(seen, [("/", "s3cret")])
+        self.assertEqual([v for _, v in other_seen if v], [], "bypass secret leaked to another origin")
+        self.assertEqual(status, 302)
+
+    def test_off_origin_redirect_fails_closed(self):
+        other_port, _ = self.server(self.ok)
+        port, _ = self.server(self.redirect(f"http://127.0.0.1:{other_port}/"))
+        code, problems = m.run(f"http://127.0.0.1:{port}/", "s3cret", 40)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("redirect" in p for p in problems), problems)
+
+    def test_same_origin_redirect_is_followed(self):
+        state = {}
+
+        def body(h):
+            if h.path == "/":
+                self.redirect("/en")(h)
+            else:
+                self.ok(h)
+        port, seen = self.server(body)
+        state["port"] = port
+        code, problems = m.run(f"http://127.0.0.1:{port}/", "s3cret", 40)
+        self.assertEqual((code, problems), (0, []))
+        self.assertEqual([p for p, _ in seen], ["/", "/en"])
+
+    def test_redirect_loop_fails_closed(self):
+        port, seen = self.server(self.redirect("/"))
+        self.assertEqual(m.run(f"http://127.0.0.1:{port}/", None, 40)[0], 1)
+        self.assertLessEqual(len(seen), m.MAX_REDIRECTS + 1)
+
+
+class SecretScope(unittest.TestCase):
+    """INF-012: the secret goes only over https to a preview host; http only to an exact local host."""
+
+    def test_secret_only_for_https_preview_hosts(self):
+        self.assertTrue(m.may_send_secret("https://seshna-git-x.vercel.app/"))
+        self.assertFalse(m.may_send_secret("http://seshna-git-x.vercel.app/"))
+        self.assertFalse(m.may_send_secret("https://evil.example/"))
+        self.assertFalse(m.may_send_secret("https://vercel.app.evil.example/"))
+        self.assertFalse(m.may_send_secret("https://evilvercel.app/"))
+
+    def test_localhost_prefix_trick_rejected(self):
+        self.assertEqual(m.main(["http://localhost.evil.example/"]), 1)
+        self.assertEqual(m.main(["http://localhost@evil.example/"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

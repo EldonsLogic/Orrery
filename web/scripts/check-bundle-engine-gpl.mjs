@@ -1,10 +1,13 @@
 // ADR-0074 rule 2 (QA-026): no engine code and no GPL or AGPL licence in a shipped bundle.
-// Scans built output (web static exports, and mobile or desktop bundles when they exist) for
+// Scans built output (web static exports, and mobile or desktop bundles when they exist), and the source trees
+// of the packages shipped without a build (public pages, storefront), for
 // - a file or folder name containing frappe, erpnext, hrms or webshop;
 // - those names inside file contents (package names, paths, source maps);
 // - GPL or AGPL licence identifiers or licence text (LGPL is not matched; it needs its own review).
 // Usage: node scripts/check-bundle-engine-gpl.mjs [bundleDir ...]
-// With no arguments it scans the default bundle dirs that exist and fails if none exists.
+// With no arguments it fails if a required bundle dir is missing; mobile and desktop are scanned once they exist.
+// In a source-shipped package, test files and node_modules are not the bundle, and declared npm dependencies
+// fail the check because nothing here scans them.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +18,9 @@ const GPL_TEXT = /GNU\s+(?:Affero\s+)?General\s+Public\s+Licen[cs]e/i;
 const BINARY = /\.(png|jpe?g|gif|ico|webp|avif|woff2?|ttf|otf|eot|mp4|webm|zip|gz|pdf|wasm)$/i;
 const MAX_BYTES = 20 * 1024 * 1024;
 
-export const DEFAULT_DIRS = ['app/out', 'marketing/out', '../mobile/dist', '../desktop/dist'];
+const SOURCE_DIRS = ['public', 'storefront'];
+export const REQUIRED_DIRS = ['app/out', 'marketing/out', ...SOURCE_DIRS];
+const OPTIONAL_DIRS = ['../mobile/dist', '../desktop/dist'];
 
 export function scanName(rel) {
   return ENGINE.test(rel) ? [{ file: rel, rule: 'engine-name', msg: 'engine package or file name in a shipped bundle' }] : [];
@@ -30,17 +35,30 @@ export function scanText(text, file = '<memory>') {
   return out;
 }
 
-function* walk(dir) {
+function* walk(dir, skip) {
   for (const name of readdirSync(dir)) {
+    if (skip?.test(name)) continue;
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) yield* walk(p);
+    if (statSync(p).isDirectory()) yield* walk(p, skip);
     else yield p;
   }
 }
 
-export function scanDir(dir) {
-  const out = [];
-  for (const p of walk(dir)) {
+const NOT_SHIPPED = /^node_modules$|\.test\.mjs$/;
+
+function scanDependencies(dir) {
+  const file = join(dir, 'package.json');
+  if (!existsSync(file)) return [];
+  const pkg = JSON.parse(readFileSync(file, 'utf8'));
+  const names = ['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.keys(pkg[k] ?? {}));
+  return names.length
+    ? [{ file: 'package.json', rule: 'unscanned-dependency', msg: `npm dependencies are not scanned here: ${names.join(', ')}` }]
+    : [];
+}
+
+export function scanDir(dir, { source = false } = {}) {
+  const out = source ? scanDependencies(dir) : [];
+  for (const p of walk(dir, source ? NOT_SHIPPED : undefined)) {
     const rel = relative(dir, p).replaceAll('\\', '/');
     out.push(...scanName(rel));
     if (BINARY.test(p) || statSync(p).size > MAX_BYTES) continue;
@@ -50,14 +68,18 @@ export function scanDir(dir) {
 }
 
 export function main(argv, cwd = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
-  const dirs = (argv.length ? argv : DEFAULT_DIRS).map((d) => resolve(cwd, d)).filter((d) => existsSync(d));
-  if (!dirs.length) {
-    console.error('check-bundle-engine-gpl: no bundle directory found; build first (pnpm build)');
+  const required = (argv.length ? argv : REQUIRED_DIRS).map((d) => resolve(cwd, d));
+  const missing = required.filter((d) => !existsSync(d));
+  if (missing.length) {
+    console.error(`check-bundle-engine-gpl: missing bundle directory ${missing.join(', ')}; build first (pnpm build)`);
     return 1;
   }
+  const optional = argv.length ? [] : OPTIONAL_DIRS.map((d) => resolve(cwd, d)).filter((d) => existsSync(d));
+  const sources = SOURCE_DIRS.map((d) => resolve(cwd, d));
+  const dirs = [...required, ...optional];
   let bad = 0;
   for (const d of dirs) {
-    const hits = scanDir(d);
+    const hits = scanDir(d, { source: sources.includes(d) });
     for (const h of hits) console.error(`${d}: ${h.file}${h.line ? `:${h.line}` : ''} [${h.rule}] ${h.msg}`);
     bad += hits.length;
     console.log(`checked ${d}: ${hits.length} violation(s)`);

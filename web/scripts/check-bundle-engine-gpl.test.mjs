@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { scanText, scanName, scanDir, main } from './check-bundle-engine-gpl.mjs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scanText, scanName, scanDir, main, REQUIRED_DIRS } from './check-bundle-engine-gpl.mjs';
 
 const rules = (t) => scanText(t).map((x) => x.rule);
 
@@ -46,4 +47,62 @@ test('planted violation in a bundle dir fails, clean dir passes (ADR-0074 decisi
 });
 test('no bundle directory at all fails closed', () => {
   assert.equal(main([join(tmpdir(), 'does-not-exist-bundle-xyz')]), 1);
+});
+
+const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function tree(files) {
+  const root = mkdtempSync(join(tmpdir(), 'bundle-'));
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+  return root;
+}
+const built = { 'app/out/index.html': 'ok', 'marketing/out/index.html': 'ok' };
+const sources = {
+  'public/package.json': '{"name":"p"}', 'public/src/handler.mjs': 'export {};', 'public/messages/en.json': '{}',
+  'storefront/package.json': '{"name":"s"}', 'storefront/src/service.mjs': 'export {};',
+};
+const run = (files) => {
+  const root = tree(files);
+  try { return main([], root); } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
+test('public pages and storefront are required bundles, next to the two static exports', () => {
+  assert.deepEqual(REQUIRED_DIRS, ['app/out', 'marketing/out', 'public', 'storefront']);
+  assert.equal(run({ ...built, ...sources }), 0);
+});
+test('planted violation in public pages or storefront source fails (ADR-0074 decision 3a)', () => {
+  for (const [rel, text] of [
+    ['public/src/handler.mjs', "import 'frappe-client';"],
+    ['public/messages/en.json', '{"a":"erpnext"}'],
+    ['public/static/public.css', '/* SPDX-License-Identifier: GPL-3.0 */'],
+    ['storefront/src/service.mjs', '// GNU Affero General Public License'],
+    ['storefront/fixtures/webshop.json', '{}'],
+  ]) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+});
+test('test files and installed node_modules of a source-shipped package are not the bundle', () => {
+  assert.equal(run({ ...built, ...sources, 'public/src/hygiene.test.mjs': '/frappe|erpnext/', 'storefront/node_modules/x/a.js': 'frappe' }), 0);
+});
+test('a .test.mjs or node_modules path inside a built export is still scanned', () => {
+  assert.equal(run({ ...built, ...sources, 'app/out/a.test.mjs': 'frappe' }), 1);
+  assert.equal(run({ ...built, ...sources, 'app/out/node_modules/a.js': 'frappe' }), 1);
+});
+test('a source-shipped package with npm dependencies fails, since their licences are not scanned', () => {
+  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    assert.equal(run({ ...built, ...sources, 'public/package.json': JSON.stringify({ [key]: { leftpad: '1' } }) }), 1, key);
+  }
+  assert.equal(run({ ...built, ...sources, 'storefront/package.json': '{"devDependencies":{"leftpad":"1"}}' }), 0);
+});
+test('one missing required bundle fails even when the others exist', () => {
+  for (const missing of ['app/out/index.html', 'marketing/out/index.html']) {
+    const files = { ...built, ...sources };
+    delete files[missing];
+    assert.equal(run(files), 1, missing);
+  }
+  assert.equal(run(built), 1);
+});
+test('the real public pages and storefront trees are clean', () => {
+  assert.equal(main(['public', 'storefront'], web), 0);
 });

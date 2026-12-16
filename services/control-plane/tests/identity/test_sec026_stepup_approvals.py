@@ -246,7 +246,9 @@ def test_invisible_format_separator_private_unassigned_refused(s, bad):
 
 @pytest.mark.parametrize("reason", ["\u200f", "\u200c\u200e", "\u061c\u200d",
                                     "\u064b", "\u200f\u00a0\u200e", "\u0651\u064e",
-                                    "\u2800" * 20, "\u0338ok 12", "\u0301\u0637\u0644\u0628 12"])
+                                    "\u2800" * 20, "\u0338ok 12", "\u200f\u0301ok 12",
+                                    "\u200e\u0301ok 12", "\u200d\u0301ok 12",
+                                    "\u0301\u0637\u0644\u0628 12"])
 def test_reason_needs_visible_text(s, reason):
     """Only marks or blanks, or a leading mark that would join the text before it."""
     assert code(lambda: request(s, reason=reason)) == "IDN-043"

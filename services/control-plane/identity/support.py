@@ -63,7 +63,8 @@ def _reason_ok(text: str) -> bool:
     one visible letter, number, punctuation mark or symbol. So no control, bidi
     override, tag, zero-width space, line or paragraph separator, private-use,
     surrogate (the digest stays computable) or unassigned character gets through."""
-    if unicodedata.category(text[:1] or "x")[0] == "M":
+    first = next((ch for ch in text if ch not in _REASON_EXTRA), "")
+    if first and unicodedata.category(first)[0] == "M":
         return False  # a leading mark would join the text shown before the reason
     visible = False
     for ch in text:

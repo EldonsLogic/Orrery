@@ -20,6 +20,8 @@ PR #734 fix: the support-grant reason check is now an allow-list by Unicode cate
 - Sonnet review of 5e91da3d: no Blocker or High. Fixed: blank glyphs (U+2800, U+FFFC, U+13441/2, U+1D159, U+16FE4) counted as visible; a leading combining mark could join the UI text. Open (Low): U+200F/U+061C can reorder numbers in display (approver UI should isolate the reason with `dir=auto`/`<bdi>`), long runs of NBSP or marks within 500 code points, some marks that render as nothing outside their script (U+2D7F, U+17D2), and `approve` does not recheck reasons stored under the old rule.
 - Test source now uses `\u` escapes only; 5e91da3d had raw invisible characters in it.
 
+- Coordinator findings on b2fee484, fixed: `services/control-plane/README.md` now describes the allow-list; the leading-mark check skips leading U+200C-U+200F, U+061C and spaces, so RLM, LRM or ZWJ followed by a combining mark is refused (tests for U+200F, U+200E and U+200D before U+0301).
+
 ## Decisions
 - Spaces other than U+0020 and U+00A0 (for example U+3000, U+2003) are refused as separators.
 

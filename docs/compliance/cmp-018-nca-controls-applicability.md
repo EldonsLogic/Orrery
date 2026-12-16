@@ -11,7 +11,7 @@ Labels: **READ** (official NCA file read 2026-12-16; English unless marked Arabi
 | Situation | What appears to bind | Who |
 |---|---|---|
 | Saudi customers are private, not critical national infrastructure (CNI), and we serve no government or CNI body | ECC and CCC do not bind us on their scope text | us |
-| The same customer is a Saudi private company with 6+ staff (or SAR 3m+ revenue) and NCA has notified it | NCNICC-1:2025 binds the **customer**; it will pass some of it to us as its system provider | customer |
+| The same customer is a Saudi private company with 6+ staff (or SAR 3m+ revenue) and NCA has notified it | NCNICC-1:2025 binds the **customer**; its mandatory controls (for example MFA, logs, backups) cover systems it uses, including ours, and it may pass some to us by contract | customer |
 | We have a Saudi private entity of that size and NCA notifies it | NCNICC binds that entity | us |
 | We sell to one government body or CNI owner, operator or host | CCC provider controls **and** ECC bind us, even from outside the Kingdom | us |
 
@@ -41,7 +41,7 @@ Categories follow the Monsha'at definitions (D3, pages 5 and 7):
 | A, large | more than 250 full-time staff, or more than SAR 200m revenue | 3 domains, 22 subdomains, 65 main controls |
 | B, small and medium | 6 to 249 full-time staff, or SAR 3m to 200m revenue | 1 domain (defence), 13 subdomains, 26 main controls |
 
-Companies below both floors are not in either category. For category B the governance domain, penetration testing (2-11), web application protection (2-15) and the third-party and cloud domain (3) are recommended only (D3, pages 14-24). The NCA may add controls for a particular entity.
+Companies below both floors are not in either category. For category B the governance domain, penetration testing (2-11), web application protection (2-15) and the third-party and cloud domain (3) are recommended only (D3, pages 14-25). The NCA may add controls for a particular entity.
 
 Mandatory category B items and where we stand. "Planned" means a design line exists in the repo; nothing below is a statement that it is built.
 
@@ -49,10 +49,10 @@ Mandatory category B items and where we stand. "Planned" means a design line exi
 |---|---|---|---|
 | 2-1 asset inventory | Nothing beyond listing our service | Customer's own duty | none for us |
 | 2-2 identity: password login, MFA for remote access, least privilege, segregation of duties, periodic access review | MFA for every user, roles, duty separation, an access review report | [security-baseline](../security/security-baseline.md) rows 1, 3: MFA available to tenants, enforced for owner/admin (G3); SEC-005 done | NCNICC wants MFA for remote access generally: let a tenant enforce it for all users; add a tenant access-review export |
-| 2-3 system protection, clock synchronisation | Anti-malware and hardened defaults on our side; one accurate time source | baseline rows 9, 12 | no clock-source line found; SASO is named as one acceptable source |
-| 2-4 email protection incl. SPF, DKIM, DMARC | SPF, DKIM and DMARC on any domain we send from, including on a customer's behalf | provider "to choose" ([hosting-rules](../security/hosting-rules.md)) | add to the email provider selection |
+| 2-3 system protection, clock synchronisation | Anti-malware and hardened defaults on our side; one accurate time source | baseline rows 9, 12; a synchronised UTC clock is required for signing ([ADR-0042 review](../security/adr-0042-security-review.md)) | no time source named (D3 accepts SASO's, among others) |
+| 2-4 email protection incl. SPF, DKIM, DMARC | SPF, DKIM and DMARC on any domain we send from, including on a customer's behalf | Customer email goes through the customer's own provider, with SPF, DKIM and DMARC as their go-live items ([ADR-0081](../decisions/ADR-0081-email-sending-connector.md)); our notification sender is not chosen ([hosting-rules](../security/hosting-rules.md)) | SPF, DKIM, DMARC on our own notification domain |
 | 2-5 network: firewalls, secure wireless | Ours: firewalls, gateway | threat-model (WAF planned, T16) | provider not chosen (INF-001) |
-| 2-6 mobile devices and BYOD | Our staff device rules; customer's own | [access-policy](../security/access-policy.md) covers accounts, not devices | staff device and BYOD rule |
+| 2-6 mobile devices and BYOD | Our staff device rules; customer's own | [access-policy](../security/access-policy.md) Devices row covers founders' machines; no mobile or BYOD rule | mobile and BYOD rule |
 | 2-7 data protection, secure disposal | Classification, per-tenant deletion | [data-classification](../security/data-classification.md), [data-retention](../security/data-retention.md), baseline row 13 | planned |
 | 2-8 encryption at rest and in transit | Both | baseline row 5 | matches. NCS basic level is mandatory for A, recommended for B; not read |
 | 2-9 backups with tested restore | Periodic backups and restore test | baseline row 7 (G3) | planned |
@@ -65,14 +65,14 @@ Category A customers would also need, among other items, contracts with us cover
 
 ## 4. If we take a government or CNI customer: CCC plus ECC
 
-CCC says providers inside or outside ECC scope must meet both ECC and CCC (D2, implementation rule 2). CCC has 37 provider main controls and 94 sub-controls; which are mandatory varies with the data classification level (1 top secret to 4 public), with some optional at levels 3 and 4. Summary by family:
+CCC says providers inside or outside ECC scope must meet both ECC and CCC (D2, implementation rule 2). CCC has 37 provider main controls and 94 sub-controls; which are mandatory varies with the data classification level (1 top secret to 4 public). On our reading of annex A, table 2, all are mandatory at levels 1 to 3; at level 4 several are optional (among them 1-3-P-1, 1-4-P-1 and 2, 2-11-P-1 and the advanced cryptography sub-control 2-7-P-1-1) and 2-3-P-1-9 does not apply. The table's footnote markers look numbered one off from their texts, including one on a level 3 cell, so counsel should confirm. Summary by family:
 
 | Family | What it asks of us (examples) | Today | Size of gap |
 |---|---|---|---|
 | Governance (ECC 1; CCC 1-1 to 1-5) | A cybersecurity function independent of IT (ECC 1-2-1); **all cybersecurity posts filled by full-time Saudi professionals** (ECC 1-2-2); risk register; change management; staff vetting | Two founders; separation of duties recorded as weak (threat model) | **Large**: needs Saudi hires |
 | Assets, identity, system protection (CCC 2-1 to 2-3) | MFA for privileged users and offered to tenants; tenant approval before we access their assets; endpoint detection; full separation between tenants; isolated community cloud for government and CNI | JIT support access with tenant notice; per-tenant site | Medium; community-cloud isolation not designed |
 | Network (2-4) | Monitoring, DDoS protection, separate delivery, management and corporate networks | Not designed (no provider) | Medium |
-| Data, cryptography, keys (2-6, 2-7, 2-15) | Advanced level of NCS-1:2020 (optional at some classification levels); key ownership and recovery; no production data outside production without masking | [secrets-management](../security/secrets-management.md), hosting-rules production-data line | Medium; NCS not read |
+| Data, cryptography, keys (2-6, 2-7, 2-15) | Advanced level of NCS-1:2020 (optional at level 4); key ownership and recovery; no production data outside production without masking | [secrets-management](../security/secrets-management.md), hosting-rules production-data line | Medium; NCS not read |
 | Backup, vulnerability, testing (2-8 to 2-10) | External components assessed monthly, internal quarterly; **penetration test every six months** | One test planned at G3 (SEC-016) | Medium (cost) |
 | Logs and incidents (2-11, 2-12) | SIEM with continuous monitoring; protected logs; 12 months retention; tell the tenant of incidents in real time; report to the NCA | Alerts planned (row 8) | Large |
 | Physical, web, development, media (2-13, 2-14, 2-16, 2-17) | Data-centre controls; secure development and protected test data | Baseline rows 10-12 | Small to medium |

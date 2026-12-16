@@ -11,7 +11,7 @@ Wrote the NCA controls applicability review for the Saudi market from NCA primar
 ## Delegation
 - web-fetch agent: ECC, CCC, DCC, TCC documents and NCA pages. Returned the PDFs; NCNICC and CSCC list pages empty.
 - web-fetch agent: NCNICC (two Arabic copies), CSCC, NCA news 2086. Returned.
-- Review by a different model (Opus agent): result recorded in the PR.
+- Review by a different model (Opus agent): 1 medium and 5 low findings, all fixed.
 
 ## Files touched
 - docs/compliance/cmp-018-nca-controls-applicability.md: new review

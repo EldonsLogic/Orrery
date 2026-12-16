@@ -15,7 +15,7 @@ import { CalendarView } from './CalendarView';
 import { ProjectsScreen } from './ProjectsScreen';
 import { TimelineView } from './TimelineView';
 import { projectsFixture as data } from './fixture';
-import { boardColumns, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate, type Translate } from './logic';
+import { boardColumns, dateOf, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate, type Translate } from './logic';
 
 const leaves = (o: unknown, p = ''): Array<[string, string]> =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
@@ -56,6 +56,16 @@ describe('projects logic', () => {
     expect(new Set(doing)).toEqual(new Set(['in_progress', 'client_review']));
     expect(other.map((t) => t.id)).toEqual(['stray']);
     expect(columns.flatMap((c) => c.tasks)).toHaveLength(data.tasks.length);
+  });
+  it('reads a date or date-time as its day, and refuses anything else', () => {
+    const of = (value: unknown) => dateOf({ ...data.tasks[0]!, start_date: value as string }, 'start_date');
+    for (const v of ['2026-03-03', '2026-03-03T10:00:00Z', '2026-03-03 10:00:00', '2026-03-03T10:00', '2026-03-03T23:59:59.5+03:00']) {
+      expect(of(v), v).toBe('2026-03-03');
+    }
+    expect(of('2028-02-29')).toBe('2028-02-29');
+    const bad = ['soon', 'phase 2', '2026', '2026-03', '2026-3-3', '2026-02-31', '2026-02-29', '2026-13-01', '2026-03-00',
+      '2026-03-03x', '2026-03-03T', '2026-03-03 noon', '2026-03-03T25:00', '2026-03-03T10:61', '', undefined, 20260303];
+    for (const v of bad) expect(of(v), String(v)).toBeUndefined();
   });
   it('places timeline bars as inclusive day spans', () => {
     expect(timelineBar('2026-03-01', '2026-03-05', '2026-03-01', '2026-03-10')).toEqual({ offset: 0, size: 50 });
@@ -173,6 +183,36 @@ describe.each(['en', 'ar'] as const)('projects review findings (%s)', (locale) =
     expect(bad).not.toContain('NaN');
     expect(() => render(calendar, [task({ start_date: 'soon' })])).not.toThrow();
   });
+  it('takes a date with a time on every view', () => {
+    const timed = task({ start_date: '2026-03-03T10:00:00Z', end_date: '2026-03-03 18:00:00' });
+    const day = formatDate('2026-03-03', locale, { day: 'numeric', month: 'short' });
+    expect(textOf(render(board, [timed]))).toContain(day);
+    expect(textOf(render(timeline, [timed]))).toContain(day);
+    const month = render(calendar, [timed]);
+    expect(month.match(new RegExp(`_chip_[^"]*"><bdi>${timed.subject[locale]}<`, 'g'))).toHaveLength(1);
+    expect(textOf(month)).not.toContain(t('calendar.undated', { count: 1 }));
+  });
+  it('timeline: the range comes only from tasks that have both dates', () => {
+    const day = (iso: string) => formatDate(iso, locale, { day: 'numeric', month: 'short' });
+    const out = textOf(render(timeline, [
+      task({ id: 'a', start_date: '2026-03-20', end_date: undefined }),
+      task({ id: 'b', start_date: undefined, end_date: '2026-03-02' }),
+    ]));
+    expect(out).toContain(t('timeline.span'));
+    expect(out).not.toContain(ar ? `إلى ${day('2026-03-02')}` : `to ${day('2026-03-02')}`);
+  });
+  it('isolates dates, hides the bare count, and skips what has nothing to say', () => {
+    const day = formatDate('2026-03-03', locale, { day: 'numeric', month: 'short' });
+    expect(render(board, [task({ end_date: '2026-03-03' })])).toContain(`<bdi>${day}</bdi>`);
+    expect(render(timeline, [task({})]).split('</thead>')[0]).toContain(`<bdi>${day}</bdi>`);
+    expect(() => render(board, [task({ end_date: 'soon' })])).not.toThrow();
+    expect(render(board)).toMatch(/<span class="[^"]*" aria-hidden="true">\d+<\/span>/);
+    expect(render(calendar, [task({})])).not.toContain(t('calendar.undated', { count: 0 }));
+  });
+  it('timeline: the dependency sentence is one flex item, so its separators stay beside their words', () => {
+    const out = render(timeline, [task({ depends_on: [data.tasks[1]!.id] })]);
+    expect(out).toMatch(/class="[^"]*depends[^"]*"><span>/);
+  });
   it('calendar: a backwards task shows on its start day, and undated tasks are counted', () => {
     const wrong = task({ start_date: '2026-03-20', end_date: '2026-03-02' });
     const out = render(calendar, [wrong, task({ id: 'n', start_date: undefined })]);
@@ -240,7 +280,10 @@ describe('projects i18n, tokens and names', () => {
     const files = readdirSync(__dirname).filter((f) => !f.includes('.test.'));
     for (const f of files) {
       const text = readFileSync(join(__dirname, f), 'utf8');
-      if (f.endsWith('.css')) expect(text).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
+      if (f.endsWith('.css')) {
+        expect(text).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
+        expect(text).not.toMatch(new RegExp('font-' + 'family:(?!\\s*var\\()'));
+      }
       for (const n of ['fra' + 'ppe', 'erp' + 'next']) expect(text.toLowerCase()).not.toContain(n);
     }
   });

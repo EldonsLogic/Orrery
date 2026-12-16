@@ -9,9 +9,10 @@ export function TimelineView({ t, locale, data, view }: ViewProps) {
   const rows = data.tasks.map((task) => ({ task, start: dateOf(task, config?.startField), end: dateOf(task, config?.endField) }));
   rows.sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
   const backwards = (r: { start?: string; end?: string }) => Boolean(r.start && r.end && r.end < r.start);
-  const sound = rows.filter((r) => !backwards(r));
-  const from = sound.flatMap((r) => r.start ?? []).sort()[0];
-  const to = sound.flatMap((r) => r.end ?? []).sort().at(-1);
+  // Only tasks that draw a bar set the range.
+  const barred = rows.filter((r) => r.start && r.end && !backwards(r));
+  const from = barred.flatMap((r) => r.start ?? []).sort()[0];
+  const to = barred.flatMap((r) => r.end ?? []).sort().at(-1);
   const day = (iso: string) => formatDate(iso, locale, { day: 'numeric', month: 'short' });
   const name = (id: string) => {
     const found = data.tasks.find((x) => x.id === id);
@@ -39,7 +40,8 @@ export function TimelineView({ t, locale, data, view }: ViewProps) {
               <bdi>{pick(r.task.subject, locale)}</bdi>
               {config?.showDependencies && r.task.depends_on?.length ? (
                 <span className={styles.depends}>
-                  {t.rich('timeline.dependsOn', { list: '', l: () => <>{names(r.task.depends_on!)}</> })}
+                  {/* One flex item, so the list separators stay beside their words. */}
+                  <span>{t.rich('timeline.dependsOn', { list: '', l: () => <>{names(r.task.depends_on!)}</> })}</span>
                 </span>
               ) : null}
             </>

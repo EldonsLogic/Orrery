@@ -21,13 +21,14 @@ export function BoardView({ t, locale, data, view }: ViewProps) {
 
   const card = (task: Task) => {
     const status = data.taskStatuses.find((s) => s.id === task.status);
+    const due = dateOf(task, 'end_date');
     return (
       <li key={task.id} className={styles.card}>
         <span className={styles.cardTitle}><bdi>{pick(task.subject, locale)}</bdi></span>
         {status ? <Badge><bdi>{pick(status.labels, locale)}</bdi></Badge> : null}
-        {task.end_date && dateOf(task, 'end_date') ? (
+        {due ? (
           <span className={styles.muted}>
-            {t.rich('board.due', { date: formatDate(task.end_date, locale, { day: 'numeric', month: 'short' }), d: (c) => <bdi>{c}</bdi> })}
+            {t.rich('board.due', { date: formatDate(due, locale, { day: 'numeric', month: 'short' }), d: (c) => <bdi>{c}</bdi> })}
           </span>
         ) : null}
       </li>

@@ -19,10 +19,20 @@ export function boardColumns(columns: readonly BoardColumn[], tasks: readonly Ta
   };
 }
 
-/** The task's date in a view's field; a missing or unreadable one is undefined, so it never reaches the formatter. */
+// YYYY-MM-DD, with an optional time and offset.
+const DATE_VALUE = /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * The calendar day written in a view's date or date-time field (no timezone conversion). A missing or unreadable value,
+ * or a day that does not exist, is undefined, so it never reaches the formatter.
+ */
 export function dateOf(task: Task, field?: string): string | undefined {
-  const value = field ? (task as unknown as Record<string, string | undefined>)[field] : undefined;
-  return value && !Number.isNaN(Date.parse(value)) ? value : undefined;
+  const value = field ? (task as unknown as Record<string, unknown>)[field] : undefined;
+  const day = typeof value === 'string' ? DATE_VALUE.exec(value)?.[1] : undefined;
+  if (!day) return undefined;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  // A day past the month's end either fails to parse or rolls into the next month.
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day) ? day : undefined;
 }
 
 const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;

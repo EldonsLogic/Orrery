@@ -132,11 +132,14 @@ def test_f3_error_and_blocker_have_labels():
 
 # ---- Lows: reject past draft follows the gate's step-up; no reject while an apply is pending or in recovery ---------
 def test_low_reject_past_draft_without_step_up_does_not_count_and_may_be_made_again():
-    svc, w, _ = build()
+    svc, w, ident = build()
     approve(svc, Claims("owner-1"))
     w.machine = "team_reviewed"
     weak = Claims("owner-2", step_up=False)
+    assert code(svc.decide, weak, **args(svc, Claims("owner-2"))) == "OA-003"   # Q-544: no live step-up, nothing sealed
+    ident.available = True   # the host's hint passed, but the step-up was gone by the time the gate consumed it (a race)
     assert code(svc.decide, weak, **args(svc, Claims("owner-2"))) == "OA-015"   # the gate's step-up refused the rollback
+    ident.available = "claims"
     assert w.machine == "team_reviewed"
     st = svc.status(T, BP)
     assert st["state"] == "approved"                                            # the sealed but refused reject counts for nothing

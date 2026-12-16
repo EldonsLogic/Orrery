@@ -18,7 +18,8 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
   or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
-  engine field or record name in any setting.
+  engine field or record name in any setting; or a consent `engineFlags` target other than `unsubscribed` on Lead or
+  Contact.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
 `selling_price` on Item Price `price_list_rate`. It is honoured only for that exact entity, field and target, on a
@@ -326,6 +327,19 @@ def check_settings(mapping: dict) -> list[Issue]:
     return out
 
 
+# The engine flags the adapter writes on a consent revoke (engine-mapping.md, Marketing): unsubscribe only.
+ENGINE_FLAGS = {("Lead", "unsubscribed"), ("Contact", "unsubscribed")}
+
+
+def check_engine_flags(mapping: dict) -> list[Issue]:
+    """CMP-MAP-011: the adapter writes a consent flag only on the listed unsubscribe fields."""
+    flags = ((mapping.get("marketingAudience") or {}).get("consent") or {}).get("engineFlags", [])
+    return [Issue("CMP-MAP-011", ptr("marketingAudience", "consent", "engineFlags", k),
+                  f"the adapter writes consent flags only on Lead or Contact unsubscribed, "
+                  f"not {f['engineDocType']!r}.{f['engineField']!r}")
+            for k, f in enumerate(flags) if (f["engineDocType"], f["engineField"]) not in ENGINE_FLAGS]
+
+
 def check(mapping: Any, blueprint: dict, environment: str) -> list[Issue]:
     return (check_rigid_targets(mapping, blueprint, environment) + check_concepts(mapping, blueprint)
-            + check_settings(mapping))
+            + check_settings(mapping) + check_engine_flags(mapping))

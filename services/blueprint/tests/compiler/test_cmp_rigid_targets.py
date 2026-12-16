@@ -497,3 +497,14 @@ def test_security_review_a_row_of_a_child_row_is_looked_up():
     line = _entry(mp, "sales_order_line")
     line["fields"][0].update(engineRow="Item Default", engineField="expense_account")
     assert _at(mp, "sales_order_line") + "fields/0" in _hits(_golden_issues(mp))
+
+
+@pytest.mark.parametrize("flag", [
+    {"engineDocType": "Customer", "engineField": "default_price_list"},
+    {"engineDocType": "Lead", "engineField": "company"},
+    {"engineDocType": "lead", "engineField": "unsubscribed"},
+], ids=["rigid_field", "other_field", "other_spelling"])
+def test_an_engine_flag_other_than_unsubscribed_on_lead_or_contact_is_refused(flag):
+    bad = _broken(lambda m: m["marketingAudience"]["consent"]["engineFlags"].append(flag))
+    n = len(bad["marketingAudience"]["consent"]["engineFlags"]) - 1
+    assert _hits(_issues(bad), "CMP-MAP-011") == [f"/marketingAudience/consent/engineFlags/{n}"]

@@ -33,3 +33,11 @@ Unknown.
 
 ## Next step
 Fresh re-review by the partner side; the partner's line-by-line (ADR-0031 condition 2) is still owed. engine-image-vulnerabilities and the main-branch ERP-034 python-tests failures are outside this PR.
+
+## Second pass (same session, coordinator follow-up)
+Brief, verbatim: "Fix in this PR, files outside the current diff allowed: the `_rigid` row-label hole in test_engine_mapping_modules.py, `marketingAudience.consent.engineFlags` not checked against the rigid list, and the stale contract text (L2). Do not edit accepted ADR-0121; add a superseding ADR only if the repo rules require it, else answer it in the reply table. No new plan rows; same rules, in-session security review by a different model before pushing."
+- rigid.py `check_engine_flags`: consent engineFlags only Lead or Contact `unsubscribed` (CMP-MAP-011), as engine-mapping.md Marketing states.
+- test_engine_mapping_modules.py `_rigid`: a row is known only where the list names it under that record (plus CRM Note under Lead and Opportunity); every row type of a known record counts. Three new cases fail on the old helper.
+- contracts/engine-mapping.md 0.3.1 (patch): rules 8 and 9, "How a concept reaches the adapter" and Marketing now say what the compiler refuses.
+- ADR-0121 not edited: its status is Proposed, and its "still owed under BPL-062" consequence is work now done, not a changed decision, so RULES 14 needs no superseding ADR.
+- Security review 2 (Sonnet): `_rigid` used `if row:` (empty label slipped through) and the contract over-claimed what the example test checks; both fixed.

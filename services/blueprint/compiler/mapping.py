@@ -10,6 +10,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ._deps import CONTRACTS
+from . import rigid
 from .components import touches_ledger_or_tax
 from .result import Issue, ptr
 
@@ -51,6 +52,7 @@ def check_mapping(mapping: Any, blueprint: dict, resolved: dict[str, dict], envi
     issues += _check_grants(mapping, blueprint)
     issues += _check_ledger(mapping, blueprint, resolved)
     issues += _check_rounding(mapping, blueprint)
+    issues += rigid.check(mapping, blueprint, environment)  # rules 8 and 9, concept binding (BPL-062)
     return issues
 
 

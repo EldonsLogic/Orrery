@@ -68,6 +68,22 @@
     {
       "code": "CMP-MAP-005",
       "path": "/status"
+    },
+    {
+      "code": "CMP-MAP-009",
+      "path": "/entities/1/fields/3"
+    },
+    {
+      "code": "CMP-MAP-009",
+      "path": "/entities/1/fields/4"
+    },
+    {
+      "code": "CMP-MAP-009",
+      "path": "/entities/1/fields/4"
+    },
+    {
+      "code": "CMP-MAP-009",
+      "path": "/entities/1/fields/4"
     }
   ]
 }

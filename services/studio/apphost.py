@@ -117,8 +117,11 @@ class DiscoveryRuntime:
             named = re.search(r"answer '(\w+)'", str(exc))
             return None, next((q.id for q in self.interviewer.catalog.questions
                                if named and named.group(1) in q.keys), None)
-        if ENGINE_NAME.search(json.dumps(blueprint, ensure_ascii=False)):
-            return None, "q_company_name"  # the only free text in the draft (ADR-0016)
+        text = json.dumps(blueprint, ensure_ascii=False)
+        # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
+        # surrogate), or the draft could never be sent.
+        if ENGINE_NAME.search(text) or any("\ud800" <= ch <= "\udfff" for ch in text):
+            return None, "q_company_name"
         return blueprint, None
 
     def draft(self, p: Principal) -> dict:

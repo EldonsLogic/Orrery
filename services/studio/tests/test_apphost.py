@@ -126,7 +126,8 @@ def test_only_the_owner_role_gets_questions_or_a_draft(host, monkeypatch):
 
 
 @pytest.mark.parametrize("name,country,vat", [("Sample Trading Co.", "Qatar", "yes"),
-                                              ("Frap" "pe Trading", "Saudi Arabia", "no")])
+                                              ("Frap" "pe Trading", "Saudi Arabia", "no"),
+                                              ("Sample \ud800 Trading", "Saudi Arabia", "no")])
 def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, name, country, vat):
     def reply(text):
         return say(host, text)

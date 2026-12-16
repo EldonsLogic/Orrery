@@ -10,7 +10,7 @@ import { Builder } from './Builder';
 import { EmailPreview } from './EmailPreview';
 import { EmailLibrary } from './EmailScreens';
 import {
-  approvalKey, blockTypes, controlChars, headerOk, hiddenChars, httpsPattern, issuesOf, linkOk, moveItem, newBlock,
+  blockTypes, controlChars, dateProblem, gapAt, headerOk, hiddenChars, httpsPattern, issuesOf, linkOk, moveItem, moveToGap, newBlock, saudiNow,
   resolveBlock, savedBlocks, sender, sendWindows, subjectTest, templates, textStyleList, timeInWindow, toneList, visibleChar,
   type Variant,
 } from './fixture';
@@ -93,16 +93,27 @@ describe('editing rules', () => {
     expect(issuesOf(broken).map((i) => i.code)).toEqual(['subject', 'preheader', 'plainText', 'text', 'label', 'link']);
     expect(issuesOf({ ...broken, blocks: [] }).map((i) => i.code)).toContain('blocks');
   });
-  it('binds approval to recipients, content and time', () => {
-    const plan = { segmentId: 's', country: 'SA' as const, date: '2026-12-20', time: '11:00' };
-    const key = approvalKey(offer, plan);
-    expect(approvalKey(offer, { ...plan })).toBe(key);
-    expect(approvalKey(offer, { ...plan, segmentId: 'x' })).not.toBe(key);
-    expect(approvalKey(offer, { ...plan, time: '12:00' })).not.toBe(key);
-    expect(approvalKey({ ...offer, variants: [{ ...variantOf('ar'), subject: 'x' }, variantOf('en')] }, plan)).not.toBe(key);
+  it('refuses a past day, a Saudi weekend and an hour outside the window', () => {
+    const now = saudiNow(new Date('2026-12-16T09:00:00Z'));
+    expect(now).toEqual({ date: '2026-12-16', time: '12:00' });
+    const plan = { segmentId: 's', country: 'SA' as const, date: '2026-12-17', time: '11:00' };
+    expect(dateProblem(plan, now)).toBeUndefined();
+    expect(dateProblem({ ...plan, date: '' }, now)).toBe('date');
+    expect(dateProblem({ ...plan, date: '2026-12-15' }, now)).toBe('past');
+    expect(dateProblem({ ...plan, date: '2026-12-16' }, now)).toBe('past');
+    expect(dateProblem({ ...plan, date: '2026-12-18' }, now)).toBe('weekend');
+    expect(dateProblem({ ...plan, date: '2026-12-19' }, now)).toBe('weekend');
     expect(timeInWindow(plan)).toBe(true);
     expect(timeInWindow({ ...plan, time: '20:01' })).toBe(false);
     expect(timeInWindow({ ...plan, time: '09:59' })).toBe(false);
+  });
+  it('drops into the gap under the pointer, between rows and at the end', () => {
+    expect([0, 10, 25, 40].map((y) => gapAt([5, 20, 35], y))).toEqual([0, 1, 2, 3]);
+    expect(moveToGap(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'a', 'c']);
+    expect(moveToGap(['a', 'b', 'c'], 0, 3)).toEqual(['b', 'c', 'a']);
+    expect(moveToGap(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b']);
+    expect(moveToGap(['a', 'b', 'c'], 1, 1)).toEqual(['a', 'b', 'c']);
+    expect(moveToGap(['a', 'b', 'c'], 1, 2)).toEqual(['a', 'b', 'c']);
   });
 });
 
@@ -133,13 +144,13 @@ describe.each(['en', 'ar'] as const)('email screens (%s)', (ui) => {
     expect(out).toContain('&lt;script&gt;');
   });
   it('opens the builder with a keyboard way to reorder and no send control', () => {
-    const out = render(ui, <Builder initial={offer} userName="Sample Person" />);
+    const out = render(ui, <Builder initial={offer} userName="Sample Person" roleIds={['owner']} />);
     expect(out).toContain('aria-label="' + t.blocks.up.replace('{name}', ''));
     expect(out).toContain('draggable="true"');
     expect(out).not.toContain(t.send.request);
   });
   it('asks for approval and never offers to send; the test goes to the user only', () => {
-    const out = render(ui, <Builder initial={offer} userName="Sample Person" initialStep="send" />);
+    const out = render(ui, <Builder initial={offer} userName="Sample Person" roleIds={['owner']} initialStep="send" />);
     const buttons = [...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''));
     expect(buttons).toContain(t.send.request);
     expect(buttons).toContain(t.test.button);

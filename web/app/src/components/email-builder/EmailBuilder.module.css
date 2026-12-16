@@ -176,6 +176,19 @@
   cursor: grab;
 }
 
+/* Where a dragged block will land. */
+.dropBefore {
+  border-block-start: var(--focus-ring-width) solid var(--color-primary);
+}
+
+.list {
+  padding-block-end: var(--space-1);
+}
+
+.dropEnd {
+  border-block-end: var(--focus-ring-width) solid var(--color-primary);
+}
+
 .rowOn {
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
@@ -396,10 +409,6 @@
 
 .tone_text {
   color: var(--color-text);
-}
-
-.line_text {
-  border-color: var(--color-text);
 }
 
 .tone_primary {

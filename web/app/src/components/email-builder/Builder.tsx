@@ -3,17 +3,17 @@
 // WEB-037: the email builder on fixtures. Everything stays in this page's memory: nothing is saved or sent, there is no
 // send control, and a campaign send can only be asked for. The approval is bound to the recipients, the content and the
 // time, so any later change withdraws the request (BPL-066, DSC-025 section 8).
-import { useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Badge, Button, Card, Icon, Select, TextField } from '../../ui';
+import { Alert, Badge, Button, Card, Icon, Select, TextField, VisuallyHidden } from '../../ui';
 import { cx } from '../../ui/cx';
 import control from '../../ui/control.module.css';
 import { Field } from '../../ui/Field';
-import { marketing, type Labels } from '../marketing/fixture';
+import { segmentsFor, type Labels } from '../marketing/fixture';
 import { EmailPreview } from './EmailPreview';
 import {
-  approvalKey, blockTypes, issuesOf, linkOk, MAX_BLOCKS, moveItem, newBlock, resolveBlock, savedBlocks, sendWindows,
-  subjectTest, textStyleList, timeInWindow, toneList,
+  blockTypes, dateProblem, gapAt, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, resolveBlock, saudiNow,
+  savedBlocks, sendWindows, subjectTest, textStyleList, timeInWindow, toneList,
   type Block, type BlockType, type Lang, type SendPlan, type Template, type TextStyle, type Tone, type Variant,
 } from './fixture';
 import styles from './EmailBuilder.module.css';
@@ -22,11 +22,11 @@ type Drag = { from: number } | { add: BlockType | 'saved' };
 
 function Segmented<T extends string>({
   label, value, options, onChange,
-}: { label: string; value: T; options: ReadonlyArray<{ id: T; text: string }>; onChange: (v: T) => void }) {
+}: { label: string; value: T; options: ReadonlyArray<{ id: T; text: string; lang?: string }>; onChange: (v: T) => void }) {
   return (
     <div role="group" aria-label={label} className={styles.segmented}>
       {options.map((o) => (
-        <button key={o.id} type="button" className={styles.segment} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
+        <button key={o.id} lang={o.lang} type="button" className={styles.segment} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
           {o.text}
         </button>
       ))}
@@ -46,7 +46,9 @@ function TextArea({ label, value, onChange, error, hint, rows = 4 }: {
   );
 }
 
-export function Builder({ initial, userName, initialStep = 'design' }: { initial: Template; userName: string; initialStep?: 'design' | 'send' }) {
+export function Builder({
+  initial, userName, roleIds, initialStep = 'design',
+}: { initial: Template; userName: string; roleIds: ReadonlyArray<string>; initialStep?: 'design' | 'send' }) {
   const t = useTranslations('emailBuilder');
   const locale = useLocale() as Lang;
   const [template, setTemplate] = useState<Template>(initial);
@@ -57,7 +59,24 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
   const [drag, setDrag] = useState<Drag | null>(null);
   const [tested, setTested] = useState(false);
   const [plan, setPlan] = useState<SendPlan>({ segmentId: '', country: 'SA', date: '', time: '' });
-  const [requested, setRequested] = useState<string | null>(null);
+  const [approval, setApproval] = useState<'none' | 'waiting' | 'withdrawn'>('none');
+  const [gap, setGap] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const rail = useRef<HTMLElement>(null);
+  const refocus = useRef<{ id: string; control: 'up' | 'down' | 'name' } | null>(null);
+
+  // A moved or removed row takes the keyboard focus with it, so put it back on the matching control.
+  useEffect(() => {
+    const want = refocus.current;
+    if (!want) return;
+    refocus.current = null;
+    const row = rail.current?.querySelector(`li[data-row="${want.id}"]`);
+    const button = (c: string) => row?.querySelector<HTMLButtonElement>(`button[data-control="${c}"]:not(:disabled)`);
+    (button(want.control) ?? button(want.control === 'up' ? 'down' : 'up') ?? button('name'))?.focus();
+  });
+
+  /** An approval covers exactly what was asked for, so any change withdraws it for good. */
+  const withdraw = () => setApproval((a) => (a === 'waiting' ? 'withdrawn' : a));
 
   const variant = template.variants.find((v) => v.locale === lang) ?? template.variants[0]!;
   const blocks = variant.blocks;
@@ -66,6 +85,7 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
 
   const patchVariant = (patch: Partial<Variant>) => {
     setTested(false);
+    withdraw();
     setTemplate((tpl) => ({ ...tpl, variants: tpl.variants.map((v) => (v.locale === variant.locale ? { ...v, ...patch } : v)) }));
   };
   const setBlocks = (next: Block[]) => patchVariant({ blocks: next });
@@ -89,38 +109,72 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
     e.dataTransfer.setData('text/plain', 'block'); // Firefox starts a drag only with data
     setDrag(d);
   };
-  const dropAt = (at: number) => (e: DragEvent) => {
+  const end = () => { setDrag(null); setGap(null); };
+  const gapOf = (e: DragEvent<HTMLElement>) =>
+    gapAt([...e.currentTarget.querySelectorAll('li')].map((li) => {
+      const r = li.getBoundingClientRect();
+      return r.top + r.height / 2;
+    }), e.clientY);
+  const over = (e: DragEvent<HTMLElement>) => {
+    if (!drag) return;
     e.preventDefault();
-    e.stopPropagation();
-    if (drag && 'from' in drag) setBlocks(moveItem(blocks, drag.from, Math.min(at, blocks.length - 1)));
-    else if (drag) insert(drag.add, at);
-    setDrag(null);
+    setGap(gapOf(e));
   };
-  const over = (e: DragEvent) => { if (drag) e.preventDefault(); };
+  const drop = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    const at = gapOf(e);
+    if (drag && 'from' in drag) setBlocks(moveToGap(blocks, drag.from, at));
+    else if (drag) insert(drag.add, at);
+    end();
+  };
 
   const detailOf = (b: Block): string =>
     b.type === 'saved' ? savedBlocks.find((s) => s.id === b.ref)?.labels[locale] ?? b.ref
       : b.type === 'text' ? b.text : b.type === 'button' ? b.label : b.type === 'image' ? b.alt : '';
   const name = (b: Block): string => [t(`type.${b.type}`), detailOf(b)].filter(Boolean).join(': ');
+  const move = (from: number, to: number, control: 'up' | 'down') => {
+    const b = blocks[from]!;
+    refocus.current = { id: b.id, control };
+    setBlocks(moveItem(blocks, from, to));
+    setAnnouncement(t('blocks.moved', { name: name(b), position: to + 1, total: blocks.length }));
+  };
+  const remove = (at: number) => {
+    const b = blocks[at]!;
+    const next = blocks[at + 1] ?? blocks[at - 1];
+    if (next) refocus.current = { id: next.id, control: 'name' };
+    setBlocks(blocks.filter((x) => x.id !== b.id));
+    if (selected === b.id) setSelected(null);
+    setAnnouncement(t('blocks.removed', { name: name(b) }));
+  };
   const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
     issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
 
-  const key = approvalKey(template, plan);
-  const waiting = requested !== null && requested === key;
-  const withdrawn = requested !== null && requested !== key;
-  const segment = marketing.segments.find((s) => s.id === plan.segmentId);
+  const waiting = approval === 'waiting';
+  const segments = segmentsFor(roleIds);
+  const segment = segments.find((s) => s.id === plan.segmentId);
+  const now = saudiNow();
+  const badDate = dateProblem(plan, now);
+  const broken = [...new Set(issues.map((i) => (i.locale === 'ar' ? 'العربية' : 'English')))];
   const slot = sendWindows.find((w) => w.country === plan.country)!;
   const missing = [
     !segment && t('send.missing.segment'),
-    !plan.date && t('send.missing.date'),
+    badDate && t(`send.missing.${badDate}`),
     !(plan.time && timeInWindow(plan)) && t('send.missing.time', { from: slot.from, to: slot.to }),
-    issues.length > 0 && t('send.missing.content'),
+    broken.length > 0 && t('send.missing.content', { languages: broken.join(' · ') }),
   ].filter((m): m is string => Boolean(m));
   const setPlanPatch = (patch: Partial<SendPlan>) => setPlan((p) => ({ ...p, ...patch }));
 
+  // Surface and background vanish on the email card. Accent text is under 4.5:1 in the light theme at reading sizes.
+  const faint = (value: Tone): boolean => {
+    if (!block || block.type === 'button') return false;
+    if (value === 'surface' || value === 'background') return true;
+    const small = block.type === 'product' || (block.type === 'text' && (block.textStyle ?? 'body') !== 'display' && block.textStyle !== 'h1' && block.textStyle !== 'h2');
+    return value === 'accent' && small;
+  };
+
   const tones = (value: Tone, onChange: (v: Tone) => void) => (
     <Select label={t('inspector.tone')} value={value} onChange={(e) => onChange(e.target.value as Tone)}
-      hint={value === 'surface' || value === 'background' ? t('inspector.faint') : undefined}>
+      hint={faint(value) ? t('inspector.faint') : undefined}>
       {toneList.map((x) => <option key={x} value={x}>{t(`tone.${x}`)}</option>)}
     </Select>
   );
@@ -190,44 +244,45 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
           <Segmented label={t('step.label')} value={step} onChange={setStep}
             options={[{ id: 'design', text: t('step.design') }, { id: 'send', text: t('step.send') }]} />
           <Segmented label={t('language')} value={lang} onChange={(v) => { setLang(v); setSelected(null); }}
-            options={[{ id: 'ar', text: 'العربية' }, { id: 'en', text: 'English' }]} />
+            options={[{ id: 'ar', text: 'العربية', lang: 'ar' }, { id: 'en', text: 'English', lang: 'en' }]} />
           <Segmented label={t('device.label')} value={device} onChange={setDevice}
             options={[{ id: 'desktop', text: t('device.desktop') }, { id: 'phone', text: t('device.phone') }]} />
         </div>
       </header>
 
-      {withdrawn ? <Alert tone="warning">{t('send.withdrawn')}</Alert> : null}
+      {approval === 'withdrawn' ? <Alert tone="warning">{t('send.withdrawn')}</Alert> : null}
 
       {step === 'design' ? (
         <div className={styles.work}>
-          <aside className={styles.rail} aria-label={t('blocks.label')}>
+          <aside ref={rail} className={styles.rail} aria-label={t('blocks.label')}>
             <h2 className={styles.panelTitle}>{t('blocks.label')}</h2>
-            <ol className={styles.list} onDragOver={over} onDrop={dropAt(blocks.length)}>
+            <ol className={cx(styles.list, gap === blocks.length && styles.dropEnd)} onDragOver={over} onDrop={drop}>
               {blocks.map((b, i) => (
-                <li key={b.id} className={cx(styles.row, selected === b.id && styles.rowOn)} draggable
-                  onDragStart={start({ from: i })} onDragEnd={() => setDrag(null)} onDragOver={over} onDrop={dropAt(i)}>
+                <li key={b.id} data-row={b.id} className={cx(styles.row, selected === b.id && styles.rowOn, gap === i && styles.dropBefore)}
+                  draggable onDragStart={start({ from: i })} onDragEnd={end}>
                   <span className={styles.grip} aria-hidden="true">⠿</span>
-                  <button type="button" className={styles.rowName} aria-pressed={selected === b.id} onClick={() => setSelected(b.id)}>
+                  <button type="button" data-control="name" className={styles.rowName} aria-pressed={selected === b.id} onClick={() => setSelected(b.id)}>
                     <span className={styles.rowKind}>{t(`type.${b.type}`)}</span>
                     <span dir="auto" className={styles.rowDetail}>{detailOf(b)}</span>
                   </button>
                   <span className={styles.rowTools}>
-                    <button type="button" className={styles.tool} disabled={i === 0} aria-label={t('blocks.up', { name: name(b) })}
-                      onClick={() => setBlocks(moveItem(blocks, i, i - 1))}><Icon name="arrowUp" /></button>
-                    <button type="button" className={styles.tool} disabled={i === blocks.length - 1} aria-label={t('blocks.down', { name: name(b) })}
-                      onClick={() => setBlocks(moveItem(blocks, i, i + 1))}><Icon name="arrowDown" /></button>
+                    <button type="button" data-control="up" className={styles.tool} disabled={i === 0} aria-label={t('blocks.up', { name: name(b) })}
+                      onClick={() => move(i, i - 1, 'up')}><Icon name="arrowUp" /></button>
+                    <button type="button" data-control="down" className={styles.tool} disabled={i === blocks.length - 1}
+                      aria-label={t('blocks.down', { name: name(b) })} onClick={() => move(i, i + 1, 'down')}><Icon name="arrowDown" /></button>
                     <button type="button" className={styles.tool} disabled={blocks.length === 1} aria-label={t('blocks.remove', { name: name(b) })}
-                      onClick={() => { setBlocks(blocks.filter((x) => x.id !== b.id)); if (selected === b.id) setSelected(null); }}><Icon name="close" /></button>
+                      onClick={() => remove(i)}><Icon name="close" /></button>
                   </span>
                 </li>
               ))}
             </ol>
+            <VisuallyHidden role="status">{announcement}</VisuallyHidden>
             <h3 className={styles.addTitle}>{t('blocks.add')}</h3>
             <p className={styles.muted}>{t('blocks.addHint')}</p>
             <div className={styles.palette}>
               {[...blockTypes, ...(savedBlocks.some((s) => s.locale === variant.locale) ? (['saved'] as const) : [])].map((type) => (
                 <button key={type} type="button" className={styles.chip} draggable disabled={blocks.length >= MAX_BLOCKS}
-                  onDragStart={start({ add: type })} onDragEnd={() => setDrag(null)} onClick={() => insert(type)}>
+                  onDragStart={start({ add: type })} onDragEnd={end} onClick={() => insert(type)}>
                   <Icon name="plus" />
                   {t(`type.${type}`)}
                 </button>
@@ -244,7 +299,9 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
             <Card as="section" className={styles.panel} aria-labelledby="test-title">
               <h2 id="test-title" className={styles.panelTitle}>{t('test.title')}</h2>
               <p className={styles.muted}>{t.rich('test.about', { name: () => <bdi>{userName}</bdi> })}</p>
-              <Button variant="secondary" disabled={issues.length > 0} onClick={() => setTested(true)}>{t('test.button')}</Button>
+              {broken.length > 0 ? <p className={styles.muted} id="test-blocked">{t('send.missing.content', { languages: broken.join(' · ') })}</p> : null}
+              <Button variant="secondary" disabled={issues.length > 0} aria-describedby={broken.length > 0 ? 'test-blocked' : undefined}
+                onClick={() => setTested(true)}>{t('test.button')}</Button>
               {tested ? <Alert tone="info">{t('test.done')}</Alert> : null}
             </Card>
 
@@ -253,10 +310,10 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
               <p className={styles.muted}>{t('send.about')}</p>
               <Select label={t('send.segment')} value={plan.segmentId} disabled={waiting} onChange={(e) => setPlanPatch({ segmentId: e.target.value })}>
                 <option value="">{t('send.choose')}</option>
-                {marketing.segments.map((s) => <option key={s.id} value={s.id}>{(s.labels as Labels)[locale]}</option>)}
+                {segments.map((s) => <option key={s.id} value={s.id}>{(s.labels as Labels)[locale]}</option>)}
               </Select>
               <div className={styles.pair}>
-                <TextField label={t('send.date')} type="date" dir="ltr" value={plan.date} disabled={waiting} onChange={(e) => setPlanPatch({ date: e.target.value })} />
+                <TextField label={t('send.date')} type="date" dir="ltr" value={plan.date} min={now.date} disabled={waiting} onChange={(e) => setPlanPatch({ date: e.target.value })} />
                 <TextField label={t('send.time')} type="time" dir="ltr" value={plan.time} disabled={waiting} min={slot.from} max={slot.to}
                   onChange={(e) => setPlanPatch({ time: e.target.value })} />
               </div>
@@ -271,7 +328,7 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
               {waiting ? (
                 <>
                   <Alert tone="success">{t('send.requested')}</Alert>
-                  <Button variant="secondary" onClick={() => setRequested(null)}>{t('send.cancel')}</Button>
+                  <Button variant="secondary" onClick={() => setApproval('none')}>{t('send.cancel')}</Button>
                 </>
               ) : (
                 <>
@@ -281,7 +338,7 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
                     </ul>
                   ) : null}
                   <Button disabled={missing.length > 0} aria-describedby={missing.length > 0 ? 'send-missing' : undefined}
-                    onClick={() => setRequested(key)}>{t('send.request')}</Button>
+                    onClick={() => setApproval('waiting')}>{t('send.request')}</Button>
                 </>
               )}
             </Card>

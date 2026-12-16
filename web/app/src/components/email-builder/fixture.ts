@@ -190,5 +190,25 @@ export const timeInWindow = (p: SendPlan): boolean => {
   return Boolean(w) && p.time >= w!.from && p.time <= w!.to;
 };
 
-/** Everything an approval is bound to: recipients, content (both languages) and schedule. Any change voids it. */
-export const approvalKey = (t: Template, p: SendPlan): string => JSON.stringify([t, p]);
+/** Friday and Saturday. PLACEHOLDER: the weekend comes from the company locale or country pack. */
+export const saudiWeekend: ReadonlyArray<number> = [5, 6];
+
+/** Today and the clock in Saudi Arabia, as the date and time fields write them. */
+export function saudiNow(at: Date = new Date()): { date: string; time: string } {
+  const [date, time] = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).format(at).split(' ');
+  return { date: date!, time: time! };
+}
+
+export function dateProblem(p: SendPlan, now: { date: string; time: string }): 'date' | 'past' | 'weekend' | undefined {
+  if (!p.date) return 'date';
+  if (p.date < now.date || (p.date === now.date && p.time !== '' && p.time <= now.time)) return 'past';
+  return saudiWeekend.includes(new Date(`${p.date}T00:00:00Z`).getUTCDay()) ? 'weekend' : undefined;
+}
+
+/** The gap a pointer is over: the number of rows whose middle is above it (0 is before the first row). */
+export const gapAt = (middles: ReadonlyArray<number>, y: number): number => middles.filter((m) => m < y).length;
+
+/** Moves the item at `from` into the gap `gap` of the list as it was before the move. */
+export const moveToGap = <T>(list: readonly T[], from: number, gap: number): T[] => moveItem(list, from, gap > from ? gap - 1 : gap);

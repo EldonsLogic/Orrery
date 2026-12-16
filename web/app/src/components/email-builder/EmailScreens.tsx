@@ -62,7 +62,8 @@ export function EmailScreen({ id }: { id?: string }) {
   const { session } = useSession();
   const t = useTranslations('emailBuilder');
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
-  const allowed = maySee(callerOf(session.claims).roleIds);
+  const { roleIds } = callerOf(session.claims);
+  const allowed = maySee(roleIds);
   if (id === undefined) return <EmailLibrary allowed={allowed} rows={templates} />;
   const template = templates.find((x) => x.id === id);
   if (!allowed || !template) return <Denied />;
@@ -71,7 +72,7 @@ export function EmailScreen({ id }: { id?: string }) {
       <Link href="/marketing/email/" className={page.link}>{t('library.back')}</Link>
       <p className={page.muted}>{t('sampleNotice')}</p>
       {/* Keyed so another template or workspace starts from a clean state. */}
-      <Builder key={`${session.claims.tenantId}:${template.id}`} initial={template} userName={session.displayName} />
+      <Builder key={`${session.claims.tenantId}:${template.id}`} initial={template} userName={session.displayName} roleIds={roleIds} />
     </div>
   );
 }

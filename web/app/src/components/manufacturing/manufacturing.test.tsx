@@ -1,17 +1,24 @@
+// @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReactElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
 import { boms, items, manufacturing, maySee, operations, workOrders, workOrderStatuses, workstations } from './fixture';
 import { BomList, BomRecord, WorkOrderList, WorkOrderRecord } from './ManufacturingViews';
+import { ManufacturingScreen } from './ManufacturingScreens';
+import { SessionProvider } from '../shell/SessionProvider';
 import { SideNav } from '../shell/SideNav';
 import { fixtureSession } from '../../lib/session';
 
+const running = workOrders.find((o) => o.status === 'in_progress')!;
+const table = boms.find((b) => b.lines.some((l) => l.bomId))!;
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={{ manufacturing: locale === 'ar' ? ar.manufacturing : en.manufacturing }} timeZone="UTC" onError={(e) => { throw e; }}>
@@ -23,6 +30,23 @@ const entries = (o: unknown, p = ''): Array<[string, string]> =>
     typeof v === 'object' && v !== null ? entries(v, `${p}${k}.`) : [[`${p}${k}`, String(v)] as [string, string]],
   );
 const ids = (list: ReadonlyArray<{ id: string }>) => list.map((x) => x.id);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** React reports a repeated key only on a client render. */
+function mountedErrors(el: ReactElement) {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(
+    <NextIntlClientProvider locale="en" messages={{ manufacturing: en.manufacturing }} timeZone="UTC">
+      {el}
+    </NextIntlClientProvider>,
+  ));
+  const calls = [...spy.mock.calls];
+  act(() => root.unmount());
+  spy.mockRestore();
+  return calls;
+}
 
 describe('manufacturing fixture follows the BPL-054 contract', () => {
   const m = contract.modules.manufacturing;
@@ -58,8 +82,6 @@ describe('manufacturing fixture follows the BPL-054 contract', () => {
 
 describe.each(['en', 'ar'] as const)('manufacturing screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).manufacturing;
-  const running = workOrders.find((o) => o.status === 'in_progress')!;
-  const table = boms.find((b) => b.lines.some((l) => l.bomId))!;
   const name = (id: string) => items.find((i) => i.id === id)!.name[locale];
   const screens = (allowed: boolean) => [
     <WorkOrderList key="1" allowed={allowed} rows={workOrders} />,
@@ -118,6 +140,68 @@ describe.each(['en', 'ar'] as const)('manufacturing screens (%s)', (locale) => {
   });
 });
 
+describe.each(['en', 'ar'] as const)('manufacturing review findings (%s)', (locale) => {
+  const t = (locale === 'ar' ? ar : en).manufacturing;
+  const off = (over: { multiLevel?: boolean; withOperations?: boolean; jobCards?: boolean }) => ({
+    ...manufacturing,
+    bom: { multiLevel: over.multiLevel ?? true, withOperations: over.withOperations ?? true },
+    operations: { enabled: true, jobCards: over.jobCards ?? true },
+  });
+  it('leaves out what the module settings turn off', () => {
+    const flat = render(locale, <BomRecord allowed id={table.id} settings={off({ multiLevel: false })} />);
+    expect(flat).not.toContain(t.fields.subAssembly);
+    expect(flat).not.toMatch(/href="\/manufacturing\/boms\/bom-frame/);
+    expect(render(locale, <BomRecord allowed id={table.id} settings={off({ withOperations: false })} />)).not.toContain(t.operations.title);
+    expect(render(locale, <WorkOrderRecord allowed id={running.id} settings={off({ jobCards: false })} />)).not.toContain(t.jobCards.title);
+  });
+  it('marks the section, not the page, as current on a record', () => {
+    expect(render(locale, <BomRecord allowed id={table.id} />)).toContain('aria-current="true"');
+    expect(render(locale, <BomList allowed rows={boms} />)).toContain('aria-current="page"');
+  });
+  it('names the fields card and gives each status an icon beside its word', () => {
+    const out = render(locale, <WorkOrderRecord allowed id={running.id} />);
+    expect(out).toContain(`aria-label="${t.workOrders.record}"`);
+    expect(out).toMatch(/data-tone="warning"[^>]*><span aria-hidden="true"[^>]*><svg/);
+  });
+});
+
+describe('manufacturing repeated rows', () => {
+  it('renders a repeated material, component or operation without a key clash', () => {
+    for (const [list, el] of [
+      [running.materials, <WorkOrderRecord key="w" allowed id={running.id} />],
+      [table.lines, <BomRecord key="l" allowed id={table.id} />],
+      [table.operations, <BomRecord key="o" allowed id={table.id} />],
+    ] as const) {
+      const rows = list as unknown[];
+      expect(rows.length).toBeGreaterThan(0);
+      rows.push(rows[0]);
+      try {
+        expect(mountedErrors(el)).toEqual([]);
+      } finally {
+        rows.pop();
+      }
+    }
+  });
+});
+
+describe('manufacturing host screen', () => {
+  const host = (roles: string[]) => {
+    if (fixtureSession.status !== 'ready') throw new Error('fixture session');
+    return renderToStaticMarkup(
+      <NextIntlClientProvider locale="en" messages={{ manufacturing: en.manufacturing }} timeZone="UTC">
+        <SessionProvider initial={{ ...fixtureSession, claims: { ...fixtureSession.claims, roles } }}>
+          <ManufacturingScreen view="workOrder" id={running.id} />
+        </SessionProvider>
+      </NextIntlClientProvider>,
+    );
+  };
+  it('takes the caller roles from the session', () => {
+    expect(host(['owner'])).toContain(running.code);
+    expect(host(['accountant'])).toContain(en.manufacturing.denied);
+    expect(host(['accountant'])).not.toContain(running.code);
+  });
+});
+
 describe.each(['en', 'ar'] as const)('manufacturing sidebar link and title (%s)', (locale) => {
   const all = locale === 'ar' ? ar : en;
   const nav = (roles: string[]) => {
@@ -142,11 +226,16 @@ describe.each(['en', 'ar'] as const)('manufacturing sidebar link and title (%s)'
 describe('manufacturing i18n, tokens and names', () => {
   const files = readdirSync(__dirname).filter((f) => !f.includes('.test.'));
   const source = files.map((f) => readFileSync(join(__dirname, f), 'utf8')).join('\n');
-  it('has matching keys and placeholders, and Arabic text in Arabic', () => {
+  it('has matching keys, and Arabic text in Arabic', () => {
     const e = new Map(entries(en.manufacturing));
     const a = new Map(entries(ar.manufacturing));
     expect([...a.keys()].sort()).toEqual([...e.keys()].sort());
     for (const [, v] of a) expect(v).toMatch(/[؀-ۿ]/);
+  });
+  it('highlights the section tab for any aria-current value', () => {
+    const css = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
+    expect(css).toContain('.tab[aria-current] {');
+    expect(css).not.toContain('.tab[aria-current=');
   });
   it('uses tokens only', () => {
     for (const f of files.filter((x) => x.endsWith('.css'))) {

@@ -989,7 +989,7 @@ def rejected(channel="whatsapp", why="malformed", **kw):
 
 def null_time_refusal(revoke, source):
     """Rule 30: a revoke's providerSentAt is null only when its source message has no provider time: an SMS message
-    whose provider reports none, or (0.2.0) an opt-out whose time was missing or malformed (providerTimeRejected)."""
+    whose provider reports none, or (0.2.0) an opt-out whose time was missing, malformed or implausible (providerTimeRejected)."""
     if revoke["providerSentAt"] is not None:
         return None if revoke["providerSentAt"] == source["providerSentAt"] else "time is not the source's"
     if source["providerSentAt"] is not None:

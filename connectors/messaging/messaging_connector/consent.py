@@ -170,7 +170,7 @@ class ConsentLedger:
                 raise Refused("keyword_binding")
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
             # rule 30: a null time only on a revoke whose source is an undated SMS message, or (0.2.0) an opt-out
-            # of any channel whose provider time was missing or malformed
+            # of any channel whose provider time was missing, malformed or implausible
             undated = source is not None and source.get("messageId") == rec.get("sourceMessageId") and (
                 source["providerSentAt"] is None) and (
                 source["channel"] == "sms" or "providerTimeRejected" in source)
@@ -193,9 +193,10 @@ class ConsentLedger:
         """Stricter than rule 18 (review Lc of 739ab1a9): a keyword opt-in lifts a contact STOP only when sent after
         the compare time of every contact STOP on its key since the contact's last grant, not only after the standing
         revoke's revokedAt on our clock. So a provider clock ahead of ours (within the 300 s skew) cannot order an
-        earlier opt-in after a later STOP, even when an earlier STOP or another revoke arrived last. Each STOP time is
-        capped at its revokedAt plus the skew, so an implausible time never locks the contact out. An undated STOP is
-        bounded by its revokedAt (our clock, at or after its first receipt), so a purged source message cannot either."""
+        earlier opt-in after a later STOP, even when an earlier STOP or another revoke arrived last. Each dated STOP
+        time is capped at its revokedAt plus the skew, so a time far ahead never locks the contact out. An undated STOP
+        (no provider time, or one that was missing, malformed or implausible) is bounded by its revokedAt (our clock,
+        at or after its first receipt), so a purged source message cannot lock the contact out either."""
         if not grant.get("afterRevocation"):
             return None
         same = sorted(self.of_key(key_of(grant)), key=lambda r: instant(r["recordedAt"]))

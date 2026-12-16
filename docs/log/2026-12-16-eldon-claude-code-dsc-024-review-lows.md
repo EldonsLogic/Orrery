@@ -24,3 +24,6 @@ Unknown.
 
 ## Next step
 Partner review of the new head (docs/decisions/ is shared), Eldon's line-by-line naming the new head, and Eldon's answer on Low b (DSC-024).
+
+## Addendum: wording fix after 5c221568
+Claude Sonnet 5.5. Text only (PR #739 delta 4, item 23): "missing or malformed" now reads "missing, malformed or implausible" in the schema `providerSentAt` description, the `consent.py` rule 30 comment and `_lift_refusal` docstring, the `test_messaging_rules.py` docstring, `contracts/README.md`, `connector-messaging.md` and the ADR-0123 title (Proposed, not on main) with its index row. Low b is built as ADR-0123 decision 6 (5c221568). Next: partner review of the new head (DSC-024).

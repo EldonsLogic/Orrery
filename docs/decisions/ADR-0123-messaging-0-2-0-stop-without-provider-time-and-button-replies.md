@@ -1,4 +1,4 @@
-# ADR-0123: Messaging connector 0.2.0: a STOP with a missing or malformed provider time still revokes, and button replies are scanned for opt-out
+# ADR-0123: Messaging connector 0.2.0: a STOP with a missing, malformed or implausible provider time still revokes, and button replies are scanned for opt-out
 
 Status: Proposed
 Owner: eldon

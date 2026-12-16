@@ -2600,6 +2600,10 @@
     "platform": {
       "unsubscribeLead": "تصلكم هذه الرسالة لأنكم وافقتم على استلام عروضنا.",
       "unsubscribe": "إلغاء الاشتراك"
+    },
+    "languages": {
+      "ar": "العربية",
+      "en": "English"
     }
   }
 }

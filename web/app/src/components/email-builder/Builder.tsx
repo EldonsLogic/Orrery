@@ -154,13 +154,15 @@ export function Builder({
   const segment = segments.find((s) => s.id === plan.segmentId);
   const now = saudiNow();
   const badDate = dateProblem(plan, now);
-  const broken = [...new Set(issues.map((i) => (i.locale === 'ar' ? 'العربية' : 'English')))];
+  const broken = [...new Set(issues.map((i) => t(`languages.${i.locale}`)))];
   const slot = sendWindows.find((w) => w.country === plan.country)!;
+  // Isolated (FSI, PDI) so a Latin name never reorders the Arabic sentence around it.
+  const brokenList = `\u2068${broken.join(' · ')}\u2069`;
   const missing = [
     !segment && t('send.missing.segment'),
     badDate && t(`send.missing.${badDate}`),
     !(plan.time && timeInWindow(plan)) && t('send.missing.time', { from: slot.from, to: slot.to }),
-    broken.length > 0 && t('send.missing.content', { languages: broken.join(' · ') }),
+    broken.length > 0 && t('send.missing.content', { languages: brokenList }),
   ].filter((m): m is string => Boolean(m));
   const setPlanPatch = (patch: Partial<SendPlan>) => setPlan((p) => ({ ...p, ...patch }));
 
@@ -244,7 +246,7 @@ export function Builder({
           <Segmented label={t('step.label')} value={step} onChange={setStep}
             options={[{ id: 'design', text: t('step.design') }, { id: 'send', text: t('step.send') }]} />
           <Segmented label={t('language')} value={lang} onChange={(v) => { setLang(v); setSelected(null); }}
-            options={[{ id: 'ar', text: 'العربية', lang: 'ar' }, { id: 'en', text: 'English', lang: 'en' }]} />
+            options={(['ar', 'en'] as const).map((id) => ({ id, text: t(`languages.${id}`), lang: id }))} />
           <Segmented label={t('device.label')} value={device} onChange={setDevice}
             options={[{ id: 'desktop', text: t('device.desktop') }, { id: 'phone', text: t('device.phone') }]} />
         </div>
@@ -299,7 +301,7 @@ export function Builder({
             <Card as="section" className={styles.panel} aria-labelledby="test-title">
               <h2 id="test-title" className={styles.panelTitle}>{t('test.title')}</h2>
               <p className={styles.muted}>{t.rich('test.about', { name: () => <bdi>{userName}</bdi> })}</p>
-              {broken.length > 0 ? <p className={styles.muted} id="test-blocked">{t('send.missing.content', { languages: broken.join(' · ') })}</p> : null}
+              {broken.length > 0 ? <p className={styles.muted} id="test-blocked">{t('send.missing.content', { languages: brokenList })}</p> : null}
               <Button variant="secondary" disabled={issues.length > 0} aria-describedby={broken.length > 0 ? 'test-blocked' : undefined}
                 onClick={() => setTested(true)}>{t('test.button')}</Button>
               {tested ? <Alert tone="info">{t('test.done')}</Alert> : null}

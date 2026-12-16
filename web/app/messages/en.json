@@ -2600,6 +2600,10 @@
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",
       "unsubscribe": "Unsubscribe"
+    },
+    "languages": {
+      "ar": "العربية",
+      "en": "English"
     }
   }
 }

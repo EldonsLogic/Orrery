@@ -62,6 +62,8 @@ describe('reports over HTTP', () => {
       { ...good, rows: [{ ...good.rows[0], value: 184250.5 }] },
       { ...good, rows: [{ ...good.rows[0], value: '12; drop' }] },
       { ...good, rows: [{ ...good.rows[0], display: 'html' }] },
+      { ...good, rows: [{ ...good.rows[0], params: { period: 'x' } }] },
+      { ...good, rows: [{ ...good.rows[0], params: { as_of: '2026-13-01' } }] },
     ];
     for (const b of bad) expect(await createHttpReportsPort({ fetch: reply(b) }).run('monthly_sales', params)).toEqual({ ok: false, code: 'other' });
   });
@@ -87,6 +89,7 @@ describe('departments over HTTP', () => {
     expect(await home({}, 403)).toEqual({ ok: false, code: 'denied' });
     expect(await home({ ...sales, id: 'purchasing' })).toEqual({ ok: false, code: 'other' });
     expect(await home({ ...sales, attention: [{ key: 'x', entity: '../../login', count: 1 }] })).toEqual({ ok: false, code: 'other' });
+    expect(await home({ ...sales, figures: [{ ...sales.figures[0], basis: { period: 123, as_of: '2026-11-30' } }] })).toEqual({ ok: false, code: 'other' });
     await expect(createHttpDepartmentsPort({ fetch: reply({ departments: ['payroll'] }) }).list()).rejects.toThrow();
   });
   it('turns a request that never answers into the network error', async () => {

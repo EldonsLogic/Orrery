@@ -11,7 +11,7 @@ const KEY = /^[a-z0-9_]{1,64}$/;
 const isDepartment = (v: unknown): v is DepartmentId => isOneOf(v, IDS);
 const isFigureRow = (f: unknown): f is HomeFigure =>
   isObject(f) && isMatch(f.metric_id, METRIC) && isMatch(f.label_key, /^metrics\.[a-z0-9_.]{1,100}$/) &&
-  isFigure(f.unit, f.value, f.currency) && isObject(f.basis) && (isMatch(f.basis.period, MONTH) || isMatch(f.basis.as_of, DAY));
+  isFigure(f.unit, f.value, f.currency) && isObject(f.basis) && Object.keys(f.basis).length === 1 && (isMatch(f.basis.period, MONTH) || isMatch(f.basis.as_of, DAY));
 const isAttention = (a: unknown): a is AttentionItem =>
   isObject(a) && isMatch(a.key, KEY) && isMatch(a.entity, ID) && Number.isSafeInteger(a.count) && (a.count as number) >= 0;
 const isQuick = (q: unknown): q is QuickAction => isObject(q) && isMatch(q.key, KEY) && isMatch(q.entity, ID);

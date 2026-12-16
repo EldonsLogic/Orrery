@@ -1,4 +1,4 @@
-import { ID, isFigure, isMatch, isObject, isOneOf, isText, listOf, METRIC, requestJson, type HttpOptions } from '../lib/liveData';
+import { CURRENCY, DAY, ID, isFigure, isMatch, isObject, isOneOf, isText, listOf, METRIC, MONTH, requestJson, type HttpOptions } from '../lib/liveData';
 import type { ReportDefinition, ReportResult, ReportsPort, ResultRow } from './types';
 
 // UNVERIFIED paths: no route serves them yet (Q-895). Bodies are untrusted and checked whole: one bad part refuses all.
@@ -15,10 +15,14 @@ const isDefinition = (d: unknown): d is ReportDefinition =>
   listOf(d.metrics, (m): m is object => isObject(m) && isMatch(m.ref, METRIC), 20) &&
   listOf(d.visibleToRoles, (r): r is string => isMatch(r, ID));
 
+// The view formats these, so each must have its own shape; other keys are never shown.
+const PARAM: Record<string, RegExp> = { period: MONTH, as_of: DAY, currency: CURRENCY };
+const isParams = (v: unknown) => isObject(v) && Object.entries(v).every(([k, p]) => Object.hasOwn(PARAM, k) && isMatch(p, PARAM[k]));
+
 const isRow = (r: unknown): r is ResultRow =>
   isObject(r) && isMatch(r.metric_id, METRIC) && isMatch(r.label_key, /^metrics\.[a-z0-9_.]{1,100}$/) &&
   isOneOf(r.display, DISPLAYS) && isFigure(r.unit, r.value, r.currency) &&
-  isObject(r.params) && Object.values(r.params).every((p) => isText(p, 32)) && Number.isSafeInteger(r.watermark);
+  isParams(r.params) && Number.isSafeInteger(r.watermark);
 
 export function createHttpReportsPort(opts: HttpOptions = {}): ReportsPort {
   return {

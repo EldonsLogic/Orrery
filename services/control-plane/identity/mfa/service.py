@@ -594,7 +594,7 @@ class MfaService:
         with self.idn.decision("mfa.step_up_grant", realm, sid, getattr(claims, "tenant", None),
                                f"{action} {target}" if ok else ""):
             if not ok or not _ok_text(getattr(claims, "session_id", None)):
-                raise IdentityError("IDN-065")  # a grant never binds an empty session id
+                raise IdentityError("IDN-065")  # empty session id: defence in depth, verified claims never carry one
             if getattr(claims, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")
             self._fresh_factor(claims, code)

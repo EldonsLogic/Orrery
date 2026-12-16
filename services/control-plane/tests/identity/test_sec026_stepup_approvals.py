@@ -120,8 +120,8 @@ def test_role_checked_before_ticket_spent(s):
 
 
 def test_empty_session_id_never_binds(s):
-    """Claims with a blanked session id cannot even be built from verified claims;
-    step_up_for and redeem_step_up also refuse one (defence in depth)."""
+    """Verified claims cannot carry a blank session id, so the empty-session guards in
+    step_up_for and redeem_step_up are defence in depth, unreachable from them today."""
     import dataclasses as dc
     owner = s.claims("p-owner")
     assert code(lambda: dc.replace(owner, session_id="")) == "IDN-006"

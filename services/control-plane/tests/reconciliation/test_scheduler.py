@@ -475,6 +475,23 @@ def test_a_tick_listed_before_midnight_skips_a_job_a_later_tick_already_ran():  
     assert len(calls) == 1
 
 
+def test_a_tick_two_slots_old_stops_alerts_once_and_leaves_the_ledger():  # round-2 H1, tick overrun
+    s, clock, alerts = _setup()
+    clock.t = NIGHT_0200
+
+    def hung(ctx):
+        clock.t += 2 * DAY  # the first job holds the tick into the night after next
+        return []
+    later, calls = _findings([])
+    s.enrol("t1", "a", "R-PAY", hung)
+    s.enrol("t2", "a", "R-PAY", later)
+    s.enrol("t3", "a", "R-PAY", later)
+    before = {k: dict(v) for k, v in s.ledger.rows.items() if k[0] != "t1"}
+    assert list(s.tick()) == [("t1", "a", "R-PAY")]  # t2 and t3 are left to the current night's tick
+    assert alerts.kinds().count("tick_overran") == 1 and ("tick_overran", {}) in alerts
+    assert calls == [] and {k: v for k, v in s.ledger.rows.items() if k[0] != "t1"} == before
+
+
 def test_two_overlapping_ticks_run_a_job_once_per_night():  # M1
     clock, alerts = Clock(NIGHT_0200), Alerts()
     stores = (FakeJournal(), FakeApprovals(), FakeLease(), FakeRunLedger())

@@ -22,8 +22,10 @@ are two calls, so a lease can expire between them; compare-and-append still stop
 random tokens. Not built here: a real lease store, a durable run ledger, tenant time zones for the nightly slot, the
 `journal_head` audit entry at the end of a run (section 6.3, SEC-040), the money-kill read-only mode, and removing a
 job (a tenant that leaves is read until a restart, then raises `run_missed` until its ledger row goes).
-Required before real collectors are connected: a time limit per job (jobs run one after another, so a hung
-collector blocks every job sorted after it) and running `check_missed` in its own process."""
+A tick still listing jobs two slots after it started stops and alerts `tick_overran`: its slot is too old to tell
+another host's newer attempt from a clock stepped back. Required before real collectors are connected: a time limit
+per job (jobs run one after another, so a hung collector blocks every job sorted after it until the tick stops) and
+running `check_missed` in its own process."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -213,7 +215,11 @@ class Scheduler:
     def tick(self) -> dict[tuple[str, str, str], str]:
         """Run every due job once, each on its own: one failing, refused or losing its alert never stops another."""
         status, slot_now = {}, self._now()  # the slot every job of this tick runs for, however late it starts
+        slot = self.config.cadence_seconds
         for key in self.due(slot_now):
+            if self._now() // slot > slot_now // slot + 1:  # two slots on, a newer attempt reads as a step back
+                self._alert("tick_overran", {})  # the rest is left to a current tick; `check_missed` covers a loss
+                break
             tenant_id, account, module = key
             detail = {"tenant_id": tenant_id, "account": account, "module": module}
             try:

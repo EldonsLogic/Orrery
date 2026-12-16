@@ -27,3 +27,8 @@ Unknown.
 
 ## Next step
 Partner fix-check of round 2; ADR-0031 line-by-line by the partner. Open items in the PLT-038 scheduler log still stand.
+
+## Follow-up: tick overrun
+- An independent read (coordinator) found that once real time is two or more slots past the tick's start, `_is_due(key, slot_now)` reads another host's newer attempt as a clock step back, reruns the job and moves the ledger back; a per-job time limit does not bound a whole tick.
+- Fix: before each job, `tick` stops and alerts `tick_overran` (no tenant detail) once the real slot is two or more past the tick's slot; the remaining jobs are left to a current tick and `check_missed`. Module docstring corrected. Test `test_a_tick_two_slots_old_stops_alerts_once_and_leaves_the_ledger` failed first, passes now. 111 passed.
+- Not covered: a lost `tick_overran` alert is not recorded anywhere (the missed check still alerts on the skipped jobs).

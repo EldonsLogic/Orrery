@@ -129,7 +129,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
 
         def fake_run_compose(project, compose_file, env, *args, **kwargs):
             calls.append(("compose", args))
-            if run_real_bench_ci.BPL027_LIVE_CLASS in args:  # BPL-046: the class run needs a test count too
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args or run_real_bench_ci.ERP046_CASE_PY in args:  # BPL-046, ERP-046: the class run needs a test count too
                 return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
             if args[:2] == ("ps", "--status"):
                 return subprocess.CompletedProcess([], 0, stdout="engine\nmariadb\nredis-cache\nredis-queue\n", stderr="")
@@ -156,6 +156,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
         modules = ("change_engine.tests.test_ce_sec_005_real_bench", "change_engine.tests.test_ce_sec_005_live_http")
         self.assertTrue(any(all(module in args for module in modules) for args in compose_ops))
         self.assertIn(("down", "-v", "--remove-orphans"), compose_ops)
+        self.assertTrue(any(run_real_bench_ci.ERP046_CASE_PY in args for args in compose_ops))  # ERP-046: the case is called
         self.assertTrue(any(kind == "verify" for kind, _ in calls))
 
     def test_orchestrator_shares_a_fresh_internal_token_without_logging_it(self) -> None:
@@ -167,7 +168,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
 
         def fake_run_compose(project, compose_file, env, *args, **kwargs):
             compose_commands.append(args)
-            if run_real_bench_ci.BPL027_LIVE_CLASS in args:  # BPL-046: the class run needs a test count too
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args or run_real_bench_ci.ERP046_CASE_PY in args:  # BPL-046, ERP-046: the class run needs a test count too
                 return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
             if args[0] == "up":
                 # Resolve the actual Compose file to check the engine container environment.

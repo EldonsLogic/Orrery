@@ -1,0 +1,22 @@
+{
+  "en": {
+    "resume": "Let's set up your business. Answer one question at a time; reply \"I don't know\" to take the usual setting.",
+    "retry": "I could not read that answer. Please try again, or reply \"I don't know\".",
+    "question": "{number}/{total}. {text}",
+    "options": "Options: {options}",
+    "refused": "That answer cannot be used in a draft. Please answer this question again.",
+    "refused_name_length": "Use a company name of at most {max} characters.",
+    "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu.",
+    "incomplete": "The questions are finished but the draft is missing required answers. Restart the demo host and try again."
+  },
+  "ar": {
+    "resume": "لنجهّز نظام شركتك. أجب عن سؤال واحد في كل مرة، أو اكتب «لا أعرف» لاعتماد الإعداد المعتاد.",
+    "retry": "لم أفهم الإجابة. حاول مرة أخرى أو اكتب «لا أعرف».",
+    "question": "{number}/{total}. {text}",
+    "options": "الخيارات: {options}",
+    "refused": "لا يمكن استخدام هذه الإجابة في المسودة. أجب عن هذا السؤال مرة أخرى.",
+    "refused_name_length": "استخدم اسم شركة لا يزيد على {max} حرفًا.",
+    "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة.",
+    "incomplete": "انتهت الأسئلة لكن تنقص المسودة إجابات مطلوبة. أعد تشغيل خادم العرض وحاول مرة أخرى."
+  }
+}

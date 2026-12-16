@@ -856,6 +856,12 @@
     "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },
   "blueprint": {
+    "live": {
+      "loading": "Loading your draft…",
+      "incomplete": "Your draft is not ready yet. Finish the questions in the chat first.",
+      "error": "Your draft could not be loaded. Check that the demo host is running, then reload this page.",
+      "toChat": "Open the chat"
+    },
     "title": "Business blueprint",
     "revision": "Version {n}",
     "intro": "This is how your business is set up on the platform, in plain words. You can read everything here but not change it on this page.",

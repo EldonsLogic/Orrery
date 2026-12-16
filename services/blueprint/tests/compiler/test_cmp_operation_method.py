@@ -47,9 +47,16 @@ def _method_issues(method, environment="sandbox", status=None):
     "cancel the Stock Ledger Entry document",
     "mapped document: make a GL Entry from the Sales Invoice",
     "submit the Sales Order document; then insert rows",
+    # Advisor: a supported form around a record that only resembles a ledger record, or that the mapping does not map.
+    "submit the GL Entries document",
+    "insert a draft Stock Ledger Entries through the document API",
+    "mapped document: make a GL Entry Row from the Sales Invoice",
+    "submit the GLE document",
+    "submit the Journal Entry document",
 ], ids=["ledger_record", "snake_case", "hyphens", "joined", "ledger_word", "rigid_field", "reserved_key",
         "cyrillic", "tab", "zero_width", "make_gl_entries", "plural", "abbreviation", "camel_case", "doc_type",
-        "parent_type", "encoded", "empty", "code", "bin", "ledger_document", "mapped_to_ledger", "trailing_text"])
+        "parent_type", "encoded", "empty", "code", "bin", "ledger_document", "mapped_to_ledger", "trailing_text",
+        "form_plural", "form_plural_draft", "form_suffix", "form_abbreviation", "record_not_mapped"])
 def test_a_method_reaching_a_ledger_record_or_rigid_field_is_refused(method):
     assert _method_issues(method)
 
@@ -59,16 +66,14 @@ def test_the_refusal_holds_in_every_environment_and_status(environment, status):
     assert _method_issues("submit the GL Entry document", environment, status)
 
 
-def _all_methods():
+def _all_mappings():
     repo = H.REPO
     files = sorted(glob.glob(str(repo / "contracts" / "examples" / "engine-mapping-*.json")))
     files.append(str(repo / "evals" / "tests" / "fixtures" / "engine-mapping-interview-template.json"))
-    for f in files:
-        for op in json.loads(Path(f).read_text(encoding="utf-8")).get("operations", []):
-            yield Path(f).name, op["engineMethod"]
+    return [(Path(f).name, json.loads(Path(f).read_text(encoding="utf-8"))) for f in files]
 
 
-@pytest.mark.parametrize("name, method", list(_all_methods()))
-def test_every_example_method_passes(name, method):
-    from compiler.rigid import method_problem
-    assert method_problem(method) is None, (name, method)
+@pytest.mark.parametrize("name, mapping", _all_mappings(), ids=[n for n, _ in _all_mappings()])
+def test_every_example_method_passes_against_its_own_mapping(name, mapping):
+    from compiler.rigid import check_operations
+    assert mapping.get("operations") and check_operations(mapping) == []

@@ -15,10 +15,12 @@ PR #747 findings fixed: contracts/README.md versions corrected, and the compiler
 
 ## Decisions
 - Allowlist over denylist: a first denylist version was bypassed in the RULES 42 security review (Sonnet, different model): `make_gl_entries`, `GL Entries`, `GLE`, `valuationRate`, `doc type`, encoded names. All its inputs are now tests and refused.
+- Each record a method names must be an engine record the mapping itself maps (the advisor found `submit the GL Entries document` and `submit the GLE document` matched a form). Every example and the eval fixture name only records they map.
+- RULES 42 re-review of the shipped allowlist (Sonnet): no High. Open Medium: only the three `ledgerRecords` are barred, so a mapped engine record such as Bin or Repost Item Valuation passes; whether they join the list is a list decision. Lows: bare `insert`/`submit`/`cancel` name no record, and a method's record is not tied to the operation's own `fromEntity`/`toEntity`.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
 - Open: engine-mapping.md does not state the accepted `engineMethod` forms (contract wording, outside this task's paths; may need an ADR). Mappings the interview drafts with other phrasing are refused until the forms are extended.
-- Checks run: services/blueprint/tests 4268 passed, evals/tests 611 passed (22 xfailed), contracts/tests 1309 passed, repo hygiene OK. Human line-by-line review still needed (tax-ledger-payroll type).
+- Checks run: services/blueprint/tests 4256 passed, evals/tests 611 passed (22 xfailed), contracts/tests 1309 passed, repo hygiene OK. Human line-by-line review still needed (tax-ledger-payroll type).

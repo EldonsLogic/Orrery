@@ -100,6 +100,8 @@ class TestRunnerRunsTheValuationLayers(unittest.TestCase):
             if run_real_bench_ci.BPL027_LIVE_CLASS in args:
                 self.bpl027_calls.append((args, kwargs))
                 return subprocess.CompletedProcess([], bpl027_rc, stdout=bpl027_stdout, stderr=bpl027_output)
+            if run_real_bench_ci.ERP046_CASE_PY in args:  # ERP-046 slice 2: judged like the BPL-027 class
+                return subprocess.CompletedProcess([], 0, stdout="", stderr=RAN_OK)
             if "env/bin/pip" in args:
                 return subprocess.CompletedProcess([], deps_rc, stdout="", stderr=f"pip said {env['ADMIN_PASSWORD']}")
             if args[:2] == ("ps", "--status"):
@@ -369,6 +371,7 @@ class TestWorkflowLeavesTimeForTheLiveLayers(unittest.TestCase):
         for needed in ("startup", "engine readiness", "http readiness", "verifier", "ce-sec-005 tests", "teardown"):
             self.assertIn(needed, names)
         self.assertEqual(sum(n.startswith("provision") for n in names), 2 + len(run_real_bench_ci.VALUATION_LAYERS))
+        self.assertIn("erp-046 component-level case", names)  # ERP-046 slice 2: on the CE-SEC-005 site, no provision of its own
         self.assertEqual(sum(n.startswith("live layer") for n in names), len(run_real_bench_ci.VALUATION_LAYERS))
         self.assertEqual(run_real_bench_ci.TOTAL_PHASE_LIMIT_SECONDS, sum(s for _, s in run_real_bench_ci.PHASES))
 

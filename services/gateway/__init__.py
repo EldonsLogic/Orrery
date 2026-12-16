@@ -1,8 +1,26 @@
-"""AI model gateway package (PLT-025): token & micro-USD cost metering and tier routing."""
+"""AI model gateway package (PLT-025, PLT-011): token & micro-USD cost metering, budget holds and tier routing."""
+from .budget_store import (
+    Attribution,
+    AttributionSummary,
+    BudgetStore,
+    BudgetStoreUnavailable,
+    CommitOutcome,
+    Hold,
+    HoldNotFound,
+    LocalBudgetStore,
+    OverrunAlert,
+    RegionalBudgetStores,
+    SingleBudgetStore,
+    Spend,
+    UnsettledCharge,
+)
 from .metering import (
+    LAYER_KINDS,
     BudgetAlert,
     BudgetExceededError,
+    BudgetLayer,
     BudgetPolicy,
+    BudgetRefusedError,
     CallUsage,
     GatewayContext,
     GatewayMeter,
@@ -27,17 +45,36 @@ from .pricing import (
 )
 from .router import (
     MeteredGatewayRouter,
+    ModelCallRefused,
     ModelCallRequest,
     ModelCallResult,
     ModelRoute,
+    ProviderNotReached,
     ProviderResponse,
 )
 from .ulid import UlidGenerator, is_valid_ulid
 
 __all__ = [
+    "Attribution",
+    "AttributionSummary",
     "BudgetAlert",
     "BudgetExceededError",
+    "BudgetLayer",
     "BudgetPolicy",
+    "BudgetRefusedError",
+    "BudgetStore",
+    "BudgetStoreUnavailable",
+    "HoldNotFound",
+    "CommitOutcome",
+    "Hold",
+    "LAYER_KINDS",
+    "LocalBudgetStore",
+    "ModelCallRefused",
+    "OverrunAlert",
+    "RegionalBudgetStores",
+    "SingleBudgetStore",
+    "Spend",
+    "UnsettledCharge",
     "CallUsage",
     "CostBreakdown",
     "DEFAULT_ASSUMED_RATES",
@@ -52,6 +89,7 @@ __all__ = [
     "ModelRate",
     "ModelRoute",
     "PriceBook",
+    "ProviderNotReached",
     "ProviderResponse",
     "SessionUsageSummary",
     "TOKENS_PER_MTOK",

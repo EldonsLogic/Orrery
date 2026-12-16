@@ -29,6 +29,11 @@ def check_relpath(rel: str) -> str:
     return rel
 
 
+def _unreadable(exc: OSError) -> None:
+    """os.walk skips a folder it cannot read unless told otherwise: refuse instead of copying a partial component."""
+    raise E.FacError(E.SPECIAL_FILE, f"cannot read a folder ({type(exc).__name__})")
+
+
 def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits()) -> int:
     """Copy src into the existing empty folder dst. Returns the file count. Raises FacError on any violation."""
     src = Path(src)
@@ -41,7 +46,7 @@ def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits())
     if not stat.S_ISDIR(st.st_mode):
         raise E.FacError(E.CANDIDATE, "candidate is not a folder")
     files = total = 0
-    for root, dirs, names in os.walk(src, followlinks=False):
+    for root, dirs, names in os.walk(src, onerror=_unreadable, followlinks=False):
         dirs.sort()
         rel_root = Path(root).relative_to(src)
         for d in list(dirs):
@@ -59,7 +64,13 @@ def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits())
             total += s.st_size
             if s.st_size > limits.max_file_bytes or total > limits.max_total_bytes:
                 raise E.FacError(E.TOO_BIG, f"size limit exceeded at '{rel}'")
-            fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            try:   # non-blocking open: a file swapped for a FIFO after lstat cannot hang the copy
+                fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            except OSError as exc:
+                raise E.FacError(E.SPECIAL_FILE, f"cannot read '{rel}' ({type(exc).__name__})")
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise E.FacError(E.SPECIAL_FILE, f"'{rel}' is not a regular file")
             try:
                 with os.fdopen(fd, "rb") as fh:
                     data = fh.read(limits.max_file_bytes + 1)

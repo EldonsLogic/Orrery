@@ -26,9 +26,9 @@ export type DepartmentHome = {
   recent: ReadonlyArray<RecentRecord>;
 };
 
-export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' | 'network' };
+export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' | 'denied' | 'other' | 'network' };
 
-/** The only way the screens reach a department home. The live adapter is a follow-up; no engine call happens here. */
+/** The only way the screens reach a department home. Sample data or HTTP (httpPort.ts). */
 export interface DepartmentsPort {
   list(): Promise<ReadonlyArray<DepartmentId>>;
   home(id: DepartmentId): Promise<HomeAnswer>;

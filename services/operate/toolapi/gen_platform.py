@@ -7,7 +7,7 @@ from .schema import object_schema
 
 
 class PlatformTools:
-    def registry_metric_tool(self, none, no_appr) -> None:
+    def registry_metric_tool(self, none) -> None:
         """`metric.query` from the platform metric registry (OPR-006, semantic-layer.md). Roles are the registry's
         roles intersected with the Blueprint's chat roles; the caller's own roles are applied again at run time."""
         roles = {m.id: sorted(set(m.roles) & self.chat_roles) for m in self.metric_defs.values()}
@@ -16,7 +16,7 @@ class PlatformTools:
             return
         value = {"anyOf": [{"type": "string"}, {"type": "integer"}]}
         self.add("metric.query", "read", None, sorted({x for v in roles.values() for x in v}),
-                 {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), dict(no_appr),
+                 {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), P.platform_approval("metric.query"),
                  object_schema({"metric": {"type": "string", "enum": sorted(roles)},
                                 "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
                                 "as_of": {"type": "string", "format": "date"},
@@ -31,8 +31,6 @@ class PlatformTools:
     def platform_tools(self) -> None:
         bp = self.bp
         none = {k: False for k in P.EFFECT_KEYS}
-        no_appr = {"required": False, "rule": None, "rules": [], "conditional": False, "approver_roles": [],
-                   "self_approval": False, "agent_required": False}
         reports = bp.get("reports") or []
         rroles: dict[str, list[str]] = {}
         for i, r in enumerate(reports):
@@ -71,7 +69,7 @@ class PlatformTools:
                       for k, v in sorted(fsch.items())}
             ids = sorted(visible)
             self.add("report.run", "read", None, sorted({x for v in visible.values() for x in v}),
-                     {"entity": None, "action": "report.run"}, P.PLATFORM_RISK["report.run"], dict(none), dict(no_appr),
+                     {"entity": None, "action": "report.run"}, P.PLATFORM_RISK["report.run"], dict(none), P.platform_approval("report.run"),
                      object_schema({"report_id": {"type": "string", "enum": ids}, "filters": object_schema(fprops, [])}, ["report_id"]),
                      object_schema({"report_id": {"type": "string"}, "columns": {"type": "array", "items": {"type": "string"}},
                                     "rows": {"type": "array", "items": {"type": "object"}}}, ["report_id", "rows"]),
@@ -91,7 +89,7 @@ class PlatformTools:
                                       "items": {"type": "string", "enum": sorted(group_fields)}}} if group_fields else {})
             if metrics and not self.metric_defs:
                 self.add("metric.query", "read", None, sorted({x for v in metrics.values() for x in v}),
-                         {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), dict(no_appr),
+                         {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), P.platform_approval("metric.query"),
                          object_schema({"metric": {"type": "string", "enum": sorted(metrics)},
                                         **group_by,
                                         "period": object_schema({"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}}, [])},
@@ -99,19 +97,19 @@ class PlatformTools:
                          object_schema({"metric": {"type": "string"}, "rows": {"type": "array", "items": {"type": "object"}}}, ["metric", "rows"]),
                          {"ar": "استعلام مقياس", "en": "Query a metric"}, "Query a semantic-layer metric by id.", "metric.query",
                          {"requires_by_value": {"argument": "metric", "roles": {k: sorted(metrics[k]) for k in sorted(metrics)}}})
-        self.registry_metric_tool(none, no_appr)
+        self.registry_metric_tool(none)
         if self.approvals:
             approvers = {s["approverRole"] for a in self.approvals.values() for s in a.get("steps") or []}
             approvers |= {r for (e, a), rs in self.perms.items() if a == "approve" for r in rs}
             roles = sorted(approvers & self.chat_roles)
             self.add("approval.list_mine", "read", None, roles, {"entity": None, "action": "approval.list_mine"},
                      P.PLATFORM_RISK["approval.list_mine"],
-                     dict(none), dict(no_appr), object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []),
+                     dict(none), P.platform_approval("approval.list_mine"), object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []),
                      object_schema({"rows": {"type": "array", "items": {"type": "object"}}}, ["rows"]),
                      {"ar": "موافقاتي", "en": "My approvals"}, "List approvals waiting for the caller.", "approval.list_mine")
             self.add("approval.decide", "write", None, roles, {"entity": None, "action": "approval.decide"},
                      P.PLATFORM_RISK["approval.decide"], dict(none),
-                     dict(no_appr, required=False, agent_required=True),
+                     P.platform_approval("approval.decide"),
                      object_schema({"approval_id": {"type": "string", "pattern": P.ID_PATTERN},
                                     "decision": {"type": "string", "enum": ["approve", "reject"]},
                                     "comment": {"type": "string", "maxLength": 500}}, ["approval_id", "decision"]),
@@ -121,7 +119,7 @@ class PlatformTools:
                      "approval.decide")
         admins = sorted({rid for rid, r in self.roles.items() if r.get("isAdmin")} & self.chat_roles)
         self.add("blueprint.propose_change", "admin", None, admins, {"entity": None, "action": "blueprint.propose_change"},
-                 P.PLATFORM_RISK["blueprint.propose_change"], dict(none), dict(no_appr, required=True, agent_required=True),
+                 P.PLATFORM_RISK["blueprint.propose_change"], dict(none), P.platform_approval("blueprint.propose_change"),
                  object_schema({"base_revision": {"type": "integer", "minimum": 1},
                                 "operations": {"type": "array", "minItems": 1, "maxItems": 100, "items": object_schema({
                                     "op": {"type": "string", "enum": ["add", "replace", "remove"]},

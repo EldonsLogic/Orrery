@@ -34,6 +34,16 @@ def support_grant_digest(grant: SupportGrant) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _utf8(text: str) -> bool:
+    """True when `text` encodes as UTF-8 (no lone surrogates), so the grant digest
+    can always be computed at approve."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _pending_live(grant, now) -> bool:
     return grant.requested_at + PENDING_TTL > now
 
@@ -83,8 +93,9 @@ class SupportGrantService:
             ctx["subject"] = staff.subject
             if (not isinstance(reason, str) or not reason.strip()
                     or len(reason) > MAX_REASON_LEN
+                    or not reason.isprintable() or not _utf8(reason)
                     or not isinstance(scope, frozenset) or not scope
-                    or not all(isinstance(s, str) and s for s in scope)
+                    or not all(isinstance(s, str) and s and _utf8(s) for s in scope)
                     or isinstance(duration, bool) or not isinstance(duration, int)
                     or not 0 < duration <= MAX_SUPPORT_SECONDS):
                 raise IdentityError("IDN-043")

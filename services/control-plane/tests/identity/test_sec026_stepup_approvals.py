@@ -153,3 +153,13 @@ def test_digest_is_stable_and_covers_the_payload(s):
                    {"grant_id": "g-other"}):
         assert support_grant_digest(dataclasses.replace(g, **change)) != d
     assert APPROVE_ACTION == "support.approve"
+
+
+def test_unencodable_or_unprintable_reason_refused(s):
+    """The digest must always be computable at approve: a lone surrogate or a control
+    character in the reason, or a lone surrogate in a scope item, is refused at request."""
+    staff = s.staff_claims()
+    for reason in ("\ud800", "ok \udfff", "line\nbreak", "bell\x07"):
+        assert code(lambda: s.support.request(staff, "t-a", reason, SCOPE, 3600)) == "IDN-043"
+    assert code(lambda: s.support.request(staff, "t-a", "ok", frozenset({"read\ud800"}),
+                                          3600)) == "IDN-043"

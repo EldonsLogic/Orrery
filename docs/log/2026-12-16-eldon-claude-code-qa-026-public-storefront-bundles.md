@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Author: eldon
-Tool and model: claude-code
+Tool and model: claude-code / sonnet-5.5
 Plan IDs: QA-026
 
 ## Summary

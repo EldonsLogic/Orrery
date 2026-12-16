@@ -437,6 +437,8 @@ def test_a_job_pushed_past_midnight_still_runs_every_night(tick_at, t1_takes):  
         assert s.tick() == {("t1", "a", "R-PAY"): "ok", ("t2", "a", "R-PAY"): "ok"}
         assert calls[-1].now == clock.t  # the run itself sees the real time, after midnight
     assert len(calls) == 6
+    clock.t = 26 * DAY + 1800  # 00:30 after the last night: its run past midnight counts for that night
+    assert s.check_missed() == []
 
 
 def test_a_tick_across_midnight_and_a_tick_after_it_run_a_job_once_for_each_night():  # round-2 H1

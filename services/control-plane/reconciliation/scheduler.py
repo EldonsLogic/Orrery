@@ -3,9 +3,9 @@
 One job per (tenant, provider account, module). Time is cut into slots of one cadence from the epoch (for a day:
 UTC midnight to midnight); a job is due once per slot. The slot is the one in which the tick started, and every job
 of that tick is recorded in it even when the jobs ahead push its start past midnight, so a slow job ahead of it or a
-late night never moves later nights. `tick` must be called at least once per slot and should be called every few
-minutes: each call runs every job not yet attempted in its slot. Two ticks either side of midnight can run a job
-twice within minutes, once for each slot. A run takes the lease on its chain
+late night never moves later nights while a tick lasts less than a slot. `tick` must be called at least once per
+slot and should be called every few minutes: each call runs every job not yet attempted in its slot. Two ticks
+either side of midnight can run a job twice within minutes, once for each slot. A run takes the lease on its chain
 (tenant and provider account: modules on one account share one journal chain), checks again that the job is due,
 reads the journal through a fence that checks the lease before every append, asks the module's collector for
 findings from the journal state (the collector gets no journal) and hands them to `run_job`. A held lease refuses

@@ -21,3 +21,10 @@ Unknown.
 
 ## Next step
 Partner review of the PR with a different model. Answer Q-899 before real users are stored (PLT-005).
+
+## Review fix round 1 (PR #762, partner's review at a1bdc97a)
+- H1: identity rows follow Q-14 (one store per country, thin directory); Q-899 narrowed to the directory and to sign-up and billing records.
+- M1, M2: added the missing data-classification stores; widened the control-plane row and named the source of its place.
+- L1 to L4: Q-123 citation, ADR-0122 wording, Vercel scope, "Not decided".
+- Model: claude-code / sonnet-5.5.
+- Next step: partner re-review.

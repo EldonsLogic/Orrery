@@ -9,6 +9,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -29,7 +30,7 @@ from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
 from agui.errors import AuthFailure  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
-from instantiate import instantiate  # noqa: E402
+from instantiate import InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 
 DEFAULT_PORT = 8766
@@ -87,8 +88,16 @@ class DiscoveryRuntime:
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
             if prompt is None:
-                parts.append(words["done" if self._ready(session) else "incomplete"])
-            else:
+                blueprint, refused = self._build(session)
+                if refused:  # ask that question again rather than promise a draft that cannot be built
+                    session.answers.pop(refused, None)
+                    session.retries.pop(refused, None)
+                    session.current, session.state = refused, "asking"
+                    prompt = self.interviewer.prompt(session)
+                    parts.append(words["refused"])
+                else:
+                    parts.append(words["done" if blueprint else "incomplete"])
+            if prompt is not None:
                 parts.append(words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
                     parts.append(words["options"].format(options=" · ".join(label for _, label in prompt.options)))
@@ -97,16 +106,28 @@ class DiscoveryRuntime:
         yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": "\n\n".join(parts)}
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
 
-    def _ready(self, session) -> bool:
-        return self.interviewer.draft_input(session)["ready"]
+    def _build(self, session) -> tuple:
+        """(blueprint, None), (None, question to ask again) or (None, None) when required answers are missing."""
+        data = self.interviewer.draft_input(session)
+        if not data["ready"]:
+            return None, None
+        try:
+            blueprint = instantiate(TEMPLATE, data["answers"])
+        except InstantiationError as exc:
+            named = re.search(r"answer '(\w+)'", str(exc))
+            return None, next((q.id for q in self.interviewer.catalog.questions
+                               if named and named.group(1) in q.keys), None)
+        if ENGINE_NAME.search(json.dumps(blueprint, ensure_ascii=False)):
+            return None, "q_company_name"  # the only free text in the draft (ADR-0016)
+        return blueprint, None
 
     def draft(self, p: Principal) -> dict:
         with self._lock:
             session, _ = self._sessions.get((p.tenant_id, p.subject), (None, None))
-            if session is None or session.state != "complete" or not self._ready(session):
+            if session is None or session.state != "complete":
                 return {"status": "incomplete"}
-            answers = self.interviewer.draft_input(session)["answers"]
-            return {"status": "draft", "blueprint": instantiate(TEMPLATE, answers)}
+            blueprint, _refused = self._build(session)
+        return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
 
 
 class _Verifier:

@@ -4,6 +4,7 @@
     "retry": "I could not read that answer. Please try again, or reply \"I don't know\".",
     "question": "{number}/{total}. {text}",
     "options": "Options: {options}",
+    "refused": "That answer cannot be used in a draft. Please answer this question again.",
     "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu.",
     "incomplete": "The questions are finished but the draft is missing required answers. Restart the demo host and try again."
   },
@@ -12,6 +13,7 @@
     "retry": "لم أفهم الإجابة. حاول مرة أخرى أو اكتب «لا أعرف».",
     "question": "{number}/{total}. {text}",
     "options": "الخيارات: {options}",
+    "refused": "لا يمكن استخدام هذه الإجابة في المسودة. أجب عن هذا السؤال مرة أخرى.",
     "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة.",
     "incomplete": "انتهت الأسئلة لكن تنقص المسودة إجابات مطلوبة. أعد تشغيل خادم العرض وحاول مرة أخرى."
   }

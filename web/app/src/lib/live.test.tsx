@@ -58,3 +58,8 @@ it('draws a draft whose locale is still left to the country pack', () => {
   const view = buildBlueprintView(draft, { roleIds: ['owner'] }, 'ar');
   expect(view.sections.some((s) => s.id === 'settings')).toBe(true);
 });
+
+it('never prints "undefined" for a draft that states no currency', () => {
+  const draft = { ...fixtureBlueprint, company: { ...fixtureBlueprint.company, locale: {} } } as unknown as Blueprint;
+  for (const l of ['en', 'ar']) expect(JSON.stringify(buildBlueprintView(draft, { roleIds: ['owner'] }, l))).not.toContain('undefined');
+});

@@ -99,6 +99,25 @@ def test_only_the_owner_role_gets_questions_or_a_draft(host, monkeypatch):
     assert draft(host)[0] == 403
 
 
+@pytest.mark.parametrize("name,country,vat", [("Sample Trading Co.", "Qatar", "yes"),
+                                              ("Frap" "pe Trading", "Saudi Arabia", "no")])
+def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, name, country, vat):
+    def reply(text):
+        return say(host, text)
+
+    reply("hello")
+    reply(name)
+    last = reply(country)
+    for _ in range(150):
+        if "cannot be used" in last or "is ready" in last:
+            break
+        last = reply(vat if "registered for VAT" in last else "I don't know")
+    assert "cannot be used" in last and "is ready" not in last
+    assert draft(host) == (200, {"status": "incomplete"})
+    fixed = reply("no" if country == "Qatar" else "Sample Trading Co.")
+    assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
+
+
 def test_a_new_thread_resumes_without_consuming_the_message(host):
     say(host, "hi")
     again = say(host, "Saudi Arabia", thread="th-2")

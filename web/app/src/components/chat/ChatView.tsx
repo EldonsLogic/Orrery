@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useLocale } from 'next-intl';
 import { createAguiPort, AGENT_STREAM_PATH } from '../../chat/aguiPort';
 import { createFixturePort } from '../../chat/fixture';
@@ -15,10 +15,13 @@ import { ChatScreen } from './ChatScreen';
 export function ChatView() {
   const { session } = useSession();
   const locale = useLocale();
+  // One connection for the life of the screen: a language change must not drop a running reply or start a new thread.
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const port = useMemo(() => {
     const live = liveServices();
-    return live ? createAguiPort({ url: `${live.url}${AGENT_STREAM_PATH}`, getToken: () => demoToken(live), locale: () => locale }) : createFixturePort();
-  }, [locale]);
+    return live ? createAguiPort({ url: `${live.url}${AGENT_STREAM_PATH}`, getToken: () => demoToken(live), locale: () => localeRef.current }) : createFixturePort();
+  }, []);
   if (session.status !== 'ready') return null;
   return <ChatScreen port={port} roles={session.claims.roles} />;
 }

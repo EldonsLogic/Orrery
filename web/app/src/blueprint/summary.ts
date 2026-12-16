@@ -42,7 +42,7 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   const guardMsg = (entity: string, g: BpGuard): Msg =>
     msg(`guard.${g.op}`, {
       field: fieldLabel(entity, g.field),
-      value: `${numberText(g.value, locale, sys)}${ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' ? ` ${bp.company.locale.currency}` : ''}`,
+      value: `${numberText(g.value, locale, sys)}${ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency ? ` ${bp.company.locale.currency}` : ''}`,
     });
 
   const sections: Section[] = [];

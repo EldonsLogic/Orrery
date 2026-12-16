@@ -6,16 +6,21 @@ Tool and model: claude-code / sonnet-5.5
 Plan IDs: WEB-037
 
 ## Summary
-One sentence on what this session achieved.
+WEB-037: email template library and builder on BPL-066 fixtures (blocks, drag and keyboard reorder, Arabic RTL and English, desktop and phone preview, test to the user only, approval request before any campaign send; nothing is sent or saved).
 
 ## Files touched
-- path: what changed
+- web/app/src/components/email-builder/: fixture, preview, builder, screens, styles, tests
+- web/app/src/app/(app)/marketing/email/: list and builder routes
+- web/app/src/components/marketing/MarketingViews.tsx: Email tab in the marketing section nav
+- web/app/messages/{ar,en}.json: emailBuilder namespace, marketing.nav.email
+- docs/PLAN.md: WEB-037 doing
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None. The screen lives under Marketing, so SideNav and RouteTitle are unchanged.
+- Accent buttons in the preview are an accent tint with text colour, so the label is readable in both themes.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+Different-model review of the PR, then CI. Screenshots checked: light and dark, Arabic and English, desktop and phone width. Seen on main, not fixed here: next-intl logs INVALID_KEY for the dotted keys under console.audit.actions.

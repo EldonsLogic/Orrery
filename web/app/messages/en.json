@@ -2583,7 +2583,7 @@
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
-      "requested": "Approval requested. The email is frozen as it is now until someone approves it.",
+      "requested": "Approval requested for this email and plan. Any change withdraws the request.",
       "cancel": "Withdraw request",
       "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
       "missing": {

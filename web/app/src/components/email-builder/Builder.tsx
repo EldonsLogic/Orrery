@@ -98,11 +98,10 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
   };
   const over = (e: DragEvent) => { if (drag) e.preventDefault(); };
 
-  const name = (b: Block): string => {
-    if (b.type === 'saved') return `${t('type.saved')}: ${savedBlocks.find((s) => s.id === b.ref)?.labels[locale] ?? b.ref}`;
-    const detail = b.type === 'text' ? b.text : b.type === 'button' ? b.label : b.type === 'image' ? b.alt : '';
-    return detail ? `${t(`type.${b.type}`)}: ${detail}` : t(`type.${b.type}`);
-  };
+  const detailOf = (b: Block): string =>
+    b.type === 'saved' ? savedBlocks.find((s) => s.id === b.ref)?.labels[locale] ?? b.ref
+      : b.type === 'text' ? b.text : b.type === 'button' ? b.label : b.type === 'image' ? b.alt : '';
+  const name = (b: Block): string => [t(`type.${b.type}`), detailOf(b)].filter(Boolean).join(': ');
   const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
     issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
 
@@ -209,7 +208,8 @@ export function Builder({ initial, userName, initialStep = 'design' }: { initial
                   onDragStart={start({ from: i })} onDragEnd={() => setDrag(null)} onDragOver={over} onDrop={dropAt(i)}>
                   <span className={styles.grip} aria-hidden="true">⠿</span>
                   <button type="button" className={styles.rowName} aria-pressed={selected === b.id} onClick={() => setSelected(b.id)}>
-                    <bdi>{name(b)}</bdi>
+                    <span className={styles.rowKind}>{t(`type.${b.type}`)}</span>
+                    <span dir="auto" className={styles.rowDetail}>{detailOf(b)}</span>
                   </button>
                   <span className={styles.rowTools}>
                     <button type="button" className={styles.tool} disabled={i === 0} aria-label={t('blocks.up', { name: name(b) })}

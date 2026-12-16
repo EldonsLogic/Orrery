@@ -69,7 +69,7 @@ export function EmailScreen({ id }: { id?: string }) {
   return (
     <div className={page.page}>
       <Link href="/marketing/email/" className={page.link}>{t('library.back')}</Link>
-      <Alert tone="info">{t('sampleNotice')}</Alert>
+      <p className={page.muted}>{t('sampleNotice')}</p>
       {/* Keyed so another template or workspace starts from a clean state. */}
       <Builder key={`${session.claims.tenantId}:${template.id}`} initial={template} userName={session.displayName} />
     </div>

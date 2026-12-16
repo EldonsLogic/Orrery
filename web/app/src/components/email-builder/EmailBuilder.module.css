@@ -82,6 +82,11 @@
   .review {
     grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
   }
+
+  .review > :first-child {
+    position: sticky;
+    inset-block-start: var(--space-2);
+  }
 }
 
 .rail,
@@ -153,6 +158,7 @@
 
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-0_5);
   margin: 0;
   padding: 0;
@@ -180,12 +186,12 @@
 }
 
 .rowName {
+  display: flex;
+  align-items: center;
   flex: 1;
   min-inline-size: 0;
   min-block-size: var(--control-md);
-  overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
   text-align: start;
   border: 0;
   background: transparent;
@@ -195,7 +201,19 @@
   cursor: pointer;
 }
 
+.rowDetail {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowKind {
+  color: var(--color-text-muted);
+  margin-inline-end: var(--space-0_5);
+}
+
 .rowTools {
+  flex: none;
   display: inline-flex;
 }
 

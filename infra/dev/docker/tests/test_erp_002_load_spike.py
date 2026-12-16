@@ -36,6 +36,14 @@ class TestLoadSpikeHelpers(unittest.TestCase):
         with self.assertRaises(ValueError):
             spike.tenant_id_for_site("a.localhost")
 
+    def test_template_and_clone_pass_valid_tenant_ids_to_the_bench(self):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(spike, "compose_exec", return_value=done) as ex:
+            spike._provision_template_site("p", Path("c"), "load-001.localhost", "_l50_0123456789", "r", "a")
+            self.assertEqual(ex.call_args.args[-1], "t_load_001")
+            spike._clone_single_site("p", Path("c"), "load-002.localhost", "_l50_0123456789", "r")
+            self.assertEqual(ex.call_args.args[-1], "t_load_002")
+
     def test_rejects_unsafe_identifiers(self):
         with self.assertRaises(ValueError):
             spike.validate_project_name("../bad")

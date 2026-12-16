@@ -254,7 +254,8 @@ def _parse_postmark(body):
                  "SpamComplaint": ("complained", "BouncedAt"), "Open": ("opened", "ReceivedAt"),
                  "Click": ("clicked", "ReceivedAt")}.get(record, ("unknown", "ReceivedAt"))
     # Bounce and SpamComplaint carry a numeric ID per record (Postmark bounce and spam-complaint webhook pages).
-    eid = "pm:%d" % e["ID"] if type(e.get("ID")) is int else "%s:%s" % (e["MessageID"], record)
+    # Keyed with record type and message id too, so a forged ID can never pre-empt a real event's dedup key.
+    eid = "%s:%s" % (e["MessageID"], record) + (":%d" % e["ID"] if type(e.get("ID")) is int else "")
     if record == "SubscriptionChange":
         # Bounce and complaint suppressions arrive as their own records; only an unsubscribe maps here.
         unsubscribe = e.get("SuppressSending") is True and e.get("SuppressionReason") in (None, "ManualSuppression")
@@ -352,7 +353,7 @@ def _process(ctx, ev, dkey):
     mid = ev["providerMessageId"]
     sent = store.get("provider_messages", (tenant, connection, mid)) if mid is not None else None
     if sent is None:
-        if mid is not None and occurred is not None and now - occurred < UNKNOWN_MESSAGE_GRACE:
+        if mid is not None and occurred is not None and -FUTURE_SKEW < now - occurred < UNKNOWN_MESSAGE_GRACE:
             raise Retry()  # our send record may not be written yet: never ack away a possible suppression
         if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
             _audit(ctx, dkey, "EML-002", alert=True)
@@ -405,19 +406,29 @@ def _unrecorded_send(ctx, ev, dkey):
 
     The send gate writes a recipient claim (with the address hash) before every provider call, and binds
     it to the message id after the send record is written. An unbound claim of this tenant and connection
-    whose address hash matches a recipient the event names is that send: recipient and contactRef come
+    whose address hash matches a recipient the event names, claimed within maxEventAgeHours and not after
+    the event, is that send: recipient and contactRef come
     from the claim, the body address is only the lookup key (contract 5 rule 2). Several contacts on one
     address: the address itself is suppressed (contactRef null), no consent is revoked, and it is alerted.
     No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
     """
     store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
-    keys = store.get("hash_keys", tenant) or {}
-    hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
-    claims = sorted((c for k, c in store.items("recipient_claims")
-                     if k[0] == tenant and isinstance(c, dict) and c.get("connectionRef") == connection
-                     and c.get("providerMessageId") is None
-                     and (c.get("addressHashKeyId"), c.get("addressHash")) in hashes),
-                    key=lambda c: c["sendRef"])
+    occurred, max_age = ev["occurred"], timedelta(hours=ctx["cap"]["webhook"]["maxEventAgeHours"])
+    claims = []
+    # A body without a message id (Postmark SubscriptionChange may have none) or an event time is never
+    # matched: Postmark bodies are not signed, so the event must name a message and fall after the claim.
+    if ev["providerMessageId"] is not None and occurred is not None and occurred <= now + FUTURE_SKEW:
+        keys = store.get("hash_keys", tenant) or {}
+        hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
+        for k, c in store.items("recipient_claims"):
+            if (k[0] != tenant or not isinstance(c, dict) or c.get("connectionRef") != connection
+                    or c.get("providerMessageId") is not None
+                    or (c.get("addressHashKeyId"), c.get("addressHash")) not in hashes):
+                continue
+            claimed = _parse_time(c.get("claimedAt"))
+            if claimed is not None and now - max_age <= claimed and claimed - FUTURE_SKEW <= occurred:
+                claims.append((claimed, c))
+    claims = [c for _, c in sorted(claims, key=lambda pair: pair[0])]
     contacts = {c["contactRef"] for c in claims}
     if len(contacts) == 1:
         return claims[-1]  # the latest such send of that contact
@@ -426,7 +437,10 @@ def _unrecorded_send(ctx, ev, dkey):
     if claims:
         code = "ambiguous_recipient"
         reason, scope, _ = REVOKES.get(ev["type"], ("hard_bounce", "all", None))
-        _suppress(store, tenant, dict(claims[-1], contactRef=None), reason, scope, "sup_" + suffix, "eev_" + suffix, now)
+        distinct = {(c["addressHashKeyId"], c["addressHash"]): c for c in claims}
+        for i, c in enumerate(sorted(distinct.values(), key=lambda c: c["addressHash"])):
+            _suppress(store, tenant, dict(c, contactRef=None), reason, scope, "sup_%s_%d" % (suffix, i),
+                      "eev_" + suffix, now)
     if not any(r.get("dedupKey") == dkey for r in store.rows("unmatched_email_events")):
         store.append("unmatched_email_events", {
             "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"], "dedupKey": dkey,

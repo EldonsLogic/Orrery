@@ -12,7 +12,7 @@ import hmac
 import json
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .sandbox_provider import ProviderRefused
 from .suppression import active_matches
@@ -304,7 +304,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
         if code is None and not store.claim("recipient_claims", claim_key,
-                                            _claim_record(store, send, contact_ref), None):
+                                            _claim_record(store, send, contact_ref, config), None):
             code = "outcome_unknown"
         if code and single:
             raise SendRefused(code)
@@ -350,16 +350,21 @@ def message_key(provider_message_id):
     return pid
 
 
-def _claim_record(store, send, contact_ref):
+def _claim_record(store, send, contact_ref, config):
     """The recipient claim, written before the provider call, holds what the send record will hold.
 
     If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
     tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
     """
     tenant = send["tenantId"]
-    key_id, key = list(store.get("hash_keys", tenant).items())[-1]
-    address = store.get("contacts", (tenant, contact_ref))["address"]
-    return {"state": "claimed", "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
+    keys = store.get("hash_keys", tenant)
+    contact = store.get("contacts", (tenant, contact_ref))
+    if not keys or contact is None:
+        raise SendRefused("unavailable", "claim")
+    key_id, key = list(keys.items())[-1]
+    address = contact["address"]
+    claimed_at = (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
+    return {"state": "claimed", "claimedAt": claimed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
             "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}
 

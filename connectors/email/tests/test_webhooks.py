@@ -18,10 +18,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, address_hash  # noqa: E402
+from email_connector.gate import SendRefused, address_hash, execute_send  # noqa: E402
+from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from email_connector.memory_store import MemoryStore, StoreUnavailable  # noqa: E402
 from email_connector.webhook import dedup_key, receive_webhook  # noqa: E402
-from test_send_gate import KEY, OTHER, T, base, confirm, make_store, run  # noqa: E402
+from test_send_gate import CONFIG as SEND_CONFIG, KEY, OTHER, T, base, confirm, make_store, run  # noqa: E402
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 EP = "ep_9fQ2xLm7Zt"
@@ -437,7 +438,8 @@ A_ADDR = "ct_a@inbox.example.test"
 LATE = NOW - timedelta(hours=1)  # past the unknown-message grace
 
 
-def unrecorded(scheme, tenant=T, contact="ct_a", key="01JF0000000000000000000000", store=None):
+def unrecorded(scheme, tenant=T, contact="ct_a", key="01JF0000000000000000000000", store=None,
+               claimed=LATE - timedelta(minutes=30)):
     """A send that reached the provider but whose provider_messages record failed to write."""
     s = store or wh_store(scheme, send=False)
     send = base("transactional", tenant=tenant)
@@ -445,7 +447,8 @@ def unrecorded(scheme, tenant=T, contact="ct_a", key="01JF0000000000000000000000
     s.documents[(tenant, "SINV-" + contact)] = {"noticeType": "invoice", "party": contact}
     s.fail_tables = {"provider_messages"}
     with pytest.raises(SendRefused):
-        run(s, confirm(s, send), tenant=tenant)
+        execute_send(s, SandboxProvider(), confirm(s, send), tenant, "usr_sender",
+                     dict(SEND_CONFIG, clock=lambda: claimed))
     s.fail_tables = set()
     return s
 
@@ -551,16 +554,40 @@ def test_postmark_bounce_dedups_on_its_record_id():
     event = json.loads(request("basic_auth_ip_allowlist", "bounced")["body"])
     assert receive(s, postmark(dict(event, ID=4323372036854775807))) == 200
     [event_row] = s.delivery_events
-    assert event_row["webhook"]["providerEventId"] == "pm:4323372036854775807"
+    assert event_row["webhook"]["providerEventId"] == "sbx_1:Bounce:4323372036854775807"
 
 
-def test_postmark_subscription_change_without_message_id_is_tied_to_our_claim_or_alerted():
+def test_forged_postmark_id_cannot_pre_empt_the_real_bounce():
+    s = unrecorded("basic_auth_ip_allowlist")
+    real = json.loads(request("basic_auth_ip_allowlist", "bounced", when=LATE, to=A_ADDR)["body"])
+    forged = dict(real, MessageID="sbx_forged", BouncedAt=None, Email="nobody@elsewhere.example.test")
+    assert receive(s, postmark(dict(forged, ID=12345))) == 200
+    assert receive(s, postmark(dict(real, ID=12345))) == 200
+    assert len(active(s, "hard_bounce")) == 1
+
+
+def test_postmark_subscription_change_without_message_id_is_alerted_not_matched():
     s = unrecorded("basic_auth_ip_allowlist")
     change = {"RecordType": "SubscriptionChange", "MessageID": None, "SuppressSending": True,
-              "SuppressionReason": "ManualSuppression", "ChangedAt": iso(LATE)}
-    assert receive(s, postmark(dict(change, Recipient=A_ADDR))) == 200
-    assert len(active(s, "unsubscribe")) == 1
-    assert receive(s, postmark(dict(change, Recipient="nobody@elsewhere.example.test"))) == 200
+              "SuppressionReason": "ManualSuppression", "ChangedAt": iso(LATE), "Recipient": A_ADDR}
+    assert receive(s, postmark(change)) == 200
+    assert active(s) == [] and [c for c in s.consents if c["status"] == "revoked"] == []
     [row] = s.unmatched_email_events
     assert row["eventType"] == "unsubscribed" and row["alert"] is True
-    assert "elsewhere" not in json.dumps([s.unmatched_email_events, s.delivery_events, s.audit], default=str)
+    assert "inbox.example" not in json.dumps([s.unmatched_email_events, s.delivery_events, s.audit], default=str)
+
+
+@pytest.mark.parametrize("claimed,occurred", [
+    (NOW - timedelta(hours=73), NOW - timedelta(hours=1)),  # claim older than maxEventAgeHours
+    (LATE, LATE - timedelta(minutes=30)),  # event before the claim: not that send
+])
+def test_claim_outside_the_event_window_is_not_matched(claimed, occurred):
+    s = unrecorded("ecdsa_signed_timestamp", claimed=claimed)
+    assert receive(s, request("ecdsa_signed_timestamp", "bounced", when=occurred, to=A_ADDR)) == 200
+    assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
+def test_far_future_event_for_unknown_message_is_not_retried_forever():
+    s = unrecorded("ecdsa_signed_timestamp")
+    req = request("ecdsa_signed_timestamp", "bounced", when=NOW + timedelta(days=2), to=A_ADDR)
+    assert receive(s, req) == 200 and active(s) == [] and len(s.unmatched_email_events) == 1

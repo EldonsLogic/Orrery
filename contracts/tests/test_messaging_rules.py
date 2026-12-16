@@ -10,7 +10,7 @@ Run: python3 -m pytest contracts/tests -q
 import pytest
 
 from test_messaging_contracts import (C, CONTACT_REVOKE, DOC, GRANT, REGRANT, SCHEMA, STOP, V, chain_refusal, instant, load,
-                                      sha, standing_revoke, tenant_grant)
+                                      sha, standing_revoke, stop_time, tenant_grant)
 
 RULES = " ".join(SCHEMA["x-validator-rules"])
 CAP = load(C / "examples/connector-messaging-capability-whatsapp.json")
@@ -546,6 +546,8 @@ def keyword_binding_refusal(grant, inbound, conv, matched):
         return "source message of another tenant or channel"
     if conv["conversationId"] != inbound["conversationId"] or conv["contactRef"] != grant["contactRef"]:
         return "source message of another contact"
+    if inbound["content"]["type"] != "text":
+        return "source message is not a text message"  # 0.2.0: a button reply never grants (ADR-0123)
     if "opt_in_keyword" not in inbound["content"]["flags"]:
         return "source message is not an opt-in keyword"
     if not inbound["webhook"]["signatureVerified"]:
@@ -584,6 +586,8 @@ OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
      OPT_CONV, "source message is not signed"),
     ({**REGRANT, "channel": "sms", "method": "sms_keyword"},
      {**OPT_IN, "channel": "sms", "providerSentAt": None}, OPT_CONV, "source message is undated"),
+    (REGRANT, {**OPT_IN, "content": {**OPT_IN["content"], "type": "button_reply"}}, OPT_CONV,
+     "source message is not a text message"),
     ({**REGRANT, "capturedAt": "2026-02-02T10:00:00Z"}, OPT_IN, OPT_CONV, "grant time is not the signed event time"),
     ({**REGRANT, "afterRevocation": {**REGRANT["afterRevocation"], "revokedAt": "2026-02-01T10:00:01Z"}}, OPT_IN,
      OPT_CONV, "opt-in is not after the standing revoke"),
@@ -969,3 +973,90 @@ def test_the_contract_requires_a_unique_dedup_key_and_the_sweep():
     sec = md.split("## 8. Webhooks", 1)[1].split("\n## ", 1)[0]
     assert "a unique `dedupKey` is required and the sweep is mandatory" in sec
     assert "READ COMMITTED" in sec
+
+
+# --- 0.2.0 (ADR-0123): a STOP whose provider time is missing or malformed, and button replies ----------------------
+STOP_CONTENT = {"type": "text", "text": "STOP", "contentHash": "sha256:" + "a" * 64, "flags": ["opt_out_keyword"],
+                "dataClass": "C3"}
+
+
+def rejected(channel="whatsapp", why="malformed", **kw):
+    msg = {k: v for k, v in INBOUND.items() if k != "providerTimestampRaw"}
+    verification = "provider_signature" if channel == "sms" else INBOUND["webhook"]["verification"]
+    return {**msg, "channel": channel, "providerSentAt": None, "providerTimeRejected": why, "content": STOP_CONTENT,
+            "webhook": {**INBOUND["webhook"], "verification": verification}, **kw}
+
+
+def null_time_refusal(revoke, source):
+    """Rule 30: a revoke's providerSentAt is null only when its source message has no provider time: an SMS message
+    whose provider reports none, or (0.2.0) an opt-out whose time was missing or malformed (providerTimeRejected)."""
+    if revoke["providerSentAt"] is not None:
+        return None if revoke["providerSentAt"] == source["providerSentAt"] else "time is not the source's"
+    if source["providerSentAt"] is not None:
+        return "null time from a dated source"
+    if source["channel"] != "sms" and "providerTimeRejected" not in source:
+        return "null time from a dated source"
+    return None
+
+
+@pytest.mark.parametrize("channel", ["whatsapp", "messenger", "sms"])
+@pytest.mark.parametrize("why", ["missing", "malformed"])
+def test_v020_an_opt_out_with_a_rejected_time_is_an_inbound_message(channel, why):
+    assert V.is_valid(rejected(channel, why))
+
+
+@pytest.mark.parametrize("change", [
+    {"content": {**STOP_CONTENT, "text": "hello", "flags": []}},                # only an opt-out keeps a rejected time
+    {"content": {**STOP_CONTENT, "flags": ["opt_out_keyword", "opt_in_keyword"]}},
+    {"providerSentAt": "2026-01-01T11:59:00Z"},                                  # no derived time beside the marker
+    {"providerTimestampRaw": "1767268740"},                                      # no raw value beside the marker
+    {"providerTimeRejected": "late"},
+])
+def test_v020_a_rejected_time_is_valid_only_on_an_undated_opt_out(change):
+    assert not V.is_valid(rejected(**change))
+
+
+def test_v020_a_meta_message_without_the_marker_still_needs_its_time():
+    msg = {k: v for k, v in rejected().items() if k != "providerTimeRejected"}
+    assert not V.is_valid(msg)
+
+
+def test_v020_a_null_time_revoke_comes_only_from_an_undated_source():
+    src = rejected()
+    stop = {**SMS_STOP, "channel": "whatsapp", "method": "chat_keyword", "sourceMessageId": src["messageId"]}
+    assert V.is_valid(stop) and null_time_refusal(stop, src) is None
+    dated = {k: v for k, v in INBOUND.items()}
+    assert null_time_refusal(stop, dated) == "null time from a dated source"
+    assert null_time_refusal(stop, {**dated, "providerSentAt": None}) == "null time from a dated source"
+    assert null_time_refusal(SMS_STOP, sms_inbound("2026-01-03T09:00:01Z")) is None
+    # it compares as the source's receivedAt, so it is never older than an earlier opt-in of the contact
+    assert stop_time(stop, {src["messageId"]: src}) == src["webhook"]["receivedAt"]
+    for needle in ("providerTimeRejected", "never opens or extends a window", "kept as long as the contact's consent"):
+        assert needle in RULES, needle
+
+
+BUTTON = {"type": "button_reply", "text": "No more offers", "payload": "STOP", "contentHash": "sha256:" + "b" * 64,
+          "flags": ["opt_out_keyword"], "dataClass": "C3"}
+
+
+@pytest.mark.parametrize("content,ok", [
+    (BUTTON, True),
+    ({**BUTTON, "flags": []}, True),
+    ({k: v for k, v in BUTTON.items() if k != "payload"}, True),
+    ({**BUTTON, "flags": ["opt_in_keyword"]}, False),                       # a button never grants
+    ({k: v for k, v in BUTTON.items() if k != "text"}, False),               # the label is the text
+    ({**STOP_CONTENT, "payload": "STOP"}, False),                            # payload only on a button reply
+    ({**BUTTON, "payload": "x" * 257}, False),
+])
+def test_v020_button_reply_content(content, ok):
+    assert V.is_valid({**INBOUND, "content": content}) is ok
+
+
+def test_v020_button_sources_and_unverified_points_are_recorded():
+    for url in ("https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/reference/messages/button",
+                "https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/reference/messages/interactive",
+                "https://developers.facebook.com/docs/messenger-platform/reference/webhook-events/messages",
+                "https://developers.facebook.com/docs/messenger-platform/reference/webhook-events/messaging_postbacks"):
+        assert url in DOC, url
+    assert "2026-12-16" in DOC and "button_reply" in RULES and "list_reply.description" in DOC
+    assert SCHEMA["version"] == "0.2.0"

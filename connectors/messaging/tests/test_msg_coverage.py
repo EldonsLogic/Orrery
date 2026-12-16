@@ -1,4 +1,4 @@
-"""DSC-024 acceptance, machine-checked: every x-validator-rules entry of connector-messaging 0.1.0 and every MSG code
+"""DSC-024 acceptance, machine-checked: every x-validator-rules entry of connector-messaging 0.2.0 and every MSG code
 of its section 9 catalog maps to at least one test of this suite that exists. A contract change that adds a rule or a
 code fails here until a test covers it."""
 import re

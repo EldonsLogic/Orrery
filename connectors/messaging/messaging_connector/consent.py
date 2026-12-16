@@ -88,6 +88,8 @@ def keyword_binding_refusal(grant, inbound, conv, matched):
         return "source message of another tenant or channel"
     if conv is None or conv["conversationId"] != inbound["conversationId"] or conv["contactRef"] != grant["contactRef"]:
         return "source message of another contact"
+    if inbound["content"]["type"] != "text":
+        return "source message is not a text message"   # a button reply never grants (0.2.0, ADR-0123)
     if "opt_in_keyword" not in inbound["content"]["flags"]:
         return "source message is not an opt-in keyword"
     if not inbound["webhook"]["signatureVerified"]:
@@ -165,8 +167,11 @@ class ConsentLedger:
             if keyword_binding_refusal(rec, inbound, conv, matched) is not None:
                 raise Refused("keyword_binding")
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
-            # rule 30: a null time only on a revoke whose source is an undated SMS message
-            if source is None or source["channel"] != "sms" or source["providerSentAt"] is not None:
+            # rule 30: a null time only on a revoke whose source is an undated SMS message, or (0.2.0) an opt-out
+            # of any channel whose provider time was missing or malformed
+            undated = source is not None and source["providerSentAt"] is None and (
+                source["channel"] == "sms" or "providerTimeRejected" in source)
+            if not undated:
                 raise Refused("null_time_from_dated_source")
         why = chain_refusal(self.records, rec, self._first_receipts)
         if why == "stop older than the grant":

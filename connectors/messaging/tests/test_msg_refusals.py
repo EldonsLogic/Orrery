@@ -1,4 +1,4 @@
-"""DSC-024: every MSG-001 to MSG-016 refusal of connector-messaging 0.1.0, driven through the connector's own entry
+"""DSC-024: every MSG-001 to MSG-016 refusal of connector-messaging 0.2.0, driven through the connector's own entry
 points (webhook receiver, send gate, connect and binding). Synthetic data and test accounts only."""
 import copy
 import json
@@ -9,6 +9,7 @@ import pytest
 from msg_world import (CAP_FB, CAP_SMS, CAP_SMS_PATH, CAP_WA, CONV, DRAFT, FB_PSID, MKT, NOW, OTHER, SMS_NUMBER,
                        SMS_UTIL, T, WA_NUMBER, World, mkt_job, other_tenant)
 from messaging_connector import Connector, Refused
+from messaging_connector.contract import schema_ok
 from messaging_connector.durable import DurableStore, StoreUnavailable
 from messaging_connector.sanitise import sanitise
 
@@ -363,3 +364,124 @@ def test_review3_n1_a_keyword_with_an_empty_form_never_matches(keyword):
         assert sanitise(text, 100, kw)[3] is None
         assert "opt_in_keyword" not in sanitise(text, 100, kw)[1]
     assert sanitise("yes offers!", 100, kw)[3] == ("marketing", "mkt-en-1")
+
+
+# --- connector-messaging 0.2.0 (ADR-0123): a STOP with a rejected provider time, and button replies ----------------
+def stops_of(w, contact):
+    return [r for r in w.conn.ledger.records if (r["contactRef"], r["state"]) == (contact, "revoked")]
+
+
+def wa_msg(mid, ts="__now__", **fields):
+    m = {"from": "+966500000099", "id": mid, **fields}
+    if ts == "__now__":
+        m["timestamp"] = str(int(NOW.timestamp()) - 60)
+    elif ts is not None:
+        m["timestamp"] = ts
+    return m
+
+
+@pytest.mark.parametrize("ts,why", [("17672579", "malformed"), (1767257998, "malformed"), ("", "malformed"),
+                                    (None, "missing")])
+def test_v020_whatsapp_stop_with_a_rejected_time_still_revokes(w, ts, why):
+    window = w.conn.registry.conversations[(T, "conv_0001")]["windowOpenUntil"]
+    body = w.wa_body([wa_msg("wamid.T1", ts=ts, type="text", text={"body": "STOP"})])
+    r = w.post_meta(body)
+    msg = r.objects[0]
+    assert msg["providerSentAt"] is None and msg["providerTimeRejected"] == why
+    assert "providerTimestampRaw" not in msg and schema_ok(msg)
+    stops = stops_of(w, "ct_0099")
+    assert len(stops) == 20 and {s["providerSentAt"] for s in stops} == {None}
+    assert [a["code"] for a in w.conn.alerts] == ["bad_timestamp"]
+    assert [a["code"] for a in w.conn.audit_log if a["event"] == "webhook.time_rejected"] == ["bad_timestamp"]
+    assert w.conn.registry.conversations[(T, "conv_0001")]["windowOpenUntil"] == window
+    assert w.post_meta(body).objects == [] and len(stops_of(w, "ct_0099")) == 20   # a retry adds nothing
+
+
+def test_v020_only_an_opt_out_survives_a_rejected_time(w):
+    for text in ("hello", "yes offers"):
+        r = w.post_meta(w.wa_body([wa_msg("wamid.%s" % text[:3], ts="17672579", type="text", text={"body": text})]))
+        assert r.objects == [] and r.drops == ["bad_timestamp"]
+    assert not [g for g in w.conn.ledger.records if g["contactRef"] == "ct_0099"]
+
+
+def test_v020_messenger_and_sms_stops_with_a_rejected_time_still_revoke(w):
+    body = {"object": "page", "entry": [{"id": "100200300500", "messaging": [
+        {"sender": {"id": FB_PSID}, "recipient": {"id": "100200300500"}, "timestamp": "1767257998000",
+         "message": {"mid": "m_stop_bad_time", "text": "STOP"}}]}]}
+    msg = w.post_meta(body, endpoint="meta-fb").objects[0]
+    assert msg["providerTimeRejected"] == "malformed" and msg["channel"] == "messenger"
+    assert {s["providerSentAt"] for s in stops_of(w, "ct_0042") if s["sourceMessageId"] == msg["messageId"]} == {None}
+    sms = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.badtime", "from": SMS_NUMBER,
+                                                   "text": "STOP", "timestamp": "2026-01-01"}]}
+    msg = w.post_sms(sms).objects[0]
+    assert msg["providerTimeRejected"] == "malformed"
+    assert [s["providerSentAt"] for s in stops_of(w, "ct_0044") if s["sourceMessageId"] == msg["messageId"]][:1] == [None]
+
+
+def test_v020_a_null_time_revoke_still_needs_an_undated_or_rejected_source(w):
+    dated = w.post_meta(w.wa_body([wa_msg("wamid.dated", type="text", text={"body": "STOP"})])).objects[0]
+    assert dated["providerSentAt"] is not None
+    with pytest.raises(Refused) as e:
+        w.conn.ledger.revoke_from_stop(T, "ct_0099", "whatsapp", {**dated, "providerSentAt": None,
+                                       "webhook": {**dated["webhook"], "dedupKey": "sha256:" + "7" * 64}}, iso_now())
+    assert e.value.code == "null_time_from_dated_source"
+
+
+def iso_now():
+    return NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "button", "button": {"payload": "STOP", "text": "No more offers"}},           # payload matches
+    {"type": "button", "button": {"payload": "btn_7", "text": "إيقاف"}},                    # label matches
+    {"type": "interactive", "interactive": {"type": "button_reply", "button_reply": {"id": "b1", "title": "STOP"}}},
+    {"type": "interactive", "interactive": {"type": "list_reply", "list_reply": {"id": "unsubscribe", "title": "Other"}}},
+])
+def test_v020_a_stop_button_revokes(w, message):
+    msg = w.post_meta(w.wa_body([wa_msg("wamid.B1", **message)])).objects[0]
+    assert msg["content"]["type"] == "button_reply" and "opt_out_keyword" in msg["content"]["flags"]
+    assert schema_ok(msg) and len(stops_of(w, "ct_0099")) == 20
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "button", "button": {"payload": "yes offers", "text": "yes offers"}},
+    {"type": "interactive", "interactive": {"type": "button_reply", "button_reply": {"id": "yes offers",
+                                                                                     "title": "yes offers"}}},
+    {"type": "interactive", "interactive": {"type": "list_reply", "list_reply": {
+        "id": "r1", "title": "Other", "description": "STOP"}}},                            # description never scanned
+])
+def test_v020_a_button_never_grants_and_its_description_is_not_scanned(w, message):
+    msg = w.post_meta(w.wa_body([wa_msg("wamid.B2", **message)])).objects[0]
+    assert msg["content"]["type"] == "button_reply" and msg["content"]["flags"] == [] and schema_ok(msg)
+    assert not [g for g in w.conn.ledger.records if g["contactRef"] == "ct_0099"]
+
+
+def test_v020_a_keyword_grant_from_a_button_reply_is_refused_by_the_ledger(w):
+    msg = w.post_meta(w.wa_body([wa_msg("wamid.B3", type="button",
+                                        button={"payload": "p", "text": "yes offers"})])).objects[0]
+    stored = w.conn.registry.inbound[(T, msg["messageId"])]
+    stored["content"]["flags"].append("opt_in_keyword")                              # even if a matcher said so
+    w.conn.registry.keyword_match[(T, msg["messageId"])] = ("marketing", "mkt-en-1")
+    grant = {"kind": "consent_record", "tenantId": T, "consentId": "cns_btn", "contactRef": "ct_0099",
+             "channel": "whatsapp", "country": "SA", "purpose": "marketing", "state": "granted",
+             "capturedAt": msg["providerSentAt"], "recordedAt": msg["providerSentAt"], "capturedBy": "contact",
+             "method": "chat_keyword", "textVersion": "mkt-en-1", "language": "ar",
+             "evidenceHash": msg["content"]["contentHash"], "supersedes": None, "sourceMessageId": msg["messageId"],
+             "providerSentAt": msg["providerSentAt"]}
+    with pytest.raises(Refused) as e:
+        w.conn.ledger.append(grant, "contact_keyword", T)
+    assert e.value.code == "keyword_binding"
+
+
+def test_v020_a_messenger_quick_reply_stop_is_scanned_as_text(w):
+    body = {"object": "page", "entry": [{"id": "100200300500", "messaging": [
+        {"sender": {"id": FB_PSID}, "recipient": {"id": "100200300500"}, "timestamp": 1767268740000,
+         "message": {"mid": "m_qr_stop", "text": "STOP", "quick_reply": {"payload": "QR_STOP"}}}]}]}
+    msg = w.post_meta(body, endpoint="meta-fb").objects[0]
+    assert msg["content"]["type"] == "text" and "opt_out_keyword" in msg["content"]["flags"]
+    assert [s for s in stops_of(w, "ct_0042") if s["sourceMessageId"] == msg["messageId"]]
+
+
+def test_v020_the_connector_pins_the_contract_version_it_implements():
+    from messaging_connector.contract import CONTRACT_VERSION, SCHEMA
+    assert CONTRACT_VERSION == SCHEMA["version"] == "0.2.0"

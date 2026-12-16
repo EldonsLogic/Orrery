@@ -109,9 +109,12 @@ def _wa_change(change):
             continue
         is_text = m.get("type") == "text" and isinstance(m.get("text"), dict)
         text = _clean(m["text"].get("body")) if is_text else None
+        label, payload = _wa_button(m)
+        ctype = "text" if is_text else "button_reply" if isinstance(label, str) else "unsupported"
         yield {"type": "message", "account": account, "eventId": _clean(m.get("id")),
                "providerMessageId": _clean(m.get("id")), "from": _clean(m.get("from")), "raw": m.get("timestamp"),
-               "text": text, "contentType": "text" if is_text else "unsupported"}
+               "text": text if is_text else label if ctype == "button_reply" else None, "contentType": ctype,
+               "payload": payload if ctype == "button_reply" else None}
     for st in v.get("statuses", []) if isinstance(v.get("statuses"), list) else []:
         if not isinstance(st, dict):
             yield {"type": "unknown"}
@@ -122,6 +125,20 @@ def _wa_change(change):
                "eventId": "%s:%s" % (sid, _clean(status))}
     for _ in set(v) - {"messaging_product", "metadata", "contacts", "messages", "statuses"}:
         yield {"type": "unknown"}
+
+
+def _wa_button(m):
+    """(label, payload) of a WhatsApp quick-reply button or interactive button or list reply (0.2.0, ADR-0123), else
+    (None, None). The list reply's description is never read."""
+    if m.get("type") == "button" and isinstance(m.get("button"), dict):
+        b = m["button"]
+        return _clean(b.get("text")), _clean(b.get("payload")) if isinstance(b.get("payload"), str) else None
+    it = m.get("interactive") if m.get("type") == "interactive" else None
+    kind = it.get("type") if isinstance(it, dict) else None
+    if kind in ("button_reply", "list_reply") and isinstance(it.get(kind), dict):
+        r = it[kind]
+        return _clean(r.get("title")), _clean(r.get("id")) if isinstance(r.get("id"), str) else None
+    return None, None
 
 
 def _page_item(m):
@@ -289,10 +306,15 @@ def _event(conn, ep, ev, now):
 
 
 def _tenant_event(conn, tenant, cap, method, ev, now):
+    rejected = None
     try:
         sent_at = parse_provider_time(ev.get("raw"), cap["webhook"]["timestampFormat"])
     except Refused:
-        raise Refused("bad_timestamp")
+        # fail towards revoking (0.2.0, ADR-0123): an opt-out with a missing or malformed time is still recorded,
+        # undated; every other event with such a time is dropped (rule 27)
+        if ev["type"] != "message" or "opt_out_keyword" not in _content(ev, cap, None)[0]["flags"]:
+            raise Refused("bad_timestamp")
+        sent_at, rejected = None, "missing" if ev.get("raw") is None else "malformed"
     if not isinstance(ev.get("eventId"), str) or not isinstance(ev.get("providerMessageId"), str):
         raise Refused("MSG-013")
     # an id outside the contract's pattern is replaced by its hash, so a signed STOP is never lost to its id format;
@@ -301,7 +323,25 @@ def _tenant_event(conn, tenant, cap, method, ev, now):
               providerMessageId=_safe_id(ev["providerMessageId"]))
     if ev["type"] == "status":
         return _status(conn, tenant, cap, method, ev, sent_at, now)
-    return _message(conn, tenant, cap, method, ev, sent_at, now)
+    return _message(conn, tenant, cap, method, ev, sent_at, now, rejected)
+
+
+def _content(ev, cap, opt_in_keywords):
+    """(content, matched opt-in) of an inbound message. A button reply is scanned with no opt-in keywords, so it can
+    revoke but never grant; its payload or reply id is scanned for opt-out too (0.2.0, ADR-0123)."""
+    if ev["contentType"] == "text" and isinstance(ev.get("text"), str):
+        text, flags, chash, matched = sanitise(ev["text"], cap["maxTextLength"], opt_in_keywords)
+        return {"type": "text", "text": text, "contentHash": chash, "flags": flags, "dataClass": "C3"}, matched
+    if ev["contentType"] == "button_reply" and isinstance(ev.get("text"), str):
+        text, flags, chash, _ = sanitise(ev["text"], cap["maxTextLength"])
+        content = {"type": "button_reply", "text": text, "contentHash": chash, "flags": flags, "dataClass": "C3"}
+        if isinstance(ev.get("payload"), str):
+            payload, pflags, _, _ = sanitise(ev["payload"], 256)
+            content["payload"] = payload
+            if "opt_out_keyword" in pflags and "opt_out_keyword" not in flags:
+                flags.append("opt_out_keyword")
+        return content, None
+    return {"type": "unsupported", "contentHash": sanitise("", 1)[2], "flags": [], "dataClass": "C3"}, None
 
 
 def _safe_id(value):
@@ -321,7 +361,7 @@ def _age_refusal(cap, sent_at, now):
     return None
 
 
-def _message(conn, tenant, cap, method, ev, sent_at, now):
+def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
     reg, channel, ref = conn.registry, cap["channel"], cap["channelAccountRef"]
     handle = ev.get("from")
     if not isinstance(handle, str) or not handle:
@@ -329,12 +369,8 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
     hkey = reg.handle_key(channel, handle)
     if (ref, hkey) in reg.staff:
         raise Refused("MSG-010")   # rule 3: a staff binding is never a customer contact on the same account
-    if ev["contentType"] == "text" and isinstance(ev.get("text"), str):
-        text, flags, chash, matched = sanitise(ev["text"], cap["maxTextLength"], reg.opt_in_keywords.get(tenant))
-        content = {"type": "text", "text": text, "contentHash": chash, "flags": flags, "dataClass": "C3"}
-    else:
-        text, flags, chash, matched = None, [], sanitise("", 1)[2], None
-        content = {"type": "unsupported", "contentHash": chash, "flags": [], "dataClass": "C3"}
+    content, matched = _content(ev, cap, reg.opt_in_keywords.get(tenant))
+    flags = content["flags"]
     age = _age_refusal(cap, sent_at, now)
     opt_out = "opt_out_keyword" in flags
     if age and not opt_out:
@@ -358,9 +394,15 @@ def _message(conn, tenant, cap, method, ev, sent_at, now):
            "webhook": {"verification": method, "signatureVerified": method != "secret_path_ip_allowlist",
                        "eventType": "message", "providerEventId": ev["eventId"], "dedupKey": dkey,
                        "receivedAt": received}}
-    if channel != "sms":
+    if rejected:
+        msg["providerTimeRejected"] = rejected   # no raw value and no time presented as the provider's
+    elif channel != "sms":
         msg["providerTimestampRaw"] = ev["raw"]
     require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
+    if rejected:                   # still alerted and audited like the drop it replaces (rule 27, 0.2.0)
+        conn.alert("bad_timestamp", messageId=msg["messageId"], kept="opt_out")
+        conn.audit("webhook.time_rejected", tenant, {"code": "bad_timestamp", "messageId": msg["messageId"],
+                                                     "providerTimeRejected": rejected})
     if opt_out:
         # a STOP is applied on every delivery and marked seen only after its revokes, so neither a crash between the
         # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);

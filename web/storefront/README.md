@@ -18,9 +18,9 @@ The storefront service ([ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-
 - The hold ends at the books side's time if that is earlier than the 30 minutes asked for.
 - Once a checkout is requested, the cart is never reset or removed: after the hold ends it answers `payment_unknown`.
 - Per store: `maxUnitsPerCart` (default 20), `maxOpenHolds` (default 20), `maxCarts` (default 1000). Carts expire after 2 hours unless they have a live hold or a checkout.
-- Delivery options come from the tenant's courier connections only. Shipping contract 0.2.0 covers Egypt and EGP; any other country or store currency is refused. A `live` connection without a passed sandbox check is left out.
-- Delivery is chosen before the order is placed. The books side gets the choice and the payment method, and returns the amount due, delivery included.
-- Cash on delivery needs a courier that supports it and a store `codMaxMinor` (the most it collects, in minor units; off when unset). The courier's support is checked again at confirmation.
+- Delivery options come from the tenant's courier connections only. Shipping contract 0.2.0 covers Egypt and EGP; any other country or store currency is refused. A `live` connection without a passed sandbox check is left out. The choice is checked again before payment.
+- A store that ships (EGP) takes no order without a delivery choice, unless `deliveryOptional` is set (shoppers may collect). Sandbox connections are offered only with `allowSandboxCouriers`. The books side gets the choice and the payment method, and returns the amount due, delivery included.
+- Cash on delivery needs at least 10 minutes of the hold left, a courier that supports it and a store `codMaxMinor` (the most it collects, in minor units; off when unset). The courier's support is checked again at confirmation.
 - An order is paid online or in cash, never both.
 - A confirmed cash order keeps its cart. Per store: `maxCodOrders` (default 20); at the limit, online payment stays open.
 - The payment session ends before the stock hold does. The redirect must be https, default port, on the store's allow-listed host.
@@ -32,12 +32,13 @@ node --test web/storefront/src/*.test.mjs
 CI runs it in `.github/workflows/web.yml`.
 
 ## Not built yet (WEB-046 stays open)
-1. Creating the shipment, label and tracking. The contract needs a signed-in human for a cash on delivery shipment (section 3), so this belongs to the merchant's side after order hand-off (WEB-049). Before real shoppers, offer `live` connections only.
-2. HTTP surface and pages. Before it is exposed: rate limits per client and per store, and a bot check at `placeOrder`. The caps above bound stock and memory, but one client can still use them all up and block other shoppers. Link to the [public pages](../public/README.md) store route.
+1. Creating the shipment, label and tracking. The contract needs a signed-in human for a cash on delivery shipment (section 3), so this belongs to the merchant's side after order hand-off (WEB-049).
+2. HTTP surface and pages. Before it is exposed: rate limits per client and per store, and a bot check at `placeOrder`; `deliveryOptions` and `chooseDelivery` call the shipping port, so they need the limit too. The caps above bound stock and memory, but one client can still use them all up and block other shoppers. Link to the [public pages](../public/README.md) store route.
 3. Durable storage and an outbox for carts and orders (state is in memory).
 4. Full schema validation of what the ports return.
 5. Releasing a hold on cancel, and reading payment status (needed before a real payments connector): until then a cart with a checkout stays locked after its hold ends, even if it was never paid, and counts toward `maxCarts` for good. A confirmed cash order is never released either: after `maxCodOrders` of them, cash on delivery answers `store_busy`, and one client can use them all up.
 6. Egypt: stays closed until its e-receipt issuer is named (ADR-0076 item 10).
+7. A cash order's stock stays held only until the 30 minutes end: this blocks real shoppers (see the gaps below).
 
 ## Contract gaps to settle before real use
 - No operation creates the engine sales order or hands the order off (needs a contract version and an ADR, record ownership S6). The checkout links the storefront's own order id as `sales_order`.

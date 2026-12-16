@@ -13,6 +13,8 @@ import { URL } from 'node:url';
 
 const HOLD_MS = 30 * 60 * 1000;
 const MARGIN_S = 60; // the payment session must end before the stock hold does
+// No operation extends a hold yet, so a cash order needs some of it left to be handled.
+const COD_MIN_HOLD_MS = 10 * 60 * 1000;
 const MAX_LINES = 50;
 const MAX_QUANTITY = 999;
 // Anonymous shoppers must not hold all stock or fill memory. A store may set its own limits
@@ -26,6 +28,7 @@ const CONNECTION_REF = /^[a-z]{2,4}_[A-Za-z0-9_-]{1,64}$/;
 const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_version', 'tenant_not_served', 'permission_denied', 'insufficient_stock']);
 
 const refuse = (code) => ({ ok: false, code });
+const copy = (confirmed) => ({ ...confirmed, amountDue: { ...confirmed.amountDue } });
 const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
 
 export function createStorefront({ stores, stock, figures, payments, shipping, now = Date.now }) {
@@ -35,6 +38,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   const storeFor = (slug) => (typeof slug === 'string' && Object.hasOwn(stores, slug) ? stores[slug] : null);
 
   const limit = (store, name) => store[name] ?? LIMITS[name];
+  // A store that ships needs a delivery choice, so it is priced in. `deliveryOptional`: collection too.
+  const needsDelivery = (store) => store.currency === SHIPPING.currency && store.deliveryOptional !== true;
   // The books side's end time once it has answered, and never later than the one we asked for.
   const holdEnd = (order) => Date.parse(order.expiresAt ?? order.input.expiresAt);
   const holdLive = (order) => Boolean(order) && now() < holdEnd(order);
@@ -90,14 +95,16 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   const usable = (store) => (c) => c?.kind === 'capability' && c.tenantId === store.tenantId
     && c.country === SHIPPING.country && SHIPPING.couriers.has(c.connectorId)
     && typeof c.connectionRef === 'string' && CONNECTION_REF.test(c.connectionRef)
-    && (c.environment === 'sandbox' || (c.environment === 'live' && c.sandboxVerified === true))
+    && ((c.environment === 'sandbox' && store.allowSandboxCouriers === true)
+      || (c.environment === 'live' && c.sandboxVerified === true))
     && typeof c.codSupported === 'boolean';
 
   // Cash on delivery is off until the store sets the most it will collect.
   const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
 
   async function couriers(store, country) {
-    if (country !== SHIPPING.country || store.currency !== SHIPPING.currency) return { error: refuse('region_unsupported') };
+    if (store.currency !== SHIPPING.currency) return { error: refuse('delivery_not_offered') };
+    if (country !== SHIPPING.country) return { error: refuse('region_unsupported') };
     try {
       const options = (await shipping.capabilities(store.tenantId)).filter(usable(store))
         .map((c) => ({ connectionRef: c.connectionRef, courier: c.connectorId, cashOnDelivery: c.codSupported && codAllowed(store) }));
@@ -114,16 +121,21 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return error ?? { ok: true, options };
   }
 
+  async function offeredChoice(store, { country, connectionRef }) {
+    const { options, error } = await couriers(store, country);
+    if (error) return { error };
+    const option = options.find((o) => o.connectionRef === connectionRef);
+    return option ? { option } : { error: refuse('delivery_unavailable') };
+  }
+
   // Chosen before the order is placed, so the books side can price it into the amount due.
   async function chooseDelivery(slug, cartId, choice) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
     if (cart.order) return refuse('cart_locked');
-    const offered = await couriers(store, choice?.country);
-    if (offered.error) return offered.error;
+    const { option, error: refused } = await offeredChoice(store, { ...choice });
+    if (refused) return refused;
     if (cart.order) return refuse('cart_locked'); // placed while we were asking
-    const option = offered.options.find((o) => o.connectionRef === choice.connectionRef);
-    if (!option) return refuse('delivery_unavailable');
     cart.delivery = { country: choice.country, connectionRef: option.connectionRef };
     return { ok: true, delivery: option };
   }
@@ -206,6 +218,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     if (ended) return ended;
     if (!cart.order) {
       if (cart.lines.size === 0) return refuse('cart_empty');
+      if (!cart.delivery && needsDelivery(store)) return refuse('delivery_not_chosen');
       const holds = [...carts.get(slug).values()].filter((c) => holdLive(c.order)).length;
       if (holds >= limit(store, 'maxOpenHolds')) return refuse('store_busy');
       const id = randomUUID();
@@ -243,6 +256,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     const holdEnds = holdEnd(order);
     try {
       if (!order.checkout) {
+        const stillOffered = cart.delivery ? await offeredChoice(store, cart.delivery) : null;
+        if (stillOffered?.error) return stillOffered.error;
         const amount = await amountDue(store, cart, order, 'online');
         if (order.cod) return refuse('cod_confirmed'); // confirmed for cash while we were asking
         const seconds = Math.floor((holdEnds - now()) / 1000) - MARGIN_S;
@@ -264,9 +279,9 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   }
 
   async function collect(slug, store, cart, order) {
-    const offered = await couriers(store, cart.delivery.country);
-    if (offered.error) return offered.error;
-    if (!offered.options.find((o) => o.connectionRef === cart.delivery.connectionRef)?.cashOnDelivery) return refuse('cod_unavailable');
+    const { option, error } = await offeredChoice(store, cart.delivery);
+    if (error) return error;
+    if (!option.cashOnDelivery) return refuse('cod_unavailable');
     let amount = null;
     try {
       amount = await amountDue(store, cart, order, 'cod');
@@ -276,19 +291,20 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     // Everything below is checked and written without an await, so nothing can slip in between.
     if (cart.order !== order || !holdLive(order)) return lapsed(cart) ?? refuse('hold_expired');
     if (order.checkout) return refuse('payment_started');
+    if (holdEnd(order) - now() < COD_MIN_HOLD_MS) return refuse('hold_ending');
     if (!amount) return refuse('total_unavailable');
     if (amount.minor > store.codMaxMinor) return refuse('cod_limit');
     const confirmed = [...carts.get(slug).values()].filter((c) => c.order?.cod).length;
     if (confirmed >= limit(store, 'maxCodOrders')) return refuse('store_busy');
     order.cod = { ok: true, orderId: order.id, amountDue: amount, holdExpiresAt: order.expiresAt };
-    return structuredClone(order.cod);
+    return copy(order.cod);
   }
 
   // The shopper pays the courier. Nothing is marked paid, and no shipment is created here.
   async function confirmCashOnDelivery(slug, cartId) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (cart.order?.cod) return structuredClone(cart.order.cod);
+    if (cart.order?.cod) return copy(cart.order.cod);
     const ended = lapsed(cart);
     if (ended) return ended;
     const order = cart.order;

@@ -6,7 +6,9 @@ import { createFakes } from './fakes.mjs';
 import { createStorefront } from './service.mjs';
 
 const load = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-const stores = load('../fixtures/stores.json');
+const fixtures = load('../fixtures/stores.json');
+// Most tests use a store that also lets shoppers collect, so an order needs no courier.
+const stores = { ...fixtures, 'demo-trading': { ...fixtures['demo-trading'], deliveryOptional: true } };
 const SLUG = 'demo-trading';
 
 function setup(overrides = {}) {
@@ -341,7 +343,7 @@ test('a region outside the shipping contract is refused', async () => {
     assert.equal((await shop.deliveryOptions(SLUG, country)).code, 'region_unsupported');
     assert.equal((await shop.chooseDelivery(SLUG, cartId, { ...BOSTA, country })).code, 'region_unsupported');
   }
-  assert.equal((await shop.deliveryOptions('demo-gifts', 'EG')).code, 'region_unsupported'); // QAR store
+  assert.equal((await shop.deliveryOptions('demo-gifts', 'EG')).code, 'delivery_not_offered'); // QAR store
   assert.equal(fakes.calls.shipping.length, 0);
 });
 
@@ -508,4 +510,52 @@ test('a cash confirmation that lands during an online request wins, and no payme
   release();
   assert.equal((await online).code, 'cod_confirmed');
   assert.equal(fakes.calls.payments.length, 0);
+});
+
+test('a store that ships takes no order without a delivery choice', async () => {
+  const fakes = createFakes({ stores: fixtures });
+  const shop = createStorefront({ stores: fixtures, ...fakes });
+  const { cartId } = shop.createCart(SLUG);
+  shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+  assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'delivery_not_chosen');
+  assert.equal(fakes.calls.stock.length, 0);
+  await shop.chooseDelivery(SLUG, cartId, BOSTA);
+  assert.equal((await shop.placeOrder(SLUG, cartId)).ok, true);
+  const gifts = shop.createCart('demo-gifts').cartId; // outside the shipping contract
+  shop.setLine('demo-gifts', gifts, 'ITEM-A', 1);
+  assert.equal((await shop.placeOrder('demo-gifts', gifts)).ok, true);
+});
+
+test('a sandbox courier is offered only where the store allows it', async () => {
+  for (const allowSandboxCouriers of [undefined, false, 'true']) {
+    const configured = { ...stores, [SLUG]: { ...stores[SLUG], allowSandboxCouriers } };
+    const shop = createStorefront({ stores: configured, ...createFakes({ stores: configured }) });
+    assert.equal((await shop.deliveryOptions(SLUG, 'EG')).code, 'shipping_unavailable');
+  }
+  const live = { ...bosta, environment: 'live', sandboxVerified: true };
+  const shop = createStorefront({ stores: fixtures, ...createFakes({ stores: fixtures }), ...couriers(live) });
+  assert.equal((await shop.deliveryOptions(SLUG, 'EG')).ok, true);
+});
+
+test('cash is not confirmed on a hold about to end', async () => {
+  const near = await delivered();
+  near.clock.t += 20 * 60 * 1000 + 1;
+  assert.equal((await near.shop.confirmCashOnDelivery(SLUG, near.cartId)).code, 'hold_ending');
+  const enough = await delivered();
+  enough.clock.t += 20 * 60 * 1000;
+  assert.equal((await enough.shop.confirmCashOnDelivery(SLUG, enough.cartId)).ok, true);
+});
+
+test('online payment is refused when the chosen courier is gone', async () => {
+  let list = [bosta];
+  const { shop, fakes, cartId } = await delivered({ shipping: { capabilities: async () => list } });
+  list = [{ ...bosta, connectionRef: 'con_new1' }];
+  assert.equal((await shop.startPayment(SLUG, cartId)).code, 'delivery_unavailable');
+  assert.equal(fakes.calls.payments.length, 0);
+});
+
+test('a failed checkout still rules out cash, because a payment session may exist', async () => {
+  const { shop, cartId } = await delivered({ payments: { createCheckout: async () => { throw new Error('reply lost'); } } });
+  assert.equal((await shop.startPayment(SLUG, cartId)).code, 'payment_unavailable');
+  assert.equal((await shop.confirmCashOnDelivery(SLUG, cartId)).code, 'payment_started');
 });

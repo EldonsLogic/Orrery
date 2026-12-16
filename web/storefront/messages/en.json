@@ -16,12 +16,15 @@
   "payment_unknown": "We cannot confirm your payment yet. Do not pay again; contact the store.",
   "payment_unavailable": "We could not open the payment page. Try again shortly.",
   "region_unsupported": "Delivery is not available from this store to this country. Delivery works within Egypt only.",
-  "shipping_unavailable": "Delivery is not available right now. Try again shortly or contact the store.",
+  "shipping_unavailable": "Delivery is not available for this store right now. Contact the store.",
   "delivery_unavailable": "This delivery option is not available. Choose another one.",
   "delivery_required": "This order has no delivery option, which cash on delivery needs. Pay online or contact the store.",
   "cod_unavailable": "Cash on delivery is not available for this order. Pay online instead.",
   "cod_limit": "This order is over the store's limit for cash on delivery. Pay online instead.",
   "cod_confirmed": "Your order is already confirmed with cash on delivery. Pay the courier when it arrives.",
-  "payment_started": "You already started paying online for this order. Finish that payment or contact the store.",
-  "total_unavailable": "We could not work out your order total. Try again shortly."
+  "payment_started": "An online payment may already have started for this order. Try paying online again or contact the store.",
+  "total_unavailable": "We could not work out your order total. Try again shortly.",
+  "delivery_not_offered": "This store does not offer delivery yet. Contact the store.",
+  "delivery_not_chosen": "Choose a delivery option before placing your order.",
+  "hold_ending": "The time we hold your items is nearly over. Wait a few minutes, then place your order again."
 }

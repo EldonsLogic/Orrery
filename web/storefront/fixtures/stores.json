@@ -6,6 +6,7 @@
     "paymentConnectionId": "conn_examplepay_1",
     "paymentHosts": ["pay.example.com"],
     "codMaxMinor": 500000,
+    "allowSandboxCouriers": true,
     "items": {
       "ITEM-A": { "name": { "ar": "قهوة محمصة", "en": "Roasted coffee" }, "unit": "pcs", "unitPriceMinor": 25000 },
       "ITEM-B": { "name": { "ar": "كوب خزفي", "en": "Ceramic cup" }, "unit": "pcs", "unitPriceMinor": 9000 }

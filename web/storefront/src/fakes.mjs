@@ -62,7 +62,7 @@ export function createFakes({ stores, stockOnHand = 10, now = Date.now, capabili
   const shipping = {
     async capabilities(tenantId) {
       calls.shipping.push(tenantId);
-      return structuredClone(capabilities[tenantId] ?? []);
+      return (capabilities[tenantId] ?? []).map((c) => ({ ...c }));
     },
   };
 

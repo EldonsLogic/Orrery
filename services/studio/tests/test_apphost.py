@@ -72,20 +72,31 @@ def test_refuses_to_bind_beyond_loopback():
         apphost.make_server(host="0.0.0.0", port=0, token=TOKEN)
 
 
-def test_interview_to_blueprint_draft(host):
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_interview_to_blueprint_draft(host, locale):
     assert draft(host) == (200, {"status": "incomplete"})
-    first = say(host, "hello")
+    first = say(host, "hello", locale=locale)
     assert "1/" in first  # the greeting is never taken as an answer
-    say(host, "Sample Trading Co. / شركة اختبار للتجارة")
-    say(host, "Saudi Arabia")
+    replies = [first, say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale),
+               say(host, "Saudi Arabia", locale=locale)]
     for i in range(150):
         if draft(host)[1]["status"] == "draft":
             break
-        say(host, "I don't know")
+        replies.append(say(host, "I don't know", locale=locale))
+    assert all(replies), "a turn was dropped by the stream's event filter"
     status, body = draft(host)
     assert status == 200 and body["status"] == "draft"
     assert body["blueprint"]["company"]["legalName"]["en"] == "Sample Trading Co."
     assert body["blueprint"]["meta"]["id"].startswith("bp-sa-")
+
+
+def test_only_the_owner_role_gets_questions_or_a_draft(host, monkeypatch):
+    other = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("accountant",))
+    monkeypatch.setattr(host.deps.verifier, "verify", lambda token, tenant: other)
+    body = json.dumps({"threadId": "th-1", "runId": "r-1", "messages": [{"id": "m", "role": "user", "content": "hi"}]})
+    _, _, raw = call(host, "POST", "/v1/agent/stream", body, headers={"Content-Type": "application/json"})
+    assert "RUN_ERROR" in raw and "TEXT_MESSAGE" not in raw
+    assert draft(host)[0] == 403
 
 
 def test_a_new_thread_resumes_without_consuming_the_message(host):

@@ -16,7 +16,7 @@ New plan row WEB-062 (Eldon approved adding it on 2026-12-16, over the plan row 
 - web/app/messages/{en,ar}.json, web/app/README.md, web/app/src/lib/live.test.tsx
 
 ## Checks
-- studio tests 115 passed, 3 skipped; web vitest and lint and typecheck pass
+- studio tests pass (every reply checked non-empty in both languages; a non-owner is refused); web vitest and lint and typecheck pass
 - Clicked through in the local browser: greeting and first question in the chat, rest of the interview driven by script, Blueprint draft rendered (Arabic, dark)
 - Security self-check: loopback bind only, Host and Origin checked, bearer token compared in constant time, fail closed, owner role required, web sends the token only to a loopback origin
 - A review by a different model is still owed

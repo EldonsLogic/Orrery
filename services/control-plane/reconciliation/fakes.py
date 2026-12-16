@@ -51,3 +51,60 @@ class FakeApprovals:
 
     def propose(self, tenant_id: str, proposal_id: str, detail: dict) -> None:
         self.proposals.setdefault((tenant_id, proposal_id), dict(detail))
+
+
+class FakeLease:
+    """In-memory lease per (tenant, provider account) with an expiry against the caller's clock."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: dict[tuple[str, str], tuple[str, int]] = {}
+        self._n = 0
+
+    def acquire(self, tenant_id: str, account: str, now: int, ttl: int) -> str | None:
+        with self._lock:
+            cur = self._held.get((tenant_id, account))
+            if cur is not None and now < cur[1]:
+                return None
+            self._n += 1
+            token = f"lease_{self._n}"
+            self._held[(tenant_id, account)] = (token, now + ttl)
+            return token
+
+    def holds(self, tenant_id: str, account: str, token: str, now: int) -> bool:
+        cur = self._held.get((tenant_id, account))
+        return cur is not None and cur[0] == token and now < cur[1]
+
+    def release(self, tenant_id: str, account: str, token: str) -> None:
+        with self._lock:
+            cur = self._held.get((tenant_id, account))
+            if cur is not None and cur[0] == token:
+                del self._held[(tenant_id, account)]
+
+
+class FakeRunLedger:
+    """In-memory per-job record of enrolment, last attempt and last success."""
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str, str], dict] = {}
+
+    def enrol(self, key: tuple[str, str, str], at: int) -> None:
+        self.rows.setdefault(key, {"enrolled_at": at, "attempt": None, "success": None})
+
+    def keys(self) -> list[tuple[str, str, str]]:
+        return list(self.rows)
+
+    def enrolled_at(self, key: tuple[str, str, str]) -> int:
+        return self.rows[key]["enrolled_at"]
+
+    def record_attempt(self, key: tuple[str, str, str], at: int) -> None:
+        self.rows[key]["attempt"] = at
+
+    def record_success(self, key: tuple[str, str, str], at: int) -> None:
+        self.rows[key]["success"] = at
+
+    def last_attempt(self, key: tuple[str, str, str]) -> int | None:
+        return self.rows[key]["attempt"]
+
+    def last_success(self, key: tuple[str, str, str]) -> int | None:
+        return self.rows[key]["success"]

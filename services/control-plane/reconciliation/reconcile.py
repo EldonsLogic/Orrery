@@ -3,7 +3,8 @@ PLT-038). Deterministic, rigid zone (ADR-0031): it decides what is proposed for 
 
 A job reads only. It writes its own journal, raises alerts and asks the approval port to open posting proposals.
 It never writes the engine, a provider, a submission attempt or a mapping, never retries, posts or reverses.
-Grace period, clock skew and alert age are founder decisions (section 8 point 1), so they have no defaults here.
+Grace period, clock skew and alert age are founder decisions (section 8 point 1), so they have no defaults here;
+the scheduler (`scheduler.py`) holds cautious placeholder defaults in its config.
 
 Not built here: approval-inbox items for `missing_at_provider`, `mismatch` and stuck unknowns (only alerts), a
 resolution entry that lets a person close a discrepancy, and section 6.5 rule 3 (rejected proposals and expiry

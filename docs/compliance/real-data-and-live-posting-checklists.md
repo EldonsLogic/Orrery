@@ -64,12 +64,12 @@ Re-sign triggers: a new pack version; a change to chart of accounts, tax codes, 
 ### Questions already waiting for this accountant
 | ID | Question | Recorded in | Must be answered before |
 |---|---|---|---|
-| X1 | Confirm Moving Average valuation and half-away-from-zero rounding | ADR-0033, BPL-028 | Real data |
+| X1 | Confirm Moving Average valuation and half-away-from-zero rounding | ADR-0033, BPL-028 | Phase 2 starts, and in any case before real data |
 | X2 | A sales return comes back at the current moving-average cost, not the delivery cost (decided, Q-514 (a)). The Saudi review 1 record states that returns reverse at the original cost (CMP-066). The founders settle the difference with the accountant and record it in an ADR beside ADR-0033 | Q-514, O6 | Stock goes live |
 | X3 | Quantities are limited to 2 decimals. Confirm this fits the business; the input guards are ERP-041 | Q-514 (b), Q-557 | Stock goes live |
-| X4 | Review the golden-path spec and engine settings | BPL-028 | Real data |
+| X4 | Review the golden-path spec and engine settings | BPL-028 | Phase 2 starts |
 | X5 | Accounting and tax terms in Arabic, and whether wording differs by market (a native Arabic speaker reviews the language) | Q-28, Q-812 | Live posting |
-| X6 | Tax and payroll maths of every component in sold scope, e-invoicing included | ADR-0031 condition 3, ADR-0042 | Real data |
+| X6 | Tax and payroll maths of every component in sold scope, e-invoicing included | ADR-0031 condition 3, ADR-0042 | Phase 2 starts, and in any case before real data |
 | X7 | Finance rows and classes of the [action-policy table](../security/action-policy-table.md), and the per-country clearance rows | SEC-019 | Live posting |
 
 On 2026-12-06 Eldon accepted [Saudi accountant review 1](ksa-accountant-review-1.md) as the accountant sign-off for its question pack. Q-819 is still open on what that means for rows like this one. The review covers the question pack only, so this draft asks for statement 1 on the exact `SA` pack version as well; the same accountant may give it.
@@ -189,7 +189,7 @@ Checklist 1 is complete and still true.
 #### Egypt
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
 |---|---|---|---|---|---|
-| EG-LP1 | E-invoicing: tenant registered with the tax authority, holds its own signing certificate, and submissions passed in the pre-production environment; e-receipts too if it sells to consumers | VERIFIED 2026-11-18: https://sdk.invoicing.eta.gov.eg/start/ , https://sdk.invoicing.eta.gov.eg/signature-creation/ , https://sdk.invoicing.eta.gov.eg/faq/ ([egypt-research](egypt-research.md) 1.2 to 1.4). Phase duty and dates `UNVERIFIED` (1.5 to 1.7) | Founder, Owner | | |
+| EG-LP1 | E-invoicing: tenant registered with the tax authority, holds its own signing certificate, and submissions passed in the pre-production environment; e-receipts too if it sells to consumers | VERIFIED 2026-11-18: https://sdk.invoicing.eta.gov.eg/start/ , https://sdk.invoicing.eta.gov.eg/signature-creation/ , https://sdk.invoicing.eta.gov.eg/faq/ ([egypt-research](egypt-research.md) 1.2 to 1.4). Phase duty and dates `UNVERIFIED` (1.5 to 1.7) | Founder, Accountant, Owner | | |
 | EG-LP2 | Whether we need an implementer licence to issue e-invoices for the tenant is answered | Tax Procedures Law 206/2020 Art. 35, VERIFIED (our reading of the Gazette scan), 2026-12-10: https://eta.gov.eg/sites/default/files/2024-03/law_no.206-2020.pdf ; licensing conditions unread ([cmp-019 Egypt and Qatar](cmp-019-egypt-qatar-ai-and-hosting-rules.md) EG11; Q-741) | Lawyer | | |
 | EG-LP3 | Books kept electronically as required and retention at least five years | Art. 38, same source as EG-LP2; place of keeping not stated there, regulations unread (EG2, EG3) | Accountant, Lawyer | | |
 | EG-LP4 | VAT and schedule tax codes and registration status confirmed for this tenant's goods and services | 14% standard rate and EGP 500,000 threshold are secondary, `UNVERIFIED`, 2026-11-18: https://taxsummaries.pwc.com/egypt/corporate/other-taxes (egypt-research 2.1 to 2.6) | Accountant | | |

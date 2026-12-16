@@ -20,7 +20,7 @@ Fixed the partner's round-1 review of PR #746 (1 High, 1 Medium, 7 Low) on the s
 
 ## Delegated tasks
 - Security review (Sonnet, different model), allowed paths read-only: 0 Blocker, 0 High, 0 Medium. Applied: role elements must be exactly `str`. Not changed (older than this PR, optional Low): `copy_component` counts files only, so many empty folders are created before `files_sha` refuses them.
-- Tests: new tests failed on the old head (14 failed, the FIFO case hung); the swap test fails or hangs against main's `scan.py`. After the fix: test_promotion.py 55 passed; full services/blueprint/tests run recorded in the PR result.
+- Tests: new tests failed on the old head (14 failed, the FIFO case hung); the swap test fails or hangs against main's `scan.py`. After the fix: test_promotion.py 55 passed; services/blueprint/tests 4151 passed; factory 406 passed; repo hygiene OK.
 
 ## Tokens or cost
 Unknown.

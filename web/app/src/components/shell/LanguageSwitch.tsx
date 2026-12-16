@@ -6,13 +6,13 @@ import { useSettings } from '../Providers';
 import styles from './Shell.module.css';
 
 /** Visible language switch (عربي / English): flips locale and direction live; Providers remembers the choice per viewer. Arabic stays the default. */
-export function LanguageSwitch() {
+export function LanguageSwitch({ always = false }: { /** Keep the segmented switch on phones (screens without an account menu). */ always?: boolean }) {
   const t = useTranslations('shell.language');
   const { locale, setLocale } = useSettings();
   const other = locales.find((l) => l !== locale) ?? locale;
   return (
     <>
-      <div role="group" aria-label={t('label')} className={styles.lang}>
+      <div role="group" aria-label={t('label')} className={always ? `${styles.lang} ${styles.langAlways}` : styles.lang}>
         {locales.map((l) => (
           <button
             key={l}

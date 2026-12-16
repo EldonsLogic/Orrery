@@ -54,12 +54,12 @@
   margin: 0;
   font-family: var(--font-heading);
   font-size: var(--text-h1-fluid);
-  line-height: 1.25;
-  font-weight: var(--text-h2-weight);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
 }
 
 :lang(ar) .title {
-  line-height: 1.5;
+  line-height: var(--text-h1-line-ar);
 }
 
 .intro {
@@ -84,9 +84,4 @@
 .link:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
-}
-
-/* The shell hides its segmented switch on phones (it moves into the account menu); signed-out screens have no menu. */
-.language > [role='group']:first-child {
-  display: inline-flex;
 }

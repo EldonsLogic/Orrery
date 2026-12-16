@@ -18,7 +18,7 @@ export type BrandedLoginProps = {
   tenantKey?: string;
   /** Starting branding, for tests and previews only. */
   initialBranding?: TenantBranding | null;
-  /** The platform lockup, shown when there is no tenant branding. */
+  /** The platform lockup, shown on the untenanted host only; tenant hosts keep the neutral fallback meanwhile. */
   platformBrand?: ReactNode;
 };
 
@@ -70,9 +70,11 @@ export function BrandBlock({ branding, platformBrand }: { branding: TenantBrandi
 
 export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBranding, platformBrand }: BrandedLoginProps) {
   const [branding, setBranding] = useState<TenantBranding | null>(sanitiseBranding(initialBranding));
+  const [platformHost, setPlatformHost] = useState(false);
 
   useEffect(() => {
     const key = tenantKey ?? tenantFromLocation(window.location);
+    setPlatformHost(!isTenantKey(key));
     if (!isTenantKey(key)) {
       setBranding(null);
       return;
@@ -81,7 +83,7 @@ export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBrandi
     port
       .load(key)
       .then((b) => live && setBranding(b && b.slug === key ? sanitiseBranding(b) : null))
-      .catch(() => live && setBranding(null)); // any failure: platform look, never a broken page
+      .catch(() => live && setBranding(null)); // any failure: neutral look, never a broken page
     return () => {
       live = false;
     };
@@ -91,7 +93,7 @@ export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBrandi
     <>
       {/* CSS built from sanitised tokens only (no `<`, quotes or braces can reach it); React would HTML-escape a text child. */}
       {branding ? <style dangerouslySetInnerHTML={{ __html: brandingCss(branding) }} /> : null}
-      <LoginForm brand={<BrandBlock branding={branding} platformBrand={platformBrand} />} tenant={branding?.slug} />
+      <LoginForm brand={<BrandBlock branding={branding} platformBrand={platformHost ? platformBrand : undefined} />} tenant={branding?.slug} />
     </>
   );
 }

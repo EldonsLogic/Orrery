@@ -53,16 +53,24 @@ describe('signed-out screens design', () => {
     }
   });
 
-  it('login fallback shows the platform lockup in place of the icon and placeholder name', () => {
-    const out = bare('en', <BrandedLogin initialBranding={null} platformBrand={lockup} />);
-    expect(out).toContain('data-testid="lockup"');
-    expect(out).not.toContain(messages.en.auth.login.platformName);
-    expect(out).not.toContain('/icons/app-icon.svg');
-  });
-
   it('a tenant login never shows the platform lockup', () => {
     const sample = fixture.tenants['sample-trading'] as TenantBranding;
     expect(bare('en', <BrandedLogin initialBranding={sample} platformBrand={lockup} />)).not.toContain('data-testid="lockup"');
+  });
+
+  it('the segmented switch is asked to stay on phones by a class, whatever the DOM order', () => {
+    const auth = readFileSync(join(__dirname, 'AuthShell.tsx'), 'utf8');
+    const css = readFileSync(join(__dirname, '../shell/Shell.module.css'), 'utf8');
+    expect(auth).toContain('<LanguageSwitch always />');
+    expect(css).toMatch(/\.lang\.langAlways\s*\{\s*display: inline-flex;/);
+    expect(readFileSync(join(__dirname, 'Auth.module.css'), 'utf8')).not.toContain(':first-child');
+  });
+
+  it('title line height comes from the h1 tokens', () => {
+    const css = readFileSync(join(__dirname, 'Auth.module.css'), 'utf8');
+    expect(css).toContain('line-height: var(--text-h1-line);');
+    expect(css).toContain('line-height: var(--text-h1-line-ar);');
+    expect(css).toContain('font-weight: var(--text-h1-weight);');
   });
 
   it('status alerts carry an icon beside their label (RULES 40)', () => {

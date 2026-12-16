@@ -26,9 +26,7 @@ export function AuthShell({ title, children, brand, tenant }: { title: string; c
         {children}
       </Card>
       {inApp ? (
-        <div className={styles.language}>
-          <LanguageSwitch />
-        </div>
+        <LanguageSwitch always />
       ) : null}
     </main>
   );

@@ -1,0 +1,39 @@
+'use client';
+
+// Host side of the payroll screens: the caller comes from the session claims, as on the record screens.
+import { useTranslations } from 'next-intl';
+import { callerOf } from '../../lib/session';
+import { useSession } from '../shell/SessionProvider';
+import { Spinner } from '../../ui';
+import { accessFor } from './access';
+import { runs } from './fixture';
+import { EgyptForms, ExportIndex, QatarWps } from './ExportViews';
+import { Payslip } from './Payslip';
+import { RunList, RunRecord } from './PayrollViews';
+
+export type PayrollScreenProps =
+  | { view: 'runs' | 'exports' | 'qatarWps' | 'egyptForms' }
+  | { view: 'run'; id: string }
+  | { view: 'payslip'; id: string; employeeId: string };
+
+export function PayrollScreen(props: PayrollScreenProps) {
+  const { session } = useSession();
+  const t = useTranslations('payroll');
+  if (session.status !== 'ready') return <Spinner label={t('loading')} />;
+  const access = accessFor(callerOf(session.claims).roleIds);
+  switch (props.view) {
+    case 'runs':
+      return <RunList access={access} rows={runs} />;
+    case 'run':
+      // Keyed by workspace and run so a local approval never carries to another run or caller.
+      return <RunRecord key={`${session.claims.tenantId}:${props.id}`} access={access} id={props.id} />;
+    case 'payslip':
+      return <Payslip access={access} runId={props.id} employeeId={props.employeeId} />;
+    case 'exports':
+      return <ExportIndex access={access} />;
+    case 'qatarWps':
+      return <QatarWps access={access} rows={runs} />;
+    case 'egyptForms':
+      return <EgyptForms access={access} rows={runs} />;
+  }
+}

@@ -1,4 +1,150 @@
 {
+  "payroll": {
+    "loading": "Loading payroll",
+    "denied": "Your role cannot see payroll. Ask the workspace owner for access.",
+    "deniedSalaries": "Your role cannot see salaries. Ask the workspace owner for access.",
+    "notFound": "This record was not found.",
+    "salariesHidden": "Salary amounts are hidden for your role.",
+    "sampleNotice": "Sample data. Nothing here pays anyone or files anything.",
+    "nav": {
+      "label": "Payroll sections",
+      "runs": "Payroll runs",
+      "exports": "Salary files and forms"
+    },
+    "market": {
+      "qa": "Qatar",
+      "eg": "Egypt"
+    },
+    "status": {
+      "draft": "Draft",
+      "awaiting_approval": "Awaiting approval",
+      "approved": "Approved",
+      "returned": "Sent back"
+    },
+    "fields": {
+      "period": "Month",
+      "market": "Country",
+      "status": "Status",
+      "people": "People",
+      "employee": "Employee",
+      "gross": "Gross pay",
+      "deductions": "Total deductions",
+      "net": "Net pay",
+      "payslip": "Payslip"
+    },
+    "runs": {
+      "title": "Payroll runs",
+      "record": "Payroll run",
+      "heading": "{market}, {period}",
+      "payDate": "Pay date {date}",
+      "lines": "People in this run",
+      "linesIn": "People in this run, amounts in {currency}",
+      "empty": "No payroll runs yet."
+    },
+    "issues": {
+      "title": "Check before approving",
+      "blocking": "Must fix",
+      "check": "Check",
+      "newJoiner": "Joined this month.",
+      "unpaidLeave": "Unpaid leave recorded this month.",
+      "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
+    },
+    "approval": {
+      "title": "Approval",
+      "preparedBy": "Prepared by {name}",
+      "approvedBy": "Approved by {name}",
+      "draft": "This run is still a draft. It comes here for approval when the preparer submits it.",
+      "ownerOnly": "Only the workspace owner can approve this run.",
+      "blocked": "Fix the items marked \"Must fix\" before approving.",
+      "approve": "Approve run",
+      "confirm": "Approve the {period} run? Check the totals and the items above first.",
+      "confirmApprove": "Yes, approve",
+      "cancel": "Cancel",
+      "sendBack": "Send back",
+      "reason": "What needs to change?",
+      "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
+      "returnedNow": "Sent back on this screen. Sample data: nobody was notified."
+    },
+    "components": {
+      "basic": "Basic salary",
+      "housing": "Housing allowance",
+      "transport": "Transport allowance",
+      "overtime": "Overtime",
+      "absence": "Unpaid absence",
+      "loan": "Loan repayment",
+      "socialInsurance": "Social insurance",
+      "salaryTax": "Salary tax"
+    },
+    "payslip": {
+      "title": "Payslip",
+      "view": "View",
+      "open": "Open the payslip of {name}",
+      "back": "Back to the {period} run",
+      "language": "Payslip language",
+      "languages": {
+        "ar": "العربية",
+        "en": "English"
+      },
+      "documentTitle": "Payslip for {period}",
+      "notFinal": "Not final: not approved yet",
+      "earnings": "Earnings ({currency})",
+      "deductions": "Deductions ({currency})",
+      "none": "None",
+      "sample": "Sample payslip with invented figures.",
+      "fields": {
+        "employee": "Employee",
+        "employeeCode": "Employee number",
+        "job": "Job title",
+        "payDate": "Pay date",
+        "nationalId": "ID number",
+        "bankAccount": "Bank account"
+      }
+    },
+    "exports": {
+      "title": "Salary files and forms",
+      "subtitle": "Built from approved payroll runs.",
+      "later": "Coming later",
+      "source": "From the approved {period} run",
+      "newer": "The {period} run is not approved yet, so it is not included.",
+      "noRun": "Approve a payroll run first.",
+      "preview": "Preview, amounts in {currency}",
+      "notConnected": "Downloading is not available on sample data.",
+      "fields": {
+        "qid": "QID",
+        "account": "Bank account",
+        "insuranceNumber": "Insurance number",
+        "insurableWage": "Insurable wage",
+        "employeeShare": "Employee share",
+        "employerShare": "Employer share",
+        "nationalId": "National ID",
+        "taxableWage": "Taxable pay",
+        "tax": "Tax withheld"
+      },
+      "qatarWps": {
+        "title": "Qatar WPS salary file",
+        "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
+        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "download": "Download salary file"
+      },
+      "egyptForms": {
+        "title": "Egypt payroll forms",
+        "body": "Figures for the social insurance filing and the salary tax return.",
+        "layout": "The official form layout is still being confirmed. Check these figures with your accountant.",
+        "insurance": "Social insurance",
+        "tax": "Salary tax",
+        "downloadInsurance": "Download insurance filing",
+        "downloadTax": "Download tax return"
+      },
+      "saudiMudad": {
+        "title": "Saudi Mudad wage file",
+        "body": "Wage file for Saudi employers."
+      },
+      "uaeWps": {
+        "title": "UAE WPS salary file",
+        "body": "Salary file for UAE employers."
+      }
+    }
+  },
   "manufacturing": {
     "loading": "Loading manufacturing",
     "denied": "Your role cannot see manufacturing. Ask the workspace owner for access.",
@@ -1840,6 +1986,7 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",

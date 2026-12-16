@@ -79,3 +79,15 @@ def test_reading_needs_no_step_up():
     svc, w, ident = build()
     ident.available = False
     assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["schema"] == "owner_approval/1"
+
+
+@pytest.mark.parametrize("decision,reason", [("reject", "not_for_us"), ("request_changes", "unclear")])
+def test_a_hint_that_passes_but_a_consumption_that_fails_seals_nothing_at_draft(decision, reason):
+    """Not forwarded (draft): the flow's own consumption is the authority; when it fails nothing is sealed (ADR-0124)."""
+    svc, w, ident = build()
+    ident.available = True          # the host's hint passed
+    claims = Claims(uses=0)         # but there is no step-up left to consume
+    assert refused(decide, svc, claims, decision, reason)[0] == "OA-003"
+    assert svc._log.read(T, BP) == ()   # nothing sealed
+    assert w.calls == []                # no gate call
+    assert svc.status(T, BP)["state"] == "awaiting"

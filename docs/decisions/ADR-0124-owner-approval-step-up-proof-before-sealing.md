@@ -21,7 +21,7 @@ DSC-009's owner approval flow sealed a decision before any step-up was checked w
 
 ## Consequences
 - Every identity adapter wired to this flow must implement `step_up_available`. An adapter without it refuses every decision, which fails closed.
-- The Q-505 identity adapter must map this method to the identity service's non-consuming check, and its `resolve(..., step_up=True)` must map to a consumed step-up (ADR-0047 F2 ticket). Neither adapter exists yet.
+- The Q-505 identity adapter must map this method to a non-consuming check of the credential that its `resolve(..., step_up=True)` consumes (the ADR-0047 F2 ticket); the next point says why `IdentityService.step_up_available` alone is not that check. Neither adapter exists yet.
 - Closing the Q-544 try-burn depends on the identity adapter: `step_up_available` must answer for the same credential the gate consumes. This is a condition on Q-505. `IdentityService.step_up_available` reads the sign-in time window, while consumption needs a single-use ticket (ADR-0047 F2), so a session with the window and no usable ticket passes the check, has its forwarded decision sealed and is refused by the gate with BS-003. Five such tries block that owner on that version (OA-007 `tries`). An adapter that cannot meet the condition requires the flow to stop counting BS-003 refusals as tries, with log growth still bounded.
 - With that condition, Q-544's blocker on the flow is closed. The host wiring (Q-505) and a real sign-in and step-up path for any screen are still open.
 

@@ -6,16 +6,20 @@ Tool and model: claude-code / claude-sonnet-5-5
 Plan IDs: LEG-019
 
 ## Summary
-One sentence on what this session achieved.
+Drafted the LEG-019 real-data entry and live-posting checklists per market and the manual accountant sign-off route. Draft only: no sign-off exists, so the row stays `doing`.
 
 ## Files touched
-- path: what changed
+- docs/compliance/real-data-and-live-posting-checklists.md: new draft
+- docs/PLAN.md: LEG-019 `todo` to `doing`
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None. The opening balance tolerance (LP6) is a proposal for the founders.
+
+## Delegations
+- Brief: the coordinator's LEG-019 task (normal). Author: Claude Sonnet 5.5. Review: Opus subagent, result recorded below.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+LEG-019: founders name accountants and counsel, accountant reviews the draft and signs per the route. Sources were reused from repo research with their original access dates and not re-opened.

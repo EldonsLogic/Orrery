@@ -154,6 +154,12 @@ def test_the_golden_exception_is_refused_for_production():
     assert all(p.startswith(f"/entities/{item}/fields/") for _, p in hits)
 
 
+@pytest.mark.parametrize("environment", ["staging", "", "Production", "dev"])
+def test_the_golden_exception_is_refused_for_an_unexpected_environment(environment):
+    hits = _golden_issues(H.mapping(), environment=environment)
+    assert {c for c, _ in hits} == {"CMP-MAP-009"}
+
+
 def test_the_golden_exception_is_refused_for_a_verified_sandbox_mapping():
     mp = H.mapping()
     mp["status"] = "verified"

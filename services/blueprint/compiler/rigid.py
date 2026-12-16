@@ -29,6 +29,7 @@ from ._deps import CONTRACTS
 from .result import Issue, ptr
 
 # (blueprintEntity, blueprintField, record, row, engineField): engine-mapping.md rule 8, dated exception.
+# Deleted (BPL-062 remaining work) once the contract example moves cost_price and selling_price to `unmapped`.
 GOLDEN_EXCEPTION = {
     ("item", "cost_price", "Item", None, "valuation_rate"),
     ("item", "selling_price", "Item Price", None, "price_list_rate"),
@@ -133,7 +134,7 @@ def _targets(em: dict, entries: dict[str, dict], i: int) -> Iterator[tuple[str, 
 
 def _excepted(em: dict, bound: dict[str, set[str]], bp_field: str | None, record: str | None, row: str | None,
               field: str, mapping: dict, environment: str) -> bool:
-    return (mapping["status"] == "draft" and environment != "production" and "concepts" not in em
+    return (mapping["status"] == "draft" and environment == "sandbox" and "concepts" not in em
             and em["blueprintEntity"] not in bound and "parent" not in em
             and (em["blueprintEntity"], bp_field, record, row, field) in GOLDEN_EXCEPTION)
 

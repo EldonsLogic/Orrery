@@ -54,3 +54,15 @@ export function createFakeFeed() {
   };
   return feed;
 }
+
+/** The port the mounted view uses until the gateway cookie session exists (Q-270 item 5): replays `fixtureFrames`
+ * and stays open. Synthetic data only, no network. */
+export function createFixturePort(frames: unknown[] = fixtureFrames): UpdatesPort {
+  return {
+    open(_request, on) {
+      let open = true;
+      queueMicrotask(() => frames.forEach((f) => open && on.frame(f)));
+      return () => void (open = false);
+    },
+  };
+}

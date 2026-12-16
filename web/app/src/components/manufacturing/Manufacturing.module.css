@@ -25,7 +25,7 @@
   border-block-end: var(--focus-ring-width) solid transparent;
 }
 
-.tab[aria-current='page'] {
+.tab[aria-current] {
   color: var(--color-text);
   border-block-end-color: var(--color-primary);
 }

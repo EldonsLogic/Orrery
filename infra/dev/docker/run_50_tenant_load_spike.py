@@ -46,6 +46,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DOCKER_DIR = Path(__file__).resolve().parent
 DEFAULT_COMPOSE_FILE = DOCKER_DIR / "docker-compose.dev.yml"
+# ERP-039: the one tenant id rule, loaded by provisioning; appended so nothing there shadows another module.
+sys.path.append(str(DOCKER_DIR.parents[2] / "scripts"))
+from provision_tenant_site import _TENANT_ID_RULE  # noqa: E402
 
 SAFE_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 SAFE_SITE_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*\.localhost$")
@@ -85,6 +88,14 @@ def site_names_for_count(count: int, prefix: str = "load") -> List[str]:
     if not re.fullmatch(r"[a-z0-9-]+", prefix):
         raise ValueError(f"Invalid site prefix: {prefix!r}")
     return [validate_site_name(f"{prefix}-{idx:03d}.localhost") for idx in range(1, count + 1)]
+
+
+def tenant_id_for_site(site_name: str) -> str:
+    """`load-001.localhost` -> `t_load_001`; refuses a site whose id the ERP-039 rule refuses."""
+    tenant_id = "t_" + site_name.split(".", 1)[0].replace("-", "_")
+    if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
+        raise ValueError(f"Site {site_name!r} gives the invalid tenant id {tenant_id!r}")
+    return tenant_id
 
 
 def db_name_for_site(site_name: str) -> str:
@@ -250,7 +261,7 @@ def _provision_template_site(
         compose_file,
         "engine",
         "sh", "-ec", script, "erp002_template",
-        site_name, db_name, site_name.split(".")[0],
+        site_name, db_name, tenant_id_for_site(site_name),
         env_overrides={
             "DB_ROOT_PASSWORD": db_root_password,
             "ADMIN_PASSWORD": admin_password,
@@ -312,7 +323,7 @@ def _clone_single_site(
 ) -> float:
     t0 = time.perf_counter()
     db_password = secrets.token_urlsafe(24)
-    tenant_id = site_name.split(".")[0]
+    tenant_id = tenant_id_for_site(site_name)
 
     already_populated = False
     if skip_existing_db:

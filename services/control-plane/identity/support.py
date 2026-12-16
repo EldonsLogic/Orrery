@@ -1,10 +1,16 @@
 """Staff just-in-time support grants (ADR-0007 item 7; PLT-019 and SEC-008 build
 the screens). A staff member requests access to one tenant with a reason, scope
-and duration; an owner or admin of that tenant approves with a fresh MFA
-step-up; the grant expires on its own. Staff never approve, and nobody approves
+and duration; an owner or admin of that tenant approves with a single-use
+step-up ticket bound to that grant (SEC-026, ADR-0047 F2); the grant expires on
+its own. Staff never approve, and nobody approves
 a grant for themselves. Every step lands in the tenant-visible audit."""
 
+import hashlib
+import json
+import re
 import secrets
+import unicodedata
+from typing import Callable, Optional
 
 from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
@@ -16,6 +22,59 @@ MAX_SUPPORT_SECONDS = 4 * 3600
 MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
+APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
+# A reason holds only what the approver can read (M1, SEC-026): letters, marks,
+# numbers, punctuation, symbols, the plain and the non-breaking space, and the
+# marks used in ordinary Arabic typing (ZWNJ, ZWJ, LRM, RLM, ALM). Every other
+# format, control, separator, private-use, surrogate or unassigned character is refused.
+_REASON_CATEGORIES = ("L", "M", "N", "P", "S")
+_REASON_EXTRA = frozenset("\u0020\u00a0\u200c\u200d\u200e\u200f\u061c")
+# default-ignorable characters outside the format class and blank glyphs: they
+# render as nothing or as an empty box
+_INVISIBLE = frozenset(map(chr, [0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0,
+                                 0x2800, 0xFFFC, 0x13441, 0x13442, 0x16FE4, 0x1D159,
+                                 *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
+                                 *range(0xE0100, 0xE01F0)]))
+_SCOPE_ITEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")  # a plain permission id
+
+
+def support_grant_digest(grant: SupportGrant) -> str:
+    """SHA-256 (hex) of what the approver is shown and agrees to: the grant id, the
+    staff member, the tenant, the reason, the scope, the request time and the
+    duration. The client computes it from the grant it displays, to mint the
+    ticket; `approve` recomputes it from the stored grant, never from the caller.
+
+    Exact encoding: the JSON array
+    `["support.grant/v1", grant_id, staff_id, tenant_id, reason, [scope...],
+    requested_at, duration]` with no whitespace (separators `,` and `:`), non-ASCII
+    text written as raw UTF-8 (`ensure_ascii=False`), the scope items sorted by code
+    point, `requested_at` and `duration` as JSON integers; the hash is over the UTF-8
+    bytes. A fixed example with Arabic text is pinned in
+    `tests/identity/test_sec026_stepup_approvals.py::test_digest_fixed_vector`."""
+    body = ["support.grant/v1", grant.grant_id, grant.staff_id, grant.tenant_id, grant.reason,
+            sorted(grant.scope), grant.requested_at, grant.duration]
+    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _reason_ok(text: str) -> bool:
+    """`text` (already stripped) is made only of characters the approver can see,
+    plus spaces and the Arabic typing marks in `_REASON_EXTRA`, and holds at least
+    one visible letter, number, punctuation mark or symbol. So no control, bidi
+    override, tag, zero-width space, line or paragraph separator, private-use,
+    surrogate (the digest stays computable) or unassigned character gets through."""
+    first = next((ch for ch in text if ch not in _REASON_EXTRA), "")
+    if first and unicodedata.category(first)[0] == "M":
+        return False  # a leading mark would join the text shown before the reason
+    visible = False
+    for ch in text:
+        if ch in _REASON_EXTRA:
+            continue
+        cat = unicodedata.category(ch)
+        if cat[0] not in _REASON_CATEGORIES or ch in _INVISIBLE:
+            return False
+        visible = visible or cat[0] != "M"
+    return visible
 
 
 def _pending_live(grant, now) -> bool:
@@ -30,8 +89,12 @@ def _staff_claims(claims, now) -> AccessClaims:
 
 
 class SupportGrantService:
-    def __init__(self, identity: IdentityService):
+    def __init__(self, identity: IdentityService,
+                 step_up: Optional[Callable[..., None]] = None):
+        """`step_up` is `MfaService.redeem_step_up` (claims, ticket, action, target,
+        digest). Without it every approval is refused (IDN-064, fail closed)."""
         self.idn = identity
+        self._step_up = step_up
 
     def _live_staff(self, claims) -> AccessClaims:
         """Re-check the staff identity on every call, even after verify_staff_human_token:
@@ -61,10 +124,10 @@ class SupportGrantService:
         with self.idn.decision("support.request", Realm.STAFF, None, tenant_id) as ctx:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
-            if (not isinstance(reason, str) or not reason.strip()
-                    or len(reason) > MAX_REASON_LEN
+            reason = reason.strip() if isinstance(reason, str) else None
+            if (not reason or len(reason) > MAX_REASON_LEN or not _reason_ok(reason)
                     or not isinstance(scope, frozenset) or not scope
-                    or not all(isinstance(s, str) and s for s in scope)
+                    or not all(isinstance(s, str) and _SCOPE_ITEM.fullmatch(s) for s in scope)
                     or isinstance(duration, bool) or not isinstance(duration, int)
                     or not 0 < duration <= MAX_SUPPORT_SECONDS):
                 raise IdentityError("IDN-043")
@@ -74,13 +137,18 @@ class SupportGrantService:
             # count and insert in one atomic repository step, so concurrent requests
             # cannot each see room under the cap
             if not self.idn.repo.put_grant_if_under_cap(
-                    SupportGrant(grant_id, staff.subject, tenant_id, reason.strip(), scope,
+                    SupportGrant(grant_id, staff.subject, tenant_id, reason, scope,
                                  now, duration), MAX_PENDING, now, PENDING_TTL):
                 raise IdentityError("IDN-045")
             return grant_id
 
-    def approve(self, approver: AccessClaims, grant_id: str) -> SupportGrant:
-        """`approver` is a verified customer token for the grant's tenant."""
+    def approve(self, approver: AccessClaims, grant_id: str,
+                step_up_ticket: Optional[str] = None) -> SupportGrant:
+        """`approver` is a verified customer token for the grant's tenant.
+        `step_up_ticket` comes from `MfaService.step_up_for(approver, code,
+        APPROVE_ACTION, grant_id, support_grant_digest(grant))` and is spent here,
+        once, after the role checks: a missing, reused, expired or otherwise bound
+        ticket is IDN-065 and approves nothing."""
         with self.idn.decision("support.approve", Realm.CUSTOMER, None,
                                self._tenant(grant_id), grant_id) as ctx:
             now = self.idn.now()  # one clock read for the TTL check and the approval
@@ -102,7 +170,12 @@ class SupportGrantService:
                 raise IdentityError("IDN-041")
             if not is_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
                 raise IdentityError("IDN-040")
-            self.idn.require_step_up(approver)
+            if self._step_up is None:
+                raise IdentityError("IDN-064")
+            # only a redeemer that returns None (and does not raise) approves
+            if self._step_up(approver, step_up_ticket, APPROVE_ACTION, grant_id,
+                             support_grant_digest(grant)) is not None:
+                raise IdentityError("IDN-064")
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(

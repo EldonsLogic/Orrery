@@ -56,10 +56,12 @@ class PinMover(Protocol):
         """The version of the tenant's current pin, read live from the registry, or None."""
 
     def check_upgrade(self, request_id: str, *, tenant_id: str, country: str, target_version: str,
-                      content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict) -> dict:
-        """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). Returns {"status": "moved" |
+                      content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict,
+                      expected_version: Optional[str] = None) -> dict:
+        """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). The pin moves only when it is
+        still on `expected_version` (the version the scheduler recorded, compare-and-set in the same write). Returns {"status": "moved" |
         "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
-        the pin did not move. It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
+        the pin did not move; a refusal may carry `code` and `permanent` (the same call can never pass). It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
         the scheduler also holds with `tenant_ahead` before asking."""
 
     def rollback(self, request_id: str, *, tenant_id: str, country: str, to_version: str, expected_version: str,
@@ -69,3 +71,36 @@ class PinMover(Protocol):
         the floor of the published index, as its own check; the scheduler checks the same before each roll-back
         move and never asks for one that is not allowed. Returns {"status": "moved" | "current", "pinSeq",
         "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""
+
+
+class IndexHistory(Protocol):
+    """Verified country indexes (CMP-047 `PinRegistry`)."""
+
+    def latest_index(self, country: str) -> Optional[bytes]:
+        """Payload bytes of the newest verified index, or None."""
+
+    def index_at(self, country: str, index_seq: int) -> Optional[bytes]:
+        """Payload bytes of the verified index at `index_seq`, or None."""
+
+
+class PinStore(Protocol):
+    """The tenant registry's rows, current pins, floors and pin request ids (CMP-047). Every put is an atomic
+    compare-and-set; raise on a conflict."""
+
+    def get_row(self, tenant_id: str, country: str) -> Optional[dict]: ...
+    def list_rows(self, country: str) -> list: ...
+    def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
+    def get_floor(self, country: str, key_env: str) -> Optional[dict]: ...
+    def get_request(self, request_id: str) -> Optional[tuple]:
+        """(fingerprint, result) of a committed pin move, or None."""
+
+    def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
+                   request_id: str, fingerprint: str, result: dict) -> None:
+        """Write the new pin, the row (its `pinSeq` and `rowSeq`) and the request in one atomic write, only when the
+        row's `rowSeq` still equals `expected_row_seq` and the request id is new."""
+
+    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
+        """0 for a first row."""
+
+    def put_floor(self, country: str, key_env: str, expected_floor_seq: int, floor: dict) -> None:
+        """0 for a first floor."""

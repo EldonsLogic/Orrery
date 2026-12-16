@@ -138,8 +138,8 @@ class FakePinMover:
         return copy.deepcopy(out)
 
     def check_upgrade(self, request_id, *, tenant_id, country, target_version, content_digest, publish_id,
-                      schedule_ref, actor, approval):
-        return self._run(request_id, tenant_id, "upgrade", target_version, scheduleRef=schedule_ref,
+                      schedule_ref, actor, approval, expected_version=None):
+        return self._run(request_id, tenant_id, "upgrade", target_version, expected_version, scheduleRef=schedule_ref,
                          approval=copy.deepcopy(approval),
                          country=country, contentDigest=content_digest, publishId=publish_id, actor=actor)
 
@@ -147,3 +147,100 @@ class FakePinMover:
         return self._run(request_id, tenant_id, "rollback", to_version, expected=expected_version,
                          scheduleRef=schedule_ref,
                          country=country, approval=copy.deepcopy(approval), actor=actor)
+
+
+class FakeIndexHistory:
+    """Verified country indexes by (country, indexSeq); `latest_index` is the highest seq (tests only)."""
+
+    def __init__(self, indexes: dict):
+        self.indexes, self.boom = dict(indexes), False
+
+    def put(self, idx):
+        self.indexes[(idx["countryCode"], idx["indexSeq"])] = idx
+
+    def latest_index(self, country):
+        if self.boom:
+            raise OSError("store down")
+        seqs = [s for (c, s) in self.indexes if c == country]
+        return canonical(self.indexes[(country, max(seqs))]) if seqs else None
+
+    def index_at(self, country, index_seq):
+        if self.boom:
+            raise OSError("store down")
+        i = self.indexes.get((country, index_seq))
+        return None if i is None else canonical(i)
+
+
+class FakePinStore:
+    """Registry rows, current pins and floors with compare-and-set writes. `on_commit` / `on_put_row` run once just
+    before a write (something else commits first); `lose_answer` applies a pin commit then raises."""
+
+    def __init__(self):
+        self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
+        self.on_commit = self.on_put_row = None
+        self.lose_answer = self.fail_commit = self.fail_reads_after_commit = self.commit_tried = False
+
+    def get_row(self, tenant_id, country):
+        return copy.deepcopy(self.rows.get((tenant_id, country)))
+
+    def list_rows(self, country):
+        return [copy.deepcopy(r) for (t, c), r in sorted(self.rows.items()) if c == country]
+
+    def get_pin(self, tenant_id, country):
+        return copy.deepcopy(self.pins.get((tenant_id, country)))
+
+    def get_floor(self, country, key_env):
+        return copy.deepcopy(self.floors.get((country, key_env)))
+
+    def get_request(self, request_id):
+        if self.fail_reads_after_commit and self.commit_tried:
+            raise OSError("store down")
+        r = self.requests.get(request_id)
+        return None if r is None else (r[0], copy.deepcopy(r[1]))
+
+    def seed_pin(self, tenant_id, country, pack_id, version, content_digest, publish_id):
+        """Tests only: put a current store pin directly (no audit, no checks)."""
+        seq = self.pins.get((tenant_id, country), {}).get("pinSeq", 0) + 1
+        self.pins[(tenant_id, country)] = {
+            "v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store", "countryCode": country,
+            "packId": pack_id, "version": version, "contentDigest": content_digest, "publishId": publish_id,
+            "indexSeqAtPin": 1, "pinSeq": seq, "changeKind": "initial",
+            "changedBy": {"actorKind": "service", "subject": "svc:seed", "tokenId": "tok:seed"},
+            "approval": {"kind": "accountant_boundary", "ref": "appr:seed", "scheduleRef": "sched:seed"},
+            "changedAt": "2030-01-01T00:00:00Z", "auditId": "audit:seed"}
+        self.rows[(tenant_id, country)]["pinSeq"] = seq
+
+    @staticmethod
+    def _hook(owner, name):
+        hook = getattr(owner, name)
+        if hook:
+            setattr(owner, name, None)
+            hook()
+
+    def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result):
+        self._hook(self, "on_commit")
+        self.commit_tried = True
+        if self.fail_commit:
+            raise OSError("store down")
+        cur = self.rows.get((tenant_id, country))
+        if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests:
+            raise RuntimeError("conflict")
+        self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
+        self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+        self.commits += 1
+        if self.lose_answer:
+            self.lose_answer = False
+            raise TimeoutError("lost answer")
+
+    def put_row(self, tenant_id, country, expected_row_seq, row):
+        self._hook(self, "on_put_row")
+        cur = self.rows.get((tenant_id, country))
+        if (cur["rowSeq"] if cur else 0) != expected_row_seq:
+            raise RuntimeError("conflict")
+        self.rows[(tenant_id, country)] = copy.deepcopy(row)
+
+    def put_floor(self, country, key_env, expected_floor_seq, floor):
+        cur = self.floors.get((country, key_env))
+        if (cur["floorSeq"] if cur else 0) != expected_floor_seq:
+            raise RuntimeError("conflict")
+        self.floors[(country, key_env)] = copy.deepcopy(floor)

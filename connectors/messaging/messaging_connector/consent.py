@@ -169,7 +169,8 @@ class ConsentLedger:
         if rec["state"] == "revoked" and rec.get("providerSentAt", "absent") is None:
             # rule 30: a null time only on a revoke whose source is an undated SMS message, or (0.2.0) an opt-out
             # of any channel whose provider time was missing or malformed
-            undated = source is not None and source["providerSentAt"] is None and (
+            undated = source is not None and source.get("messageId") == rec.get("sourceMessageId") and (
+                source["providerSentAt"] is None) and (
                 source["channel"] == "sms" or "providerTimeRejected" in source)
             if not undated:
                 raise Refused("null_time_from_dated_source")

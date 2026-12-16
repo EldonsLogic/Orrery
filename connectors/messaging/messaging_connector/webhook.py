@@ -110,10 +110,12 @@ def _wa_change(change):
         is_text = m.get("type") == "text" and isinstance(m.get("text"), dict)
         text = _clean(m["text"].get("body")) if is_text else None
         label, payload = _wa_button(m)
-        ctype = "text" if is_text else "button_reply" if isinstance(label, str) else "unsupported"
+        is_button = isinstance(label, str) or isinstance(payload, str)   # a payload alone still revokes (review M1)
+        ctype = "text" if is_text else "button_reply" if is_button else "unsupported"
         yield {"type": "message", "account": account, "eventId": _clean(m.get("id")),
                "providerMessageId": _clean(m.get("id")), "from": _clean(m.get("from")), "raw": m.get("timestamp"),
-               "text": text if is_text else label if ctype == "button_reply" else None, "contentType": ctype,
+               "text": text if is_text else (label if isinstance(label, str) else "") if is_button else None,
+               "contentType": ctype,
                "payload": payload if ctype == "button_reply" else None}
     for st in v.get("statuses", []) if isinstance(v.get("statuses"), list) else []:
         if not isinstance(st, dict):
@@ -132,13 +134,21 @@ def _wa_button(m):
     (None, None). The list reply's description is never read."""
     if m.get("type") == "button" and isinstance(m.get("button"), dict):
         b = m["button"]
-        return _clean(b.get("text")), _clean(b.get("payload")) if isinstance(b.get("payload"), str) else None
+        return (_clean(b.get("text")) if isinstance(b.get("text"), str) else None,
+                _clean(b.get("payload")) if isinstance(b.get("payload"), str) else None)
     it = m.get("interactive") if m.get("type") == "interactive" else None
     kind = it.get("type") if isinstance(it, dict) else None
     if kind in ("button_reply", "list_reply") and isinstance(it.get(kind), dict):
         r = it[kind]
-        return _clean(r.get("title")), _clean(r.get("id")) if isinstance(r.get("id"), str) else None
+        return (_clean(r.get("title")) if isinstance(r.get("title"), str) else None,
+                _clean(r.get("id")) if isinstance(r.get("id"), str) else None)
     return None, None
+
+
+def _quick_reply_payload(msg):
+    """A Messenger quick reply's business-set payload: scanned for opt-out only, never stored (review M2)."""
+    qr = msg.get("quick_reply")
+    return _clean(qr["payload"]) if isinstance(qr, dict) and isinstance(qr.get("payload"), str) else None
 
 
 def _page_item(m):
@@ -153,7 +163,7 @@ def _page_item(m):
         yield {"type": "message", "account": account, "eventId": _clean(msg.get("mid")),
                "providerMessageId": _clean(msg.get("mid")), "from": sender, "raw": m.get("timestamp"),
                "text": _clean(msg.get("text")) if has_text else None,
-               "contentType": "text" if has_text else "unsupported"}
+               "contentType": "text" if has_text else "unsupported", "optOutOnly": _quick_reply_payload(msg)}
     elif isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
         for mid in m["delivery"]["mids"]:
             mid = _clean(mid)
@@ -331,6 +341,9 @@ def _content(ev, cap, opt_in_keywords):
     revoke but never grant; its payload or reply id is scanned for opt-out too (0.2.0, ADR-0123)."""
     if ev["contentType"] == "text" and isinstance(ev.get("text"), str):
         text, flags, chash, matched = sanitise(ev["text"], cap["maxTextLength"], opt_in_keywords)
+        if isinstance(ev.get("optOutOnly"), str) and "opt_out_keyword" in sanitise(ev["optOutOnly"], 256)[1]:
+            flags = [f for f in flags if f != "opt_in_keyword"] + ["opt_out_keyword"] * ("opt_out_keyword" not in flags)
+            matched = None   # a STOP payload wins over an opt-in text: the message revokes and never grants
         return {"type": "text", "text": text, "contentHash": chash, "flags": flags, "dataClass": "C3"}, matched
     if ev["contentType"] == "button_reply" and isinstance(ev.get("text"), str):
         text, flags, chash, _ = sanitise(ev["text"], cap["maxTextLength"])
@@ -338,8 +351,7 @@ def _content(ev, cap, opt_in_keywords):
         if isinstance(ev.get("payload"), str):
             payload, pflags, _, _ = sanitise(ev["payload"], 256)
             content["payload"] = payload
-            if "opt_out_keyword" in pflags and "opt_out_keyword" not in flags:
-                flags.append("opt_out_keyword")
+            flags.extend(f for f in pflags if f not in flags)   # every payload flag is kept (review L3)
         return content, None
     return {"type": "unsupported", "contentHash": sanitise("", 1)[2], "flags": [], "dataClass": "C3"}, None
 

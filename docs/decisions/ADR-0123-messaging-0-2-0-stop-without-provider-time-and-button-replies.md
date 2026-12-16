@@ -29,8 +29,9 @@ Sources, accessed 2026-12-16:
      - its first-receipt evidence is kept as long as the contact's consent records (rule 37), so a replay after dedup expiry compares as old.
    - It never opens or extends a window (rule 24 is unchanged) and never grants (rule 18 needs a dated source).
 2. **Button replies.** A new `content.type`, `button_reply`, covers WhatsApp `type: button` (`button.text`, `button.payload`) and `type: interactive` with `button_reply` (`title`, `id`) or `list_reply` (`title`, `id`).
+   - A reply with a payload or id but no label is still a `button_reply`, with empty `text`, so its payload is still scanned.
    - What is stored: `text` holds the sanitised label, and the optional `payload` field (at most 256 characters, allowed only on a `button_reply`) holds the sanitised payload or reply id.
-   - What is scanned: the label and the payload or id are both scanned for opt-out words, and a match on either revokes. This is deliberate. A STOP button labelled "No more offers" with payload `STOP` still revokes, and a label is what the contact actually tapped.
+   - What is scanned: the label and the payload or id are both scanned. Every flag of either is kept (never `opt_in_keyword`), and an opt-out match on either revokes. This is deliberate. A STOP button labelled "No more offers" with payload `STOP` still revokes, and a label is what the contact actually tapped.
    - What is ignored: `list_reply.description` is never scanned or stored.
    - Button replies are scanned whatever `inboundContent` says, because they are a revoke path.
 3. **A button never creates consent.** Three layers enforce this:
@@ -38,7 +39,7 @@ Sources, accessed 2026-12-16:
    - The schema forbids the `opt_in_keyword` flag on a `button_reply`.
    - Rule 18, and the ledger's keyword binding, refuse a keyword grant whose source message is not `content.type: text`.
 4. **Messenger.**
-   - Quick replies arrive as text with `message.quick_reply.payload`, so they are already scanned as text. Messenger keyword grants stay refused, because a Messenger contact has no number country.
+   - Quick replies arrive as text with `message.quick_reply.payload`, so the text is scanned as text. The payload is scanned for opt-out only and is not stored; a STOP payload revokes, and the message then never grants. Messenger keyword grants stay refused, because a Messenger contact has no number country.
    - Postbacks (`messaging_postbacks`) are not accepted in 0.2.0 and stay MSG-013. The postbacks page shows `timestamp` as a quoted 10-digit string, described as the time the notification was sent. That conflicts with the Messenger `integer_13_digits` format, and it is UNVERIFIED which is right.
 5. **Version.** connector-messaging goes from 0.1.0 to 0.2.0, a minor bump. Because the major is 0, it can break consumers:
    - a consumer that assumes `content.type` is only `text` or `unsupported`;
@@ -62,6 +63,9 @@ Sources, accessed 2026-12-16:
 ## Consequences
 - Contract: [connector-messaging.md](../../contracts/connector-messaging.md) and [its schema](../../contracts/connector-messaging.schema.json) 0.2.0 (rules 18, 27, 30 and 37 amended in place, so the rule indexes are unchanged). The tests are `contracts/tests/test_messaging_rules.py` (the `test_v020_*` cases).
 - Connector (DSC-024): `connectors/messaging/messaging_connector/webhook.py` (`_wa_button`, `_content`, the rejected-time path) and `consent.py` (rule 30 and the keyword binding). The tests are the `test_v020_*` cases in `connectors/messaging/tests/test_msg_refusals.py`.
+- Over-revoke by design: a business id such as `cancel`, `end` or `quit` on a button revokes every purpose on the channel and marketing on every other channel, as the same word typed would. Tenants should not use opt-out words as button ids for other actions (a template check belongs to the template row).
+- `contentHash`, and so a revoke's `evidenceHash`, covers the sanitised label or text only (rule 42), not the payload that may have triggered the STOP; the payload stays on the message for a button reply.
+- Security review (Sonnet 5.5) of 5ae5d925: two Medium findings (a button with no label lost its STOP; a Messenger quick-reply payload was not scanned) and two Lows (payload flags dropped; rule 30 did not check that the source is the record's `sourceMessageId`) are fixed with tests. Open Lows: `first_receipt_for` is not keyed by tenant; a well-formed but impossible provider time counts as the provider's; a provider clock ahead of ours, within the 300 s skew, can order an opt-in just before a STOP after it.
 - Still open: Messenger postbacks; the MT-17 hold for stop-like text that is not an exact opt-out word (Q-MT-9); provider-block revoke events.
 - Extends [ADR-0078](ADR-0078-messaging-and-sms-connector.md) without editing it.
 

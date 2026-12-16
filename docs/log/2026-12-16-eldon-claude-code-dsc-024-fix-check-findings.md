@@ -44,3 +44,11 @@ Unknown.
 - Tests first: the `test_v020_*` contract and connector cases failed before the change. Afterwards, `contracts/tests` and the connector tests: 1547 passed. `check_contracts.py`, `check_docs.py` and `check_repo_hygiene.py` passed.
 - Sources: Meta webhook references for button, interactive, messages and messaging_postbacks (accessed 2026-12-16; URLs in the contract, section 8, and in the ADR).
 - The partner's APPROVE at d370bd74 no longer covers the head: the contract and a shared path changed.
+- Security review (RULES 42) by Sonnet 5.5 of d370bd74..5ae5d925, which also covers d370bd74's STOP-lift logic; it judged that logic sound. Blocker 0, High 0. Fixed with tests:
+  - M1: a button with no label now still revokes.
+  - M2: a Messenger quick-reply payload is now scanned for opt-out.
+  - L3: payload flags are kept.
+  - L5: rule 30 now checks the source's messageId.
+  - L4 (over-revoke from business ids) is recorded in ADR-0123.
+- Still open (Low): `first_receipt_for` is not keyed by tenant; a well-formed but impossible provider time counts as real; provider clock skew of up to 300 s around a STOP lift.
+- After the fixes, `contracts/tests` and the connector tests: 1552 passed.

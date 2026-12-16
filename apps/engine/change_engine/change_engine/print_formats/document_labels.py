@@ -58,6 +58,12 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     # ERP-025: the Arabic follows the trading Blueprint fixture's name for the record.
     "delivery_note_title": ("إذن تسليم", "Delivery Note"),
     "delivery_note_number": ("رقم إذن التسليم", "Delivery Note Number"),
+    # CMP-046, UAE tax invoice. The Arabic title, TRN and supply-date terms are the words of the
+    # Arabic Cabinet Decision 52/2017 Art. 59 (MoF consolidated text, accessed 2026-12-16); they
+    # still wait for the native review like every label here.
+    "uae_tax_invoice_title": ("فاتورة ضريبية", "Tax Invoice"),
+    "trn": ("رقم التسجيل الضريبي", "TRN"),
+    "supply_date": ("تاريخ التوريد", "Date of Supply"),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

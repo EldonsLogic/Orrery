@@ -220,3 +220,13 @@ def test_non_human_user_cannot_lift_a_bounce():
     s.users[(T, "usr_bot")] = {"human": False}
     with pytest.raises(LiftRefused):
         do_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_bot", liftConsentRef=None))
+
+
+@pytest.mark.parametrize("missing", ["kind", "suppressionId", "providerSync"])
+def test_stored_lift_missing_required_fields_is_not_honoured_on_read(missing):
+    e = entry("hard_bounce")
+    s = store_with(e)
+    row = lift(e, liftBasis="address_reverified", liftedBy="usr_sender", liftConsentRef=None)
+    del row[missing]
+    s.suppressions.append(row)  # reached the store without record_lift
+    assert send_code(s) == "EML-005"

@@ -395,13 +395,14 @@ def _process(ctx, ev, dkey):
                            c.get("purpose"), c.get("status"), c.get("capturedBy"))
                        == (tenant, contact_ref, "email", cty, "marketing", "granted", "contact")]
             return bool(opt_ins) and occurred < max(opt_ins)
-        countries = [cty for cty in countries if not stale(cty)]
-        if not countries:
+        if stale(country):  # contract 5.3: judged on the contact's current country, which gates everything
             _audit(ctx, dkey, "stale_revoke")  # a late revoke never cancels the contact's newer opt-in
             return
+        countries = [cty for cty in countries if not stale(cty)]
     suffix = dkey[len("sha256:"):][:32]
     event = {"kind": "delivery_event", "tenantId": tenant, "eventId": "eev_" + suffix, "connectionRef": connection,
-             "sendRef": sent["sendRef"], "contactRef": contact_ref, "providerMessageId": ev["providerMessageId"],
+             "sendRef": sent["sendRef"], "contactRef": contact_ref,
+             "providerMessageId": ev["providerMessageId"] or sent.get("providerMessageId"),
              "eventType": etype, "providerOccurredAt": _iso(occurred or now), "trust": "untrusted",
              "webhook": {"signatureVerified": True, "scheme": ctx["scheme"], "providerEventId": ev["providerEventId"],
                          "dedupKey": dkey, "receivedAt": _iso(now)}}
@@ -417,6 +418,9 @@ def _process(ctx, ev, dkey):
             refs = [_revoke(store, tenant, contact_ref, cty, revoked_by, "cns_" + suffix + ("" if i == 0 else "_" + cty),
                             now) for i, cty in enumerate(countries)]
             event["consentRevocationRef"] = refs[0]
+    if event["providerMessageId"] is None:  # an unbound claim, no message id anywhere: no valid delivery_event
+        _audit(ctx, dkey, "applied_without_message_id", alert=True)
+        return
     if not any(e.get("eventId") == event["eventId"] and e.get("tenantId") == tenant for e in store.rows("delivery_events")):
         store.append("delivery_events", {k: v for k, v in event.items() if v is not None})
     _audit(ctx, dkey, "applied")  # one audit record per applied webhook event (contract section 12, review L5)
@@ -447,7 +451,8 @@ def _unrecorded_send(ctx, ev, dkey):
         pool = [(k[0], c) for k, c in store.items("recipient_claims")
                 if isinstance(c, dict) and c.get("connectionRef") == connection and c.get("providerMessageId") is None]
         if no_id:
-            pool += [(k[0], dict(c, connectionRef=k[1])) for k, c in store.items("provider_messages") if k[1] == connection]
+            pool += [(k[0], dict(c, connectionRef=k[1], providerMessageId=k[2]))
+                     for k, c in store.items("provider_messages") if k[1] == connection]
         for owner, c in pool:
             if owner != tenant or (c.get("addressHashKeyId"), c.get("addressHash")) not in hashes:
                 continue

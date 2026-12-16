@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 LIFT_BASIS = {"hard_bounce": "address_reverified", "soft_bounce_repeated": "address_reverified",
               "complaint": "contact_opt_in", "unsubscribe": "contact_opt_in", "manual": "tenant_user"}
+REQUIRED_LIFT = ("kind", "suppressionId", "providerSync", "liftedBy")
 SAME_AS_SUPERSEDED = ("reason", "scope", "addressHash", "addressHashKeyId", "contactRef")
 
 
@@ -50,6 +51,8 @@ def lift_valid(store, tenant, active, lift):
             return False
         if any(lift.get(k) != active.get(k) for k in SAME_AS_SUPERSEDED):
             return False
+        if lift.get("kind") != "suppression_entry" or not all(isinstance(lift.get(k), str) for k in REQUIRED_LIFT):
+            return False  # the same fields record_lift requires, also for a row that skipped it (review L6)
         basis = LIFT_BASIS.get(active["reason"])
         if basis is None or lift.get("liftBasis") != basis:
             return False
@@ -71,9 +74,6 @@ def active_matches(store, tenant, hashes, purpose):
             if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes
             and e.get("scope") in ("all", purpose)
             and not any(lift_valid(store, tenant, e, lift) for lift in lifts if lift.get("supersedes") == e.get("suppressionId"))]
-
-
-REQUIRED_LIFT = ("kind", "suppressionId", "providerSync", "liftedBy")
 
 
 def record_lift(store, tenant, lift, actor, now):

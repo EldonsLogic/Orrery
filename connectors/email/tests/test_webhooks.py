@@ -727,3 +727,31 @@ def test_mailgun_retry_of_the_same_signed_request_after_the_window_is_refused_an
     s.fail_tables = set()
     assert receive(s, req, now=NOW + timedelta(minutes=10)) == 401
     assert active(s) == [] and "EML-001" in audit_codes(s)
+
+
+def test_late_complaint_for_old_country_never_cancels_the_contacts_newer_opt_in_elsewhere():
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s.contacts[(T, "ct_a")]["country"] = "AE"
+    s.consents.append({"id": "cr_ae", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "AE",
+                       "purpose": "marketing", "status": "granted", "recordedAt": iso(NOW), "capturedBy": "contact",
+                       "capturedAt": iso(NOW)})
+    assert receive(s, request("hmac_sha256_timestamp_token", "complained", when=NOW - timedelta(hours=1))) == 200
+    assert active(s) == [] and [c for c in s.consents if c["status"] == "revoked"] == []
+    assert "stale_revoke" in audit_codes(s)
+
+
+def test_message_id_less_bounce_takes_the_message_id_from_our_record():
+    s = wh_store("ecdsa_signed_timestamp")
+    event = json.loads(request("ecdsa_signed_timestamp", "bounced", to=A_ADDR)["body"])[0]
+    del event["sg_message_id"]
+    assert receive(s, sendgrid_signed([event])) == 200
+    assert [e["providerMessageId"] for e in s.delivery_events] == ["sbx_1"]  # schema requires it
+
+
+def test_message_id_less_bounce_on_an_unbound_claim_suppresses_without_an_event_and_alerts():
+    s = unrecorded("ecdsa_signed_timestamp")
+    event = json.loads(request("ecdsa_signed_timestamp", "bounced", when=LATE, to=A_ADDR)["body"])[0]
+    del event["sg_message_id"]
+    assert receive(s, sendgrid_signed([event])) == 200
+    assert len(active(s, "hard_bounce")) == 1 and s.delivery_events == []
+    assert any(a.get("code") == "applied_without_message_id" and a.get("alert") for a in s.audit)

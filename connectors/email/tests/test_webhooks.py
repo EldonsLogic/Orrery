@@ -186,7 +186,7 @@ def test_tampered_body_fails_where_the_body_is_signed():
     req = request("hmac_sha256_timestamp_token", "bounced")
     req["body"] = req["body"].replace(b'"sbx_1"', b'"sbx_2"')
     # Mailgun signs timestamp and token only, so the body is not covered; "own send only" still holds
-    assert receive(s, req) == 200 and active(s) == [] and "EML-002" in audit_codes(s)
+    assert receive(s, req) == 503 and active(s) == []  # unknown message id, recent: retried, never acked
     s2 = wh_store("ecdsa_signed_timestamp")
     req = request("ecdsa_signed_timestamp", "bounced")
     req["body"] = req["body"].replace(b"5.1.1", b"5.1.2")
@@ -287,8 +287,56 @@ def test_event_for_message_not_sent_on_this_connection_is_dropped():
     run(s, confirm(s, base("transactional", tenant=OTHER)), tenant=OTHER)  # OTHER's messages stay under OTHER
     del s.provider_messages[(T, "con_main", "sbx_1")]
     assert (OTHER, "con_main", "sbx_1") in s.provider_messages  # same provider id, other tenant
-    assert receive(s, request("hmac_sha256_timestamp_token", "bounced", mid="sbx_1")) == 200
+    old = NOW - timedelta(hours=2)
+    assert receive(s, request("hmac_sha256_timestamp_token", "bounced", mid="sbx_1", when=old)) == 200
     assert active(s) == [] and audit_codes(s) == ["EML-002"]
+
+
+def test_recent_event_for_unrecorded_message_is_retried_not_acked():
+    s = wh_store("sns_signature_v2")
+    record = s.provider_messages.pop((T, "con_main", "sbx_1"))  # send record not written yet
+    req = request("sns_signature_v2", "complained")
+    assert receive(s, req) == 503 and s.dedup == {}
+    s.provider_messages[(T, "con_main", "sbx_1")] = record
+    assert receive(s, req) == 200 and len(active(s, "complaint")) == 1
+
+
+def test_stuck_in_progress_dedup_claim_is_retaken_after_lease():
+    s = wh_store("sns_signature_v2")
+    req = request("sns_signature_v2", "bounced")
+    from email_connector.webhook import dedup_key as dk
+    s.dedup[(T, dk("email.ses", "con_main", "ev_1"))] = {"state": "in_progress", "at": NOW - timedelta(minutes=1)}
+    assert receive(s, req) == 503
+    assert receive(s, req, now=NOW + timedelta(minutes=10)) == 200 and len(active(s)) == 1
+
+
+def test_verifier_exception_is_a_refusal_with_audit():
+    def boom(*a):
+        raise RuntimeError("invalid signature")
+    for scheme in ("sns_signature_v2", "ecdsa_signed_timestamp"):
+        s = wh_store(scheme)
+        assert receive(s, request(scheme, "bounced"), verifiers={scheme: boom}) == 401
+        assert audit_codes(s) == ["EML-001"]
+
+
+def test_one_bad_sendgrid_event_does_not_drop_the_batch():
+    s = wh_store("ecdsa_signed_timestamp")
+    good = json.loads(request("ecdsa_signed_timestamp", "complained")["body"])[0]
+    body = json.dumps([{"event": "bounce"}, dict(good, event="delivered", timestamp=1e20, sg_event_id="ev_big"), good]).encode()
+    ts = str(int(NOW.timestamp()))
+    sig = base64.b64encode(hmac.new(FAKE_ASYM_KEY, ts.encode() + body, hashlib.sha256).digest()).decode()
+    req = {"headers": {"x-twilio-email-event-webhook-timestamp": ts, "x-twilio-email-event-webhook-signature": sig},
+           "body": body, "sourceIp": "198.51.100.7"}
+    assert receive(s, req) == 200
+    assert len(active(s, "complaint")) == 1 and "invalid_event" in audit_codes(s)
+
+
+def test_postmark_subscription_change_for_complaint_is_not_an_unsubscribe():
+    s = wh_store("basic_auth_ip_allowlist")
+    req = request("basic_auth_ip_allowlist", "unsubscribed")
+    event = json.loads(req["body"])
+    req["body"] = json.dumps(dict(event, SuppressionReason="SpamComplaint")).encode()
+    assert receive(s, req) == 200 and active(s) == [] and "EML-013" in audit_codes(s)
 
 
 def test_no_body_text_is_stored():

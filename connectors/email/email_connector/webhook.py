@@ -27,6 +27,8 @@ from .suppression import when
 
 MAX_BODY = 256 * 1024
 FUTURE_SKEW = timedelta(seconds=300)
+LEASE = timedelta(minutes=5)  # an in_progress dedup claim or pending token older than this may be retaken
+UNKNOWN_MESSAGE_GRACE = timedelta(hours=1)  # an unknown message id this recent is retried (send record lag)
 V1_TYPES = ("delivered", "bounced", "complained", "unsubscribed", "opened", "clicked")
 REVOKES = {"complained": ("complaint", "all", "provider_block"),
            "unsubscribed": ("unsubscribe", "marketing", "contact_request")}
@@ -42,6 +44,14 @@ class Unverified(Exception):
 
 class Retry(Exception):
     pass
+
+
+def _call_verifier(verify, *args):
+    """An injected verifier must return True; anything else, an exception included, is a refusal."""
+    try:
+        return verify is not None and verify(*args) is True
+    except Exception:
+        return False
 
 
 def dedup_key(connector_id, connection_ref, provider_event_id):
@@ -84,7 +94,7 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
     ctx = {"store": store, "tenant": tenant, "connection": connection, "cap": cap, "scheme": scheme, "now": now}
     try:
         events = PARSERS[scheme](body)
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError):
         events = None
     try:
         if events is None:
@@ -92,6 +102,8 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
             return 400
         for event in events:
             _apply(ctx, event)
+        if token_key is not None:
+            store.put("mailgun_tokens", token_key, {"state": "used", "at": now})
         return 200
     except Exception:
         if token_key is not None:
@@ -128,15 +140,15 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
             raise Unverified()
         key = (tenant, connection, token)
         retention = timedelta(hours=hook["dedupRetentionHours"])
-        if not store.claim("mailgun_tokens", key, {"at": now}, lambda r: now - r["at"] > retention):
+        if not store.claim("mailgun_tokens", key, {"state": "pending", "at": now},
+                           lambda r: now - r["at"] > (LEASE if r["state"] == "pending" else retention)):
             raise Unverified()  # a seen token is refused (replay)
         return key
     if scheme == "ecdsa_signed_timestamp":
         ts = headers.get("x-twilio-email-event-webhook-timestamp")
         sig = headers.get("x-twilio-email-event-webhook-signature")
         _in_window(ts, hook["replayWindowSeconds"], now)
-        verify = verifiers.get(scheme)
-        if not isinstance(sig, str) or verify is None or verify(material["publicKey"], ts.encode() + body, sig) is not True:
+        if not isinstance(sig, str) or not _call_verifier(verifiers.get(scheme), material["publicKey"], ts.encode() + body, sig):
             raise Unverified()
         return None
     if scheme == "sns_signature_v2":
@@ -153,8 +165,7 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
             raise Unverified()
         keys = ["Message", "MessageId"] + (["Subject"] if "Subject" in env else []) + ["Timestamp", "TopicArn", "Type"]
         signed = "".join("%s\n%s\n" % (k, env[k]) for k in keys).encode()
-        verify = verifiers.get(scheme)
-        if verify is None or verify(env["SigningCertURL"], signed, env["Signature"]) is not True:
+        if not _call_verifier(verifiers.get(scheme), env["SigningCertURL"], signed, env["Signature"]):
             raise Unverified()
         return None
     if scheme == "basic_auth_ip_allowlist":
@@ -180,7 +191,10 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
 def _epoch(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return datetime.fromtimestamp(value, timezone.utc)
+    try:
+        return datetime.fromtimestamp(value, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _parse_time(value):
@@ -217,22 +231,31 @@ def _parse_postmark(body):
     etype, at = {"Delivery": ("delivered", "DeliveredAt"), "Bounce": ("bounced", "BouncedAt"),
                  "SpamComplaint": ("complained", "BouncedAt"), "Open": ("opened", "ReceivedAt"),
                  "Click": ("clicked", "ReceivedAt")}.get(record, ("unknown", "ReceivedAt"))
+    eid = "%s:%s" % (e["MessageID"], record)
     if record == "SubscriptionChange":
-        etype, at = ("unsubscribed" if e.get("SuppressSending") is True else "unknown"), "ChangedAt"
+        # Bounce and complaint suppressions arrive as their own records; only an unsubscribe maps here.
+        unsubscribe = e.get("SuppressSending") is True and e.get("SuppressionReason") in (None, "ManualSuppression")
+        etype, at = ("unsubscribed" if unsubscribe else "unknown"), "ChangedAt"
+        eid = "%s:%s" % (eid, e.get("ChangedAt"))  # one message can change subscription more than once
     bounce = ("hard" if e.get("Type") == "HardBounce" else "soft") if etype == "bounced" else None
-    mid = e["MessageID"]
-    return [_event("%s:%s" % (mid, record), mid, etype, _parse_time(e.get(at)), bounce)]
+    return [_event(eid, e["MessageID"], etype, _parse_time(e.get(at)), bounce)]
 
 
 def _parse_sendgrid(body):
     names = {"delivered": "delivered", "bounce": "bounced", "spamreport": "complained", "unsubscribe": "unsubscribed",
              "group_unsubscribe": "unsubscribed", "open": "opened", "click": "clicked"}
     out = []
-    for e in json.loads(body):
-        etype = names.get(e["event"], "unknown")
-        bounce = ("hard" if e.get("type") == "bounce" else "soft") if etype == "bounced" else None
-        out.append(_event(e["sg_event_id"], e["sg_message_id"].split(".")[0], etype, _epoch(e.get("timestamp")),
-                          bounce, e.get("status") if etype == "bounced" else None))
+    events = json.loads(body)
+    if not isinstance(events, list):
+        raise ValueError("not a batch")
+    for e in events:  # one bad event is dropped and audited; the rest of the batch is still applied
+        try:
+            etype = names.get(e["event"], "unknown")
+            bounce = ("hard" if e.get("type") == "bounce" else "soft") if etype == "bounced" else None
+            out.append(_event(e["sg_event_id"], e["sg_message_id"].split(".")[0], etype, _epoch(e.get("timestamp")),
+                              bounce, e.get("status") if etype == "bounced" else None))
+        except (KeyError, TypeError, AttributeError):
+            out.append(None)
     return out
 
 
@@ -266,6 +289,9 @@ def _audit(ctx, dkey, code, alert=False):
 
 def _apply(ctx, ev):
     store, tenant, now = ctx["store"], ctx["tenant"], ctx["now"]
+    if ev is None:
+        _audit(ctx, None, "invalid_event", alert=True)
+        return
     eid, mid = ev["providerEventId"], ev["providerMessageId"]
     if not all(isinstance(v, str) and PROVIDER_ID.fullmatch(v) for v in (eid, mid)):
         _audit(ctx, None, "invalid_event", alert=True)
@@ -274,7 +300,7 @@ def _apply(ctx, ev):
     key = (tenant, dkey)
     retention = timedelta(hours=ctx["cap"]["webhook"]["dedupRetentionHours"])
     if not store.claim("dedup", key, {"state": "in_progress", "at": now},
-                       lambda r: r["state"] == "done" and now - r["at"] > retention):
+                       lambda r: now - r["at"] > (retention if r["state"] == "done" else LEASE)):
         if store.get("dedup", key)["state"] == "done":
             return  # a repeat: acknowledged and dropped
         raise Retry()  # the same event is being processed: let the provider retry
@@ -297,6 +323,8 @@ def _process(ctx, ev, dkey):
         return
     sent = store.get("provider_messages", (tenant, connection, ev["providerMessageId"]))
     if sent is None:
+        if occurred is None or now - occurred < UNKNOWN_MESSAGE_GRACE:
+            raise Retry()  # our send record may not be written yet: never ack away a possible suppression
         _audit(ctx, dkey, "EML-002", alert=True)
         return
     if etype in ("opened", "clicked"):
@@ -335,7 +363,8 @@ def _process(ctx, ev, dkey):
         if revoked_by:
             event["unsubscribeSource"] = "provider" if etype == "unsubscribed" else None
             event["consentRevocationRef"] = _revoke(store, tenant, contact_ref, country, revoked_by, "cns_" + suffix, now)
-    store.append("delivery_events", {k: v for k, v in event.items() if v is not None})
+    if not any(e.get("eventId") == event["eventId"] and e.get("tenantId") == tenant for e in store.rows("delivery_events")):
+        store.append("delivery_events", {k: v for k, v in event.items() if v is not None})
 
 
 def _suppress(store, tenant, sent, reason, scope, sid, source_event, now):

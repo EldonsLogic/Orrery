@@ -26,6 +26,7 @@ LOCAL_PART = re.compile(r"[a-z0-9._-]{1,64}")
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
                      r"[A-Za-z]{2,63}", re.ASCII)
+PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -339,9 +340,12 @@ def _record_message(store, send, contact_ref, address, provider_message_id):
     """Seshna's own send record per recipient, so a webhook never takes the recipient from its body.
 
     Keyed (tenant, connection, provider message id); holds the address only as a keyed hash under the
-    tenant's current key (the last one held). A store failure here is after the send: the claim stays.
+    tenant's current key (the last one held). A store failure here is after the send: the claim stays
+    (no resend), and the receiver answers 503 for an unknown message id within its grace window.
     """
     tenant = send["tenantId"]
+    if not isinstance(provider_message_id, str) or not PROVIDER_ID.fullmatch(provider_message_id):
+        raise SendRefused("unavailable", "provider returned no usable message id")
     key_id, key = list(store.get("hash_keys", tenant).items())[-1]
     store.put("provider_messages", (tenant, send["connectionRef"], provider_message_id), {
         "sendRef": "snd_" + send["idempotencyKey"], "contactRef": contact_ref, "purpose": send["purpose"],

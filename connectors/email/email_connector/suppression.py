@@ -80,6 +80,11 @@ def record_lift(store, tenant, lift):
                        and e.get("suppressionId") == lift.get("supersedes") and e.get("state") == "active"), None)
         if active is None or not lift_valid(store, tenant, active, lift):
             raise LiftRefused("lift refused")
+        allowed = ("kind", "tenantId", "suppressionId", "addressHash", "addressHashKeyId", "contactRef", "reason",
+                   "scope", "state", "createdAt", "supersedes", "liftBasis", "liftConsentRef", "liftedBy",
+                   "providerSync")
+        if set(lift) - set(allowed):
+            raise LiftRefused("unknown keys")
         store.append("suppressions", dict(lift))
     except LiftRefused:
         raise

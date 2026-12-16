@@ -18,7 +18,7 @@ Second DSC-026 slice: email provider webhook receiver (four schemes), dedup, age
 
 ## Delegated tasks
 - Advisor (Opus) before the approach: injected verifier port for SNS and SendGrid (no hand-rolled RSA or ECDSA), dedup marked done only after writes, provider message id mapping, defer one-click unsubscribe and key rotation.
-- Security review (Sonnet agent, different model): result recorded below when it returns.
+- Security review (Sonnet agent, different model): no high finding. Fixed in this PR: lost suppression when the send record is missing or lags (unknown message id now 503 for an hour; provider id validated at send), no lease on stuck dedup claims and Mailgun tokens (5-minute lease), Postmark SubscriptionChange mapping and dedup id, one bad SendGrid event dropping the batch (and an overflow timestamp escaping as 500), a raising verifier answering 503 instead of 401, duplicate delivery events on retry, unknown keys in a lift. Not changed: retention versus window check (schema bounds already hold it), SNS has no timestamp check (contract: dedup only).
 
 ## Decisions
 - SNS (RSA, X.509) and SendGrid (ECDSA) verification is an injected port that refuses when absent; stdlib has no verifier and adding a dependency is outside this slice. Real verifiers come with the real adapters.

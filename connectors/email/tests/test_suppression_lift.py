@@ -154,3 +154,10 @@ def test_store_outage_refuses_lift():
     s.fail = True
     with pytest.raises(LiftRefused):
         record_lift(s, T, lift(e))
+
+
+def test_lift_with_unknown_keys_refused():
+    e = entry()
+    s = store_with(e, consent())
+    with pytest.raises(LiftRefused):
+        record_lift(s, T, dict(lift(e), note="free text"))

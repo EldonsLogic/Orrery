@@ -550,3 +550,16 @@ def test_info_unknown_enum_values_refused(field, value):
     send = base()
     send[field] = value
     refused("invalid_request", s, confirm(s, send))
+
+
+def test_provider_without_usable_message_id_is_refused_and_not_resent():
+    class NoId(SandboxProvider):
+        def send(self, message):
+            super().send(message)
+            return None
+    s = make_store()
+    send = confirm(s, base())
+    provider = NoId()
+    refused("unavailable", s, send, provider=provider)
+    refused("outcome_unknown", s, send, provider=provider)  # the claim stays: never resent
+    assert len(provider.outbox) == 1 and s.provider_messages == {}

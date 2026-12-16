@@ -5,19 +5,20 @@ import { addMonths } from '../../ui/dateLogic';
 import { Button } from '../../ui/Button';
 import { VisuallyHidden } from '../../ui/VisuallyHidden';
 import type { ViewProps } from './BoardView';
-import type { Task } from './fixture';
-import { formatDate, monthWeeks, pick, weekStartOf } from './logic';
+import { dateOf, formatDate, monthWeeks, pick, weekStartOf } from './logic';
 import styles from './Projects.module.css';
 
 /** Month grid starting on the locale's first weekday. A task shows on every day from its start to its end (end is optional in the contract). */
 export function CalendarView({ t, locale, data, view }: ViewProps) {
   const startField = view.calendar?.startField ?? '';
   const endField = view.calendar?.endField ?? '';
-  const field = (task: Task, key: string) => (task as unknown as Record<string, string | undefined>)[key];
   const dated = data.tasks.flatMap((task) => {
-    const start = field(task, startField);
-    return start ? [{ task, start, end: field(task, endField) ?? start }] : [];
+    const start = dateOf(task, startField);
+    const end = dateOf(task, endField);
+    // A task ending before it starts stays visible on its start day.
+    return start ? [{ task, start, end: end && end >= start ? end : start }] : [];
   });
+  const undated = data.tasks.length - dated.length;
   // Opens on the first task's month, not on today, so the server and browser render the same thing.
   const [month, setMonth] = useState(() => `${(dated.map((d) => d.start).sort()[0] ?? '2026-01-01').slice(0, 7)}-01`);
   const weekStart = weekStartOf(locale);
@@ -36,6 +37,7 @@ export function CalendarView({ t, locale, data, view }: ViewProps) {
           <Button variant="secondary" size="sm" onClick={() => step(1)}>{t('calendar.next')}</Button>
         </div>
       </div>
+      {undated > 0 ? <p className={styles.muted}>{t('calendar.undated', { count: undated })}</p> : null}
       <div className={styles.scroll} role="region" aria-label={title} tabIndex={0}>
         <table className={styles.month}>
           <thead>

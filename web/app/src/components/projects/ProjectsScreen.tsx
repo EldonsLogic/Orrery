@@ -25,7 +25,15 @@ export function ProjectsScreen({ t, locale, data, views }: ProjectsScreenProps) 
   const [chosen, setChosen] = useState<string | null>(null);
   const known = views.filter((v) => v.kind in KINDS);
   const view = known.find((v) => v.id === chosen) ?? known[0];
-  if (!view) return <Alert tone="warning">{t('denied')}</Alert>;
+  if (!view) {
+    return (
+      <div className={styles.page}>
+        <h1>{t('title')}</h1>
+        {/* No view allowed is a permission matter; an allowed view of a kind not drawn here is not. */}
+        <Alert tone="warning">{t(views.length ? 'noViews' : 'denied')}</Alert>
+      </div>
+    );
+  }
   const Body = KINDS[view.kind as keyof typeof KINDS];
 
   return (

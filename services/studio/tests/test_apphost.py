@@ -1,0 +1,168 @@
+"""WEB-062: the loopback demo host for the app's chat and Blueprint screens (synthetic data only)."""
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import threading
+
+import pytest
+
+from services.studio import apphost
+
+TOKEN = "t" * 32
+ORIGIN = "http://localhost:3000"
+
+
+@pytest.fixture()
+def host():
+    srv = apphost.make_server(port=0, token=TOKEN)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def call(srv, method, path, body=None, token=TOKEN, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    h = {"Origin": ORIGIN, **(headers or {})}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    out = r.status, dict(r.getheaders()), r.read().decode("utf-8")
+    c.close()
+    return out
+
+
+def say(srv, text, thread="th-1", run="r-1", locale="en"):
+    body = json.dumps({"threadId": thread, "runId": run, "messages": [{"id": "m", "role": "user", "content": text}]})
+    status, _, raw = call(srv, "POST", "/v1/agent/stream", body, headers={"Accept-Language": locale,
+                                                                         "Content-Type": "application/json"})
+    assert status == 200
+    frames = [json.loads(x[6:]) for x in raw.split("\n\n") if x.startswith("data: ")]
+    assert frames[-1]["type"] == "RUN_FINISHED"
+    return "".join(f.get("delta", "") for f in frames if f["type"] == "TEXT_MESSAGE_CONTENT")
+
+
+def draft(srv, token=TOKEN):
+    status, _, raw = call(srv, "GET", "/v1/discovery/draft", token=token)
+    return status, json.loads(raw)
+
+
+@pytest.mark.parametrize("token", [None, "wrong" * 8])
+def test_both_routes_fail_closed_without_the_token(host, token):
+    assert call(host, "POST", "/v1/agent/stream", "{}", token=token,
+                headers={"Content-Type": "application/json"})[0] == 401
+    assert draft(host, token) == (401, {"error": {"code": "permission_denied"}})
+
+
+def test_foreign_origin_and_host_are_refused(host):
+    assert call(host, "GET", "/v1/discovery/draft", headers={"Origin": "https://evil.example"})[0] == 403
+    assert call(host, "GET", "/v1/discovery/draft", headers={"Host": "evil.example"})[0] == 421
+
+
+def test_preflight_allows_only_the_app_origin(host):
+    status, headers, _ = call(host, "OPTIONS", "/v1/agent/stream", token=None)
+    assert status == 204 and headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert "authorization" in headers["Access-Control-Allow-Headers"]
+
+
+def test_refuses_to_bind_beyond_loopback():
+    with pytest.raises(apphost.StudioConfigError):
+        apphost.make_server(host="0.0.0.0", port=0, token=TOKEN)
+
+
+def test_refuses_a_short_token():
+    with pytest.raises(apphost.StudioConfigError, match="token"):
+        apphost.make_server(port=0, token="t" * (apphost.MIN_TOKEN - 1))
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "http://localhost.evil.example:3000", ""])
+def test_refuses_an_app_origin_beyond_loopback(origin):
+    with pytest.raises(apphost.StudioConfigError, match="origin"):
+        apphost.make_server(port=0, token=TOKEN, origin=origin)
+
+
+@pytest.mark.parametrize("value", ["Frap" "pe Trading", "Sample \ud800 Trading"])
+def test_a_reply_that_cannot_be_sent_is_a_500_with_no_detail(host, monkeypatch, value):
+    monkeypatch.setattr(host.deps.runtime, "draft", lambda principal: {"status": "draft", "blueprint": value})
+    assert draft(host) == (500, {"error": {"code": "internal_error"}})
+
+
+@pytest.mark.parametrize("length", ["\u00b2", "9" * 5000, "-1", "", "1_0"])
+def test_a_bad_content_length_gets_413_not_a_dead_thread(host, length):
+    head = (f"POST /v1/agent/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: {ORIGIN}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\nContent-Length: {length}\r\n\r\n")
+    with socket.create_connection(("127.0.0.1", host.server_address[1]), timeout=10) as s:
+        s.sendall(head.encode("latin-1"))
+        assert s.recv(64).split(b" ")[1] == b"413"
+
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_interview_to_blueprint_draft(host, locale):
+    assert draft(host) == (200, {"status": "incomplete"})
+    first = say(host, "hello", locale=locale)
+    assert "1/" in first  # the greeting is never taken as an answer
+    replies = [first, say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale),
+               say(host, "Saudi Arabia", locale=locale)]
+    for i in range(150):
+        if draft(host)[1]["status"] == "draft":
+            break
+        replies.append(say(host, "I don't know", locale=locale))
+    assert all(replies), "a turn was dropped by the stream's event filter"
+    status, body = draft(host)
+    assert status == 200 and body["status"] == "draft"
+    assert body["blueprint"]["company"]["legalName"]["en"] == "Sample Trading Co."
+    assert body["blueprint"]["meta"]["id"].startswith("bp-sa-")
+
+
+def test_only_the_owner_role_gets_questions_or_a_draft(host, monkeypatch):
+    other = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("accountant",))
+    monkeypatch.setattr(host.deps.verifier, "verify", lambda token, tenant: other)
+    body = json.dumps({"threadId": "th-1", "runId": "r-1", "messages": [{"id": "m", "role": "user", "content": "hi"}]})
+    _, _, raw = call(host, "POST", "/v1/agent/stream", body, headers={"Content-Type": "application/json"})
+    assert "RUN_ERROR" in raw and "TEXT_MESSAGE" not in raw
+    assert draft(host)[0] == 403
+
+
+@pytest.mark.parametrize("name,country,vat", [("Sample Trading Co.", "Qatar", "yes"),
+                                              ("Frap" "pe Trading", "Saudi Arabia", "no"),
+                                              ("Sample \ud800 Trading", "Saudi Arabia", "no"),
+                                              ("S" * 150, "Saudi Arabia", "no")])
+def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, name, country, vat):
+    def reply(text):
+        return say(host, text)
+
+    reply("hello")
+    reply(name)
+    last = reply(country)
+    for _ in range(150):
+        if "cannot be used" in last or "is ready" in last:
+            break
+        last = reply(vat if "registered for VAT" in last else "I don't know")
+    assert "cannot be used" in last and "is ready" not in last
+    assert (f"at most {apphost.MAX_NAME} characters" in last) == (len(name) > apphost.MAX_NAME)
+    assert draft(host) == (200, {"status": "incomplete"})
+    fixed = reply("no" if country == "Qatar" else "Sample Trading Co.")
+    assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
+
+
+def test_an_over_long_name_names_the_limit_in_arabic_too(host):
+    say(host, "مرحبا", locale="ar")
+    say(host, "س" * 150, locale="ar")
+    last = say(host, "Saudi Arabia", locale="ar")
+    for _ in range(150):
+        if "لا يمكن استخدام" in last:
+            break
+        last = say(host, "لا أعرف", locale="ar")
+    assert f"{apphost.MAX_NAME} حرفًا" in last
+
+
+def test_a_new_thread_resumes_without_consuming_the_message(host):
+    say(host, "hi")
+    again = say(host, "Saudi Arabia", thread="th-2")
+    assert "1/" in again
+
+
+def test_arabic_reader_gets_arabic(host):
+    assert any("؀" <= ch <= "ۿ" for ch in say(host, "مرحبا", locale="ar"))

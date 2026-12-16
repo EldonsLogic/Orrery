@@ -115,8 +115,10 @@ def test_invite_create_takes_no_caller_permissions(w):
 
 # -- MEDIUM-5: staff side re-checks the staff identity and tenant ----------
 def _approved(w):
+    w.enable_step_up()
     gid = w.support.request(w.staff_claims(), "t-a", "Ticket 7", SCOPE, 3600)
-    w.support.approve(w.claims("p-owner"), gid)
+    owner = w.claims("p-owner")
+    w.support.approve(owner, gid, w.ticket(owner, gid))
     return gid
 
 

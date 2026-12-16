@@ -321,6 +321,9 @@ test('the shipping fixtures have the contract shape', () => {
   for (const item of Object.values(capabilities).flat()) {
     for (const key of schema.required) assert.ok(key in item, key);
     for (const key of Object.keys(item)) assert.ok(key in schema.properties, key);
+    for (const key of ['country', 'environment']) assert.ok(schema.properties[key].enum.includes(item[key]), key);
+    const ids = load('../../../contracts/shipping-connector.schema.json').$defs.connectorId.enum;
+    assert.ok(ids.includes(item.connectorId), item.connectorId);
   }
 });
 
@@ -360,6 +363,11 @@ test('a connection the contract would not allow is never offered', async () => {
     assert.equal((await shop.deliveryOptions(SLUG, 'EG')).code, 'shipping_unavailable');
     assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).code, 'shipping_unavailable');
   }
+});
+
+test('another tenant\'s courier connection cannot be chosen', async () => {
+  const { shop, cartId } = setup(couriers({ ...bosta, tenantId: 't_demo_gifts' }));
+  assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).code, 'shipping_unavailable');
 });
 
 test('delivery is chosen from the options, before the order is placed', async () => {

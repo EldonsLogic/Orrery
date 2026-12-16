@@ -1,0 +1,40 @@
+import { ID, isFigure, isMatch, isObject, isOneOf, isText, listOf, METRIC, requestJson, type HttpOptions } from '../lib/liveData';
+import type { ReportDefinition, ReportResult, ReportsPort, ResultRow } from './types';
+
+// UNVERIFIED paths: no route serves them yet (Q-895). Bodies are untrusted and checked whole: one bad part refuses all.
+export const REPORTS_PATH = '/v1/reports';
+export const RUN_PATH = '/v1/reports/run';
+
+const CODES = ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'];
+const DISPLAYS = ['table', 'kpi', 'line', 'bar', 'pie'] as const;
+
+const isLabels = (v: unknown) => isObject(v) && isText(v.ar) && isText(v.en);
+
+const isDefinition = (d: unknown): d is ReportDefinition =>
+  isObject(d) && isMatch(d.id, ID) && isOneOf(d.kind, ['report', 'dashboard']) && isLabels(d.labels) &&
+  listOf(d.metrics, (m): m is object => isObject(m) && isMatch(m.ref, METRIC), 20) &&
+  listOf(d.visibleToRoles, (r): r is string => isMatch(r, ID));
+
+const isRow = (r: unknown): r is ResultRow =>
+  isObject(r) && isMatch(r.metric_id, METRIC) && isMatch(r.label_key, /^metrics\.[a-z0-9_.]{1,100}$/) &&
+  isOneOf(r.display, DISPLAYS) && isFigure(r.unit, r.value, r.currency) &&
+  isObject(r.params) && Object.values(r.params).every((p) => isText(p, 32)) && Number.isSafeInteger(r.watermark);
+
+export function createHttpReportsPort(opts: HttpOptions = {}): ReportsPort {
+  return {
+    async list() {
+      const a = await requestJson(REPORTS_PATH, opts, CODES);
+      if (a.ok && isObject(a.body) && listOf(a.body.reports, isDefinition)) return a.body.reports;
+      throw new Error('report list unavailable');
+    },
+    async run(reportId, { period, as_of }) {
+      // The currency is the tenant's, chosen by the server: it is not sent.
+      const a = await requestJson(RUN_PATH, opts, CODES, { report_id: reportId, period, as_of });
+      if (!a.ok) return a;
+      const b = a.body;
+      return isObject(b) && b.report_id === reportId && isLabels(b.labels) && listOf(b.rows, isRow, 20)
+        ? { ok: true, result: b as unknown as ReportResult }
+        : { ok: false, code: 'other' };
+    },
+  };
+}

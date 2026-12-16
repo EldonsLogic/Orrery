@@ -217,11 +217,46 @@ def test_unknown_endpoint_is_404_with_platform_counter_and_no_tenant_audit():
     assert s.audit == [] and s.platform_counters == {"email.webhook_unknown_endpoint": 1}
 
 
-def test_oversized_body_refused_before_parsing():
+def sendgrid_signed(events_or_body):
+    body = events_or_body if isinstance(events_or_body, bytes) else json.dumps(events_or_body).encode()
+    ts = str(int(NOW.timestamp()))
+    sig = base64.b64encode(hmac.new(FAKE_ASYM_KEY, ts.encode() + body, hashlib.sha256).digest()).decode()
+    return {"headers": {"x-twilio-email-event-webhook-timestamp": ts, "x-twilio-email-event-webhook-signature": sig},
+            "body": body, "sourceIp": "198.51.100.7"}
+
+
+def test_oversized_body_refused_before_parsing_and_alerted():
     s = wh_store("hmac_sha256_timestamp_token")
     req = request("hmac_sha256_timestamp_token", "bounced")
     req["body"] = b"{" + b" " * (1024 * 1024) + b"}"
     assert receive(s, req) == 413 and active(s) == []
+    [row] = s.audit
+    assert row["code"] == "body_too_large" and row["alert"] is True and row["tenantId"] == T
+
+
+def test_signed_sendgrid_batch_over_768_kb_is_applied():
+    s = wh_store("ecdsa_signed_timestamp")
+    complaint = json.loads(request("ecdsa_signed_timestamp", "complained")["body"])[0]
+    filler = dict(complaint, sg_event_id="ev_fill", event="processed", pad="x" * (800 * 1024))
+    req = sendgrid_signed([filler, complaint])
+    assert 768 * 1024 < len(req["body"]) < 1024 * 1024
+    assert receive(s, req) == 200 and len(active(s, "complaint")) == 1
+
+
+def test_deeply_nested_json_is_refused_not_raised():
+    deep = b"[" * 100000 + b"]" * 100000
+    s = wh_store("ecdsa_signed_timestamp")
+    assert receive(s, sendgrid_signed(deep)) in (200, 400)  # parsed or not, never raised; nothing applied
+    assert active(s) == [] and set(audit_codes(s)) & {"invalid_body", "invalid_event"}
+    s = wh_store("hmac_sha256_timestamp_token")
+    req = request("hmac_sha256_timestamp_token", "bounced")
+    assert receive(s, dict(req, body=b'{"signature":' + deep + b"}")) == 401
+
+
+def test_capability_without_webhook_is_404_not_an_exception():
+    s = wh_store("ecdsa_signed_timestamp")
+    del s.capabilities[(T, "con_main")]["webhook"]
+    assert receive(s, request("ecdsa_signed_timestamp", "bounced")) == 404
 
 
 # --- replay and duplicates ------------------------------------------------------------------------------

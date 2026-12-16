@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from .gate import address_hash, canonical_json, message_key, sha256_of, single_address
 from .suppression import when
 
-MAX_BODY = 256 * 1024
+MAX_BODY = 1024 * 1024  # above SendGrid's 768 KB batch (review H1)
 FUTURE_SKEW = timedelta(seconds=300)
 LEASE = timedelta(minutes=5)  # an in_progress dedup claim or pending token older than this may be retaken
 UNKNOWN_MESSAGE_GRACE = timedelta(minutes=10)  # an unknown message id this recent is retried (send record lag)
@@ -87,15 +87,21 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
         material = store.get("webhook_secrets", (tenant, connection))
     except Exception:
         return 503
-    if cap is None or cap.get("tenantId") != tenant or material is None:
+    hook = cap.get("webhook") if isinstance(cap, dict) and cap.get("tenantId") == tenant else None
+    if not isinstance(hook, dict) or hook.get("scheme") not in PARSERS or material is None:
         return 404  # unbound connection (EML-002): no tenant event
+    scheme = hook["scheme"]
     body = request.get("body")
     if not isinstance(body, bytes) or len(body) > MAX_BODY:
+        try:  # a refused batch can hold suppressions: never refuse it without a trace (review H1)
+            store.append("audit", {"event": "email.webhook_event", "tenantId": tenant, "connectionRef": connection,
+                                   "scheme": scheme, "code": "body_too_large", "alert": True})
+        except Exception:
+            return 503
         return 413
-    hook, scheme = cap["webhook"], cap["webhook"]["scheme"]
     try:
         token_key = _verify(store, tenant, connection, scheme, request, material, hook, config, now, verifiers or {})
-    except (Unverified, ValueError, KeyError, TypeError, AttributeError):  # odd input or material: refuse
+    except (Unverified, ValueError, KeyError, TypeError, AttributeError, RecursionError):  # odd input: refuse
         try:
             store.append("audit", {"event": "email.webhook_rejected", "endpoint": endpoint_id, "code": "EML-001"})
         except Exception:
@@ -106,7 +112,7 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
     ctx = {"store": store, "tenant": tenant, "connection": connection, "cap": cap, "scheme": scheme, "now": now}
     try:
         events = PARSERS[scheme](body)
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError):
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError, RecursionError):
         events = None
     try:
         if events is None:

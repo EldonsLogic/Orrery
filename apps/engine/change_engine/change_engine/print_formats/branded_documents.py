@@ -506,7 +506,7 @@ def _validate_commercial(data: Mapping[str, Any], *, id_key: str, due_key: str,
 
 def _hijri_rows(issue: str, locale: dict[str, Any] | None,
                 compliance_profile: dict[str, Any] | None) -> list[tuple[tuple[str, str], str]]:
-    """The numeric Hijri issue-date row of a quote or purchase order, or no row (ERP-019).
+    """The numeric Hijri issue-date row of a quote, purchase order or delivery note, or no row.
 
     Computed from the Gregorian ``issue_date``, which stays the date of record (RULES 31); a
     payload value is never read. Off unless the settings enable it, and unusable settings raise.
@@ -527,7 +527,7 @@ def _hijri_rows(issue: str, locale: dict[str, Any] | None,
     except HijriDateError as error:
         if error.code not in ("calendar_unavailable", "calendar_range"):
             raise
-        _log.warning("Hijri date omitted from quote or purchase order print: %s", error.code)
+        _log.warning("Hijri date omitted from a commercial document print: %s", error.code)
         return []
     value = localise_digits(hijri, number_system)
     if number_system == "eastern_arabic":

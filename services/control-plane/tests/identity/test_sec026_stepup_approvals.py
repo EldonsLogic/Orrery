@@ -120,14 +120,11 @@ def test_role_checked_before_ticket_spent(s):
 
 
 def test_empty_session_id_never_binds(s):
-    """Claims with a blanked session id are refused whichever check sees them first."""
+    """Claims with a blanked session id cannot even be built from verified claims;
+    step_up_for and redeem_step_up also refuse one (defence in depth)."""
     import dataclasses as dc
-    gid = request(s)
     owner = s.claims("p-owner")
-    t = s.ticket(owner, gid)
-    assert code(lambda: s.support.approve(dc.replace(owner, session_id=""), gid, t)) in {"IDN-006", "IDN-065", "IDN-009"}
-    blank = dc.replace(s.claims("p-owner"), session_id="")
-    assert code(lambda: s.ticket(blank, gid)) in {"IDN-006", "IDN-065", "IDN-009"}
+    assert code(lambda: dc.replace(owner, session_id="")) == "IDN-006"
 
 
 def test_redeem_audit_names_the_grant(s):

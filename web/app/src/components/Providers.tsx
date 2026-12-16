@@ -17,6 +17,9 @@ export function useSettings(): Settings {
   return ctx;
 }
 
+/** For components that also render without the app providers (global error page). */
+export const useOptionalSettings = () => useContext(SettingsContext);
+
 export function Providers({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(defaultLocale);
   const [override, setOverride] = useState<Direction | null>(null);

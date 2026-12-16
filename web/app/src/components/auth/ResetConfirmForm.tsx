@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert, Button, Stack, TextField } from '../../ui';
+import { Alert, Button, Icon, Stack, TextField } from '../../ui';
 import { placeholderResetConfirm, type AuthResult, type ResetConfirmHandler } from '../../lib/authPlaceholder';
 import { AuthShell } from './AuthShell';
 import styles from './Auth.module.css';
@@ -12,9 +12,11 @@ export type ResetConfirmFormProps = {
   onSubmit?: ResetConfirmHandler;
   /** Starting outcome, for tests and previews only. */
   initialResult?: AuthResult;
+  /** Brand block above the title (the platform lockup on the real pages). */
+  brand?: ReactNode;
 };
 
-export function ResetConfirmForm({ onSubmit = placeholderResetConfirm, initialResult }: ResetConfirmFormProps) {
+export function ResetConfirmForm({ onSubmit = placeholderResetConfirm, initialResult, brand }: ResetConfirmFormProps) {
   const t = useTranslations('auth');
   const [result, setResult] = useState<AuthResult | undefined>(initialResult);
   const [mismatch, setMismatch] = useState(false);
@@ -40,18 +42,18 @@ export function ResetConfirmForm({ onSubmit = placeholderResetConfirm, initialRe
   }
 
   return (
-    <AuthShell title={t('confirm.title')}>
+    <AuthShell title={t('confirm.title')} brand={brand}>
       {result?.ok ? (
-        <Alert tone="success" title={t('confirm.doneTitle')}>
+        <Alert tone="success" icon={<Icon name="statusDone" />} title={t('confirm.doneTitle')}>
           {t('confirm.done')}
         </Alert>
       ) : (
         <>
           <p className={styles.intro}>{t('confirm.intro')}</p>
-          <form onSubmit={handle}>
+          <form className={styles.form} onSubmit={handle}>
             <Stack gap={2}>
               {result && !result.ok ? (
-                <Alert tone="danger" title={t('confirm.errorTitle')}>
+                <Alert tone="danger" icon={<Icon name="warning" />} title={t('confirm.errorTitle')}>
                   {t('confirm.error')}
                 </Alert>
               ) : null}
@@ -64,7 +66,7 @@ export function ResetConfirmForm({ onSubmit = placeholderResetConfirm, initialRe
                 error={mismatch ? t('confirm.mismatch') : undefined}
                 required
               />
-              <Button type="submit" loading={busy}>
+              <Button type="submit" size="lg" loading={busy}>
                 {busy ? t('confirm.submitting') : t('confirm.submit')}
               </Button>
             </Stack>

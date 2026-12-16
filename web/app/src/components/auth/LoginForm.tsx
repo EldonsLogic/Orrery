@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert, Button, Stack, TextField } from '../../ui';
+import { Alert, Button, Icon, Stack, TextField } from '../../ui';
 import { placeholderLogin, type AuthResult, type LoginHandler } from '../../lib/authPlaceholder';
 import { AuthShell } from './AuthShell';
 import styles from './Auth.module.css';
@@ -44,16 +44,16 @@ export function LoginForm({ onSubmit = placeholderLogin, initialResult, brand, t
       <p className={styles.intro}>{t('login.intro')}</p>
       {/* POST with a fixed same-page action: even a native submit never puts the email or password in a URL (GET).
           CSRF protection is added when identity is wired (PLT-005); today the handler is a placeholder. */}
-      <form method="post" action="/login/" onSubmit={handle} noValidate={false}>
+      <form className={styles.form} method="post" action="/login/" onSubmit={handle} noValidate={false}>
         <Stack gap={2}>
           {result && !result.ok ? (
-            <Alert tone="danger" title={t('login.errorTitle')}>
+            <Alert tone="danger" icon={<Icon name="warning" />} title={t('login.errorTitle')}>
               {t('login.error')}
             </Alert>
           ) : null}
           <TextField name="email" type="email" label={t('login.email')} autoComplete="username" required disabled={!ready} />
           <TextField name="password" type="password" label={t('login.password')} autoComplete="current-password" required disabled={!ready} />
-          <Button type="submit" loading={busy} disabled={!ready}>
+          <Button type="submit" size="lg" loading={busy} disabled={!ready}>
             {busy ? t('login.submitting') : t('login.submit')}
           </Button>
           <a className={styles.link} href="/reset-password/">

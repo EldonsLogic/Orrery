@@ -34,6 +34,7 @@ from .bilingual_tax_invoice import (
     _fmt_pct,
     _fmt_qty,
     _is_uae_invoice,
+    _is_uae_seller,
     _ltr,
     _render_party_card,
     _to_dec,
@@ -228,7 +229,12 @@ def render_branded_tax_invoice_html(
     # fields are the Decimal values the check used): the caller's objects are never read again.
     snapshot = snapshot_document(invoice_data)
     if mode == "neutral" and _is_uae_invoice(snapshot):
-        raise UaeTaxInvoiceModeUnavailable()
+        if _is_uae_seller(snapshot.get("seller")):
+            raise UaeTaxInvoiceModeUnavailable()
+        # An AED invoice from a supplier outside the UAE: the UAE layout cannot print it either,
+        # so the message does not point there (PR 759 round 1, M4).
+        raise UaeTaxInvoiceModeUnavailable("an AED invoice cannot print in the branded neutral "
+                                           "mode; the installed invoice print still prints it")
     errors: list[str] = []
     if mode == "neutral":
         # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line

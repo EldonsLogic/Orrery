@@ -114,8 +114,19 @@ _VAT_CATEGORY_LABELS: dict[str, tuple[str, str]] = {
 }
 
 # Supplier country values and the currency that make an invoice a UAE one (ERP-016 round 6).
-_UAE_COUNTRIES = frozenset({"AE", "ARE", "UAE", "UNITED ARAB EMIRATES"})
+# Compared after ``_country_key``: upper case, dots dropped, runs of spaces collapsed. Covers the
+# ISO 3166-1 alpha-2, alpha-3 and numeric codes, the English and Arabic names, and any ISO 3166-2
+# emirate code "AE-xx" (PR 759 round 1, M3).
+_UAE_COUNTRIES = frozenset({
+    "AE", "ARE", "784", "UAE", "U A E", "UNITED ARAB EMIRATES", "THE UNITED ARAB EMIRATES",
+    "EMIRATES",
+    "الإمارات العربية المتحدة", "الامارات العربية المتحدة", "دولة الإمارات العربية المتحدة",
+    "دولة الامارات العربية المتحدة", "الإمارات", "الامارات",
+})
+_UAE_SUBDIVISION_RE = re.compile(r"AE-[A-Z]{2}")
 _UAE_CURRENCY = "AED"
+# Every supplier field that can carry a country, at the top level and in the address.
+_COUNTRY_KEYS = ("country_code", "country", "country_name")
 
 
 class UaeTaxInvoiceModeUnavailable(ValueError):
@@ -128,29 +139,47 @@ class UaeTaxInvoiceModeUnavailable(ValueError):
 
     code = "uae_tax_invoice_mode_unavailable"
 
-    def __init__(self) -> None:
-        super().__init__(f"{self.code}: a UAE supplier or an AED invoice cannot print in neutral "
-                         "mode; it needs the UAE tax invoice layout, which this print does not "
-                         "offer")
+    def __init__(self, reason: str = "a UAE supplier cannot print in neutral mode; it needs the "
+                                      "UAE tax invoice layout") -> None:
+        super().__init__(f"{self.code}: {reason}")
 
 
 def _country(value: Any) -> str:
     return value.strip().upper() if isinstance(value, str) else ""
 
 
+def _country_key(value: Any) -> str:
+    """A country value as compared with ``_UAE_COUNTRIES``; a bare number counts as its text."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.replace(".", "").split()).upper()
+
+
+def _names_uae(value: Any) -> bool:
+    key = _country_key(value)
+    return key in _UAE_COUNTRIES or bool(_UAE_SUBDIVISION_RE.fullmatch(key))
+
+
+def _seller_countries(seller: Any) -> list[Any]:
+    """Every country value the supplier carries, top level then address (blank ones included)."""
+    if not isinstance(seller, Mapping):
+        return []
+    countries = [seller.get(k) for k in _COUNTRY_KEYS]
+    address = seller.get("address")
+    if isinstance(address, Mapping):
+        countries += [address.get(k) for k in _COUNTRY_KEYS]
+    return countries
+
+
 def _is_uae_seller(seller: Any) -> bool:
     """True when any country field of the supplier names the UAE (any spelling we accept)."""
-    if not isinstance(seller, Mapping):
-        return False
-    address = seller.get("address")
-    countries = [seller.get("country_code"), seller.get("country")]
-    if isinstance(address, Mapping):
-        countries += [address.get("country_code"), address.get("country")]
-    return any(_country(value) in _UAE_COUNTRIES for value in countries)
+    return any(_names_uae(value) for value in _seller_countries(seller))
 
 
 def _is_uae_invoice(data: Mapping[str, Any]) -> bool:
-    """True when the supplier is in the UAE or the invoice is in AED."""
+    """True when the supplier is in the UAE or the invoice is in AED (the branded neutral rule)."""
     return _country(data.get("currency")) == _UAE_CURRENCY or _is_uae_seller(data.get("seller"))
 
 
@@ -1011,8 +1040,18 @@ def render_tax_invoice_html(
     """
     if mode not in ("zatca_sa", "neutral"):
         raise ValueError(f"Unsupported print format mode '{mode}'; expected 'zatca_sa' or 'neutral'")
-    if mode == "neutral" and isinstance(invoice_data, Mapping) and _is_uae_invoice(invoice_data):
-        raise UaeTaxInvoiceModeUnavailable()  # Q-553: fail closed, as the branded print does
+    if mode == "neutral" and isinstance(invoice_data, Mapping):
+        seller = invoice_data.get("seller")
+        if _is_uae_seller(seller):
+            # Q-553: a UAE supplier never prints here (fail closed).
+            raise UaeTaxInvoiceModeUnavailable()
+        if (_country(invoice_data.get("currency")) == _UAE_CURRENCY
+                and not any(_country_key(v) for v in _seller_countries(seller))):
+            # A supplier known to be outside the UAE that bills in AED keeps this print, as
+            # before CMP-046 (PR 759 round 1, M4); with no supplier country it may be a UAE one,
+            # so an AED invoice is refused (M3).
+            raise UaeTaxInvoiceModeUnavailable("an AED invoice without the supplier's country "
+                                               "cannot print in neutral mode")
 
     resolved_branding = resolve_invoice_branding(branding)
     discount_row = included_row = None
@@ -2039,6 +2078,13 @@ def render_frappe_sales_invoice_html(
         frappe_module=frappe_module,
         mode=mode,
     )
+    if (resolved_mode == "neutral" and _resolve_frappe_module(frappe_module) is not None
+            and not _country_key(invoice_dict["seller"].get("country_code"))):
+        # On the engine, a blank Company country hides a UAE supplier from the neutral refusal, as
+        # an unloaded Company record would (PR 678 round 1, L1), so the installed print refuses it
+        # too (PR 759 round 1, M3). The adapter itself still returns the payload (ERP-037 relies
+        # on that), and without the engine there is no Company record to read, as in that rule.
+        raise ValueError("The supplier's company has no country; the invoice is not printed")
     # The installed print template invokes {{ render_frappe_sales_invoice_html(doc) }} without
     # resolved per-site settings until CMP-023; keep the Hijri row OFF unless enabled by settings.
     return render_tax_invoice_html(

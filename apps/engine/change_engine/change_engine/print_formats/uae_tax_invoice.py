@@ -15,24 +15,34 @@ Refused with a stable code until a later slice builds them: the simplified tax i
 10,000 limit in Art. 59(5)(b) belongs in the country pack, and Art. 59(16) switches it off under
 e-invoicing), any currency but AED (Art. 59(1)(h), (j), (k) need the engine's AED amounts and the
 exchange rate; this renderer never converts), reverse charge (Art. 59(1)(l)), invoices raised by
-the buyer (Art. 59(9)) and tax credit or debit notes (Art. 60).
+the buyer (Art. 59(9)), agent invoices (Art. 59(11)), supplies treated as made in an Implementing
+State (Art. 59(12)) and tax credit or debit notes (Art. 60). The caller states each of those flags
+as false, the supply date and whether the recipient is registered: nothing is assumed.
 
-Every number is the engine's, checked by ``check_amounts`` (ADR-0031). New Arabic labels are
-unreviewed (ADR-0033): outside dev and test this layout is refused until a native speaker approves
-them. The locked layout wins over tenant branding (ADR-0014).
+Every number is the engine's, checked by ``check_amounts`` (ADR-0031). The total VAT is also
+compared with the line amounts x their rates and refused, never corrected, when it differs by more
+than one minor unit (PR 759 round 1, H1). The TRN pattern comes from the caller, which reads it
+from the AE country pack (ADR-0015). New Arabic labels are unreviewed (ADR-0033): outside dev
+and test this layout is refused until a native speaker approves them. The locked layout wins over
+tenant branding (ADR-0014).
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
+import re
 from typing import Any, Mapping
 
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
     _UAE_CURRENCY,
     _country,
+    _country_key,
     _esc,
     _is_uae_seller,
     _ltr,
+    _names_uae,
+    _seller_countries,
 )
 from .brand_tokens import resolve_document_branding
 from .branded_documents import (
@@ -50,11 +60,40 @@ from .branded_documents import (
     _title_rows,
     _totals_region,
 )
-from .document_reconciliation import check_amounts, in_print_context, snapshot_document
+from .document_reconciliation import (
+    _CTX,
+    CheckedAmounts,
+    _within_one_unit,
+    check_amounts,
+    in_print_context,
+    snapshot_document,
+)
 
 KIND = "tax_invoice_ae"
-# Address fields that make an address more than a country (Art. 59(1)(b), (c) ask for one).
-_ADDRESS_KEYS = ("building_no", "street", "district", "city", "street_ar", "district_ar", "city_ar")
+_ZERO = Decimal(0)
+_ONE = Decimal(1)
+# Address fields that make an address more than a country (Art. 59(1)(b), (c) ask for one). The
+# English street, district or city must carry a letter or digit: the English side prints them.
+_ADDRESS_KEYS = ("building_no", "street", "district", "city", "street_ar", "district_ar", "city_ar",
+                 "postal_code", "country_code", "country", "country_name")
+_ENGLISH_ADDRESS_KEYS = ("street", "district", "city")
+_PARTY_TEXT_KEYS = ("name", "name_ar", "vat_number", "country_code", "country", "country_name")
+# The line VAT categories this slice prints, with the rate each needs (PR 759 round 1, M5):
+# S standard rated (a rate above 0), Z zero rated (rate 0). Exempt, out-of-scope, reverse-charge
+# and any other treatment is refused until a later slice prints it as the law asks.
+_CATEGORIES = ("S", "Z")
+# Payload flags for UAE cases this slice does not print. Each must be stated as false (fail
+# closed): a true one is refused with its stable code, and anything else is refused as unstated.
+_UNBUILT_FLAGS = (
+    ("reverse_charge", "uae_reverse_charge_unsupported",
+     "reverse-charge invoices (Art. 59(1)(l)) are not built yet"),
+    ("raised_by_buyer", "uae_buyer_raised_invoice_unsupported",
+     "invoices raised by the buyer (Art. 59(9)) are not built yet"),
+    ("agent_supply", "uae_agent_invoice_unsupported",
+     "invoices issued by an agent (Art. 59(11)) are not built yet"),
+    ("implementing_state_supply", "uae_implementing_state_supply_unsupported",
+     "supplies treated as made in an Implementing State (Art. 59(12)) are not built yet"),
+)
 
 
 class UaeTaxInvoiceRefused(ValueError):
@@ -69,8 +108,19 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _field(container: Mapping[str, Any], key: str, label: str, errors: list[str]) -> str:
+    """A text field: absent is "", and a present value that is not text is refused (M1)."""
+    value = container.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        errors.append(f"{label} must be text")
+        return ""
+    return value.strip()
+
+
 def _refuse_unbuilt_cases(data: Mapping[str, Any]) -> None:
-    tx_type = _text(data.get("transaction_type")).lower() or "invoice"
+    tx_type = _text(data.get("transaction_type")).lower()
     if tx_type in ("credit_note", "debit_note"):
         raise UaeTaxInvoiceRefused("uae_tax_note_unsupported",
                                    "UAE tax credit and debit notes (Art. 60) are not built yet")
@@ -82,55 +132,144 @@ def _refuse_unbuilt_cases(data: Mapping[str, Any]) -> None:
     if currency and currency != _UAE_CURRENCY:
         raise UaeTaxInvoiceRefused("uae_tax_invoice_currency_unsupported",
                                    "only AED invoices print as UAE tax invoices for now")
-    if data.get("reverse_charge"):
-        raise UaeTaxInvoiceRefused("uae_reverse_charge_unsupported",
-                                   "reverse-charge invoices (Art. 59(1)(l)) are not built yet")
-    if data.get("raised_by_buyer"):
-        raise UaeTaxInvoiceRefused("uae_buyer_raised_invoice_unsupported",
-                                   "invoices raised by the buyer (Art. 59(9)) are not built yet")
+    for key, code, reason in _UNBUILT_FLAGS:
+        if data.get(key):
+            raise UaeTaxInvoiceRefused(code, reason)
     if not _is_uae_seller(data.get("seller")):
         raise UaeTaxInvoiceRefused("uae_tax_invoice_supplier_not_in_uae",
                                    "the supplier's country must be the UAE")
 
 
-def _check_party(data: Mapping[str, Any], key: str, need_trn: bool, errors: list[str]) -> None:
+def _trn_pattern(pattern: Any) -> re.Pattern[str]:
+    """The AE pack's ``tax.vatNumberPattern``, passed by the caller (ADR-0015); fails closed."""
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError("vat_number_pattern (the AE country pack's tax.vatNumberPattern) is "
+                         "required")
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"vat_number_pattern is not a valid pattern: {exc}") from None
+
+
+def _check_party(data: Mapping[str, Any], key: str, need_trn: bool, trn_re: re.Pattern[str],
+                 errors: list[str]) -> None:
     party = data.get(key)
     if not isinstance(party, Mapping):
         errors.append(f"{key} is required")
         return
-    if not _text(party.get("name")):
+    values = {k: _field(party, k, f"{key} {k}", errors) for k in _PARTY_TEXT_KEYS}
+    if not values["name"]:
         errors.append(f"{key} name is required")
     address = party.get("address")
-    if not isinstance(address, Mapping) or not any(_text(address.get(k)) for k in _ADDRESS_KEYS):
+    if not isinstance(address, Mapping):
         errors.append(f"{key} address is required")
-    if need_trn and not _text(party.get("vat_number")):
+    else:
+        parts = {k: _field(address, k, f"{key} address {k}", errors) for k in _ADDRESS_KEYS}
+        if not any(any(c.isalnum() for c in parts[k]) for k in _ENGLISH_ADDRESS_KEYS):
+            errors.append(f"{key} address is required (a street, district or city in English)")
+    trn = values["vat_number"]
+    if need_trn and not trn:
         errors.append(f"{key} TRN is required")
+    if trn and not trn_re.fullmatch(trn):
+        errors.append(f"{key} TRN '{trn}' does not match the AE pack's vatNumberPattern")
 
 
-def _validate(data: Mapping[str, Any], errors: list[str]) -> tuple[str, str, str | None]:
+def _check_recipient_registration(data: Mapping[str, Any], errors: list[str]) -> None:
+    """Art. 59(1)(c): the recipient's TRN "where registered"; the caller states which (M2)."""
+    buyer = data.get("buyer")
+    if not isinstance(buyer, Mapping):
+        return  # refused by _check_party
+    registered = buyer.get("vat_registered")
+    has_trn = bool(_text(buyer.get("vat_number")))
+    if registered is True and not has_trn:
+        errors.append("buyer TRN is required: the buyer is stated as registered")
+    elif registered is False and has_trn:
+        errors.append("buyer TRN is given but the buyer is stated as not registered")
+    elif registered not in (True, False):
+        errors.append("buyer vat_registered must be stated as true or false")
+
+
+def _validate(data: Mapping[str, Any], trn_re: re.Pattern[str], errors: list[str]
+              ) -> tuple[str, str, str | None]:
     invoice_id = _need(data, "invoice_id", errors)
     issue = _need(data, "issue_date", errors)
     issue_date = _parse_date(issue, "issue_date", errors)
-    supply = _text(data.get("supply_date"))
+    supply = _field(data, "supply_date", "supply_date", errors)
+    if not supply:
+        errors.append("supply_date is required (Art. 59(1)(f); it prints when it differs)")
     supply_date = _parse_date(supply, "supply_date", errors) if supply else None
-    if _text(data.get("invoice_type")).lower() != "standard":
+    if _field(data, "invoice_type", "invoice_type", errors).lower() != "standard":
         errors.append("invoice_type must be 'standard'")
-    if (_text(data.get("transaction_type")).lower() or "invoice") != "invoice":
+    if _field(data, "transaction_type", "transaction_type", errors).lower() != "invoice":
         errors.append("transaction_type must be 'invoice'")
-    if not _text(data.get("currency")):
+    if not _field(data, "currency", "currency", errors):
         errors.append("Missing currency")
+    for key in ("preceding_invoice_reference", "amendment_reason", "notes"):
+        # A tax invoice is not a note against an earlier one, and this layout prints no notes:
+        # either would otherwise be dropped from the page without a word (M1, L4).
+        if data.get(key) not in (None, ""):
+            errors.append(f"{key} is not printed on a UAE tax invoice; it is refused")
     if data.get("qr_code_tlv"):
         errors.append("a UAE tax invoice carries no QR code")
-    if data.get("reverse_charge") is not False:
-        # Fail closed: a reverse-charge supply printed without the Art. 59(1)(l) statement would
-        # look valid, so the caller must state that the recipient does not account for the tax.
-        errors.append("reverse_charge must be stated as false")
-    _check_party(data, "seller", True, errors)
-    _check_party(data, "buyer", False, errors)
+    for key, _code, _reason in _UNBUILT_FLAGS:
+        if data.get(key) is not False:
+            # Fail closed: such a supply printed without its own wording would look valid, so the
+            # caller must state that it is not one (M2).
+            errors.append(f"{key} must be stated as false")
+    _check_party(data, "seller", True, trn_re, errors)
+    _check_party(data, "buyer", False, trn_re, errors)
+    _check_recipient_registration(data, errors)
+    countries = [_country_key(v) for v in _seller_countries(data.get("seller"))]
+    if any(c and not _names_uae(c) for c in countries):
+        errors.append("the supplier's country fields disagree: every one must be the UAE")
     _check_lines(data, errors)  # description, VAT rate, positive quantity, price not negative
     _check_totals(data, errors)  # totals present, not negative, taxable + VAT = grand total
     shown_supply = supply if supply_date and issue_date and supply_date != issue_date else None
     return invoice_id, issue, shown_supply
+
+
+def _check_line_treatment(lines: list[Any], checked: CheckedAmounts, errors: list[str]) -> None:
+    """Each line's category and rate agree, the rate is a fraction, nothing is dropped (M5, H1)."""
+    for idx, (line, row) in enumerate(zip(lines, checked.lines), start=1):
+        rate = row.vat_rate
+        if rate is None or not _ZERO <= rate <= _ONE:
+            errors.append(f"Line {idx}: vat_rate {rate} must be a fraction from 0 to 1 "
+                          f"(0.05 is 5%)")
+            continue
+        category = _field(line, "vat_category", f"Line {idx} vat_category", errors).upper()
+        if category not in _CATEGORIES:
+            errors.append(f"Line {idx}: vat_category must be 'S' or 'Z' (other VAT treatments "
+                          f"are not printed on this layout yet)")
+        elif (category == "S") != (rate > _ZERO):
+            errors.append(f"Line {idx}: vat_category {category} does not match vat_rate {rate}")
+        for key in ("exemption_reason_code", "exemption_reason_text"):
+            if line.get(key) not in (None, ""):
+                errors.append(f"Line {idx}: {key} is not printed on this layout; it is refused")
+
+
+def _check_vat_total(checked: CheckedAmounts, errors: list[str]) -> None:
+    """The engine's total VAT against its line amounts x their rates (H1, ADR-0031).
+
+    A consistency check only: the figure computed here is never printed, and a total that
+    differs by more than one minor unit (the rule ``check_amounts`` applies to engine-rounded
+    figures) is refused, never corrected.
+    """
+    expected = _ZERO
+    for row in checked.lines:
+        expected = _CTX.add(expected, _CTX.multiply(row.amount, row.vat_rate or _ZERO))
+    if checked.discount > _ZERO:
+        # A document discount the lines do not carry lowers the taxable amount. With one rate its
+        # VAT share follows; with several, the engine's split is unknown here, so it is refused.
+        rates = {row.vat_rate for row in checked.lines}
+        if len(rates) != 1:
+            errors.append("a document discount not spread onto lines with different VAT rates "
+                          "cannot be checked against the VAT total; it is refused")
+            return
+        expected = _CTX.subtract(expected, _CTX.multiply(checked.discount, rates.pop() or _ZERO))
+    if not _within_one_unit(checked.vat, expected, checked.precision):
+        errors.append(f"Total VAT {checked.vat} does not match the lines at their VAT rates "
+                      f"({expected.normalize():f}) within one minor unit; the engine's figures "
+                      f"are refused, never corrected")
 
 
 def _address_text(address: Mapping[str, Any]) -> tuple[str, str]:
@@ -176,18 +315,28 @@ def _party_card(title: tuple[str, str], party: Mapping[str, Any]) -> str:
 def render_branded_uae_tax_invoice_html(
     invoice_data: Mapping[str, Any],
     *,
+    vat_number_pattern: str,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
 ) -> str:
-    """The branded UAE full tax invoice (Art. 59(1)), locked as ``tax_invoice_ae``; fails closed."""
+    """The branded UAE full tax invoice (Art. 59(1)), locked as ``tax_invoice_ae``; fails closed.
+
+    ``vat_number_pattern`` is the AE country pack's ``tax.vatNumberPattern`` (UNVERIFIED in the
+    pack's evidence); every TRN on the page must match it in full.
+    """
+    trn_re = _trn_pattern(vat_number_pattern)
     brand = resolve_document_branding(branding, entitlements=entitlements)
     snapshot = snapshot_document(invoice_data)
     _refuse_unbuilt_cases(snapshot)
     errors: list[str] = []
-    invoice_id, issue, supply = _validate(snapshot, errors)
+    invoice_id, issue, supply = _validate(snapshot, trn_re, errors)
     # The tax invoice check: 2 decimals, and no line amount the engine did not supply is rounded
     # here. Its one deferred case (taxable + VAT != grand total) is refused above by _check_totals.
     checked = check_amounts(snapshot, errors, tax_invoice=True) if not errors else None
+    if checked is not None and not errors:
+        _check_line_treatment(snapshot["lines"], checked, errors)
+        if not errors:
+            _check_vat_total(checked, errors)
     if errors or checked is None:
         raise ValueError("; ".join(dict.fromkeys(errors)))
     data = checked.document

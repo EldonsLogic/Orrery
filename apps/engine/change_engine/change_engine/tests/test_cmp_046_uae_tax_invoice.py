@@ -7,7 +7,11 @@ Source: Cabinet Decision No. 52 of 2017, Art. 59, Ministry of Finance consolidat
 from __future__ import annotations
 
 import copy
+import functools
+import json
 import os
+from pathlib import Path
+from typing import Any
 import unittest
 from unittest import mock
 
@@ -25,6 +29,15 @@ from change_engine.print_formats.uae_tax_invoice import (
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
 KIND = "tax_invoice_ae"
+# The caller passes the AE pack's TRN pattern (ADR-0015); read it, never copy it (M6). Read when
+# a test runs, not at import, so a run that only imports this module needs no repo checkout.
+_AE_PACK = (Path(__file__).resolve().parents[5]
+            / "components/compliance/country_pack/packs/ae/0.1.0/pack.json")
+
+
+@functools.lru_cache(maxsize=1)
+def _trn_pattern() -> str:
+    return json.loads(_AE_PACK.read_text(encoding="utf-8"))["tax"]["vatNumberPattern"]
 
 
 def setUpModule():
@@ -38,22 +51,25 @@ def tearDownModule():
 def _uae_invoice() -> dict:
     return {
         "invoice_id": "INV-AE-0001", "issue_date": "2026-12-10", "currency": "AED",
+        "supply_date": "2026-12-10",
         "transaction_type": "invoice", "invoice_type": "standard", "reverse_charge": False,
+        "raised_by_buyer": False, "agent_supply": False, "implementing_state_supply": False,
         "seller": {"name": "Synthetic Trading LLC", "name_ar": "شركة تجارية تجريبية",
                    "vat_number": "100000000000003", "country_code": "AE",
                    "address": {"street": "Street 1", "city": "Dubai", "country_code": "AE"}},
         "buyer": {"name": "Sample Buyer LLC", "name_ar": "مشتر تجريبي",
-                  "vat_number": "100000000000099",
+                  "vat_number": "100000000000099", "vat_registered": True,
                   "address": {"street": "Street 2", "city": "Abu Dhabi", "country_code": "AE"}},
         "lines": [{"item_code": "ITEM-1", "description": "Office chair", "quantity": "2",
-                   "unit_price": "100.00", "discount": "0.00", "vat_rate": "0.05"}],
+                   "unit_price": "100.00", "discount": "0.00", "vat_rate": "0.05",
+                   "vat_category": "S"}],
         "totals": {"total_taxable_amount": "200.00", "total_vat_amount": "10.00",
                    "grand_total": "210.00"},
     }
 
 
 def _render(data: dict) -> str:
-    return render_branded_uae_tax_invoice_html(data)
+    return render_branded_uae_tax_invoice_html(data, vat_number_pattern=_trn_pattern())
 
 
 class TestUaeTaxInvoiceLayout(unittest.TestCase):
@@ -81,9 +97,7 @@ class TestUaeTaxInvoiceLayout(unittest.TestCase):
         self.assertIn("5%", doc)
 
     def test_supply_date_prints_only_when_it_differs(self):  # Art. 59(1)(f)
-        data = _uae_invoice()
-        self.assertNotIn("تاريخ التوريد", _render(data))
-        data["supply_date"] = "2026-12-10"
+        data = _uae_invoice()  # supply date = issue date
         self.assertNotIn("تاريخ التوريد", _render(data))
         data["supply_date"] = "2026-12-08"
         doc = _render(data)
@@ -96,6 +110,7 @@ class TestUaeTaxInvoiceLayout(unittest.TestCase):
     def test_recipient_without_trn_prints_without_a_trn_row(self):
         data = _uae_invoice()
         del data["buyer"]["vat_number"]
+        data["buyer"]["vat_registered"] = False
         doc = _render(data)
         self.assertEqual(verify_locked_layout(doc, KIND), [])
         self.assertNotIn("100000000000099", doc)
@@ -194,6 +209,9 @@ class TestUaeCasesNotBuiltYetAreRefused(unittest.TestCase):
         "uae_buyer_raised_invoice_unsupported": lambda d: d.update(raised_by_buyer=True),
         "uae_tax_note_unsupported": lambda d: d.update(transaction_type="credit_note",
                                                        preceding_invoice_reference="INV-1"),
+        "uae_agent_invoice_unsupported": lambda d: d.update(agent_supply=True),
+        "uae_implementing_state_supply_unsupported":
+            lambda d: d.update(implementing_state_supply=True),
     }
 
     def test_each_case_is_refused_with_its_stable_code(self):
@@ -208,6 +226,216 @@ class TestUaeCasesNotBuiltYetAreRefused(unittest.TestCase):
             _render(_mutated(lambda d: d.pop("invoice_type")))
 
 
+def _refused(test: unittest.TestCase, mutate, pattern: Any = ...) -> str:
+    pattern = _trn_pattern() if pattern is ... else pattern
+    data = _mutated(mutate)
+    with test.assertRaises(ValueError) as caught:
+        render_branded_uae_tax_invoice_html(data, vat_number_pattern=pattern)
+    return str(caught.exception)
+
+
+def _totals(taxable: str, vat: str, grand: str):
+    return {"total_taxable_amount": taxable, "total_vat_amount": vat, "grand_total": grand}
+
+
+class TestVatTotalMatchesTheLineRates(unittest.TestCase):
+    """PR 759 round 1, H1: compared with the lines, refused on a mismatch, never recomputed."""
+
+    def test_the_review_table_is_refused(self):
+        cases = {
+            "5% with VAT 60.00": lambda d: d.update(totals=_totals("200.00", "60.00", "260.00")),
+            "5% with VAT 0.00": lambda d: d.update(totals=_totals("200.00", "0.00", "200.00")),
+            "0% with VAT 10.00": lambda d: d["lines"][0].update(vat_rate="0", vat_category="Z"),
+            "rate 5": lambda d: d["lines"][0].update(vat_rate="5"),
+            "rate -0.05": lambda d: d["lines"][0].update(vat_rate="-0.05"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                message = _refused(self, mutate)
+                self.assertTrue("Total VAT" in message or "vat_rate" in message, message)
+
+    def test_freight_in_the_vat_total_is_refused(self):
+        # The adapter puts every tax row into total_vat_amount: 10.00 VAT + 50.00 freight.
+        self.assertIn("Total VAT 60.00", _refused(self, lambda d: d.update(
+            totals=_totals("200.00", "60.00", "260.00"))))
+
+    def test_one_minor_unit_of_rounding_passes_and_two_do_not(self):
+        def lines(vat, grand):
+            def mutate(d):
+                d["lines"] = [
+                    {"description": "A", "quantity": "1", "unit_price": "10.10",
+                     "vat_rate": "0.05", "vat_category": "S"},  # 0.505
+                    {"description": "B", "quantity": "1", "unit_price": "10.10",
+                     "vat_rate": "0.05", "vat_category": "S"},  # 0.505
+                ]
+                d["totals"] = _totals("20.20", vat, grand)
+            return mutate
+        self.assertIn("1.02 AED", _render(_mutated(lines("1.02", "21.22"))))
+        self.assertIn("1.00 AED", _render(_mutated(lines("1.00", "21.20"))))
+        self.assertIn("Total VAT", _refused(self, lines("1.04", "21.24")))
+
+    def test_mixed_rates_print_when_the_vat_matches(self):
+        def mutate(d):
+            d["lines"].append({"description": "Export", "quantity": "1", "unit_price": "50.00",
+                               "vat_rate": "0", "vat_category": "Z"})
+            d["totals"] = _totals("250.00", "10.00", "260.00")
+        doc = _render(_mutated(mutate))
+        self.assertIn("0%", doc)
+        self.assertIn("10.00 AED", doc)
+
+    def test_mixed_rates_with_an_unspread_document_discount_are_refused(self):
+        def mutate(d):
+            d["lines"].append({"description": "Export", "quantity": "1", "unit_price": "50.00",
+                               "vat_rate": "0", "vat_category": "Z"})
+            d["totals"] = {**_totals("240.00", "9.50", "249.50"), "discount_amount": "10.00",
+                           "apply_discount_on": "Net Total"}
+        self.assertIn("different VAT rates", _refused(self, mutate))
+
+    def test_one_rate_with_an_unspread_document_discount_is_checked(self):
+        def mutate(d, vat="9.50", grand="199.50"):
+            d["totals"] = {**_totals("190.00", vat, grand), "discount_amount": "10.00",
+                           "apply_discount_on": "Net Total"}
+        self.assertIn("9.50 AED", _render(_mutated(mutate)))
+        self.assertIn("Total VAT", _refused(
+            self, lambda d: mutate(d, vat="10.00", grand="200.00")))
+
+
+class TestWronglyTypedFieldsAreRefused(unittest.TestCase):  # M1
+    def test_non_text_values_are_refused(self):
+        cases = {
+            "transaction_type": lambda d: d.update(transaction_type=381),
+            "transaction_type list": lambda d: d.update(transaction_type=["credit_note"]),
+            "buyer vat_number": lambda d: d["buyer"].update(vat_number=100000000000099),
+            "supply_date": lambda d: d.update(supply_date=20261208),
+            "seller name_ar": lambda d: d["seller"].update(name_ar=["x"]),
+            "buyer address city": lambda d: d["buyer"]["address"].update(city=5),
+            "vat_category": lambda d: d["lines"][0].update(vat_category=1),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                self.assertIn("must be", _refused(self, mutate))
+
+    def test_transaction_type_is_required(self):
+        self.assertIn("transaction_type", _refused(self, lambda d: d.pop("transaction_type")))
+
+    def test_a_reference_to_an_earlier_invoice_is_refused(self):
+        def mutate(d):
+            d.pop("transaction_type")
+            d.update(preceding_invoice_reference="INV-1", amendment_reason="price change")
+        message = _refused(self, mutate)
+        self.assertIn("preceding_invoice_reference", message)
+        self.assertIn("amendment_reason", message)
+
+
+class TestFactsMustBeStated(unittest.TestCase):  # M2
+    def test_each_case_flag_must_be_stated_as_false(self):
+        for key in ("raised_by_buyer", "agent_supply", "implementing_state_supply"):
+            for value in (None, "", 0):
+                with self.subTest(key=key, value=value):
+                    self.assertIn(key, _refused(self, lambda d, k=key, v=value: d.update({k: v})))
+            with self.subTest(key=key, value="absent"):
+                self.assertIn(key, _refused(self, lambda d, k=key: d.pop(k)))
+
+    def test_supply_date_is_required(self):
+        self.assertIn("supply_date", _refused(self, lambda d: d.pop("supply_date")))
+
+    def test_recipient_registration_must_be_stated_and_agree_with_its_trn(self):
+        self.assertIn("vat_registered", _refused(self, lambda d: d["buyer"].pop("vat_registered")))
+        self.assertIn("vat_registered", _refused(
+            self, lambda d: d["buyer"].update(vat_registered="yes")))
+        self.assertIn("buyer TRN is required", _refused(
+            self, lambda d: d["buyer"].pop("vat_number")))
+        self.assertIn("not registered", _refused(
+            self, lambda d: d["buyer"].update(vat_registered=False)))
+
+
+class TestLineTreatment(unittest.TestCase):  # M5
+    def test_unsupported_categories_are_refused(self):
+        for category in ("E", "O", "AE", "K", "", None):
+            with self.subTest(category=category):
+                self.assertIn("vat_category", _refused(
+                    self, lambda d, c=category: d["lines"][0].update(vat_category=c)))
+
+    def test_category_and_rate_must_agree(self):
+        self.assertIn("does not match", _refused(
+            self, lambda d: d["lines"][0].update(vat_category="Z")))
+
+        def zero_as_standard(d):
+            d["lines"][0].update(vat_rate="0", vat_category="S")
+            d["totals"] = _totals("200.00", "0.00", "200.00")
+        self.assertIn("does not match", _refused(self, zero_as_standard))
+
+    def test_an_exemption_reason_is_refused_not_dropped(self):
+        def mutate(d):
+            d["lines"][0].update(vat_rate="0", vat_category="Z",
+                                 exemption_reason_text="Export of goods")
+            d["totals"] = _totals("200.00", "0.00", "200.00")
+        self.assertIn("exemption_reason_text", _refused(self, mutate))
+
+    def test_a_zero_rated_line_prints(self):
+        def mutate(d):
+            d["lines"][0].update(vat_rate="0", vat_category="z")
+            d["totals"] = _totals("200.00", "0.00", "200.00")
+        self.assertIn("0%", _render(_mutated(mutate)))
+
+
+class TestTrnPatternFromThePack(unittest.TestCase):  # M6
+    def test_a_trn_that_does_not_match_the_pack_pattern_is_refused(self):
+        for who, value in (("seller", "N/A"), ("seller", "10000000000000"), ("buyer", "TRN-1"),
+                           ("buyer", "1000000000000990")):
+            with self.subTest(who=who, value=value):
+                self.assertIn("vatNumberPattern", _refused(
+                    self, lambda d, w=who, v=value: d[w].update(vat_number=v)))
+
+    def test_the_pattern_is_required_and_must_compile(self):
+        for pattern in (None, "", "  ", "[0-9"):
+            with self.subTest(pattern=pattern):
+                self.assertIn("vat_number_pattern", _refused(self, lambda d: None, pattern))
+        with self.assertRaises(TypeError):
+            render_branded_uae_tax_invoice_html(_uae_invoice())  # pylint: disable=missing-kwoa
+
+
+class TestReviewLows(unittest.TestCase):
+    def test_an_address_needs_an_english_street_district_or_city(self):  # L1
+        for address in ({"street": "-"}, {"building_no": "5"}, {"city_ar": "دبي"}):
+            with self.subTest(address=address):
+                self.assertIn("buyer address", _refused(
+                    self, lambda d, a=address: d["buyer"].update(address=a)))
+
+    def test_conflicting_supplier_countries_are_refused(self):  # L2
+        self.assertIn("disagree", _refused(self, lambda d: d["seller"].update(country_code="SA")))
+
+    def test_notes_are_refused_not_dropped(self):  # L4
+        self.assertIn("notes", _refused(self, lambda d: d.update(notes="Thank you")))
+
+    def test_debit_notes_and_other_currencies_are_refused_by_code(self):  # L7
+        for mutate, code in (
+                (lambda d: d.update(transaction_type="debit_note"), "uae_tax_note_unsupported"),
+                (lambda d: d.update(transaction_type=" Credit_Note "), "uae_tax_note_unsupported"),
+                (lambda d: d.update(currency="SAR"), "uae_tax_invoice_currency_unsupported")):
+            with self.subTest(code=code), self.assertRaises(UaeTaxInvoiceRefused) as caught:
+                _render(_mutated(mutate))
+            self.assertEqual(caught.exception.code, code)
+
+    def test_other_transaction_types_are_refused(self):  # L7
+        self.assertIn("transaction_type", _refused(
+            self, lambda d: d.update(transaction_type="tax_invoice")))
+
+    def test_the_verifier_needs_the_trn_and_address_labels(self):  # L7
+        doc = _render(_uae_invoice())
+        for region, label in (("seller", "رقم التسجيل الضريبي"), ("seller", "العنوان"),
+                              ("buyer", "العنوان")):
+            # Remove the label from that one region only, so each requirement is tested alone.
+            start = doc.index(f'data-locked-region="{region}"')
+            end = doc.index("</div></div></div>", start)
+            changed = doc[:start] + doc[start:end].replace(label, "x") + doc[end:]
+            with self.subTest(region=region, label=label):
+                self.assertNotEqual(changed, doc)
+                problems = verify_locked_layout(changed, KIND)
+                self.assertTrue(problems)
+                self.assertIn(region, " ".join(problems))
+
+
 class TestUnreviewedArabicIsRefusedInProduction(unittest.TestCase):
     def test_production_refuses_the_unreviewed_uae_labels(self):
         with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "production"}):
@@ -216,7 +444,7 @@ class TestUnreviewedArabicIsRefusedInProduction(unittest.TestCase):
 
 
 class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
-    """Q-553: ERP-007's own neutral print and the branded neutral print both refuse the UAE."""
+    """Q-553: neutral prints refuse a UAE supplier; only the branded one also refuses AED (M4)."""
 
     def _variants(self):
         aed = _uae_invoice()
@@ -226,16 +454,29 @@ class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
         usd["currency"] = "USD"
         return {"aed_currency": aed, "uae_supplier": usd}
 
-    def test_erp_007_neutral_print_refuses(self):
-        for name, data in self._variants().items():
-            with self.subTest(name), self.assertRaises(UaeTaxInvoiceModeUnavailable) as caught:
-                render_tax_invoice_html(copy.deepcopy(data), mode="neutral")
-            self.assertEqual(caught.exception.code, "uae_tax_invoice_mode_unavailable")
+    def test_erp_007_neutral_print_refuses_a_uae_supplier(self):
+        with self.assertRaises(UaeTaxInvoiceModeUnavailable) as caught:
+            render_tax_invoice_html(self._variants()["uae_supplier"], mode="neutral")
+        self.assertEqual(caught.exception.code, "uae_tax_invoice_mode_unavailable")
+
+    def test_erp_007_neutral_print_keeps_an_aed_invoice_from_outside_the_uae(self):  # M4
+        doc = render_tax_invoice_html(self._variants()["aed_currency"], mode="neutral")
+        self.assertIn('data-print-mode="neutral"', doc)
+
+    def test_erp_007_neutral_print_refuses_aed_without_a_supplier_country(self):  # M3
+        data = self._variants()["aed_currency"]
+        data["seller"].pop("country_code")
+        data["seller"]["address"].pop("country_code")
+        with self.assertRaises(UaeTaxInvoiceModeUnavailable):
+            render_tax_invoice_html(data, mode="neutral")
 
     def test_branded_neutral_print_refuses(self):
         for name, data in self._variants().items():
-            with self.subTest(name), self.assertRaises(UaeTaxInvoiceModeUnavailable):
+            with self.subTest(name), self.assertRaises(UaeTaxInvoiceModeUnavailable) as caught:
                 render_branded_tax_invoice_html(copy.deepcopy(data), mode="neutral")
+            # The AED refusal does not point at the UAE layout, which refuses that supplier (M4).
+            self.assertEqual("UAE tax invoice layout" in str(caught.exception),
+                             name == "uae_supplier")
 
     def test_other_neutral_invoices_still_print(self):
         data = _uae_invoice()
@@ -243,6 +484,57 @@ class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
         data["seller"]["country_code"] = "QA"
         data["seller"]["address"]["country_code"] = "QA"
         self.assertIn('data-print-mode="neutral"', render_tax_invoice_html(data, mode="neutral"))
+
+    def test_uae_spellings_are_recognised(self):  # M3
+        spellings = ("U.A.E.", "Emirates", "الإمارات العربية المتحدة", "784", 784, "AE-DU",
+                     "United Arab  Emirates", " uae ")
+        for spelling in spellings:
+            for where in ("top", "address", "country_name"):
+                data = _uae_invoice()
+                data["currency"] = "USD"
+                data["seller"].pop("country_code")
+                data["seller"]["address"].pop("country_code")
+                if where == "top":
+                    data["seller"]["country"] = spelling
+                elif where == "address":
+                    data["seller"]["address"]["country"] = spelling
+                else:
+                    data["seller"]["address"]["country_name"] = spelling
+                with self.subTest(spelling=spelling, where=where):
+                    with self.assertRaises(UaeTaxInvoiceModeUnavailable):
+                        render_tax_invoice_html(copy.deepcopy(data), mode="neutral")
+                    with self.assertRaises(UaeTaxInvoiceModeUnavailable):
+                        render_branded_tax_invoice_html(copy.deepcopy(data), mode="neutral")
+
+    def test_installed_print_refuses_a_company_without_a_country(self):  # M3
+        from types import SimpleNamespace
+
+        from change_engine.print_formats import render_frappe_sales_invoice_html
+
+        invoice = SimpleNamespace(
+            name="SYNTH-AE", posting_date="2026-12-10", currency="USD", company="Synthetic Co",
+            net_total="10.00", total_taxes_and_charges="0.00", grand_total="10.00",
+            items=[SimpleNamespace(item_code="SYNTH", qty=1, rate="10.00", net_amount="10.00")])
+
+        class _Engine:
+            db = SimpleNamespace(get_single_value=lambda *a: "Asia/Dubai")
+
+            def __init__(self, country):
+                self.country = country
+
+            def get_doc(self, doctype, name):
+                if doctype == "Company":
+                    return SimpleNamespace(company_name="Synthetic Co", country=self.country,
+                                           tax_id="100000000000003")
+                raise LookupError(name)
+
+        for country in (None, "", "  "):
+            with self.subTest(country=country), self.assertRaises(ValueError) as caught:
+                render_frappe_sales_invoice_html(invoice, mode="neutral",
+                                                 frappe_module=_Engine(country))
+            self.assertIn("no country", str(caught.exception))
+        self.assertIn('data-print-mode="neutral"', render_frappe_sales_invoice_html(
+            invoice, mode="neutral", frappe_module=_Engine("Qatar")))
 
 
 if __name__ == "__main__":

@@ -452,8 +452,8 @@ def check_operations(mapping: dict) -> list[Issue]:
     for k, op in enumerate(mapping.get("operations", [])):
         if problem := method_problem(op.get("engineMethod"), mapped):
             out.append(Issue("CMP-MAP-009", ptr("operations", k, "engineMethod"),
-                             f"operation '{op.get('id')}' names {problem}; use one of {METHOD_HINT}, "
-                             f"and the engine writes the ledger itself"))
+                             f"operation '{op.get('id')}' names {problem}; use one of {METHOD_HINT}; "
+                             f"never a ledger, ledger repost or engine configuration record"))
     return out
 
 

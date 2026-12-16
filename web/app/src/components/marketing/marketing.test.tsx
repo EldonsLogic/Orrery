@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReactElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
@@ -20,6 +23,23 @@ const render = (locale: 'ar' | 'en', el: ReactElement) =>
       {el}
     </NextIntlClientProvider>,
   );
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** React reports a repeated key only on a client render. */
+function mountedErrors(el: ReactElement) {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(
+    <NextIntlClientProvider locale="en" messages={{ marketing: en.marketing }} timeZone="UTC">
+      {el}
+    </NextIntlClientProvider>,
+  ));
+  const calls = [...spy.mock.calls];
+  act(() => root.unmount());
+  spy.mockRestore();
+  return calls;
+}
 
 describe('marketing fixture follows the BPL-055 contract', () => {
   const m = contract.modules.marketing;
@@ -154,6 +174,14 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
   });
 });
 
+describe('marketing repeated rules', () => {
+  it('renders a repeated segment rule without a key clash', () => {
+    const rule = { field: 'mobile', op: 'is_set' as const };
+    const rows = [{ ...marketing.segments[0], filters: [rule, rule] }];
+    expect(mountedErrors(<SegmentList allowed rows={rows} />)).toEqual([]);
+  });
+});
+
 describe.each(['en', 'ar'] as const)('marketing review findings (%s)', (locale) => {
   const all = locale === 'ar' ? ar : en;
   const t = all.marketing;
@@ -166,7 +194,7 @@ describe.each(['en', 'ar'] as const)('marketing review findings (%s)', (locale) 
     for (const state of ['granted', 'revoked'] as const) expect(t.replaced[state].toLowerCase()).toContain(t.state[state].toLowerCase());
   });
   it('gives the live state an icon beside its word', () => {
-    expect(render(locale, <Consent allowed records={[stop]} />)).toContain('data-tone="danger"');
+    expect(render(locale, <Consent allowed records={[stop]} />)).toMatch(/data-tone="danger"[^>]*><span aria-hidden="true"[^>]*><svg/);
   });
   it('names a channel the contract allows', () => {
     const out = render(locale, <Consent allowed records={[{ ...stop, channel: 'instagram' }]} />);

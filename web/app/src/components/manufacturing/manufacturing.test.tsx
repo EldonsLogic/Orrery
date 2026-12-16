@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReactElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
@@ -27,6 +30,23 @@ const entries = (o: unknown, p = ''): Array<[string, string]> =>
     typeof v === 'object' && v !== null ? entries(v, `${p}${k}.`) : [[`${p}${k}`, String(v)] as [string, string]],
   );
 const ids = (list: ReadonlyArray<{ id: string }>) => list.map((x) => x.id);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** React reports a repeated key only on a client render. */
+function mountedErrors(el: ReactElement) {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(
+    <NextIntlClientProvider locale="en" messages={{ manufacturing: en.manufacturing }} timeZone="UTC">
+      {el}
+    </NextIntlClientProvider>,
+  ));
+  const calls = [...spy.mock.calls];
+  act(() => root.unmount());
+  spy.mockRestore();
+  return calls;
+}
 
 describe('manufacturing fixture follows the BPL-054 contract', () => {
   const m = contract.modules.manufacturing;
@@ -141,7 +161,26 @@ describe.each(['en', 'ar'] as const)('manufacturing review findings (%s)', (loca
   it('names the fields card and gives each status an icon beside its word', () => {
     const out = render(locale, <WorkOrderRecord allowed id={running.id} />);
     expect(out).toContain(`aria-label="${t.workOrders.record}"`);
-    expect(out).toContain('data-tone="warning"');
+    expect(out).toMatch(/data-tone="warning"[^>]*><span aria-hidden="true"[^>]*><svg/);
+  });
+});
+
+describe('manufacturing repeated rows', () => {
+  it('renders a repeated material, component or operation without a key clash', () => {
+    for (const [list, el] of [
+      [running.materials, <WorkOrderRecord key="w" allowed id={running.id} />],
+      [table.lines, <BomRecord key="l" allowed id={table.id} />],
+      [table.operations, <BomRecord key="o" allowed id={table.id} />],
+    ] as const) {
+      const rows = list as unknown[];
+      expect(rows.length).toBeGreaterThan(0);
+      rows.push(rows[0]);
+      try {
+        expect(mountedErrors(el)).toEqual([]);
+      } finally {
+        rows.pop();
+      }
+    }
   });
 });
 
@@ -192,6 +231,11 @@ describe('manufacturing i18n, tokens and names', () => {
     const a = new Map(entries(ar.manufacturing));
     expect([...a.keys()].sort()).toEqual([...e.keys()].sort());
     for (const [, v] of a) expect(v).toMatch(/[؀-ۿ]/);
+  });
+  it('highlights the section tab for any aria-current value', () => {
+    const css = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
+    expect(css).toContain('.tab[aria-current] {');
+    expect(css).not.toContain('.tab[aria-current=');
   });
   it('uses tokens only', () => {
     for (const f of files.filter((x) => x.endsWith('.css'))) {

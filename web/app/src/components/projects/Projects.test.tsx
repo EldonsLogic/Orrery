@@ -94,7 +94,7 @@ describe.each(['en', 'ar'] as const)('projects screens (%s)', (locale) => {
     expect(out).toContain(board.labels[locale]);
     expect(out).not.toContain(data.views.find((v) => v.kind === 'timeline')!.labels[locale]);
   });
-  it('board: swimlane per project, company column and status labels, isolated task names', () => {
+  it('board: swimlane per project, column and status labels, isolated task names', () => {
     const out = renderToStaticMarkup(<BoardView {...common} view={board} />);
     for (const p of data.projects) expect(out).toContain(`<bdi>${p.name[locale]}</bdi>`);
     for (const c of board.board!.columns) expect(out).toContain(c.labels[locale]);

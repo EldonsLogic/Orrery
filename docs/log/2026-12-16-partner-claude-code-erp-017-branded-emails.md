@@ -86,7 +86,7 @@ Reconstructed from the PR body and the builder's result; the brief itself was no
   - L6: table semantics.
   - L7: this log.
 - **Open questions to the partner (lane founder), from the result of the fix task:**
-  - M1: bare host names. They are refused for now. False positives include `Acme Co.Ltd` and `INV:2026`.
+  - M1: bare host names. They are refused for now. False positives include title prefixes written without a space (`عيادة د.أحمد`, `م.خالد`, `Dr.Ahmed Clinic`), `Acme Co.Ltd` and `INV:2026`.
   - M5: which row moves the email copy to a catalogue.
   - L4: names with LRM, RLM or ALM (the importer accepts them), and names that contain an engine word, such as "Frappe House Cafe" or "Frappé". Both are refused for now.
 

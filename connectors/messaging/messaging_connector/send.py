@@ -136,7 +136,8 @@ def _execute(conn, send, caller, envelope, job):
         raise Refused("unknown_contact")                    # rule 48
     if (send["channelAccountRef"], contact["handles"][send["channel"]]) in reg.staff:
         raise Refused("MSG-010")
-    if contact["numberCountry"] is not None and send["country"] != contact["numberCountry"]:
+    if (send["mode"] == "template" and contact["numberCountry"] is not None
+            and send["country"] != contact["numberCountry"]):
         raise Refused("MSG-005")                            # consent is keyed by the contact's verified country
     if cap["sandbox"]:
         allow = reg.tenant_ref(reg.allowlists, tenant, send["testAllowlistRef"])

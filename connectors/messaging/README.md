@@ -17,6 +17,11 @@ Dependencies: `jsonschema`, `referencing` and `rfc3339-validator` (MIT, already 
 
 Refusals carry a code only: an MSG catalog code, or an internal code for rules with no catalog entry (`no_policy_row`, `production_hold`, `payload_mismatch`, `taint_mismatch`, `consent_chain`, ...).
 
+## Stricter than the contract
+- One provider account binds to exactly one channel account (the contract fixtures let two SMS refs share a test account id); a path-secret callback resolves by its endpoint.
+- A template send's `country` must be the contact's verified number country when one is known (else MSG-005).
+- The MSG-009 link check refuses any host-like token (`label.tld`), IP or defanged link, so ordinary text such as `Thanks.See you` or a param like `SO-0012.pdf` is refused too (fails closed; to be tuned with real templates).
+
 ## Not built yet
 - Real Meta and SMS provider adapters (and how each marks a test account, UNVERIFIED per provider), the Meta `hub.challenge` handshake, the fixed reply to unsupported media, provider-block revoke events (nothing sets a conversation `blocked` yet), Messenger read events, non-text replies (buttons) read as STOP, cost reporting from providers (so `meter.message_sent` only fires from the store when a cost arrives).
 - Persistence beyond the durable store: the consent ledger, idempotency claims, daily counts and registry records are in memory here; they move to the platform database with the service that hosts the connector, with a lock on the idempotency claim (concurrent identical sends are not serialised yet).

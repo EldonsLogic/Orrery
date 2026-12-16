@@ -133,9 +133,12 @@ def test_h3_refused_or_timed_out_gate_call_does_not_lock_the_owner_out():
 
 
 def test_h3_approval_with_no_step_up_is_refused_by_the_gate_and_can_be_retried():
-    svc, w, _ = build()
+    svc, w, ident = build()
     c = Claims(uses=0)
+    assert code(approve, svc, c) == "OA-003" and svc._log.read(T, BP) == ()   # Q-544: no live step-up, nothing sealed
+    ident.available = True   # the host's hint passed, but the gate found no step-up to consume (a race)
     assert code(approve, svc, c) == "OA-015" and w.machine == "draft"
+    ident.available = "claims"
     c.uses = 1
     assert approve(svc, c)["state"] == "approved"
 

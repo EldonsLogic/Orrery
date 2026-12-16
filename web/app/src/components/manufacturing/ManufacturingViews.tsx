@@ -5,7 +5,8 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Badge, Card, Table, type BadgeTone } from '../../ui';
+import { Alert, Card, Table, type BadgeTone } from '../../ui';
+import { StatusBadge } from '../records/StatusBadge';
 import { dayText, figureText } from '../../reports/format';
 import {
   boms, items, manufacturing, operations, workOrders, workstations,
@@ -57,7 +58,7 @@ function Quantity({ value, itemId }: { value: string; itemId: string }) {
 
 function Status({ status }: { status: WorkOrderStatus | JobCard['status'] }) {
   const { t } = useText();
-  return <Badge tone={TONES[status]}>{t(`status.${status}`)}</Badge>;
+  return <StatusBadge tone={TONES[status]} label={t(`status.${status}`)} />;
 }
 
 const bomHref = (id: string) => `/manufacturing/boms/${id}/`;
@@ -74,13 +75,13 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
   );
 }
 
-function Frame({ section, title, subtitle, children }: { section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
+function Frame({ section, title, subtitle, record, children }: { section: Section; title: ReactNode; subtitle: string; record?: boolean; children: ReactNode }) {
   const { t } = useText();
   return (
     <div className={styles.page}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
         {([['workOrders', '/manufacturing/'], ['boms', '/manufacturing/boms/']] as const).map(([id, href]) => (
-          <Link key={id} href={href} className={styles.tab} aria-current={id === section ? 'page' : undefined}>
+          <Link key={id} href={href} className={styles.tab} aria-current={id === section ? (record ? 'true' : 'page') : undefined}>
             {t(`nav.${id}`)}
           </Link>
         ))}
@@ -94,10 +95,10 @@ function Frame({ section, title, subtitle, children }: { section: Section; title
   );
 }
 
-function Fields({ items: fields }: { items: ReadonlyArray<readonly [string, ReactNode]> }) {
+function Fields({ label, items: fields }: { label: string; items: ReadonlyArray<readonly [string, ReactNode]> }) {
   const { t } = useText();
   return (
-    <Card as="section">
+    <Card as="section" aria-label={label}>
       <dl className={styles.fields}>
         {fields.map(([key, value]) => (
           <div key={key} className={styles.field}>
@@ -135,14 +136,18 @@ export function WorkOrderList({ allowed, rows }: { allowed: boolean; rows: reado
   );
 }
 
-export function WorkOrderRecord({ allowed, id }: { allowed: boolean; id: string }) {
+/** `settings` are the module's Blueprint settings; they decide which parts of a record are shown. */
+type RecordProps = { allowed: boolean; id: string; settings?: typeof manufacturing };
+
+export function WorkOrderRecord({ allowed, id, settings = manufacturing }: RecordProps) {
   const { t, locale, itemName, label } = useText();
   const order = workOrders.find((o) => o.id === id);
   const bom = boms.find((b) => b.id === order?.bomId);
   if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} />;
   return (
-    <Frame section="workOrders" title={<Code>{order.code}</Code>} subtitle={t('workOrders.record')}>
+    <Frame section="workOrders" record title={<Code>{order.code}</Code>} subtitle={t('workOrders.record')}>
       <Fields
+        label={t('workOrders.record')}
         items={[
           ['item', <Data key="i">{itemName(bom.itemId)}</Data>],
           ['status', <Status key="s" status={order.status} />],
@@ -160,10 +165,10 @@ export function WorkOrderRecord({ allowed, id }: { allowed: boolean; id: string 
           { key: 'transferred', header: t('fields.transferred'), numeric: true, render: (m: Material) => <Quantity value={m.transferred} itemId={m.itemId} /> },
         ]}
         rows={order.materials}
-        rowKey={(m) => m.itemId}
+        rowKey={(_, i) => String(i)}
         empty={t('materials.empty')}
       />
-      {manufacturing.operations.jobCards && (
+      {settings.operations.jobCards && (
         <Table
           caption={t('jobCards.title')}
           columns={[
@@ -204,14 +209,15 @@ export function BomList({ allowed, rows }: { allowed: boolean; rows: readonly Bo
   );
 }
 
-export function BomRecord({ allowed, id }: { allowed: boolean; id: string }) {
+export function BomRecord({ allowed, id, settings = manufacturing }: RecordProps) {
   const { t, locale, item, itemName, label } = useText();
   const bom = boms.find((b) => b.id === id);
   if (!allowed || !bom) return <Blocked title={t('boms.record')} message={allowed ? 'notFound' : 'denied'} />;
   const sub = (line: BomLine) => boms.find((b) => b.id === line.bomId);
   return (
-    <Frame section="boms" title={<Data>{itemName(bom.itemId)}</Data>} subtitle={t('boms.record')}>
+    <Frame section="boms" record title={<Data>{itemName(bom.itemId)}</Data>} subtitle={t('boms.record')}>
       <Fields
+        label={t('boms.record')}
         items={[
           ['bom', <Code key="b">{bom.code}</Code>],
           ['itemCode', <Code key="c">{item(bom.itemId)?.code}</Code>],
@@ -223,19 +229,21 @@ export function BomRecord({ allowed, id }: { allowed: boolean; id: string }) {
         columns={[
           { key: 'item', header: t('fields.item'), rowHeader: true, wrap: true, render: (l: BomLine) => <Data>{itemName(l.itemId)}</Data> },
           { key: 'quantity', header: t('fields.quantity'), numeric: true, render: (l: BomLine) => <Quantity value={l.quantity} itemId={l.itemId} /> },
-          {
-            key: 'sub', header: t('fields.subAssembly'),
-            render: (l: BomLine) => {
-              const child = manufacturing.bom.multiLevel ? sub(l) : undefined;
-              return child ? <Link href={bomHref(child.id)} className={styles.link}><Code>{child.code}</Code></Link> : <span className={styles.muted}>{t('none')}</span>;
-            },
-          },
+          ...(settings.bom.multiLevel
+            ? [{
+                key: 'sub', header: t('fields.subAssembly'),
+                render: (l: BomLine) => {
+                  const child = sub(l);
+                  return child ? <Link href={bomHref(child.id)} className={styles.link}><Code>{child.code}</Code></Link> : <span className={styles.muted}>{t('none')}</span>;
+                },
+              }]
+            : []),
         ]}
         rows={bom.lines}
-        rowKey={(l) => l.itemId}
+        rowKey={(_, i) => String(i)}
         empty={t('components.empty')}
       />
-      {manufacturing.bom.withOperations && (
+      {settings.bom.withOperations && (
         <Table
           caption={t('operations.title')}
           columns={[
@@ -244,7 +252,7 @@ export function BomRecord({ allowed, id }: { allowed: boolean; id: string }) {
             { key: 'minutes', header: t('fields.minutes'), numeric: true, render: (o: BomOperation) => <bdi dir="ltr" className={styles.number}>{figureText(o.minutes, locale, 'latn')}</bdi> },
           ]}
           rows={bom.operations}
-          rowKey={(o) => o.operationId}
+          rowKey={(_, i) => String(i)}
           empty={t('operations.empty')}
         />
       )}

@@ -29,6 +29,21 @@ class TestLoadSpikeHelpers(unittest.TestCase):
         for db in dbs:
             self.assertRegex(db, r"^_l50_[a-f0-9]{10}$")
 
+    def test_tenant_ids_pass_the_tenant_id_rule(self):
+        for site in spike.site_names_for_count(200):
+            self.assertTrue(spike._TENANT_ID_RULE.is_valid_tenant_id(spike.tenant_id_for_site(site)), site)
+        self.assertEqual(spike.tenant_id_for_site("load-001.localhost"), "t_load_001")
+        with self.assertRaises(ValueError):
+            spike.tenant_id_for_site("a.localhost")
+
+    def test_template_and_clone_pass_valid_tenant_ids_to_the_bench(self):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(spike, "compose_exec", return_value=done) as ex:
+            spike._provision_template_site("p", Path("c"), "load-001.localhost", "_l50_0123456789", "r", "a")
+            self.assertEqual(ex.call_args.args[-1], "t_load_001")
+            spike._clone_single_site("p", Path("c"), "load-002.localhost", "_l50_0123456789", "r")
+            self.assertEqual(ex.call_args.args[-1], "t_load_002")
+
     def test_rejects_unsafe_identifiers(self):
         with self.assertRaises(ValueError):
             spike.validate_project_name("../bad")

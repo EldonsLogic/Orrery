@@ -203,3 +203,20 @@ def test_lift_created_at_is_stamped_by_the_server():
     do_lift(s, T, lift(e, createdAt="2020-01-01T00:00:00Z", liftBasis="address_reverified", liftedBy="usr_sender",
                        liftConsentRef=None))
     assert s.suppressions[-1]["createdAt"] == "2026-12-09T00:00:00Z"
+
+
+# --- review L8: one test per check the earlier suite did not pin ---------------------------------------
+
+def test_opt_in_captured_before_the_suppression_but_recorded_after_does_not_lift():
+    e = entry()
+    s = store_with(e, consent("cr_late_record", at="2026-12-08T00:00:00Z", capturedAt="2026-12-04T00:00:00Z"))
+    with pytest.raises(LiftRefused):
+        do_lift(s, T, lift(e, liftConsentRef="cr_late_record"))
+
+
+def test_non_human_user_cannot_lift_a_bounce():
+    e = entry("hard_bounce")
+    s = store_with(e)
+    s.users[(T, "usr_bot")] = {"human": False}
+    with pytest.raises(LiftRefused):
+        do_lift(s, T, lift(e, liftBasis="address_reverified", liftedBy="usr_bot", liftConsentRef=None))

@@ -217,9 +217,9 @@ def test_unknown_endpoint_is_404_with_platform_counter_and_no_tenant_audit():
     assert s.audit == [] and s.platform_counters == {"email.webhook_unknown_endpoint": 1}
 
 
-def sendgrid_signed(events_or_body):
+def sendgrid_signed(events_or_body, at=NOW):
     body = events_or_body if isinstance(events_or_body, bytes) else json.dumps(events_or_body).encode()
-    ts = str(int(NOW.timestamp()))
+    ts = str(int(at.timestamp()))
     sig = base64.b64encode(hmac.new(FAKE_ASYM_KEY, ts.encode() + body, hashlib.sha256).digest()).decode()
     return {"headers": {"x-twilio-email-event-webhook-timestamp": ts, "x-twilio-email-event-webhook-signature": sig},
             "body": body, "sourceIp": "198.51.100.7"}
@@ -684,3 +684,46 @@ def test_applied_event_is_audited(scheme):
     assert receive(s, request(scheme, "bounced")) == 200
     [row] = [a for a in s.audit if a.get("code") == "applied"]
     assert row["dedupKey"].startswith("sha256:") and row["tenantId"] == T
+
+
+# --- review L8 and M2: checks the earlier suite did not pin ---------------------------------------------
+
+@pytest.mark.parametrize("scheme", ["ecdsa_signed_timestamp", "hmac_sha256_timestamp_token"])
+def test_signed_timestamp_too_far_in_the_future_refused(scheme):
+    s = wh_store(scheme)
+    assert receive(s, request(scheme, "bounced", signed_at=NOW + timedelta(seconds=301))) == 401
+
+
+def test_sns_message_that_is_not_a_notification_refused():
+    s = wh_store("sns_signature_v2")
+    req = request("sns_signature_v2", "bounced")
+    env = json.loads(req["body"])
+    env["Type"] = "SubscriptionConfirmation"
+    env["Signature"] = base64.b64encode(hmac.new(FAKE_ASYM_KEY, sns_string(env), hashlib.sha256).digest()).decode()
+    assert receive(s, dict(req, body=json.dumps(env).encode())) == 401 and active(s) == []
+
+
+def test_done_dedup_key_outlives_the_in_progress_lease():
+    s = wh_store("ecdsa_signed_timestamp")
+    req = request("ecdsa_signed_timestamp", "delivered")
+    assert receive(s, req) == 200
+    later = NOW + timedelta(minutes=6)
+    assert receive(s, sendgrid_signed(json.loads(req["body"]), at=later), now=later) == 200
+    assert audit_codes(s).count("applied") == 1  # past the 5-minute lease, still a repeat: not processed again
+
+
+def test_capability_of_another_tenant_behind_an_endpoint_is_404():
+    s = wh_store("ecdsa_signed_timestamp")
+    s.capabilities[(T, "con_main")]["tenantId"] = OTHER
+    assert receive(s, request("ecdsa_signed_timestamp", "bounced")) == 404 and active(s) == []
+
+
+def test_mailgun_retry_of_the_same_signed_request_after_the_window_is_refused_and_audited():
+    """Pins today's behaviour (review M2): whether Mailgun re-signs retries is UNVERIFIED (README)."""
+    s = wh_store("hmac_sha256_timestamp_token")
+    s.fail_tables = {"suppressions"}
+    req = request("hmac_sha256_timestamp_token", "bounced")
+    assert receive(s, req) == 503
+    s.fail_tables = set()
+    assert receive(s, req, now=NOW + timedelta(minutes=10)) == 401
+    assert active(s) == [] and "EML-001" in audit_codes(s)

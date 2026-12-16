@@ -12,9 +12,10 @@ import hmac
 import json
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .sandbox_provider import ProviderRefused
+from .suppression import active_matches
 
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
 REF_FIELDS = ("connectionRef", "senderDomainRef", "replyToRef", "contactRef", "consentRef",
@@ -25,6 +26,7 @@ LOCAL_PART = re.compile(r"[a-z0-9._-]{1,64}")
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
                      r"[A-Za-z]{2,63}", re.ASCII)
+PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -100,20 +102,15 @@ def _check_fields(send):
 
 
 def suppressed(store, tenant, address, purpose):
-    """EML-005: an active entry whose scope covers the purpose, under any held key.
+    """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
-    Lifts are not validated in this slice, so none is honoured: an active entry always suppresses.
+    Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     """
     keys = store.get("hash_keys", tenant) or {}
     if not keys:
         raise SendRefused("unavailable", "no address-hash key for tenant")
     hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
-    for e in store.rows("suppressions"):
-        if (e["tenantId"] == tenant and e["state"] == "active"
-                and (e["addressHashKeyId"], e["addressHash"]) in hashes
-                and (e["scope"] == "all" or e["scope"] == purpose)):
-            return True
-    return False
+    return bool(active_matches(store, tenant, hashes, purpose))
 
 
 def _when(value):
@@ -306,7 +303,8 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
         if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
-        if code is None and not store.claim("recipient_claims", claim_key, {"state": "claimed"}, None):
+        claim, address = _claim_record(store, send, contact_ref, config) if code is None else (None, None)
+        if code is None and not store.claim("recipient_claims", claim_key, claim, None):
             code = "outcome_unknown"
         if code and single:
             raise SendRefused(code)
@@ -314,7 +312,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
             skipped[code] = skipped.get(code, 0) + 1
             continue
         message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
-                   "to": store.get("contacts", (tenant, contact_ref))["address"],
+                   "to": address,
                    "from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"]),
                    "templateId": send["templateId"], "templateVersion": send["templateVersion"],
                    "language": send["language"], "params": list(send.get("params", []))}
@@ -327,15 +325,74 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
                 "List-Unsubscribe": "<https://%s/u/%s>" % (config["unsubscribe_host"], token),
                 "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
         try:
-            provider.send(message)
+            provider_message_id = provider.send(message)
         except ProviderRefused:
             store.release("recipient_claims", claim_key)  # certainly not sent: a retry may send it
             raise SendRefused("EML-008")
         except Exception:
             raise SendRefused("EML-008")
+        _record_message(store, send, claim, provider_message_id)
+        try:  # bind the claim to its message; if this fails, the message-id record above still wins
+            store.put("recipient_claims", claim_key, dict(claim, providerMessageId=message_key(provider_message_id)))
+        except Exception:
+            pass
         record["sent"].append(contact_ref)
         store.put("sends", (tenant, send["idempotencyKey"]), dict(record))
     return {"sent": list(record["sent"]), "skipped": skipped}
+
+
+def message_key(provider_message_id):
+    """A provider message id without one enclosing pair of angle brackets (Mailgun webhooks carry none)."""
+    pid = provider_message_id
+    if isinstance(pid, str) and len(pid) > 2 and pid[0] == "<" and pid[-1] == ">":
+        return pid[1:-1]
+    return pid
+
+
+def current_key(store, tenant):
+    """The tenant's current address-hash key, named explicitly (a store need not keep key order, review L7)."""
+    key_id = store.get("hash_key_current", tenant)
+    key = (store.get("hash_keys", tenant) or {}).get(key_id)
+    if not isinstance(key_id, str) or not isinstance(key, bytes):
+        raise SendRefused("unavailable", "no current address-hash key")
+    return key_id, key
+
+
+def _claim_record(store, send, contact_ref, config):
+    """Returns (claim, address): the address is the one hashed and mailed, never stored in the claim.
+
+    The recipient claim, written before the provider call, holds what the send record will hold.
+
+    If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
+    tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
+    """
+    tenant = send["tenantId"]
+    contact = store.get("contacts", (tenant, contact_ref))
+    if contact is None:
+        raise SendRefused("unavailable", "claim")
+    key_id, key = current_key(store, tenant)
+    address = contact["address"]
+    claimed_at = (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
+    return {"state": "claimed", "claimedAt": claimed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
+            "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
+            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}, address
+
+
+def _record_message(store, send, claim, provider_message_id):
+    """Seshna's own send record per recipient, so a webhook never takes the recipient from its body.
+
+    Keyed (tenant, connection, provider message id); copies the claim, so the address is held only as the
+    same keyed hash under the tenant's explicit current key. A store failure here is after the send: the claim stays
+    (no resend), the receiver answers 503 for an unknown message id within its grace window, and after it
+    matches a suppressing event to the claim (``_claim_record``).
+    """
+    tenant = send["tenantId"]
+    if not isinstance(provider_message_id, str) or not PROVIDER_ID.fullmatch(provider_message_id):
+        raise SendRefused("unavailable", "provider returned no usable message id")
+    store.put("provider_messages", (tenant, send["connectionRef"], message_key(provider_message_id)),
+              {k: claim[k] for k in ("sendRef", "contactRef", "purpose", "country", "addressHash", "addressHashKeyId",
+                                     "claimedAt")})
 
 
 def _recipient_check(store, tenant, send, contact_ref, allowlist):

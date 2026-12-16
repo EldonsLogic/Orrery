@@ -15,12 +15,13 @@ class Rig:
         self.audit_log, self.now = [], [1000.0]
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
         self.claims = MemoryClaimStore()
+        self.alerts = []
         args = dict(
             config=ChannelConfig(platform_domain=DOMAIN, push_enabled=push, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.budget, claims=self.claims)
+            spend=self.budget, claims=self.claims, alert=lambda e: self.alerts.append(e) or True)
         args.update(kw)
         self.svc = ChannelService(**args)
 

@@ -1,9 +1,14 @@
-// In-memory stand-ins for the three ports, for tests and local work only. Synthetic data.
+// In-memory stand-ins for the four ports, for tests and local work only. Synthetic data.
 // `faults` is a queue consumed by reserve_stock: 'lost_before' | 'lost_after' | 'unknown'.
-export function createFakes({ stores, stockOnHand = 10, now = Date.now } = {}) {
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+
+const SHIPPING = JSON.parse(readFileSync(new URL('../fixtures/shipping.json', import.meta.url), 'utf8'));
+
+export function createFakes({ stores, stockOnHand = 10, now = Date.now, capabilities = SHIPPING } = {}) {
   const records = new Map(); // tenantId/idempotencyKey -> result
   const held = new Map(); // tenantId/itemRef -> quantity
-  const calls = { stock: [], figures: [], payments: [] };
+  const calls = { stock: [], figures: [], payments: [], shipping: [] };
   const faults = [];
   const done = (result) => ({ ok: true, result, auditId: 'aud_fake00000001', replayed: false });
 
@@ -54,5 +59,12 @@ export function createFakes({ stores, stockOnHand = 10, now = Date.now } = {}) {
     },
   };
 
-  return { stock, figures, payments, calls, faults, held };
+  const shipping = {
+    async capabilities(tenantId) {
+      calls.shipping.push(tenantId);
+      return (capabilities[tenantId] ?? []).map((c) => ({ ...c }));
+    },
+  };
+
+  return { stock, figures, payments, shipping, calls, faults, held };
 }

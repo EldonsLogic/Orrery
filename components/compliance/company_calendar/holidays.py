@@ -4,13 +4,14 @@ Spec: docs/specs/company-calendar-settings.md section 7. Holidays are stored and
 is only the rule layer (RULES 31), read from the pinned Umm al-Qura tables of `hijridate` (CMP-022). Precedence:
 company override, then announced date, then computed date (Q-12). Announced dates come only from the resolved pack's
 `holidays.announcedDates`: the pack owner publishes them through a pack patch release (partner decision 2 A), so no
-caller or company can supply one. They apply forward only (Q-607).
+caller or company can supply one. They apply forward only (Q-607): an announcement never changes its own
+`announcedOn` day or an earlier one (partner decision 5 A).
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,11 +24,18 @@ HIJRI_MIN_YEAR = 1365  # Q-145: refuse Hijri dates before 1365 AH until the tabl
 HIJRI_MAX_YEAR = 1500  # last year of the pinned tables (Q-146)
 LAYERS = ("computed", "announced", "override")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # date.fromisoformat alone also accepts 20261210 and week dates
-_HTTPS_URL = re.compile(r"https://[^\s/]+(/\S*)?")
+# ASCII host, no user, printable path; `_https_url_ok` also asks for a letter or digit in each host label and a
+# port of 1 to 65535 (review L5)
+_HTTPS_URL = re.compile(r"https://(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]{1,5}))?(?:/[!-~]*)?")
+_URL_MAX = 2048  # typo and abuse guard on the returned `source`, not a legal limit
 _OVERRIDE_KEYS = {"action", "date", "movedTo", "labels", "reason"}
 _ANNOUNCEMENT_KEYS = {"holidayId", "occurrenceYear", "dates", "announcedOn", "sourceUrl", "accessed"}
 _ANNOUNCED_PATH = "holidays.announcedDates"
 _REASON_MAX = 200  # contracts/blueprint.schema.json holidays.overrides.reason maxLength
+# Typo guard on one announcement entry (partner decision 6 A): our own limit, not law. Refused as
+# `implausible_announcement`.
+_ANNOUNCED_DAYS_MAX = 14  # listed days per entry (counted, not the span from first to last)
+_ANNOUNCED_GAP_MAX = 2  # unlisted days between two consecutive listed days (Thu and Sun: Fri and Sat, so 2)
 NO_REASON = "no reason given"  # audit value for a missing or blank reason (partner decision); not display text
 
 
@@ -110,13 +118,22 @@ _RULES: dict[tuple[str, str], tuple[HolidayRule, ...]] = {
 class Announcement:
     """Dates an authority announced for one occurrence of a holiday, shipped in a pack release. `occurrence_year` is
     the Hijri year for a Hijri rule and the Gregorian year for a Gregorian rule. The publisher is the owner of that
-    pack release (`HolidayCalendar.pack_id` and `pack_version`)."""
+    pack release (`HolidayCalendar.pack_id` and `pack_version`). Several entries may name one occurrence: a later
+    `announced_on` corrects the earlier ones for the days after it (see `HolidayCalendar._lower_layers`)."""
     holiday_id: str
     occurrence_year: int
-    dates: tuple[date, ...]  # sorted, unique, none before `announced_on`
+    dates: tuple[date, ...]  # sorted, unique, all after `announced_on` (partner decision 5 A)
     announced_on: date
     source_url: str
-    accessed: date
+    accessed: date  # not before `announced_on`
+
+    def __post_init__(self) -> None:  # also checks direct construction and `dataclasses.replace`
+        if not self.dates or self.dates != tuple(sorted(set(self.dates))) or self.dates[0] <= self.announced_on \
+                or self.accessed < self.announced_on:  # forward only, not the day itself (5 A); a source read early
+            raise CalendarSettingsError("invalid_announcement")
+        if len(self.dates) > _ANNOUNCED_DAYS_MAX or any(  # our typo guard (6 A), not law
+                (b - a).days - 1 > _ANNOUNCED_GAP_MAX for a, b in zip(self.dates, self.dates[1:])):
+            raise CalendarSettingsError("implausible_announcement")
 
 
 @dataclass(frozen=True)
@@ -183,20 +200,29 @@ def _parse_override(raw: Any) -> HolidayOverride:
     return HolidayOverride(action, day, moved_to, labels, reason)
 
 
+def _https_url_ok(url: str) -> bool:
+    """`url` has the `_HTTPS_URL` shape, every dot-separated host label holds an ASCII letter or digit (so `.`, `-`,
+    `a..b` and a trailing dot are refused) and an explicit port is 1 to 65535."""
+    match = _HTTPS_URL.fullmatch(url)
+    if match is None or not all(any(c.isalnum() for c in label) for label in match["host"].split(".")):
+        return False
+    return match["port"] is None or 1 <= int(match["port"]) <= 65535
+
+
 def _parse_announcement(raw: Any, rules: dict[str, HolidayRule]) -> Announcement:
     """One pack `holidays.announcedDates` entry, parsed strictly (the pack framework only checks it is an object)."""
     bad = "invalid_announcement"
     if not isinstance(raw, dict) or set(raw) != _ANNOUNCEMENT_KEYS or not isinstance(raw["holidayId"], str) \
             or type(raw["occurrenceYear"]) is not int or not isinstance(raw["dates"], list) or not raw["dates"] \
-            or not isinstance(raw["sourceUrl"], str) or not _HTTPS_URL.fullmatch(raw["sourceUrl"]):
+            or not isinstance(raw["sourceUrl"], str) or len(raw["sourceUrl"]) > _URL_MAX \
+            or not _https_url_ok(raw["sourceUrl"]):
         raise CalendarSettingsError(bad)
-    dates = tuple(sorted(_iso(d, bad) for d in raw["dates"]))
-    announced_on, accessed = _iso(raw["announcedOn"], bad), _iso(raw["accessed"], bad)
-    if len(set(dates)) != len(dates) or dates[0] < announced_on:  # forward only: no day before the announcement
-        raise CalendarSettingsError(bad)
+    dates = tuple(sorted(_iso(d, bad) for d in raw["dates"]))  # a repeat or a day before announcedOn: __post_init__
+    announcement = Announcement(raw["holidayId"], raw["occurrenceYear"], dates, _iso(raw["announcedOn"], bad),
+                                raw["sourceUrl"], _iso(raw["accessed"], bad))
     if raw["holidayId"] not in rules:
         raise CalendarSettingsError("unknown_holiday")
-    return Announcement(raw["holidayId"], raw["occurrenceYear"], dates, announced_on, raw["sourceUrl"], accessed)
+    return announcement
 
 
 def _check_occurrence(a: Announcement, rule: HolidayRule) -> None:
@@ -206,9 +232,13 @@ def _check_occurrence(a: Announcement, rule: HolidayRule) -> None:
     own = _occurrence(rule, a.occurrence_year)  # calendar_range for a year outside the tables
     if not own:  # before the rule's first year: there is no occurrence to announce
         raise CalendarSettingsError("wrong_occurrence")
+    first, last = _hijri_span()
+    if a.dates[0] < first or a.dates[-1] > last:  # a day no query can serve
+        raise CalendarSettingsError("calendar_range")
     lo, hi = (HIJRI_MIN_YEAR, HIJRI_MAX_YEAR) if rule.calendar == "hijri" else (date.min.year, date.max.year)
-    others = [s for y in (a.occurrence_year - 1, a.occurrence_year + 1) if lo <= y <= hi
-              for s in [_occurrence(rule, y)] if s]  # a neighbour off the tables or before `from_year` is none
+    free = replace(rule, from_year=None)  # a neighbour before the rule's first year still bounds the dates
+    others = [_occurrence(free, y) for y in (a.occurrence_year - 1, a.occurrence_year + 1)
+              if lo <= y <= hi]  # a neighbour off the Hijri tables is none: the range check above bounds that side
 
     def gap(d: date, days: tuple[date, ...]) -> int:
         return max((days[0] - d).days, (d - days[-1]).days, 0)
@@ -296,14 +326,17 @@ class HolidayCalendar:
         keys = {(r.holiday_id, y) for r in self.rules
                 for y in (hijri_years if r.calendar == "hijri" else range(start.year - 1, end.year + 1))}
         by_id = {r.holiday_id: r for r in self.rules}
-        by_key = {(a.holiday_id, a.occurrence_year): a for a in self.announcements}
+        by_key: dict[tuple[str, int], list[Announcement]] = {}
+        for a in sorted(self.announcements, key=lambda a: a.announced_on):  # each occurrence in announcedOn order
+            by_key.setdefault((a.holiday_id, a.occurrence_year), []).append(a)
         out: list[Holiday] = []
         for hid, year in keys | set(by_key):  # every announcement: its days can fall in range from a year not in keys
-            rule, a = by_id[hid], by_key.get((hid, year))
-            out += [Holiday(d, hid, "computed", *_source(rule, d)) for d in _occurrence(rule, year)
-                    if a is None or d < a.announced_on]  # forward only: days before the announcement stay computed
-            if a is not None:
-                out += [Holiday(d, hid, "announced", a.source_url, a.accessed.isoformat()) for d in a.dates]
+            rule = by_id[hid]
+            occ = {d: Holiday(d, hid, "computed", *_source(rule, d)) for d in _occurrence(rule, year)}
+            for a in by_key.get((hid, year), ()):  # forward only (Q-607, 5 A): its day and earlier stay
+                occ = {d: h for d, h in occ.items() if d <= a.announced_on}
+                occ.update((d, Holiday(d, hid, "announced", a.source_url, a.accessed.isoformat())) for d in a.dates)
+            out += occ.values()
         if len({(h.day, h.holiday_id) for h in out}) != len(out):  # defensive: the load-time checks rule this out
             raise CalendarSettingsError("conflicting_announcement")
         return out
@@ -330,9 +363,10 @@ def holiday_calendar_from_pack(resolved_pack: dict[str, Any]) -> HolidayCalendar
     if not isinstance(pack_raw, list):
         raise CalendarSettingsError("invalid_announcement")
     by_id = {r.holiday_id: r for r in rules}
-    announcements = tuple(_parse_announcement(a, by_id) for a in pack_raw)
-    if len({(a.holiday_id, a.occurrence_year) for a in announcements}) != len(announcements):
-        raise CalendarSettingsError("conflicting_announcement")
+    announcements = tuple(sorted((_parse_announcement(a, by_id) for a in pack_raw),
+                                 key=lambda a: (a.holiday_id, a.occurrence_year, a.announced_on)))  # list order: moot
+    if len({(a.holiday_id, a.occurrence_year, a.announced_on) for a in announcements}) != len(announcements):
+        raise CalendarSettingsError("conflicting_announcement")  # same occurrence and day: no order says which wins
     for a in announcements:
         _check_occurrence(a, by_id[a.holiday_id])
     if not isinstance(overrides_raw, list):

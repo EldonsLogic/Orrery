@@ -40,10 +40,11 @@ from run_real_bench_ci import redact  # noqa: E402  INF-015: same redaction as t
 
 SUITE = REPO_ROOT / "apps/engine/change_engine/change_engine/tests/live_sec_004_bench_attacks.py"
 TENANTS = {
-    "a": {"tenant_id": "sec004-tenant-a", "country": "SA", "site": None, "apps": None},
-    "b": {"tenant_id": "sec004-tenant-b", "country": "AE", "site": None, "apps": None},
-    # Same name as A plus ".sa" (think acme.com vs acme.com.sa): probes prefix-matching bugs.
-    "twin": {"tenant_id": "sec004-tenant-t", "country": "SA", "site": "sec004-tenant-a.localhost.sa",
+    # Ids follow the one tenant id rule (ERP-039, ADR-0099 item 1); default sites are t-sec004-tenant-a.localhost etc.
+    "a": {"tenant_id": "t_sec004_tenant_a", "country": "SA", "site": None, "apps": None},
+    "b": {"tenant_id": "t_sec004_tenant_b", "country": "AE", "site": None, "apps": None},
+    # Same name as A's site plus ".sa" (think acme.com vs acme.com.sa): probes prefix-matching bugs.
+    "twin": {"tenant_id": "t_sec004_tenant_t", "country": "SA", "site": "t-sec004-tenant-a.localhost.sa",
              "apps": "change_engine"},
 }
 

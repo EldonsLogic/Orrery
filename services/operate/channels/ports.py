@@ -64,3 +64,13 @@ class AuditSink(Protocol):
     Any other return value means written."""
 
     def __call__(self, event: dict) -> object: ...
+
+
+class AuditAlert(Protocol):
+    """Raised when an audit row written after a send attempt (`sent`, `adapter_failed`, `spend_record_failed`) could
+    not be written after every retry. `event` is {"event": "channel.audit_lost", "reason": "audit_row_lost",
+    "tries": n, "row": <the lost row>}; the row holds ids, codes and a content hash only, never the text or the
+    address, so the receiver (on-call page, durable queue) can replay it into the audit store. It must raise on
+    failure; a return value of False is also treated as a failure, and the service then logs at CRITICAL level."""
+
+    def __call__(self, event: dict) -> object: ...

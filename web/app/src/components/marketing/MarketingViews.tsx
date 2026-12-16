@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Table } from '../../ui';
+import { StatusBadge } from '../records/StatusBadge';
 import { dayText } from '../../reports/format';
 import {
   campaigns, consentState, contactNames, coversMarketing, fieldLabels, marketing,
@@ -143,14 +144,18 @@ export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }
 /** One whole message per operator, so each language orders its own sentence. */
 function Rule({ segment, filter }: { segment: Segment; filter: Segment['filters'][number] }) {
   const { t, locale } = useText();
-  const value = Array.isArray(filter.value) ? new Intl.ListFormat(locale, { type: 'disjunction' }).format(filter.value.map(String)) : String(filter.value ?? '');
+  const words = (v: string | number | boolean) => (typeof v === 'boolean' ? t(v ? 'yes' : 'no') : String(v));
+  const values = (Array.isArray(filter.value) ? filter.value : [filter.value ?? '']).map(words);
+  // Each value is isolated on its own, so mixed scripts in a list never reorder each other.
+  const list = new Intl.ListFormat(locale, { type: 'disjunction' }).formatToParts(values);
   return (
     <li className={styles.activity}>
       <span>
         {t.rich(`op.${filter.op}`, {
           field: fieldLabels[`${segment.audience}.${filter.field}`]?.[locale] ?? filter.field,
-          value,
+          value: '',
           d: (chunks) => <Data>{chunks}</Data>,
+          v: () => <>{list.map((p, i) => (p.type === 'element' ? <Data key={i}>{p.value}</Data> : p.value))}</>,
         })}
       </span>
     </li>
@@ -172,7 +177,7 @@ export function SegmentList({ allowed, rows }: { allowed: boolean; rows: readonl
             <h2 id={`segment-${s.id}`} className={styles.heading}><Data>{s.labels[locale]}</Data></h2>
             <p className={styles.muted}>{t(`audience.${s.audience}`)}</p>
             <ul className={styles.activities}>
-              {s.filters.map((f) => <Rule key={`${f.field}-${f.op}`} segment={s} filter={f} />)}
+              {s.filters.map((f, i) => <Rule key={i} segment={s} filter={f} />)}
             </ul>
           </Card>
         ))
@@ -198,6 +203,7 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
     { key: 'purpose', header: t('fields.purpose'), wrap: true, render: (r: ConsentRecord) => t(`purpose.${r.purpose}`) },
   ];
   const state = (render: (r: ConsentRecord) => ReactNode) => ({ key: 'state', header: t('fields.consent'), wrap: true, render });
+  // The day is cut from the UTC instant until the live screen has the tenant's timezone.
   const recorded = {
     key: 'recorded', header: t('fields.recorded'), wrap: true,
     render: (r: ConsentRecord) => two(<time dateTime={r.recordedAt}>{dayText(r.recordedAt.slice(0, 10), locale)}</time>, t(`by.${r.capturedBy}`)),
@@ -209,7 +215,7 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
         caption={t('consent.current')}
         columns={[
           ...columns,
-          state((r) => <Badge tone={r.state === 'granted' ? 'success' : 'danger'}>{t(`state.${r.state}`)}</Badge>),
+          state((r) => <StatusBadge tone={r.state === 'granted' ? 'success' : 'danger'} label={t(`state.${r.state}`)} />),
           { key: 'marketing', header: t('fields.canReceive'), render: (r: ConsentRecord) => t(coversMarketing(r) ? 'yes' : 'no') },
           recorded,
         ]}

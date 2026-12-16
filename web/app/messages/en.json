@@ -2514,7 +2514,8 @@
     "channel": {
       "whatsapp": "WhatsApp",
       "messenger": "Messenger",
-      "sms": "SMS"
+      "sms": "SMS",
+      "instagram": "Instagram"
     },
     "segments": {
       "title": "Segments",
@@ -2527,14 +2528,14 @@
       "customer": "Customers that match every rule"
     },
     "op": {
-      "eq": "<d>{field}</d> is <d>{value}</d>",
-      "neq": "<d>{field}</d> is not <d>{value}</d>",
-      "gt": "<d>{field}</d> is more than <d>{value}</d>",
-      "gte": "<d>{field}</d> is at least <d>{value}</d>",
-      "lt": "<d>{field}</d> is less than <d>{value}</d>",
-      "lte": "<d>{field}</d> is at most <d>{value}</d>",
-      "in": "<d>{field}</d> is one of: <d>{value}</d>",
-      "not_in": "<d>{field}</d> is not one of: <d>{value}</d>",
+      "eq": "<d>{field}</d> is <v>{value}</v>",
+      "neq": "<d>{field}</d> is not <v>{value}</v>",
+      "gt": "<d>{field}</d> is more than <v>{value}</v>",
+      "gte": "<d>{field}</d> is at least <v>{value}</v>",
+      "lt": "<d>{field}</d> is less than <v>{value}</v>",
+      "lte": "<d>{field}</d> is at most <v>{value}</v>",
+      "in": "<d>{field}</d> is one of: <v>{value}</v>",
+      "not_in": "<d>{field}</d> is not one of: <v>{value}</v>",
       "is_set": "<d>{field}</d> is filled in",
       "is_not_set": "<d>{field}</d> is empty"
     },
@@ -2571,11 +2572,10 @@
       "openTracking": "Open tracking",
       "contact": "Contact",
       "channel": "Channel",
-      "country": "Country",
       "purpose": "Purpose",
       "consent": "Consent",
       "recorded": "Recorded",
-      "canReceive": "Marketing allowed"
+      "canReceive": "Marketing consent"
     }
   },
   "inbox": {

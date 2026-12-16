@@ -40,7 +40,7 @@ REPO_ROOT = DOCKER_DIR.parents[2]
 ENGINE_PYTHONPATH = REPO_ROOT / "apps" / "engine" / "change_engine"
 # BPL-046: every site gets the tenant provisioning's index sync, so the bench sites match production ones.
 sys.path.append(str(REPO_ROOT / "scripts"))  # appended: nothing there shadows a module imported elsewhere
-from provision_tenant_site import INDEX_SYNC_PY  # noqa: E402
+from provision_tenant_site import _TENANT_ID_RULE, INDEX_SYNC_PY  # noqa: E402
 # ERP-031: (site prefix, live test class, bench project var, bench site var, REQUIRE flag, minimum tests that must run)
 # of each live valuation layer. Only the live class is run, so a run that executed fewer tests proved nothing.
 VALUATION_LAYERS = (
@@ -197,6 +197,17 @@ def _wait_for_engine_ready(
     raise RuntimeError(f"Engine container did not become ready within {timeout_seconds}s: {last_err}")
 
 
+def _tenant_id_for_site(site_name: str) -> str:
+    """The tenant id a bench site is provisioned with; refuses a name whose id the ERP-039 rule refuses."""
+    tenant_id = "t_" + re.sub(r"[^A-Za-z0-9_]", "_", site_name.split(".", 1)[0])
+    if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
+        raise ValueError(
+            f"Unusable site name {site_name}: it gives the invalid tenant id {tenant_id!r}. The first label must be "
+            "3 to 61 characters, not end in '-', and not name the engine."
+        )
+    return tenant_id
+
+
 def _provision_site(
     project: str,
     compose_file: Path,
@@ -206,8 +217,7 @@ def _provision_site(
     if not SAFE_SITE_RE.fullmatch(site_name):
         raise ValueError(f"Unsafe site name: {site_name}")
     db_name = f"_ce005_{uuid.uuid4().hex[:10]}"
-    tenant_slug = re.sub(r"[^A-Za-z0-9_]", "_", site_name.split(".", 1)[0])
-    tenant_id = f"t_{tenant_slug}"[:64]
+    tenant_id = _tenant_id_for_site(site_name)
     script = (
         'index_sync="$1"; site="$2"; db_name="$3"; tenant_id="$4"; '
         'bench new-site "$site" '
@@ -415,6 +425,7 @@ def run_real_bench_ci(
     site = site_name or f"ce005-{run_id}.localhost"
     if not SAFE_SITE_RE.fullmatch(site):
         raise ValueError(f"Unsafe synthetic site name: {site}")
+    _tenant_id_for_site(site)  # ERP-039: refuse an unusable --site before any stack work
 
     port = engine_port if engine_port is not None else _pick_free_port()
     db_root_password = os.environ.get("DB_ROOT_PASSWORD") or secrets.token_urlsafe(24)

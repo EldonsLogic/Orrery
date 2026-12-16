@@ -29,6 +29,13 @@ class TestLoadSpikeHelpers(unittest.TestCase):
         for db in dbs:
             self.assertRegex(db, r"^_l50_[a-f0-9]{10}$")
 
+    def test_tenant_ids_pass_the_tenant_id_rule(self):
+        for site in spike.site_names_for_count(200):
+            self.assertTrue(spike._TENANT_ID_RULE.is_valid_tenant_id(spike.tenant_id_for_site(site)), site)
+        self.assertEqual(spike.tenant_id_for_site("load-001.localhost"), "t_load_001")
+        with self.assertRaises(ValueError):
+            spike.tenant_id_for_site("a.localhost")
+
     def test_rejects_unsafe_identifiers(self):
         with self.assertRaises(ValueError):
             spike.validate_project_name("../bad")

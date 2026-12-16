@@ -21,7 +21,7 @@ Web SSE transport for the notification stream (`createSsePort`), end-to-end HTTP
 ## Files touched
 - `services/operate/tests/agui/test_updates_http.py`: new, 7 end-to-end tests through `create_app`.
 - `web/app/src/updates/ssePort.ts`: new, `UpdatesPort` over POST + SSE; same-origin path only, `credentials: 'same-origin'`, no Authorization header (Q-270 item 5), body is surfaces and cursor only, 401/403 to `denied`, 400 with a cursor to `cursor_refused`, idle timeout, no report after close.
-- `web/app/src/updates/LiveUpdates.tsx`: new, mounts the list; a new client per session claims (a workspace or role change drops what was shown); reopens a normally ended stream after 3 s from its cursor.
+- `web/app/src/updates/LiveUpdates.tsx`: new, mounts the list; a new client per session claims (a workspace or role change drops what was shown); reopens a normally ended stream from its cursor (3 s, backing off to 60 s when nothing arrives; not while the tab is hidden).
 - `web/app/src/updates/fake.ts`: `createFixturePort` (synthetic frames, no network).
 - `web/app/src/app/(app)/home/page.tsx`: renders `LiveUpdates` under the home view. SideNav and RouteTitle untouched.
 - Tests: `ssePort.test.ts`, `LiveUpdates.test.tsx`.
@@ -33,7 +33,12 @@ Web SSE transport for the notification stream (`createSsePort`), end-to-end HTTP
 `cd web/app && pnpm dev`, open `/home/`, scroll to Notifications (switch language in the header; light and dark follow the system).
 
 ## Security review
-Different model (Sonnet agent), in session. Findings and fixes: see below.
+Different model (Sonnet agent), in session: no high or medium findings. Low findings fixed here:
+- No test for the reset on workspace switch: added (`LiveUpdates.test.tsx`); verified it fails if the reset key is removed.
+- Auto-reopen without backoff or visibility check: now doubles from 3 s to 60 s while streams end with nothing received, and a hidden tab reopens only when shown.
+- Any new claims object reset the list: the client is now keyed on tenant, sorted roles and session version.
+- HTTP tests use a bearer header, the browser sends the gateway cookie: the cookie-to-bearer step is the gateway's (Q-301 a) and has no test yet; stated in the PR.
+- Notes kept: the fixture port stays the default until live wiring (comment in `LiveUpdates.tsx`); frames after RUN_FINISHED are ignored by the client.
 
 ## Still open on OPR-027
 Live wiring once the cookie session exists; contracts listing of the path and events (`contracts/`, not in this PR's paths); real surface-role map; gateway check that SSE is unbuffered; `NotificationFeed` over the outbox in deployed config.

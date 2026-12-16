@@ -48,7 +48,7 @@ def iso(when):
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def wh_store(scheme, store=None):
+def wh_store(scheme, store=None, send=True):
     s = store or make_store()
     signed = scheme in ("ecdsa_signed_timestamp", "hmac_sha256_timestamp_token")
     cap = s.capabilities[(T, "con_main")]
@@ -61,7 +61,8 @@ def wh_store(scheme, store=None):
         "basic_auth_ip_allowlist": {"user": "hook", "password": "synthetic-pass"},
         "ecdsa_signed_timestamp": {"publicKey": "synthetic-public-key"},
         "hmac_sha256_timestamp_token": {"signingKey": MG_KEY}}[scheme]
-    run(s, confirm(s, base()))  # a real send: provider message sbx_1 to ct_a
+    if send:
+        run(s, confirm(s, base()))  # a real send: provider message sbx_1 to ct_a
     return s
 
 
@@ -73,11 +74,13 @@ def sns_string(env):
 def request(scheme, etype, eid="ev_1", when=NOW, mid="sbx_1", **kw):
     """A signed provider request carrying one event of v1 type etype (or a provider-specific raw type)."""
     headers, ip = {}, "198.51.100.7"
+    to = kw.get("to", "ct_b@inbox.example.test")
     if scheme == "sns_signature_v2":
         kinds = {"bounced": ("Bounce", {"bounce": {"bounceType": kw.get("bounce", "Permanent"), "timestamp": iso(when),
-                                                    "bouncedRecipients": [{"emailAddress": "ct_b@inbox.example.test",
+                                                    "bouncedRecipients": [{"emailAddress": to,
                                                                            "status": "5.1.1"}]}}),
-                 "complained": ("Complaint", {"complaint": {"timestamp": iso(when)}}),
+                 "complained": ("Complaint", {"complaint": {"timestamp": iso(when),
+                                                         "complainedRecipients": [{"emailAddress": to}]}}),
                  "delivered": ("Delivery", {"delivery": {"timestamp": iso(when)}})}
         name, part = kinds.get(etype, (etype, {"x": {"timestamp": iso(when)}}))
         msg = dict(part, eventType=name, mail={"messageId": mid})
@@ -92,7 +95,7 @@ def request(scheme, etype, eid="ev_1", when=NOW, mid="sbx_1", **kw):
                  "unsubscribed": {"RecordType": "SubscriptionChange", "SuppressSending": True, "ChangedAt": iso(when)},
                  "delivered": {"RecordType": "Delivery", "DeliveredAt": iso(when)}}
         event = dict(kinds.get(etype, {"RecordType": etype, "ReceivedAt": iso(when)}), MessageID=mid,
-                     Email="ct_b@inbox.example.test")
+                     Email=to)
         body = json.dumps(event).encode()
         cred = base64.b64encode(("hook:%s" % kw.get("password", "synthetic-pass")).encode()).decode()
         headers["authorization"] = "Basic " + cred
@@ -100,7 +103,7 @@ def request(scheme, etype, eid="ev_1", when=NOW, mid="sbx_1", **kw):
     elif scheme == "ecdsa_signed_timestamp":
         names = {"bounced": "bounce", "complained": "spamreport", "unsubscribed": "unsubscribe", "delivered": "delivered"}
         event = {"event": names.get(etype, etype), "sg_event_id": eid, "sg_message_id": mid + ".filter0001",
-                 "timestamp": int(when.timestamp()), "email": "ct_b@inbox.example.test"}
+                 "timestamp": int(when.timestamp()), "email": to}
         if etype == "bounced":
             event.update(type=kw.get("bounce", "bounce"), status="5.1.1")
         body = json.dumps([event]).encode()
@@ -113,7 +116,7 @@ def request(scheme, etype, eid="ev_1", when=NOW, mid="sbx_1", **kw):
         ts, token = str(int(kw.get("signed_at", NOW).timestamp())), kw.get("nonce", "tok_" + eid)
         sig = hmac.new(kw.get("key", MG_KEY), (ts + token).encode(), hashlib.sha256).hexdigest()
         data = {"id": eid, "event": names.get(etype, etype), "timestamp": when.timestamp(),
-                "recipient": "ct_b@inbox.example.test", "message": {"headers": {"message-id": mid}}}
+                "recipient": to, "message": {"headers": {"message-id": mid}}}
         if etype == "bounced":
             data.update(severity=kw.get("bounce", "permanent"), **{"delivery-status": {"enhanced-code": "5.1.1"}})
         body = json.dumps({"signature": {"timestamp": ts, "token": token, "signature": sig},
@@ -426,3 +429,138 @@ def test_soft_bounce_recorded_without_suppression():
     s = wh_store("hmac_sha256_timestamp_token")
     assert receive(s, request("hmac_sha256_timestamp_token", "bounced", bounce="temporary")) == 200
     assert active(s) == [] and s.delivery_events[0]["bounceType"] == "soft"
+
+
+# --- send record not written after a send (review Medium, fixed in full) ---------------------------------
+
+A_ADDR = "ct_a@inbox.example.test"
+LATE = NOW - timedelta(hours=1)  # past the unknown-message grace
+
+
+def unrecorded(scheme, tenant=T, contact="ct_a", key="01JF0000000000000000000000", store=None):
+    """A send that reached the provider but whose provider_messages record failed to write."""
+    s = store or wh_store(scheme, send=False)
+    send = base("transactional", tenant=tenant)
+    send.update(contactRef=contact, idempotencyKey=key, documentRef={"noticeType": "invoice", "id": "SINV-" + contact})
+    s.documents[(tenant, "SINV-" + contact)] = {"noticeType": "invoice", "party": contact}
+    s.fail_tables = {"provider_messages"}
+    with pytest.raises(SendRefused):
+        run(s, confirm(s, send), tenant=tenant)
+    s.fail_tables = set()
+    return s
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_hard_bounce_for_unrecorded_send_suppresses_the_recipient_from_our_claim(scheme):
+    s = unrecorded(scheme)
+    assert s.provider_messages == {}
+    assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
+    [entry] = active(s, "hard_bounce")
+    assert entry["contactRef"] == "ct_a" and entry["addressHash"] == address_hash(KEY, A_ADDR)
+    [event] = s.delivery_events
+    assert event["contactRef"] == "ct_a" and event["sendRef"] == "snd_01JF0000000000000000000000"
+    assert s.unmatched_email_events == []
+    assert resend_refused(s) == "EML-005"
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_complaint_for_unrecorded_send_suppresses_and_revokes(scheme):
+    s = unrecorded(scheme)
+    assert receive(s, request(scheme, "complained", when=LATE, to=A_ADDR)) == 200
+    assert len(active(s, "complaint")) == 1
+    assert [c["contactRef"] for c in s.consents if c["status"] == "revoked"] == ["ct_a"]
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_unmatched_suppressing_event_is_recorded_and_alerted_never_silently_dropped(scheme):
+    s = unrecorded(scheme)
+    assert receive(s, request(scheme, "bounced", when=LATE, to="nobody@elsewhere.example.test")) == 200
+    assert active(s) == [] and s.delivery_events == []
+    [row] = s.unmatched_email_events
+    assert row["tenantId"] == T and row["connectionRef"] == "con_main" and row["alert"] is True
+    assert row["eventType"] == "bounced" and row["providerMessageId"] == "sbx_1"
+    assert "EML-002" in audit_codes(s)
+    stored = json.dumps([s.unmatched_email_events, s.audit, s.suppressions], default=str)
+    assert "elsewhere.example.test" not in stored and "nobody" not in stored
+
+
+def test_claim_of_another_tenant_is_never_matched():
+    s = wh_store("hmac_sha256_timestamp_token", send=False)
+    s.endpoints["ep_other"] = {"tenantId": OTHER, "connectionRef": "con_main"}
+    unrecorded("hmac_sha256_timestamp_token", tenant=OTHER, store=s)
+    assert receive(s, request("hmac_sha256_timestamp_token", "bounced", when=LATE, to=A_ADDR)) == 200
+    assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
+def test_claim_already_bound_to_a_message_id_is_not_matched():
+    s = wh_store("hmac_sha256_timestamp_token")  # recorded send sbx_1 to ct_a
+    assert receive(s, request("hmac_sha256_timestamp_token", "bounced", when=LATE, mid="sbx_99", to=A_ADDR)) == 200
+    assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
+def test_store_outage_during_claim_lookup_is_5xx_then_applied():
+    s = unrecorded("ecdsa_signed_timestamp")
+    req = request("ecdsa_signed_timestamp", "bounced", when=LATE, to=A_ADDR)
+    s.fail_tables = {"recipient_claims"}
+    assert receive(s, req) == 503 and s.unmatched_email_events == []
+    s.fail_tables = set()
+    assert receive(s, req) == 200 and len(active(s, "hard_bounce")) == 1
+
+
+def test_late_delivered_for_unknown_message_is_dropped_without_unmatched_row():
+    s = unrecorded("ecdsa_signed_timestamp")
+    assert receive(s, request("ecdsa_signed_timestamp", "delivered", when=LATE, to=A_ADDR)) == 200
+    assert s.unmatched_email_events == [] and audit_codes(s) == ["EML-002"]
+
+
+def test_shared_address_on_two_contacts_suppresses_the_address_and_alerts():
+    s = wh_store("hmac_sha256_timestamp_token", send=False)
+    s.contacts[(T, "ct_b")]["address"] = A_ADDR
+    unrecorded("hmac_sha256_timestamp_token", store=s)
+    unrecorded("hmac_sha256_timestamp_token", contact="ct_b", key="01JF0000000000000000000001", store=s)
+    assert receive(s, request("hmac_sha256_timestamp_token", "complained", when=LATE, to=A_ADDR)) == 200
+    [entry] = active(s, "complaint")
+    assert entry["contactRef"] is None and entry["addressHash"] == address_hash(KEY, A_ADDR)
+    assert [c for c in s.consents if c["status"] == "revoked"] == []  # no single contact to revoke
+    [row] = s.unmatched_email_events
+    assert row["code"] == "ambiguous_recipient" and row["alert"] is True
+    assert resend_refused(s) == "EML-005"
+
+
+# --- provider field names checked against the official docs (2026-12-16) -------------------------------
+
+def test_mailgun_message_id_matches_with_or_without_angle_brackets():
+    s = wh_store("hmac_sha256_timestamp_token")
+    assert receive(s, request("hmac_sha256_timestamp_token", "bounced", mid="<sbx_1>")) == 200
+    assert len(active(s, "hard_bounce")) == 1
+
+
+def test_sendgrid_blocked_is_a_soft_bounce():
+    s = wh_store("ecdsa_signed_timestamp")
+    assert receive(s, request("ecdsa_signed_timestamp", "bounced", bounce="blocked")) == 200
+    assert active(s) == [] and [e["bounceType"] for e in s.delivery_events] == ["soft"]
+
+
+def postmark(event):
+    req = request("basic_auth_ip_allowlist", "delivered")  # its verified headers, with this body
+    return dict(req, body=json.dumps(event).encode())
+
+
+def test_postmark_bounce_dedups_on_its_record_id():
+    s = wh_store("basic_auth_ip_allowlist")
+    event = json.loads(request("basic_auth_ip_allowlist", "bounced")["body"])
+    assert receive(s, postmark(dict(event, ID=4323372036854775807))) == 200
+    [event_row] = s.delivery_events
+    assert event_row["webhook"]["providerEventId"] == "pm:4323372036854775807"
+
+
+def test_postmark_subscription_change_without_message_id_is_tied_to_our_claim_or_alerted():
+    s = unrecorded("basic_auth_ip_allowlist")
+    change = {"RecordType": "SubscriptionChange", "MessageID": None, "SuppressSending": True,
+              "SuppressionReason": "ManualSuppression", "ChangedAt": iso(LATE)}
+    assert receive(s, postmark(dict(change, Recipient=A_ADDR))) == 200
+    assert len(active(s, "unsubscribe")) == 1
+    assert receive(s, postmark(dict(change, Recipient="nobody@elsewhere.example.test"))) == 200
+    [row] = s.unmatched_email_events
+    assert row["eventType"] == "unsubscribed" and row["alert"] is True
+    assert "elsewhere" not in json.dumps([s.unmatched_email_events, s.delivery_events, s.audit], default=str)

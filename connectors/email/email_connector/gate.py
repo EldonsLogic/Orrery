@@ -303,7 +303,8 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
         if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
-        if code is None and not store.claim("recipient_claims", claim_key, {"state": "claimed"}, None):
+        if code is None and not store.claim("recipient_claims", claim_key,
+                                            _claim_record(store, send, contact_ref), None):
             code = "outcome_unknown"
         if code and single:
             raise SendRefused(code)
@@ -331,9 +332,36 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
         except Exception:
             raise SendRefused("EML-008")
         _record_message(store, send, contact_ref, message["to"], provider_message_id)
+        try:  # bind the claim to its message; if this fails, the message-id record above still wins
+            claim = store.get("recipient_claims", claim_key)
+            store.put("recipient_claims", claim_key, dict(claim, providerMessageId=message_key(provider_message_id)))
+        except Exception:
+            pass
         record["sent"].append(contact_ref)
         store.put("sends", (tenant, send["idempotencyKey"]), dict(record))
     return {"sent": list(record["sent"]), "skipped": skipped}
+
+
+def message_key(provider_message_id):
+    """A provider message id without one enclosing pair of angle brackets (Mailgun webhooks carry none)."""
+    pid = provider_message_id
+    if isinstance(pid, str) and len(pid) > 2 and pid[0] == "<" and pid[-1] == ">":
+        return pid[1:-1]
+    return pid
+
+
+def _claim_record(store, send, contact_ref):
+    """The recipient claim, written before the provider call, holds what the send record will hold.
+
+    If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
+    tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
+    """
+    tenant = send["tenantId"]
+    key_id, key = list(store.get("hash_keys", tenant).items())[-1]
+    address = store.get("contacts", (tenant, contact_ref))["address"]
+    return {"state": "claimed", "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
+            "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
+            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}
 
 
 def _record_message(store, send, contact_ref, address, provider_message_id):
@@ -341,13 +369,14 @@ def _record_message(store, send, contact_ref, address, provider_message_id):
 
     Keyed (tenant, connection, provider message id); holds the address only as a keyed hash under the
     tenant's current key (the last one held). A store failure here is after the send: the claim stays
-    (no resend), and the receiver answers 503 for an unknown message id within its grace window.
+    (no resend), the receiver answers 503 for an unknown message id within its grace window, and after it
+    matches a suppressing event to the claim (``_claim_record``).
     """
     tenant = send["tenantId"]
     if not isinstance(provider_message_id, str) or not PROVIDER_ID.fullmatch(provider_message_id):
         raise SendRefused("unavailable", "provider returned no usable message id")
     key_id, key = list(store.get("hash_keys", tenant).items())[-1]
-    store.put("provider_messages", (tenant, send["connectionRef"], provider_message_id), {
+    store.put("provider_messages", (tenant, send["connectionRef"], message_key(provider_message_id)), {
         "sendRef": "snd_" + send["idempotencyKey"], "contactRef": contact_ref, "purpose": send["purpose"],
         "country": send["country"], "addressHash": address_hash(key, address), "addressHashKeyId": key_id})
 

@@ -10,8 +10,20 @@ SNS (RSA, X.509 chain) and SendGrid (ECDSA) signatures need asymmetric verificat
 standard library lacks: it is an injected ``verifiers[scheme](material, signed_bytes, signature)``
 port that must return True. With none injected those schemes refuse (EML-001). The real verifiers,
 the SNS certificate fetch and chain check come with the real provider adapters (README).
-Provider body field names are from the providers' docs as recalled here: UNVERIFIED until the
-adapters are built against the live docs.
+Provider body field names were checked against the providers' official docs (all accessed 2026-12-16):
+SES https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html and
+https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html; SNS signing
+https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html;
+Postmark https://postmarkapp.com/developer/webhooks/webhooks-overview (and its bounce, spam-complaint,
+delivery and subscription-change pages); SendGrid
+https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event and
+https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook-security-features;
+Mailgun https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhook-payloads and
+https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/securing-webhooks.
+Still UNVERIFIED there: SendGrid documents no rule for cutting ``sg_message_id`` back to the X-Message-Id
+(split on the first "." is a heuristic), and whether Mailgun's send API id carries angle brackets (the
+webhook samples carry none, so both sides are compared without them, gate.message_key). A suppressing
+event whose message id still fails to match is tied to our own pre-send claim (_unrecorded_send).
 """
 
 import base64
@@ -22,7 +34,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from .gate import canonical_json, sha256_of
+from .gate import address_hash, canonical_json, message_key, sha256_of, single_address
 from .suppression import when
 
 MAX_BODY = 256 * 1024
@@ -211,9 +223,11 @@ def _parse_time(value):
         return None
 
 
-def _event(eid, mid, etype, occurred, bounce_type=None, smtp=None):
-    return {"providerEventId": eid, "providerMessageId": mid, "type": etype, "occurred": occurred,
-            "bounceType": bounce_type, "smtpStatus": smtp if isinstance(smtp, str) and SMTP_STATUS.fullmatch(smtp) else None}
+def _event(eid, mid, etype, occurred, bounce_type=None, smtp=None, recipients=()):
+    """``recipients`` is body text: used only as a lookup key into our own claims, never stored."""
+    return {"providerEventId": eid, "providerMessageId": message_key(mid), "type": etype, "occurred": occurred,
+            "bounceType": bounce_type, "smtpStatus": smtp if isinstance(smtp, str) and SMTP_STATUS.fullmatch(smtp) else None,
+            "recipients": [r for r in recipients if single_address(r)][:50]}
 
 
 def _parse_sns(body):
@@ -224,11 +238,13 @@ def _parse_sns(body):
              "Open": "opened", "Click": "clicked"}.get(name, "unknown")
     part = msg.get(name.lower(), {}) if isinstance(name, str) else {}
     bounce = smtp = None
+    listed = part.get({"bounced": "bouncedRecipients", "complained": "complainedRecipients"}.get(etype)) or []
     if etype == "bounced":
         bounce = "hard" if part.get("bounceType") == "Permanent" else "soft"
-        recipients = part.get("bouncedRecipients") or [{}]
-        smtp = recipients[0].get("status")
-    return [_event(env["MessageId"], msg["mail"]["messageId"], etype, _parse_time(part.get("timestamp")), bounce, smtp)]
+        smtp = (listed or [{}])[0].get("status")
+    recipients = [r.get("emailAddress") for r in listed if isinstance(r, dict)]
+    return [_event(env["MessageId"], msg["mail"]["messageId"], etype, _parse_time(part.get("timestamp")), bounce, smtp,
+                   recipients)]
 
 
 def _parse_postmark(body):
@@ -237,14 +253,17 @@ def _parse_postmark(body):
     etype, at = {"Delivery": ("delivered", "DeliveredAt"), "Bounce": ("bounced", "BouncedAt"),
                  "SpamComplaint": ("complained", "BouncedAt"), "Open": ("opened", "ReceivedAt"),
                  "Click": ("clicked", "ReceivedAt")}.get(record, ("unknown", "ReceivedAt"))
-    eid = "%s:%s" % (e["MessageID"], record)
+    # Bounce and SpamComplaint carry a numeric ID per record (Postmark bounce and spam-complaint webhook pages).
+    eid = "pm:%d" % e["ID"] if type(e.get("ID")) is int else "%s:%s" % (e["MessageID"], record)
     if record == "SubscriptionChange":
         # Bounce and complaint suppressions arrive as their own records; only an unsubscribe maps here.
         unsubscribe = e.get("SuppressSending") is True and e.get("SuppressionReason") in (None, "ManualSuppression")
         etype, at = ("unsubscribed" if unsubscribe else "unknown"), "ChangedAt"
         eid = "%s:%s" % (eid, e.get("ChangedAt"))  # one message can change subscription more than once
+        if e["MessageID"] is None:  # documented as nullable here: key on the whole body, never the address itself
+            eid = "pm-sub:" + hashlib.sha256(body).hexdigest()[:40]
     bounce = ("hard" if e.get("Type") == "HardBounce" else "soft") if etype == "bounced" else None
-    return [_event(eid, e["MessageID"], etype, _parse_time(e.get(at)), bounce)]
+    return [_event(eid, e["MessageID"], etype, _parse_time(e.get(at)), bounce, None, [e.get("Email"), e.get("Recipient")])]
 
 
 def _parse_sendgrid(body):
@@ -259,7 +278,7 @@ def _parse_sendgrid(body):
             etype = names.get(e["event"], "unknown")
             bounce = ("hard" if e.get("type") == "bounce" else "soft") if etype == "bounced" else None
             out.append(_event(e["sg_event_id"], e["sg_message_id"].split(".")[0], etype, _epoch(e.get("timestamp")),
-                              bounce, e.get("status") if etype == "bounced" else None))
+                              bounce, e.get("status") if etype == "bounced" else None, [e.get("email")]))
         except (KeyError, TypeError, AttributeError):
             out.append(None)
     return out
@@ -274,7 +293,8 @@ def _parse_mailgun(body):
     if etype == "bounced":
         bounce = "hard" if d.get("severity") == "permanent" else "soft"
         smtp = (d.get("delivery-status") or {}).get("enhanced-code")
-    return [_event(d["id"], d["message"]["headers"]["message-id"], etype, _epoch(d.get("timestamp")), bounce, smtp)]
+    return [_event(d["id"], d["message"]["headers"]["message-id"], etype, _epoch(d.get("timestamp")), bounce, smtp,
+                   [d.get("recipient")])]
 
 
 PARSERS = {"sns_signature_v2": _parse_sns, "basic_auth_ip_allowlist": _parse_postmark,
@@ -299,7 +319,9 @@ def _apply(ctx, ev):
         _audit(ctx, None, "invalid_event", alert=True)
         return
     eid, mid = ev["providerEventId"], ev["providerMessageId"]
-    if not all(isinstance(v, str) and PROVIDER_ID.fullmatch(v) for v in (eid, mid)):
+    suppressing = ev["type"] in REVOKES or (ev["type"] == "bounced" and ev["bounceType"] == "hard")
+    if not (isinstance(eid, str) and PROVIDER_ID.fullmatch(eid)) or not (
+            (isinstance(mid, str) and PROVIDER_ID.fullmatch(mid)) or (mid is None and suppressing)):
         _audit(ctx, None, "invalid_event", alert=True)
         return
     dkey = dedup_key(ctx["cap"]["connectorId"], ctx["connection"], eid)
@@ -327,12 +349,17 @@ def _process(ctx, ev, dkey):
     if etype not in V1_TYPES:
         _audit(ctx, dkey, "EML-013", alert=True)
         return
-    sent = store.get("provider_messages", (tenant, connection, ev["providerMessageId"]))
+    mid = ev["providerMessageId"]
+    sent = store.get("provider_messages", (tenant, connection, mid)) if mid is not None else None
     if sent is None:
-        if occurred is not None and now - occurred < UNKNOWN_MESSAGE_GRACE:
+        if mid is not None and occurred is not None and now - occurred < UNKNOWN_MESSAGE_GRACE:
             raise Retry()  # our send record may not be written yet: never ack away a possible suppression
-        _audit(ctx, dkey, "EML-002", alert=True)
-        return
+        if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
+            _audit(ctx, dkey, "EML-002", alert=True)
+            return
+        sent = _unrecorded_send(ctx, ev, dkey)
+        if sent is None:
+            return
     if etype in ("opened", "clicked"):
         _audit(ctx, dkey, "EML-010")  # tracking is refused at send in this slice: nothing to record
         return
@@ -371,6 +398,42 @@ def _process(ctx, ev, dkey):
             event["consentRevocationRef"] = _revoke(store, tenant, contact_ref, country, revoked_by, "cns_" + suffix, now)
     if not any(e.get("eventId") == event["eventId"] and e.get("tenantId") == tenant for e in store.rows("delivery_events")):
         store.append("delivery_events", {k: v for k, v in event.items() if v is not None})
+
+
+def _unrecorded_send(ctx, ev, dkey):
+    """A suppressing event whose message id we never recorded: find our own claim for it, else alert.
+
+    The send gate writes a recipient claim (with the address hash) before every provider call, and binds
+    it to the message id after the send record is written. An unbound claim of this tenant and connection
+    whose address hash matches a recipient the event names is that send: recipient and contactRef come
+    from the claim, the body address is only the lookup key (contract 5 rule 2). Several contacts on one
+    address: the address itself is suppressed (contactRef null), no consent is revoked, and it is alerted.
+    No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
+    """
+    store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
+    keys = store.get("hash_keys", tenant) or {}
+    hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
+    claims = sorted((c for k, c in store.items("recipient_claims")
+                     if k[0] == tenant and isinstance(c, dict) and c.get("connectionRef") == connection
+                     and c.get("providerMessageId") is None
+                     and (c.get("addressHashKeyId"), c.get("addressHash")) in hashes),
+                    key=lambda c: c["sendRef"])
+    contacts = {c["contactRef"] for c in claims}
+    if len(contacts) == 1:
+        return claims[-1]  # the latest such send of that contact
+    suffix = dkey[len("sha256:"):][:32]
+    code = "EML-002"
+    if claims:
+        code = "ambiguous_recipient"
+        reason, scope, _ = REVOKES.get(ev["type"], ("hard_bounce", "all", None))
+        _suppress(store, tenant, dict(claims[-1], contactRef=None), reason, scope, "sup_" + suffix, "eev_" + suffix, now)
+    if not any(r.get("dedupKey") == dkey for r in store.rows("unmatched_email_events")):
+        store.append("unmatched_email_events", {
+            "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"], "dedupKey": dkey,
+            "providerMessageId": ev["providerMessageId"], "eventType": ev["type"], "code": code, "alert": True,
+            "receivedAt": _iso(now)})
+    _audit(ctx, dkey, code, alert=True)
+    return None
 
 
 def _suppress(store, tenant, sent, reason, scope, sid, source_event, now):

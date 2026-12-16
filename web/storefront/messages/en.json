@@ -14,5 +14,14 @@
   "order_not_placed": "Place your order before paying.",
   "hold_expired": "The time we held your items has ended. Place your order again.",
   "payment_unknown": "We cannot confirm your payment yet. Do not pay again; contact the store.",
-  "payment_unavailable": "We could not open the payment page. Try again shortly."
+  "payment_unavailable": "We could not open the payment page. Try again shortly.",
+  "region_unsupported": "Delivery is not available from this store to this country. Delivery works within Egypt only.",
+  "shipping_unavailable": "Delivery is not available right now. Try again shortly or contact the store.",
+  "delivery_unavailable": "This delivery option is not available. Choose another one.",
+  "delivery_required": "This order has no delivery option, which cash on delivery needs. Pay online or contact the store.",
+  "cod_unavailable": "Cash on delivery is not available for this order. Pay online instead.",
+  "cod_limit": "This order is over the store's limit for cash on delivery. Pay online instead.",
+  "cod_confirmed": "Your order is already confirmed with cash on delivery. Pay the courier when it arrives.",
+  "payment_started": "You already started paying online for this order. Finish that payment or contact the store.",
+  "total_unavailable": "We could not work out your order total. Try again shortly."
 }

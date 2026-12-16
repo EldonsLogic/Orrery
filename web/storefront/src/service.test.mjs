@@ -33,7 +33,7 @@ test('a cart never calls out, and refuses bad input', () => {
   const { shop, fakes, cartId } = setup();
   assert.equal(shop.setLine(SLUG, cartId, 'ITEM-X', 1).code, 'item_not_found');
   for (const bad of [-1, 1.5, 1000, '2', NaN]) assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', bad).code, 'invalid_quantity');
-  assert.deepEqual(fakes.calls, { stock: [], figures: [], payments: [] });
+  assert.deepEqual(fakes.calls, { stock: [], figures: [], payments: [], shipping: [] });
 });
 
 test('a cart of one store does not exist in another', async () => {
@@ -297,4 +297,215 @@ test('every refusal code has Arabic and English text', () => {
   const codes = new Set([...source.matchAll(/refuse\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((c) => c[1])));
   codes.delete('insufficient_stock'); // the incoming code, not one we return
   for (const lang of ['ar', 'en']) assert.deepEqual(Object.keys(load(`../messages/${lang}.json`)).sort(), [...codes].sort());
+});
+
+const capabilities = load('../fixtures/shipping.json');
+const TOTAL = { minor: 57123, currency: 'EGP' }; // differs from the item sum: the books side decides
+const BOSTA = { country: 'EG', connectionRef: 'con_bosta1' };
+
+// A cart with a held order and, unless told otherwise, a delivery choice.
+async function delivered(overrides = {}, choice = BOSTA) {
+  const s = setup(overrides);
+  assert.equal((await s.shop.chooseDelivery(SLUG, s.cartId, choice)).ok, true);
+  assert.equal((await s.shop.placeOrder(SLUG, s.cartId)).ok, true);
+  return s;
+}
+const totals = (value) => ({ figures: { forOrder: async () => value } });
+const couriers = (...list) => ({ shipping: { capabilities: async () => list } });
+const bosta = capabilities.t_demo_trading[0];
+
+test('the shipping fixtures have the contract shape', () => {
+  const schema = load('../../../contracts/shipping-connector.schema.json').$defs.capability;
+  for (const item of Object.values(capabilities).flat()) {
+    for (const key of schema.required) assert.ok(key in item, key);
+    for (const key of Object.keys(item)) assert.ok(key in schema.properties, key);
+  }
+});
+
+test('delivery options come from the tenant\'s shipping connections only', async () => {
+  const { shop, fakes } = setup();
+  assert.deepEqual(await shop.deliveryOptions(SLUG, 'EG'), {
+    ok: true,
+    options: [
+      { connectionRef: 'con_bosta1', courier: 'shipping.bosta', cashOnDelivery: true },
+      { connectionRef: 'con_aramex1', courier: 'shipping.aramex', cashOnDelivery: false },
+    ],
+  });
+  assert.deepEqual(fakes.calls.shipping, ['t_demo_trading']);
+  assert.equal((await shop.deliveryOptions('nope', 'EG')).code, 'store_not_found');
+});
+
+test('a region outside the shipping contract is refused', async () => {
+  const { shop, cartId, fakes } = setup();
+  for (const country of ['QA', 'SA', 'eg', '', undefined]) {
+    assert.equal((await shop.deliveryOptions(SLUG, country)).code, 'region_unsupported');
+    assert.equal((await shop.chooseDelivery(SLUG, cartId, { ...BOSTA, country })).code, 'region_unsupported');
+  }
+  assert.equal((await shop.deliveryOptions('demo-gifts', 'EG')).code, 'region_unsupported'); // QAR store
+  assert.equal(fakes.calls.shipping.length, 0);
+});
+
+test('a connection the contract would not allow is never offered', async () => {
+  for (const change of [
+    { kind: 'shipment' }, { tenantId: 't_demo_gifts' }, { country: 'QA' }, { connectorId: 'shipping.other' },
+    { connectionRef: 'bad ref' }, { environment: 'live', sandboxVerified: false }, { environment: undefined }, { codSupported: 'yes' },
+  ]) {
+    const { shop } = setup(couriers({ ...bosta, ...change }));
+    assert.equal((await shop.deliveryOptions(SLUG, 'EG')).code, 'shipping_unavailable', JSON.stringify(change));
+  }
+  for (const overrides of [couriers(), couriers(null), { shipping: { capabilities: async () => { throw new Error('down'); } } }, { shipping: undefined }]) {
+    const { shop, cartId } = setup(overrides);
+    assert.equal((await shop.deliveryOptions(SLUG, 'EG')).code, 'shipping_unavailable');
+    assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).code, 'shipping_unavailable');
+  }
+});
+
+test('delivery is chosen from the options, before the order is placed', async () => {
+  const { shop, cartId } = setup();
+  assert.equal((await shop.chooseDelivery(SLUG, cartId, { country: 'EG', connectionRef: 'con_other' })).code, 'delivery_unavailable');
+  assert.equal((await shop.chooseDelivery(SLUG, cartId)).code, 'region_unsupported');
+  assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).ok, true);
+  const pending = shop.chooseDelivery(SLUG, cartId, { country: 'EG', connectionRef: 'con_aramex1' });
+  await shop.placeOrder(SLUG, cartId); // placed while the courier list was being read
+  assert.equal((await pending).code, 'cart_locked');
+  assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).code, 'cart_locked');
+});
+
+test('cash on delivery takes the total from the books side, never from the cart', async () => {
+  const queries = [];
+  const forOrder = async (query) => { queries.push(query); return { ...TOTAL }; };
+  const { shop, fakes, cartId } = await delivered({ figures: { forOrder } });
+  const first = await shop.confirmCashOnDelivery(SLUG, cartId);
+  assert.deepEqual(first, { ok: true, orderId: queries[0].orderId, amountDue: TOTAL, holdExpiresAt: '2026-01-01T10:30:00.000Z' });
+  assert.equal(queries[0].paymentMethod, 'cod');
+  assert.deepEqual(queries[0].delivery, { connectionRef: 'con_bosta1' });
+  assert.equal(queries[0].tenantId, 't_demo_trading');
+  assert.deepEqual(await shop.confirmCashOnDelivery(SLUG, cartId), first);
+  assert.equal(queries.length, 1);
+  assert.equal(fakes.calls.payments.length, 0);
+});
+
+test('cash on delivery is refused when the order or the choice does not allow it', async () => {
+  const bare = setup();
+  assert.equal((await bare.shop.confirmCashOnDelivery(SLUG, bare.cartId)).code, 'order_not_placed');
+  await bare.shop.placeOrder(SLUG, bare.cartId);
+  assert.equal((await bare.shop.confirmCashOnDelivery(SLUG, bare.cartId)).code, 'delivery_required');
+
+  const noCod = await delivered({}, { country: 'EG', connectionRef: 'con_aramex1' });
+  assert.equal((await noCod.shop.confirmCashOnDelivery(SLUG, noCod.cartId)).code, 'cod_unavailable');
+
+  let list = [bosta];
+  const changed = await delivered({ shipping: { capabilities: async () => list } });
+  list = [{ ...bosta, codSupported: false }]; // changed after the shopper chose it
+  assert.equal((await changed.shop.confirmCashOnDelivery(SLUG, changed.cartId)).code, 'cod_unavailable');
+  list = [];
+  assert.equal((await changed.shop.confirmCashOnDelivery(SLUG, changed.cartId)).code, 'shipping_unavailable');
+});
+
+test('cash on delivery is off unless the store sets a limit, and the limit holds', async () => {
+  for (const codMaxMinor of [undefined, 0, -1, 1.5, '500000']) {
+    const configured = { ...stores, [SLUG]: { ...stores[SLUG], codMaxMinor } };
+    const shop = createStorefront({ stores: configured, ...createFakes({ stores: configured }) });
+    assert.equal((await shop.deliveryOptions(SLUG, 'EG')).options[0].cashOnDelivery, false);
+    const { cartId } = shop.createCart(SLUG);
+    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+    await shop.chooseDelivery(SLUG, cartId, BOSTA);
+    await shop.placeOrder(SLUG, cartId);
+    assert.equal((await shop.confirmCashOnDelivery(SLUG, cartId)).code, 'cod_unavailable');
+  }
+  const over = await delivered(totals({ minor: 500001, currency: 'EGP' }));
+  assert.equal((await over.shop.confirmCashOnDelivery(SLUG, over.cartId)).code, 'cod_limit');
+  assert.equal((await over.shop.startPayment(SLUG, over.cartId)).ok, true); // may still pay online
+  const at = await delivered(totals({ minor: 500000, currency: 'EGP' }));
+  assert.equal((await at.shop.confirmCashOnDelivery(SLUG, at.cartId)).ok, true);
+});
+
+test('cash on delivery fails closed on a total it cannot trust', async () => {
+  for (const value of [{ minor: 0, currency: 'EGP' }, { minor: 10.5, currency: 'EGP' }, { minor: '100', currency: 'EGP' }, { minor: 100, currency: 'QAR' }, null]) {
+    const { shop, cartId } = await delivered(totals(value));
+    assert.equal((await shop.confirmCashOnDelivery(SLUG, cartId)).code, 'total_unavailable', JSON.stringify(value));
+  }
+  const down = await delivered({ figures: { forOrder: async () => { throw new Error('down'); } } });
+  assert.equal((await down.shop.confirmCashOnDelivery(SLUG, down.cartId)).code, 'total_unavailable');
+});
+
+test('an order is paid online or in cash, never both', async () => {
+  const cash = await delivered();
+  await cash.shop.confirmCashOnDelivery(SLUG, cash.cartId);
+  assert.equal((await cash.shop.startPayment(SLUG, cash.cartId)).code, 'cod_confirmed');
+  assert.equal(cash.fakes.calls.payments.length, 0);
+
+  const online = await delivered();
+  await online.shop.startPayment(SLUG, online.cartId);
+  assert.equal((await online.shop.confirmCashOnDelivery(SLUG, online.cartId)).code, 'payment_started');
+
+  const both = await delivered();
+  const results = await Promise.all([both.shop.startPayment(SLUG, both.cartId), both.shop.confirmCashOnDelivery(SLUG, both.cartId)]);
+  assert.equal(results.filter((r) => r.ok).length, 1);
+  assert.equal(both.fakes.calls.payments.length + (results[1].ok ? 1 : 0), 1);
+});
+
+test('two confirmations at once give one answer', async () => {
+  let n = 0;
+  const { shop, cartId } = await delivered({ figures: { forOrder: async () => ({ minor: 57000 + n++, currency: 'EGP' }) } });
+  const [a, b] = await Promise.all([shop.confirmCashOnDelivery(SLUG, cartId), shop.confirmCashOnDelivery(SLUG, cartId)]);
+  assert.deepEqual(a, b);
+  assert.equal(a.ok, true);
+});
+
+test('a confirmed cash order is kept after the hold ends and cannot be ordered again', async () => {
+  const { shop, fakes, clock, cartId } = await delivered();
+  const first = await shop.confirmCashOnDelivery(SLUG, cartId);
+  clock.t += 30 * 24 * 60 * 60 * 1000;
+  shop.createCart(SLUG);
+  assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'cod_confirmed');
+  assert.equal((await shop.startPayment(SLUG, cartId)).code, 'cod_confirmed');
+  assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).code, 'cart_locked');
+  assert.deepEqual(await shop.confirmCashOnDelivery(SLUG, cartId), first);
+  assert.equal(fakes.calls.stock.length, 1);
+});
+
+test('a hold that ended cannot be confirmed for cash, also when it ends during the call', async () => {
+  const late = await delivered();
+  late.clock.t += 31 * 60 * 1000;
+  assert.equal((await late.shop.confirmCashOnDelivery(SLUG, late.cartId)).code, 'hold_expired');
+  let clock;
+  const s = await delivered({ figures: { forOrder: async () => { clock.t += 31 * 60 * 1000; return TOTAL; } } });
+  clock = s.clock;
+  assert.equal((await s.shop.confirmCashOnDelivery(SLUG, s.cartId)).code, 'hold_expired');
+});
+
+test('a store keeps only so many confirmed cash orders, and online payment stays open', async () => {
+  const configured = { ...stores, [SLUG]: { ...stores[SLUG], maxCodOrders: 1 } };
+  const shop = createStorefront({ stores: configured, ...createFakes({ stores: configured }) });
+  const ready = async () => {
+    const { cartId } = shop.createCart(SLUG);
+    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+    await shop.chooseDelivery(SLUG, cartId, BOSTA);
+    await shop.placeOrder(SLUG, cartId);
+    return cartId;
+  };
+  const [a, b] = [await ready(), await ready()];
+  const results = await Promise.all([shop.confirmCashOnDelivery(SLUG, a), shop.confirmCashOnDelivery(SLUG, b)]);
+  assert.deepEqual(results.map((r) => r.code ?? 'ok'), ['ok', 'store_busy']);
+  assert.equal((await shop.startPayment(SLUG, b)).ok, true);
+});
+
+test('the books side is told the delivery choice for an online payment too', async () => {
+  const { shop, fakes, cartId } = await delivered();
+  await shop.startPayment(SLUG, cartId);
+  assert.equal(fakes.calls.figures[0].paymentMethod, 'online');
+  assert.deepEqual(fakes.calls.figures[0].delivery, { connectionRef: 'con_bosta1' });
+});
+
+test('a cash confirmation that lands during an online request wins, and no payment page is opened', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const forOrder = async ({ paymentMethod }) => { if (paymentMethod === 'online') await held; return TOTAL; };
+  const { shop, fakes, cartId } = await delivered({ figures: { forOrder } });
+  const online = shop.startPayment(SLUG, cartId);
+  assert.equal((await shop.confirmCashOnDelivery(SLUG, cartId)).ok, true);
+  release();
+  assert.equal((await online).code, 'cod_confirmed');
+  assert.equal(fakes.calls.payments.length, 0);
 });

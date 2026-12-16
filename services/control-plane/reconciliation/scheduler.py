@@ -71,7 +71,9 @@ class Lease(Protocol):
 
 class RunLedger(Protocol):
     """Durable per-job record, outside the journal (a run with no findings appends nothing). `enrol` on a key that
-    is already there keeps its first `enrolled_at`: resetting it on a restart would hide a job that never succeeded."""
+    is already there keeps its first `enrolled_at`: resetting it on a restart would hide a job that never succeeded.
+    `record_attempt`, `record_success` and the scheduler clock must use one time source (the store's); with per-host
+    clocks an attempt stamped in the next slot suppresses that slot's run."""
     def enrol(self, key: tuple[str, str, str], at: int) -> None: ...
     def keys(self) -> list[tuple[str, str, str]]: ...
     def enrolled_at(self, key: tuple[str, str, str]) -> int: ...

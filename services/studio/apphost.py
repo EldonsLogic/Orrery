@@ -109,20 +109,23 @@ class DiscoveryRuntime:
     def _build(self, session) -> tuple:
         """(blueprint, None), (None, question to ask again) or (None, None) when required answers are missing."""
         data = self.interviewer.draft_input(session)
-        if not data["ready"]:
-            return None, None
+        if not data["ready"]:  # an answer the interview took but the instantiator refuses (e.g. a 150-character name)
+            return None, next(filter(None, map(self._question_for, data["validation_errors"])), None)
         try:
             blueprint = instantiate(TEMPLATE, data["answers"])
         except InstantiationError as exc:
-            named = re.search(r"answer '(\w+)'", str(exc))
-            return None, next((q.id for q in self.interviewer.catalog.questions
-                               if named and named.group(1) in q.keys), None)
+            return None, self._question_for(str(exc))
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
         if ENGINE_NAME.search(text) or any("\ud800" <= ch <= "\udfff" for ch in text):
             return None, "q_company_name"
         return blueprint, None
+
+    def _question_for(self, error: str):
+        """The question whose answer key an instantiator error names, or None."""
+        named = re.search(r"answer '(\w+)'", error)
+        return next((q.id for q in self.interviewer.catalog.questions if named and named.group(1) in q.keys), None)
 
     def draft(self, p: Principal) -> dict:
         with self._lock:

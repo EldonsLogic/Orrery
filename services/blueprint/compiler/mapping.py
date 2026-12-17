@@ -10,6 +10,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ._deps import CONTRACTS
+from . import rigid
 from .components import touches_ledger_or_tax
 from .result import Issue, ptr
 
@@ -50,7 +51,9 @@ def check_mapping(mapping: Any, blueprint: dict, resolved: dict[str, dict], envi
     issues += _check_refs(mapping, blueprint)
     issues += _check_grants(mapping, blueprint)
     issues += _check_ledger(mapping, blueprint, resolved)
+    issues += _check_human_floor(mapping)
     issues += _check_rounding(mapping, blueprint)
+    issues += rigid.check(mapping, blueprint, environment)  # rules 8 and 9, concept binding (BPL-062)
     return issues
 
 
@@ -146,6 +149,53 @@ def _check_ledger(mapping: dict, blueprint: dict, resolved: dict[str, dict]) -> 
         if not any(m is not None and touches_ledger_or_tax(m) for m in bound):
             out.append(Issue("CMP-MAP-007", ptr("entities", i, "ledgerEffect"),
                              f"'{e['id']}' has ledger effect '{em['ledgerEffect']}' but no bound ledger or tax component"))
+    return out
+
+
+def _check_human_floor(mapping: dict) -> list[Issue]:
+    """CMP-MAP-012 (engine-mapping.md rule 3, ADR-0027): every submit or cancel of an entry with a ledger effect
+    carries `humanFloor: true`, in every environment and status. An operation submits or cancels when its
+    `blueprintAction` or the verb of its `engineMethod` says so. It acts on its `toEntity` and `fromEntity` entries,
+    the entries whose engine record its method names, their parent and child entries, and their engine records; it posts when one of those
+    entries has a ledger effect or one of those records is the record of an entry that has. An operation that names
+    no entry, or an entity with no mapping entry, fails closed. The declared `ledgerEffect` is trusted (Q-898)."""
+    entries = {em["blueprintEntity"]: em for em in mapping["entities"]}
+    records = {r for em in mapping["entities"] if em["ledgerEffect"] != "none" for r in rigid.entry_records(em)}
+    out = []
+    for k, op in enumerate(mapping["operations"]):
+        method = op["engineMethod"]
+        verbs = {op["blueprintAction"].strip().lower(), *method.strip().lower().split()[:1]}
+        if op["humanFloor"] is True or not verbs & {"submit", "cancel"}:
+            continue
+        named = set(rigid.method_records(method))
+        acted = [op[key] for key in ("toEntity", "fromEntity") if key in op]
+        unknown = not (acted or named)
+        acted += [em["blueprintEntity"] for em in mapping["entities"] if rigid.entry_records(em) & named]
+        posts = bool(named & records)
+        seen: set[str] = set()
+        while acted:
+            name = acted.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            em = entries.get(name)
+            if em is None:
+                unknown = True
+                continue
+            posts = posts or em["ledgerEffect"] != "none" or bool(rigid.entry_records(em) & records)
+            if "parent" in em:
+                acted.append(em["parent"]["blueprintEntity"])
+            acted += [c["blueprintEntity"] for c in mapping["entities"]
+                      if (c.get("parent") or {}).get("blueprintEntity") == name]
+        if posts:
+            why = "acts on an entry with a ledger effect; set humanFloor to true (a person approves it)"
+        elif unknown:
+            why = ("names no mapped entry it acts on; set humanFloor to true, or name its mapped entry through "
+                   "toEntity")
+        else:
+            continue
+        out.append(Issue("CMP-MAP-012", ptr("operations", k, "humanFloor"),
+                         f"operation '{op['id']}' submits or cancels and {why}"))
     return out
 
 

@@ -30,13 +30,13 @@ function Switcher() {
   return null;
 }
 
-const mount = (feed: ReturnType<typeof createFakeFeed>, initial?: SessionState) => {
+const mount = (feed: ReturnType<typeof createFakeFeed> | undefined, initial?: SessionState, locale: keyof typeof messages = 'en') => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() =>
     root!.render(
-      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
         <SessionProvider initial={initial}>
           <Switcher />
           <LiveUpdates port={feed} />
@@ -45,6 +45,41 @@ const mount = (feed: ReturnType<typeof createFakeFeed>, initial?: SessionState) 
     ),
   );
 };
+
+const streamReply = () =>
+  vi.fn(async () => new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+
+describe('LiveUpdates transport flag', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  it('calls nothing by default: the fixture shows', () => {
+    const fetch = streamReply();
+    vi.stubGlobal('fetch', fetch);
+    mount(undefined);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('with the flag on, opens the same-origin stream with the cookie, the page language and only surfaces', () => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_UPDATES', '1');
+    const fetch = streamReply();
+    vi.stubGlobal('fetch', fetch);
+    mount(undefined, undefined, 'ar');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/v1/agent/updates');
+    expect(init.credentials).toBe('same-origin');
+    expect((init.headers as Record<string, string>)['accept-language']).toBe('ar');
+    expect(JSON.parse(init.body as string)).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+  });
+  it('with the flag on and no session, opens nothing', () => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_UPDATES', '1');
+    const fetch = streamReply();
+    vi.stubGlobal('fetch', fetch);
+    mount(undefined, { status: 'signedOut' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
 
 describe('LiveUpdates', () => {
   it('opens one stream for all surfaces, shows items, and closes it on unmount', () => {

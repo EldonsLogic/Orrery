@@ -76,10 +76,29 @@ def certify(manifest: dict) -> dict:
 def production_inputs() -> tuple[dict, Registry, dict]:
     """Inputs a production compile accepts: certified manifests and a verified mapping pinned to the fixture's
     version set (both synthetic; the real mapping stays draft until the bench run)."""
-    mp = mapping()
+    mp = resolve_golden_item(mapping())
     mp["status"] = "verified"
     mp["engine"]["versionSet"] = blueprint()["meta"]["engineTarget"]["versionSet"]
     return blueprint(), registry([certify(m) for m in manifests()]), mp
+
+
+GOLDEN_ITEM_REASONS = {
+    "cost_price": "Rigid valuation field (Item valuation_rate): the opening cost reaches the engine only through the "
+                  "certified stock component, never a Blueprint field (engine-mapping.md rule 8).",
+    "selling_price": "Item Price is not in the rigid list, so the compiler cannot tell it is safe; mapped once the "
+                     "list covers it (engine-mapping.md rule 8, fail closed).",
+}
+
+
+def resolve_golden_item(mp: dict) -> dict:
+    """The safe resolution of the golden-path dated exception (engine-mapping.md rule 8): move the item's
+    cost_price (onto rigid Item valuation_rate) and selling_price (onto Item Price, unknown to the rigid list) to
+    `unmapped`. Production refuses the exception; this is what a verified mapping has to do."""
+    item = next(e for e in mp["entities"] if e["blueprintEntity"] == "item")
+    item["fields"] = [f for f in item["fields"] if f["blueprintField"] not in GOLDEN_ITEM_REASONS]
+    mp.setdefault("unmapped", []).extend({"blueprintEntity": "item", "blueprintField": name, "reason": why}
+                                         for name, why in GOLDEN_ITEM_REASONS.items())
+    return mp
 
 
 def numbers(value, out=None) -> list:

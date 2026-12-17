@@ -40,7 +40,7 @@ REPO_ROOT = DOCKER_DIR.parents[2]
 ENGINE_PYTHONPATH = REPO_ROOT / "apps" / "engine" / "change_engine"
 # BPL-046: every site gets the tenant provisioning's index sync, so the bench sites match production ones.
 sys.path.append(str(REPO_ROOT / "scripts"))  # appended: nothing there shadows a module imported elsewhere
-from provision_tenant_site import INDEX_SYNC_PY  # noqa: E402
+from provision_tenant_site import _TENANT_ID_RULE, INDEX_SYNC_PY  # noqa: E402
 # ERP-031: (site prefix, live test class, bench project var, bench site var, REQUIRE flag, minimum tests that must run)
 # of each live valuation layer. Only the live class is run, so a run that executed fewer tests proved nothing.
 VALUATION_LAYERS = (
@@ -52,6 +52,9 @@ VALUATION_LAYERS = (
 # BPL-046: only the bench class (the module's offline tests are not part of this phase), and all of its tests.
 BPL027_LIVE_CLASS = "change_engine.tests.test_bpl_027_fixture_real_adapter.TestBpl027FixtureRealAdapter"
 BPL027_MINIMUM_TESTS = 10
+# ERP-046 slice 2: the engine adapter's fail-closed component-level refusal (contract 4.4, ADP-C-074 to ADP-C-076) on the
+# real engine. The case is a script run inside the engine container (like the index sync), on the CE-SEC-005 site.
+ERP046_MINIMUM_TESTS = 6
 # GOV-049: a cold self-hosted runner first downloads the pinned images (the engine base image arrives
 # through the build's FROM). That gets its own limit, so a cold pull never counts against startup.
 IMAGE_TIMEOUT = 1200
@@ -67,6 +70,8 @@ SEC005_TEST_TIMEOUT = 300
 VALUATION_TEST_TIMEOUT = 600  # BPL-046: the layers took 22 to 36 s in CI
 BPL027_DEPS_TIMEOUT = 120
 BPL027_TEST_TIMEOUT = 600  # no passing run has been measured yet
+ERP046_TEST_TIMEOUT = 120  # no passing run has been measured yet; the case plans and refuses, it applies nothing
+#  (kept short: the phase limits plus headroom must fit the 110-minute job limit)
 TEARDOWN_TIMEOUT = 120
 DIAGNOSTICS_TIMEOUT = 30
 # Every sequential phase of a fresh-stack run (CI), in order, with its limit in seconds.
@@ -80,6 +85,7 @@ PHASES = (
     ("ce-sec-005 tests", SEC005_TEST_TIMEOUT),
     *((f"provision {layer[0]} site", PROVISION_TIMEOUT) for layer in VALUATION_LAYERS),
     *((f"live layer {layer[0]}", VALUATION_TEST_TIMEOUT) for layer in VALUATION_LAYERS),
+    ("erp-046 component-level case", ERP046_TEST_TIMEOUT),
     ("install bpl-027 test dependency", BPL027_DEPS_TIMEOUT),
     ("provision bpl027 site", PROVISION_TIMEOUT),
     ("bpl-027 bench class", BPL027_TEST_TIMEOUT),
@@ -197,6 +203,17 @@ def _wait_for_engine_ready(
     raise RuntimeError(f"Engine container did not become ready within {timeout_seconds}s: {last_err}")
 
 
+def _tenant_id_for_site(site_name: str) -> str:
+    """The tenant id a bench site is provisioned with; refuses a name whose id the ERP-039 rule refuses."""
+    tenant_id = "t_" + re.sub(r"[^A-Za-z0-9_]", "_", site_name.split(".", 1)[0])
+    if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
+        raise ValueError(
+            f"Unusable site name {site_name}: it gives the invalid tenant id {tenant_id!r}. The first label must be "
+            "3 to 61 characters, not end in '-', and not name the engine."
+        )
+    return tenant_id
+
+
 def _provision_site(
     project: str,
     compose_file: Path,
@@ -206,8 +223,7 @@ def _provision_site(
     if not SAFE_SITE_RE.fullmatch(site_name):
         raise ValueError(f"Unsafe site name: {site_name}")
     db_name = f"_ce005_{uuid.uuid4().hex[:10]}"
-    tenant_slug = re.sub(r"[^A-Za-z0-9_]", "_", site_name.split(".", 1)[0])
-    tenant_id = f"t_{tenant_slug}"[:64]
+    tenant_id = _tenant_id_for_site(site_name)
     script = (
         'index_sync="$1"; site="$2"; db_name="$3"; tenant_id="$4"; '
         'bench new-site "$site" '
@@ -379,6 +395,202 @@ def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], sit
     return _judge_live_run("BPL-027 bench class", res, env, BPL027_MINIMUM_TESTS)
 
 
+# ERP-046 slice 2: the case itself. It runs as `python -c` in the engine container's `sites` directory, reuses the
+# CE-SEC-005 bench helpers (they are mounted with the app) and builds the adapter with no test hooks, so the binding
+# refusal is on by the constructor's default (ChangeEngineAdapter.require_binding). What the bench adds over the offline
+# test is real provisioning, that default in the real image and the valid plan in test_06. With environment="test" the
+# site record is kept in memory (not the tenant database a production build uses) and every refusal returns before it
+# touches the engine, so the refusals themselves run the same code and state as offline.
+ERP046_CASE_PY = r"""
+import copy
+import sys
+import unittest
+
+from change_engine.tests.test_ce_sec_005_real_bench import (
+    ADAPTER_ID, ChangeEngineAdapter, FrappeRuntimeBackend, FrappeSiteResolver, RealBenchTestCase,
+    _adapter_ctx, _build_add_field_artifact, _build_initial_customer_artifact, _seal_artifact,
+)
+
+DIGEST = "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e"
+ULID = "01J00000000000000000000009"
+BLUEPRINT_ID = "erp046-bench-001"
+
+
+def clean(art):
+    # the shared CE-SEC-005 builders' blueprint and post-condition ids, in the contract's formats, so the artifact also
+    # passes the schema when a validator is loaded (the bench image has none at this point)
+    for part in (art, art.get("inverse")):
+        if part:
+            part["blueprint"]["id"] = BLUEPRINT_ID
+            for n, pc in enumerate(part["postConditions"], 1):
+                pc["id"] = "pc_%03d" % n
+    return art
+
+
+def bound(level, digest=DIGEST, inverse_level=None):
+    # forward only (the initial build), or, with inverse_level, an add-field artifact carrying its inverse (a rollback)
+    art = clean(copy.deepcopy(_build_initial_customer_artifact() if inverse_level is None
+                              else _build_add_field_artifact("erp046_note", blueprint_id=BLUEPRINT_ID)))
+    for part, part_level in ((art, level), (art.get("inverse"), inverse_level)):
+        if not part:
+            continue
+        part["artifactSchema"] = "0.3.0"
+        comp = {"id": "core.customer", "version": "0.1.0", "certificationLevel": part_level, "manifestDigest": digest}
+        comp = {k: v for k, v in comp.items() if v is not None}
+        part["components"] = [comp]
+    return _seal_artifact(art)
+
+
+class TestErp046ComponentLevelRefusal(RealBenchTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tenant = "t_erp046_" + cls._run_tag
+        cls.adapter = ChangeEngineAdapter(
+            environment="test",
+            frappe_backend=FrappeRuntimeBackend(
+                site_resolver=FrappeSiteResolver(site_map={cls.tenant: cls._site}), sites_path=cls._sites_path),
+        )
+        prov = cls.adapter.call("provision_site", _adapter_ctx(cls.tenant, "prov"), {
+            "idempotencyKey": "prov_erp046_" + cls._run_tag, "blueprintId": BLUEPRINT_ID, "siteClass": "production",
+            "engineTarget": {"adapter": ADAPTER_ID, "versionSet": "set-example"}, "countryPack": "sa"})
+        assert prov["ok"], prov
+
+    def call(self, op, art):
+        ctx = {**_adapter_ctx(self.tenant, op + str(id(art))), "contractVersion": "0.3.0"}
+        if op in ("plan", "preview"):
+            inp = {"artifact": art}
+        elif op == "apply":
+            inp = {"idempotencyKey": "k_erp046_%08d" % (id(art) % 10**8), "artifact": art, "planToken": "pln_" + "a" * 40,
+                   "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+        else:
+            inp = {"idempotencyKey": "k_erp046_%08d" % (id(art) % 10**8), "forwardArtifact": art, "reason": "owner_request",
+                   "approvals": {"rollbackApproved": ULID, "gateApproved": ULID}}
+        return self.adapter.call(op, ctx, inp)
+
+    def assert_refused(self, op, art, pointer="/components/0"):
+        r = self.call(op, art)
+        self.assertFalse(r["ok"], (op, r))
+        err = r["error"]
+        self.assertEqual((err["code"], err["stage"], err["retryable"]), ("component_not_eligible", "validate", False), err)
+        self.assertEqual(err.get("details"), {"pointer": pointer}, err)  # never the level or the digest
+
+    def test_01_the_real_engine_builds_with_the_binding_refusal_on(self):
+        self.assertTrue(self.adapter.require_binding)
+
+    def test_02_below_level_component_on_production_is_refused_on_all_four_operations(self):
+        for level in ("tested", "reviewed"):  # sandbox-grade levels, below the production floor
+            for op in ("plan", "preview", "apply", "rollback"):
+                with self.subTest(level=level, op=op):
+                    self.assert_refused(op, bound(level))
+
+    def test_03_draft_component_outside_sandbox_is_refused_on_all_four_operations(self):
+        for op in ("plan", "preview", "apply", "rollback"):
+            with self.subTest(op=op):
+                self.assert_refused(op, bound("draft"))
+
+    def test_04_rollback_inverse_is_checked_the_same_way(self):
+        for level in ("draft", "tested"):
+            for op in ("plan", "preview", "apply", "rollback"):
+                with self.subTest(level=level, op=op):
+                    self.assert_refused(op, bound("certified", inverse_level=level), pointer="/inverse/components/0")
+
+    def test_05_production_artifact_without_level_digest_or_binding_is_refused(self):
+        # 0.3.0 without a level or a digest: component_not_eligible on this bench (no schema validator in the image); with
+        # one loaded the schema refuses it first as invalid_request. Either way it fails closed, never retryable.
+        for label, art in (("no level", bound(None)), ("no digest", bound("certified", digest=None))):
+            for op in ("plan", "apply"):
+                with self.subTest(case=label, op=op):
+                    r = self.call(op, art)
+                    self.assertFalse(r["ok"], r)
+                    err = r["error"]
+                    self.assertIn(err["code"], ("component_not_eligible", "invalid_request"), r)
+                    self.assertFalse(err["retryable"], r)
+                    self.assertEqual(err["stage"], "validate", err)
+                    # pointers only, never a level or a digest; the two codes name the field differently
+                    expected = {"pointer": "/components/0"} if err["code"] == "component_not_eligible" else {
+                        "fields": ["/input/artifact/components/0"]}
+                    self.assertEqual(err.get("details"), expected, err)
+        # a pre-binding (0.1.0) artifact on a production site: refused as a whole (ADP-C-075)
+        old = _seal_artifact(clean(copy.deepcopy(_build_initial_customer_artifact())))
+        for op in ("plan", "apply"):
+            with self.subTest(case="pre-binding 0.1.0", op=op):
+                inp = {"artifact": old} if op == "plan" else {
+                    "idempotencyKey": "k_erp046_pre0001", "artifact": old, "planToken": "pln_" + "a" * 40,
+                    "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+                r = self.adapter.call(op, {**_adapter_ctx(self.tenant, "pre" + op), "contractVersion": "0.1.2"}, inp)
+                self.assertFalse(r["ok"], r)
+                err = r["error"]
+                self.assertEqual((err["code"], err["stage"], err["retryable"]), ("component_not_eligible", "validate", False), r)
+                self.assertEqual(err["details"], {"pointer": "/components"}, r)
+
+    def test_06_a_valid_certified_artifact_still_plans_after_the_refusals(self):
+        r = self.call("plan", bound("certified"))
+        self.assertTrue(r["ok"], r)  # accepted, not refused: the verdict is not asserted (the initial build's may be gated)
+        self.assertTrue(self.call("plan", bound("regulated"))["ok"])  # the other level the production floor admits
+
+
+if __name__ == "__main__":
+    sys.argv = sys.argv[:1]
+    unittest.main(module="__main__", verbosity=2)
+"""
+
+
+# L6: a timed-out `docker compose exec` only stops the client; this stops the case's python inside the container.
+# Best effort (it needs nothing but the image's python); the marker is split so the killer never matches itself.
+ERP046_KILL_PY = (
+    "import os, signal\n"
+    "me = os.getpid()\n"
+    "for p in os.listdir('/proc'):\n"
+    "    try:\n"
+    "        if p.isdigit() and int(p) != me and b'TestErp046' + b'ComponentLevelRefusal' in open('/proc/' + p + '/cmdline', 'rb').read():\n"
+    "            os.kill(int(p), signal.SIGKILL)\n"
+    "    except OSError:\n"
+    "        pass\n"
+)
+
+
+def _kill_erp046_case(project: str, compose_file: Path, env: dict[str, str]) -> None:
+    try:
+        _run_compose(project, compose_file, env, "exec", "-T", "engine", "python", "-c", ERP046_KILL_PY, timeout=60)
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"Could not stop the ERP-046 case process in the engine container: {exc}", file=sys.stderr)
+
+
+def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
+    """Run the ERP-046 component-level case inside the engine container against the CE-SEC-005 site and judge it."""
+    print(f"Running ERP-046 component-level case against {site}...")
+    try:
+        res = _run_compose(
+            project,
+            compose_file,
+            env,
+            "exec",
+            "-T",
+            "-e",
+            "CE_SEC_005_REAL_BENCH=1",
+            "-e",
+            f"CE_SEC_005_SITE={site}",
+            "-e",
+            "ENGINE_PORT=8000",
+            "-e",
+            "PYTHONUNBUFFERED=1",
+            "engine",
+            "sh",
+            "-ec",
+            'cd sites && exec ../env/bin/python -c "$1"',
+            "erp_046_case",
+            ERP046_CASE_PY,
+            timeout=ERP046_TEST_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        # a hang must fail this case only: it must not stop the valuation layers and the BPL-027 class after it
+        print(f"ERP-046 component-level case timed out after {ERP046_TEST_TIMEOUT} s.", file=sys.stderr)
+        _kill_erp046_case(project, compose_file, env)
+        return 1
+    return _judge_live_run("ERP-046 component-level case", res, env, ERP046_MINIMUM_TESTS)
+
+
 def redact(text: str, env: dict[str, str]) -> str:
     """Hide the stack's credentials, and any credential in a redis:// URL, before printing child output."""
     for key, value in env.items():
@@ -415,6 +627,7 @@ def run_real_bench_ci(
     site = site_name or f"ce005-{run_id}.localhost"
     if not SAFE_SITE_RE.fullmatch(site):
         raise ValueError(f"Unsafe synthetic site name: {site}")
+    _tenant_id_for_site(site)  # ERP-039: refuse an unusable --site before any stack work
 
     port = engine_port if engine_port is not None else _pick_free_port()
     db_root_password = os.environ.get("DB_ROOT_PASSWORD") or secrets.token_urlsafe(24)
@@ -516,7 +729,9 @@ def run_real_bench_ci(
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,
         )
-        results = [test_res.returncode]
+        # ERP-046 slice 2: its own tenant (a production-class site record) on the same site; the case plans and refuses,
+        # and applies nothing, so it needs no fresh site. Listed after the CE-SEC-005 run so that run is judged first.
+        results = [test_res.returncode, _run_erp046_case(project_name, compose_file, env, site)]
 
         # ERP-031: the live valuation layers, each on a fresh site that carries tenant_id (the event stream needs it).
         for layer in VALUATION_LAYERS:

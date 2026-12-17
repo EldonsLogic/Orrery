@@ -93,6 +93,16 @@ class Identity:
     """Builds the Principal from claims; consumes one step-up per `step_up=True` call, like the real adapter."""
     def __init__(self):
         self.override = None
+        self.available = "claims"   # step_up_available answer: a value, a callable(claims), or "claims" (uses left)
+
+    def step_up_available(self, claims):
+        """Non-consuming (Q-544): whether a step-up could be consumed now. Never spends one."""
+        a = self.available
+        if a == "claims":
+            return getattr(claims, "uses", 0) > 0
+        if isinstance(a, Exception):
+            raise a
+        return a(claims) if callable(a) else a
 
     def resolve(self, claims, *, step_up):
         if self.override is not None:

@@ -129,7 +129,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
 
         def fake_run_compose(project, compose_file, env, *args, **kwargs):
             calls.append(("compose", args))
-            if run_real_bench_ci.BPL027_LIVE_CLASS in args:  # BPL-046: the class run needs a test count too
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args or run_real_bench_ci.ERP046_CASE_PY in args:  # BPL-046, ERP-046: the class run needs a test count too
                 return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
             if args[:2] == ("ps", "--status"):
                 return subprocess.CompletedProcess([], 0, stdout="engine\nmariadb\nredis-cache\nredis-queue\n", stderr="")
@@ -156,6 +156,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
         modules = ("change_engine.tests.test_ce_sec_005_real_bench", "change_engine.tests.test_ce_sec_005_live_http")
         self.assertTrue(any(all(module in args for module in modules) for args in compose_ops))
         self.assertIn(("down", "-v", "--remove-orphans"), compose_ops)
+        self.assertTrue(any(run_real_bench_ci.ERP046_CASE_PY in args for args in compose_ops))  # ERP-046: the case is called
         self.assertTrue(any(kind == "verify" for kind, _ in calls))
 
     def test_orchestrator_shares_a_fresh_internal_token_without_logging_it(self) -> None:
@@ -167,7 +168,7 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
 
         def fake_run_compose(project, compose_file, env, *args, **kwargs):
             compose_commands.append(args)
-            if run_real_bench_ci.BPL027_LIVE_CLASS in args:  # BPL-046: the class run needs a test count too
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args or run_real_bench_ci.ERP046_CASE_PY in args:  # BPL-046, ERP-046: the class run needs a test count too
                 return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
             if args[0] == "up":
                 # Resolve the actual Compose file to check the engine container environment.
@@ -218,6 +219,17 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
             self.assertFalse(any(secret in str(arg) for arg in compose.call_args.args[3:]))
         self.assertTrue(any("set-config tenant_id" in str(arg) for arg in compose.call_args.args[3:]))
         self.assertIn("t_ce005", compose.call_args.args[3:])
+
+    def test_site_giving_an_invalid_tenant_id_is_refused_before_any_work(self) -> None:
+        """ERP-039: a --site whose tenant id the rule refuses stops the run before compose is called."""
+        for name in ("a.localhost", "ab.localhost", "abc-.localhost", f"{'a' * 62}.localhost", "my-frappe.localhost"):
+            with self.subTest(site=name), mock.patch.object(run_real_bench_ci, "_run_compose") as compose:
+                with self.assertRaisesRegex(ValueError, "invalid tenant id"):
+                    run_real_bench_ci.run_real_bench_ci(project="valid-proj", site_name=name)
+                compose.assert_not_called()
+        for name in ("abc.localhost", f"{'a' * 61}.localhost", "ce005-1a2b3c4d.localhost"):
+            tenant_id = run_real_bench_ci._tenant_id_for_site(name)
+            self.assertTrue(run_real_bench_ci._TENANT_ID_RULE.is_valid_tenant_id(tenant_id), name)
 
     def test_drop_failure_is_reported(self) -> None:
         """A reused stack must expose site cleanup failures."""

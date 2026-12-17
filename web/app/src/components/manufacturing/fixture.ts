@@ -14,6 +14,7 @@ export type BomLine = { itemId: string; quantity: string; /** A sub-assembly wit
 export type BomOperation = { operationId: string; workstationId: string; minutes: string };
 export type Bom = { id: string; code: string; itemId: string; quantity: string; lines: BomLine[]; operations: BomOperation[] };
 export type Material = { itemId: string; required: string; transferred: string };
+// The job card states are this fixture's own: the contract names the record, not its states.
 export type JobCard = { id: string; code: string; operationId: string; workstationId: string; status: 'open' | 'in_progress' | 'completed'; quantity: string; completed: string };
 export type WorkOrder = {
   id: string;
@@ -34,7 +35,10 @@ export const manufacturing = {
   operations: { enabled: true, jobCards: true },
 };
 
-/** Deny by default: only the roles the module lists see its screens. */
+/**
+ * Deny by default: only the roles the module lists see its screens. The real check is the gateway's: listing a role
+ * grants nothing, and the live screen shows each table only with `read` on that entity.
+ */
 export const maySee = (roleIds: readonly string[]): boolean =>
   [...manufacturing.roles.manage, ...(manufacturing.roles.work ?? []), ...(manufacturing.roles.view ?? [])].some((r) => roleIds.includes(r));
 

@@ -43,7 +43,7 @@ export const campaigns: readonly Campaign[] = [
   { id: 'cmp-4', name: 'Trade show follow-up' },
 ];
 
-export type Channel = 'whatsapp' | 'messenger' | 'sms';
+export type Channel = 'whatsapp' | 'instagram' | 'messenger' | 'sms';
 export type ConsentRecord = {
   consentId: string;
   contactRef: string;
@@ -74,7 +74,8 @@ export const consentRecords: readonly ConsentRecord[] = [
   record('cns-1', 'ct_0041', 'whatsapp', 'SA', 'marketing', 'granted', '2026-11-02T09:00:00Z', 'tenant_user'),
   record('cns-2', 'ct_0042', 'whatsapp', 'SA', 'marketing', 'granted', '2026-11-03T10:00:00Z', 'tenant_user'),
   record('cns-3', 'ct_0042', 'sms', 'SA', 'marketing', 'granted', '2026-11-03T10:05:00Z', 'tenant_user'),
-  // One STOP on WhatsApp revokes marketing on every channel (connector-messaging section 6).
+  // One STOP on WhatsApp revokes marketing on every channel (connector-messaging section 6). The sample is a subset:
+  // a real STOP also revokes `utility` on the channel it arrived on.
   record('cns-4', 'ct_0042', 'whatsapp', 'SA', 'marketing', 'revoked', '2026-12-01T11:00:00Z', 'contact'),
   record('cns-5', 'ct_0042', 'sms', 'SA', 'marketing', 'revoked', '2026-12-01T11:00:01Z', 'contact'),
   record('cns-6', 'ct_0043', 'whatsapp', 'AE', 'utility', 'granted', '2026-11-10T08:00:00Z', 'tenant_user'),

@@ -106,6 +106,10 @@ class Ident:
         p = self.base.resolve(claims, step_up=step_up)
         return p if self.cls is None else self.cls(p.subject, p.kind, p.realm, p.tenant_id, p.roles, p.step_up)
 
+    def step_up_available(self, claims):
+        """Non-consuming step-up check (Q-544): the real service answers a bool; the rehearsal session always has one."""
+        return True
+
 
 class Store:
     def __init__(self, v):
@@ -139,7 +143,7 @@ class EnginePort:
         if content_digest(content) != digest:
             return "failed"
         if kind == "live":
-            mapping = mapping_fixture()
+            mapping = cmp.resolve_golden_item(mapping_fixture())   # production refuses the dated rigid-target exception (BPL-062)
             mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
             mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
             res = compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")

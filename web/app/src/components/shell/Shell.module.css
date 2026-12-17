@@ -628,6 +628,10 @@
     display: none;
   }
 
+  .lang.langAlways {
+    display: inline-flex;
+  }
+
   .topBar {
     gap: var(--space-1);
   }

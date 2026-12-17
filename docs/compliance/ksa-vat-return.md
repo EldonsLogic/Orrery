@@ -1,6 +1,6 @@
 # KSA VAT return report: design
 
-Status: Design draft (revision 8) for Tier 3 line-by-line founder review and Saudi accountant review. No code in this file. Not tax advice.
+Status: Design draft (revision 9) for Tier 3 line-by-line founder review and Saudi accountant review. No code in this file. Not tax advice.
 
 Plan ID: CMP-010 (G2, rigid zone, Tier 3). Depends on CMP-006 ([KSA chart and VAT codes](ksa-coa-and-tax-codes.md)).
 
@@ -36,7 +36,7 @@ Vendor guides (Zoho, Tally, ClearTax, Odoo apps) are SECONDARY and are not cited
 
 ## 3. Return boxes
 
-Labels come from the **illustrative form in S7 p.15 (FETCHED, Arabic image)**, read by sight: S7 ex. 6 names "Box 1: Standard rated domestic sales" and "Box 4: Exports". Boxes 1–12 have Amount (SAR) and Adjustment (SAR) columns. Only Boxes 1, 6, 7, 8, 9 and 12 have a VAT Amount cell; Boxes 2–5 and 10–11 have none (re-checked on a zoomed render of p.15). Boxes 13–16 are single values. The form is illustrative: whether the live portal matches it stays open (Q-615), and so does whether its shaded VAT cells are computed by the portal (Q-616).
+Labels come from the **illustrative form in S7 p.15 (FETCHED, Arabic image)**, read by sight: S7 ex. 6 names "Box 1: Standard rated domestic sales" and "Box 4: Exports". Boxes 1–12 have Amount (SAR) and Adjustment (SAR) columns. Only Boxes 1, 6, 7, 8, 9 and 12 have a VAT Amount cell; Boxes 2–5 and 10–11 have none (re-checked on a zoomed render of p.15). Boxes 13–16 are single values. The form is illustrative. Q-615 (answered 2026-11-26, [open questions](../open-questions.md)): the [ZATCA "Submit VAT Return Service" user guide](https://zatca.gov.sa/en/eServices/Documents/eServices_Manual_009.pdf) shows Boxes 1-12 (p.6) and the period totals (p.7), and the [ZATCA simplified Arabic return guide, 2023](https://zatca.gov.sa/ar/HelpCenter/guidelines/Documents/VAT_Return_Filing_Manual_Arabic20190109.pdf) (p.7) numbers those totals 13-16, matching this table (accessed 2026-11-26 as recorded in Q-615; not re-fetched); labels stay a versioned pack value. Q-616 (answered 2026-11-26): the portal computes the shaded VAT cells from Amount and Adjustment (same two sources, accessed 2026-11-26 as recorded in Q-616; not re-fetched). An on-screen check by a registered taxpayer is still pending for both (LEG-026, Q-811).
 
 | Key | Box | Label (S7 p.15) | Draft may calculate |
 |---|---|---|---|
@@ -83,7 +83,7 @@ Labels come from the **illustrative form in S7 p.15 (FETCHED, Arabic image)**, r
 - An `S`, `Z` or `E` sale without XML arrives as the mandatory `ledger_only` row above and is R-SOURCE. Boxes 1–5 therefore cannot be quietly understated unless the extractor breaks its duty.
 - An out-of-scope supply without XML is not an input row, so the extractor omits it. Because it affects no box, the output marks `excluded_out_of_scope.coverage: "xml_only"` to flag that the total may be incomplete. In this version `coverage` is that constant on every draft.
 
-**Mixed zero-rated documents (S5 §8.4).** One BG-23 breakdown covers every line with the same category and rate. A single invoice can therefore put medicines (Box 3) and exports (Box 4) into one `Z` subtotal. The input carries one row per (document, category, rate, reason, original document), and each row repeats its BG-23 subtotal. The rows of a subtotal must add up to it exactly (R-RECON). An extractor that cannot attribute every item of a subtotal to exactly one reason must not emit the document. How a mixed `Z` invoice states its reasons in XML is an open question (§12).
+**Mixed zero-rated documents (S5 §8.4).** One BG-23 breakdown covers every line with the same category and rate. A single invoice can therefore put medicines (Box 3) and exports (Box 4) into one `Z` subtotal. The input carries one row per (document, category, rate, reason, original document), and each row repeats its BG-23 subtotal. The rows of a subtotal must add up to it exactly (R-RECON). An extractor that cannot attribute every item of a subtotal to exactly one reason must not emit the document. How a mixed `Z` invoice states its reasons in XML was Q-623, answered 2026-11-26 (§12.1); its refuse-and-split rule is read as an invoice-issuance rule and is not applied here pending the founders (T22 unchanged).
 
 ## 5. Calculation
 
@@ -91,15 +91,15 @@ All arithmetic runs on integer halalas after strict parsing, with no floats. The
 
 - For each leaf box *k* (1–5, 7–9): `amount[k]` = Σ *s* × `taxable_amount` over rows with *col* = Amount, and `adjustment[k]` = the same over rows with *col* = Adjustment.
 - `vat[k]` for Boxes 1, 7 and 8 = Σ *s* × `vat_amount` over all rows of *k*. Boxes 2–5 have no VAT value (`null`), since R-ZEROVAT guarantees their rows carry none.
-- `vat[purch_reverse_charge]` = **0.00** (**UNVERIFIED** presentation, Q-616). S2 §4.3 says only that a Box 9 entry without adjustment "results in VAT payable being fully offset". S1 ex. 7 shows 1,500 in the VAT column for a 30,000 non-deductible adjustment. That the column reads 0.00 under full deduction is our inference from these, not stated text. The gross self-assessed VAT goes to `reconciliation.rcm_self_assessed_vat` = Σ *s* × `vat_amount` of Box 9 rows. It is shown, never added to a box.
+- `vat[purch_reverse_charge]` = **0.00**. Q-616 (answered 2026-11-26, [open questions](../open-questions.md)): the portal computes the VAT column, and the [ZATCA simplified Arabic return guide, 2023](https://zatca.gov.sa/ar/HelpCenter/guidelines/Documents/VAT_Return_Filing_Manual_Arabic20190109.pdf) (p.23, accessed 2026-11-26 as recorded in Q-616; not re-fetched) shows the Box 9 VAT as minus the adjustment times the rate, so with no adjustment Box 9 VAT is 0.00, as the draft shows. S2 §4.3 says a Box 9 entry without adjustment "results in VAT payable being fully offset"; S1 ex. 7 shows 1,500 in the VAT column for a 30,000 non-deductible adjustment. The draft's VAT figures stay a reconciliation check against the portal's figure; live-portal confirmation is pending (LEG-026, Q-811). The gross self-assessed VAT goes to `reconciliation.rcm_self_assessed_vat` = Σ *s* × `vat_amount` of Box 9 rows. It is shown, never added to a box.
 - Box 6 and Box 12 are column sums of their leaf boxes (Box 6 VAT = Box 1 VAT).
 - `vat_due_current` (Box 13) = `vat[6]` − `vat[12]`. A negative value is a refundable position (S7 p.15 callout 4). Refund versus carry-forward stays with Boxes 15–16, which are refused.
 - `filing_due_date` = the last day of the month after `period.end` (S4 Art. 59(1); S7 §4.2 schedule).
-- `diagnostics.vat_recomputed[k]` for Boxes 1 and 7 = half-up(|`amount` + `adjustment`| × rate / 100), with the sign restored, and its difference from `vat[k]`. This is **diagnostic only** and is never a box value (Q-616).
+- `diagnostics.vat_recomputed[k]` for Boxes 1 and 7 = half-up(|`amount` + `adjustment`| × rate / 100), with the sign restored, and its difference from `vat[k]`. This is **diagnostic only** and is never a box value (the portal computes the VAT column, Q-616).
 
 ## 6. Signs, notes, periods, timing and corrections
 
-**Signs.** Amounts in the input are non-negative magnitudes. The sign comes only from `document_kind`: `invoice` +1, `debit_note` +1, `credit_note` −1. A negative string is refused (R-NEG). S7 ex. 6 confirms that adjustments are signed: "a negative adjustment of SAR 120,000 to Box 1 … a positive adjustment … to Box 4". How the portal enters them stays Q-617.
+**Signs.** Amounts in the input are non-negative magnitudes. The sign comes only from `document_kind`: `invoice` +1, `debit_note` +1, `credit_note` −1. A negative string is refused (R-NEG). S7 ex. 6 confirms that adjustments are signed: "a negative adjustment of SAR 120,000 to Box 1 … a positive adjustment … to Box 4". Q-617 (answered 2026-11-26, [open questions](../open-questions.md)): sales adjustments are signed; on purchase boxes official examples enter the adjustment as a positive amount that reduces the deductible base, held as a versioned pack value. This revision changes no sign rule: the purchase-side sign waits for the live-portal test (LEG-026, Q-811).
 
 **Output notes (S3 §7.1.1, the source of the column table below).** For a note, `supply_date` is its issue date. The row carries exactly one `original_document_id`, and a note covering several invoices (S3 §7.2.1) arrives as several rows reconciled to the note's subtotal (R-RECON). Filing status is fixed **at issue**, from evidence about the original period's return. Every note must carry `original_return` = `{period_start, period_end, filed_on, not_filed_as_of}` with exactly one of the last two set. There is no `null` fallback: a missing object, or neither or both of the dates set, is R-SCHEMA. The rest is R-NOTECTX:
 - The period must be a valid calendar month or quarter (rules below) that contains `original_supply_date`.
@@ -115,7 +115,7 @@ All arithmetic runs on integer halalas after strict parsing, with no floats. The
 | `filed_on` before `supply_date`, debit note | Amount, in the period of `adjustment_event_date` |
 | `filed_on` equal to `supply_date`, any evidence failure above, or `original_supply_date` after `supply_date` | refused, R-NOTECTX |
 
-The selected date must fall inside the period, or the row is refused (R-PERIOD). The function never moves a row. Art. 54 requires a note "within 15 days following the end of the month" of the triggering event (S8 and S3 §7.2, FETCHED guidance; the Arabic regulation text was not read). A later note produces a warning, not a refusal, because it is a document-compliance issue, not a return amount.
+The selected date must fall inside the period, or the row is refused (R-PERIOD). The function never moves a row. Art. 54 requires a note "within 15 days following the end of the month" of the triggering event (S8 and S3 §7.2, FETCHED guidance; the Arabic regulation text was not read; Q-624, answered 2026-11-26, [open questions](../open-questions.md): the Arabic regulation prevails over these guidelines, and 15 days is a pack value). A later note produces a warning, not a refusal, because it is a document-compliance issue, not a return amount.
 
 **Input notes.** Same-period purchase notes are netted in the Amount column (S2 §10; Art. 40(6)). The last paragraph of S3 §7.1.1 sets the period for a cross-period purchase note: the customer corrects input tax "in the tax period in which the credit or debit note was issued". It does not set the column, so such notes are refused (R-PNOTE, Q-622).
 
@@ -142,7 +142,7 @@ The selected date must fall inside the period, or the row is refused (R-PERIOD).
 | 0a. Platform setting | Engine | Commercial Rounding, ties away from zero, including negatives | ADR-0033 (a founder decision). It matches S5 for positive values. Python `ROUND_HALF_UP` also rounds ties away from zero (checked: `-0.015` → `-0.02`). |
 | 1. Input check | This function | No rounding. More than 2 decimals is R-PREC. If an output `S` subtotal's `group_vat` ≠ half-up(`group_taxable` × rate / 100), or an input row mismatches, the result is warning **W-BRCO17** listing the `row_id`s and `xml_uuid`, and the draft is still built from the issued figures. No box value is recomputed or substituted (CMP-003: no second calculator); the §5 diagnostic is not a box value. | S5 BR-CO-17; founder decision "A, warn only" (PR #319 comment, Eldon for both founders, 2026-11-25) |
 | 2. Aggregation | This function | Exact integer sum, no rounding | S3 §4.2.4: "the rounded figures used must be the same figures used for … filing the VAT return" |
-| 3. Presentation | Portal | Halalas or whole riyals: UNVERIFIED. No whole-riyal rounding is done. | Q-618 |
+| 3. Presentation | Portal | Halalas: the portal fields take two decimals ("0.00", [ZATCA "Submit VAT Return Service" user guide](https://zatca.gov.sa/en/eServices/Documents/eServices_Manual_009.pdf) p.6) and the rounded invoice figures are the return figures (S3 §4.2.4), accessed 2026-11-26 as recorded in Q-618; not re-fetched. No whole-riyal rounding is done. Live-portal test pending (LEG-026, Q-811). | Q-618, answered 2026-11-26 |
 
 The 15% rate is read from the SA country pack version passed in `rate_source`. That version is echoed in the output. `rate_source.standard_rate_percent` other than `"15"` is R-RATE (stage 2). A row's rate is part of the closed §4 combination, so a wrong row rate is R-TREAT. There is no row-level R-RATE: the old path was dead because R-TREAT always ran first.
 
@@ -325,15 +325,34 @@ Properties:
 - **No leakage**: every refusal vector's result has exactly the `RefusedResult` keys and `warnings: []`.
 - **Digest**: `input_sha256` is unchanged when rows or object keys are reordered, and changes when any value changes.
 
-## 12. Accountant questions (open; nothing here closes them)
+## 12. Accountant questions
 
 - **Q-267 (OPEN)**: customs evidence; restricted and partial recovery; reverse-charge settlement; import VAT through the return; Box 2 state-borne supplies; `VATEX-SA-34-*`, `-36`, `-MLTRY` mapping.
 - **Q-8 (OPEN)**: splitting `2210` (the design splits by category and does not depend on it); settlement (`2230`) and refund receivable presentation.
 - **Q-601 (ANSWERED in part, 2026-11-25)**: ZATCA mandates half-up (S5 §10), so the Saudi rounding rule is statutory. Still open for the accountant: rounding of negative amounts (`half_away_from_zero` versus half-up). The return itself still does no rounding, and W-BRCO17 stays a warning (founder decision, §7).
-- **Q-615–Q-622 (OPEN)**: live-portal labels (Q-615); the VAT column (Q-616); Adjustment entry (Q-617); halala or riyal (Q-618); out-of-scope reporting (Q-619); Art. 63 correction routes at SAR 15,000 (Q-620); quarter exceptions (Q-621); cross-period purchase notes and late claims (Q-622).
-- **Q-623–Q-626 (OPEN)**: how a mixed `Z` invoice (Box 3 and Box 4 items) states reasons in one BG-23 (S5 §8.4) (Q-623); the Art. 54 note deadline after Resolution (01-06-24) (S8 guidance read; Arabic text not read) (Q-624); which consolidated Arabic Implementing Regulations text governs, given that S4 predates S6 (Q-625); the Art. 49(8) five-year boundary (Q-626).
-- **Q-628 (OPEN)**: whether out-of-scope and exempt sales issued without a ZATCA tax invoice must be reported, and from what evidence (§4: exempt rows without XML are refused; out-of-scope rows without XML are omitted and flagged `xml_only`).
+
+### 12.1 Answered (revision 9)
+
+Each answer is recorded in full, with its sources, in [open-questions.md](../open-questions.md) (Eldon, 2026-11-26; partner agreed 2026-11-27). Summary only; the open-questions entry governs. Where a passage of this design is under a Change or Disagree point of [accountant review 1](ksa-accountant-review-1.md) (its section 5), revision 9 records the answer here only and leaves the passage as it was, pending the founders' decision on that review (Q-810, Q-901).
+
+- **Q-615**: the portal user guide shows Boxes 1-12 and the period totals, numbered 13-16 in ZATCA's simplified Arabic guide; labels stay a versioned pack value (§3). On-screen check by a registered taxpayer pending (LEG-026, Q-811).
+- **Q-616**: the portal computes the VAT column; Box 9 VAT is 0.00 with no adjustment; the draft's VAT sum is a reconciliation check (§3, §5). Live check pending (Q-811).
+- **Q-617**: sales adjustments signed; purchase adjustments entered as positive reductions, as a pack value. No sign rule changed in this revision (§6); purchase side waits for the live-portal test (Q-811, review 1 F17). It cannot arise in this draft: same-period purchase notes net in Amount and cross-period ones are refused (R-PNOTE), so the purchase Adjustment column is always 0.00.
+- **Q-618**: halalas, two decimals; no whole-riyal rounding (§7). Live check pending (Q-811).
+- **Q-619**: out-of-scope supplies have no box; the draft keeps excluding them and listing their total (§4, unchanged).
+- **Q-620**: threshold SAR 15,000; below it Box 14 of a subsequent return; exactly 15,000 treated as needing an amended prior return; the draft keeps refusing corrections (R-CORR) until the accountant confirms the boundary. The §6 corrections passage is left as in revision 8 (review 1 Q21, F13; CMP-067 builds the routes).
+- **Q-621**: tax periods from the dates in the tenant's ZATCA registration and change notifications, entered by the accountant as effective-dated values; refuse any period that does not match them. Not applied: §6 Periods is under review 1 F16, F19 and Q22.
+- **Q-622**: keep R-PNOTE and R-LATECLAIM; the accountant confirms which purchase column takes a prior-period purchase note and a late claim. Not applied to §6: under review 1 F7, F20, G5, Q23, H7 (see Q-815).
+- **Q-623**: one BG-23 breakdown per category and rate, one reason code each; refuse a mixed-reason zero-rated invoice and offer a split; R-RECON stays. Not applied to §4 or T22: that refuse-and-split rule is read as an invoice-issuance rule, and review 1 (H4/H5 Agree, Q24) supports one breakdown per category and reason, so T22 stays accepted pending the founders.
+- **Q-624**: notes are due within 15 days following the end of the month of the triggering event; W-NOTELATE stays a warning with 15 days as a pack value (§6).
+- **Q-625**: the Arabic Implementing Regulations as published in Umm al-Qura with all amendments govern; cite the gazette for any article amended after 2021, never the 2021 English PDF (S4) for amended articles. Edition still to be recorded (Q-816).
+- **Q-626**: a claim is allowed in a period whose calendar year is no later than the supply year plus five; the column is not named, so R-LATECLAIM stays. Not applied to §6: under review 1 F7, F20, Q27, H7 (see Q-815).
+- **Q-628**: exempt sales without XML must still be reported in Box 5; default keeps refusing to fill Box 5 from non-XML rows (R-SOURCE) and shows the accountant their total; out-of-scope stays excluded. Not applied: §4 and §1 are under review 1 D6, R1 and Q28 and review 2 F21.
 
 ## 13. Not claimed
 
 This design is not verified against the ZATCA portal and not reviewed by an accountant. It is not production-ready. It does not close CMP-010.
+
+## 14. Change history
+
+- Revision 9: records the answers to Q-615 to Q-626 and Q-628 (§12.1) and updates §3, §5, §6 (signs, note deadline), §4 (mixed zero-rated) and §7 where they depend directly on an answer. No rule, rate, refusal or test vector changes. Passages under a Change or Disagree point of accountant review 1 are untouched.

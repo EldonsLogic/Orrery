@@ -1,8 +1,8 @@
 # ADR-0127: Record of the Saudi Arabia and UAE exclusion with its founder-recorded hash
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending (both founders accept in writing; acceptance is pending)
+Approved by: the partner (sayegh9), 2026-12-17 (~15:08Z), relayed on PR #757 by the partner's coordinator, verbatim: "A accept ADR-0127". Eldon's own acceptance text is not recorded in this ADR; it is his PR and his line-by-line review (ADR-0031) stays with him. Accepted on merge; an agent's approval never accepts an ADR.
 Excluded markets: SA, AE
 
 Excluded markets approved by: eldon, partner
@@ -19,8 +19,8 @@ SA and AE stay excluded from the sold scope until `SA-release` and `AE-release` 
 - Leave the record hash empty: every `--phase` run fails and every SA and AE row blocks its gate.
 
 ## Consequences
-- While this ADR is Proposed, the check fails closed: `--phase` runs fail and SA and AE rows (tagged `Market release: SA` or `AE`) block their gates, the G0 exit included.
-- Acceptance by both founders (Status Accepted, Approved by filled in with who, when and where) makes the exclusion count at gate exits from G0 on.
+- A Proposed ADR, or one whose Approved by line says pending, makes the check fail closed: `--phase` runs fail and SA and AE rows (tagged `Market release: SA` or `AE`) block their gates.
+- Accepted (Status Accepted, Approved by filled in with who, when and where) makes the exclusion count at gate exits from G0 on.
 - Removing a market after its release passes needs a new ADR that supersedes this one and a new record, per GATES.md.
 - Plan ID: GOV-088.
 

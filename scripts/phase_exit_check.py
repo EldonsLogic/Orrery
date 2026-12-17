@@ -236,7 +236,7 @@ def _adr_accepted(path, market=None):
         return False  # QA-038: a header that names a superseding ADR is not accepted
     live_all = _live_text(text).split("\n")  # #757 review Low 4: an Approved by line in a fence or comment does not count
     live_all_end = next((i for i, l in enumerate(live_all) if l.startswith("## ")), len(live_all))
-    if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in live_all[:live_all_end]):
+    if not any(re.match(r"Approved by:[ \t]*(?!pending\b)\S", l, re.IGNORECASE) for l in live_all[:live_all_end]):
         return False
     if market:
         excl = [i for i, l in enumerate(lines) if re.match(r"Excluded markets?:", l, re.IGNORECASE)]

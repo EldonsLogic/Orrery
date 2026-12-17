@@ -705,6 +705,15 @@ def test_status_only_in_the_body_or_a_missing_approved_by_is_not_accepted(tmp_pa
     assert p._adr_accepted(adr) is False
 
 
+def test_an_approved_by_line_that_says_pending_is_not_accepted(tmp_path):
+    adr = tmp_path / "ADR-0127-x.md"
+    for line in ("pending (both founders accept in writing)", "Pending", "  PENDING: x"):
+        adr.write_text("# ADR\n\nStatus: Accepted\nApproved by: " + line + "\n\n## Context\n", encoding="utf-8")
+        assert p._adr_accepted(adr) is False, line
+    adr.write_text("# ADR\n\nStatus: Accepted\nApproved by: the partner, not pending\n\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is True
+
+
 def test_the_cited_adr_must_record_the_exclusion_of_that_market(tmp_path):
     adr = tmp_path / "ADR-0076-x.md"
     adr.write_text(ADR_HEAD + "Status: Accepted" + "\nApproved by: both founders\nExcluded markets: EG\n\n## Context\nx\n", encoding="utf-8")

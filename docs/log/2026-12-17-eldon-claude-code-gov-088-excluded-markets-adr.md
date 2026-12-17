@@ -25,3 +25,7 @@ Did the founder-action steps of PR #757 inside #757 (steps 1 to 4 and 6 of its b
 
 ## Next step
 - Founders accept ADR-0127: change `Status: Proposed` to `Status: Accepted` and replace the `Approved by: pending ...` line with who accepted, when and where (ADR-0104 precedent); set its INDEX row to Accepted. Until then every `--phase` run fails and SA and AE rows block their gates. Note: the check reads `Approved by:` as non-empty only, so a Status flip alone would pass it; the founders' written acceptance is the control.
+
+## Update: acceptance recorded and pending refused
+- ADR-0127 set to Accepted with the partner's acceptance quoted verbatim ("A accept ADR-0127", 2026-12-17 ~15:08Z, relayed on PR #757); INDEX row Accepted. Eldon's own acceptance text is not in the ADR; open.
+- Sam's Low (#757 review): `_adr_accepted` now refuses an `Approved by:` line that starts with "pending"; test `test_an_approved_by_line_that_says_pending_is_not_accepted` failed first, then passed.

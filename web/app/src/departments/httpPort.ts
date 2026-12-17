@@ -6,7 +6,7 @@ import type { AttentionItem, DepartmentHome, DepartmentId, DepartmentsPort, Home
 export const DEPARTMENTS_PATH = '/v1/departments';
 
 const IDS: ReadonlyArray<DepartmentId> = ['sales', 'purchasing', 'inventory', 'accounting'];
-const CODES = ['DEP-001', 'DEP-002'];
+const CODES = ['DEP-001', 'DEP-002', 'DEP-003'];
 const KEY = /^[a-z0-9_]{1,64}$/;
 
 const isDepartment = (v: unknown): v is DepartmentId => isOneOf(v, IDS);
@@ -24,7 +24,7 @@ export function createHttpDepartmentsPort(opts: HttpOptions = {}): DepartmentsPo
     async list() {
       const a = await requestJson(DEPARTMENTS_PATH, opts, CODES);
       if (a.ok && isObject(a.body) && listOf(a.body.departments, isDepartment)) return a.body.departments;
-      throw new ListRefused(a.ok ? 'other' : a.code);
+      throw new ListRefused(a.ok ? 'other' : a.code, a.ok ? undefined : a.retryAfter);
     },
     async home(id) {
       const a = await requestJson(`${DEPARTMENTS_PATH}/${id}`, opts, CODES);

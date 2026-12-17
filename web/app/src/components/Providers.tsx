@@ -20,8 +20,9 @@ export function useSettings(): Settings {
 /** For components that also render without the app providers (global error page). */
 export const useOptionalSettings = () => useContext(SettingsContext);
 
-export function Providers({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(defaultLocale);
+/** `initialLocale` seeds the first render (tests); the saved locale still replaces it after mount. */
+export function Providers({ children, initialLocale = defaultLocale }: { children: ReactNode; initialLocale?: Locale }) {
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const [override, setOverride] = useState<Direction | null>(null);
   const [restored, setRestored] = useState(false); // the saved locale has been read and applied
   const direction = override ?? directionOf(locale);

@@ -33,7 +33,8 @@ export function LiveUpdates({ port }: { port?: UpdatesPort }) {
   const identity = claims ? JSON.stringify([claims.tenantId, [...claims.roles].sort(), claims.sessionVersion]) : null;
   const client = useMemo(
     () => createUpdatesClient(port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : createFixturePort()), [...SURFACES]),
-    // identity is the reset key: a new tenant, role set or session gets a new client with nothing in it
+    // identity is the reset key: a new tenant, role set or session gets a new client with nothing in it.
+    // A language change also starts a new client: items shown and the stream restart, intended so text matches the page language.
     [port, identity, locale],
   );
   const state = useSyncExternalStore(client.subscribe, client.getState, client.getState);

@@ -30,13 +30,13 @@ function Switcher() {
   return null;
 }
 
-const mount = (feed: ReturnType<typeof createFakeFeed> | undefined, initial?: SessionState, locale = 'en') => {
+const mount = (feed: ReturnType<typeof createFakeFeed> | undefined, initial?: SessionState, locale: keyof typeof messages = 'en') => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() =>
     root!.render(
-      <NextIntlClientProvider locale={locale} messages={messages[locale as 'en']} timeZone="UTC">
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
         <SessionProvider initial={initial}>
           <Switcher />
           <LiveUpdates port={feed} />

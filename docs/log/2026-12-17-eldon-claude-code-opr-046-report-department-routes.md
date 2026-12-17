@@ -36,3 +36,7 @@ Paths named by the ADR and used (stated before the code, as the brief asks): `se
 
 ## Next step
 Eldon's line-by-line review (Tier 3) and the partner's review; then the switch-on conditions of ADR-0126 item 15 (partner rows PLT-024, PLT-030, PLT-031) and the WEB-006 / WEB-025 adapter codes.
+
+## Review fixes (Sonnet review of PR 803, two Lows)
+- An unexpected failure after the session is verified (for example a definition without `roles`) now writes the `data.report_read` event (outcome `refused`, code `other`, no data) and answers 500 `other`; if that audit write fails the call still answers the plain 500 and the platform counter counts `audit_failed`. The event schema allows only `served` or `refused`, so no `error` outcome was added.
+- The list route copies `display` only from definitions that passed `ReportBuilder.check_definition`, which accepts the closed set table, kpi, line, bar, pie; a definition with any other value is not listed. Tests added for both.

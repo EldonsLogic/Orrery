@@ -455,3 +455,45 @@ def test_no_answer_names_the_engine(make_deps):
     for res in answers:
         text = (res.body.decode() + json.dumps(res.headers)).lower()
         assert not re.search(r"frappe|erpnext|doctype|traceback", text)
+
+
+# ---- review fixes (PR 803): unexpected failure after a verified session, closed display values ---------------------
+
+class NoRolesMetrics(MetricService):
+    """A registry definition that lacks `roles`: the department home hits an unexpected KeyError."""
+
+    def definition(self, principal, metric_id):
+        return {k: v for k, v in super().definition(principal, metric_id).items() if k != "roles"}
+
+
+def test_unexpected_failure_after_verified_session_is_audited_as_refused_other_with_no_data(make_deps, world):
+    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load))
+    res = call(deps, path="/v1/departments/sales")
+    assert (res.status, body(res)) == (500, {"code": "other"})
+    events = audit_events(deps)
+    assert len(events) == 1
+    data = events[0]["data"]
+    assert (data["route"], data["outcome"], data["code"], data["row_count"]) == ("department_home", "refused",
+                                                                                 "other", 0)
+    assert data["target_id"] == "sales"
+    assert "150.55" not in json.dumps(events[0]) and "KeyError" not in json.dumps(events[0])
+
+
+def test_unexpected_failure_with_audit_down_still_answers_a_plain_refusal(make_deps, world):
+    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load), audit=FailingStore())
+    res = call(deps, path="/v1/departments/sales")
+    assert (res.status, body(res)) == (500, {"code": "other"})
+    assert deps.counter.total("/v1/departments/{id}", "audit_failed") == 1
+
+
+@pytest.mark.parametrize("display", ["<script>", "KPI", "", 7, None, ["kpi"]])
+def test_list_never_copies_an_open_display_value(make_deps, world, display):
+    world.reports["t_acme"] = [dict(REPORT, metrics=[{"ref": "sales.revenue", "display": display}]), AR_REPORT]
+    listed = body(call(make_deps()))["reports"]
+    assert listed == []  # a definition with an open display value is not listed at all
+
+
+def test_list_shows_only_closed_display_values(make_deps):
+    for r in body(call(make_deps()))["reports"]:
+        for m in r["metrics"]:
+            assert m.get("display", "table") in ("table", "kpi", "line", "bar", "pie")

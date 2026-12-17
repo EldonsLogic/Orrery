@@ -169,6 +169,15 @@ def _handle(deps, route, query: str, h: dict, host: str, body: bytes) -> Respons
         deps.counter.incr(template, "no_session")
         return refuse(401, "denied")
     audit = _Audit(deps, session, name, template)
+    try:
+        return _verified(deps, route, query, h, host, body, session, audit)
+    except Exception:  # unexpected failure after the session is verified: still audited (ADR-0126 item 6), no data
+        log.exception("read routes: unexpected failure")
+        return audit.finish(refuse(500, "other"), False, "other")
+
+
+def _verified(deps, route, query: str, h: dict, host: str, body: bytes, session: Session, audit: _Audit) -> Response:
+    name, template, dept = route
     # (d) rate limit, keyed on the verified session
     try:
         deps.limiter.admit("report_call", session.tenant_id, session.user_id)

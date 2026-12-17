@@ -1,8 +1,8 @@
 """Staff just-in-time support grants (ADR-0007 item 7; PLT-019 and SEC-008 build
 the screens). A staff member requests access to one tenant with a reason, scope
 and duration; an owner or admin of that tenant approves with a single-use
-step-up ticket bound to that grant (SEC-026, ADR-0047 F2); the grant expires on
-its own. Staff never approve, and nobody approves
+step-up ticket bound to that grant (SEC-026, ADR-0047 F2) and can end it early
+the same way; the grant expires on its own. Staff never approve, and nobody approves
 a grant for themselves. Every step lands in the tenant-visible audit."""
 
 import hashlib
@@ -23,6 +23,7 @@ MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
 APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
+REVOKE_ACTION = "support.revoke"  # the step-up action a revoke ticket must be bound to
 # A reason holds only what the approver can read (M1, SEC-026): letters, marks,
 # numbers, punctuation, symbols, the plain and the non-breaking space, and the
 # marks used in ordinary Arabic typing (ZWNJ, ZWJ, LRM, RLM, ALM). Every other
@@ -170,12 +171,7 @@ class SupportGrantService:
                 raise IdentityError("IDN-041")
             if not is_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
                 raise IdentityError("IDN-040")
-            if self._step_up is None:
-                raise IdentityError("IDN-064")
-            # only a redeemer that returns None (and does not raise) approves
-            if self._step_up(approver, step_up_ticket, APPROVE_ACTION, grant_id,
-                             support_grant_digest(grant)) is not None:
-                raise IdentityError("IDN-064")
+            self._spend(approver, step_up_ticket, APPROVE_ACTION, grant)
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(
@@ -189,8 +185,22 @@ class SupportGrantService:
                                   tenant=grant.tenant_id, detail=grant_id)
             return approved
 
-    def revoke(self, caller: AccessClaims, grant_id: str) -> None:
-        """A tenant owner or admin ends a grant early."""
+    def _spend(self, claims, ticket, action, grant) -> None:
+        """Redeem a step-up ticket bound to `action`, the grant id and the digest
+        of the stored grant. No redeemer, or one that returns anything but None
+        without raising, is IDN-064 (fail closed)."""
+        if self._step_up is None:
+            raise IdentityError("IDN-064")
+        if self._step_up(claims, ticket, action, grant.grant_id,
+                         support_grant_digest(grant)) is not None:
+            raise IdentityError("IDN-064")
+
+    def revoke(self, caller: AccessClaims, grant_id: str,
+               step_up_ticket: Optional[str] = None) -> None:
+        """A tenant owner or admin ends a grant early. `step_up_ticket` comes from
+        `MfaService.step_up_for(caller, code, REVOKE_ACTION, grant_id,
+        support_grant_digest(grant))` and is spent once, after the role checks; an
+        approval ticket, or any missing, reused or expired one, is IDN-065."""
         with self.idn.decision("support.revoke", Realm.CUSTOMER, None,
                                self._tenant(grant_id), grant_id) as ctx:
             check_live(caller, self.idn.now())  # authenticate before reading the grant
@@ -200,7 +210,7 @@ class SupportGrantService:
                 raise IdentityError("IDN-042")
             if not is_owner_or_admin(self.idn.caller_roles(caller, grant.tenant_id)):
                 raise IdentityError("IDN-040")
-            self.idn.require_step_up(caller)
+            self._spend(caller, step_up_ticket, REVOKE_ACTION, grant)
             # revoke is terminal and wins any race: from PENDING or APPROVED only.
             # Only the status changes, so a racing approval's fields are kept.
             if self.idn.repo.transition_grant(

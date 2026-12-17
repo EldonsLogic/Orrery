@@ -94,6 +94,6 @@ def test_revoke_and_double_approve(w):
     w.support.approve(owner, gid, w.ticket(owner, gid))
     assert code(lambda: w.support.approve(owner, gid, w.ticket(owner, gid))) == "IDN-042"
     assert code(lambda: w.support.revoke(w.claims("p-clerk", mfa=False), gid)) == "IDN-040"
-    w.support.revoke(owner, gid)
+    w.support.revoke(owner, gid, w.ticket(owner, gid, action="support.revoke"))
     assert code(lambda: w.support.check_access(w.staff_claims(), gid, "t-a",
                                                "read:invoices")) == "IDN-042"

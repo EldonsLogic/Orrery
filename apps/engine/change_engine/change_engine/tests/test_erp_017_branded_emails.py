@@ -142,6 +142,16 @@ class SourcePinning(unittest.TestCase):
             marker = f"{be.TEMPLATE_ID}/{be.TEMPLATE_VERSION}/{out.template_hash}"
             self.assertIn(f'data-template="{marker}"', out.html)
 
+    def test_template_id_matches_the_send_contract_and_the_marker_is_single_prefixed(self):
+        schema = json.loads((REPO / "contracts" / "connector-email.schema.json").read_text("utf-8"))
+        self.assertRegex(be.TEMPLATE_ID, schema["$defs"]["ref"]["pattern"])
+        self.assertTrue(be.TEMPLATE_ID.startswith("etp_"))
+        self.assertFalse(be.TEMPLATE_ID.startswith("etp_etp_"))
+        out = render()
+        self.assertEqual(out.template_id, be.TEMPLATE_ID)
+        self.assertEqual(out.html.count(f'data-template="{be.TEMPLATE_ID}/'), 1)
+        self.assertNotIn("etp_etp_", out.html)
+
     def test_slot_wrappers_and_the_amount_layout_are_in_the_hashed_source(self):
         ar, en = (json.loads(be.canonical_source(lang)) for lang in ("ar", "en"))
         for source in (ar, en):
@@ -156,7 +166,7 @@ class SourcePinning(unittest.TestCase):
 
     def test_sources_have_no_literal_invisible_characters(self):
         for path in (Path(be.__file__), Path(__file__), Path(email_copy.__file__),
-                     email_copy.catalogue_path(be.TEMPLATE_ID)):
+                     email_copy.catalogue_path(be.CATALOGUE_ID)):
             text = path.read_text(encoding="utf-8")
             hidden = [hex(ord(c)) for c in text if unicodedata.category(c) in ("Cf", "Zl", "Zp", "Co")]
             self.assertEqual(hidden, [], path.name)
@@ -189,6 +199,15 @@ class UntrustedSlots(unittest.TestCase):
         for split in ("w\u200cww.evil.example", "ht\u200dtps://evil", "pay\u200c@evil.example"):
             with self.assertRaises(be.EmailTemplateError, msg=repr(split)):
                 render(params={"customer_name": split})
+
+    def test_due_date_before_the_issue_date_is_refused(self):
+        with self.assertRaisesRegex(be.EmailTemplateError,
+                                    "due_date must not be before issue_date"):
+            render(params={"issue_date": "2026-12-31", "due_date": "2026-01-01"})
+        with self.assertRaises(be.EmailTemplateError):
+            render(params={"issue_date": "2026-12-02", "due_date": "2026-12-01"})
+        for due in ("2026-12-01", "2026-12-02"):  # the same day and later are fine
+            self.assertTrue(render(params={"issue_date": "2026-12-01", "due_date": due}).html)
 
     def test_formatted_slots_refuse_anything_but_their_format(self):
         for slot in FORMATTED:
@@ -292,6 +311,19 @@ class EngineInvisible(unittest.TestCase):
             with self.assertRaises(be.EmailTemplateError, msg=name):
                 render(params={"customer_name": name})
 
+    def test_engine_word_error_names_the_slot_and_says_what_to_change(self):
+        for slot in FREE_TEXT:
+            with self.assertRaises(be.EmailTemplateError) as ctx:
+                render(params={slot: "Caf\u00e9 Frapp\u00e9"})
+            message = str(ctx.exception)
+            self.assertIn(f"{slot} contains a reserved word", message)
+            self.assertIn("remove it or send this notice another way", message)
+            self.assertNotIn("Frapp", message)
+            self.assertNotIn("ADR-0016", message)
+        for lang in ("ar", "en"):
+            with self.assertRaisesRegex(be.EmailTemplateError, "display_name contains a reserved"):
+                render(lang, branding=named("ERPNext Co"))
+
     def test_engine_name_hidden_by_joiners_width_or_marks_is_refused(self):
         for name in ("ERP\u200cNext Partners", "Fr\u200dappe House", "Frap\u0301pe House",
                      "\uff25\uff32\uff30\uff2e\uff45\uff58\uff54"):
@@ -325,7 +357,7 @@ class EngineInvisible(unittest.TestCase):
 
 
 def catalogue():
-    return copy.deepcopy(email_copy.load_catalogue(be.TEMPLATE_ID))
+    return copy.deepcopy(email_copy.load_catalogue(be.CATALOGUE_ID))
 
 
 class Catalogue(unittest.TestCase):

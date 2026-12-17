@@ -31,7 +31,8 @@ from .brand_tokens import resolve_document_branding
 from .document_labels import require_review_exempt_env
 from .document_tokens import document_tokens
 
-TEMPLATE_ID = "invoice_notice"
+TEMPLATE_ID = "etp_invoice_notice"  # the send contract's templateId pattern needs the 'etp_' prefix
+CATALOGUE_ID = "invoice_notice"  # names ``i18n/email_<id>.json`` and its ``template_id`` field
 TEMPLATE_VERSION = 1
 LANGUAGES = ("ar", "en")
 # slot -> (maximum length, required format or None for free text). ASCII digits only: ``\d``
@@ -142,7 +143,7 @@ _COPY_KEYS: dict[str, frozenset[str]] = {
 
 def _build(data: Any) -> tuple[dict[str, dict[str, str]], frozenset[str]]:
     """The pinned sources from a catalogue, and its Arabic keys not yet reviewed. Fails closed."""
-    copy = check_catalogue(data, TEMPLATE_ID, _COPY_KEYS)
+    copy = check_catalogue(data, CATALOGUE_ID, _COPY_KEYS)
     for lang, words in copy.words.items():
         for key, text in words.items():
             checked = _detect(text)
@@ -183,11 +184,18 @@ def _detect(text: str) -> str:
                    and not _INVISIBLE.match(c)).translate(_DOTS)
 
 
-_SOURCES, _UNREVIEWED_ARABIC = _build(load_catalogue(TEMPLATE_ID))
+_SOURCES, _UNREVIEWED_ARABIC = _build(load_catalogue(CATALOGUE_ID))
 TEMPLATE_HASHES: dict[str, str] = {
     lang: "sha256:" + hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest()
     for lang in LANGUAGES
 }
+
+
+def _refuse_engine_word(slot: str, value: str) -> None:
+    """Partner decision 5 A: a name with an engine word is refused; the error names the slot only."""
+    if _ENGINE_NAMES.search(_detect(value)):
+        raise EmailTemplateError(f"{slot} contains a reserved word; remove it or send this "
+                                 "notice another way")
 
 
 def _clean(name: str, value: Any, max_len: int, joiners: frozenset[str] = frozenset()) -> str:
@@ -216,12 +224,17 @@ def _check_slots(params: Mapping[str, Any]) -> dict[str, str]:
             raise EmailTemplateError(f"{name} is not in the required format")
         if pattern is None and _LINK.search(_detect(value)):
             raise EmailTemplateError(f"{name} must not contain a link or web address")
+        if pattern is None:
+            _refuse_engine_word(name, value)
         values[name] = value
+    days = {}
     for name in ("issue_date", "due_date"):
         try:
-            date.fromisoformat(values[name])
+            days[name] = date.fromisoformat(values[name])
         except ValueError as exc:
             raise EmailTemplateError(f"{name} is not a real date") from exc
+    if days["due_date"] < days["issue_date"]:
+        raise EmailTemplateError("due_date must not be before issue_date")
     return values
 
 
@@ -255,6 +268,7 @@ def render_invoice_notice_email(
     brand_name = _clean("display_name", name[0] or name[1], 40, _JOINERS) if any(name) else None
     if brand_name is None:
         raise EmailTemplateError("the sender's display name is required")
+    _refuse_engine_word("display_name", brand_name)
 
     tokens = document_tokens()
     source = _SOURCES[language]

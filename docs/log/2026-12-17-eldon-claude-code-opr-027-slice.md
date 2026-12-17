@@ -22,3 +22,7 @@ Unknown or approximate, if known.
 
 ## Next step
 OPR-027 stays doing; the rest waits on the gateway (partner lane) and the real outbox feed.
+
+## Review fixes (PR 805, Opus review)
+- contracts/updates-stream.md: frame pointer now `docs/architecture/chat-service.md` and `agui/events.py`; unbuffered gateway claim marked UNVERIFIED; error bodies `{"error":{"code","message_key"}}` with the unexpected-fault 500; 401/403 after the stream opens arrive as `RUN_ERROR` frames.
+- test_updates_contract.py: exact KiB check, exact set of custom rows, `live.update` and `live.ping` keys read from the producer source, body surface list. Each doc mutation was shown to fail.

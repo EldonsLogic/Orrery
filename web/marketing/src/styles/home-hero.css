@@ -57,9 +57,9 @@
 .h-carousel-arrow:hover { border-color: var(--h-brand); background: var(--h-tint); }
 [dir='rtl'] .h-carousel-arrow svg { transform: scaleX(-1); }
 .h-dots { display: flex; align-items: center; }
-.h-dot { position: relative; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.h-dot::before { content: ''; position: absolute; inset: 50% auto auto 50%; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--h-line); transform: translate(-50%, -50%); transition: background 0.2s, transform 0.2s; }
-.h-dot[aria-current='true']::before { background: var(--h-brand); transform: translate(-50%, -50%) scale(1.35); }
+.h-dot { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.h-dot::before { content: ''; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--h-line); transition: background 0.2s, transform 0.2s; }
+.h-dot[aria-current='true']::before { background: var(--h-brand); transform: scale(1.35); }
 @media (prefers-reduced-motion: reduce) { .h-hero-slide { transition: none; transform: none; } }
 @media (max-width: 53.125rem) { .h-root .h-hero-slide h1, .h-root .h-hero-slide h2 { font-size: 2.6rem; line-height: 1.2; } }
 @media (max-width: 32.5rem) {

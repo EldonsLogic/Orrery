@@ -30,3 +30,6 @@ Result: 13 findings (0 critical, 3 high, 6 medium, 4 low). 13 fixed. A-09, A-10,
 
 ## Not verified
 Screen readers (VoiceOver, NVDA, TalkBack), real-browser keyboard pass, zoom/reflow at 320px and 400%, dark-theme contrast of every pair, marketing site (`web/marketing` not reviewed), `ui/DatePicker` grid semantics, Arabic text rendering. For A-09: drawer Tab order and tap-outside close on a real phone browser, iOS Safari included. For A-10 and A-11: how VoiceOver and NVDA read the diagram name and mixed-language tables. For A-13: how VoiceOver and NVDA announce the table region, and its tab stop in a real browser. Recommended follow-up: an axe run in CI once an a11y test dependency is approved.
+
+## Automated axe run
+`web/app/src/ui/axe.test.tsx` runs axe-core 4.14.1 (WCAG 2.0 and 2.1 A and AA tags) over the three auth forms, the component preview and the four department homes, in English (LTR) and Arabic (RTL): 0 violations, with a control that proves it can fail. Not covered: colour contrast (jsdom has no paint; `web/scripts/check-contrast.mjs` covers the tokens), the `region` rule (fragments are tested without the app shell), the app shell, records, chat, blueprint, console and reports screens, and anything needing a real browser or screen reader. Next slice: add those screens to the list.

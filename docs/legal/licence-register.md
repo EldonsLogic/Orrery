@@ -54,6 +54,7 @@ Every direct dependency in `web/package.json`, `web/app/package.json` and `web/m
 | **typescript** | 5.9.3 | Apache-2.0 | all (dev) | Build time only; not shipped. |
 | **vitest** | 4.1.12 | MIT | root, marketing (dev) | Build time only. |
 | **eslint**, **@eslint/js**, **typescript-eslint** | 9.39.5, 9.39.5, 8.73.0 | MIT | root (dev) | Build time only. |
+| **axe-core** | 4.14.1 | MPL-2.0 (package metadata, read 2026-12-17) | root (dev) | QA-014 automated accessibility test (`web/app/src/ui/axe.test.tsx`). Build and test time only; unmodified, not bundled, not shipped, so the MPL file-level copyleft is not triggered. Needs the founders' acknowledgement of the weak-copyleft licence in the PR review. |
 | **@types/node**, **@types/react**, **@types/react-dom** | 20.19.43, 19.3.0, 19.3.0 | MIT | app, marketing (dev) | Type declarations; not shipped. |
 
 ### 1c. Planned libraries (not installed)

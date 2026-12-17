@@ -16,7 +16,7 @@ Recorded accountant review 2 (second outside reviewer, same 92-item pack, answer
 - None. LEG-027 stays `todo`; no plan row, design file, contract, chart or code changed. Reviewer name and the answers file stay outside the repo.
 
 ## Delegated tasks
-- Advisor (Opus) before writing the conflicts section: conflicts computed from both records, two-part OKs flagged, LEG-027 kept unconfirmed. Advisor before done: see PR.
+- Advisor (Opus) before writing the conflicts section: conflicts computed from both records, two-part OKs flagged, LEG-027 kept unconfirmed. Advisor (Opus) before done: per-ID table extended to all 92 items (Q1 to Q28 as rows), 'no comment' wording on unanswered rows, PR test results stated.
 
 ## Tokens or cost
 Unknown.

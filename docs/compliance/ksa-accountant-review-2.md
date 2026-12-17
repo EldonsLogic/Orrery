@@ -25,7 +25,7 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 
 | ID | Ours | Answer | Reviewer states | Product change |
 |---|---|---|---|---|
-| A1 | Accrual only, SAR 2 decimals; cash basis refused | Not answered | - | None; review 1 stands. |
+| A1 | Accrual only, SAR 2 decimals; cash basis refused | Not answered | no comment | None; review 1 stands. |
 | A3 | IFRS for SMEs as adopted in KSA; 2015 vs 2025 edition needs confirmation | OK | no comment | None (names no edition or SOCPA date; section 5). |
 | A5 | Perpetual, moving average; delivery posts cost of sales | OK | no comment | None; review 1 additions stand. |
 | A6 | Standard posting model; categories S, Z, E, O | OK | no comment | None; review 1 additions stand. |
@@ -84,7 +84,7 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 | F13 | Boxes 14 to 16 uncalculated; corrections refused | OK | no comment | None; review 1 proposal (CMP-067) stands. |
 | F16 | Due date last day of next month; calendar month or quarter only | OK | no comment | As D6. |
 | F17 | Purchase adjustment negatives reduce input VAT | OK | no comment | None; LEG-026 portal test still governs (section 4.2). |
-| F18 | SAR 15,000 versus 5,000 | Not answered | - | None; review 1 stands. |
+| F18 | SAR 15,000 versus 5,000 | Not answered | no comment | None; review 1 stands. |
 | F19 | First or stub period filed like any other; refused for now | OK | no comment | As D6; two-part item (section 4.1). |
 | F20 | Earlier-period purchase notes and late claims in Adjustment column; refused for now | OK | no comment | As D6; two-part item (section 4.1). |
 | F21 | Exempt sales without e-invoice still go in Box 5; refused for now; what evidence | **Change** | "must be filed in Egypt - nothing goes without official records - this in Egypt we not sure about kSA - also UAE is a must have record for any invoice" | None (section 4.2). |
@@ -101,23 +101,54 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 | X1 | Box 1: 9,333.33; Adjustment -400.00; VAT 1,340.00 | OK | no comment | None. |
 | X2 | Boxes 4, 5, 6 | OK | no comment | None. |
 | X3 | Boxes 7, 8, 9 | OK | no comment | None. |
-| X4 | Box 12: 10,000.00; VAT 1,200.00 | Not answered | - | None. |
-| X5 | Box 13 = 140.00; due 2026-11-30 (covers H1) | Not answered | - | None. |
-| H2 | Issued VAT 0.01 off: accept, warn, keep issued figure (covers H3) | Not answered | - | None; LEG-026 stands. |
-| H4 | Mixed zero-rated invoice (covers H5) | Not answered | - | None. |
-| H6 | Zero-rated private education to a citizen: refuse | Not answered | - | None. |
-| H7 | Refuse purchase note on earlier purchase, late claim, import VAT via return (covers H8, H9) | Not answered | - | None; review 1 stands. |
-| H10 | Tiny-invoice rounding | Not answered | - | None. |
-| P1 | Opening stock credited to 3100 Capital; sale; trial balance; discount (covers P3, P6, P9) | Not answered | - | None; review 1 stands. |
-| P2 | Delivery: Dr 5110 100, Cr 1140 100 | Not answered | - | None. |
-| P4 | Sale with 15% VAT: 172.50 / 150.00 / 22.50 | Not answered | - | None. |
-| P5 | Receipt then invoice via 2120 | Not answered | - | None. |
-| P7 | Stock shortage Dr 5120 / Cr 1140 | Not answered | - | None. |
-| P8 | Credit note cancels VAT sale (covers P10) | Not answered | - | None. |
+| X4 | Box 12: 10,000.00; VAT 1,200.00 | Not answered | no comment | None. |
+| X5 | Box 13 = 140.00; due 2026-11-30 (covers H1) | Not answered | no comment | None. |
+| H2 | Issued VAT 0.01 off: accept, warn, keep issued figure (covers H3) | Not answered | no comment | None; LEG-026 stands. |
+| H4 | Mixed zero-rated invoice (covers H5) | Not answered | no comment | None. |
+| H6 | Zero-rated private education to a citizen: refuse | Not answered | no comment | None. |
+| H7 | Refuse purchase note on earlier purchase, late claim, import VAT via return (covers H8, H9) | Not answered | no comment | None; review 1 stands. |
+| H10 | Tiny-invoice rounding | Not answered | no comment | None. |
+| P1 | Opening stock credited to 3100 Capital; sale; trial balance; discount (covers P3, P6, P9) | Not answered | no comment | None; review 1 stands. |
+| P2 | Delivery: Dr 5110 100, Cr 1140 100 | Not answered | no comment | None. |
+| P4 | Sale with 15% VAT: 172.50 / 150.00 / 22.50 | Not answered | no comment | None. |
+| P5 | Receipt then invoice via 2120 | Not answered | no comment | None. |
+| P7 | Stock shortage Dr 5120 / Cr 1140 | Not answered | no comment | None. |
+| P8 | Credit note cancels VAT sale (covers P10) | Not answered | no comment | None. |
 
 ### 3.7 Open questions Q1 to Q28 (section 8)
 
-All 28 option-style items (Q1 to Q28) are **Not answered**, with no comment: no option chosen, no governing text named (Q26), no position on advances (Q6), placeholder payroll and zakat accounts (Q3) or any other question. Review 1's answers to them stand as recorded there. Product change: none.
+No option chosen on any of the 28 option-style items. Ours is our recommendation as in review 1.
+
+| ID | Ours (recommendation) | Answer | Reviewer states | Product change |
+|---|---|---|---|---|
+| Q1 | Half away from zero for negatives | Not answered | no comment | None; review 1 stands. |
+| Q2 | IFRS for SMEs with this chart | Not answered | no comment | None; review 1 stands. |
+| Q3 | a: leave out zakat, EOSB, GOSI, salary, withholding | Not answered | no comment | None; review 1 stands. |
+| Q4 | One account 2210 | Not answered | no comment | None; review 1 stands. |
+| Q5 | 2230; refund a current asset | Not answered | no comment | None; review 1 stands. |
+| Q6 | a: leave advances unconnected | Not answered | no comment | None; review 1 stands. |
+| Q7 | No approval for the automatic entry from an approved delivery | Not answered | no comment | None; review 1 stands. |
+| Q8 | Zero difference in simulation | Not answered | no comment | None; review 1 stands. |
+| Q9 | a: owner alone signs | Not answered | no comment | None; review 1 stands. |
+| Q10 | Keep 10% threshold | Not answered | no comment | None; review 1 stands. |
+| Q11 | (no recommendation) | Not answered | no comment | None; review 1 stands. |
+| Q12 | a: customs-paid VAT only | Not answered | no comment | None; review 1 stands. |
+| Q13 | a: keep refusing partial or no deduction | Not answered | no comment | None; review 1 stands. |
+| Q14 | Post 2220 and 1153; net to zero | Not answered | no comment | None; review 1 stands. |
+| Q15 | a: refuse unmapped reasons | Not answered | no comment | None; review 1 stands. |
+| Q16 | Portal uses the same 16 boxes | Not answered | no comment | None; review 1 stands. |
+| Q17 | Portal computes VAT; Box 9 VAT 0.00 | Not answered | no comment | None; review 1 stands. |
+| Q18 | Adjustment as a negative number | Not answered | no comment | None; review 1 stands. |
+| Q19 | Halalas accepted | Not answered | no comment | None; review 1 stands. |
+| Q20 | Out-of-scope never reported | Not answered | no comment | None; review 1 stands. |
+| Q21 | c: refuse all corrections | Not answered | no comment | None; review 1 stands. |
+| Q22 | a: no period exceptions | Not answered | no comment | None; review 1 stands. |
+| Q23 | (no recommendation) | Not answered | no comment | None; review 1 stands. |
+| Q24 | Split mixed zero-rated invoice by reason | Not answered | no comment | None; review 1 stands. |
+| Q25 | 15 days after month end; warn when late | Not answered | no comment | None; review 1 stands. |
+| Q26 | Name governing text | Not answered | no comment | None; review 1 stands. |
+| Q27 | a: refuse late claims | Not answered | no comment | None; review 1 stands. |
+| Q28 | a: keep as is | Not answered | no comment | None; review 1 stands. |
 
 ## 4. Conflicts with review 1
 

@@ -135,3 +135,24 @@ test('M1: both scripts run through a symlinked path', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test('M4: the CLI reads NEXT_PUBLIC_ASSET_ORIGIN from the environment', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'csp-env-'));
+  try {
+    mkdirSync(join(dir, 'out'), { recursive: true });
+    const vercel = join(dir, 'vercel.json');
+    writeFileSync(vercel, JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: `${POLICY}; img-src 'self'` }] }] }));
+    writeFileSync(join(dir, 'out/index.html'), page(''));
+    const run = (origin) =>
+      spawnSync(process.execPath, [join(here, 'check-export-csp.mjs'), join(dir, 'out'), vercel], {
+        encoding: 'utf8',
+        env: { ...process.env, NEXT_PUBLIC_ASSET_ORIGIN: origin },
+      });
+    assert.equal(run('').status, 0);
+    const bad = run('https://cdn.example/logos');
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /img-src lacks asset origin https:\/\/cdn\.example/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

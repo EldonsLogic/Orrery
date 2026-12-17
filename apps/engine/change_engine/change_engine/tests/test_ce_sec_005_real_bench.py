@@ -48,8 +48,8 @@ if frappe is not None:
 
 EXPECTED_APPS = ("frappe", "erpnext", "hrms", "change_engine")
 EXPECTED_VERSIONS = {
-    "frappe": "15.126.0",
-    "erpnext": "15.124.5",
+    "frappe": "15.131.0",
+    "erpnext": "15.129.2",
     "hrms": "15.64.8",
     "change_engine": "0.1.0",
 }

@@ -4,9 +4,25 @@
 # because the licence gate (QA-028) refuses a FROM built from a variable;
 # tests/test_erp_040_pin_manifest.py fails when it differs from the manifest.
 
-FROM frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8 AS bench
+FROM frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883 AS bench
+
+# INF-006: take the Debian security fixes released after the base image was built, so the image scan
+# (.github/workflows/engine-image-vulnerabilities.yml) sees no OS finding that already has a fix. This makes
+# the OS packages depend on the build day; the pinned engine apps and runtimes do not change.
+# restic is removed: nothing in the engine or the platform uses it, and its Go runtime carries fixed findings
+# that Debian has not rebuilt.
+USER root
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
+    DEBIAN_FRONTEND=noninteractive apt-get -y purge restic && \
+    apt-get -y autoremove && \
+    rm -rf /var/lib/apt/lists/*
 
 USER frappe
+
+# INF-006: the npm bundled with the base image's Node carries fixed findings in its own dependencies;
+# a pinned newer npm (build tooling only, not used at runtime) clears most of them.
+RUN npm install -g --no-fund --no-audit npm@11.21.3 && npm --version
 
 # Ensure bench virtual environment is primary in PATH
 ENV PATH="/home/frappe/frappe-bench/env/bin:${PATH}"

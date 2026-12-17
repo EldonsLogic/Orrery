@@ -40,3 +40,24 @@
   .s-footer-meta { margin-inline-start: 0; }
   .s-hero { padding-block-end: var(--s-sp-6); }
 }
+
+/* Book a demo */
+.s-demo-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: var(--s-sp-6); align-items: start; }
+.s-demo-info { display: grid; gap: var(--s-sp-2); align-content: start; }
+.s-demo-form { display: grid; gap: var(--s-sp-3); padding: var(--s-sp-4); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); }
+.s-demo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-sp-2) var(--s-sp-3); }
+.s-field { display: grid; gap: var(--s-sp-1); align-content: start; }
+.s-field label { font-size: var(--text-small-size); font-weight: 500; color: var(--color-text); }
+.s-field-optional { font-weight: 400; color: var(--site-muted); }
+.s-field :is(input, select, textarea) { inline-size: 100%; min-block-size: 2.75rem; padding: var(--s-sp-1) var(--s-sp-1h); border: 1px solid var(--site-line); border-radius: var(--radius-control); background: var(--color-background); color: var(--color-text); font: inherit; text-align: start; transition: border-color var(--motion-fast) var(--motion-ease); }
+.s-field textarea { resize: vertical; }
+.s-field :is(input, select, textarea):hover { border-color: color-mix(in srgb, var(--color-primary) 50%, var(--site-line)); }
+.s-field :is(input, select, textarea):focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); border-color: var(--color-primary); }
+.s-field[data-invalid='true'] :is(input, select) { border-color: var(--color-danger); }
+.s-field-error, .s-form-alert { margin: 0; font-size: var(--text-small-size); color: var(--color-danger); }
+.s-form-alert { font-weight: 500; }
+.s-demo-consent { margin: 0; font-size: var(--text-small-size); color: var(--site-muted); }
+.s-demo-consent a, .s-demo-done a { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
+.s-demo-form .s-btn { justify-self: start; min-block-size: 2.75rem; }
+@media (max-width: 62rem) { .s-demo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--s-sp-4); } }
+@media (max-width: 36rem) { .s-demo-grid { grid-template-columns: minmax(0, 1fr); } .s-demo-form { padding: var(--s-sp-3); } .s-demo-form .s-btn { justify-self: stretch; } }

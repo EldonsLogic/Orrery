@@ -125,17 +125,15 @@ describe('contact page', () => {
     expect(src('components/site/PagePlaceholder.tsx')).not.toContain('demoNote');
   });
 
-  it('describes the demo and offers a mailto to the one public address, in both languages', () => {
+  it('describes the demo, what happens next and the form, in both languages', () => {
     expect(CONTACT_EMAIL).toBe('hello@seshna.com');
     for (const m of [msgEn, msgAr]) {
       const c = m.contactPage;
-      expect(c.seeTitle && c.next && c.sample && c.cta && c.subject).toBeTruthy();
-      expect(c.sees).toHaveLength(3);
+      expect(c.seeTitle && c.next && c.nextTitle && c.sample && c.form.submit && c.form.subject).toBeTruthy();
       expect(all(c).join('\n')).not.toMatch(/being written/i);
     }
-    const page = src('components/site/ContactPage.tsx');
-    expect(page).toContain('mailto:${CONTACT_EMAIL}');
     expect(src('app/[locale]/[...slug]/page.tsx')).toContain("page.path === 'contact'");
+    expect(src('components/site/ContactPage.tsx')).toContain('CONTACT_EMAIL');
   });
 });
 
@@ -156,13 +154,20 @@ describe('hero fits the first screen', () => {
     expect(homeEn.hero.ask).toEqual({ label: 'Ask Seshna', p1: 'Set up a system for my trading company.', r1: 'Blueprint drafted · ready for your review' });
     const ask = src('components/home/HeroAsk.tsx');
     expect(ask).toContain("t('hero.ask.p1')");
-    expect(ask).not.toMatch(/setTimeout|useLoop|h-caret/);
+    expect(ask).not.toMatch(/useLoop/);
   });
 
-  it('sizes the hero headline without viewport-height tricks', () => {
+  it('frames the hero as one card that fits the visible height', () => {
     const css = readFileSync(join(__dirname, '../styles/home-hero.css'), 'utf8');
-    expect(css).not.toContain('svh');
-    expect(css).toContain('clamp(2.1rem, 3.6vw, 3.25rem)');
+    expect(css).toMatch(/\.h-hero-card \{[^}]*min-block-size: clamp\(30rem, 100svh/);
+    expect(css).toContain('clamp(2.6rem, min(4.6vw, 8.6svh), 4.2rem)');
+    expect(src('components/home/Hero.tsx')).not.toMatch(/slide|carousel|prevSlide/i);
+  });
+
+  it('plays the sample exchange once and rests on the finished state', () => {
+    const ask = src('components/home/HeroAsk.tsx');
+    expect(ask).toContain('reducedMotion()');
+    expect(ask).not.toMatch(/setInterval|useLoop/);
   });
 });
 

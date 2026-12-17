@@ -1,10 +1,11 @@
 /* Home hero: one static rounded card with the animated field behind the headline, the actions and the Ask preview. */
 .h-hero {
-  position: relative; overflow: hidden; padding-block: var(--h-sp-2) var(--h-sp-1h);
+  position: relative; overflow: hidden; padding-block: 2rem 0.5rem;
   background: radial-gradient(ellipse 85% 65% at 50% 0%, color-mix(in srgb, var(--h-brand) 10%, var(--h-bg)), var(--h-bg) 72%);
 }
 .h-hero-card {
-  position: relative; overflow: hidden; isolation: isolate; inline-size: min(73.75rem, 100% - 3.5rem); margin-inline: auto;
+  position: relative; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; justify-content: center;
+  min-block-size: clamp(30rem, 100svh - var(--site-header-h, 4.5rem) - 5rem, 42.5rem); inline-size: min(73.75rem, 100% - 3.5rem); margin-inline: auto;
   border-radius: 28px; border: 1px solid color-mix(in srgb, var(--h-brand) 14%, var(--h-line));
   background: radial-gradient(ellipse 70% 80% at 50% 50%, color-mix(in srgb, var(--h-brand) 7%, var(--h-surface)), var(--h-surface) 70%);
   box-shadow: 0 30px 80px -40px color-mix(in srgb, var(--h-brand) 40%, transparent);
@@ -12,12 +13,12 @@
 .h-field { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
 .h-field canvas { inline-size: 100%; block-size: 100%; display: block; }
 .h-field-fallback { position: absolute; inline-size: 60%; block-size: auto; inset-inline-end: 6%; inset-block-start: 3%; opacity: 0.08; }
-.h-hero-content { position: relative; inline-size: 100%; max-inline-size: 56.25rem; margin-inline: auto; padding: var(--h-sp-4) var(--h-sp-4) var(--h-sp-3); text-align: center; }
-.h-hero-eyebrow { margin-block-end: var(--h-sp-2); font-size: 0.74rem; font-weight: 400; line-height: 1.8; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-brand); }
-.h-root .h-hero-content h1 { font-size: clamp(2.1rem, 3.6vw, 3.25rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; }
+.h-hero-content { position: relative; inline-size: 100%; max-inline-size: 56.25rem; margin-inline: auto; padding: var(--h-sp-5) var(--h-sp-4); text-align: center; }
+.h-hero-eyebrow { margin-block-end: var(--h-sp-3); font-size: 0.74rem; font-weight: 400; line-height: 1.8; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-brand); }
+.h-root .h-hero-content h1 { font-size: clamp(2.6rem, min(4.6vw, 8.6svh), 4.2rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; }
 [dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
 [dir='rtl'] .h-hero-eyebrow { letter-spacing: 0; }
-.h-hero-description { max-inline-size: 43.125rem; margin: var(--h-sp-2) auto 0; font-size: 1rem; line-height: 1.7; color: var(--h-muted); }
+.h-hero-description { max-inline-size: 43.125rem; margin: 1.75rem auto 0; font-size: 1.05rem; line-height: 1.9; color: var(--h-muted); }
 .h-hero-actions { display: flex; align-items: center; justify-content: center; gap: var(--h-sp-1h); margin-block-start: var(--h-sp-2h); }
 .h-hero-actions .s-btn { min-block-size: 3rem; padding: 0.75rem 1.4375rem; border-radius: 5px; font-size: 0.875rem; }
 .h-hero-note { display: block; margin-block-start: 1.25rem; font-size: 0.75rem; color: var(--h-muted); }
@@ -38,8 +39,8 @@
 }
 @media (max-width: 32.5rem) {
   .h-hero { padding-block-start: 0.875rem; }
-  .h-hero-card { inline-size: calc(100% - 2rem); border-radius: var(--h-sp-3); }
-  .h-hero-content { padding: var(--h-sp-3) var(--h-sp-2); }
+  .h-hero-card { inline-size: calc(100% - 2rem); border-radius: var(--h-sp-3); min-block-size: clamp(32rem, 100svh - 9.5rem, 40rem); }
+  .h-hero-content { padding: 1.75rem 1.125rem; }
   .h-hero-eyebrow { max-inline-size: 18.75rem; margin: 0 auto var(--h-sp-1h); font-size: 0.65rem; line-height: 1.9; letter-spacing: 0.07em; }
   [dir='rtl'] .h-hero-eyebrow { letter-spacing: 0; }
   .h-root .h-hero-content h1 { font-size: clamp(1.9rem, 8vw, 2.4rem); letter-spacing: -0.04em; line-height: 1.2; }
@@ -48,5 +49,6 @@
   .h-hero-actions .s-btn { padding-inline: 1.0625rem; font-size: 0.85rem; }
   .h-hero-note { max-inline-size: 16.875rem; margin-inline: auto; font-size: 0.7rem; line-height: 1.5; }
   .h-ask-label { display: none; }
+  .h-hero-content .h-motion-toggle { position: static; margin: var(--h-sp-1) auto 0; }
 }
 .h-hero-content .h-motion-toggle { position: absolute; inset-block-end: var(--h-sp-1); inset-inline-end: var(--h-sp-2); margin: 0; }

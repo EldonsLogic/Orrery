@@ -30,11 +30,11 @@ export type ReportResult = { report_id: string; labels: Loc; rows: ReadonlyArray
 
 /** Refusal codes of the builder (errors.py). Shown as plain sentences by code; the code itself stays internal. */
 export type ReportCode = 'RPT-001' | 'RPT-002' | 'RPT-003' | 'RPT-004' | 'RPT-005' | 'RPT-007';
-export type RunAnswer = { ok: true; result: ReportResult } | { ok: false; code: string };
+export type RunAnswer = { ok: true; result: ReportResult } | { ok: false; code: string; retryAfter?: number };
 
 export type PeriodOption = { period: string; as_of: string };
 
-/** The only way the screens reach figures. The live adapter is a follow-up; no engine call happens here. */
+/** The only way the screens reach figures. The live adapter is httpPort.ts; no engine call happens here. */
 export interface ReportsPort {
   list(): Promise<ReadonlyArray<ReportDefinition>>;
   run(reportId: string, params: ReportParams): Promise<RunAnswer>;

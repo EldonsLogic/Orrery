@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SessionClaims } from './session';
 
 /**
@@ -34,7 +34,31 @@ export function useListDenied<P extends { list(): Promise<unknown> }>(create: ()
 }
 
 export type HttpOptions = { fetch?: typeof fetch; timeoutMs?: number };
-export type Answer = { ok: true; body: unknown } | { ok: false; code: string };
+export type Answer = { ok: true; body: unknown } | { ok: false; code: string; retryAfter?: number };
+
+/** Codes every route may answer with (contract report-routes.md): a refused request and a rate limit. */
+const ROUTE_CODES = ['bad_request', 'rate_limited'];
+const MAX_WAIT = 300;
+
+/** Retry-After in whole seconds, at most five minutes. A date or text is not a wait the screen can honour. */
+const waitOf = (h: string | null) => (h !== null && /^\d{1,9}$/.test(h) ? Math.min(Number(h), MAX_WAIT) : undefined);
+
+/** Whole seconds left of a wait, counted from a deadline so a hidden tab does not lag. */
+export function useCooldown(seconds: number | undefined) {
+  const [left, setLeft] = useState(seconds ?? 0);
+  useEffect(() => {
+    setLeft(seconds ?? 0);
+    if (!seconds) return;
+    const end = Date.now() + seconds * 1000;
+    const id = setInterval(() => {
+      const n = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setLeft(n);
+      if (n === 0) clearInterval(id);
+    }, 250);
+    return () => clearInterval(id);
+  }, [seconds]);
+  return left;
+}
 
 /**
  * One request to a same-origin path (callers pass constants and closed or pattern-checked ids). The browser sends the
@@ -61,8 +85,10 @@ export async function requestJson(path: string, opts: HttpOptions, known: Readon
       return null;
     });
     if (res.ok) return { ok: true, body: json };
-    const code = isObject(json) && typeof json.code === 'string' && known.includes(json.code) ? json.code : null;
-    return { ok: false, code: code ?? (res.status === 401 || res.status === 403 ? 'denied' : 'other') };
+    const code = isObject(json) && typeof json.code === 'string' && [...known, ...ROUTE_CODES].includes(json.code) ? json.code : null;
+    const out = { ok: false as const, code: code ?? (res.status === 401 || res.status === 403 ? 'denied' : 'other') };
+    const retryAfter = out.code === 'rate_limited' ? waitOf(res.headers.get('retry-after')) : undefined;
+    return retryAfter ? { ...out, retryAfter } : out;
   } catch {
     return { ok: false, code: 'network' };
   } finally {

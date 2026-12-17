@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Select, Spinner, Table } from '../../ui';
+import { useCooldown } from '../../lib/liveData';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
 import { reportMessages } from '../../reports/messages';
@@ -71,6 +72,18 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
   );
 }
 
+/** The retry button waits out a Retry-After, so a rate limit is not hammered. A status line tells a screen reader the wait once. */
+export function RetryButton(props: { wait?: number; onClick: () => void }) {
+  const t = useTranslations('reports');
+  const left = useCooldown(props.wait);
+  return (
+    <>
+      {props.wait ? <p role="status" className={styles.muted}>{t('state.retryWait', { n: props.wait })}</p> : null}
+      <Button variant="secondary" disabled={left > 0} onClick={props.onClick}>{left > 0 ? t('state.retryIn', { n: left }) : t('state.retry')}</Button>
+    </>
+  );
+}
+
 /** A rejected call (network error, timeout) becomes the plain network error, so the screen never stays on loading. */
 export const runReport = (port: ReportsPort, id: string, params: ReportParams): Promise<RunAnswer> =>
   port.run(id, params).catch((): RunAnswer => ({ ok: false, code: 'network' }));
@@ -79,7 +92,7 @@ export const runReport = (port: ReportsPort, id: string, params: ReportParams): 
 export const listReports = (port: ReportsPort): Promise<ReadonlyArray<ReportDefinition> | null> =>
   port.list().catch(() => null);
 
-type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string };
+type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string; retryAfter?: number };
 
 /**
  * Reports and dashboards (WEB-006) over the OPR-008 report builder's view model. Port-based: every figure is read from
@@ -117,7 +130,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
     runReport(port, selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
-      if (live) setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code });
+      if (live) setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
     });
     return () => { live = false; };
   }, [port, selected, period, periods, currency, attempt]);
@@ -132,7 +145,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       return (
         <Alert tone="danger" title={t('errors.title')}>
           <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
-          <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+          <RetryButton wait={state.retryAfter} onClick={() => setAttempt((n) => n + 1)} />
         </Alert>
       );
     }

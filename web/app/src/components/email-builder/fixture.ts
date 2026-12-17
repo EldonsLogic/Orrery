@@ -151,7 +151,7 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
 export function duplicateBlock(list: readonly Block[], at: number): Block[] {
   const src = list[at];
   if (!src || list.length >= MAX_BLOCKS) return [...list];
-  const prefix = src.type === 'saved' ? 'saved' : src.type;
+  const prefix = src.type;
   let n = 1;
   while (list.some((b) => b.id === `${prefix}_${n}`)) n += 1;
   const copy = { ...structuredClone(src), id: `${prefix}_${n}` } as Block;

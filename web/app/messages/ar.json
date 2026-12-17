@@ -2680,7 +2680,7 @@
       "down": "نقل للأسفل: {name}",
       "remove": "حذف: {name}",
       "duplicate": "تكرار: {name}",
-      "duplicated": "تكررت الكتلة «{name}» في الموضع {position} من {total}",
+      "duplicated": "نُسخت الكتلة «{name}» في الموضع {position} من {total}",
       "moved": "انتقلت الكتلة «{name}» إلى الموضع {position} من {total}",
       "removed": "حُذفت الكتلة «{name}»"
     },

@@ -21,3 +21,6 @@ Unknown.
 
 ## Next step
 Row stays doing. Seen, not fixed: `node --test scripts/` fails in this worktree (Node 22 directory arg); vitest run passes. Arabic strings need a native read.
+
+## Review fixes (Opus review of #798)
+- Reverted web/app/tsconfig.json to main (dev-server rewrite). Focus test now checks the copy's row; new UI test for Duplicate disabled at 40 blocks and enabled after a remove; Arabic blocks.duplicated uses «نُسخت الكتلة»; removed the no-op ternary in duplicateBlock. Arabic still needs a native read.

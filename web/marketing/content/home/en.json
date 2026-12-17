@@ -1,7 +1,5 @@
 {
   "ui": {
-    "pauseMotion": "Pause motion",
-    "resumeMotion": "Resume motion",
     "replay": "Replay this experience",
     "chooseIntent": "Explore",
     "askPlaceholder": "Ask about sales, cash or stock",
@@ -9,7 +7,14 @@
     "screenReady": "Seshna screen · sample data",
     "realScreen": "Product screen · sample data",
     "generating": "composing",
-    "generated": "ready"
+    "generated": "ready",
+    "carousel": "carousel",
+    "slide": "slide",
+    "prevSlide": "Previous slide",
+    "nextSlide": "Next slide",
+    "slideOf": "Slide {n} of {total}",
+    "pauseSlideshow": "Pause slideshow",
+    "playSlideshow": "Play slideshow"
   },
   "nav": {
     "daily": "See daily operations"
@@ -24,6 +29,18 @@
       "label": "Ask Seshna",
       "p1": "Set up a system for my trading company.",
       "r1": "Blueprint drafted · ready for your review"
+    },
+    "s2": {
+      "title": "Run your day from one place.",
+      "description": "Ask for numbers, review what is waiting and change how things work.",
+      "prompt": "How are our open sales orders?",
+      "result": "Answer ready · 12 open orders · sample data"
+    },
+    "s3": {
+      "title": "Seshna drafts. You decide.",
+      "description": "Entries are drafted by Seshna and posted only after a person approves them.",
+      "prompt": "What is waiting for my approval?",
+      "result": "1 purchase order drafted · waiting for you"
     }
   },
   "setup": {

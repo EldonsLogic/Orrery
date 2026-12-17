@@ -12,6 +12,8 @@ Follow-up: homepage simplified to seven sections (static hero, setup, daily oper
 
 Also: hero card restored to the old framing without the carousel (finished sample Ask exchange, plays once), footer headings stronger (token), Book a demo page with full form and one submission function (mailto today; real submission is pre-launch, owner Eldon).
 
+Also: hero is a three-slide autoplay slider (pure rules in web/marketing/src/components/home/heroSlider.ts, tests in hero-slider.test.ts); pause/play is an icon-only button.
+
 ## Files touched
 - web/marketing/content/home/{en,ar}.json: hero copy, nav label, scoped claims
 - web/marketing/messages/{en,ar}.json: contactPage namespace, demoNote removed

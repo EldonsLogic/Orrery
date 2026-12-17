@@ -1,32 +1,98 @@
 'use client';
 
-import { ArrowRight, Pause, Play } from 'lucide-react';
-import { Gen, HEAD_MS, words } from './Gen';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { HeroAsk } from './HeroAsk';
 import { HeroField } from './HeroField';
 import { useHome, useT } from './HomeContext';
-import { useGenerate } from './hooks';
+import { AUTOPLAY_MS, autoplayRunning, nextIndex, SLIDE_COUNT, stepForKey, swipeStep } from './heroSlider';
+import { reducedMotion, useOnScreen } from './hooks';
 
-/** One static hero: headline, supporting line, two actions and one animated product preview (sample data). */
+/** Slide texts: the headline, one supporting line and the sample exchange shown in the Ask Seshna box. */
+const SLIDES = [
+  { title: 'hero.line1', description: 'hero.description', prompt: 'hero.ask.p1', result: 'hero.ask.r1' },
+  { title: 'hero.s2.title', description: 'hero.s2.description', prompt: 'hero.s2.prompt', result: 'hero.s2.result' },
+  { title: 'hero.s3.title', description: 'hero.s3.description', prompt: 'hero.s3.prompt', result: 'hero.s3.result' },
+] as const;
+
+/**
+ * Hero slider: three slides, each one message with its own finished sample exchange. It advances every few seconds
+ * until the visitor hovers, focuses or touches it, or presses Pause; only Play starts it again. Reduced motion never
+ * autoplays. Inactive slides are inert and hidden from assistive technology; all three are in the server HTML.
+ */
 export function Hero() {
   const t = useT();
-  const { paused, toggleMotion } = useHome();
-  const gen = useGenerate<HTMLDivElement>(2000);
+  const { paused, toggleMotion, pause, rtl } = useHome();
+  const [active, setActive] = useState(0);
+  const [reduced, setReduced] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const onScreen = useOnScreen(section);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const running = autoplayRunning({ paused, reduced, hidden, onScreen });
+
+  useEffect(() => {
+    setReduced(reducedMotion());
+    const onVisibility = () => setHidden(document.hidden);
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setTimeout(() => setActive((a) => nextIndex(a, 1)), AUTOPLAY_MS);
+    return () => clearTimeout(timer);
+  }, [running, active]);
+
+  const go = (step: number) => { pause(); setActive((a) => nextIndex(a, step)); };
+  const goTo = (index: number) => { pause(); setActive(index); };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = stepForKey(event.key, rtl);
+    if (step) { event.preventDefault(); go(step); }
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') pause();
+    swipe.current = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    const start = swipe.current; swipe.current = null;
+    const step = start ? swipeStep(event.clientX - start.x, event.clientY - start.y, rtl) : 0;
+    if (step) go(step);
+  };
+
   return (
-    <section id="hero" className="h-hero" aria-label={t('hero.line1')}>
-      <div className="h-hero-card">
+    <section ref={section} id="hero" className="h-hero" aria-roledescription={t('ui.carousel')} aria-label={t('hero.line1')} onKeyDown={onKeyDown}
+      onPointerEnter={(event) => { if (event.pointerType === 'mouse') pause(); }}
+      onFocus={(event) => { if ((event.target as HTMLElement).matches(':focus-visible')) pause(); }}>
+      <div className="h-hero-card" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { swipe.current = null; }}>
         <HeroField active />
-        <div ref={gen.ref} className={`h-hero-content ${gen.className}`}>
+        <div className="h-hero-content">
           <p className="h-hero-eyebrow">{t('hero.eyebrow')}</p>
-          <h1 className="s-h1"><Gen text={t('hero.line1')} base={150} /></h1>
-          <p className="h-hero-description"><Gen text={t('hero.description')} base={150 + words(t('hero.line1')) * HEAD_MS} /></p>
-          <div className="h-hero-actions">
-            <a className="s-btn s-btn-primary" href="#setup">{t('hero.cta')}</a>
-            <a className="s-btn s-btn-secondary" href="#daily">{t('nav.daily')}<ArrowRight className="h-link-arrow" size={15} /></a>
-          </div>
-          <HeroAsk />
+          <div className="h-hero-slides" aria-live={running ? 'off' : 'polite'}>{SLIDES.map((slide, i) => {
+            const on = i === active, Title = i === 0 ? 'h1' : 'h2';
+            return (
+              <div key={slide.title} className="h-hero-slide" data-active={on} role="group" aria-roledescription={t('ui.slide')}
+                aria-label={t('ui.slideOf').replace('{n}', String(i + 1)).replace('{total}', String(SLIDE_COUNT))} inert={!on} aria-hidden={on ? undefined : true}>
+                <Title className="s-h1">{t(slide.title)}</Title>
+                <p className="h-hero-description">{t(slide.description)}</p>
+                <div className="h-hero-actions">
+                  <a className="s-btn s-btn-primary" href="#setup">{t('hero.cta')}</a>
+                  <a className="s-btn s-btn-secondary" href="#daily">{t('nav.daily')}<ArrowRight className="h-link-arrow" size={15} /></a>
+                </div>
+                <HeroAsk prompt={t(slide.prompt)} result={t(slide.result)} active={on} />
+              </div>
+            );
+          })}</div>
           <span className="h-hero-note">{t('hero.note')}</span>
-          <button className="h-motion-toggle" aria-pressed={paused} onClick={toggleMotion}>{paused ? <Play size={13} /> : <Pause size={13} />}<span>{t(paused ? 'ui.resumeMotion' : 'ui.pauseMotion')}</span></button>
+          <div className="h-hero-controls">
+            <button className="h-carousel-arrow" aria-label={t('ui.prevSlide')} onClick={() => go(-1)}><ChevronLeft size={18} /></button>
+            <div className="h-dots">{SLIDES.map((slide, i) => (
+              <button key={slide.title} className="h-dot" aria-label={t('ui.slideOf').replace('{n}', String(i + 1)).replace('{total}', String(SLIDE_COUNT))}
+                aria-current={i === active ? 'true' : undefined} onClick={() => goTo(i)} />
+            ))}</div>
+            <button className="h-carousel-arrow" aria-label={t('ui.nextSlide')} onClick={() => go(1)}><ChevronRight size={18} /></button>
+            {!reduced && <button className="h-carousel-arrow" aria-label={t(paused ? 'ui.playSlideshow' : 'ui.pauseSlideshow')} title={t(paused ? 'ui.playSlideshow' : 'ui.pauseSlideshow')} onClick={toggleMotion}>{paused ? <Play size={14} /> : <Pause size={14} />}</button>}
+          </div>
         </div>
       </div>
     </section>

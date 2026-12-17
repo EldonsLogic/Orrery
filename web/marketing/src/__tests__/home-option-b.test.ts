@@ -52,7 +52,7 @@ describe('home structure, one continuous scroll', () => {
     }
     for (const home of [homeEn, homeAr]) {
       for (const key of ['chapter', 'problem', 'shift', 'visual', 'visuals', 'module', 'group', 'closing']) expect(key in home, key).toBe(false);
-      for (const key of ['carousel', 'slide', 'prevSlide', 'nextSlide', 'highlights']) expect(key in home.ui, key).toBe(false);
+      for (const key of ['highlights', 'explore']) expect(key in home.ui, key).toBe(false);
     }
   });
 
@@ -152,8 +152,8 @@ describe('mobile header', () => {
 describe('hero fits the first screen', () => {
   it('opens on a finished sample exchange, not an empty input', () => {
     expect(homeEn.hero.ask).toEqual({ label: 'Ask Seshna', p1: 'Set up a system for my trading company.', r1: 'Blueprint drafted · ready for your review' });
+    expect(src('components/home/Hero.tsx')).toContain("prompt: 'hero.ask.p1'");
     const ask = src('components/home/HeroAsk.tsx');
-    expect(ask).toContain("t('hero.ask.p1')");
     expect(ask).not.toMatch(/useLoop/);
   });
 
@@ -161,7 +161,6 @@ describe('hero fits the first screen', () => {
     const css = readFileSync(join(__dirname, '../styles/home-hero.css'), 'utf8');
     expect(css).toMatch(/\.h-hero-card \{[^}]*min-block-size: clamp\(30rem, 100svh/);
     expect(css).toContain('clamp(2.6rem, min(4.6vw, 8.6svh), 4.2rem)');
-    expect(src('components/home/Hero.tsx')).not.toMatch(/slide|carousel|prevSlide/i);
   });
 
   it('plays the sample exchange once and rests on the finished state', () => {

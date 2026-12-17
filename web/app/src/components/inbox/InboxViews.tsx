@@ -5,8 +5,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Badge } from '../../ui';
-import { byTime, contactNames, conversations, deliveryOf, threadOf, timeOf, type Conversation, type Message } from './fixture';
+import { Alert, Badge, Select } from '../../ui';
+import { byTime, contactNames, conversations, deliveryOf, filterConversations, threadOf, timeOf, type Channel, type Conversation, type Message } from './fixture';
 // The same page and card styles as the CRM screens.
 import styles from '../crm/Crm.module.css';
 import own from './Inbox.module.css';
@@ -54,11 +54,16 @@ function Preview({ message }: { message: Message }) {
   return message.text ? <bdi>{message.text}</bdi> : <>{t('templateSent')}</>;
 }
 
-export function ConversationList({ allowed, rows }: { allowed: boolean; rows: readonly Conversation[] }) {
+type Filter = { channel: Channel | 'all'; state: Conversation['state'] | 'all' };
+const CHANNELS: readonly Channel[] = ['whatsapp', 'messenger', 'sms'];
+const STATES: readonly Conversation['state'][] = ['open', 'closed', 'blocked'];
+
+export function ConversationList({ allowed, rows, initial }: { allowed: boolean; rows: readonly Conversation[]; initial?: Filter }) {
   const { t, when, nameOf } = useText();
+  const [filter, setFilter] = useState<Filter>(initial ?? { channel: 'all', state: 'all' });
   if (!allowed) return <Blocked message="denied" />;
   const latest = (c: Conversation) => threadOf(c.conversationId).at(-1);
-  const sorted = [...rows].sort((a, b) => byTime(latest(b), latest(a)));
+  const sorted = filterConversations(rows, filter.channel, filter.state).sort((a, b) => byTime(latest(b), latest(a)));
   return (
     <div className={styles.page}>
       <header className={styles.head}>
@@ -66,8 +71,18 @@ export function ConversationList({ allowed, rows }: { allowed: boolean; rows: re
         <p className={styles.muted}>{t('sampleNotice')}</p>
       </header>
       <p className={styles.muted}>{t('instagram')}</p>
+      <div className={own.filters}>
+        <Select label={t('filter.channel')} value={filter.channel} onChange={(e) => setFilter({ ...filter, channel: e.target.value as Filter['channel'] })}>
+          <option value="all">{t('filter.all')}</option>
+          {CHANNELS.map((c) => <option key={c} value={c}>{t(`channel.${c}`)}</option>)}
+        </Select>
+        <Select label={t('filter.state')} value={filter.state} onChange={(e) => setFilter({ ...filter, state: e.target.value as Filter['state'] })}>
+          <option value="all">{t('filter.all')}</option>
+          {STATES.map((s) => <option key={s} value={s}>{t(`state.${s}`)}</option>)}
+        </Select>
+      </div>
       {sorted.length === 0 ? (
-        <p className={styles.muted}>{t('empty')}</p>
+        <p className={styles.muted} role="status">{rows.length === 0 ? t('empty') : t('noMatch')}</p>
       ) : (
         <ul className={styles.cards}>
           {sorted.map((c) => {

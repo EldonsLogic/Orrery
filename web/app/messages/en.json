@@ -2597,6 +2597,12 @@
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
     "instagram": "Instagram messages are not available yet.",
     "empty": "No conversations yet.",
+    "noMatch": "No conversations match these filters. Change a filter to see more.",
+    "filter": {
+      "channel": "Channel",
+      "state": "Status",
+      "all": "All"
+    },
     "unknownContact": "Unknown contact",
     "back": "Back to the inbox",
     "messages": "Messages",

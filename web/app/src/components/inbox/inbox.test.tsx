@@ -10,7 +10,7 @@ import unsupported from '../../../../../contracts/examples/connector-messaging-i
 import draft from '../../../../../contracts/examples/connector-messaging-send-agent-draft-reply.json';
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
-import { byTime, conversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
+import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
 import { ConversationList, Thread } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -65,6 +65,17 @@ describe('inbox fixture follows the DSC-022 contract', () => {
   });
 });
 
+describe('inbox filter', () => {
+  it('keeps rows by channel and state, and everything for "all"', () => {
+    expect(filterConversations(conversations, 'all', 'all')).toEqual(conversations);
+    expect(filterConversations(conversations, 'sms', 'all').every((c) => c.channel === 'sms')).toBe(true);
+    expect(filterConversations(conversations, 'all', 'blocked').every((c) => c.state === 'blocked')).toBe(true);
+    const both = filterConversations(conversations, 'whatsapp', 'closed');
+    expect(both.every((c) => c.channel === 'whatsapp' && c.state === 'closed')).toBe(true);
+    expect(filterConversations(conversations, 'messenger', 'blocked')).toEqual([]);
+  });
+});
+
 describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).inbox;
   const all = (allowed: boolean) => [
@@ -73,7 +84,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   ];
 
   it('offers no control that writes or sends', () => {
-    for (const el of all(true)) expect(render(locale, el)).not.toMatch(/<(button|input|select|textarea|form)\b/);
+    for (const el of all(true)) expect(render(locale, el)).not.toMatch(/<(button|input|textarea|form)\b/);
   });
   it('shows no contact or message to a role without access', () => {
     for (const el of all(false)) {
@@ -93,6 +104,16 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(out.indexOf('conv_0002')).toBeLessThan(out.indexOf('conv_0003'));
     expect(out).toContain(t.instagram);
     expect(render(locale, <ConversationList allowed rows={[]} />)).toContain(t.empty);
+  });
+  it('offers channel and state filters, and says when none match', () => {
+    const out = render(locale, <ConversationList allowed rows={conversations} />);
+    for (const s of [t.filter.channel, t.filter.state, t.filter.all]) expect(out).toContain(s);
+    expect((out.match(/<select\b/g) ?? []).length).toBe(2);
+    const none = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'messenger', state: 'blocked' }} />);
+    expect(none).toContain(t.noMatch);
+    expect(none).not.toContain('href="/inbox/conv_');
+    const sms = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'sms', state: 'all' }} />);
+    expect(sms).not.toContain('href="/inbox/conv_0001');
   });
   it('shows customer text as plain text, flagged, and never as a link or markup', () => {
     const out = render(locale, <Thread allowed id="conv_0002" />);

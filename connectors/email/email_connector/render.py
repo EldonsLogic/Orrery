@@ -31,13 +31,15 @@ SECRET = re.compile(
 # A found id is allowed only if it is exactly the sending tenant's; a hyphen or an underscore does not
 # hide one (x-t_beta, ref_t_beta).
 TENANT_ID = re.compile(r"(?<![a-z0-9])t_[a-z0-9_]{1,63}(?![a-z0-9_])")
-# Links. A URL is found at its "://" by a loop (_urls), never by a regex; HOST_RUN and IPV6 each have one
-# quantifier over one character class, and SECRET bounds the runs that must be followed by a dot, so every
-# check is linear in the field length (the old URL regex was quadratic on a long run like "a.a.a.").
+# Links. A URL is found at its "://" by a loop (_urls), never by a regex; host runs are read by one pass over
+# the characters (_host_runs), IPV6 has one quantifier over one character class, and SECRET bounds the runs
+# that must be followed by a dot, so every check is linear in the field length (the old URL regex was
+# quadratic on a long run like "a.a.a.").
 SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
 AUTHORITY_END = frozenset("/?#\\<>\"'`")
 PATH_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-._~!$&*+;=:@%/?#")
-HOST_RUN = re.compile(r"[\w.-]+")  # letters and digits of any script, dot, hyphen
+WORD = re.compile(r"\w")  # a letter or digit of any script, or an underscore
+MARKS = ("Mn", "Mc")  # combining marks: part of a host run, never counted in a label's length
 IPV6 = re.compile(r"\[[0-9a-f:.%]{2,}\]")
 # Browsers read these as a dot in a host name (UTS 46); NFKC maps U+FF0E and U+FF61 but not U+3002.
 DOTS = {"\u3002": ".", "\uff0e": ".", "\uff61": "."}
@@ -161,15 +163,34 @@ def _urls(text):
     return found
 
 
+def _host_runs(text):
+    """(start, run) of each run of letters or digits of any script, combining marks, underscores, dots and
+    hyphens in ``text``, in one pass."""
+    runs, start = [], None
+    for i, ch in enumerate(text + " "):
+        inside = ch in ".-" or WORD.match(ch) or unicodedata.category(ch) in MARKS
+        if inside and start is None:
+            start = i
+        elif not inside and start is not None:
+            runs.append((start, text[start:i]))
+            start = None
+    return runs
+
+
+def _ending(label):
+    """True if ``label`` can end a host name: it starts with a letter and has 2 or more characters besides
+    combining marks (no top-level domain has one character, so "L.L.C.", "e.g." and "ص.ب" are not hosts)."""
+    return label[:1].isalpha() and sum(unicodedata.category(ch) not in MARKS for ch in label) >= 2
+
+
 def _bare_hosts(text):
-    """(start, end, host) of each bare host in ``text``: a run of letters or digits of any script, dots and
-    hyphens (an underscore splits runs) with a label after a dot that starts with a letter, or four numeric
-    labels in a row (IPv4), and each bracketed IPv6 literal. Leading and trailing dots and hyphens are not part
-    of the host, and nothing before or after a run exempts it."""
+    """(start, end, host) of each bare host in ``text``: a run of letters or digits of any script, combining
+    marks, dots and hyphens (an underscore splits runs) with a label after a dot that can end a host
+    (``_ending``), or four numeric labels in a row (IPv4), and each bracketed IPv6 literal. Leading and trailing
+    dots and hyphens are not part of the host, and nothing before or after a run exempts it."""
     found = []
-    for run in HOST_RUN.finditer(text):
-        pos = run.start()
-        for piece in run.group().split("_"):
+    for pos, run in _host_runs(text):
+        for piece in run.split("_"):
             core = piece.strip(".-")
             labels = core.split(".")
             numeric = 0
@@ -177,7 +198,7 @@ def _bare_hosts(text):
                 numeric = numeric + 1 if label.isdigit() and label.isascii() else 0
                 if numeric == 4:
                     break
-            if numeric == 4 or any(label[:1].isalpha() for label in labels[1:]):
+            if numeric == 4 or any(_ending(label) for label in labels[1:]):
                 start = pos + len(piece) - len(piece.lstrip(".-"))
                 found.append((start, start + len(core), core))
             pos += len(piece) + 1

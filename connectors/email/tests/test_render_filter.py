@@ -292,6 +292,10 @@ def test_from_header_is_filtered_too():
     "https://shop.example.test/x\\evil.test",                  # backslash ends the path
     "https://shop.example.test/x,evil.test",                   # comma ends the path
     "://evil.test", "xhttps://shop.example.test/",             # missing or other scheme
+    # Round-2 review H1, IPv4 and punycode "now refused"
+    "evil.xn--p1ai/pay", "203.0.113.9/claim", "/203.0.113.9/claim", "//203.0.113.9", "203.0.113.9-",
+    # PR #811 delta item 1: a 2-character ending is a host; a combining mark does not split a host
+    "evil.co", "x.co", "evil.com.a", "e.g.evil.com", "U.S.evil.com", "eviĺ.com", "evil.ćom",
 ])
 def test_link_allowlist_bypasses_are_refused(param):
     s = make_store()
@@ -313,6 +317,28 @@ def test_allowlisted_url_with_dotted_path_passes(param):
     send = base()
     send["params"] = [param]
     assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+@pytest.mark.parametrize("param", [
+    "Acme Trading L.L.C.", "Gulf W.L.L.", "Acme ذ.م.م", "Acme ش.م.م", "ص.ب 1234 الرياض",
+    "e.g. this", "i.e. that", "open 10 a.m. to 6 p.m.", "U.S.A.", "U.S. dollars", "INV-2026.A",
+    "Acme ذ.مَ.م",                                    # a combining mark does not make a one-letter label a host
+])
+def test_one_letter_labels_are_not_hosts(param):
+    """PR #811 delta item 1: a host ending needs 2 or more characters (no top-level domain has one), so
+    company suffixes, P.O. Box lines and abbreviations pass."""
+    s = make_store()
+    send = base()
+    send["params"] = [param]
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+def test_mr_ahmed_stays_refused():
+    """PR #811 delta decision 2: a dotted name with a 2-character ending reads as a host (safe direction)."""
+    s = make_store()
+    send = base()
+    send["params"] = ["Mr.Ahmed"]
+    refused("EML-009", s, confirm(s, send))
 
 
 @pytest.mark.parametrize("body, param", [
@@ -342,8 +368,8 @@ def test_param_after_a_link_with_a_space_passes():
     assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
 
 
-INVISIBLE = ["​", "⁠", "­", "‌", "‍", "‎", "⁦", "ㅤ", "͏",
-             "️", "᠎", "ᅟ", "ﾠ", "\U000e0041"]
+INVISIBLE = ["\u200b", "\u2060", "\u00ad", "\u200c", "\u200d", "\u200e", "\u2066",
+             "\u3164", "\u034f", "\ufe0f", "\u180e", "\u115f", "\uffa0", "\U000e0041"]
 
 
 @pytest.mark.parametrize("char", INVISIBLE)

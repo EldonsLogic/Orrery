@@ -9,6 +9,7 @@ import { ChatScreen } from '../components/chat/ChatScreen';
 import { createFakePort } from './fake';
 import { parseChatEvent } from './events';
 import { chatReducer, initialChatState } from './reducer';
+import { useChat } from './useChat';
 import type { ChatEvent } from './types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -76,5 +77,59 @@ describe('rate-limit wait (SEC-009)', () => {
     expect(sendButton().disabled).toBe(false);
     act(() => sendButton().click());
     expect(port.sent).toHaveLength(2);
+  });
+
+  it('refuses a send of any kind while the wait runs, so a suggestion chip cannot skip it', () => {
+    vi.useFakeTimers();
+    const replies: ChatEvent[][] = [[{ type: 'run_error', code: 'rate_limited', retryAfter: 2 }], []];
+    const port = createFakePort(() => replies.shift() ?? []);
+    let api: ReturnType<typeof useChat> | null = null;
+    const Probe = () => {
+      api = useChat(port);
+      return null;
+    };
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<Probe />));
+    act(() => {
+      expect(api!.send('first')).toBe(true);
+    });
+    act(() => {
+      expect(api!.send('chip')).toBe(false);
+    });
+    expect(port.sent).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(2_250));
+    act(() => {
+      expect(api!.send('after')).toBe(true);
+    });
+    expect(port.sent).toHaveLength(2);
+  });
+
+  it('says the wait in a polite status line tied to the send button, then says it can send again', () => {
+    vi.useFakeTimers();
+    media();
+    const port = createFakePort(() => [{ type: 'run_error', code: 'rate_limited', retryAfter: 2 }]);
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <NextIntlClientProvider locale="en" messages={messages.en}>
+          <ChatScreen port={port} roles={[]} />
+        </NextIntlClientProvider>,
+      ),
+    );
+    const area = host.querySelector('textarea')!;
+    const status = () => host!.querySelector('#chat-send-status')!;
+    expect(status().getAttribute('role')).toBe('status');
+    expect(status().textContent).toBe('');
+    act(() => type(area, 'first'));
+    act(() => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    act(() => type(area, 'second'));
+    expect(host.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('chat-send-status');
+    expect(status().textContent).toBe(messages.en.chat.composer.wait.replace('{seconds}', '2'));
+    act(() => vi.advanceTimersByTime(2_250));
+    expect(status().textContent).toBe(messages.en.chat.composer.ready);
   });
 });

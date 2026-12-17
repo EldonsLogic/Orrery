@@ -30,3 +30,9 @@ Unknown.
 
 ## Next step
 SEC-009: build the Q-562 shared store once the platform cache exists; update the design note section 5.
+
+## Review follow-up (Sonnet 5.5 review of #799)
+- `useChat.send` now refuses while the wait runs (suggestion chips cannot skip it); test written first.
+- Composer: polite status line (`composer.wait`, `composer.ready`, ar and en) and `aria-describedby` on the held send button.
+- `docs/security/chat-rate-limits.md` section 5 updated (mapped codes, hold, in-stream refusal has no wait, server enforces).
+- Checks: web vitest 1333 passed, eslint on chat paths clean, tsc clean, docs, hygiene, plan independence ok. `next build` not run here (symlinked node_modules).

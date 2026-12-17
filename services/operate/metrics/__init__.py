@@ -5,6 +5,6 @@ Design: docs/product/semantic-layer.md. Fails closed: any doubt is a coded `MET-
 """
 from .errors import MetricError
 from .registry import MetricDef, default_registry
-from .service import MetricService, Principal
+from .service import EventSnapshot, MetricService, Principal
 
-__all__ = ["MetricError", "MetricDef", "MetricService", "Principal", "default_registry"]
+__all__ = ["EventSnapshot", "MetricError", "MetricDef", "MetricService", "Principal", "default_registry"]

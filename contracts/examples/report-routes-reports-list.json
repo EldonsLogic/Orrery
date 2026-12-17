@@ -1,0 +1,24 @@
+{
+  "reports": [
+    {
+      "id": "monthly_sales",
+      "kind": "report",
+      "labels": {
+        "ar": "المبيعات الشهرية",
+        "en": "Monthly sales"
+      },
+      "metrics": [
+        {
+          "ref": "sales.revenue",
+          "display": "kpi"
+        },
+        {
+          "ref": "sales.order_count"
+        }
+      ],
+      "visibleToRoles": [
+        "owner"
+      ]
+    }
+  ]
+}

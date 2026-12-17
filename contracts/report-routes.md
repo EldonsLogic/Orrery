@@ -4,7 +4,7 @@ Version: 0.1.0
 Status: draft
 Owner: eldon
 
-Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and the department homes (WEB-025). Decision: [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md) (Proposed, Q-895). Consumers: `web/app/src/reports/httpPort.ts`, `web/app/src/departments/httpPort.ts`. Producer: `services/operate/` (OPR-046).
+Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and the department homes (WEB-025). Decision: [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md) (Proposed, Q-895). Consumers: `web/app/src/reports/httpPort.ts`, `web/app/src/departments/httpPort.ts`. Producer: `services/operate/readroutes/` (OPR-046). Machine-readable shapes: [report-routes.schema.json](report-routes.schema.json), examples `examples/report-routes-*.json`, conformance vectors [report-routes-conformance.json](report-routes-conformance.json) (run against the handler by `services/operate/tests/readroutes/test_contract.py`).
 
 ## 1. Common rules
 - Same-origin, behind the gateway. The browser sends its HttpOnly, host-only session cookie only; tenant, roles, user and currency come from the verified session (re-verified on every request) and the gateway host, never from body, path or query.

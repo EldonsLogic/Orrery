@@ -1,10 +1,10 @@
 # Event stream
 
-Version: 0.4.0
+Version: 0.5.0
 Status: draft
 Owner: eldon
 
-Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0.
+Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed.
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
@@ -70,6 +70,7 @@ Naming `<domain>.<past_tense_verb>`.
 | `build.state_changed` (+ `build.review_passed`, `build.review_rejected`, `build.live`, see [build-states.md](build-states.md)) | Build lifecycle |
 | `support.access_requested`, `support.access_granted`, `support.access_ended`, `support.action_taken` | Just-in-time support access, always with reason and expiry |
 | `data.exported`, `data.deleted`, `tenant.state_changed` | Tenant lifecycle |
+| `data.report_read` | Report and department read routes ([report-routes.md](report-routes.md) section 7, [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md), 0.5.0): one per call with a verified session; closed data `route`, `target_id`, `period`, `as_of`, `outcome`, `code`, `row_count`, `correlation_id`; never a figure, label, title or record value; `data_class: operational` |
 | `agent.schedule_created`, `agent.schedule_updated` (data: changed field names), `agent.schedule_disabled`, `agent.schedule_suspended` (data: reason `owner_permission_lost`, `budget_exhausted` or `repeated_failures`), `agent.schedule_resumed`, `agent.schedule_change_refused` (data: code) | Scheduled agents (OPR-013, ADR-0064): every schedule change and refused change, with actor, owner, on-behalf-of user, version, role, tools and caps; never tool args or model text |
 
 ### Agent events

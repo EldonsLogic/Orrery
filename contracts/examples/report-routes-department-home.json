@@ -1,0 +1,21 @@
+{
+  "id": "accounting",
+  "visibleToRoles": [
+    "accountant"
+  ],
+  "figures": [
+    {
+      "metric_id": "finance.receivables_outstanding",
+      "label_key": "metrics.finance.receivables_outstanding",
+      "unit": "money",
+      "currency": "SAR",
+      "value": "150.55",
+      "basis": {
+        "as_of": "2026-11-21"
+      }
+    }
+  ],
+  "attention": [],
+  "quick": [],
+  "recent": []
+}

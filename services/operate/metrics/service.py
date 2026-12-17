@@ -6,11 +6,15 @@ service never trusts the loader: every event must carry the caller's tenant id o
 from __future__ import annotations
 
 import json
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from decimal import Decimal
 
 from .errors import MetricError
 from .registry import _DIM_VALUE, MINOR_UNITS, parse_window, quantize
+
+MAX_CACHE_PER_TENANT = 64  # proposed (ADR-0126 item 16 (b)); least recently used evicted, for every caller
 
 
 @dataclass(frozen=True)
@@ -20,11 +24,19 @@ class Principal:
     role_ids: frozenset
 
 
+@dataclass(frozen=True)
+class EventSnapshot:
+    """One tenant-checked load of a tenant's events (ADR-0126 item 16 (c)): a request computes every metric from it."""
+    tenant_id: str
+    events: tuple
+
+
 class MetricService:
     def __init__(self, registry: dict, event_loader):
         self._reg = registry
         self._load = event_loader
-        self._cache: dict = {}  # tenant_id -> {(metric_id, params_json): (watermark, result)}
+        self._cache: dict = {}  # tenant_id -> OrderedDict {(metric_id, params_json): (watermark, result)}, capped
+        self._lock = threading.Lock()
 
     def catalog(self, principal) -> list:
         """Metric ids and label keys the caller may read (what the model is shown)."""
@@ -33,20 +45,43 @@ class MetricService:
                  "dimensions": list(m.dimensions)}
                 for m in self._reg.values() if m.roles & p.role_ids]
 
-    def get(self, principal, metric_id, params=None) -> dict:
+    def snapshot(self, principal) -> EventSnapshot:
+        """Load the caller's tenant events once; a foreign event refuses MET-004 (never retryable)."""
+        p = self._principal(principal)
+        return EventSnapshot(p.tenant_id, tuple(self._checked(p.tenant_id, self._load(p.tenant_id))))
+
+    @staticmethod
+    def _checked(tenant_id, events):
+        for e in events:
+            if not isinstance(e, dict) or e.get("tenant_id") != tenant_id:
+                raise MetricError("MET-004")
+            yield e
+
+    def cache_size(self, tenant_id) -> int:
+        with self._lock:
+            return len(self._cache.get(tenant_id, ()))
+
+    def get(self, principal, metric_id, params=None, *, events=None, cache=True) -> dict:
         """Unknown and unreadable both refuse MET-001 before any parameter check (OPR-038), as `definition()`
-        does, so a caller cannot probe which metric ids exist. MET-002 is no longer raised here."""
+        does, so a caller cannot probe which metric ids exist. MET-002 is no longer raised here.
+
+        `events`: an `EventSnapshot` of the caller's tenant from `snapshot()` (anything else refuses MET-004), so a
+        request loads once for all its metrics. `cache=False` never writes the cache (caller-chosen parameters)."""
         p = self._principal(principal)
         m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
         if m is None or not (m.roles & p.role_ids):
             raise MetricError("MET-001")
         params = self._check_params(m, params)
         window = parse_window(m.grain, params)
+        if events is None:
+            source = self._checked(p.tenant_id, self._load(p.tenant_id))
+        elif isinstance(events, EventSnapshot) and events.tenant_id == p.tenant_id:
+            source = events.events
+        else:
+            raise MetricError("MET-004")
 
         events, seen = [], set()
-        for e in self._load(p.tenant_id):
-            if not isinstance(e, dict) or e.get("tenant_id") != p.tenant_id:
-                raise MetricError("MET-004")
+        for e in source:
             if e.get("event_id") in seen or e.get("type") not in m.sources:
                 continue
             seen.add(e.get("event_id"))
@@ -57,9 +92,12 @@ class MetricService:
             raise MetricError("MET-006") from None
 
         key = (m.id, json.dumps(params, sort_keys=True))
-        hit = self._cache.get(p.tenant_id, {}).get(key)
-        if hit and hit[0] == watermark:
-            return dict(hit[1], cached=True)
+        with self._lock:
+            tenant_cache = self._cache.get(p.tenant_id)
+            hit = tenant_cache.get(key) if tenant_cache is not None else None
+            if hit and hit[0] == watermark:
+                tenant_cache.move_to_end(key)
+                return dict(hit[1], cached=True)
 
         filters = {k: params[k] for k in m.dimensions if k in params}
         raw = m.formula(events, window, params.get("currency"), filters)
@@ -67,7 +105,13 @@ class MetricService:
                   "params": params, "currency": params.get("currency"),
                   "value": quantize(raw, params["currency"]) if m.unit == "money" else int(raw),
                   "watermark": watermark, "event_count": len(events), "cached": False}
-        self._cache.setdefault(p.tenant_id, {})[key] = (watermark, result)
+        if cache:
+            with self._lock:
+                tenant_cache = self._cache.setdefault(p.tenant_id, OrderedDict())
+                tenant_cache[key] = (watermark, result)
+                tenant_cache.move_to_end(key)
+                while len(tenant_cache) > MAX_CACHE_PER_TENANT:
+                    tenant_cache.popitem(last=False)
         return result
 
     @staticmethod

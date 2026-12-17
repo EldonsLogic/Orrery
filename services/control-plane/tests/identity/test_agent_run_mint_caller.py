@@ -1,0 +1,160 @@
+"""PLT-034 mint caller check (Q-853, Proposed ADR-0120 item 6): only the agent
+runtime's verified service workload may ask for a run token. The caller is proven
+by its raw staff service token, verified on every mint; a human, another service,
+a forged or stale token, or no configured runtime account all refuse (fail closed).
+Every mint decision is audited."""
+
+import dataclasses
+
+import pytest
+
+from conftest import World
+from identity import (IdentityError, PrincipalKind, StaffIdentity,
+                      TestOnlyHmacSha256Signer, VerifiedWorkload)
+from identity.repository import AUDITED
+from identity.agent_tokens import (AgentGrant, AgentRunConfig, InMemoryAgentGrants,
+                                   issue_run_token, verify_run_token)
+
+ISSUER = "https://workload.example.test"
+SIGNER = TestOnlyHmacSha256Signer(b"r" * 32, "run-1")
+
+
+def _cfg(runtime="svc-runtime"):
+    return AgentRunConfig(issuer="https://id.test", audience="https://agents.test",
+                          signer=SIGNER, runtime_staff_id=runtime)
+
+
+def _world():
+    w = World()
+    w.idn.workload_issuers = frozenset({ISSUER})
+    for sid, wid in (("svc-runtime", "wl-runtime"), ("svc-other", "wl-other")):
+        w.repo.put_staff(StaffIdentity(sid, sid, kind=PrincipalKind.SERVICE, workload_id=wid))
+    w.repo.put_staff(StaffIdentity("s-human", "Human", mfa_enrolled=True))
+    grants = InMemoryAgentGrants()
+    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1"))
+    return w, grants
+
+
+def _service_token(w, sid="svc-runtime", wid="wl-runtime"):
+    wl = VerifiedWorkload(wid, ISSUER, w.clock() + 300)
+    return w.idn.issue_service_token(sid, workload=wl, auth_time=w.clock()).access_token
+
+
+def _mint(w, grants, caller, cfg=None, **over):
+    args = dict(tenant="t-a", agent_id="agt_1", grant_id="gr_1", grant_version=1,
+                run_id="run_1", on_behalf_of="p-owner",
+                obo_session_version=w.repo.get_membership("p-owner", "t-a").session_version,
+                thread_id=None)
+    args.update(over)
+    return issue_run_token(w.idn, cfg or _cfg(), grants, caller_token=caller, **args)
+
+
+def _code(fn):
+    with pytest.raises(IdentityError) as e:
+        fn()
+    return e.value.code
+
+
+def _last_mint_event(w):
+    return [e for e in w.audit.events() if e.action == "agent_run.issue"][-1]
+
+
+def test_runtime_service_token_mints_and_is_audited():
+    w, grants = _world()
+    token, exp = _mint(w, grants, _service_token(w))
+    c = verify_run_token(token, _cfg(), grants, w.repo, now=w.clock(), tenant="t-a")
+    assert (c.agent_id, c.on_behalf_of, c.issued_at) == ("agt_1", "p-owner", w.clock())
+    assert exp == w.clock() + _cfg().ttl
+    ev = _last_mint_event(w)
+    assert (ev.decision, ev.subject, ev.tenant) == ("allow", "svc-runtime", "t-a")
+    assert "agent=agt_1" in ev.detail and "run=run_1" in ev.detail
+
+
+def test_no_runtime_account_configured_means_no_one_mints():
+    w, grants = _world()
+    assert _code(lambda: _mint(w, grants, _service_token(w), cfg=_cfg(""))) == "IDN-070"
+    assert _last_mint_event(w).decision == "deny"
+
+
+def test_other_service_account_refused():
+    w, grants = _world()
+    tok = _service_token(w, "svc-other", "wl-other")
+    assert _code(lambda: _mint(w, grants, tok)) == "IDN-070"
+    ev = _last_mint_event(w)
+    assert (ev.decision, ev.subject) == ("deny", "svc-other")
+
+
+def test_human_staff_token_refused():
+    w, grants = _world()
+    human = w.idn.issue_staff_token("s-human", mfa_satisfied=True,
+                                    auth_time=w.clock()).access_token
+    assert _code(lambda: _mint(w, grants, human)) == "IDN-070"
+
+
+def test_customer_token_refused():
+    w, grants = _world()
+    cust = w.idn.issue_customer_token("p-owner", "t-a", mfa_satisfied=True,
+                              auth_time=w.clock()).access_token
+    assert _code(lambda: _mint(w, grants, cust)) in {"IDN-002", "IDN-003", "IDN-006"}
+
+
+def test_human_token_even_if_runtime_id_names_a_human_is_refused():
+    w, grants = _world()
+    human = w.idn.issue_staff_token("s-human", mfa_satisfied=True,
+                                    auth_time=w.clock()).access_token
+    assert _code(lambda: _mint(w, grants, human, cfg=_cfg("s-human"))) == "IDN-070"
+
+
+@pytest.mark.parametrize("bad", [None, "", "x.y.z", 7])
+def test_missing_or_garbage_caller_refused(bad):
+    w, grants = _world()
+    assert _code(lambda: _mint(w, grants, bad)) in {"IDN-001", "IDN-002"}
+    assert _last_mint_event(w).decision == "deny"
+
+
+def test_revoked_or_deactivated_runtime_refused():
+    w, grants = _world()
+    tok = _service_token(w)
+    w.idn.revoke_staff_sessions("svc-runtime")
+    assert _code(lambda: _mint(w, grants, tok)) == "IDN-009"
+    tok = _service_token(w)
+    row = w.repo.get_staff("svc-runtime")
+    w.repo.put_staff_audited(dataclasses.replace(row, active=False), AUDITED, expected=row)
+    assert _code(lambda: _mint(w, grants, tok)) == "IDN-010"
+
+
+def test_expired_caller_token_refused():
+    w, grants = _world()
+    tok = _service_token(w)
+    w.clock.advance(3600)
+    assert _code(lambda: _mint(w, grants, tok)) == "IDN-004"
+
+
+def test_caller_check_runs_before_grant_and_principal_checks():
+    """A caller that is not the runtime learns nothing about grants or people."""
+    w, grants = _world()
+    tok = _service_token(w, "svc-other", "wl-other")
+    assert _code(lambda: _mint(w, grants, tok, grant_id="gr_none")) == "IDN-070"
+    assert _code(lambda: _mint(w, grants, tok, on_behalf_of="p-none")) == "IDN-070"
+
+
+def test_runtime_still_bound_by_grant_and_session_version():
+    w, grants = _world()
+    tok = _service_token(w)
+    assert _code(lambda: _mint(w, grants, tok, grant_version=2)) == "IDN-077"
+    sv = w.repo.get_membership("p-owner", "t-a").session_version
+    w.idn.revoke_sessions("p-owner", "t-a", "logout")
+    assert _code(lambda: _mint(w, grants, tok, obo_session_version=sv)) == "IDN-009"
+    assert _last_mint_event(w).decision == "deny"
+
+
+def test_bad_identity_or_config_refused():
+    w, grants = _world()
+    tok = _service_token(w)
+    assert _code(lambda: issue_run_token(object(), _cfg(), grants, caller_token=tok,
+                                         tenant="t-a", agent_id="agt_1", grant_id="gr_1",
+                                         grant_version=1, run_id="r", on_behalf_of="p-owner",
+                                         obo_session_version=1, thread_id=None)) == "IDN-051"
+    with pytest.raises(IdentityError):
+        AgentRunConfig(issuer="https://id.test", audience="https://agents.test",
+                       signer=SIGNER, runtime_staff_id=None)

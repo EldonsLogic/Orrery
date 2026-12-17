@@ -844,7 +844,7 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "note": "A standard tax invoice is printed only when the buyer VAT number check passes. The check runs on the server; this screen shows its result for a made-up buyer.",
+      "note": "This card shows the verdict of the buyer VAT number check for a made-up buyer. The check runs on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
       "sample": "Sample buyer",
       "run": "Check buyer VAT number",
       "allowed": "Printing allowed",

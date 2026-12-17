@@ -229,8 +229,9 @@ describe('stored shape and accent scope', () => {
     for (const c of ['ok', 'missing', 'invalid', 'unavailable'] as const) expect(t.result[c].length).toBeGreaterThan(0);
     expect(out).not.toMatch(ENGINE);
   });
-  it('the check keeps no tax logic in the UI: no number pattern or checksum in the screen or port', () => {
+  // A tripwire, not proof: it catches the usual ways to read or test a number in these two files. The real guard is that the UI only maps a code from the port (fail-closed tests above).
+  it('the check keeps no tax logic in the UI: no number pattern, parsing or checksum in the screen or port', () => {
     const src = ['../../../settings/documents/port.ts', './DocumentTemplatesScreen.tsx'].map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
-    expect(src).not.toMatch(/\\d\{\d+\}|\.test\(|checksum|modulo/i);
+    expect(src).not.toMatch(/\\d\{\d+\}|\.test\(|\.match\(|\.matchAll\(|\.exec\(|new RegExp|parseInt|parseFloat|Number\(|\.charCodeAt|\.padStart|checksum|modulo|luhn|%\s*\d+|\/\^?\[?\\d/i);
   });
 });

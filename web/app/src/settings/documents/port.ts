@@ -30,7 +30,11 @@ export type SaveResult = { ok: true } | { ok: false; code: 'forbidden' | 'invali
 /** Sample buyers for the tax invoice check. The id says which fixture is meant; the verdict comes from the port. */
 export const BUYER_SAMPLES = ['valid', 'missing', 'invalid'] as const;
 export type BuyerSample = (typeof BUYER_SAMPLES)[number];
-/** Verdict codes of the deterministic buyer VAT number check. Only `ok` allows printing. `unavailable` is the UI's own fail-closed code. */
+/**
+ * PROVISIONAL (finding M2 of the PR 812 review): these four codes exist only in this UI. No engine function or contract
+ * emits them yet; they are to be replaced by the real verdict contract under ERP-016. Only `ok` allows printing.
+ * `unavailable` is the UI's own fail-closed code.
+ */
 export const BUYER_VAT_CODES = ['ok', 'missing', 'invalid', 'unavailable'] as const;
 export type BuyerVatCode = (typeof BUYER_VAT_CODES)[number];
 

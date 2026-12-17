@@ -3,7 +3,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Button, Card, Spinner, Table } from '../../ui';
+import { Alert, Card, Spinner, Table } from '../../ui';
+import { failureOf, type ListFailure } from '../../lib/liveData';
+import { RetryButton } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../departments/format';
 import { departmentMessages } from '../../departments/messages';
 import type { DepartmentHome, DepartmentId, DepartmentsPort, HomeAnswer, HomeFigure, RecentRecord } from '../../departments/types';
@@ -107,11 +109,11 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
 export const loadHome = (port: DepartmentsPort, id: DepartmentId): Promise<HomeAnswer> =>
   port.home(id).catch((): HomeAnswer => ({ ok: false, code: 'network' }));
 
-/** Null means the list could not be read. */
-export const listDepartments = (port: DepartmentsPort): Promise<ReadonlyArray<DepartmentId> | null> =>
-  port.list().catch(() => null);
+/** Null means the list could not be read; `onFail` gets the reason (code and wait). */
+export const listDepartments = (port: DepartmentsPort, onFail?: (f: ListFailure) => void): Promise<ReadonlyArray<DepartmentId> | null> =>
+  port.list().catch((e: unknown) => { onFail?.(failureOf(e)); return null; });
 
-type State = { kind: 'loading' } | { kind: 'ready'; home: DepartmentHome } | { kind: 'error'; code: string };
+type State = { kind: 'loading' } | { kind: 'ready'; home: DepartmentHome } | { kind: 'error'; code: string; retryAfter?: number };
 
 /**
  * Department home screens (WEB-025). Port-based: the caller's visible departments and one home come from the port;
@@ -124,15 +126,16 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   const [selected, setSelected] = useState<DepartmentId | null>(department ?? null);
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [listFailed, setListFailed] = useState(false);
+  const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
-    setListFailed(false);
-    listDepartments(port).then((l) => {
+    setListFailed(null);
+    let why: ListFailure = { code: 'network' };
+    listDepartments(port, (f) => { why = f; }).then((l) => {
       if (!live) return;
-      if (l === null) { setListFailed(true); return; }
+      if (l === null) { setListFailed(why); return; }
       setIds(l);
       setSelected((s) => s ?? l[0] ?? null);
     });
@@ -143,7 +146,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
     if (!selected) return;
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
-    loadHome(port, selected).then((a) => { if (live) setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code }); });
+    loadHome(port, selected).then((a) => { if (live) setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code, retryAfter: a.retryAfter }); });
     return () => { live = false; };
   }, [port, selected, attempt]);
 
@@ -154,7 +157,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
       return (
         <Alert tone="danger" title={t('errors.title')}>
           <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
-          <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+          <RetryButton ns="departments" className={styles.muted} wait={state.retryAfter} onClick={() => setAttempt((n) => n + 1)} />
         </Alert>
       );
     }
@@ -166,8 +169,8 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
       {notice ? <Alert tone="info" title={notice} /> : null}
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
-          <p>{t('listError')}</p>
-          <Button variant="secondary" onClick={() => setListAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+          <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'listError')}</p>
+          <RetryButton ns="departments" className={styles.muted} wait={listFailed.retryAfter} onClick={() => setListAttempt((n) => n + 1)} />
         </Alert>
       ) : ids && ids.length === 0 ? (
         <Alert tone="info" title={t('empty')} />

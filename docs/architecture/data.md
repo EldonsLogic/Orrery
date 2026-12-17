@@ -23,7 +23,7 @@ Where data lives, who owns it, how it is isolated and moved. Basis: [strategy 05
 3. **Encryption.** In transit everywhere; at rest with envelope encryption and per-tenant data keys; key deletion is the basis of verified erasure.
 4. **Backups.** Daily encrypted per-tenant backups, restore drills scheduled; retention set with legal.
 5. **Minimum to models.** Ids and aggregates where possible, redaction of names, IBANs, national IDs and phone numbers before model calls; no training on customer data.
-6. **No raw cross-tenant learning.** Only generalised, anonymised patterns are promoted ([component-library](component-library.md)). Contract has an anonymised-reuse clause (drafted with counsel).
+6. **No raw cross-tenant learning.** Only generalised, anonymised patterns are promoted ([component-library](component-library.md)). Contract has an anonymised-reuse clause (AI draft in [leg-013-anonymised-reuse-clause](../legal/leg-013-anonymised-reuse-clause.md), not yet counsel-reviewed).
 7. **Dates canonical.** Gregorian ISO/UTC ([calendars-and-locale](calendars-and-locale.md)); money as decimal plus currency, never float.
 
 ## Data ownership (to be put in the contract)

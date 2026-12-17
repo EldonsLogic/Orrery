@@ -13,7 +13,7 @@ export const identityOf = (c: SessionClaims) => JSON.stringify([c.tenantId, c.pe
 
 /** A list that could not be read, with the closed code that says why. */
 export class ListRefused extends Error {
-  constructor(readonly code: string) {
+  constructor(readonly code: string, readonly retryAfter?: number) {
     super('list unavailable');
   }
 }
@@ -41,7 +41,11 @@ const ROUTE_CODES = ['bad_request', 'rate_limited'];
 const MAX_WAIT = 300;
 
 /** Retry-After in whole seconds, at most five minutes. A date or text is not a wait the screen can honour. */
-const waitOf = (h: string | null) => (h !== null && /^\d{1,9}$/.test(h) ? Math.min(Number(h), MAX_WAIT) : undefined);
+const waitOf = (h: string | null) => (h !== null && /^\d{1,20}$/.test(h) ? Math.min(Number(h), MAX_WAIT) : undefined);
+
+/** Why a list could not be read, for the screen: the closed code and the wait, if any. */
+export type ListFailure = { code: string; retryAfter?: number };
+export const failureOf = (e: unknown): ListFailure => (e instanceof ListRefused ? { code: e.code, retryAfter: e.retryAfter } : { code: 'network' });
 
 /** Whole seconds left of a wait, counted from a deadline so a hidden tab does not lag. */
 export function useCooldown(seconds: number | undefined) {
@@ -86,7 +90,8 @@ export async function requestJson(path: string, opts: HttpOptions, known: Readon
     });
     if (res.ok) return { ok: true, body: json };
     const code = isObject(json) && typeof json.code === 'string' && [...known, ...ROUTE_CODES].includes(json.code) ? json.code : null;
-    const out = { ok: false as const, code: code ?? (res.status === 401 || res.status === 403 ? 'denied' : 'other') };
+    // A 429 is a rate limit even when its body is not in the route's shape (the gateway has its own error shape).
+    const out = { ok: false as const, code: code ?? (res.status === 401 || res.status === 403 ? 'denied' : res.status === 429 ? 'rate_limited' : 'other') };
     const retryAfter = out.code === 'rate_limited' ? waitOf(res.headers.get('retry-after')) : undefined;
     return retryAfter ? { ...out, retryAfter } : out;
   } catch {

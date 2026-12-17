@@ -537,29 +537,44 @@ def _option_variant(*steps):
     return _seal(art)
 
 
-@pytest.mark.parametrize("steps,disposition,reason,apply_code", [
-    # a valid option reorder: execute would sort options by an id they do not have (compensated before this fix)
-    ((_option_reorder(["government", "individual", "company"]),), "unsupported", "unsupported_step_kind",
-     "unsupported_step_kind"),
-    # option.add alone and with its derived reorder: the add itself cannot execute (options keyed by value, BPL-050)
-    ((_option_add(),), "blocked", "definition_conflict", "plan_rejected"),
-    ((_option_add(), _option_reorder(["company", "individual", "government", "zz_new"], derived=True)), "blocked",
-     "definition_conflict", "plan_rejected"),
+def _option_values(a):
+    export = a.call("export_config", ctx(), {})["result"]["export"]["sections"]
+    field = next(f for f in next(e for e in export["entities"] if e["id"] == "customer")["fields"]
+                 if f["id"] == "customer_type")
+    return [o["value"] for o in field["options"]]
+
+
+@pytest.mark.parametrize("steps,expected", [
+    # BPL-050 slice 1: the in-memory adapter keys options by `value`, so option steps plan and apply there (before, they
+    # were refused here because execute sorted and looked options up by an `id` they do not have)
+    ((_option_reorder(["government", "individual", "company"]),), ["government", "individual", "company"]),
+    ((_option_add(),), ["company", "individual", "government", "zz_new"]),
+    ((_option_add(), _option_reorder(["zz_new", "company", "individual", "government"], derived=True)),
+     ["zz_new", "company", "individual", "government"]),
 ], ids=["option_reorder", "option_add", "option_add_and_derived_reorder"])
-def test_a_step_execute_cannot_run_is_refused_at_plan_and_apply(steps, disposition, reason, apply_code, build):
+def test_the_in_memory_adapter_runs_option_steps_keyed_by_value(steps, expected, build):
     a = ChangeEngineAdapter(test_hooks=True)
     _at_rev1_with_options(a)
     art = _option_variant(*steps)
     for op in ("plan", "preview"):
         r = call(a, op, art)
-        assert r["ok"] and r["result"]["verdict"] == "rejected", r
+        assert r["ok"] and r["result"]["verdict"] != "rejected", r
+    out = apply(a, art)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _option_values(a) == expected
+
+
+@pytest.mark.parametrize("order", [["government", "individual"], ["government", "individual", "company", "ghost"]],
+                         ids=["a_key_missing", "an_unknown_key"])
+def test_an_option_reorder_must_list_exactly_the_active_values(order, build):
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a)
+    art = _option_variant(_option_reorder(order))
     first = call(a, "plan", art)["result"]
-    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == (disposition, reason), first
+    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == ("blocked", "definition_conflict"), first
     before = snapshot(a)
-    out = call(a, "apply", art, token=first["planToken"])  # the token a rejected plan still returns
-    assert out["ok"] and out["result"]["status"] == "rejected", out
-    assert out["result"]["error"]["code"] == apply_code and out["result"]["error"]["details"]["stepSeq"] == 1, out
-    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+    out = call(a, "apply", art, token=first["planToken"])
+    assert out["ok"] and out["result"]["status"] == "rejected" and snapshot(a) == before, out
 
 
 def test_a_field_add_with_its_derived_reorder_still_applies():

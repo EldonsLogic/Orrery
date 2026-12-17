@@ -53,11 +53,11 @@
 .h-hero-slide[data-active='true'] { visibility: visible; opacity: 1; transform: none; }
 .h-root .h-hero-slide h1, .h-root .h-hero-slide h2 { font-size: clamp(2.6rem, min(4.6vw, 8.6svh), 4.2rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; }
 .h-hero-controls { display: flex; align-items: center; justify-content: center; gap: var(--h-sp-1); margin-block-start: var(--h-sp-1); }
-.h-carousel-arrow { inline-size: 2.75rem; block-size: 2.75rem; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-ink); cursor: pointer; transition: border-color 0.18s, background 0.18s; }
+.h-carousel-arrow { flex-shrink: 0; inline-size: 2.75rem; block-size: 2.75rem; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-ink); cursor: pointer; transition: border-color 0.18s, background 0.18s; }
 .h-carousel-arrow:hover { border-color: var(--h-brand); background: var(--h-tint); }
 [dir='rtl'] .h-carousel-arrow svg { transform: scaleX(-1); }
-.h-dots { display: flex; align-items: center; }
-.h-dot { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.h-dots { display: flex; align-items: center; min-inline-size: 0; }
+.h-dot { display: grid; place-items: center; flex: 0 1 2.75rem; min-inline-size: 1.5rem; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .h-dot::before { content: ''; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--h-line); transition: background 0.2s, transform 0.2s; }
 .h-dot[aria-current='true']::before { background: var(--h-brand); transform: scale(1.35); }
 @media (prefers-reduced-motion: reduce) { .h-hero-slide { transition: none; transform: none; } }

@@ -328,14 +328,29 @@ def _cfg_segs(pointer: str) -> list[str]:
     return ["settings"] + segs if segs and segs[0] in SETTINGS else segs
 
 
+def _element_key(kind_or_list: str | None, element: Any) -> str | None:
+    """The key of one list element (contract 9.3): an option is keyed by its `value`, never by an `id` or an `order`
+    it does not have (ADR-0072 item 8, BPL-050); every other element by its `id`, else its `order`. `kind_or_list` is the
+    step kind (`option.add`) or the name of the list holding the element (`options`). None when it has no usable key."""
+    if not isinstance(element, dict):
+        return None
+    if kind_or_list == "options" or (kind_or_list or "").startswith("option."):
+        value = element.get("value")
+        return value if isinstance(value, str) else None
+    key = element.get("id", element.get("order"))
+    return None if key is None else str(key)
+
+
 def _walk(node: Any, segs: list[str]) -> Any:
+    holder: str | None = None  # the dict key that led to the current list: `options` lists are keyed by value
     for seg in segs:
         if isinstance(node, dict):
             if seg not in node:
                 return _MISSING
             node = node[seg]
+            holder = seg
         elif isinstance(node, list):
-            hit = [x for x in node if isinstance(x, dict) and str(x.get("id", x.get("order"))) == seg]
+            hit = [x for x in node if _element_key(holder, x) == seg]
             if not hit:
                 return _MISSING
             node = hit[0]
@@ -1187,10 +1202,9 @@ class ChangeEngineAdapter:
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
-            # Eldon F4 on ERP-046: execute cannot key options by value yet, and the engine backend has no reorder
-            # branch, so an option reorder never plans (BPL-050 adds both).
-            if step["kind"] == "option.reorder" and disp in ("ok", "gated"):
-                disp, reason = "unsupported", "unsupported_step_kind"
+            # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
+            # an option step (and its `order` check above). On the engine the backend has no `option.*` or `*.reorder`
+            # branch yet (slice 2): the check below still refuses them there, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):
@@ -1339,6 +1353,20 @@ class ChangeEngineAdapter:
                     defn_add = params.get("definition")
                     if not isinstance(defn_add, dict) or defn_add.get("id") != segs[3]:
                         return "blocked", "definition_conflict", ddl
+            elif kind.startswith("option."):
+                # 9.3: an option's key is the last pointer segment, `subject.id` and `definition.value`, one and the same.
+                # A reorder addresses the list (`.../options`): its subject is the field, the segment before `options`.
+                sid = subject.get("id") if isinstance(subject, dict) else None
+                if kind == "option.reorder":
+                    if len(segs) < 2 or segs[-1] != "options" or (sid is not None and sid != segs[-2]):
+                        return "blocked", "definition_conflict", ddl
+                else:
+                    if sid is not None and sid != segs[-1]:
+                        return "blocked", "definition_conflict", ddl
+                    if kind == "option.add":
+                        defn_opt = params.get("definition")
+                        if not isinstance(defn_opt, dict) or defn_opt.get("value") != segs[-1]:
+                            return "blocked", "definition_conflict", ddl
         elif kind == "entity.add" or kind.startswith(("field.", "relation.")):
             return "blocked", "unsupported_value_type", ddl
 
@@ -1433,6 +1461,9 @@ class ChangeEngineAdapter:
                     return "blocked", "definition_conflict", ddl
             elif elem is not _MISSING and kind.endswith(".add"):
                 return "blocked", "subject_exists", ddl
+            if held is not None and elem is not _MISSING and kind == "option.add":
+                # a restore never inserts a value that is already active (it would key two options alike)
+                return "blocked", "subject_exists", ddl
 
             reason = (
                 self._storage_reason(segs, defn)
@@ -1469,8 +1500,14 @@ class ChangeEngineAdapter:
         order = step["params"].get("order")
         if not isinstance(node, list) or not isinstance(order, list):
             return False
-        key = "value" if step["kind"] == "option.reorder" else "id"
-        return sorted(map(str, order)) == sorted(str(e.get(key)) for e in node if isinstance(e, dict))
+        keys = [_element_key(step["kind"], e) for e in node]
+        wanted = [str(k) for k in order]
+        return (
+            None not in keys
+            and len(set(keys)) == len(keys)
+            and len(set(wanted)) == len(wanted)
+            and sorted(wanted) == sorted(keys)
+        )
 
     @staticmethod
     def _storage_reason(segs: list[str], defn: Any) -> tuple[str, str] | None:
@@ -1613,10 +1650,11 @@ class ChangeEngineAdapter:
         elif kind.endswith(".reorder"):
             node = _walk(cfg, segs)
             node = node if isinstance(node, list) else node.get("fields", node.get("options"))
-            node.sort(key=lambda e: params["order"].index(str(e["id"])))
+            wanted = [str(k) for k in params["order"]]
+            node.sort(key=lambda e: wanted.index(_element_key(kind, e)))  # options by `value` (9.3); a stray key raises
         elif kind.endswith((".quarantine", ".disable")):
             coll = _walk(cfg, segs[:-1])
-            idx = next(i for i, e in enumerate(coll) if str(e["id"]) == segs[-1])
+            idx = next(i for i, e in enumerate(coll) if _element_key(kind, e) == segs[-1])
             site.retained[pointer] = {
                 "state": "quarantined" if kind.endswith(".quarantine") else "disabled",
                 "definition": coll.pop(idx),
@@ -1626,7 +1664,7 @@ class ChangeEngineAdapter:
             coll = _walk(cfg, segs[:-1])
             held = site.retained.pop(pointer, None)
             defn = copy.deepcopy(params["definition"])
-            idx = next((i for i, e in enumerate(coll) if str(e["id"]) == segs[-1]), None)
+            idx = next((i for i, e in enumerate(coll) if _element_key(kind, e) == segs[-1]), None)
             if held is not None:
                 coll.insert(min(held["index"], len(coll)), held["definition"])
             elif idx is not None:
@@ -1657,7 +1695,8 @@ class ChangeEngineAdapter:
         if check == "count_equals":
             return isinstance(node, list) and len(node) == pc["expected"]
         if check == "order_equals":
-            return isinstance(node, list) and [str(e.get("id", e.get("order"))) for e in node] == pc["expected"]
+            holder = segs[-1] if segs else None  # an option list (`.../options`) is keyed by `value` (9.3)
+            return isinstance(node, list) and [_element_key(holder, e) for e in node] == pc["expected"]
         return False
 
     # ------------------------------------------------------------------ apply and rollback

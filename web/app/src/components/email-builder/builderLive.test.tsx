@@ -70,4 +70,28 @@ describe('email builder behaviour', () => {
     click(remove);
     expect(document.activeElement?.getAttribute('data-control')).toBe('name');
   });
+  it('duplicates a block next to the original and keeps the keyboard on the copy', () => {
+    mount();
+    const rows = () => host!.querySelectorAll('li[data-row]').length;
+    const before = rows();
+    const dup = byLabel('Duplicate')[0]!;
+    dup.focus();
+    click(dup);
+    expect(rows()).toBe(before + 1);
+    expect(document.activeElement?.getAttribute('data-control')).toBe('name');
+    const ids = [...host!.querySelectorAll('li[data-row]')].map((r) => r.getAttribute('data-row'));
+    const focusedRow = (document.activeElement as HTMLElement).closest('li')!.getAttribute('data-row');
+    expect(focusedRow).toBe(ids[1]);
+    expect(focusedRow).not.toBe(ids[0]);
+    expect(host!.querySelector('[role="status"]')!.textContent).toContain('duplicated at position 2');
+  });
+  it('disables Duplicate at the block limit and enables it again after a remove', () => {
+    mount();
+    const dups = () => byLabel('Duplicate');
+    for (let i = 0; i < 100 && !dups()[0]!.disabled; i += 1) click(dups()[0]!);
+    expect(host!.querySelectorAll('li[data-row]')).toHaveLength(40);
+    expect(dups().every((b) => b.disabled)).toBe(true);
+    click(byLabel('Remove')[0]!);
+    expect(dups().every((b) => !b.disabled)).toBe(true);
+  });
 });

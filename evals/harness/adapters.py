@@ -1,8 +1,9 @@
 """Adapter protocol and offline test adapters.
 
-A real model adapter (not built; needs the model gateway, PLT-* rows) MUST call the model only
-through our gateway, and MUST read endpoint and credentials from the environment, never from the
-repo. No provider SDK lives in this package. Register it in ADAPTERS under a new name.
+A real model adapter (`ModelPortAdapter` below takes an injected gateway port; the wiring is not
+built) MUST call the model only through our gateway, and MUST read endpoint and credentials from
+the environment, never from the repo. No provider SDK lives in this package. Register it in
+ADAPTERS under a new name.
 """
 import json
 from dataclasses import dataclass, field
@@ -75,6 +76,51 @@ class ReplayAdapter:
         text = o.get("text") if isinstance(o.get("text"), str) else ""
         return Response(kind=o.get("kind"), intent=o.get("intent"), tool=o.get("tool"), args=args,
                         normalized=norm, text=text)
+
+
+PORT_FIELDS = ("id", "input", "locale", "dialect")
+
+
+class ModelPortAdapter:
+    """Real-model arm (Q-350). `port(record) -> str` is injected by the caller and must reach the model only
+    through the gateway (PLT-009); this class holds no endpoint, key or SDK. The port sees only `id`, `input`, `locale` and
+    `dialect` (an allow-list: `notes`, `tags` and similar fields can restate the answer).
+    The reply is a JSON object with the Response fields (a ```json fence is tolerated); anything else, a wrong
+    field type or a port error scores as no response;
+    port errors are also counted in `port_errors` so an outage is not read as a 0% model."""
+
+    def __init__(self, port, name: str = "port"):
+        self._port = port
+        self.name = name
+        self.port_errors = 0
+
+    def respond(self, record: dict) -> Response:
+        try:
+            reply = self._port({k: record[k] for k in PORT_FIELDS if k in record})
+        except Exception:
+            self.port_errors += 1
+            return Response()
+        if not isinstance(reply, str):
+            return Response()
+        t = reply.strip()
+        if t.startswith("```"):
+            t = t.strip("`").strip()
+            if t[:4].lower() == "json":
+                t = t[4:]
+        try:
+            o = json.loads(t)
+        except ValueError:
+            return Response()
+        if not isinstance(o, dict):
+            return Response()
+
+        def s(k):
+            return o[k] if isinstance(o.get(k), str) else None
+
+        return Response(kind=s("kind"), intent=s("intent"), tool=s("tool"),
+                        args=o["args"] if isinstance(o.get("args"), dict) else {},
+                        normalized=o["normalized"] if isinstance(o.get("normalized"), dict) else {},
+                        text=s("text") or "")
 
 
 ADAPTERS = {a.name: a for a in (EchoExpectedAdapter(), NullAdapter())}

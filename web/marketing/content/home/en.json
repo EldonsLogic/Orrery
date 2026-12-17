@@ -31,7 +31,7 @@
       "title": "Run your day from one place.",
       "description": "Ask for numbers, review what is waiting and change how things work.",
       "prompt": "How are our open sales orders?",
-      "result": "Answer ready · 12 open orders · sample data"
+      "result": "Answer ready · 5 open orders · sample data"
     },
     "s3": {
       "title": "Seshna drafts. You decide.",

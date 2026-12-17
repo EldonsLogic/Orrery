@@ -2597,6 +2597,13 @@
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
     "instagram": "Instagram messages are not available yet.",
     "empty": "No conversations yet.",
+    "noMatch": "No conversations match these filters. Change a filter to see more.",
+    "results": "{count, plural, one {# conversation} other {# conversations}}",
+    "filter": {
+      "channel": "Channel",
+      "state": "Status",
+      "all": "All"
+    },
     "unknownContact": "Unknown contact",
     "back": "Back to the inbox",
     "messages": "Messages",
@@ -2679,6 +2686,8 @@
       "up": "Move up: {name}",
       "down": "Move down: {name}",
       "remove": "Remove: {name}",
+      "duplicate": "Duplicate: {name}",
+      "duplicated": "{name} duplicated at position {position} of {total}",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },

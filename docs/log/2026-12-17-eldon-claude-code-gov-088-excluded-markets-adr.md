@@ -29,3 +29,4 @@ Did the founder-action steps of PR #757 inside #757 (steps 1 to 4 and 6 of its b
 ## Update: acceptance recorded and pending refused
 - ADR-0127 set to Accepted with the partner's acceptance quoted verbatim ("A accept ADR-0127", 2026-12-17 ~15:08Z, relayed on PR #757); INDEX row Accepted. Eldon's own acceptance text is not in the ADR; open.
 - Sam's Low (#757 review): `_adr_accepted` now refuses an `Approved by:` line that starts with "pending"; test `test_an_approved_by_line_that_says_pending_is_not_accepted` failed first, then passed.
+- ADR-0127 Approved by now quotes both founders: Eldon "you have my agreement" (2026-12-17, posted on #757) and the partner "A accept ADR-0127" (2026-12-17 ~15:08Z); the earlier open point on Eldon's acceptance is closed.

@@ -2,7 +2,7 @@
 
 Status: Accepted
 Owner: eldon
-Approved by: the partner (sayegh9), 2026-12-17 (~15:08Z), relayed on PR #757 by the partner's coordinator, verbatim: "A accept ADR-0127". Eldon's own acceptance text is not recorded in this ADR; it is his PR and his line-by-line review (ADR-0031) stays with him. Accepted on merge; an agent's approval never accepts an ADR.
+Approved by: Eldon, 2026-12-17, verbatim "you have my agreement" (posted on PR #757 by the coordinator); and the partner (sayegh9), 2026-12-17 (~15:08Z), verbatim "A accept ADR-0127" (relayed on PR #757 by the partner's coordinator).
 Excluded markets: SA, AE
 
 Excluded markets approved by: eldon, partner

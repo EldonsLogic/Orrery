@@ -111,6 +111,13 @@ class BudgetStore(ABC):
         """Release an open hold of this tenant; False for any other hold (nothing changes)."""
 
     @abstractmethod
+    def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:
+        """What a reservation for this tenant could still hold on every layer at once, judged as `reserve` judges
+        (on the platform layer, net of other tenants' overrun); None when no layer has a cap. Internal to the
+        gateway's output-limit step (contract section 6.2); never returned to a caller. A field is -1 when that
+        dimension has no cap."""
+
+    @abstractmethod
     def sweep(self) -> tuple[str, ...]: ...
 
     @abstractmethod
@@ -199,10 +206,7 @@ class LocalBudgetStore(BudgetStore):
             self._sweep_locked(now)
             keys = tuple(_layer_key(tenant_id, layer) for layer in layers)
             for layer, key in zip(layers, keys):  # check every layer before holding any: all or none
-                st = self._layers.get(key) or _LayerState()
-                others = [v for t, v in st.overrun_by_tenant.items() if t != tenant_id]
-                cur_cost = st.spent[0] + st.held[0] - sum(v[0] for v in others)
-                cur_tokens = st.spent[1] + st.held[1] - sum(v[1] for v in others)
+                cur_cost, cur_tokens = self._current_locked(key, tenant_id)
                 over = _over_cap(layer.policy, cur_cost, cur_tokens, cost_micro_usd, tokens)
                 if over is not None:
                     kind, limit, current, projected = over
@@ -224,6 +228,26 @@ class LocalBudgetStore(BudgetStore):
                 self._ttl_open += 1
             self._attribute(self._held, tenant_id, attribution, cost_micro_usd, tokens)
             return hold
+
+    def _current_locked(self, key: tuple[str, ...], tenant_id: str) -> tuple[int, int]:
+        # Spent plus held, minus every other tenant's overrun (contract section 6.4, Q-679).
+        st = self._layers.get(key) or _LayerState()
+        others = [v for t, v in st.overrun_by_tenant.items() if t != tenant_id]
+        return (st.spent[0] + st.held[0] - sum(v[0] for v in others),
+                st.spent[1] + st.held[1] - sum(v[1] for v in others))
+
+    def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:
+        free: list[int | None] = [None, None]
+        with self._lock:
+            self._sweep_locked(self._clock())
+            for layer in layers:
+                cur = self._current_locked(_layer_key(tenant_id, layer), tenant_id)
+                for i, cap in enumerate((layer.policy.max_cost_micro_usd, layer.policy.max_total_tokens)):
+                    if cap is not None:
+                        free[i] = cap - cur[i] if free[i] is None else min(free[i], cap - cur[i])
+        if free == [None, None]:
+            return None
+        return Spend(-1 if free[0] is None else max(0, free[0]), -1 if free[1] is None else max(0, free[1]))
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
@@ -390,7 +414,8 @@ class UnsettledCharge:
 
     `stage` is `commit` (the store write failed: the hold, or the spend of an unreserved call, is not committed) or
     `meter` (the cost was committed but the `meter.ai_usage` event was not written; `ctx`, `usage` and `call_id`
-    let an operator write it once).
+    let an operator write it once, with `GatewayMeter.record_call(..., charge_store=False)` so the store is not
+    charged a second time).
     """
 
     stage: str

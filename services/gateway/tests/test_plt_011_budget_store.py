@@ -4,6 +4,7 @@ Contract: contracts/model-call.md section 6; design: docs/architecture/model-gat
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 import sys
 import threading
@@ -64,7 +65,8 @@ def _layer(kind: str, layer_id: str, cost: int | None = None, tokens: int | None
 
 
 def _req(inp: int = 0, out: int = 0, agent_id: str | None = None) -> ModelCallRequest:
-    return ModelCallRequest(tier="mid", purpose="agent", payload={"p": 1}, agent_id=agent_id,
+    # An empty payload has a zero byte bound (slice 2), so the hold stays the caller's estimate in these tests.
+    return ModelCallRequest(tier="mid", purpose="agent", payload="", agent_id=agent_id,
                             estimated_input_tokens=inp, estimated_output_tokens=out)
 
 
@@ -89,12 +91,31 @@ def _regional_meter(events: list | None = None, **kw) -> GatewayMeter:
     return meter
 
 
+def _caller_of(ctx: GatewayContext) -> dict:
+    """The body `caller` that matches a verified context (contract section 2)."""
+    ids = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
+           "thread_id", "correlation_id")
+    caller = {k: getattr(ctx, k) for k in ids if getattr(ctx, k) is not None}
+    caller["role_ids"] = list(ctx.role_ids)
+    return caller
+
+
+class _AutoCallerRouter(MeteredGatewayRouter):
+    """Test helper (#818 fix round 1, M1): a regional router requires the body `caller`; tests about other rules
+    send the one that matches their context. The caller rules themselves use the plain router."""
+
+    def execute(self, ctx, request, **kw):
+        if request.caller is None:
+            request = dataclasses.replace(request, caller=_caller_of(ctx))
+        return super().execute(ctx, request, **kw)
+
+
 def _regional(meter: GatewayMeter, store, transport, *, region_of=lambda t: "r1", alerts: list | None = None,
               **kw) -> MeteredGatewayRouter:
-    return MeteredGatewayRouter(meter=meter, routes=ROUTES, transport=transport,
-                                budget_stores=RegionalBudgetStores({"r1": store}, region_of), hold_ttl_s=60,
-                                max_attempt_timeout_s=10,
-                                alert_sink=alerts.append if alerts is not None else (lambda alert: None), **kw)
+    return _AutoCallerRouter(meter=meter, routes=ROUTES, transport=transport,
+                             budget_stores=RegionalBudgetStores({"r1": store}, region_of), hold_ttl_s=60,
+                             max_attempt_timeout_s=10, input_framing_tokens=0,
+                             alert_sink=alerts.append if alerts is not None else (lambda alert: None), **kw)
 
 
 class LocalStoreTests(unittest.TestCase):
@@ -263,7 +284,8 @@ class RouterBudgetTests(unittest.TestCase):
     def test_regional_store_needs_a_ttl_that_covers_the_attempt_timeout(self) -> None:
         stores = RegionalBudgetStores({"r1": LocalBudgetStore()}, lambda t: "r1")
         ok = dict(meter=_regional_meter(), routes=ROUTES, transport=_transport(1, 1), budget_stores=stores,
-                  hold_ttl_s=35, max_attempt_timeout_s=10, ttl_margin_s=5, alert_sink=lambda alert: None)
+                  hold_ttl_s=35, max_attempt_timeout_s=10, ttl_margin_s=5, alert_sink=lambda alert: None,
+                  input_framing_tokens=0)
         for missing in ("hold_ttl_s", "max_attempt_timeout_s", "alert_sink"):  # L5, M5: no silent default
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 MeteredGatewayRouter(**{k: v for k, v in ok.items() if k != missing})
@@ -301,7 +323,9 @@ class RouterBudgetTests(unittest.TestCase):
         store = LocalBudgetStore()
         router = _regional(_regional_meter(events), store, _transport(7, 3))
         ctx_g1 = _ctx(agent_id="agent_sales", grant_id="grant_1", run_id="run_1")
-        router.execute(ctx_g1, _req(7, 3, agent_id="agent_spoofed"))  # the body's agent id is not used
+        # A body agent id must match the run token (slice 2: a different one is caller_mismatch); ids still come
+        # from the verified context.
+        router.execute(ctx_g1, _req(7, 3, agent_id="agent_sales"))
         router.execute(ctx_g1, _req(7, 3))
         router.execute(_ctx(agent_id="agent_sales", grant_id="grant_2", run_id="run_2"), _req(7, 3))
         router.execute(_ctx(agent_id="agent_buy", grant_id="grant_3", run_id="run_3"), _req(7, 3))
@@ -555,10 +579,13 @@ class FixRound1RouterTests(unittest.TestCase):
             (_req(5, 5), "c" * 257),
         ]
         for request, call_id in bad:
+            # #818 fix round 1: the regional router compares the required body `caller` first, so an empty body
+            # `agent_id` (no run token, none in the caller) is now refused as `caller_mismatch`.
+            reason = "caller_mismatch" if request.agent_id == "" else "schema"
             with self.subTest(request=request, call_id=call_id), self.assertRaises(ModelCallRefused) as err:
                 router.execute(_ctx(), request, call_id=call_id)
             self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
-                             ("invalid_request", "schema", True))
+                             ("invalid_request", reason, True))
         self.assertEqual((calls, events), ([], []))
         self.assertEqual(store.attribution("t_a").held_by_agent, {})
 
@@ -685,7 +712,10 @@ class FixRound1RouterTests(unittest.TestCase):
     def test_the_event_agent_id_comes_from_the_run_token_when_there_is_one(self) -> None:
         events: list = []
         router = MeteredGatewayRouter(meter=_meter(events), routes=ROUTES, transport=_transport(1, 1))
-        router.execute(_ctx(run_id="run_1"), _req(1, 1, agent_id="agent_spoofed"))
+        router.execute(_ctx(run_id="run_1"), _req(1, 1))
+        with self.assertRaises(ModelCallRefused) as err:  # slice 2: a body agent id beside a run token must match
+            router.execute(_ctx(run_id="run_1"), _req(1, 1, agent_id="agent_spoofed"))
+        self.assertEqual(err.exception.reason, "caller_mismatch")
         router.execute(_ctx(), _req(1, 1, agent_id="agent_body"))  # no run token: PLT-025 fallback, event only
         self.assertEqual([e["data"]["agent_id"] for e in events], [None, "agent_body"])
 

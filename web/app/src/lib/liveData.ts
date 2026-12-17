@@ -43,13 +43,18 @@ const MAX_WAIT = 300;
 /** Retry-After in whole seconds, at most five minutes. A date or text is not a wait the screen can honour. */
 const waitOf = (h: string | null) => (h !== null && /^\d{1,9}$/.test(h) ? Math.min(Number(h), MAX_WAIT) : undefined);
 
-/** True for this many seconds after `seconds` is set: the retry button waits out a Retry-After. */
+/** Whole seconds left of a wait, counted from a deadline so a hidden tab does not lag. */
 export function useCooldown(seconds: number | undefined) {
   const [left, setLeft] = useState(seconds ?? 0);
   useEffect(() => {
     setLeft(seconds ?? 0);
     if (!seconds) return;
-    const id = setInterval(() => setLeft((n) => (n <= 1 ? (clearInterval(id), 0) : n - 1)), 1000);
+    const end = Date.now() + seconds * 1000;
+    const id = setInterval(() => {
+      const n = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setLeft(n);
+      if (n === 0) clearInterval(id);
+    }, 250);
     return () => clearInterval(id);
   }, [seconds]);
   return left;

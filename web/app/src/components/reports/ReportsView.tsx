@@ -72,10 +72,16 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
   );
 }
 
-/** The retry button waits out a Retry-After, so a rate limit is not hammered. */
-function RetryButton(props: { wait?: number; label: string; onClick: () => void }) {
+/** The retry button waits out a Retry-After, so a rate limit is not hammered. A status line tells a screen reader the wait once. */
+export function RetryButton(props: { wait?: number; onClick: () => void }) {
+  const t = useTranslations('reports');
   const left = useCooldown(props.wait);
-  return <Button variant="secondary" disabled={left > 0} onClick={props.onClick}>{left > 0 ? `${props.label} (${left})` : props.label}</Button>;
+  return (
+    <>
+      {props.wait ? <p role="status" className={styles.muted}>{t('state.retryWait', { n: props.wait })}</p> : null}
+      <Button variant="secondary" disabled={left > 0} onClick={props.onClick}>{left > 0 ? t('state.retryIn', { n: left }) : t('state.retry')}</Button>
+    </>
+  );
 }
 
 /** A rejected call (network error, timeout) becomes the plain network error, so the screen never stays on loading. */
@@ -139,7 +145,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       return (
         <Alert tone="danger" title={t('errors.title')}>
           <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
-          <RetryButton wait={state.retryAfter} label={t('state.retry')} onClick={() => setAttempt((n) => n + 1)} />
+          <RetryButton wait={state.retryAfter} onClick={() => setAttempt((n) => n + 1)} />
         </Alert>
       );
     }

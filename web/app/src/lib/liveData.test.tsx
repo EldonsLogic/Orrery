@@ -14,7 +14,8 @@ import { messages } from '../i18n';
 import { createHttpReportsPort } from '../reports/httpPort';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
 import { reportMessages } from '../reports/messages';
-import { recentPeriods, useCooldown } from './liveData';
+import { recentPeriods } from './liveData';
+import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
 import type { SessionState } from './session';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +31,7 @@ const goodResult = async () => {
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -87,23 +89,23 @@ describe('reports over HTTP', () => {
   });
 });
 
-function RetryButtonProbe({ wait }: { wait: number }) {
-  const left = useCooldown(wait);
-  return <button disabled={left > 0}>retry</button>;
-}
-
 describe('retry button after a rate limit', () => {
-  it('waits out the Retry-After seconds, then lets the person try again', async () => {
+  it('shows the countdown disabled, then enabled after the wait', async () => {
     vi.useFakeTimers();
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
-    act(() => root!.render(<RetryButtonProbe wait={2} />));
-    const btn = () => host!.querySelector('button')!;
+    const rate = { ok: false as const, code: 'rate_limited', retryAfter: 3 };
+    const port = { list: async () => fixtureDefinitions, run: async () => rate };
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ReportsMessages><ReportsView port={port} /></ReportsMessages></NextIntlClientProvider>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const btn = () => [...host!.querySelectorAll('button')].find((b) => /Try again/.test(b.textContent ?? ''))!;
     expect(btn().disabled).toBe(true);
-    act(() => { vi.advanceTimersByTime(2000); });
+    expect(btn().textContent).toMatch(/Try again in 3 seconds/);
+    expect(host!.querySelector('[role="status"]')?.textContent).toMatch(/3 seconds/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
     expect(btn().disabled).toBe(false);
-    vi.useRealTimers();
+    expect(btn().textContent).toBe('Try again');
   });
 });
 

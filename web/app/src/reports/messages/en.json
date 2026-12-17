@@ -40,6 +40,8 @@
   "state": {
     "loading": "Loading the report",
     "retry": "Try again",
+    "retryWait": "You can try again in {n, plural, one {# second} other {# seconds}}.",
+    "retryIn": "Try again in {n, plural, one {# second} other {# seconds}}",
     "unknownLabel": "Unnamed figure",
     "noPeriods": "No periods are available to choose from yet."
   },

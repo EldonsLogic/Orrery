@@ -19,9 +19,10 @@ from .settings import (
     resolve_calendar_settings,
 )
 from .timezones import business_date, company_zone, to_local, to_utc
-from .working_days import WorkingDayCalendar
+from .working_days import ANNOUNCEMENT_MARGIN_DAYS, Unannounced, WorkingDayAnswer, WorkingDayCalendar
 
 __all__ = [
+    "ANNOUNCEMENT_MARGIN_DAYS",
     "Announcement",
     "CalendarSettingsError",
     "CompanyCalendarSettings",
@@ -32,6 +33,8 @@ __all__ = [
     "HolidayRule",
     "RamadanRange",
     "ReducedPeriod",
+    "Unannounced",
+    "WorkingDayAnswer",
     "WorkingDayCalendar",
     "WorkingHours",
     "business_date",

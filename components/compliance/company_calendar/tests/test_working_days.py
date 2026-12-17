@@ -10,6 +10,7 @@ from pathlib import Path
 import unittest
 
 from components.compliance.company_calendar import (
+    ANNOUNCEMENT_MARGIN_DAYS,
     CalendarSettingsError,
     HolidayOverride,
     WorkingDayCalendar,
@@ -69,25 +70,25 @@ class Refusals(unittest.TestCase):
         self.code("unverified_holiday_rules", ae.count_working_days, D("2024-12-30"), D("2025-01-03"))
         self.code("unverified_holiday_rules", ae.previous_working_day, D("2025-01-01"))
         self.code("unverified_holiday_rules", ae.add_working_days, D("2025-01-06"), -3)  # 01-01 is New Year
-        self.assertTrue(ae.is_working_day(D("2025-01-02")))
-        self.assertEqual(ae.previous_working_day(D("2025-01-03")), D("2025-01-02"))  # fetch clamped at 2025-01-01
-        self.assertEqual(ae.add_working_days(D("2025-01-06"), -2), D("2025-01-02"))
+        self.assertTrue(ae.is_working_day(D("2025-01-02")).value)
+        self.assertEqual(ae.previous_working_day(D("2025-01-03")).value, D("2025-01-02"))  # fetch clamped at 2025-01-01
+        self.assertEqual(ae.add_working_days(D("2025-01-06"), -2).value, D("2025-01-02"))
         sa = sourced_only("SA")  # Saudi Eids sourced from 2020
         self.code("unverified_holiday_rules", sa.is_working_day, D("2019-12-31"))
-        self.assertTrue(sa.is_working_day(D("2020-01-01")))
+        self.assertTrue(sa.is_working_day(D("2020-01-01")).value)
 
     def test_uncovered_range_refuses(self):
         ae = working("AE")
         self.code("calendar_range", ae.is_working_day, D("2077-11-17"))
         self.code("calendar_range", ae.next_working_day, D("2077-11-16"))
-        self.assertEqual(ae.next_working_day(D("2077-11-15")), D("2077-11-16"))  # fetch clamped at the last day
+        self.assertEqual(ae.next_working_day(D("2077-11-15")).value, D("2077-11-16"))  # fetch clamped at the last day
         self.code("calendar_range", ae.add_working_days, D("2077-11-15"), 2)
         self.code("calendar_range", ae.add_working_days, D("2077-10-01"), 60)
         self.code("calendar_range", ae.count_working_days, D("2077-11-01"), D("2077-11-30"))
-        self.assertTrue(ae.is_working_day(D("2077-11-16")))  # Tuesday, last supported day
+        self.assertTrue(ae.is_working_day(D("2077-11-16")).value)  # Tuesday, last supported day
         eg = WorkingDayCalendar(settings("EG"), dataclasses.replace(calendar("EG"), rules=()))  # no source floor
         self.code("calendar_range", eg.previous_working_day, D("1945-12-05"))
-        self.assertEqual(eg.previous_working_day(D("1945-12-07")), D("1945-12-06"))  # Friday back to Thursday
+        self.assertEqual(eg.previous_working_day(D("1945-12-07")).value, D("1945-12-06"))  # Friday back to Thursday
 
     def test_mismatch_and_unclassified_week(self):
         self.code("calendar_mismatch", WorkingDayCalendar, settings("AE"), calendar("EG"))
@@ -109,7 +110,7 @@ class Refusals(unittest.TestCase):
                      for d in (D("2027-01-04") + timedelta(weeks=i) for i in range(60)) if d not in taken)
         ae = WorkingDayCalendar(mondays, dataclasses.replace(base, overrides=adds))  # every Monday off to 2028-02-21
         self.code("no_working_day", ae.next_working_day, D("2027-01-01"))
-        self.assertEqual(ae.next_working_day(D("2028-02-01")), D("2028-03-06"))  # 02-28 is Eid al-Fitr 1449
+        self.assertEqual(ae.next_working_day(D("2028-02-01")).value, D("2028-03-06"))  # 02-28 is Eid al-Fitr 1449
 
     def test_bad_arguments(self):
         ae = working("AE")
@@ -127,67 +128,179 @@ class WorkingDays(unittest.TestCase):
         for day, ae_works, sa_works in (("2027-04-02", True, False),  # Friday
                                         ("2027-04-03", False, False),  # Saturday
                                         ("2027-04-04", False, True)):  # Sunday
-            self.assertEqual(ae.is_working_day(D(day)), ae_works, day)
-            self.assertEqual(sa.is_working_day(D(day)), sa_works, day)
-        self.assertEqual(ae.next_working_day(D("2027-04-02")), D("2027-04-05"))
-        self.assertEqual(sa.next_working_day(D("2027-04-01")), D("2027-04-04"))
-        self.assertEqual(sa.previous_working_day(D("2027-04-04")), D("2027-04-01"))
+            self.assertEqual(ae.is_working_day(D(day)).value, ae_works, day)
+            self.assertEqual(sa.is_working_day(D(day)).value, sa_works, day)
+        self.assertEqual(ae.next_working_day(D("2027-04-02")).value, D("2027-04-05"))
+        self.assertEqual(sa.next_working_day(D("2027-04-01")).value, D("2027-04-04"))
+        self.assertEqual(sa.previous_working_day(D("2027-04-04")).value, D("2027-04-01"))
         eg = WorkingDayCalendar(settings("EG"), dataclasses.replace(calendar("EG"), rules=()))  # week only
-        self.assertEqual(eg.count_working_days(D("2027-04-01"), D("2027-04-07")), 5)
+        self.assertEqual(eg.count_working_days(D("2027-04-01"), D("2027-04-07")).value, 5)
 
     def test_holidays_subtracted(self):
         ae, sa = working("AE"), sourced_only("SA")
         # Eid al-Fitr 1448: AE Tue 03-09 to Thu 03-11, SA Tue 03-09 to Fri 03-12 (pinned tables)
-        self.assertEqual(ae.count_working_days(D("2027-03-08"), D("2027-03-12")), 2)
-        self.assertEqual(sa.count_working_days(D("2027-03-07"), D("2027-03-13")), 2)
-        self.assertEqual(ae.next_working_day(D("2027-03-08")), D("2027-03-12"))
-        self.assertEqual(sa.next_working_day(D("2027-03-08")), D("2027-03-14"))
-        self.assertEqual(ae.add_working_days(D("2027-03-05"), 2), D("2027-03-12"))
-        self.assertEqual(ae.add_working_days(D("2027-03-12"), -2), D("2027-03-05"))
+        self.assertEqual(ae.count_working_days(D("2027-03-08"), D("2027-03-12")).value, 2)
+        self.assertEqual(sa.count_working_days(D("2027-03-07"), D("2027-03-13")).value, 2)
+        self.assertEqual(ae.next_working_day(D("2027-03-08")).value, D("2027-03-12"))
+        self.assertEqual(sa.next_working_day(D("2027-03-08")).value, D("2027-03-14"))
+        self.assertEqual(ae.add_working_days(D("2027-03-05"), 2).value, D("2027-03-12"))
+        self.assertEqual(ae.add_working_days(D("2027-03-12"), -2).value, D("2027-03-05"))
 
     def test_holiday_on_a_weekend_is_not_moved(self):
         ae = working("AE")  # u.ae: no holiday moves off a weekend; New Year 2028 is a Saturday
-        self.assertEqual(ae.count_working_days(D("2027-12-27"), D("2028-01-02")), 5)
-        self.assertTrue(ae.is_working_day(D("2028-01-03")))
+        self.assertEqual(ae.count_working_days(D("2027-12-27"), D("2028-01-02")).value, 5)
+        self.assertTrue(ae.is_working_day(D("2028-01-03")).value)
         # Arafat Day 1448 is a Saturday and Eid al-Adha starts on a Sunday: only Mon 05-17 and Tue 05-18 drop
-        self.assertEqual(ae.count_working_days(D("2027-05-15"), D("2027-05-21")), 3)
+        self.assertEqual(ae.count_working_days(D("2027-05-15"), D("2027-05-21")).value, 3)
 
     def test_year_boundary(self):
         ae = working("AE")  # New Year 2027 is a Friday, a working weekday in the UAE
-        self.assertFalse(ae.is_working_day(D("2027-01-01")))
-        self.assertEqual(ae.next_working_day(D("2026-12-31")), D("2027-01-04"))
-        self.assertEqual(ae.previous_working_day(D("2027-01-04")), D("2026-12-31"))
-        self.assertEqual(ae.count_working_days(D("2026-12-28"), D("2027-01-08")), 9)
-        self.assertEqual(ae.add_working_days(D("2027-12-30"), 2), D("2028-01-03"))
-        self.assertEqual(ae.add_working_days(D("2028-01-03"), -2), D("2027-12-30"))
+        self.assertFalse(ae.is_working_day(D("2027-01-01")).value)
+        self.assertEqual(ae.next_working_day(D("2026-12-31")).value, D("2027-01-04"))
+        self.assertEqual(ae.previous_working_day(D("2027-01-04")).value, D("2026-12-31"))
+        self.assertEqual(ae.count_working_days(D("2026-12-28"), D("2027-01-08")).value, 9)
+        self.assertEqual(ae.add_working_days(D("2027-12-30"), 2).value, D("2028-01-03"))
+        self.assertEqual(ae.add_working_days(D("2028-01-03"), -2).value, D("2027-12-30"))
 
     def test_long_steps_cross_chunks(self):
         ae = working("AE")
-        self.assertEqual(ae.add_working_days(D("2026-12-31"), 250),
-                         ae.add_working_days(ae.add_working_days(D("2026-12-31"), 100), 150))
-        end = ae.add_working_days(D("2026-12-31"), 250)
-        self.assertEqual(ae.count_working_days(D("2027-01-01"), end), 250)
-        self.assertEqual(ae.add_working_days(end, -250), D("2026-12-31"))
-        self.assertEqual(ae.count_working_days(D("2027-01-01"), D("2027-12-31")),
+        self.assertEqual(ae.add_working_days(D("2026-12-31"), 250).value,
+                         ae.add_working_days(ae.add_working_days(D("2026-12-31"), 100).value, 150).value)
+        end = ae.add_working_days(D("2026-12-31"), 250).value
+        self.assertEqual(ae.count_working_days(D("2027-01-01"), end).value, 250)
+        self.assertEqual(ae.add_working_days(end, -250).value, D("2026-12-31"))
+        self.assertEqual(ae.count_working_days(D("2027-01-01"), D("2027-12-31")).value,
                          261 - 8)  # 261 weekdays; holidays on weekdays: 01-01, Fitr 3, Adha 2, 12-02 and 12-03
 
     def test_company_override_moves_a_holiday(self):
         moved = working("AE", overrides=[{"action": "move", "date": "2026-12-03", "movedTo": "2026-12-07"}])
-        self.assertTrue(moved.is_working_day(D("2026-12-03")))
-        self.assertFalse(moved.is_working_day(D("2026-12-07")))
-        self.assertEqual(moved.next_working_day(D("2026-12-01")), D("2026-12-03"))
-        self.assertEqual(moved.count_working_days(D("2026-11-30"), D("2026-12-11")), 8)
+        self.assertTrue(moved.is_working_day(D("2026-12-03")).value)
+        self.assertFalse(moved.is_working_day(D("2026-12-07")).value)
+        self.assertEqual(moved.next_working_day(D("2026-12-01")).value, D("2026-12-03"))
+        self.assertEqual(moved.count_working_days(D("2026-11-30"), D("2026-12-11")).value, 8)
         removed = working("AE", overrides=[{"action": "remove", "date": "2027-01-01"}])
-        self.assertTrue(removed.is_working_day(D("2027-01-01")))
+        self.assertTrue(removed.is_working_day(D("2027-01-01")).value)
 
     def test_announced_moon_sighting_moves_a_holiday(self):
         entry = {"holidayId": "eid_al_fitr", "occurrenceYear": 1448, "dates": ["2027-03-10", "2027-03-11",
                  "2027-03-12"], "announcedOn": "2027-03-08", "sourceUrl": "https://example.test/announcement",
                  "accessed": "2027-03-08"}  # synthetic: one day later than computed
         ae = working("AE", announced=[entry])
-        self.assertTrue(ae.is_working_day(D("2027-03-09")))
-        self.assertFalse(ae.is_working_day(D("2027-03-12")))
-        self.assertEqual(ae.next_working_day(D("2027-03-09")), D("2027-03-15"))
+        self.assertTrue(ae.is_working_day(D("2027-03-09")).value)
+        self.assertFalse(ae.is_working_day(D("2027-03-12")).value)
+        self.assertEqual(ae.next_working_day(D("2027-03-09")).value, D("2027-03-15"))
+
+
+def synthetic_announcement(holiday_id: str, year: int, dates: list[str], announced_on: str) -> dict:
+    """A pack `announcedDates` entry built in the test only; the URL is not a real source. The dates used below copy
+    the #815 reviewer's reports (search-result titles, press reports): UNVERIFIED, test data, not pack data."""
+    return {"holidayId": holiday_id, "occurrenceYear": year, "dates": dates, "announcedOn": announced_on,
+            "sourceUrl": "https://example.test/announcement", "accessed": announced_on}
+
+
+class Provisional(unittest.TestCase):
+    """Review H1 (#815): an answer that rests on holiday dates the pack has no announcement for is provisional
+    (partner decision 2 A). The 2025 days below are the review's table: the shipped UAE pack has no 2025
+    announcements, so each answer must be marked, whatever the official dates turn out to be (the review's sources
+    are search-result titles and press reports, not checked here)."""
+
+    def ids(self, answer) -> set[tuple[str, int]]:
+        return {(u.holiday_id, u.occurrence_year) for u in answer.unannounced}
+
+    def test_review_table_days_are_provisional(self):
+        ae = working("AE")
+        for day, works, reason in (("2025-12-01", True, ("national_day", 2025)),  # Gregorian rule, ordinary day
+                                   ("2025-12-03", False, ("national_day", 2025)),
+                                   ("2025-09-05", True, ("prophet_birthday", 1447)),
+                                   ("2025-09-04", False, ("prophet_birthday", 1447)),
+                                   ("2025-06-27", True, ("islamic_new_year", 1447)),
+                                   ("2025-06-26", False, ("islamic_new_year", 1447))):
+            answer = ae.is_working_day(D(day))
+            self.assertEqual(answer.value, works, day)  # today's computed answer, not a claim about the official one
+            self.assertTrue(answer.provisional, day)
+            self.assertIn(reason, self.ids(answer), day)
+        nxt = ae.next_working_day(D("2025-11-28"))
+        self.assertEqual(nxt.value, D("2025-12-01"))
+        self.assertTrue(nxt.provisional)  # never a plain 2025-12-01
+        self.assertEqual(self.ids(nxt), {("national_day", 2025)})
+        self.assertEqual(nxt.unannounced[0].computed, (D("2025-12-02"), D("2025-12-03")))
+        self.assertTrue(ae.count_working_days(D("2025-11-24"), D("2025-12-05")).provisional)
+        self.assertTrue(ae.previous_working_day(D("2025-12-04")).provisional)
+        self.assertTrue(ae.add_working_days(D("2025-11-28"), 3).provisional)
+
+    def test_gregorian_rule_is_provisional_too(self):
+        answer = working("AE").is_working_day(D("2026-01-02"))  # day after New Year 2026
+        self.assertTrue(answer.value)
+        self.assertEqual(self.ids(answer), {("new_year", 2026)})
+
+    def test_margin_edges(self):
+        ae = working("AE")  # National Day 2025 computed Tue 12-02 to Wed 12-03; no other rule near
+        self.assertEqual(ANNOUNCEMENT_MARGIN_DAYS, 7)
+        self.assertTrue(ae.is_working_day(D("2025-11-25")).provisional)  # 7 days before 12-02
+        self.assertFalse(ae.is_working_day(D("2025-11-24")).provisional)  # 8 days before
+        self.assertTrue(ae.is_working_day(D("2025-12-10")).provisional)  # 7 days after 12-03
+        self.assertFalse(ae.is_working_day(D("2025-12-11")).provisional)
+
+    def test_far_from_any_holiday_is_plain(self):
+        ae = working("AE")
+        self.assertEqual(ae.is_working_day(D("2025-10-15")), ae.is_working_day(D("2025-10-15")))
+        plain = (ae.is_working_day(D("2025-10-15")), ae.count_working_days(D("2025-10-13"), D("2025-10-17")),
+                 ae.next_working_day(D("2025-10-16")), ae.add_working_days(D("2025-10-13"), 4))
+        self.assertEqual([a.value for a in plain], [True, 5, D("2025-10-17"), D("2025-10-17")])
+        for answer in plain:
+            self.assertFalse(answer.provisional)
+            self.assertEqual(answer.unannounced, ())
+
+    def test_step_rests_only_on_the_days_it_walked(self):
+        ae = working("AE")  # the 31-day fetch reaches National Day 2025; the answer does not
+        nxt = ae.next_working_day(D("2025-11-21"))  # Fri: walks Sat 11-22 to Mon 11-24
+        self.assertEqual((nxt.value, nxt.provisional), (D("2025-11-24"), False))
+        prev = ae.previous_working_day(D("2025-12-15"))  # Mon: walks back Sun 12-14 to Fri 12-12
+        self.assertEqual((prev.value, prev.provisional), (D("2025-12-12"), False))
+
+    def test_announced_occurrence_is_settled(self):
+        national = synthetic_announcement("national_day", 2025, ["2025-12-01", "2025-12-02"], "2025-11-17")
+        ae = working("AE", announced=[national])
+        nxt = ae.next_working_day(D("2025-11-28"))
+        self.assertEqual((nxt.value, nxt.provisional), (D("2025-12-03"), False))
+        self.assertFalse(ae.is_working_day(D("2025-12-01")).value)
+        prophet = synthetic_announcement("prophet_birthday", 1447, ["2025-09-05"], "2025-08-26")
+        ae = working("AE", announced=[prophet])
+        answer = ae.is_working_day(D("2025-09-04"))
+        self.assertEqual((answer.value, answer.provisional), (True, False))
+
+    def test_company_override_does_not_clear_the_marker(self):
+        moved = working("AE", overrides=[{"action": "move", "date": "2026-12-03", "movedTo": "2026-12-07"}])
+        answer = moved.is_working_day(D("2026-12-03"))
+        self.assertTrue(answer.value)
+        self.assertEqual(self.ids(answer), {("national_day", 2026)})
+
+    def test_answer_is_not_a_plain_value(self):
+        answer = working("AE").is_working_day(D("2025-10-15"))
+        with self.assertRaises(TypeError):
+            bool(answer)
+        with self.assertRaises(TypeError):
+            if answer:
+                pass
+        with self.assertRaises(TypeError):
+            answer == True  # noqa: E712
+        with self.assertRaises(TypeError):
+            working("AE").next_working_day(D("2025-10-16")) == D("2025-10-17")
+
+
+class StaleOverride(unittest.TestCase):
+    """Review L3: a stale company override on a day the step does not need must not refuse it."""
+
+    def test_only_a_needed_day_refuses(self):
+        ae = working("AE", overrides=[{"action": "remove", "date": "2026-12-15"}])  # Tue 12-15 is no holiday
+        self.assertEqual(ae.next_working_day(D("2026-12-07")).value, D("2026-12-08"))
+        self.assertEqual(ae.previous_working_day(D("2026-12-20")).value, D("2026-12-18"))
+        self.assertEqual(ae.add_working_days(D("2026-12-07"), 5).value, D("2026-12-14"))
+        for fn, args in ((ae.next_working_day, (D("2026-12-14"),)), (ae.add_working_days, (D("2026-12-07"), 6)),
+                         (ae.previous_working_day, (D("2026-12-16"),)), (ae.is_working_day, (D("2026-12-15"),))):
+            with self.assertRaises(CalendarSettingsError) as ctx:
+                fn(*args)
+            self.assertEqual(ctx.exception.code, "holiday_override_target_missing")
 
 
 if __name__ == "__main__":

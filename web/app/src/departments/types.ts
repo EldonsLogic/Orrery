@@ -26,7 +26,7 @@ export type DepartmentHome = {
   recent: ReadonlyArray<RecentRecord>;
 };
 
-export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' | 'denied' | 'other' | 'network' };
+export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' | 'DEP-003' | 'bad_request' | 'rate_limited' | 'denied' | 'other' | 'network'; retryAfter?: number };
 
 /** The only way the screens reach a department home. Sample data or HTTP (httpPort.ts). */
 export interface DepartmentsPort {

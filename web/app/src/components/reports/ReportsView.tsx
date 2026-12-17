@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Button, Card, Select, Spinner, Table } from '../../ui';
-import { useCooldown } from '../../lib/liveData';
+import { Alert, Card, Select, Spinner, Table } from '../../ui';
+import { failureOf, type ListFailure } from '../../lib/liveData';
+import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
 import { reportMessages } from '../../reports/messages';
@@ -72,25 +73,16 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
   );
 }
 
-/** The retry button waits out a Retry-After, so a rate limit is not hammered. A status line tells a screen reader the wait once. */
-export function RetryButton(props: { wait?: number; onClick: () => void }) {
-  const t = useTranslations('reports');
-  const left = useCooldown(props.wait);
-  return (
-    <>
-      {props.wait ? <p role="status" className={styles.muted}>{t('state.retryWait', { n: props.wait })}</p> : null}
-      <Button variant="secondary" disabled={left > 0} onClick={props.onClick}>{left > 0 ? t('state.retryIn', { n: left }) : t('state.retry')}</Button>
-    </>
-  );
-}
-
 /** A rejected call (network error, timeout) becomes the plain network error, so the screen never stays on loading. */
 export const runReport = (port: ReportsPort, id: string, params: ReportParams): Promise<RunAnswer> =>
   port.run(id, params).catch((): RunAnswer => ({ ok: false, code: 'network' }));
 
-/** Null means the list could not be read. */
-export const listReports = (port: ReportsPort): Promise<ReadonlyArray<ReportDefinition> | null> =>
-  port.list().catch(() => null);
+/** The retry button of the reports catalogue: see `components/RetryButton.tsx`. */
+export const RetryButton = (props: { wait?: number; onClick: () => void }) => <Retry ns="reports" className={styles.muted} {...props} />;
+
+/** Null means the list could not be read; `onFail` gets the reason (code and wait). */
+export const listReports = (port: ReportsPort, onFail?: (f: ListFailure) => void): Promise<ReadonlyArray<ReportDefinition> | null> =>
+  port.list().catch((e: unknown) => { onFail?.(failureOf(e)); return null; });
 
 type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string; retryAfter?: number };
 
@@ -108,16 +100,17 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const [period, setPeriod] = useState(periods[0]?.period ?? '');
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [listFailed, setListFailed] = useState(false);
+  const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
   const periodId = useId();
 
   useEffect(() => {
     let live = true;
-    setListFailed(false);
-    listReports(port).then((d) => {
+    setListFailed(null);
+    let why: ListFailure = { code: 'network' };
+    listReports(port, (f) => { why = f; }).then((d) => {
       if (!live) return;
-      if (d === null) { setListFailed(true); return; }
+      if (d === null) { setListFailed(why); return; }
       setDefs(d);
       setSelected((s) => s ?? d[0]?.id ?? null);
     });
@@ -161,8 +154,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       </div>
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
-          <p>{t('list.error')}</p>
-          <Button variant="secondary" onClick={() => setListAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+          <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'list.error')}</p>
+          <RetryButton wait={listFailed.retryAfter} onClick={() => setListAttempt((n) => n + 1)} />
         </Alert>
       ) : defs && defs.length === 0 ? (
         <Alert tone="info" title={t('list.empty')} />

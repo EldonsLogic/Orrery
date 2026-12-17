@@ -7,6 +7,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { DepartmentsMessages, DepartmentsView } from '../components/departments/DepartmentsView';
 import { createHttpDepartmentsPort } from '../departments/httpPort';
 import { fixtureHomes } from '../departments/fixture';
 import { departmentMessages } from '../departments/messages';
@@ -14,7 +15,9 @@ import { messages } from '../i18n';
 import { createHttpReportsPort } from '../reports/httpPort';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
 import { reportMessages } from '../reports/messages';
-import { recentPeriods } from './liveData';
+import { ListRefused, recentPeriods } from './liveData';
+import type { DepartmentsPort, HomeAnswer } from '../departments/types';
+import type { ReportsPort } from '../reports/types';
 import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
 import type { SessionState } from './session';
 
@@ -89,23 +92,93 @@ describe('reports over HTTP', () => {
   });
 });
 
+const mountAt = async (el: ReactElement) => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(el));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+};
+const inReports = (port: ReportsPort, locale: 'en' | 'ar' = 'en') => (
+  <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC"><ReportsMessages><ReportsView port={port} /></ReportsMessages></NextIntlClientProvider>
+);
+const inDepartments = (port: DepartmentsPort, locale: 'en' | 'ar' = 'en') => (
+  <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC"><DepartmentsMessages><DepartmentsView port={port} department="sales" /></DepartmentsMessages></NextIntlClientProvider>
+);
+const retryBtn = (label: RegExp) => [...host!.querySelectorAll('button')].find((b) => label.test(b.textContent ?? ''))!;
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
 describe('retry button after a rate limit', () => {
-  it('shows the countdown disabled, then enabled after the wait', async () => {
+  const rate = { ok: false as const, code: 'rate_limited', retryAfter: 3 };
+  it('keeps the button label fixed, ticks only in a timer that is not announced, and clears the line after the wait', async () => {
     vi.useFakeTimers();
-    host = document.createElement('div');
-    document.body.append(host);
-    root = createRoot(host);
-    const rate = { ok: false as const, code: 'rate_limited', retryAfter: 3 };
-    const port = { list: async () => fixtureDefinitions, run: async () => rate };
-    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ReportsMessages><ReportsView port={port} /></ReportsMessages></NextIntlClientProvider>));
-    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-    const btn = () => [...host!.querySelectorAll('button')].find((b) => /Try again/.test(b.textContent ?? ''))!;
-    expect(btn().disabled).toBe(true);
-    expect(btn().textContent).toMatch(/Try again in 3 seconds/);
-    expect(host!.querySelector('[role="status"]')?.textContent).toMatch(/3 seconds/);
-    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
-    expect(btn().disabled).toBe(false);
-    expect(btn().textContent).toBe('Try again');
+    await mountAt(inReports({ list: async () => fixtureDefinitions, run: async () => rate }));
+    expect(retryBtn(/Try again/).disabled).toBe(true);
+    expect(retryBtn(/Try again/).textContent).toBe('Try again');
+    const status = () => host!.querySelector('[role="alert"] [role="status"]');
+    const timer = () => host!.querySelector('[role="timer"]');
+    expect(status()?.textContent).toMatch(/in 3 seconds/);
+    expect(timer()?.getAttribute('aria-live')).toBe('off');
+    expect(timer()?.textContent).toMatch(/Try again in 3 seconds/);
+    // Nothing in the live regions (alert, status) changes while the seconds tick.
+    const live = () => [...host!.querySelectorAll('[role="alert"], [role="status"]')].map((n) => (n.querySelector('[role="timer"]') ? n.textContent!.replace(timer()!.textContent!, '') : n.textContent));
+    const before = live();
+    await tick(1100);
+    expect(timer()?.textContent).toMatch(/Try again in 2 seconds/);
+    expect(live()).toEqual(before);
+    await tick(2500);
+    expect(retryBtn(/Try again/).disabled).toBe(false);
+    expect(status()).toBeNull();
+    expect(timer()).toBeNull();
+  });
+  it('waits on the reports list too, and sends no request while waiting', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 'rate_limited' }), { status: 429, headers: { 'retry-after': '30' } }));
+    const port = createHttpReportsPort({ fetch });
+    await mountAt(inReports(port));
+    expect(host!.textContent).toMatch(/Too many requests/);
+    expect(host!.textContent).not.toMatch(/Check your connection/);
+    expect(retryBtn(/Try again/).disabled).toBe(true);
+    for (let i = 0; i < 3; i++) await act(async () => retryBtn(/Try again/).click());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await tick(30_500);
+    await act(async () => retryBtn(/Try again/).click());
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('a 429 in the gateway shape is still a rate limit; a long Retry-After is capped', async () => {
+    const run = (headers: Record<string, string>) =>
+      createHttpReportsPort({ fetch: vi.fn(async () => new Response(JSON.stringify({ error: { message: 'x' } }), { status: 429, headers })) }).run('monthly_sales', params);
+    expect(await run({ 'retry-after': '9999999999' })).toEqual({ ok: false, code: 'rate_limited', retryAfter: 300 });
+    expect(await run({})).toEqual({ ok: false, code: 'rate_limited' });
+  });
+  it('shows the departments list and home failures in plain Arabic and English, with the wait', async () => {
+    vi.useFakeTimers();
+    for (const locale of ['en', 'ar'] as const) {
+      const m = departmentMessages[locale].errors;
+      const home = (r: HomeAnswer): DepartmentsPort => ({ list: async () => ['sales'], home: async () => r });
+      await mountAt(inDepartments(home({ ok: false, code: 'rate_limited', retryAfter: 4 }), locale));
+      expect(host!.textContent).toContain(m.rate_limited);
+      expect(host!.querySelector('[role="timer"]')).not.toBeNull();
+      expect(host!.querySelector('button[disabled]')).not.toBeNull();
+      act(() => root!.unmount()); host!.remove();
+      for (const code of ['bad_request', 'DEP-003'] as const) {
+        await mountAt(inDepartments(home({ ok: false, code }), locale));
+        expect(host!.textContent).toContain(m[code]);
+        expect(host!.textContent).not.toContain(m.other);
+        expect(host!.querySelector('button[disabled]')).toBeNull();
+        act(() => root!.unmount()); host!.remove();
+      }
+      const listFail: DepartmentsPort = { list: () => Promise.reject(new ListRefused('rate_limited', 5)), home: async () => ({ ok: false, code: 'other' }) };
+      await mountAt(inDepartments(listFail, locale));
+      expect(host!.textContent).toContain(m.rate_limited);
+      expect(host!.querySelector('button[disabled]')).not.toBeNull();
+      act(() => root!.unmount()); host!.remove();
+    }
+  });
+  it('the department adapter keeps DEP-003 and passes Retry-After on a list', async () => {
+    expect(await createHttpDepartmentsPort({ fetch: reply({ code: 'DEP-003' }, 503) }).home('sales')).toEqual({ ok: false, code: 'DEP-003' });
+    const f = vi.fn(async () => new Response(JSON.stringify({ code: 'rate_limited' }), { status: 429, headers: { 'retry-after': '7' } }));
+    await expect(createHttpDepartmentsPort({ fetch: f }).list()).rejects.toMatchObject({ code: 'rate_limited', retryAfter: 7 });
   });
 });
 

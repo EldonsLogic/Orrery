@@ -30,7 +30,7 @@ export function createHttpReportsPort(opts: HttpOptions = {}): ReportsPort {
     async list() {
       const a = await requestJson(REPORTS_PATH, opts, CODES);
       if (a.ok && isObject(a.body) && listOf(a.body.reports, isDefinition)) return a.body.reports;
-      throw new ListRefused(a.ok ? 'other' : a.code);
+      throw new ListRefused(a.ok ? 'other' : a.code, a.ok ? undefined : a.retryAfter);
     },
     async run(reportId, { period, as_of }) {
       // The currency is the tenant's, chosen by the server: it is not sent.

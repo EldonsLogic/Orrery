@@ -9,7 +9,7 @@ Plan IDs: INF-001
 Recorded the partner's hosting choice as a Proposed decision record, ADR-0129 (Google Cloud primary, Azure for UAE tenants and as fallback, Egypt open), with the conditions that must be met before any real customer data.
 
 ## Partner's words (verbatim)
-- 2026-12-17, about 15:00Z, relayed by the partner's coordinator thread: "hosting A"
+- 2026-12-17, relayed by the partner's coordinator thread: "hosting A"
 - The card it answered (option A, as given in the coordinator's brief): Google Cloud primary (Dammam me-central2 for Saudi Arabia, Doha me-central1 for Qatar), Microsoft Azure as fallback and Azure UAE North for UAE tenants (Google has no UAE region), Egypt still open (Huawei Cairo or a local quote).
 - "A" here is the coordinator's card of 2026-12-17, not option A of card 1 in `docs/architecture/hosting-shortlist.md` (which was Azure).
 - Eldon has not reviewed or agreed to this record. His line-by-line review is pending.

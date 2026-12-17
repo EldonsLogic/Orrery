@@ -34,6 +34,7 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
         confirm: null,
         clarifyKey: null,
         errorCode: null,
+        retryAfter: undefined,
         messages: [...s.messages, { id: a.id, role: 'user', text, streaming: false }],
       };
     }
@@ -87,7 +88,7 @@ function onEvent(s: ChatState, e: ChatEvent): ChatState {
     case 'abstain':
       return { ...s, clarifyKey: e.clarifyKey };
     case 'run_error':
-      return { ...s, errorCode: e.code, run: 'idle', confirm: null, messages: s.messages.map((m) => ({ ...m, streaming: false })) };
+      return { ...s, errorCode: e.code, retryAfter: e.retryAfter, run: 'idle', confirm: null, messages: s.messages.map((m) => ({ ...m, streaming: false })) };
     case 'run_finished':
       // A run that ends on an interrupt keeps its confirm card; anything else closes the run.
       return { ...s, run: 'idle', messages: s.messages.map((m) => ({ ...m, streaming: false })), confirm: e.outcome === 'cancelled' ? null : s.confirm };

@@ -11,6 +11,10 @@ import styles from './Chat.module.css';
 export type ComposerProps = {
   mode: ChatMode;
   running: boolean;
+  /** A rate-limit wait is running (SEC-009): the person can keep typing but not send. */
+  hold?: boolean;
+  /** The wait the server asked for, in seconds; named once in the status line. */
+  waitSeconds?: number;
   onMode: (m: ChatMode) => void;
   onSend: (text: string) => boolean;
   onCancel: () => void;
@@ -23,7 +27,7 @@ const COUNT_FROM = Math.floor(MAX_MESSAGE_LENGTH * 0.9);
  * The composer, docked at the bottom of the chat in the glass material: the message box with the mode and the send (or
  * stop) button inside it, the active mode explained underneath. Enter sends, Shift+Enter is a new line, IME-safe.
  */
-export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ mode, running, onMode, onSend, onCancel }, ref) {
+export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ mode, running, hold = false, waitSeconds, onMode, onSend, onCancel }, ref) {
   const t = useTranslations('chat.composer');
   const tm = useTranslations('chat.mode');
   const [text, setText] = useState('');
@@ -36,8 +40,14 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     el.style.blockSize = 'auto';
     el.style.blockSize = `${el.scrollHeight}px`;
   }, [text]);
+  // A polite status names the wait when it starts and says so when it ends (not every second).
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (hold) setWaited(true);
+  }, [hold]);
+  const status = hold ? t('wait', { seconds: waitSeconds ?? 0 }) : waited ? t('ready') : '';
   const submit = () => {
-    if (!running && onSend(text)) setText('');
+    if (!running && !hold && onSend(text)) setText('');
   };
   return (
     <form
@@ -108,7 +118,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
                 <VisuallyHidden>{t('cancel')}</VisuallyHidden>
               </Button>
             ) : (
-              <Button type="submit" size="sm" className={styles.sendButton} disabled={!text.trim()}>
+              <Button type="submit" size="sm" className={styles.sendButton} disabled={hold || !text.trim()} aria-describedby={hold ? 'chat-send-status' : undefined}>
                 <Icon name="arrowUp" />
                 <VisuallyHidden>{t('send')}</VisuallyHidden>
               </Button>
@@ -120,6 +130,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         <span id="chat-mode-description">{tm(`${mode}.description`)}</span>
         <span id="chat-input-hint" className={styles.keyHint}>
           {t('hint')}
+        </span>
+        <span id="chat-send-status" role="status" className={styles.srOnly}>
+          {status}
         </span>
         <VisuallyHidden id="chat-mode-hint">{tm('hint')}</VisuallyHidden>
       </p>

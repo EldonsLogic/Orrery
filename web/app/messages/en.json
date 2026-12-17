@@ -1827,7 +1827,9 @@
       "send": "Send",
       "cancel": "Stop",
       "count": "{used} of {max}",
-      "placeholderShort": "Ask a question"
+      "placeholderShort": "Ask a question",
+      "wait": "Too many requests. You can send again in {seconds, plural, one {# second} other {# seconds}}.",
+      "ready": "You can send again."
     },
     "stream": {
       "working": "Seshna is working",

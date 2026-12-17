@@ -11,6 +11,8 @@ const ID = /^[A-Za-z0-9_\-:.]{1,128}$/;
 const TOOL = /^[a-z][a-z0-9_]{0,47}(\.[a-z][a-z0-9_]{0,47}){1,3}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID.test(v);
+/** The chat limiter's refusals (SEC-009, catalog codes) shown with the screen's own rate-limit and unavailable texts. */
+const CHAT_CODE: Record<string, string> = { chat_rate_limited: 'rate_limited', chat_limit_unavailable: 'unavailable' };
 
 export const MAX_TEXT_PER_RUN = 200_000;
 export const MAX_MESSAGES = 200;
@@ -67,7 +69,8 @@ export class AguiMapper {
       case 'RUN_ERROR': {
         this.ended = true;
         // The message is never shown: only our own code selects a translated text.
-        const code = typeof e.code === 'string' && CODE.test(e.code) ? e.code : 'unknown';
+        const raw = typeof e.code === 'string' && CODE.test(e.code) ? e.code : 'unknown';
+        const code = Object.hasOwn(CHAT_CODE, raw) ? CHAT_CODE[raw] : raw;
         return { events: [{ type: 'run_error', code }], terminal: true };
       }
       case 'TEXT_MESSAGE_START':

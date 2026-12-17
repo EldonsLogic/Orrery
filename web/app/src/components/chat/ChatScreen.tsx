@@ -23,7 +23,7 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
  */
 export function ChatScreen({ port, roles }: ChatScreenProps) {
   const t = useTranslations('chat');
-  const { state, send, cancel, respond, setMode } = useChat(port);
+  const { state, wait, send, cancel, respond, setMode } = useChat(port);
   const running = state.run !== 'idle';
   const keys = suggestionKeys(roles);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -99,7 +99,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
       </div>
       <div className={styles.dock}>
-        <Composer ref={input} mode={state.mode} running={running} onMode={setMode} onSend={send} onCancel={cancel} />
+        <Composer ref={input} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>
     </section>
   );

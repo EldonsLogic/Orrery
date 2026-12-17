@@ -1,4 +1,5 @@
 import { AguiMapper } from './aguiEvents';
+import { MAX_WAIT } from './events';
 import { SseError, SseParser } from './sse';
 import type { ChatEvent, ChatPort, ConfirmDecision, SendRequest } from './types';
 
@@ -8,7 +9,8 @@ import type { ChatEvent, ChatPort, ConfirmDecision, SendRequest } from './types'
  * - Confirmation answers and approvals are never sent over this port; approvals are decided at the approval
  *   endpoint by an authenticated call (ADR-0044 item 2), so `respond` sends nothing.
  * - A broken stream is never replayed (a replay could repeat a write); only a refused connect (503, 429)
- *   is retried, a bounded number of times. After that the user can send again.
+ *   is retried, a bounded number of times. After that the user can send again. A 429 with a Retry-After in whole
+ *   seconds is not retried: the wait (at most five minutes) goes to the screen, which holds the send button (SEC-009).
  */
 export const AGENT_STREAM_PATH = '/v1/agent/stream';
 
@@ -27,6 +29,11 @@ export type AguiPortOptions = {
 
 const STATUS_CODE: Record<number, string> = { 400: 'invalid_request', 413: 'invalid_request', 401: 'forbidden', 403: 'forbidden', 429: 'rate_limited' };
 const RETRYABLE = new Set([429, 503]);
+/** Retry-After of a 429 in whole seconds, capped at five minutes; a date, text or zero is not a wait (as `lib/liveData.ts`). */
+const waitOf = (res: Response): number | undefined => {
+  const h = res.status === 429 ? res.headers.get('retry-after') : null;
+  return h !== null && /^\d{1,20}$/.test(h) && Number(h) > 0 ? Math.min(Number(h), MAX_WAIT) : undefined;
+};
 
 const defaultId = (): string => `c${globalThis.crypto.randomUUID()}`;
 
@@ -91,14 +98,15 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
           credentials: 'omit',
           redirect: 'error',
         });
-        if (!RETRYABLE.has(res.status) || attempt >= maxRetries) break;
+        if (!RETRYABLE.has(res.status) || waitOf(res) !== undefined || attempt >= maxRetries) break;
         await res.body?.cancel().catch(() => undefined);
         await sleep(400 * 2 ** attempt);
         if (abort.signal.aborted) throw new DOMException('aborted', 'AbortError');
       }
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
-        return finish({ type: 'run_error', code: STATUS_CODE[res.status] ?? 'unavailable' });
+        const retryAfter = waitOf(res);
+        return finish({ type: 'run_error', code: STATUS_CODE[res.status] ?? 'unavailable', ...(retryAfter ? { retryAfter } : {}) });
       }
       const type = res.headers.get('content-type') ?? '';
       if (!type.toLowerCase().startsWith('text/event-stream') || !res.body) {

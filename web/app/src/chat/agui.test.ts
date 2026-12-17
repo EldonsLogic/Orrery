@@ -119,6 +119,10 @@ describe('AguiMapper', () => {
     expect(JSON.stringify(e)).not.toMatch(/Traceback/);
     expect(run([started, { type: 'RUN_ERROR', message: 'x', code: '<script>' }])[1]).toEqual({ type: 'run_error', code: 'unknown' });
   });
+  it('shows the chat limiter refusals (SEC-009) with the rate-limit and unavailable texts', () => {
+    expect(run([started, { type: 'RUN_ERROR', message: 'wait 2 minutes', code: 'chat_rate_limited' }])[1]).toEqual({ type: 'run_error', code: 'rate_limited' });
+    expect(run([started, { type: 'RUN_ERROR', message: 'x', code: 'chat_limit_unavailable' }])[1]).toEqual({ type: 'run_error', code: 'unavailable' });
+  });
   it('ignores events after the terminal one and caps text per run', () => {
     expect(run([started, finished, { type: 'TEXT_MESSAGE_START', messageId: 'm' }, finished])).toHaveLength(2);
     const m = new AguiMapper(RUN);
@@ -229,6 +233,31 @@ describe('createAguiPort', () => {
     await bad.settled();
     expect(bad.f).toHaveBeenCalledTimes(3);
     expect(bad.got).toEqual([{ type: 'run_error', code: 'rate_limited' }]);
+  });
+  it('honours a 429 Retry-After in whole seconds (SEC-009): no early retry, the wait capped at five minutes', async () => {
+    const limited = (h: string) => setup(async () => new Response('', { status: 429, headers: { 'retry-after': h } }));
+    const wait = limited('30');
+    wait.port.send({ text: 'x', mode: 'ask' });
+    await wait.settled();
+    expect(wait.f).toHaveBeenCalledTimes(1);
+    expect(wait.got).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 30 }]);
+    const long = limited('99999999999999999999');
+    long.port.send({ text: 'x', mode: 'ask' });
+    await long.settled();
+    expect(long.got).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 300 }]);
+    // A date, text, a fraction or zero is not a wait the screen can honour: the bounded retry stays as before.
+    for (const h of ['Wed, 21 Oct 2026 07:28:00 GMT', 'soon', '1.5', '-3', '0']) {
+      const other = limited(h);
+      other.port.send({ text: 'x', mode: 'ask' });
+      await other.settled();
+      expect(other.f).toHaveBeenCalledTimes(3);
+      expect(other.got).toEqual([{ type: 'run_error', code: 'rate_limited' }]);
+    }
+    // Retry-After on any other refusal is ignored.
+    const busy = setup(async () => new Response('', { status: 503, headers: { 'retry-after': '30' } }));
+    busy.port.send({ text: 'x', mode: 'ask' });
+    await busy.settled();
+    expect(busy.got).toEqual([{ type: 'run_error', code: 'unavailable' }]);
   });
   it('does not replay after a network failure or a mid-stream drop', async () => {
     const net = setup(async () => {

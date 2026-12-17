@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCooldown } from '../lib/liveData';
 import { plainText } from './text';
 import { MAX_MESSAGE_LENGTH } from './types';
 import { chatReducer, initialChatState } from './reducer';
@@ -12,6 +13,10 @@ export function useChat(port: ChatPort) {
   const counter = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  // A rate-limit wait (SEC-009) holds every send path, the composer and the suggestion chips alike.
+  const wait = useCooldown(state.retryAfter);
+  const waitRef = useRef(wait);
+  waitRef.current = wait;
 
   useEffect(() => port.subscribe((event) => dispatch({ kind: 'event', event })), [port]);
 
@@ -19,7 +24,7 @@ export function useChat(port: ChatPort) {
     (text: string) => {
       const s = stateRef.current;
       const clean = plainText(text).slice(0, MAX_MESSAGE_LENGTH);
-      if (s.run !== 'idle' || !clean.trim()) return false;
+      if (s.run !== 'idle' || waitRef.current > 0 || !clean.trim()) return false;
       counter.current += 1;
       dispatch({ kind: 'user_send', id: `u-${counter.current}`, text: clean });
       port.send({ text: clean, mode: s.mode });
@@ -39,5 +44,5 @@ export function useChat(port: ChatPort) {
     [port],
   );
   const setMode = useCallback((mode: ChatMode) => dispatch({ kind: 'mode', mode }), []);
-  return { state, send, cancel, respond, setMode };
+  return { state, wait, send, cancel, respond, setMode };
 }

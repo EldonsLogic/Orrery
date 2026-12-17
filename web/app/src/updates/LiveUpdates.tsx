@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useLocale } from 'next-intl';
 import { useSession } from '../components/shell/SessionProvider';
 import { createUpdatesClient, type UpdatesPort } from './client';
 import { createFixturePort } from './fake';
+import { createSsePort } from './ssePort';
 import { UpdatesView } from './UpdatesView';
 import { SURFACES } from './wire';
 
@@ -13,19 +15,26 @@ export const RESUME_MS = 3000;
 export const MAX_RESUME_MS = 60_000;
 
 /**
+ * Off unless the build sets NEXT_PUBLIC_LIVE_UPDATES=1; the default is the synthetic fixture port. With it on, the list
+ * reads the same-origin stream (`POST /v1/agent/updates`) with the gateway's session cookie. `Dependencies.updates`
+ * stays unset in every deployed environment until the async stream lands, so a deployed build leaves it off.
+ */
+export const liveUpdatesEnabled = () => process.env.NEXT_PUBLIC_LIVE_UPDATES === '1';
+
+/**
  * Mounts the notification list (OPR-027). The server decides which surfaces the caller may see; asking for all
  * three is safe. A new client per tenant, roles and session version: a workspace switch or a role change drops
- * everything shown and its cursor. Fixture port by default: `createSsePort` is built but is wired only once the
- * gateway cookie session exists (Q-270 item 5); until then this shows synthetic data.
+ * everything shown and its cursor. Fixture port by default; `liveUpdatesEnabled` switches to the stream port.
  */
 export function LiveUpdates({ port }: { port?: UpdatesPort }) {
   const { session } = useSession();
+  const locale = useLocale();
   const claims = session.status === 'ready' ? session.claims : null;
   const identity = claims ? JSON.stringify([claims.tenantId, [...claims.roles].sort(), claims.sessionVersion]) : null;
   const client = useMemo(
-    () => createUpdatesClient(port ?? createFixturePort(), [...SURFACES]),
+    () => createUpdatesClient(port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : createFixturePort()), [...SURFACES]),
     // identity is the reset key: a new tenant, role set or session gets a new client with nothing in it
-    [port, identity],
+    [port, identity, locale],
   );
   const state = useSyncExternalStore(client.subscribe, client.getState, client.getState);
   const backoff = useRef({ cursor: null as string | null, quick: 0 });

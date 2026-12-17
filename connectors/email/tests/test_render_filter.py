@@ -275,3 +275,13 @@ def test_from_header_is_filtered_too():
     send = base()
     send["fromDomain"] = "frappe.example.test"
     refused("EML-009", s, confirm(s, send))
+
+
+def test_oversized_field_is_refused_fast_before_the_host_scan():
+    import time
+    body = "a.xn--" * 20000  # 120 KB dotted run: quadratic in BARE_HOST without the cap
+    start = time.monotonic()
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter({"subject": "Hi", "body": body}, "t_alpha", set())
+    assert exc.value.code == "EML-009"
+    assert time.monotonic() - start < 5

@@ -38,6 +38,10 @@ BLOB = re.compile(r"[a-z0-9+/=_-]{100,}")
 # The same blob split by whitespace into pieces of 16 characters or more (prompt-injection-defence A30).
 SPLIT_BLOB = re.compile(r"(?:[a-z0-9+/=_-]{16,}\s+)+[a-z0-9+/=_-]{16,}")
 BLOB_SIZE = 100
+# The contract caps no body length, so this is a documented constant: no rendered field is longer than 64 KiB
+# of characters (a transactional or marketing email body is far shorter). It is checked before any scan, so
+# the host regexes never run on an oversized input (a long dotted run is quadratic in BARE_HOST).
+MAX_FIELD_CHARS = 64 * 1024
 PART_KINDS = ("text", "slot", "link", "unsubscribeLink")
 
 
@@ -107,12 +111,15 @@ def _has_blob(text):
 
 def outbound_filter(fields, tenant, link_hosts):
     """Raises ContentRefused("EML-009") on a control character (BODY_CONTROL for the body, CONTROL for every
-    other field), an engine marker, a secret pattern, another tenant's id, an encoded blob of 100 characters
+    other field), an engine marker, a secret pattern, another tenant's id, a field over MAX_FIELD_CHARS, an encoded blob of 100 characters
     or more, or a link, bare host or IPv4 address whose host is not exactly in ``link_hosts`` over https.
 
     ``fields`` maps a header or part name to its rendered text; the From address is scanned for markers
     and secrets but not as a link (its domain is the verified sender domain, EML-003).
     """
+    for raw in fields.values():
+        if len(raw) > MAX_FIELD_CHARS:
+            raise ContentRefused("EML-009")
     for name, raw in fields.items():
         if (BODY_CONTROL if name == "body" else CONTROL).search(raw):
             raise ContentRefused("EML-009")

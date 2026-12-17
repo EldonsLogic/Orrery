@@ -1,0 +1,22 @@
+{
+  "id": "receivables_reminder",
+  "version": 1,
+  "purpose_key": "agents.receivables_reminder.purpose",
+  "mode": "draft_only",
+  "model_calls": 0,
+  "role": "receivables_reminder_agent",
+  "tools": ["sales_invoice.list", "sales_invoice.get", "customer.get"],
+  "risk_classes_execute": ["R0"],
+  "data_classes": ["C1", "C2"],
+  "action_rows": [],
+  "approval": {"every_draft": true, "agent_may_send": false, "agent_may_submit": false},
+  "caps": {
+    "per_run": {"tool_calls": 60, "rows_read": 200, "drafts": 20, "model_cost_micro_usd": 0},
+    "per_day": {"runs": 2, "tool_calls": 120, "rows_read": 400, "drafts": 40, "model_cost_micro_usd": 0}
+  },
+  "rules": {"min_days_overdue": 7, "cooldown_days": 7, "locales": ["ar", "en"]},
+  "expiry_days": {"default": 14, "max": 30},
+  "kill_switch": {"levels": ["platform", "tenant", "agent"], "check": "before_run_and_each_draft",
+                  "unreachable": "engaged", "cache_max_age_s": 0},
+  "triggers": {"manual_by_owner": true, "schedule_max_per_day": 1, "start_tainted": true}
+}

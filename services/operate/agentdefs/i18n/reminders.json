@@ -1,0 +1,11 @@
+{
+  "_note": "Arabic is UNREVIEWED (ADR-0033). Placeholders are filled by code only; each value is wrapped in bidi isolates.",
+  "en": {
+    "agents.receivables_reminder.purpose": "Drafts reminders for overdue customer invoices for a person to review. It never sends anything.",
+    "agents.receivables_reminder.draft": "Dear {customer}, this is a friendly reminder that invoice {invoice} for {amount} {currency} was due on {due_date} and is now {days} days overdue. Please arrange payment, or let us know if it has already been paid."
+  },
+  "ar": {
+    "agents.receivables_reminder.purpose": "يُعدّ مسودات تذكير بالفواتير المتأخرة ليراجعها شخص من فريقك، ولا يرسل أي شيء بنفسه.",
+    "agents.receivables_reminder.draft": "السادة {customer}، نود تذكيركم بأن الفاتورة {invoice} بمبلغ {amount} {currency} كانت مستحقة بتاريخ {due_date}، وقد مضى على موعد استحقاقها {days} يومًا. نرجو ترتيب السداد، أو إعلامنا إذا كان قد تم السداد بالفعل."
+  }
+}

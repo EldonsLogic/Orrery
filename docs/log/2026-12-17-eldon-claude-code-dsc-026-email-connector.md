@@ -23,3 +23,6 @@ Unknown.
 
 ## Next step
 DSC-026 later slices (README "Not yet built"): HTML body and attachment metadata in the filter, tracking consent (`EML-010`), rate limits and warm-up (`EML-007`), connect staging (`EML-015`), real verifiers and provider adapters. Security review by a different model before merge (Tier 3).
+
+## Review fixes
+- Sonnet security review of PR #811: M1 test for the per-recipient filter run; M2 control characters refused in the subject and every header-bound value; L1 engine names match inside words and with accents folded (ADR-0016), generic terms keep word boundaries; L2 bearer, ASIA, AIza and sk- key patterns; L3 whitespace-split blobs; L4 hyphen no longer hides another tenant id. Each new test seen failing under a temporary mutation; 322 connector tests pass. Model: opus-5.5.

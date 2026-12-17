@@ -15,15 +15,25 @@ carries no model-computed figures in this slice.
 import re
 import unicodedata
 
-ENGINE = re.compile(r"(?<![a-z0-9])(?:frappe|erpnext|hrms|webshop|doctype|site_config|traceback)(?![a-z0-9])")
+# ADR-0016: no customer-visible surface says the engine's name, so its names match anywhere, inside a
+# word or next to digits (``erpnext15``, ``xfrappe``). The engine's generic terms keep word boundaries.
+ENGINE = re.compile(r"frappe|erpnext|hrms|(?<![a-z0-9])(?:webshop|doctype|site_config|traceback)(?![a-z0-9])")
+# C0 (CR and LF included), DEL, C1 (NEL included), U+2028, U+2029: never in a header-bound value.
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+HEADER_FIELDS = ("subject", "from", "list-unsubscribe")
 SECRET = re.compile(
     r"secret://|-----begin [a-z ]*private key|\bakia[0-9a-z]{16}\b|\bsk_(?:live|test)_[0-9a-z]{8,}|"
     r"\bsg\.[\w-]{16,}\.[\w-]{16,}|\bkey-[0-9a-f]{32}\b|\bxox[abpr]-|\bgh[pousr]_[a-z0-9]{20,}|"
-    r"\beyj[\w-]{8,}\.[\w-]{8,}\.")
-TENANT_ID = re.compile(r"(?<![a-z0-9_-])t_[a-z0-9_]{1,40}(?![a-z0-9_-])")
+    r"\beyj[\w-]{8,}\.[\w-]{8,}\.|\bbearer\s+[a-z0-9._~+/=-]{16,}|\basia[0-9a-z]{16}\b|\baiza[\w-]{35}|"
+    r"\bsk-[\w-]{20,}")
+# A found id is allowed only if it is exactly the sending tenant's; a hyphen does not hide one (x-t_beta).
+TENANT_ID = re.compile(r"(?<![a-z0-9_])t_[a-z0-9_]{1,40}(?![a-z0-9_])")
 URL = re.compile(r"([a-z][a-z0-9+.-]*)://([^/\s<>\"'?#]*)")
 BARE_HOST = re.compile(r"(?<![a-z0-9./-])(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?![a-z0-9-])")
 BLOB = re.compile(r"[a-z0-9+/=_-]{100,}")
+# The same blob split by whitespace into pieces of 16 characters or more (prompt-injection-defence A30).
+SPLIT_BLOB = re.compile(r"(?:[a-z0-9+/=_-]{16,}\s+)+[a-z0-9+/=_-]{16,}")
+BLOB_SIZE = 100
 PART_KINDS = ("text", "slot", "link", "unsubscribeLink")
 
 
@@ -46,8 +56,8 @@ def render(source, params, purpose, unsubscribe_url):
     if not isinstance(source, dict) or set(source) != {"subject", "body"}:
         raise ContentRefused("EML-009")
     subject, parts = source["subject"], source["body"]
-    if not isinstance(subject, str) or not isinstance(parts, list):
-        raise ContentRefused("EML-009")
+    if not isinstance(subject, str) or not isinstance(parts, list) or CONTROL.search(subject):
+        raise ContentRefused("EML-009")  # the subject is a header: no CR, LF or other control character
     out, slots, has_unsubscribe = [], set(), False
     for part in parts:
         if not isinstance(part, dict) or len(part) != 1 or next(iter(part)) not in PART_KINDS:
@@ -78,16 +88,31 @@ def _scan_form(text):
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").casefold()
 
 
+def _marker_form(text):
+    """The scan form with accents dropped (NFKD, combining marks removed): ``Frappé`` reads as ``frappe``.
+    Used for engine markers only, so a link host is never compared in an accent-folded form."""
+    text = unicodedata.normalize("NFKD", text)
+    return _scan_form("".join(ch for ch in text if unicodedata.category(ch) != "Mn"))
+
+
+def _has_blob(text):
+    if BLOB.search(text):
+        return True
+    return any(len(re.sub(r"\s+", "", m.group())) >= BLOB_SIZE for m in SPLIT_BLOB.finditer(text))
+
+
 def outbound_filter(fields, tenant, link_hosts):
-    """Raises ContentRefused("EML-009") on an engine marker, secret pattern, another tenant's id, an
-    encoded blob of 100 characters or more, or a link whose host is not exactly in ``link_hosts`` over https.
+    """Raises ContentRefused("EML-009") on a control character in a header field, an engine marker, a secret
+    pattern, another tenant's id, an encoded blob of 100 characters or more, or a link whose host is not exactly in ``link_hosts`` over https.
 
     ``fields`` maps a header or part name to its rendered text; the From address is scanned for markers
     and secrets but not as a link (its domain is the verified sender domain, EML-003).
     """
     for name, raw in fields.items():
+        if name in HEADER_FIELDS and CONTROL.search(raw):
+            raise ContentRefused("EML-009")
         text = _scan_form(raw)
-        if ENGINE.search(text) or SECRET.search(text) or BLOB.search(text):
+        if ENGINE.search(_marker_form(raw)) or SECRET.search(text) or _has_blob(text):
             raise ContentRefused("EML-009")
         if any(found != tenant.casefold() for found in TENANT_ID.findall(text)):
             raise ContentRefused("EML-009")

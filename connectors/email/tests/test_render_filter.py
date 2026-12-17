@@ -13,8 +13,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import email_connector.gate as gate  # noqa: E402
 from email_connector.gate import execute_send  # noqa: E402
-from email_connector.render import template_hash  # noqa: E402
+from email_connector.render import ContentRefused, outbound_filter, render, template_hash  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from test_send_gate import CONFIG, INVOICE, PROMO, T, base, confirm, make_store, refused, run  # noqa: E402
 
@@ -62,6 +63,18 @@ def test_transactional_arabic_message_renders():
     "secret://tenant/t_alpha/email/con_main/api_key",  # secret reference
     "account t_beta",                                 # identifier of another tenant
     "A" * 100,                                        # encoded blob above the size threshold
+    "erpnext15 ledger",                               # marker with a digit attached (ADR-0016: any occurrence)
+    "hrms2 module",
+    "xfrappe inside",                                 # marker inside a longer word
+    "frappeframework",
+    "Frappé",                                         # accent folded (NFKD, combining marks dropped)
+    "Authorization: Bearer " + "abcdefghij0123456789",  # bearer token
+    "key " + "ASIA" + "ABCDEFGHIJKLMNOP",             # temporary cloud access key (split: synthetic)
+    "key " + "AIza" + "Sy" + "A" * 33,                # browser API key (split: synthetic)
+    "key " + "sk-" + "ant-" + "abcdefghij0123456789",  # model API key (split: synthetic)
+    " ".join(["QUJDREVGR0hJSktMTU5PUFFSU1RVVldY"] * 4),  # encoded blob split by spaces
+    "account x-t_beta",                               # another tenant's id after a hyphen
+    "account t_beta-x",
 ])
 def test_param_content_refused_by_outbound_filter(param):
     s = make_store()
@@ -72,11 +85,76 @@ def test_param_content_refused_by_outbound_filter(param):
     no_side_effects(s, provider)
 
 
-def test_own_tenant_id_and_plain_words_pass():
+@pytest.mark.parametrize("param", [
+    "t_alpha customers, version 1.2",
+    "x-t_alpha and t_alpha-x",                        # own tenant id next to a hyphen
+    "Asia Pacific team, bearer of this note, ask-the-team task-force",
+    "Frappuccino and an online shop catalogue",        # near-miss of an engine marker
+    "internationalization responsibilities characteristically",  # long words are not a blob
+])
+def test_own_tenant_id_and_plain_words_pass(param):
     s = make_store()
     send = base()
-    send["params"] = ["t_alpha customers, version 1.2"]
+    send["params"] = [param]
     assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+def test_per_recipient_filter_run_refuses_before_the_provider(monkeypatch):
+    """The second filter run (per recipient, before the provider call) is a real check: if it refuses,
+    nothing is sent and the recipient's claim is released."""
+    calls = []
+
+    def second_run_refuses(fields, tenant, link_hosts):
+        calls.append(1)
+        if len(calls) > 1:
+            raise ContentRefused("EML-009")
+        return outbound_filter(fields, tenant, link_hosts)
+
+    monkeypatch.setattr(gate, "outbound_filter", second_run_refuses)
+    s = make_store()
+    provider = SandboxProvider()
+    refused("EML-009", s, confirm(s, base()), provider=provider)
+    assert len(calls) == 2 and provider.outbox == [] and s.recipient_claims == {}
+
+
+CONTROLS = ["\r\n", "\n", "\r", "\t", "\x00", "\x0b", "\x7f", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("control", CONTROLS)
+def test_template_subject_with_control_character_is_refused(control):
+    s = make_store()
+    source = dict(PROMO, subject="December offers" + control + "Bcc: someone")
+    provider = SandboxProvider()
+    refused("EML-009", s, confirm(s, with_template(s, source)), provider=provider)
+    no_side_effects(s, provider)
+
+
+@pytest.mark.parametrize("control", CONTROLS)
+def test_render_refuses_a_subject_with_control_character(control):
+    with pytest.raises(ContentRefused) as exc:
+        render({"subject": "Offers" + control + "Bcc: someone", "body": []}, [], "transactional", None)
+    assert exc.value.code == "EML-009"
+
+
+@pytest.mark.parametrize("field", ["subject", "from", "list-unsubscribe"])
+@pytest.mark.parametrize("control", CONTROLS)
+def test_header_fields_with_control_character_are_refused(field, control):
+    fields = {"subject": "Offers", "body": "Hello", "from": "hello@news.example.test",
+              "list-unsubscribe": "<https://unsub.example.test/u/" + "0" * 32 + ">"}
+    fields[field] += control + "X-Extra: 1"  # header injection attempt
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter(fields, "t_alpha", {"unsub.example.test"})
+    assert exc.value.code == "EML-009"
+
+
+def test_plain_text_body_may_hold_line_breaks():
+    outbound_filter({"subject": "Offers", "body": "Hello\r\nSee you"}, "t_alpha", set())
+
+
+def test_blob_split_by_line_breaks_is_refused():
+    body = "\n".join(["QUJDREVGR0hJSktMTU5PUFFSU1RVVldY"] * 4)
+    with pytest.raises(ContentRefused):
+        outbound_filter({"subject": "Offers", "body": body}, "t_alpha", set())
 
 
 @pytest.mark.parametrize("part", [

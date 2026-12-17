@@ -309,6 +309,25 @@ class TestVatTotalMatchesTheLineRates(unittest.TestCase):
         self.assertIn("must be zero", _refused(self, zero_rated("0.01", "200.01")))
         self.assertIn("200.00 AED", _render(_mutated(zero_rated("0.00", "200.00"))))
 
+    def test_a_signed_zero_vat_total_is_refused(self):  # Eldon's review at d58a2481, L-a
+        # Decimal("-0.00") == 0, so the item-26 check alone let it through and the page printed
+        # "-0.00"; the shared totals check only refuses values below zero. A standard-rated line
+        # whose VAT is under half a minor unit (0.01 at 5%) let it through the same way.
+        def zero_rated(d):
+            d["lines"][0].update(vat_rate="0", vat_category="Z")
+            d["totals"] = _totals("200.00", "-0.00", "200.00")
+
+        def tiny_standard_rated(d):
+            d["lines"][0].update(quantity="1", unit_price="0.01")
+            d["totals"] = _totals("0.01", "-0.00", "0.01")
+        for mutate in (zero_rated, tiny_standard_rated):
+            with self.subTest(case=mutate.__name__):
+                self.assertIn("Total VAT -0.00 must not carry a minus sign",
+                              _refused(self, mutate))
+        self.assertIn("0.01 AED", _render(_mutated(lambda d: (
+            d["lines"][0].update(quantity="1", unit_price="0.01"),
+            d.update(totals=_totals("0.01", "0.00", "0.01"))))))
+
     def test_one_rate_with_an_unspread_document_discount_is_checked(self):
         def mutate(d, vat="9.50", grand="199.50"):
             d["totals"] = {**_totals("190.00", vat, grand), "discount_amount": "10.00",
@@ -490,6 +509,61 @@ class TestReviewLows(unittest.TestCase):
                 problems = verify_locked_layout(changed, KIND)
                 self.assertTrue(problems)
                 self.assertIn(region, " ".join(problems))
+
+
+class TestUaeLayoutNeedsAnExactUaeCountry(unittest.TestCase):
+    """Eldon's review at d58a2481, F1: the UAE layout lets a supplier in only on an exact UAE
+    country (a known spelling or an "AE-xx" code). The broader match of item 6 stays for the
+    neutral refusal only, so a value that merely mentions the UAE is refused by both."""
+
+    MENTIONS = ("Non-UAE", "Not the UAE", "Dubai Street, Doha, Qatar", "QUAESTOR")
+    EXACT = ("AE", "UAE", "U.A.E.", "United Arab Emirates", "الإمارات العربية المتحدة", "AE-DU")
+
+    @staticmethod
+    def _seller_country(value, where):
+        def mutate(d):
+            for container in (d["seller"], d["seller"]["address"]):
+                container.pop("country_code")
+            if where in ("top", "both"):
+                d["seller"]["country"] = value
+            if where in ("address", "both"):
+                d["seller"]["address"]["country"] = value
+        return mutate
+
+    def test_a_country_that_only_mentions_the_uae_is_not_a_uae_supplier(self):
+        for value in self.MENTIONS:
+            for where in ("top", "address", "both"):
+                with self.subTest(value=value, where=where):
+                    with self.assertRaises(UaeTaxInvoiceRefused) as caught:
+                        _render(_mutated(self._seller_country(value, where)))
+                    self.assertEqual(caught.exception.code,
+                                     "uae_tax_invoice_supplier_not_in_uae")
+
+    def test_a_country_that_only_mentions_the_uae_disagrees_with_ae(self):
+        for value in self.MENTIONS:
+            for where in ("top", "address"):
+                def mutate(d, v=value, w=where):
+                    (d["seller"] if w == "top" else d["seller"]["address"])["country"] = v
+                with self.subTest(value=value, where=where):
+                    self.assertIn("disagree", _refused(self, mutate))
+
+    def test_an_exact_uae_country_still_prints(self):
+        for value in self.EXACT:
+            for where in ("top", "address", "both"):
+                with self.subTest(value=value, where=where):
+                    doc = _render(_mutated(self._seller_country(value, where)))
+                    self.assertEqual(verify_locked_layout(doc, KIND), [])
+
+    def test_the_neutral_print_still_refuses_a_value_that_mentions_the_uae(self):
+        for value in self.MENTIONS:
+            data = _mutated(self._seller_country(value, "both"))
+            data["currency"] = "USD"
+            with self.subTest(value=value):
+                self.assertTrue(_names_uae(value))
+                with self.assertRaises(UaeTaxInvoiceModeUnavailable):
+                    render_tax_invoice_html(copy.deepcopy(data), mode="neutral")
+                with self.assertRaises(UaeTaxInvoiceModeUnavailable):
+                    render_branded_tax_invoice_html(copy.deepcopy(data), mode="neutral")
 
 
 class TestUnreviewedArabicIsRefusedInProduction(unittest.TestCase):

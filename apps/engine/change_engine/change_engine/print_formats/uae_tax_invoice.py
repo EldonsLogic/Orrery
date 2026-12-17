@@ -35,13 +35,13 @@ from typing import Any, Mapping
 
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
+    _UAE_COUNTRIES,
     _UAE_CURRENCY,
+    _UAE_SUBDIVISION_RE,
     _country,
     _country_key,
     _esc,
-    _is_uae_seller,
     _ltr,
-    _names_uae,
     _seller_countries,
 )
 from .brand_tokens import resolve_document_branding
@@ -96,6 +96,14 @@ _UNBUILT_FLAGS = (
 )
 
 
+def _is_exactly_uae(value: Any) -> bool:
+    """True only for a known UAE spelling or an "AE-xx" emirate code (Eldon's review at d58a2481,
+    F1). The broader ``_names_uae`` (item 6) keeps refusing neutral prints; here a value that only
+    mentions the UAE ("Non-UAE", "Dubai Street, Doha, Qatar") does not let a supplier in."""
+    key = _country_key(value)
+    return key in _UAE_COUNTRIES or _UAE_SUBDIVISION_RE.fullmatch(key) is not None
+
+
 class UaeTaxInvoiceRefused(ValueError):
     """A UAE invoice this layout does not print yet, or a supplier outside the UAE."""
 
@@ -137,7 +145,7 @@ def _refuse_unbuilt_cases(data: Mapping[str, Any]) -> None:
         # as false (PR 759, Eldon's line-by-line item 19): the adapter must send booleans.
         if data.get(key) is True:
             raise UaeTaxInvoiceRefused(code, reason)
-    if not _is_uae_seller(data.get("seller")):
+    if not any(_is_exactly_uae(v) for v in _seller_countries(data.get("seller"))):
         raise UaeTaxInvoiceRefused("uae_tax_invoice_supplier_not_in_uae",
                                    "the supplier's country must be the UAE")
 
@@ -227,7 +235,7 @@ def _validate(data: Mapping[str, Any], trn_re: re.Pattern[str], errors: list[str
     _check_party(data, "buyer", False, trn_re, errors)
     _check_recipient_registration(data, errors)
     countries = [_country_key(v) for v in _seller_countries(data.get("seller"))]
-    if any(c and not _names_uae(c) for c in countries):
+    if any(c and not _is_exactly_uae(c) for c in countries):
         errors.append("the supplier's country fields disagree: every one must be the UAE")
     _check_lines(data, errors)  # description, VAT rate, positive quantity, price not negative
     _check_totals(data, errors)  # totals present, not negative, taxable + VAT = grand total
@@ -261,6 +269,13 @@ def _check_vat_total(checked: CheckedAmounts, errors: list[str]) -> None:
     differs by more than one minor unit (the rule ``check_amounts`` applies to engine-rounded
     figures) is refused, never corrected.
     """
+    if checked.vat.is_signed():
+        # A signed zero ("-0.00") equals zero, passes the shared not-negative check and would
+        # print its minus sign (Eldon's review at d58a2481, L-a); a value below zero is refused
+        # there already. Refused, never corrected.
+        errors.append(f"Total VAT {checked.vat} must not carry a minus sign; the engine's "
+                      f"figures are refused, never corrected")
+        return
     expected = _ZERO
     for row in checked.lines:
         expected = _CTX.add(expected, _CTX.multiply(row.amount, row.vat_rate or _ZERO))

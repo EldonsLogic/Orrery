@@ -17,7 +17,7 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
 | Item | Requirement | Layout |
 |---|---|---|
 | a | The words "Tax Invoice" ("فاتورة ضريبية" in the Arabic text) | Header title in Arabic and English. The verifier checks both. |
-| b | Supplier name, address and TRN | Seller card. Name, address and TRN (رقم التسجيل الضريبي) are all required. Every supplier country field must name the UAE. |
+| b | Supplier name, address and TRN | Seller card. Name, address and TRN (رقم التسجيل الضريبي) are all required. Every supplier country field must name the UAE exactly: a known spelling or an `AE-xx` code. |
 | c | Recipient name, address, and TRN where registered | Buyer card. Name and address are required. The caller states `vat_registered` as a real true or false (`1`, `0` or `"yes"` are refused): true needs the TRN, false refuses one. See the note on reading (c) below. |
 | d | Sequential or unique invoice number | Invoice number (required). |
 | e | Issue date | Issue date (required, YYYY-MM-DD). |

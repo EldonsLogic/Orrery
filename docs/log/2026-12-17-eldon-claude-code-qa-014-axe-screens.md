@@ -22,3 +22,8 @@ Unknown.
 
 ## Next step
 QA-014: add shell, records, chat, blueprint, console and reports screens to the axe list; real-browser colour contrast and screen-reader pass (docs/runbooks/screen-reader-test-protocol.md).
+
+## Review fixes (Opus review of PR #802)
+- Component preview now renders in the run's locale (`Providers` takes an optional `initialLocale`); the test asserts the datePicker title in that language.
+- Each screen must render a form or heading and axe must report more than 3 passes, so an empty render fails.
+- Spec lists left-out tags, dropped "incomplete" results, the pre-live-only scope and the axe-core licence status.

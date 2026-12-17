@@ -15,12 +15,12 @@ import { Preview } from '../components/Preview';
 import { DepartmentsMessages, HomeView } from '../components/departments/DepartmentsView';
 import { fixtureHomes } from '../departments/fixture';
 
-const screens: [string, () => ReactElement][] = [
+const screens: [string, (locale: Locale) => ReactElement][] = [
   ['login', () => <LoginForm />],
   ['reset request', () => <ResetRequestForm />],
   ['reset confirm', () => <ResetConfirmForm />],
-  ['component preview', () => <Providers><Preview /></Providers>],
-  ...fixtureHomes.map((h): [string, () => ReactElement] => [`department ${h.id}`, () => <DepartmentsMessages><HomeView home={h} linkable={['sales_order', 'sales_invoice', 'customer', 'item']} /></DepartmentsMessages>]),
+  ['component preview', (l) => <Providers initialLocale={l}><Preview /></Providers>],
+  ...fixtureHomes.map((h): [string, (locale: Locale) => ReactElement] => [`department ${h.id}`, () => <DepartmentsMessages><HomeView home={h} linkable={['sales_order', 'sales_invoice', 'customer', 'item']} /></DepartmentsMessages>]),
 ];
 
 const run = async (locale: Locale, node: ReactElement) => {
@@ -41,7 +41,11 @@ const run = async (locale: Locale, node: ReactElement) => {
 
 describe.each(['ar', 'en'] as const)('axe on real screens in %s', (locale) => {
   it.each(screens)('%s has no violations', async (_n, make) => {
-    const res = await run(locale, make());
+    const res = await run(locale, make(locale));
+    // an empty or wrong-language render must not pass: content is present, preview shows its title in the run's language, axe applied rules
+    expect(document.querySelector('form, h1, h2, h3')).not.toBeNull();
+    expect(res.passes.length).toBeGreaterThan(3);
+    if (_n === 'component preview') expect(document.body.textContent).toContain(messages[locale].preview.components.datePicker.title);
     expect(res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
   });
 });

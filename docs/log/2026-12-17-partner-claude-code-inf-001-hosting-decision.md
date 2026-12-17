@@ -43,3 +43,4 @@ Unknown.
 - M5: Risks add provider and foreign-authority access (18 U.S.C. 2713 quoted), Google's Dammam controls (Assured Workloads, CNTXT-run EKM with Key Access Justifications, KSA Data Boundary), and the limit that external keys cannot hold secp256k1 or ed25519; Azure equivalents not researched.
 - Also, in text already being edited: "able to sign Saudi e-invoices" changed to "lists the needed key type" (review L2). Other Lows untouched.
 - Provider choice and Status (Proposed) unchanged.
+- Coordinator 172 (Claude Opus 5.5): added plan row INF-018 (secret and key store ADR for the ADR-0129 providers, partner, G3, depends INF-001) and made INF-005 depend on it, as review Medium 1 asks; the row reaches main only with this PR.

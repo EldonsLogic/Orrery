@@ -12,7 +12,7 @@ type Rule = { source: string; headers: Array<{ key: string; value: string }> };
 const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../vercel.json'), 'utf8')) as { headers: Rule[] };
 const cspRules = vercel.headers.filter((r) => r.headers.some((h) => h.key.toLowerCase() === 'content-security-policy'));
 const policyFor = (path: string) => {
-  const hits = cspRules.filter((r) => new RegExp(`^${r.source}$`).test(path));
+  const hits = cspRules.filter((r) => new RegExp(`^${r.source.replace(/:[A-Za-z_]\w*(?=\()/g, '')}$`).test(path));
   expect(hits).toHaveLength(1); // disjoint sources: Vercel precedence never decides which policy applies
   return hits[0].headers.find((h) => h.key.toLowerCase() === 'content-security-policy')!.value;
 };
@@ -43,7 +43,9 @@ describe('app CSP', () => {
     expect(directive(docs, 'font-src')).toContain('https://fonts.gstatic.com');
   });
   it('every route gets a CSP, and the app stays out of search indexes', () => {
-    for (const p of ['/', '/chat/', '/design-system/', '/404.html']) policyFor(p);
+    for (const p of ['/', '/chat/', '/design-system/', '/design-system', '/design-system/index.html', '/404.html']) policyFor(p);
+    expect(policyFor('/design-system')).toBe(docs);
+    expect(policyFor('/login/')).toBe(app);
     const robots = vercel.headers.flatMap((r) => r.headers).find((h) => h.key === 'X-Robots-Tag');
     expect(robots?.value).toBe('noindex, nofollow');
   });

@@ -15,7 +15,7 @@
       ]
     },
     {
-      "source": "/((?!design-system/).*)",
+      "source": "/:path((?!design-system(?:/|$)).*)",
       "headers": [
         {
           "key": "Content-Security-Policy",
@@ -24,7 +24,7 @@
       ]
     },
     {
-      "source": "/design-system/(.*)",
+      "source": "/design-system(/.*)?",
       "headers": [
         {
           "key": "Content-Security-Policy",

@@ -88,3 +88,22 @@ Builder Claude Opus 5.5, advisor Opus 5.5 (3 calls).
 - `live_sec_004_bench_attacks.py` `test_virtual_field_options_spare_the_prefix_twins_failed_job` now expects the new engine's own refusal. All three expressions are refused by upstream before they run: the cleanup alias through `frappe.call` and through `frappe.enqueue`, and the job's Redis client. The read must answer 500 with exactly `AttributeError: module has no attribute 'call'` (or `'enqueue'`). Both the twin's job and the actor's own job must survive. A new positive control reads back an allowed expression (200 with its value). Our sink and the exact cleanup stay tested in-process (real_bench, live_http test_11).
 - Live run 1 (`sec004-inf006lf`, frappe 15.131.0): the virtual-field test passed. `test_low_role_principal_cannot_cross_tenants_or_escalate` failed because frappe 15.131 now sends the exception line only to system users. Now, when the line is absent, a low-role `register_runtime_policy` call must answer 500 with `exc_type` exactly `PermissionError`. An admin read must also show the policy was not registered. The shared helpers are unchanged.
 - Live run 2: 33/33 OK, exit 0, and the stack was torn down.
+
+## Vulnerability gate scoped to headless (partner decision)
+Built by Claude Opus 5.5, advisor Opus 5.5 (2 calls).
+- Partner decisions of 2026-12-17, verbatim: "1. A" on the development-image card (block only on the customer-facing headless image, and report the development image without failing) and "2. A" on the Node-stripped headless card.
+- The CI security gate `engine-image-vulnerabilities` now blocks on the headless image only, and reports the development image.
+  - Development is still built and scanned. Its findings, and any failure to scan it, go to the job summary, a warning annotation and the report artifact. Its step is `continue-on-error`.
+  - The headless step has the same scanner, the same script call (default `promotion` gate, so unwaived Critical, known-exploited and High all block) and the same waiver file. Nothing about the headless gate was loosened.
+  - No gate script changed (`scripts/check_image_vulnerabilities.py` is untouched), and no waiver was added.
+- Local simulation with a stub scanner and the real gate script:
+  - a Critical in development only: the job passes, with a warning;
+  - a Critical in headless: the job fails;
+  - the scanner crashes on headless: the job fails;
+  - the scanner crashes on development: the crash is reported and does not block.
+- Eldon's review item L2 (make headless the default build target) was assessed and not done in this PR. It would need these changes:
+  - a reorder of the Dockerfile stages;
+  - `target: development` in `docker-compose.dev.yml` and in the isolation overlay's worker;
+  - an edit to `test_erp_020_headless_compose.py`, whose dev and headless build equality check would break;
+  - a rerun of real-bench and of the isolation suite.
+  Suggested as a follow-up row.

@@ -7,6 +7,9 @@ name: Engine image vulnerabilities
 # (nothing deploys). Runs weekly, by hand and on every pull request (partner decision, PR #711), so a pull
 # request can show a red scan for a problem it did not cause until the engine update lands.
 # It pushes no image and uses no secret.
+# Only the headless image (the customer-facing runtime) can fail this job. The development image is still built
+# and scanned, and its findings go to the job summary and the report artifact without failing the job: INF-006,
+# partner decision of 2026-12-17 ("1. A": block only on the headless image, report development).
 on:
   pull_request:
   schedule:
@@ -51,26 +54,62 @@ jobs:
           tar -xzf "$archive" -C grype-bin grype
 
       - name: Build the engine images
+        id: build
         run: |
           set -euo pipefail
           for target in development headless; do
             docker build --target "$target" --tag "engine-vuln-scan:$target" infra/dev/docker
           done
 
-      # A failed scan stops the step at once; a blocked image still lets the other one be reported.
       # The scanner runs outside the checkout so that no scanner config file in the repo can narrow the scan.
-      - name: Scan each image and apply the thresholds
+      # Report only, by decision (INF-006, partner 2026-12-17 "1. A"): the development image is never shipped to
+      # customers, so its findings, and any failure to scan it, show in the summary and as a warning but never fail
+      # the job. It runs before the headless gate so a blocked headless image still leaves the development report.
+      - name: Scan the development image (report only, never fails the job)
+        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/reports"
           cd "$RUNNER_TEMP"
           status=0
-          for target in development headless; do
-            echo "== $target image"
-            ./grype-bin/grype "docker:engine-vuln-scan:$target" -o json --file "reports/$target.json"
-            python3 "$GITHUB_WORKSPACE/scripts/check_image_vulnerabilities.py" --report "reports/$target.json" \
-              --waivers "$GITHUB_WORKSPACE/infra/image-scan-waivers.json" || status=1
-          done
+          {
+            ./grype-bin/grype "docker:engine-vuln-scan:development" -o json --file "reports/development.json" &&
+            python3 "$GITHUB_WORKSPACE/scripts/check_image_vulnerabilities.py" --report "reports/development.json" \
+              --waivers "$GITHUB_WORKSPACE/infra/image-scan-waivers.json"
+          } > development-gate.txt 2>&1 || status=$?
+          cat development-gate.txt
+          {
+            echo "## development image (report only, does not fail this job)"
+            echo
+            echo '```text'
+            cat development-gate.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=development image (report only)::scan or thresholds reported exit $status; see the job summary. Not blocking by partner decision 2026-12-17 (INF-006)."
+          fi
+          exit "$status"
+
+      # The gate: unwaived findings in the headless image at the script's thresholds fail this step and the job.
+      - name: Scan the headless image and apply the thresholds (blocking)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/reports"
+          cd "$RUNNER_TEMP"
+          echo "== headless image"
+          ./grype-bin/grype "docker:engine-vuln-scan:headless" -o json --file "reports/headless.json"
+          status=0
+          python3 "$GITHUB_WORKSPACE/scripts/check_image_vulnerabilities.py" --report "reports/headless.json" \
+            --waivers "$GITHUB_WORKSPACE/infra/image-scan-waivers.json" > headless-gate.txt 2>&1 || status=$?
+          cat headless-gate.txt
+          {
+            echo "## headless image (blocking)"
+            echo
+            echo '```text'
+            cat headless-gate.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       - name: Keep the full reports

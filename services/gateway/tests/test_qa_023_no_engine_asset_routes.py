@@ -8,6 +8,7 @@ Synthetic paths only; the engine is never contacted.
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import json
 from pathlib import Path
@@ -151,7 +152,7 @@ def ok_json(body: dict) -> UpstreamResponse:
     return UpstreamResponse(200, [("Content-Type", "application/json")], json.dumps(body).encode())
 
 
-def make_gateway():
+def make_gateway(ulid=None):
     """A gateway with a realistic spread of our own /v1/ routes; every handler records its calls."""
     called: list = []
     events: list[dict] = []
@@ -171,7 +172,7 @@ def make_gateway():
         "/v1/documents": Route(handler, schema=SCHEMA, max_params=2),
         "/v1/items~": Route(handler, schema=SCHEMA, max_params=2),
     }
-    return Gateway(routes, audit_sink=events.append), events, called
+    return Gateway(routes, audit_sink=events.append, ulid=ulid), events, called
 
 
 def request(path: str, method: str = "GET", headers=None, body: bytes = b"") -> GatewayRequest:
@@ -179,7 +180,15 @@ def request(path: str, method: str = "GET", headers=None, body: bytes = b"") -> 
 
 
 def wire(resp) -> str:
-    return (resp.body.decode("utf-8", "replace") + "\n" + "\n".join(f"{n}: {v}" for n, v in resp.headers)).lower()
+    """Body and headers, lowercased, for the engine-word scan. Only the per-request audit id value is masked: its random
+    Crockford characters can spell an engine word such as "desk" (a flake), and it is our own id, never engine text."""
+    aid = resp.audit_id
+
+    def mask(text: str) -> str:  # an empty id must not mask anything (str.replace("") would break every word apart)
+        return text.replace(aid, "<id>") if aid else text
+
+    return (mask(resp.body.decode("utf-8", "replace")) + "\n"
+            + "\n".join(f"{n}: {mask(v)}" for n, v in resp.headers)).lower()
 
 
 def shape(resp):
@@ -216,11 +225,39 @@ class NoEngineAssetRouteTests(unittest.TestCase):
         for group, paths in GROUPS.items():
             for path in paths:
                 for method in METHODS:
+                    seen += 1  # counted before the check, so a failing subtest cannot skip it
                     with self.subTest(group=group, path=path, method=method):
                         self.assert_our_404(gw, events, called, reference, path, method)
-                        seen += 1
         self.assertEqual(seen, 3 * sum(len(paths) for paths in GROUPS.values()))  # the loop really ran
         self.assertEqual(called, [])
+
+    def test_an_audit_id_that_spells_an_engine_word_does_not_fail_the_scan(self):
+        class FixedUlid:  # a valid 26-character Crockford id whose random part spells "desk" three times
+            def generate(self):
+                return "0123456789DESKDESKDESKDESK"
+
+        gw, events, called = make_gateway(ulid=FixedUlid())
+        resp = gw.handle(request("/app/home"))
+        self.assertIn("DESK", resp.audit_id)
+        self.assertIn(resp.audit_id.encode(), resp.body)  # the id really is in the body, so the mask is exercised
+        self.assertEqual([w for w in ENGINE_WORDS if w in wire(resp)], [])
+        reference = self.reference_404s(gw)
+        events.clear()
+        for method in METHODS:
+            self.assert_our_404(gw, events, called, reference, "/app/home", method)
+
+    def test_a_real_engine_word_outside_the_audit_id_still_fails_the_scan(self):
+        gw, _, _ = make_gateway()
+        resp = gw.handle(request("/app/home"))
+        for body_extra, header_extra, word in ((b" desk", (), "desk"), (b"", (("X-Powered-By", "Frappe"),), "frappe"),
+                                               (b" /api/method/x", (), "/api/method")):
+            with self.subTest(word=word):
+                bad = dataclasses.replace(resp, body=resp.body + body_extra, headers=list(resp.headers) + list(header_extra))
+                self.assertEqual([w for w in ENGINE_WORDS if w in wire(bad)], [word])
+        # a real "desk" next to an audit id that also spells it is still caught
+        spelled = dataclasses.replace(resp, audit_id="aud_0123456789DESKDESKDESKDESK")
+        spelled = dataclasses.replace(spelled, body=spelled.audit_id.encode() + b" Desk")
+        self.assertEqual([w for w in ENGINE_WORDS if w in wire(spelled)], ["desk"])
 
     def test_every_base_path_has_all_four_variant_kinds(self):
         every = {p for paths in GROUPS.values() for p in paths}

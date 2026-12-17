@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
+from pathlib import Path
 import sqlite3
 import threading
 
@@ -24,6 +25,66 @@ def recon():
     from change_engine.guarded_apply import action_outcome_reconciler
 
     return action_outcome_reconciler
+
+
+_ANCHORS: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_anchors():
+    """One in-memory head anchor per journal file, shared by every reconciler on it, reset per test."""
+    _ANCHORS.clear()
+    yield
+    _ANCHORS.clear()
+
+
+def _anchor(path):
+    """The test's in-memory fake of the external head anchor store for this journal file.
+
+    `head` is the committed head and `pending` the pending one; one lock makes every call atomic
+    and current, as the port requires.
+    """
+    from change_engine.guarded_apply.journal_head_anchor import AnchorState, JournalHead, JournalHeadAnchor
+
+    class FakeAnchor(JournalHeadAnchor):
+        def __init__(self):
+            self.head = None
+            self.pending = None
+            self.advances = 0  # Stored phase-one (pending) writes.
+            self.read_error: Exception | None = None
+            self.write_error: Exception | None = None
+            self.lock = threading.Lock()
+
+        def read_anchor(self):
+            with self.lock:
+                if self.read_error is not None:
+                    raise self.read_error
+                return AnchorState(self.head, self.pending)
+
+        def compare_and_set(self, expected, new):
+            with self.lock:
+                if self.write_error is not None:
+                    raise self.write_error
+                if AnchorState(self.head, self.pending) != expected:
+                    return False
+                self.head, self.pending = new.committed, new.pending
+                self.advances += new.pending is not None
+                return True
+
+        def set(self, sequence, mac):
+            self.head, self.pending = JournalHead(sequence, mac), None
+
+    key = str(Path(path).resolve())
+    return _ANCHORS.setdefault(key, FakeAnchor())  # Atomic: threads share one fake.
+
+
+def _anchor_to_journal_head(path):
+    """Move the fake anchor to the journal's current newest row, so the guard under test, not the anchor, refuses."""
+    with sqlite3.connect(path) as db:
+        head = db.execute("SELECT sequence, mac FROM action_outcome_reconciliation "
+                          "ORDER BY sequence DESC LIMIT 1").fetchone()
+    db.close()
+    _anchor(path).set(*head)
 
 
 def _request(n: int, tenant: str = "tenant-a") -> policy.ActionRequest:
@@ -112,7 +173,8 @@ def _reconciler(recon, path, engine, *, tenant="tenant-a", clock=lambda: NOW, st
     keys = {"journal_key": KEY, "journal_key_id": KEY_ID, **keys}
     return recon.ActionOutcomeReconciler(
         path, tenant_id=tenant, read_engine_state=read or engine.read, clock=clock,
-        stuck_after={ACTION: stuck_after}, handler_deadline=timedelta(minutes=10), **keys,
+        stuck_after={ACTION: stuck_after}, handler_deadline=timedelta(minutes=10),
+        **{"head_anchor": _anchor(path), **keys},
     )
 
 
@@ -285,6 +347,7 @@ def test_tampered_journal_is_refused(recon, tmp_path, tamper):
         db.execute("DROP TRIGGER action_outcome_reconciliation_no_update")
         db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
         db.execute(tamper)
+    _anchor_to_journal_head(path)
     before = _journal(path)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
@@ -302,6 +365,7 @@ def test_forged_journal_insert_is_refused(recon, tmp_path):
         forged = dict(zip(columns, row), sequence=row[0] + 1, state="applied", reason="readback")
         db.execute(f"INSERT INTO action_outcome_reconciliation ({','.join(columns)}) "
                    f"VALUES ({','.join('?' * len(columns))})", [forged[c] for c in columns])
+    _anchor_to_journal_head(path)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
 
@@ -379,10 +443,12 @@ def test_tenant_b_journal_rows_stay_separate(recon, tmp_path):
     {"read_engine_state": None}, {"clock": None},
     {"journal_key_id": ""}, {"journal_key_id": None}, {"retired_journal_keys": {"journal-key-1": b"o" * 32}},
     {"retired_journal_keys": [("journal-key-1", KEY)]},
+    {"head_anchor": None}, {"head_anchor": object()},
 ])
 def test_invalid_configuration_is_refused(recon, tmp_path, kwargs):
     base = dict(tenant_id="tenant-a", read_engine_state=lambda *a: None, journal_key=KEY, journal_key_id=KEY_ID,
-                clock=lambda: NOW, stuck_after={ACTION: timedelta(hours=1)}, handler_deadline=timedelta(minutes=10))
+                clock=lambda: NOW, stuck_after={ACTION: timedelta(hours=1)}, handler_deadline=timedelta(minutes=10),
+                head_anchor=_anchor(tmp_path / "policy.sqlite3"))
     with pytest.raises(ValueError):
         recon.ActionOutcomeReconciler(tmp_path / "policy.sqlite3", **{**base, **kwargs})
     with pytest.raises(ValueError):
@@ -619,6 +685,7 @@ def test_out_of_range_sequence_is_refused_without_integrity_error(recon, tmp_pat
                 mac = reconciler._mac(seq, tuple(fields))
                 db.execute("UPDATE action_outcome_reconciliation SET mac = ? WHERE sequence = ?", (mac, seq))
                 reconciler._prev = mac
+    _anchor_to_journal_head(path)
     before, calls = _journal(path), list(engine.calls)
     engine.effects[("tenant-a", "finance-a", "key-3")] = ("applied", "request-3", digest)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
@@ -857,6 +924,8 @@ def test_journal_shrinkage_on_same_instance_is_refused(recon, tmp_path):
     with sqlite3.connect(path) as db:
         db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
         db.execute("DELETE FROM action_outcome_reconciliation WHERE sequence = 2")
+        head = db.execute("SELECT sequence, mac FROM action_outcome_reconciliation ORDER BY sequence DESC").fetchone()
+    _anchor(path).set(*head)  # So the instance's floor, not the anchor, is what refuses.
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         reconciler.reconcile()
 
@@ -872,6 +941,7 @@ def test_integrity_error_in_commit_maps_to_journal_tampered(recon, tmp_path):
     mac = reconciler._mac(2, fields)
     with sqlite3.connect(path) as db:
         db.execute("INSERT INTO action_outcome_reconciliation VALUES (2, ?, ?, ?, ?, ?, ?, ?, ?)", (*fields, mac))
+    _anchor(path).set(2, mac)  # So the unique index, not the anchor, is what refuses.
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         reconciler.reconcile()
 
@@ -887,10 +957,13 @@ def _chain_mac(prev, sequence, row, key=KEY):
     return hmac.new(key, body, sha256).hexdigest()
 
 
-def _insert_row(path, sequence, row, mac):
+def _insert_row(path, sequence, row, mac, *, anchor=True):
+    """Insert a row directly; by default also move the anchor, so the guard under test is what refuses."""
     with sqlite3.connect(path) as db:
         db.execute("INSERT INTO action_outcome_reconciliation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (sequence, *row, mac))
+    if anchor:
+        _anchor(path).set(sequence, mac)
 
 
 def test_mac_chains_each_entry_to_the_previous_mac(recon, tmp_path):
@@ -950,7 +1023,7 @@ def test_threshold_under_twice_the_deadline_or_malformed_is_refused(recon, tmp_p
         recon.ActionOutcomeReconciler(
             tmp_path / "policy.sqlite3", tenant_id="tenant-a", read_engine_state=lambda *a: None,
             journal_key=KEY, journal_key_id=KEY_ID, clock=lambda: NOW, stuck_after=stuck_after,
-            handler_deadline=DEADLINE,
+            handler_deadline=DEADLINE, head_anchor=_anchor(tmp_path / "policy.sqlite3"),
         )
 
 
@@ -960,7 +1033,7 @@ def test_threshold_cannot_change_after_it_was_accepted(recon, tmp_path):
     thresholds = {ACTION: timedelta(hours=1)}
     reconciler = recon.ActionOutcomeReconciler(
         path, tenant_id="tenant-a", read_engine_state=Engine(recon).read, journal_key=KEY, journal_key_id=KEY_ID,
-        clock=lambda: LATER, stuck_after=thresholds, handler_deadline=DEADLINE,
+        clock=lambda: LATER, stuck_after=thresholds, handler_deadline=DEADLINE, head_anchor=_anchor(path),
     )
     thresholds[ACTION] = timedelta(minutes=1)
     assert _states(reconciler.reconcile())["request-1"] == ("unknown", "readback_pending", False)
@@ -974,6 +1047,7 @@ def test_action_without_a_threshold_refuses_the_run_before_any_readback(recon, t
     unconfigured = recon.ActionOutcomeReconciler(
         path, tenant_id="tenant-a", read_engine_state=engine.read, journal_key=KEY, journal_key_id=KEY_ID,
         clock=lambda: LATER, stuck_after={"AP-OTHER": timedelta(hours=1)}, handler_deadline=DEADLINE,
+        head_anchor=_anchor(path),
     )
     with pytest.raises(recon.ReconciliationRefused, match="stuck_threshold_missing") as refused:
         unconfigured.reconcile()
@@ -1103,6 +1177,7 @@ def test_retired_key_seal_must_match_the_journal(recon, tmp_path, tamper):
         with sqlite3.connect(path) as db:
             db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
             db.execute("DELETE FROM action_outcome_reconciliation")
+        _anchor(path).head = None  # So the missing seal, not the anchor, is what refuses.
     elif tamper == "seal_mac":
         seal = recon.RetiredJournalKey(old, seal.last_sequence, "0" * 64)
     else:  # The sealed sequence holds the current key's entry.

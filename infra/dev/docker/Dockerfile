@@ -21,7 +21,8 @@ RUN apt-get update && \
 USER frappe
 
 # INF-006: the npm bundled with the base image's Node carries fixed findings in its own dependencies;
-# a pinned newer npm (build tooling only, not used at runtime) clears most of them.
+# a pinned newer npm clears most of them. npm, esbuild and node_modules are build tooling: the headless
+# stage below removes them; the development image keeps them.
 RUN npm install -g --no-fund --no-audit npm@11.21.3 && npm --version
 
 # Ensure bench virtual environment is primary in PATH
@@ -66,6 +67,31 @@ FROM bench AS headless
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/f2/65/b6ba90634c984a4fcc02c7e3afe523fef500c4980fec67cc27536ee50acf/flit_core-3.12.0-py3-none-any.whl#sha256=e7a0304069ea895172e3c7bb703292e992c5d1555dd1233ab7b5621b5b69e62c'
 ENV ENGINE_OFFLINE_INSTALL=1
+
+# INF-006 (Eldon review item 5): the headless runtime ships no JavaScript build tooling. The base image's assets
+# are prebuilt and no headless path we serve builds them or runs Node (no socket.io service). Engine features
+# that call Node, such as compiling a custom Website Theme (needs sass), fail here; the route guard blocks them.
+# Removed: npm, corepack and yarn with their command shims, the npm cache, erpnext's node_modules and frappe's
+# node_modules (esbuild and its Go binaries included) except the five packages the Desk loads at runtime from
+# /assets/frappe/node_modules (ace-builds, frappe-gantt, html5-qrcode, js-sha256, qz-tray). The files stay in the
+# pinned base image's lower layers; a fresh stage copying only runtime files would drop the FROM digest pin and
+# the licence gate's layer check, so they are removed here instead.
+RUN set -eu; \
+    apps=/home/frappe/frappe-bench/apps; \
+    keep="ace-builds frappe-gantt html5-qrcode js-sha256 qz-tray"; \
+    mkdir "${apps}/frappe/node_modules.keep"; \
+    for pkg in ${keep}; do mv "${apps}/frappe/node_modules/${pkg}" "${apps}/frappe/node_modules.keep/"; done; \
+    rm -rf "${apps}/frappe/node_modules" "${apps}/erpnext/node_modules" "${apps}/erpnext/erpnext/public/node_modules"; \
+    mv "${apps}/frappe/node_modules.keep" "${apps}/frappe/node_modules"; \
+    for node_dir in /home/frappe/.nvm/versions/node/*; do \
+      rm -rf "${node_dir}/lib/node_modules"; \
+      rm -f "${node_dir}/bin/npm" "${node_dir}/bin/npx" "${node_dir}/bin/corepack" "${node_dir}/bin/yarn" \
+        "${node_dir}/bin/yarnpkg" "${node_dir}/bin/pnpm" "${node_dir}/bin/pnpx"; \
+    done; \
+    rm -rf /home/frappe/.npm; \
+    for pkg in ${keep}; do test -d "${apps}/frappe/node_modules/${pkg}"; done; \
+    test ! -e "${apps}/frappe/node_modules/esbuild"; \
+    ! command -v npm
 
 # Preserve the existing developer image as the default build target.
 FROM bench AS development

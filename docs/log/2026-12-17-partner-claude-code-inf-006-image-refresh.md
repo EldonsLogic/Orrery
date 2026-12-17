@@ -50,3 +50,35 @@ INF-006: Eldon reviews the waivers. The founders decide on the remaining 110 fin
     - Local full real-bench `inf006fix2`, exit 0: CE-SEC-005 57/57, ERP-046 6/6, ERP-014 7/7, ERP-015 10/10, BPL-027 10/10. The stack was then torn down with `down -v`.
     - Offline run of the three changed test modules: OK.
     - Scratch mutation check: with our sink, our callback check or the exact cleanup switched off, the changed tests fail (the twins' jobs are deleted, or the callback is not refused).
+
+## Image strip (Eldon item 5)
+Builder Claude Opus 5.5 (subagent), advisor Opus 5.5 (2 calls).
+- What changed: `infra/dev/docker/Dockerfile`, a last step in the `headless` stage, run as `frappe`. It removes:
+  - frappe's `node_modules`, esbuild and its Go binary included. Kept: the five packages the Desk loads at runtime from `/assets/frappe/node_modules` (ace-builds, frappe-gantt, html5-qrcode, js-sha256, qz-tray);
+  - erpnext's `node_modules`;
+  - npm, corepack and yarn, with their command shims, and the npm cache.
+
+  The npm step's comment now says this tooling is removed from headless and kept in development. The FROM digest is unchanged and the last user is `frappe`. The files stay in the base image's lower layers. Copying only runtime files into a fresh stage would drop the digest pin and fail the licence gate's layer check.
+- Verified locally with the pinned Grype 0.122.1 (hash checked) and the branch's waivers, scanning before and after against one database:
+  - headless before: 13 Critical and 97 High unwaived (as in CI);
+  - headless after: 0 unwaived, 406 waived, and no finding that was not there before;
+  - development: still 13 + 97, because this change does not touch it.
+- Also verified:
+  - the headless live smoke test passed (`smoke_headless_engine.py`: new site with erpnext and change_engine, offline install, route guard and Redis checks);
+  - hrms installed on that site, on the stripped image;
+  - the licence gate fails identically before and after the change: the same 160 lines of existing pip register gaps, none caused by this change;
+  - the Dockerfile tests pass (70 passed, 1 networked test skipped);
+  - repo hygiene: OK.
+- Not done:
+  - the `engine-image-vulnerabilities` job still fails on the `development` image, which needs a founder decision;
+  - real-bench was not re-run, because it builds `development`;
+  - the five kept Desk packages were not exercised in a browser;
+  - engine features that call Node now fail in headless. One is the custom Website Theme compile (`node generate_bootstrap_theme.js`, which needs sass). The route guard blocks website routes, and the Dockerfile comment says this.
+
+## Real-bench test fix, round 2 (Eldon item 4)
+Builder Claude Opus 5.5, advisor Opus 5.5 (2 calls).
+- test_11 has a new HTTP positive control: a read whose expression the expression globals allow answers 200 with its value. So the 500s are refusals of the expressions, not a read that fails anyway.
+- The callback test now checks that no job with a callback stored by name was queued, before it checks the refusal.
+- These test edits are in commit 564602e1.
+- Rerun of the full local real-bench (`inf006fix3`) on 564602e1, exit 0: CE-SEC-005 57/57, ERP-046 6/6, ERP-014 7/7, ERP-015 10/10, BPL-027 10/10. The stack was then torn down with `down -v`.
+- The mutation check was repeated, and each guard switched off fails the changed tests. With the callback guard off, the new queued-job check catches the stored name.

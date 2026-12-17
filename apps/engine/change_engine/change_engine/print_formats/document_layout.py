@@ -315,6 +315,20 @@ DOCUMENT_KINDS: dict[str, _Spec] = {
     "tax_invoice_zatca_sa_simplified": _tax_spec(True, True),
     "tax_invoice_neutral": _tax_spec(False, False),
     "tax_invoice_neutral_qr": _tax_spec(False, True),
+    # CMP-046: the UAE full tax invoice, Cabinet Decision 52/2017 Art. 59(1). The English words
+    # "Tax Invoice" are checked as well as the Arabic title; the supplier needs its TRN and address
+    # and the recipient its address (its TRN, when registered, is checked by the renderer).
+    "tax_invoice_ae": _Spec(
+        ("header", "seller", "buyer", "lines", "totals", "footer"),
+        {
+            "header": _ar("uae_tax_invoice_title", "invoice_number", "issue_date", "currency")
+            + ("Tax Invoice",),
+            "seller": _ar("seller", "trn", "address"),
+            "buyer": _ar("customer", "address"),
+            "lines": _ar(*_LINE_LABELS),
+            "totals": _ar(*_TOTAL_LABELS),
+        },
+    ),
     "quote": _Spec(
         ("header", "seller", "buyer", "lines", "totals", "terms", "footer"),
         {

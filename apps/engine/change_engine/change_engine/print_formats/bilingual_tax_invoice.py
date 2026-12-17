@@ -21,6 +21,7 @@ import json
 import logging
 import re
 from typing import Any, Mapping
+import unicodedata
 
 from change_engine.i18n.hijri import (
     HijriDateError, canonical_date, display_enabled, format_hijri, localise_digits, to_hijri,
@@ -112,6 +113,128 @@ _VAT_CATEGORY_LABELS: dict[str, tuple[str, str]] = {
     "E": ("معفى من الضريبة (E)", "Exempt (E)"),
     "O": ("خارج نطاق الضريبة (O)", "Out of Scope (O)"),
 }
+
+# Supplier country values and the currency that make an invoice a UAE one (ERP-016 round 6).
+# Compared after ``_country_key``: Unicode format characters (such as an invisible RTL mark),
+# brackets and dots dropped, upper case, runs of spaces collapsed. Covers the ISO 3166-1 alpha-2,
+# alpha-3 and numeric codes, the English and Arabic names, and any ISO 3166-2 emirate code "AE-xx"
+# (PR 759 round 1, M3).
+_UAE_COUNTRIES = frozenset({
+    "AE", "ARE", "784", "UAE", "U A E", "UNITED ARAB EMIRATES", "THE UNITED ARAB EMIRATES",
+    "EMIRATES",
+    "الإمارات العربية المتحدة", "الامارات العربية المتحدة", "دولة الإمارات العربية المتحدة",
+    "دولة الامارات العربية المتحدة", "الإمارات", "الامارات",
+})
+_UAE_SUBDIVISION_RE = re.compile(r"AE-[A-Z]{2}")
+# A longer country value also names the UAE when it contains "UAE", "EMIRATES" or "امارات"
+# (Eldon's line-by-line of PR 759, item 6): "UAE - Dubai", "Dubai, UAE", "United Arab Emirates
+# (UAE)", "الإمارات" (Arabic attaches the article). No other country's name contains them;
+# "ARAB" alone, "Saudi Arabia" or "Arab Republic of Egypt" never match.
+_UAE_PARTS = ("UAE", "EMIRATES", "امارات")
+# ... or an emirate's name, compared as whole words after any character that is not a letter or
+# digit becomes a space, so a short name such as "دبي" never matches inside another word.
+_UAE_EMIRATE_NAMES = (
+    "ABU DHABI", "ABUDHABI", "DUBAI", "SHARJAH", "AJMAN", "UMM AL QUWAIN", "UMM AL QAIWAIN",
+    "RAS AL KHAIMAH", "FUJAIRAH",
+    # Arabic, in the folded form of ``_arabic_folded``.
+    "ابوظبي", "ابو ظبي", "دبي", "الشارقه", "عجمان", "ام القيوين", "راس الخيمه", "الفجيره",
+)
+_ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
+_NOT_A_WORD_RE = re.compile(r"[\W_]+")
+_BRACKETS = str.maketrans({c: " " for c in "()[]{}"})
+_UAE_CURRENCY = "AED"
+# Every supplier field that can carry a country, at the top level and in the address.
+_COUNTRY_KEYS = ("country_code", "country", "country_name")
+
+
+class UaeTaxInvoiceModeUnavailable(ValueError):
+    """Neutral mode never prints a UAE invoice, in ERP-007 or the branded print (Q-553, CMP-046).
+
+    Cabinet Decision 52/2017 Art. 59(1) (MoF consolidated text, docs/compliance/uae-tax-invoice.md,
+    accessed 2026-12-16) asks for the words "Tax Invoice", the supplier TRN, the recipient's when
+    registered and the tax in AED; the neutral layout guarantees none of them.
+    """
+
+    code = "uae_tax_invoice_mode_unavailable"
+
+    def __init__(self, reason: str = "a UAE supplier cannot print in neutral mode; it needs the "
+                                      "UAE tax invoice layout") -> None:
+        super().__init__(f"{self.code}: {reason}")
+
+
+class CompanyCountryMissing(ValueError):
+    """The installed print refuses a Company with no country (PR 759 round 1, M3).
+
+    The English text is Eldon's wording (PR 759 line-by-line, item 7). Both texts live in the
+    label catalogue under ``company_country_missing``; the Arabic is unreviewed (ADR-0033), so it
+    is kept on ``message_ar`` for a screen that may show it once a native speaker approves it.
+    """
+
+    code = "company_country_missing"
+
+    def __init__(self) -> None:
+        from .document_labels import DOCUMENT_LABELS  # imports this module; read lazily
+
+        self.message_ar, self.message_en = DOCUMENT_LABELS[self.code]
+        super().__init__(self.message_en)
+
+
+def _country(value: Any) -> str:
+    return value.strip().upper() if isinstance(value, str) else ""
+
+
+def _country_key(value: Any) -> str:
+    """A country value as compared with ``_UAE_COUNTRIES``; a bare number counts as its text.
+
+    Unicode format characters (category Cf, for example an RTL mark) and brackets are dropped
+    (PR 759, Eldon's item 6), so a value made only of them is blank.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        return ""
+    value = "".join(c for c in value if unicodedata.category(c) != "Cf").translate(_BRACKETS)
+    return " ".join(value.replace(".", "").split()).upper()
+
+
+def _arabic_folded(key: str) -> str:
+    """For matching only: Arabic marks (shadda, vowels) and tatweel dropped, letters folded."""
+    kept = (c for c in key if not ("\u064b" <= c <= "\u065f" or c in "\u0670\u0640"))
+    return "".join(kept).translate(_ARABIC_FOLD)
+
+
+def _names_uae(value: Any) -> bool:
+    """True when a country value names the UAE: a known spelling, an "AE-xx" emirate code, or a
+    value with "UAE", "EMIRATES", "امارات" or an emirate's name in it (item 6). Idempotent on a
+    key."""
+    key = _country_key(value)
+    if key in _UAE_COUNTRIES or _UAE_SUBDIVISION_RE.fullmatch(key):
+        return True
+    folded = _arabic_folded(key)
+    words = f" {' '.join(_NOT_A_WORD_RE.sub(' ', folded).split())} "
+    return (any(part in folded for part in _UAE_PARTS)
+            or any(f" {name} " in words for name in _UAE_EMIRATE_NAMES))
+
+
+def _seller_countries(seller: Any) -> list[Any]:
+    """Every country value the supplier carries, top level then address (blank ones included)."""
+    if not isinstance(seller, Mapping):
+        return []
+    countries = [seller.get(k) for k in _COUNTRY_KEYS]
+    address = seller.get("address")
+    if isinstance(address, Mapping):
+        countries += [address.get(k) for k in _COUNTRY_KEYS]
+    return countries
+
+
+def _is_uae_seller(seller: Any) -> bool:
+    """True when any country field of the supplier names the UAE (any spelling we accept)."""
+    return any(_names_uae(value) for value in _seller_countries(seller))
+
+
+def _is_uae_invoice(data: Mapping[str, Any]) -> bool:
+    """True when the supplier is in the UAE or the invoice is in AED (the branded neutral rule)."""
+    return _country(data.get("currency")) == _UAE_CURRENCY or _is_uae_seller(data.get("seller"))
 
 
 @dataclass(frozen=True)
@@ -971,6 +1094,18 @@ def render_tax_invoice_html(
     """
     if mode not in ("zatca_sa", "neutral"):
         raise ValueError(f"Unsupported print format mode '{mode}'; expected 'zatca_sa' or 'neutral'")
+    if mode == "neutral" and isinstance(invoice_data, Mapping):
+        seller = invoice_data.get("seller")
+        if _is_uae_seller(seller):
+            # Q-553: a UAE supplier never prints here (fail closed).
+            raise UaeTaxInvoiceModeUnavailable()
+        if (_country(invoice_data.get("currency")) == _UAE_CURRENCY
+                and not any(_country_key(v) for v in _seller_countries(seller))):
+            # A supplier known to be outside the UAE that bills in AED keeps this print, as
+            # before CMP-046 (PR 759 round 1, M4); with no supplier country it may be a UAE one,
+            # so an AED invoice is refused (M3).
+            raise UaeTaxInvoiceModeUnavailable("an AED invoice without the supplier's country "
+                                               "cannot print in neutral mode")
 
     resolved_branding = resolve_invoice_branding(branding)
     discount_row = included_row = None
@@ -1795,7 +1930,8 @@ def sales_invoice_to_zatca_dict(
         "cr_number": seller_cr,
     }
     # The Company record's country, also when the invoice has no company address: the branded
-    # neutral mode refuses a UAE supplier (ERP-037, the ERP-016 re-review). Not printed by ERP-007.
+    # neutral mode refuses a UAE supplier (ERP-037, the ERP-016 re-review), and so does ERP-007's
+    # neutral print (CMP-046). It is never printed.
     if seller_country:
         seller_dict["country_code"] = seller_country
     seller_addr = _extract_address_dict(company_address_doc, default_country=seller_country)
@@ -1996,6 +2132,13 @@ def render_frappe_sales_invoice_html(
         frappe_module=frappe_module,
         mode=mode,
     )
+    if (resolved_mode == "neutral" and _resolve_frappe_module(frappe_module) is not None
+            and not _country_key(invoice_dict["seller"].get("country_code"))):
+        # On the engine, a blank Company country hides a UAE supplier from the neutral refusal, as
+        # an unloaded Company record would (PR 678 round 1, L1), so the installed print refuses it
+        # too (PR 759 round 1, M3). The adapter itself still returns the payload (ERP-037 relies
+        # on that), and without the engine there is no Company record to read, as in that rule.
+        raise CompanyCountryMissing()
     # The installed print template invokes {{ render_frappe_sales_invoice_html(doc) }} without
     # resolved per-site settings until CMP-023; keep the Hijri row OFF unless enabled by settings.
     return render_tax_invoice_html(

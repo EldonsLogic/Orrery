@@ -29,9 +29,12 @@ from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
     _DATE_RE,
     _ZERO,
+    UaeTaxInvoiceModeUnavailable,
     _esc,
     _fmt_pct,
     _fmt_qty,
+    _is_uae_invoice,
+    _is_uae_seller,
     _ltr,
     _render_party_card,
     _to_dec,
@@ -56,9 +59,6 @@ from .document_layout import assert_locked_layout, render_document_shell, render
 
 _MAX_TERMS = 50
 _MAX_TERM_CHARS = 1000
-# Supplier country values and the currency that make a neutral invoice a UAE one (round 6).
-_UAE_COUNTRIES = frozenset({"AE", "ARE", "UAE", "UNITED ARAB EMIRATES"})
-_UAE_CURRENCY = "AED"
 # ZATCA invoice type -> locked layout kind; anything else is refused.
 _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
                 "simplified": "tax_invoice_zatca_sa_simplified"}
@@ -70,21 +70,6 @@ _HIJRI_APPROVED_STATUS = "reviewed"
 # floor too). The converter itself refuses dates past the end of its table (1500 AH).
 _HIJRI_MIN_YEAR = 1365
 _log = logging.getLogger(__name__)
-
-
-class UaeTaxInvoiceModeUnavailable(ValueError):
-    """Neutral mode cannot print a UAE tax invoice; there is no UAE mode yet (Q-553).
-
-    UNVERIFIED: Cabinet Decision 52/2017 Art. 59(1) (https://tax.gov.ae/en/legislation.aspx,
-    accessed 2026-11-21) asks for the words "Tax Invoice", the supplier TRN (and the recipient's
-    when registered) and the tax in AED; the neutral layout guarantees none of them.
-    """
-
-    code = "uae_tax_invoice_mode_unavailable"
-
-    def __init__(self) -> None:
-        super().__init__(f"{self.code}: a UAE supplier or an AED invoice needs a UAE tax invoice "
-                         "mode, which does not exist yet")
 
 
 # ------------------------------------------------------------------ shared fragments
@@ -244,7 +229,14 @@ def render_branded_tax_invoice_html(
     # fields are the Decimal values the check used): the caller's objects are never read again.
     snapshot = snapshot_document(invoice_data)
     if mode == "neutral" and _is_uae_invoice(snapshot):
-        raise UaeTaxInvoiceModeUnavailable()
+        if _is_uae_seller(snapshot.get("seller")):
+            raise UaeTaxInvoiceModeUnavailable()
+        # An AED invoice from a supplier outside the UAE: the UAE layout cannot print it either,
+        # so the message does not point there (PR 759 round 1, M4).
+        raise UaeTaxInvoiceModeUnavailable("an AED invoice cannot print in the branded neutral "
+                                           "mode; the installed invoice print prints it only "
+                                           "when the supplier's country is given and is not "
+                                           "the UAE")
     errors: list[str] = []
     if mode == "neutral":
         # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line
@@ -305,24 +297,6 @@ def render_branded_tax_invoice_html(
         + _footer_region(brand, view.invoice_id)
     )
     return _shell(kind, (view.title_ar, view.title_en), view.invoice_id, brand, body)
-
-
-def _country(value: Any) -> str:
-    return value.strip().upper() if isinstance(value, str) else ""
-
-
-def _is_uae_invoice(data: Mapping[str, Any]) -> bool:
-    """True when the supplier is in the UAE or the invoice is in AED (any spelling we accept)."""
-    if _country(data.get("currency")) == _UAE_CURRENCY:
-        return True
-    seller = data.get("seller")
-    if not isinstance(seller, Mapping):
-        return False
-    address = seller.get("address")
-    countries = [seller.get("country_code"), seller.get("country")]
-    if isinstance(address, Mapping):
-        countries += [address.get("country_code"), address.get("country")]
-    return any(_country(value) in _UAE_COUNTRIES for value in countries)
 
 
 # ------------------------------------------------------------------ quote and purchase order

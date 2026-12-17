@@ -266,7 +266,7 @@ def test_an_expired_support_grant_stops_the_verifier(w):
 
 def test_a_revoked_support_grant_or_role_stops_the_verifier(w):
     staff, gid, grant = _issue(w)
-    w.support.revoke(w.owner(), gid)
+    w.revoke_grant(gid)
     assert _v(w, staff, gid, TENANT)(grant) is False
     staff, gid, grant = _issue(w, staff=w.staff("s-2"))
     w.staff_roles.roles["s-2"] = frozenset()
@@ -565,7 +565,7 @@ def test_a_retry_after_the_support_grant_or_session_is_revoked_is_refused(w):
     w.documents.fail_next = True
     with pytest.raises(MigrationGrantError):
         w.svc.migrate_stored(staff, gid, TENANT, grant)
-    w.support.revoke(w.owner(), gid)
+    w.revoke_grant(gid)
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-002"

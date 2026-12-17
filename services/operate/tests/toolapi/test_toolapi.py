@@ -20,8 +20,10 @@ def test_fixture_generates_stable_set(bp):
     assert res.ok, [str(e) for e in res.errors]
     names = [t["name"] for t in res.tools]
     assert names == sorted(names) and len(names) == len(set(names))
-    assert len(names) == 88  # 85 plus the protected bank and contact tools (review T4)
+    assert len(names) == 91  # 85, the protected bank and contact tools (review T4), three split R4 moves (Q-104)
     for n in ("customer.get", "customer.list", "sales_order.create", "sales_order.transition", "sales_invoice.transition",
+              "sales_invoice.transition_mark_paid", "sales_invoice.transition_cancel_invoice",
+              "stock_transfer.transition_receive_transfer",
               "report.run", "metric.query", "approval.decide", "approval.list_mine", "blueprint.propose_change"):
         assert n in names
     assert "sales_order_line.create" not in names  # child entities are embedded, not tools
@@ -57,10 +59,11 @@ def test_schemas_from_field_types(bp):
 def test_risk_mapping_and_agent_flags(bp):
     res = generate_tool_api(bp)
     inv = tool(res, "sales_invoice.transition")
-    by = {t["id"]: t for t in inv["transitions"]}
+    by = {t["id"]: t for x in res.tools if x["name"].startswith("sales_invoice.transition") for t in x["transitions"]}
     assert by["submit_invoice"]["risk_class"] == "R3" and by["cancel_invoice"]["risk_class"] == "R4"
     assert by["cancel_invoice_draft"]["risk_class"] == "R3"  # OPR-028: R1 only with registry evidence
-    assert by["cancel_invoice"]["agent_creatable"] is False and inv["risk_class"] == "R4" and inv["agent_creatable"] is False
+    assert by["cancel_invoice"]["agent_creatable"] is False and inv["risk_class"] == "R3" and inv["agent_creatable"] is True
+    assert tool(res, "sales_invoice.transition_cancel_invoice")["risk_class"] == "R4"  # Q-104: its own tool
     assert inv["effects"]["ledger"] and inv["effects"]["tax"] and inv["approval"]["agent_required"]
     so = {t["id"]: t for t in tool(res, "sales_order.transition")["transitions"]}
     assert so["approve_large"]["agent_creatable"] is False and so["reject_order"]["agent_creatable"] is False
@@ -184,7 +187,7 @@ def test_checker_catches_each_hard_rule(bp):
     assert "TAPI-RISK-001" in bad(r4)
 
     def r4t(tools):
-        next(t for t in tools if t["name"] == "sales_invoice.transition")["transitions"][3]["agent_creatable"] = True
+        next(t for t in tools if t["name"] == "sales_invoice.transition_cancel_invoice")["transitions"][0]["agent_creatable"] = True
     assert "TAPI-RISK-001" in bad(r4t)
 
     def arg(tools):

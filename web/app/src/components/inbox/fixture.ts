@@ -95,3 +95,14 @@ export const maySee = (roleIds: ReadonlyArray<string>): boolean => roleIds.inclu
 export function filterConversations<T extends Pick<Conversation, 'channel' | 'state'>>(rows: readonly T[], channel: Channel | 'all', state: Conversation['state'] | 'all'): T[] {
   return rows.filter((c) => (channel === 'all' || c.channel === channel) && (state === 'all' || c.state === state));
 }
+
+/** Folds case, Arabic marks and the alef and yeh variants so a typed name finds the stored one. Names only, never message text. */
+const fold = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, '')
+    .replace(/[\u0622\u0623\u0625]/g, '\u0627')
+    .replace(/\u0649/g, '\u064a')
+    .toLocaleLowerCase()
+    .trim();
+export const nameMatches = (query: string, name: string): boolean => fold(name).includes(fold(query));

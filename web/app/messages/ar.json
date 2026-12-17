@@ -2603,6 +2603,7 @@
     "results": "{count, plural, zero {لا محادثات} one {محادثة واحدة} two {محادثتان} few {# محادثات} many {# محادثة} other {# محادثة}}",
     "filter": {
       "channel": "القناة",
+      "search": "بحث بالاسم",
       "state": "الحالة",
       "all": "الكل"
     },

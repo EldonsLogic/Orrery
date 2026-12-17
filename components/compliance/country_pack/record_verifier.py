@@ -237,9 +237,9 @@ def check_directory_names(names: Iterable[str], bundle: PackBundle) -> None:
 
 def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], index: Mapping[str, Any]) -> None:
     """Step 5 as defence in depth over the caller's verified index: usable version lists and the pin's country
-    (`index_malformed`), the pinned entry (version by SemVer precedence, same digest) not in `withdrawn`
-    (`version_withdrawn`, checked first) and the pinned entry in `published` (`pin_digest_mismatch`). The floor and the
-    index content rules are CMP-043's."""
+    (`index_malformed`), the pinned version (by SemVer precedence or exact string, whatever its digest or `publishId`)
+    not in `withdrawn` (`version_withdrawn`, checked first) and the pinned entry in `published`
+    (`pin_digest_mismatch`). The floor and the index content rules are CMP-043's."""
     fields = ("version", "contentDigest", "publishId")
     try:
         if index["countryCode"] != pin.get("countryCode"):
@@ -255,11 +255,9 @@ def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], ind
         pinned = semver_key(index_entry.get("version"))
     except ValueError:
         pinned = None
-    # withdrawn first: a valid index never lists a withdrawn version in `published` (RULES 42 #817 r2 N1); only
-    # the pinned entry itself (same digest, and same publishId where listed) counts, else `pin_digest_mismatch`
-    if any((key == pinned or entry["version"] == index_entry.get("version"))
-           and entry.get("contentDigest") == index_entry.get("contentDigest")
-           and entry.get("publishId", index_entry.get("publishId")) == index_entry.get("publishId")
+    # withdrawn first (RULES 42 #817 r2 N1): a withdrawal is by version, so any withdrawn entry of the pinned
+    # version refuses, even under another digest or publishId and even if `published` also lists the pin (#817 r3 N2)
+    if any(key == pinned or entry["version"] == index_entry.get("version")
            for key, entry in zip(withdrawn_keys, withdrawn)):
         raise PackStoreRefusal("version_withdrawn", "the pinned version is withdrawn")
     if not any(all(entry.get(f) == index_entry.get(f) for f in fields) for entry in published):
@@ -267,8 +265,9 @@ def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], ind
 
 
 def check_lineage(record: Mapping[str, Any], index: Mapping[str, Any]) -> None:
-    """Step 7: `predecessor` lower and, where the index lists that version in `published` or `withdrawn`, with the
-    same digest; `supersedes` null or another `publishId`. Versions compare by SemVer precedence."""
+    """Step 7: a non-null `predecessor` lower and listed in `published` or `withdrawn` with the same digest (#817
+    item 2; not necessarily the highest lower version), never listed under another digest; `supersedes` null or
+    another `publishId`. Versions compare by SemVer precedence."""
     try:
         listed = [(semver_key(entry["version"]), entry["contentDigest"])
                   for name in ("published", "withdrawn") for entry in index[name]]
@@ -279,11 +278,18 @@ def check_lineage(record: Mapping[str, Any], index: Mapping[str, Any]) -> None:
     predecessor = record["predecessor"]
     if predecessor is not None:
         key = semver_key(predecessor["version"])
-        if not key < semver_key(record["version"]) \
+        if not key < semver_key(record["version"]) or (key, predecessor["contentDigest"]) not in listed \
                 or any(k == key and digest != predecessor["contentDigest"] for k, digest in listed):
             raise PackStoreRefusal("predecessor_invalid", "the predecessor is not a lower listed release")
     if record["supersedes"] == record["publishId"]:
         raise PackStoreRefusal("record_mismatch", "the record supersedes itself")
+
+
+def _fold(text: str) -> str:
+    """Comparison form for the founder-name rule: every Unicode Cf (format) character dropped before NFKC, so a
+    zero-width or soft-hyphen character cannot hide a founder's name (#817 item 3), then casefolded and stripped."""
+    kept = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return unicodedata.normalize("NFKC", kept).casefold().strip()
 
 
 def _utc(value: Any) -> datetime:
@@ -324,9 +330,8 @@ def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[
         refuse("signoff_signer_unknown", "a signer or the publisher is not on the signer roster")
     acct_signer, founder_signer = roster
     country, login = record["countryCode"], (founder_signer.founder_login or "").casefold()
-    folded = unicodedata.normalize("NFKC", acct_signer.name or "").casefold().strip()
-    founder_words = {k.casefold() for k in founders} | {unicodedata.normalize("NFKC", v).casefold() for v in
-                                                         founders.values()}
+    folded = _fold(acct_signer.name or "")
+    founder_words = {_fold(word) for pair in founders.items() for word in pair}
     if founder["founderLogin"] != founder_signer.founder_login or login not in founders \
             or acct_signer.market != country or acct["market"] != country or acct["name"] != acct_signer.name \
             or folded in founder_words:

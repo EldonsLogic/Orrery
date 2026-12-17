@@ -83,7 +83,13 @@ class SignOffAndLineageTests(VerifierCase):
             plus = _record(predecessor={"version": "0.1.0+other", "contentDigest": D1})
             self.refuses("predecessor_invalid", record=plus, index=index)  # same precedence, same lookup
         self.verify(record=_record(predecessor=None))
-        self.verify(record=_record(predecessor={"version": "0.0.9", "contentDigest": D3}))  # not listed: passes
+        # #817 item 2: a non-null predecessor must be listed (published or withdrawn) with the same digest
+        self.refuses("predecessor_invalid", record=_record(predecessor={"version": "0.0.9", "contentDigest": D3}))
+        entry = {k: _record()[k] for k in ("version", "contentDigest", "publishId")}
+        self.verify(index={"countryCode": "SA", "published": [entry], "withdrawn": [dict(PREVIOUS, reasonRef="r:1")]})
+        other = {"version": "0.1.0+other", "contentDigest": D3, "reasonRef": "r:1"}  # same precedence, other digest
+        self.refuses("predecessor_invalid", index={"countryCode": "SA", "published": [PREVIOUS, entry],
+                                                   "withdrawn": [other]})
         self.assertTrue(self.refuses("record_mismatch",
                                      record=_record(supersedes="01JD0000000000000000000002")).security)
         self.verify(record=_record(supersedes="01JD0000000000000000000001"))
@@ -112,10 +118,10 @@ class SignOffAndLineageTests(VerifierCase):
             self.refuses("version_withdrawn", index=dict(base, withdrawn=withdrawn))
         withdrawn_only = dict(base, published=[PREVIOUS], withdrawn=[dict(entry, reasonRef="r:1")])
         self.assertFalse(self.refuses("version_withdrawn", index=withdrawn_only).security)  # #817 r2 N1
-        for wrong in ({"contentDigest": D1}, {"publishId": "01JD0000000000000000000009"}):  # not the pinned entry
-            withdrawn = [dict(entry, reasonRef="r:1", **wrong)]
-            self.assertTrue(self.refuses("pin_digest_mismatch", index=dict(base, published=[PREVIOUS],
-                                                                            withdrawn=withdrawn)).security)
+        for wrong in ({"contentDigest": D1}, {"publishId": "01JD0000000000000000000009"}):  # #817 r3 N2, Eldon
+            withdrawn = [dict(entry, reasonRef="r:1", **wrong)]  # the version is withdrawn, whatever its digest
+            for published in ([PREVIOUS], [PREVIOUS, entry]):  # also when the pin itself is still published
+                self.refuses("version_withdrawn", index=dict(base, published=published, withdrawn=withdrawn))
         other = [{"version": "0.0.5", "contentDigest": D1, "reasonRef": "r:1"}]  # pin in neither list
         self.assertTrue(self.refuses("pin_digest_mismatch", index=dict(base, published=[PREVIOUS],
                                                                         withdrawn=other)).security)
@@ -166,7 +172,8 @@ class SignOffAndLineageTests(VerifierCase):
             self.refuses_record("signoff_signer_unknown", _record(), signers=self.roster(roster))
         as_founder = _with(_record(), 0, signerId="staff:founder-a")
         self.refuses_record("signoff_signer_unknown", _with(as_founder, 1, signerId="staff:founder-z"))
-        for name in ("Ｐａｒｔｎｅｒ", " ELDON ", "SAYEGH9", "ｅｌｄｏｎｓｌｏｇｉｃ"):  # NFKC and casefold
+        for name in ("Ｐａｒｔｎｅｒ", " ELDON ", "SAYEGH9", "ｅｌｄｏｎｓｌｏｇｉｃ",  # NFKC and casefold
+                     "El\u200bdon", "\u2060partner\u00ad", "sayegh\ufeff9"):  # #817 item 3: Cf
             roster = self.roster([FOUNDER_SIGNER, dict(ACCOUNTANT_SIGNER, name=name)])
             record = _with(_record(), 0, name=name)
             accountant = dict(CERT["accountant"], name=name)
@@ -197,6 +204,9 @@ class SignOffAndLineageTests(VerifierCase):
         self.assertIsNone(refusal.__context__)  # #817 L5: no ValueError chained into the refusal
         self.assertIsNone(refusal.__cause__)
         self.verify(record=_with(_record(), 0, **{"mfa.authTime": "2026-11-20T09:10:00Z"}))  # exactly 300 s
+        self.verify(record=_with(_record(), 0, **{"mfa.authTime": "2026-11-20T09:15:00Z"}))  # #817 4: = signedAt
+        self.verify(record=_with(_record(), 1, signedAt="2026-11-20T10:00:00Z",  # #817 14: = publishedAt
+                                 **{"mfa.authTime": "2026-11-20T09:59:00Z"}))
         self.verify(record=_record(publishedAt="2026-11-20T10:00:40Z"), now=NOW)  # exactly 30 s ahead
         self.assertRaises(TypeError, self.verify, now=NOW.replace(tzinfo=None))
 

@@ -11,7 +11,7 @@ import re
 
 from . import classify as C
 from . import policy as P
-from .gen_util import MAX_NAME, SPLIT_PREFIX
+from .gen_util import MAX_NAME, SPLIT_PREFIX, is_transition_tool
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 from .shape import check_set_version, check_tool_shape, same
@@ -150,6 +150,26 @@ def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
     return worst
 
 
+def _check_entity_transitions(tools, add) -> None:
+    """Q-104 (ADR-0128): an entity's moves are spread over its shared and split tools, so a transition id is unique
+    and a state has one kind across all of them, not only inside one tool."""
+    ids, kinds = {}, {}
+    for t in tools:
+        if not isinstance(t, dict) or not is_transition_tool(t.get("name")):
+            continue
+        ent, p = str(t.get("entity")), f"/tools/{t.get('name')}"
+        for j, tr in enumerate(t.get("transitions") or []):
+            if not isinstance(tr, dict):
+                continue
+            tp = f"{p}/transitions/{tr.get('id', j)}"
+            key = (ent, str(tr.get("id")))
+            if ids.setdefault(key, t.get("name")) != t.get("name"):
+                add("TAPI-TRANS-002", tp, "transition id appears in more than one transition tool of this entity")
+            for state, k in ((tr.get("from"), tr.get("from_state_kind")), (tr.get("to"), tr.get("to_state_kind"))):
+                if kinds.setdefault((ent, str(state)), k) != k:
+                    add("TAPI-TRANS-002", tp, f"state {state!r} has two different kinds across this entity's tools")
+
+
 def _check_split(t, verb, worst, add, p) -> None:
     """Q-104 (ADR-0128): an R4 move is alone in `<entity>.transition_<id>`; the shared tool holds none; the
     `transition_id` enum is exactly the transition ids, so no move is callable that the checker did not rate."""
@@ -285,6 +305,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if C.identity_entity(str(ent)) or policy.permission_entity(str(ent)):
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
+    _check_entity_transitions(tools, add)
     check_sources(tools, compiled, revision, add)
     try:
         low = canonical(tools).lower()

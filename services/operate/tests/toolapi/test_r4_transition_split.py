@@ -75,7 +75,8 @@ def test_checker_refuses_split_tool_that_is_not_one_r4_move(bp):
     assert "TAPI-TRANS-003" in codes(d)
     d = generate_tool_api(bp).definition_set()
     s = next(x for x in d["tools"] if x["name"] == "sales_invoice.transition_mark_paid")
-    s["transitions"].append(copy.deepcopy(s["transitions"][0]))
+    s["transitions"].append(dict(copy.deepcopy(s["transitions"][0]), id="mark_paid_again"))
+    s["input_schema"]["properties"]["transition_id"]["enum"].append("mark_paid_again")  # enum agrees: only len fires
     assert "TAPI-TRANS-003" in codes(d)
     d = generate_tool_api(bp).definition_set()
     main = next(x for x in d["tools"] if x["name"] == "sales_invoice.transition")
@@ -140,3 +141,44 @@ def json_copy(bp, drop):
     wf = next(w for w in b["workflows"] if w["entity"] == "sales_invoice")
     wf["transitions"] = [x for x in wf["transitions"] if x["id"] != drop]
     return b
+
+
+def _as_policy_rates(tr, cls="ledger"):
+    """Make a stored transition agree with what the checker recomputes from its own (edited) fields."""
+    import toolapi.classify as C
+    kind, forbidden = C.transition_kind(tr["id"], cls, tr["from_state_kind"], tr["to"], tr["to_state_kind"],
+                                        tr["approval_step"], tr["declared_kind"])
+    tr["kind"], tr["risk_class"] = kind, C.transition_risk(cls, kind, True, tr["id"], tr["to"])
+    tr["agent_creatable"] = tr["risk_class"] != "R4" and not forbidden
+
+
+def test_checker_refuses_state_relabelled_across_shared_and_split_tools(bp):
+    wf = next(w for w in bp["workflows"] if w["entity"] == "sales_invoice")
+    wf["states"].append({"id": "archived", "labels": {"en": "Archived"}, "kind": "normal"})
+    wf["transitions"].append({"id": "archive_invoice", "from": "paid", "to": "archived", "actionLabels": {"en": "x"},
+                              "allowedRoles": ["accountant"]})
+    d = generate_tool_api(bp).definition_set()
+    assert check_tool_api(d) == []
+    t = {x["name"]: x for x in d["tools"]}
+    main, s = t["sales_invoice.transition"], t["sales_invoice.transition_archive_invoice"]
+    tr = copy.deepcopy(s["transitions"][0])
+    tr["from_state_kind"] = "initial"  # `paid` is final in the mark_paid split tool
+    _as_policy_rates(tr)
+    assert tr["risk_class"] == "R3" and tr["agent_creatable"] is True
+    main["transitions"].append(tr)
+    main["input_schema"]["properties"]["transition_id"]["enum"].append(tr["id"])
+    d["tools"].remove(s)
+    assert "TAPI-TRANS-002" in codes(d)
+
+
+def test_checker_refuses_same_transition_id_in_shared_and_split_tools(bp):
+    d = generate_tool_api(bp).definition_set()
+    t = {x["name"]: x for x in d["tools"]}
+    main, s = t["sales_invoice.transition"], t["sales_invoice.transition_cancel_invoice"]
+    tr = copy.deepcopy(s["transitions"][0])
+    tr["from_state_kind"], tr["from"] = "initial", "draft"  # an R3-rated copy of the R4 id beside its split tool
+    _as_policy_rates(tr)
+    assert tr["risk_class"] != "R4"
+    main["transitions"].append(tr)
+    main["input_schema"]["properties"]["transition_id"]["enum"].append(tr["id"])
+    assert "TAPI-TRANS-002" in codes(d)

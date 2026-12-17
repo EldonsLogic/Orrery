@@ -17,19 +17,23 @@ import unicodedata
 
 # ADR-0016: no customer-visible surface says the engine's name, so its names match anywhere, inside a
 # word or next to digits (``erpnext15``, ``xfrappe``). The engine's generic terms keep word boundaries.
-ENGINE = re.compile(r"frappe|erpnext|hrms|(?<![a-z0-9])(?:webshop|doctype|site_config|traceback)(?![a-z0-9])")
-# C0 (CR and LF included), DEL, C1 (NEL included), U+2028, U+2029: never in a header-bound value.
+ENGINE = re.compile(r"frappe|erpnext|(?<![a-z0-9])(?:doctype|site_config|traceback)(?![a-z0-9])")
+# C0 (CR and LF included), DEL, C1 (NEL included), U+2028, U+2029: never in any field but the body.
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-HEADER_FIELDS = ("subject", "from", "list-unsubscribe")
+# The plain-text body keeps tab, CR and LF and the Arabic direction marks (LRM, RLM, ALM, isolates);
+# other controls and the bidi embeddings and overrides (U+202A to U+202E, display spoofing) are refused.
+BODY_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e]")
 SECRET = re.compile(
     r"secret://|-----begin [a-z ]*private key|\bakia[0-9a-z]{16}\b|\bsk_(?:live|test)_[0-9a-z]{8,}|"
     r"\bsg\.[\w-]{16,}\.[\w-]{16,}|\bkey-[0-9a-f]{32}\b|\bxox[abpr]-|\bgh[pousr]_[a-z0-9]{20,}|"
     r"\beyj[\w-]{8,}\.[\w-]{8,}\.|\bbearer\s+[a-z0-9._~+/=-]{16,}|\basia[0-9a-z]{16}\b|\baiza[\w-]{35}|"
     r"\bsk-[\w-]{20,}")
-# A found id is allowed only if it is exactly the sending tenant's; a hyphen does not hide one (x-t_beta).
-TENANT_ID = re.compile(r"(?<![a-z0-9_])t_[a-z0-9_]{1,40}(?![a-z0-9_])")
+# A found id is allowed only if it is exactly the sending tenant's; a hyphen or an underscore does not
+# hide one (x-t_beta, ref_t_beta).
+TENANT_ID = re.compile(r"(?<![a-z0-9])t_[a-z0-9_]{1,63}(?![a-z0-9_])")
 URL = re.compile(r"([a-z][a-z0-9+.-]*)://([^/\s<>\"'?#]*)")
-BARE_HOST = re.compile(r"(?<![a-z0-9./-])(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?![a-z0-9-])")
+BARE_HOST = re.compile(r"(?<![a-z0-9./-])(?:[a-z0-9-]{1,63}\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})(?![a-z0-9-])")
+IPV4 = re.compile(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])")
 BLOB = re.compile(r"[a-z0-9+/=_-]{100,}")
 # The same blob split by whitespace into pieces of 16 characters or more (prompt-injection-defence A30).
 SPLIT_BLOB = re.compile(r"(?:[a-z0-9+/=_-]{16,}\s+)+[a-z0-9+/=_-]{16,}")
@@ -102,14 +106,15 @@ def _has_blob(text):
 
 
 def outbound_filter(fields, tenant, link_hosts):
-    """Raises ContentRefused("EML-009") on a control character in a header field, an engine marker, a secret
-    pattern, another tenant's id, an encoded blob of 100 characters or more, or a link whose host is not exactly in ``link_hosts`` over https.
+    """Raises ContentRefused("EML-009") on a control character (BODY_CONTROL for the body, CONTROL for every
+    other field), an engine marker, a secret pattern, another tenant's id, an encoded blob of 100 characters
+    or more, or a link, bare host or IPv4 address whose host is not exactly in ``link_hosts`` over https.
 
     ``fields`` maps a header or part name to its rendered text; the From address is scanned for markers
     and secrets but not as a link (its domain is the verified sender domain, EML-003).
     """
     for name, raw in fields.items():
-        if name in HEADER_FIELDS and CONTROL.search(raw):
+        if (BODY_CONTROL if name == "body" else CONTROL).search(raw):
             raise ContentRefused("EML-009")
         text = _scan_form(raw)
         if ENGINE.search(_marker_form(raw)) or SECRET.search(text) or _has_blob(text):
@@ -121,6 +126,7 @@ def outbound_filter(fields, tenant, link_hosts):
         for scheme, host in URL.findall(text):
             if scheme != "https" or host not in link_hosts:
                 raise ContentRefused("EML-009")
-        for host in BARE_HOST.findall(URL.sub(" ", text)):
+        bare = URL.sub(" ", text)
+        for host in BARE_HOST.findall(bare) + IPV4.findall(bare):
             if host not in link_hosts:
                 raise ContentRefused("EML-009")

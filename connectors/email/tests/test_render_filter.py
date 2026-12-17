@@ -64,7 +64,7 @@ def test_transactional_arabic_message_renders():
     "account t_beta",                                 # identifier of another tenant
     "A" * 100,                                        # encoded blob above the size threshold
     "erpnext15 ledger",                               # marker with a digit attached (ADR-0016: any occurrence)
-    "hrms2 module",
+    "ERPNext",
     "xfrappe inside",                                 # marker inside a longer word
     "frappeframework",
     "Frappé",                                         # accent folded (NFKD, combining marks dropped)
@@ -75,6 +75,11 @@ def test_transactional_arabic_message_renders():
     " ".join(["QUJDREVGR0hJSktMTU5PUFFSU1RVVldY"] * 4),  # encoded blob split by spaces
     "account x-t_beta",                               # another tenant's id after a hyphen
     "account t_beta-x",
+    "visit evil.xn--p1ai now",                        # bare host under a punycode top-level domain
+    "visit 192.0.2.10 now",                           # bare IPv4 address
+    "account ref_t_beta",                             # an underscore does not hide another tenant's id
+    "account t_" + "b" * 50,                          # a tenant id longer than 40 characters
+    "invoice \u202e1202 latot",                        # bidi override (display spoofing) in the body
 ])
 def test_param_content_refused_by_outbound_filter(param):
     s = make_store()
@@ -91,6 +96,8 @@ def test_param_content_refused_by_outbound_filter(param):
     "Asia Pacific team, bearer of this note, ask-the-team task-force",
     "Frappuccino and an online shop catalogue",        # near-miss of an engine marker
     "internationalization responsibilities characteristically",  # long words are not a blob
+    "our HRMS module, visit our webshop, hrms2 module",  # ordinary business words (ADR-0016 names the engine)
+    "\u200fفاتورة\u200e INV-1 \u061cمرحبا \u2067عميل\u2069",  # Arabic with RLM, LRM, ALM and isolates
 ])
 def test_own_tenant_id_and_plain_words_pass(param):
     s = make_store()
@@ -148,7 +155,39 @@ def test_header_fields_with_control_character_are_refused(field, control):
 
 
 def test_plain_text_body_may_hold_line_breaks():
-    outbound_filter({"subject": "Offers", "body": "Hello\r\nSee you"}, "t_alpha", set())
+    outbound_filter({"subject": "Offers", "body": "Hello\r\nSee you\tsoon"}, "t_alpha", set())
+
+
+@pytest.mark.parametrize("control", ["\x00", "\x0b", "\x1b", "\x7f", "\x85", "\u2028", "\u2029",
+                                     "\u202a", "\u202b", "\u202c", "\u202d", "\u202e"])
+def test_body_with_control_or_bidi_override_character_is_refused(control):
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter({"subject": "Offers", "body": "Hello" + control + "there"}, "t_alpha", set())
+    assert exc.value.code == "EML-009"
+
+
+def test_template_text_with_bidi_override_is_refused():
+    s = make_store()
+    source = copy.deepcopy(PROMO)
+    source["body"].append({"text": "\u202e"})
+    refused("EML-009", s, confirm(s, with_template(s, source)))
+
+
+def test_arabic_body_with_direction_marks_passes():
+    body = "\u200fفاتورة رقم\u200e INV-1\r\n\u061cمرحبا \u2066Synthetic Co\u2069"
+    outbound_filter({"subject": "فاتورة جديدة", "body": body}, "t_alpha", set())
+
+
+@pytest.mark.parametrize("control", ["\r\n", "\x00", "\u2028"])
+def test_every_field_except_the_body_refuses_control_characters(control):
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter({"reply-to": "hello@news.example.test" + control + "X-Extra: 1"}, "t_alpha",
+                        {"news.example.test"})
+    assert exc.value.code == "EML-009"
+
+
+def test_allowlisted_ipv4_and_punycode_hosts_pass():
+    outbound_filter({"body": "see 192.0.2.10 and shop.xn--p1ai"}, "t_alpha", {"192.0.2.10", "shop.xn--p1ai"})
 
 
 def test_blob_split_by_line_breaks_is_refused():

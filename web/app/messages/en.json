@@ -2606,6 +2606,7 @@
     "results": "{count, plural, one {# conversation} other {# conversations}}",
     "filter": {
       "channel": "Channel",
+      "search": "Search by name",
       "state": "Status",
       "all": "All"
     },

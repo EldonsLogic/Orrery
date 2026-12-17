@@ -11,7 +11,7 @@ import draft from '../../../../../contracts/examples/connector-messaging-send-ag
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
 import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
-import { ConversationList, Thread } from './InboxViews';
+import { ConversationList, Thread, nameMatches } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
@@ -87,7 +87,8 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   ];
 
   it('offers no control that writes or sends', () => {
-    for (const el of all(true)) expect(render(locale, el)).not.toMatch(/<(button|input|textarea|form)\b/);
+    // The one input is the list's name search; it changes the view and sends nothing.
+    for (const el of all(true)) expect(render(locale, el).replace(/<input\b[^>]*type="search"[^>]*>/g, '')).not.toMatch(/<(button|input|textarea|form)\b/);
     for (const c of conversations) expect(render(locale, <Thread allowed id={c.conversationId} />)).not.toMatch(/<select\b/);
   });
   it('shows no contact or message to a role without access', () => {
@@ -122,6 +123,46 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(sms.match(/role="status"/g)).toHaveLength(1);
     expect(sms).not.toContain(t.noMatch);
     expect(none.match(/role="status"/g)).toHaveLength(1);
+  });
+  it('matches a typed name without case, accents, Arabic marks or letter variants', () => {
+    expect(nameMatches('', 'Sample Buyer')).toBe(true);
+    expect(nameMatches('  sample ', 'Sample Buyer')).toBe(true);
+    expect(nameMatches('BUYER', 'Sample Buyer')).toBe(true);
+    expect(nameMatches('shop', 'Sample Buyer')).toBe(false);
+    expect(nameMatches('مشتر', 'مشترٍ تجريبي')).toBe(true);
+    expect(nameMatches('مُشتَر', 'مشترٍ تجريبي')).toBe(true);
+    expect(nameMatches('أحمد', 'احمد')).toBe(true);
+  });
+  it('folds each Arabic variant on its own', () => {
+    expect(nameMatches('احمد', 'أحمد')).toBe(true); // alef with hamza (NFKD)
+    expect(nameMatches('ايمن', 'إيمن')).toBe(true); // alef with hamza below (NFKD)
+    expect(nameMatches('ادم', 'آدم')).toBe(true); // alef with madda (NFKD)
+    expect(nameMatches('مصطفي', 'مصطفى')).toBe(true); // alef maksura to yeh
+    expect(nameMatches('علي', 'علی')).toBe(true); // Farsi yeh to yeh
+    expect(nameMatches('محمد', 'مـحـمـد')).toBe(true); // tatweel
+    expect(nameMatches('فاطمه', 'فاطمة')).toBe(true); // teh marbuta to heh
+    expect(nameMatches('كريم', 'کریم')).toBe(true); // Farsi kaf and yeh
+    expect(nameMatches('sample  buyer', 'Sample Buyer')).toBe(true); // runs of spaces
+    expect(nameMatches('sample buyer', 'Sample   Buyer')).toBe(true);
+    expect(nameMatches('x', 'Unknown contact')).toBe(false);
+  });
+  it('offers a name search that narrows the list and says when nothing matches', () => {
+    const out = render(locale, <ConversationList allowed rows={conversations} />);
+    expect(out).toContain(t.filter.search);
+    expect(out).toMatch(/<input\b[^>]*type="search"/);
+    const hit = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'shop' }} />);
+    expect(hit).toMatch(/href="\/inbox\/conv_0003\/?"/);
+    expect(hit).not.toContain('href="/inbox/conv_0001');
+    const none = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'zzz' }} />);
+    expect(none).toContain(t.noMatch);
+    expect(none).not.toContain('href="/inbox/conv_');
+  });
+  it('searches names only: a word found only in message text finds no thread', () => {
+    for (const query of ['invoice', 'STOP', 'متوفر']) {
+      const out = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query }} />);
+      expect(out).toContain(t.noMatch);
+      expect(out).not.toContain('href="/inbox/conv_');
+    }
   });
   it('shows customer text as plain text, flagged, and never as a link or markup', () => {
     const out = render(locale, <Thread allowed id="conv_0002" />);

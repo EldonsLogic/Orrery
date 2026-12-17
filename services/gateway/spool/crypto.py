@@ -47,20 +47,28 @@ class KeyRing:
 
     def derived(self, key_id: str) -> tuple[bytes, bytes]:
         if key_id not in self._derived:
-            try:
-                key = self._provider.load(key_id)
-            except KeyUnavailable:
-                raise
-            except Exception as exc:  # any provider failure is an unloadable key, fail closed
-                raise KeyUnavailable(key_id) from exc
-            if not isinstance(key, (bytes, bytearray)) or len(key) < 32:
-                raise KeyUnavailable(key_id)
-            key = bytes(key)
-            self._derived[key_id] = (
-                hmac.new(key, K_CHAIN_LABEL, hashlib.sha256).digest(),
-                hmac.new(key, K_MAC_LABEL, hashlib.sha256).digest(),
-            )
+            self._derived[key_id] = self.fresh(key_id)
         return self._derived[key_id]
+
+    def fresh(self, key_id: str) -> tuple[bytes, bytes]:
+        """Load `key_id` from the provider now, never from the cache, and derive it; nothing is cached (#814 item 4)."""
+        try:
+            key = self._provider.load(key_id)
+        except KeyUnavailable:
+            raise
+        except Exception as exc:  # any provider failure is an unloadable key, fail closed
+            raise KeyUnavailable(key_id) from exc
+        if not isinstance(key, (bytes, bytearray)) or len(key) < 32:
+            raise KeyUnavailable(key_id)
+        key = bytes(key)
+        return (
+            hmac.new(key, K_CHAIN_LABEL, hashlib.sha256).digest(),
+            hmac.new(key, K_MAC_LABEL, hashlib.sha256).digest(),
+        )
+
+    def install(self, key_id: str, pair: tuple[bytes, bytes]) -> None:
+        """Cache a pair from `fresh`; TX7 calls this only after proving no row of the file is under `key_id`."""
+        self._derived[key_id] = pair
 
     def loads(self, key_id: str) -> bool:
         try:

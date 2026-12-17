@@ -1,4 +1,4 @@
-"""PLT-028 slice 1: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1 and 2a: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
 TX0, TX1, TX2 and TX6; slice 2a adds TX7 (`writes.py`). Not built (slice 2b or later): admission and limits (5),
@@ -259,7 +259,8 @@ class SpoolFile(SliceTwoWrites):
                 self._transaction(
                     "usage_rewrite", lambda conn: self._rewrite_usage(conn, result.usage), allow=STATE_STARTING
                 )
-            except SpoolError as exc:  # never escapes start() (#789 L17); a fenced or corrupt file keeps its state
+            except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17, #814 item 1); a fenced or
+                # corrupt file keeps its state
                 if self.state == STATE_STARTING:
                     self._fail_closed(f"step4_usage_rewrite:{type(exc).__name__}")
                 return
@@ -274,7 +275,7 @@ class SpoolFile(SliceTwoWrites):
                     lambda conn, a=audit_id: self._close_open_row(conn, a, self._recovery_outcome, recovery=True),
                     allow=STATE_STARTING,
                 )
-            except SpoolError as exc:
+            except Exception as exc:  # noqa: BLE001 - never escapes start() (#814 item 1, review L4)
                 if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
@@ -418,14 +419,14 @@ class SpoolFile(SliceTwoWrites):
                 if isinstance(exc, EpochFenced):
                     self._stop_writer(STATE_FENCED, str(exc))
                     raise
-                if isinstance(exc, _Fail):
+                if conn.in_transaction:  # the ROLLBACK did not take: a writer stuck in a transaction fails closed
+                    fail_reason = f"{name}_rollback_failed"  # checked before every other branch (#814 item 2)
+                elif isinstance(exc, _Fail):
                     fail_reason = str(exc)
                 elif isinstance(exc, KeyUnavailable):
                     raise SpoolError(f"key unavailable: {exc}") from exc
                 elif isinstance(exc, sqlite3.Error) and is_corrupt(exc):
                     corrupt_reason = f"{name}:{getattr(exc, 'sqlite_errorname', '')}"
-                elif conn.in_transaction:  # the ROLLBACK did not take: a writer stuck in a transaction fails closed
-                    fail_reason = f"{name}_rollback_failed"
                 elif isinstance(exc, sqlite3.Error) and is_full(exc):  # 7.2: rolled back, keep serving
                     raise SpoolFull(f"{name}: SQLITE_FULL") from exc
                 elif isinstance(exc, sqlite3.Error):

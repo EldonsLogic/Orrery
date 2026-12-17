@@ -76,3 +76,13 @@ Not measured.
 
 ## Next step
 Coordinator: open the part 1 PR (Tier 3, with a RULES 42 review by a different model), then apply the part 2 patch as its own PR. PLT-028 slice 2b comes after that.
+
+## Fix round 1 (PR #814, Eldon's line-by-line Option B items 1, 2, 4, 6 and 9; model Opus 5.5)
+Base head b2e31e37. Eldon's review Lows folded: N1 and L4 (item 1), L1 (item 2), L5 and L6 (item 4), L2 (item 6), L3 (item 9); also the module docstring title of `spool.py` (Info).
+- **Item 1:** `_step4` (usage rewrite) and `_step6` (TX6) catch every `Exception`, so `start()` returns failed_closed with a `.failed` marker. `_transaction` itself is unchanged: an unexpected error still reaches the caller of a write.
+- **Item 2:** `_transaction` tests `conn.in_transaction` right after the `EpochFenced` branch. A key failure, a `_Fail` or a corrupt error whose ROLLBACK does not take now ends `failed_closed` with `<tx>_rollback_failed`. Before, a corrupt error in that case ended `corrupt`; both stop the writer.
+- **Item 4:** `rotate_key` loads the new key with `KeyRing.fresh` (provider call, no cache) before the writer lock. Inside TX7 a key id that is active, or that any retained record or open row is under, is refused with `RecordRefused`; only then the fresh pair goes into the ring. `rotate_keys` pre-checks both files the same way before either is written. The reuse check sees retained rows only: pruning (later slice) must keep it. `rotate_keys` has a single caller and no cross-file lock (documented).
+- **Item 6:** the `active_key_id` skip is inside the `try`; the rotated list goes through `_on_key`, which never raises; the page says "key state unknown" when the failing file is no longer ready, "kept its key" or "is on <key>" otherwise. Docstring corrected.
+- **Item 9:** `check_open_row_binding` (key-free) refuses an open-row `seq` that is not an int with 1 <= seq < 2**63 (`open_row_seq:<id>`); the `try` in `check_open_row_mac` stays as backstop.
+- **Tests:** 12 new in `FixRoundOneTests` (test_plt_028_audit_spool_slice2a.py). The three test_plt_028 files: 100 tests OK under pytest 9.2.0 (via `uv run --with`) and under `python3 -m unittest` as CI runs them. Each fix was reverted by hand in turn (12 mutations): every one made its new test fail. `check_repo_hygiene.py` OK.
+- **Effect on review:** the push voids Eldon's APPROVED at b2e31e37; it needs a fresh approval and a delta line-by-line (Tier 3).

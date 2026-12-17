@@ -26,6 +26,9 @@ VERIFY_OK = "ok"
 VERIFY_FAILED = "failed"
 VERIFY_KEY_MISSING = "key_missing"
 
+# `seq` is a positive be64 that SQLite INTEGER can hold: 1 <= seq < 2**63.
+SEQ_LIMIT = 2**63
+
 BOUND_COLUMNS = ("seq", "phase", "audit_id", "tenant_id", "key_id", "audit_class")
 
 
@@ -88,7 +91,14 @@ def read_file(conn: sqlite3.Connection) -> tuple[dict[str, Any], list[dict[str, 
 
 
 def check_open_row_binding(row: dict[str, Any], instance_id: str, stream: str) -> dict[str, Any]:
-    """Key-free: an open row's columns equal its `intent_body` (section 1, column binding). Returns the body."""
+    """Key-free: an open row's columns equal its `intent_body` (section 1, column binding). Returns the body.
+
+    `open_intents.seq` has no CHECK, so its range is checked here, before any key is needed (#814 item 9): a bad seq
+    under an unloadable key is tampering (`failed_closed`), not `key_missing`.
+    """
+    seq = row["seq"]
+    if type(seq) is not int or not 1 <= seq < SEQ_LIMIT:
+        raise _Fail(f"open_row_seq:{row['audit_id']}")
     body = parse_body(row["intent_body"])
     if body is None:
         raise _Fail(f"open_row_body_not_canonical:{row['audit_id']}")
@@ -104,7 +114,7 @@ def check_open_row_binding(row: dict[str, Any], instance_id: str, stream: str) -
 
 def check_open_row_mac(ring: KeyRing, row: dict[str, Any], instance_id: str, stream: str) -> None:
     _, k_mac = ring.derived(row["key_id"])
-    try:  # `open_intents.seq` has no CHECK: a value outside be64 is tampering, not a crash (#789 L17 class)
+    try:  # backstop for check_open_row_binding's seq check: a value outside be64 is tampering, not a crash
         expected = open_row_mac(
             k_mac, instance_id=instance_id, stream=stream, audit_id=row["audit_id"], tenant_id=row["tenant_id"],
             seq=row["seq"], key_id=row["key_id"], reserved_units=row["reserved_units"], chain=row["chain"],

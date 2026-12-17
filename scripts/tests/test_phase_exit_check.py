@@ -948,18 +948,20 @@ def test_an_exclusion_line_inside_an_html_wrapper_excludes_nothing(tmp_path):
     assert p._adr_accepted(adr, "SA") is False
 
 
-def test_the_real_sa_ae_exclusion_binds_to_adr_0104(tmp_path):
-    """Both real entries cite ADR-0104, and its real header excludes SA and AE once it is Accepted (whatever its
-    status today, so accepting it does not turn this test red); a Proposed copy excludes nothing."""
+def test_the_real_sa_ae_exclusion_binds_to_adr_0127(tmp_path):
+    """Both real entries cite ADR-0127, and its real header excludes SA and AE and satisfies the real record once it
+    is Accepted (whatever its status today, so accepting it does not turn this test red); a Proposed copy excludes
+    nothing and fails the record."""
     raw = p._raw_excluded_markets(p.CRITERIA)
-    assert all(str(raw[m]).startswith("ADR-0104") for m in ("SA", "AE")), raw
-    src = next(p.DECISIONS.glob("ADR-0104-*.md")).read_text(encoding="utf-8")
+    assert all(str(raw[m]).startswith("ADR-0127") for m in ("SA", "AE")), raw
+    src = next(p.DECISIONS.glob("ADR-0127-*.md")).read_text(encoding="utf-8")
     status = next(l for l in src.splitlines() if l.startswith("Status:"))
     for name, value, expect in (("acc", "Status: Accepted", True), ("prop", "Status: Proposed", False)):
         dec = tmp_path / name
         dec.mkdir()
-        (dec / "ADR-0104-x.md").write_text(src.replace(status, value), encoding="utf-8")
+        (dec / "ADR-0127-x.md").write_text(src.replace(status, value), encoding="utf-8")
         assert ({"SA", "AE"} <= set(p.load_excluded_markets(p.CRITERIA, dec))) is expect
+        assert (p.exclusion_record_problems(p.CRITERIA, p.EXCLUSION_RECORD, dec) == []) is expect
 
 
 # ---- #530 independent read: items 1 and 2 -------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: partner
-Approved by: pending (Tier 3 content — rigid-zone e-invoicing, hash chain and key custody — awaiting founder line-by-line review from Eldon and partner sign-off; blocked on `ADR-0038`, Proposed, merged in PR `#128`)
+Approved by: partner (sayegh9) signed off 2026-12-17 ~14:02Z, verbatim: "i already read it and accept it" (evidence: `docs/log/2026-12-17-partner-claude-code-adr-0042-partner-signoff.md`); Eldon: pending (Tier 3 content — rigid-zone e-invoicing, hash chain and key custody — awaiting his line-by-line review; blocked on `ADR-0038`, Proposed, merged in PR `#128`)
 Depends on: `ADR-0038` (Proposed, merged in PR `#128`) — explicit precondition before `ADR-0042` moves from `Proposed` to `Accepted`
 
 *Renumbered from ADR-0037 to ADR-0042 on 2026-11-18 (`ADR-0037` is `ADR-0037-manifest-risk-class-and-transition-kind.md` on `main`; `0038`–`0041` are used by `#128`, `#129`, `#144`, `#126`). Amended 2026-11-18 for the cross-model review findings on `#124` and the proposed pilot-only fallback signer exception (dated note below). Amended 2026-11-19 for Eldon's `#124` review: Option B lock/KMS split (`PENDING_SIGN` + gapless KMS retry), `ADR-0038` (PR `#128`) acceptance precondition, unsourced policy direction converted to explicit proposed exception awaiting dual-founder sign-off, and primary ZATCA URLs + access dates (`2026-11-19`).*

@@ -39,36 +39,52 @@ def _fresh_anchors():
 
 
 def _anchor(path):
-    """The test's in-memory fake of the external head anchor store for this journal file."""
-    from change_engine.guarded_apply.journal_head_anchor import JournalHead, JournalHeadAnchor
+    """The test's in-memory fake of the external head anchor store for this journal file.
+
+    `head` is the committed head and `pending` the pending one; one lock makes every call atomic
+    and current, as the port requires.
+    """
+    from change_engine.guarded_apply.journal_head_anchor import AnchorState, JournalHead, JournalHeadAnchor
 
     class FakeAnchor(JournalHeadAnchor):
         def __init__(self):
             self.head = None
-            self.advances = 0
+            self.pending = None
+            self.advances = 0  # Stored phase-one (pending) writes.
             self.read_error: Exception | None = None
-            self.advance_error: Exception | None = None
+            self.write_error: Exception | None = None
             self.lock = threading.Lock()
 
-        def read_head(self):
-            if self.read_error is not None:
-                raise self.read_error
-            return self.head
-
-        def advance_head(self, expected, new):
+        def read_anchor(self):
             with self.lock:
-                if self.advance_error is not None:
-                    raise self.advance_error
-                if self.head != expected:
+                if self.read_error is not None:
+                    raise self.read_error
+                return AnchorState(self.head, self.pending)
+
+        def compare_and_set(self, expected, new):
+            with self.lock:
+                if self.write_error is not None:
+                    raise self.write_error
+                if AnchorState(self.head, self.pending) != expected:
                     return False
-                self.head, self.advances = new, self.advances + 1
+                self.head, self.pending = new.committed, new.pending
+                self.advances += new.pending is not None
                 return True
 
         def set(self, sequence, mac):
-            self.head = JournalHead(sequence, mac)
+            self.head, self.pending = JournalHead(sequence, mac), None
 
     key = str(Path(path).resolve())
     return _ANCHORS.setdefault(key, FakeAnchor())  # Atomic: threads share one fake.
+
+
+def _anchor_to_journal_head(path):
+    """Move the fake anchor to the journal's current newest row, so the guard under test, not the anchor, refuses."""
+    with sqlite3.connect(path) as db:
+        head = db.execute("SELECT sequence, mac FROM action_outcome_reconciliation "
+                          "ORDER BY sequence DESC LIMIT 1").fetchone()
+    db.close()
+    _anchor(path).set(*head)
 
 
 def _request(n: int, tenant: str = "tenant-a") -> policy.ActionRequest:
@@ -331,6 +347,7 @@ def test_tampered_journal_is_refused(recon, tmp_path, tamper):
         db.execute("DROP TRIGGER action_outcome_reconciliation_no_update")
         db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
         db.execute(tamper)
+    _anchor_to_journal_head(path)
     before = _journal(path)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
@@ -348,6 +365,7 @@ def test_forged_journal_insert_is_refused(recon, tmp_path):
         forged = dict(zip(columns, row), sequence=row[0] + 1, state="applied", reason="readback")
         db.execute(f"INSERT INTO action_outcome_reconciliation ({','.join(columns)}) "
                    f"VALUES ({','.join('?' * len(columns))})", [forged[c] for c in columns])
+    _anchor_to_journal_head(path)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
 
@@ -667,6 +685,7 @@ def test_out_of_range_sequence_is_refused_without_integrity_error(recon, tmp_pat
                 mac = reconciler._mac(seq, tuple(fields))
                 db.execute("UPDATE action_outcome_reconciliation SET mac = ? WHERE sequence = ?", (mac, seq))
                 reconciler._prev = mac
+    _anchor_to_journal_head(path)
     before, calls = _journal(path), list(engine.calls)
     engine.effects[("tenant-a", "finance-a", "key-3")] = ("applied", "request-3", digest)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):

@@ -11,9 +11,11 @@ Q-558 (a): the stuck threshold is set per action and must be at least twice the 
 deadline. Q-558 (c) and Q-428: each entry records the id of the key that sealed it, and a
 retired key verifies only the entries up to the last one it sealed.
 
-Section 7 item 6: an injected external head anchor (`journal_head_anchor`) must equal the
-journal's newest `(sequence, mac)`; a shorter, longer, rewritten or unanchored journal is
-refused. There is no default anchor store, so a reconciler without one cannot be built.
+Section 7 item 6: an injected external head anchor (`journal_head_anchor`) must vouch for
+the journal's newest `(sequence, mac)`; a shorter, longer, rewritten or unanchored journal is
+refused. There is no default anchor store, so a reconciler without one cannot be built. The
+anchor is written in two phases (pending before COMMIT, promoted after it), so a failed COMMIT
+does not block the journal; `journal_head_anchor` states the rule and its residuals.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -28,7 +30,7 @@ from typing import Callable
 
 from .action_policy_enforcer import canonical_json
 from .action_policy_store import ActionAudit, ActionOutcome, ActionPolicyStore, valid_instant
-from .journal_head_anchor import JournalHead, JournalHeadAnchor, valid_head
+from .journal_head_anchor import AnchorState, JournalHead, JournalHeadAnchor, MAX_STORE_CALL_SECONDS, valid_state
 
 _TERMINAL = ("applied", "failed")
 _REASONS = frozenset({
@@ -37,6 +39,10 @@ _REASONS = frozenset({
 })
 _COLUMNS = ("sequence", "tenant_id", "request_id", "state", "reason", "stuck", "timestamp", "key_id", "mac")
 _SEQUENCE_CHECK = "CHECK (sequence > 0)"
+DB_BUSY_TIMEOUT_SECONDS = 5.0  # How long each statement, COMMIT included, waits for a lock.
+_COMMIT_ATTEMPTS = 3  # A COMMIT refused with SQLITE_BUSY keeps its transaction open and is retried.
+if not MAX_STORE_CALL_SECONDS < DB_BUSY_TIMEOUT_SECONDS:  # Anchor calls run under the write lock.
+    raise ImportError("The anchor store call limit must be shorter than the database busy wait")
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,12 @@ class ReconciliationRefused(Exception):
     def __init__(self, reason: str, request_ids: tuple[str, ...] = ()):
         super().__init__(reason)
         self.request_ids = request_ids
+
+
+def _same_head(anchored: JournalHead | None, head: JournalHead | None) -> bool:
+    if anchored is None or head is None:
+        return anchored is head
+    return anchored.sequence == head.sequence and hmac.compare_digest(anchored.mac.encode(), head.mac.encode())
 
 
 def _identifier(value: object) -> bool:
@@ -232,9 +244,10 @@ class ActionOutcomeReconciler:
                         type(rid) is str and rid in admissions for rid in request_ids):
                     raise ReconciliationRefused("unknown_request")
                 selected = list(dict.fromkeys(request_ids))
-            db = sqlite3.connect(self._uri, uri=True)
+            db = sqlite3.connect(self._uri, uri=True, timeout=DB_BUSY_TIMEOUT_SECONDS)
             try:
-                # Under the write lock, so no other run sits between its anchor advance and COMMIT.
+                # Load-bearing: under the write lock no other run sits between its pending anchor
+                # write and its COMMIT, so resolving a pending head here cannot undo a live run's.
                 db.execute("BEGIN IMMEDIATE")
                 self._verify(db)
             finally:
@@ -327,10 +340,10 @@ class ActionOutcomeReconciler:
         self, admissions: dict[str, ActionAudit], selected: list[str],
         planned: dict[str, tuple[str, str]], now: datetime,
     ) -> tuple[ReconciledOutcome, ...]:
-        db = sqlite3.connect(self._uri, uri=True)
+        db = sqlite3.connect(self._uri, uri=True, timeout=DB_BUSY_TIMEOUT_SECONDS)
         saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
         try:
-            with db:
+            with db:  # On an error its exit rolls back; the COMMIT itself is explicit (`_commit_journal`).
                 db.execute("BEGIN IMMEDIATE")
                 self._verify(db)  # Entries a concurrent run appended since the first check.
                 saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
@@ -356,8 +369,8 @@ class ActionOutcomeReconciler:
                     if latest is None or state in _TERMINAL or reason != latest.reason or (stuck and not latest.stuck):
                         self._insert(db, rid, state, reason, stuck, now)
                     results.append(ReconciledOutcome(self._tenant, rid, state, reason, stuck))
-                self._advance_anchor(saved[0], saved[1])  # Last step before COMMIT.
-            return tuple(results)
+                pending = self._set_pending(saved[0], saved[1])  # Phase one, last step before COMMIT.
+                self._commit_journal(db)  # Explicit, so a busy COMMIT is retried, not rolled back.
         except sqlite3.IntegrityError:
             self._sequence, self._prev, self._prev_key_id, self._latest = saved
             raise ReconciliationRefused("journal_tampered") from None
@@ -366,37 +379,96 @@ class ActionOutcomeReconciler:
             raise
         finally:
             db.close()
+        if pending is not None:
+            self._promote(*pending)  # Phase two; outside the restore path, the rows are durable.
+        return tuple(results)
 
-    def _advance_anchor(self, sequence: int, mac: str) -> None:
-        """Move the anchor from the verified head to the new head; any failure rolls the run back.
+    def _commit_journal(self, db: sqlite3.Connection) -> None:
+        """COMMIT, retried a bounded number of times while SQLite answers SQLITE_BUSY.
 
-        A crash or failed COMMIT after this leaves the anchor ahead of the journal, and later
-        runs refuse until a person re-anchors (a TODO: no reset step exists yet).
+        A busy COMMIT (a reader still open in rollback-journal mode) keeps the transaction open,
+        so a retry commits the same rows. The attempts share one database wait, so the write
+        lock is held no longer than a single COMMIT would hold it and admissions on this database
+        are not stalled longer. Any other failure, or the last busy one, is refused as
+        `journal_commit_failed`. A busy failure rolls back; after any other COMMIT error the
+        outcome may be unclear, and the next run resolves the pending anchor either way.
+        """
+        db.execute(f"PRAGMA busy_timeout = {int(DB_BUSY_TIMEOUT_SECONDS * 1000) // _COMMIT_ATTEMPTS}")
+        for attempt in range(1, _COMMIT_ATTEMPTS + 1):
+            try:
+                db.execute("COMMIT")
+                return
+            except sqlite3.Error as error:
+                busy = getattr(error, "sqlite_errorname", "") == "SQLITE_BUSY" and db.in_transaction
+                if not busy or attempt == _COMMIT_ATTEMPTS:
+                    raise ReconciliationRefused("journal_commit_failed") from None
+
+    def _set_pending(self, sequence: int, mac: str) -> tuple[JournalHead | None, JournalHead] | None:
+        """Phase one: mark the new head pending on the anchor that vouches for the verified head.
+
+        Any failure rolls the run back. A write that was stored but whose reply was lost leaves a
+        pending head that the next run clears, because the journal still ends at the committed head.
         """
         if self._sequence == sequence:
-            return  # Nothing appended.
-        expected = JournalHead(sequence, mac) if sequence else None
+            return None  # Nothing appended.
+        committed = JournalHead(sequence, mac) if sequence else None
+        new = JournalHead(self._sequence, self._prev)
+        if not self._compare_and_set(AnchorState(committed), AnchorState(committed, new)):
+            raise ReconciliationRefused("journal_tampered")  # The anchor moved without the journal.
+        return committed, new
+
+    def _promote(self, committed: JournalHead | None, new: JournalHead) -> None:
+        """Phase two, after COMMIT. Best effort: the rows are durable, so a refusal would be false.
+
+        A store failure, or a lost race with another run, leaves or finds the pending head
+        resolved by the next run under the write lock (`_check_anchor`).
+        """
         try:
-            stored = self._anchor.advance_head(expected, JournalHead(self._sequence, self._prev))
+            self._compare_and_set(AnchorState(committed, new), AnchorState(new))
+        except ReconciliationRefused:
+            pass
+
+    def _compare_and_set(self, expected: AnchorState, new: AnchorState) -> bool:
+        try:
+            return self._anchor.compare_and_set(expected, new) is True
         except Exception:
             raise ReconciliationRefused("anchor_unavailable") from None
-        if stored is not True:
-            raise ReconciliationRefused("journal_tampered")  # The anchor moved without the journal.
+
+    def _read_anchor(self) -> AnchorState:
+        try:
+            state = self._anchor.read_anchor()
+        except Exception:
+            raise ReconciliationRefused("anchor_unavailable") from None
+        if not valid_state(state):
+            raise ReconciliationRefused("anchor_unavailable")
+        return state
 
     def _check_anchor(self) -> None:
-        """Refuse unless the anchor equals the verified head; an empty journal needs no anchor."""
-        try:
-            head = self._anchor.read_head()
-        except Exception:
-            raise ReconciliationRefused("anchor_unavailable") from None
-        if head is None:
-            if self._sequence:
-                raise ReconciliationRefused("journal_tampered")  # Entries no anchor vouches for.
-            return
-        if not valid_head(head):
-            raise ReconciliationRefused("anchor_unavailable")
-        if head.sequence != self._sequence or not hmac.compare_digest(head.mac.encode(), self._prev.encode()):
-            raise ReconciliationRefused("journal_tampered")  # Shorter, longer, wiped or rewritten.
+        """Refuse unless the anchor's committed head equals the verified head; resolve a pending head first.
+
+        Called only under the database write lock (both `_verify` callers hold BEGIN IMMEDIATE),
+        so no other run sits between its pending write and its COMMIT. A pending head equal to the
+        journal head rolls forward (its COMMIT happened); a committed head equal to the journal head
+        clears the pending one (its COMMIT never happened); anything else is tampering. An empty
+        journal needs no anchor.
+        """
+        head = JournalHead(self._sequence, self._prev) if self._sequence else None
+        state = self._read_anchor()
+        if state.pending is not None:
+            if _same_head(state.pending, head):
+                resolved = AnchorState(state.pending)
+            elif _same_head(state.committed, head):
+                resolved = AnchorState(state.committed)
+            else:
+                raise ReconciliationRefused("journal_tampered")  # Matches neither head.
+            if self._compare_and_set(state, resolved):
+                state = resolved
+            else:  # Only the committing run's own promote may have won the race.
+                state = self._read_anchor()
+                if state.pending is not None:
+                    raise ReconciliationRefused("journal_tampered")
+        if not _same_head(state.committed, head):
+            raise ReconciliationRefused("journal_tampered")  # Shorter, longer, wiped, rewritten or unanchored.
 
     def _insert(self, db: sqlite3.Connection, rid: str, state: str, reason: str, stuck: bool, now: datetime) -> None:
         sequence = self._sequence + 1
@@ -430,7 +502,8 @@ class ActionOutcomeReconciler:
         run. A retired key verifies only rows up to its sealed `last_sequence`, and the row
         there must carry its id and sealed MAC, so a leaked retired key cannot add or replace
         a later entry, and the journal cannot be cut back below a seal. The head must equal
-        the external anchor (design note section 7 item 6), so deleting, adding or rewriting
+        the external anchor's committed head once any pending head is resolved (design note
+        section 7 item 6, `_check_anchor`), so deleting, adding or rewriting
         the newest entries, or restoring an older copy, is refused by a fresh instance too.
         """
         floor = self._sequence

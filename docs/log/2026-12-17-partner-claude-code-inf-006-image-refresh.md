@@ -107,3 +107,20 @@ Built by Claude Opus 5.5, advisor Opus 5.5 (2 calls).
   - an edit to `test_erp_020_headless_compose.py`, whose dev and headless build equality check would break;
   - a rerun of real-bench and of the isolation suite.
   Suggested as a follow-up row.
+
+## Eldon's line-by-line conditions (review at e7a4a082)
+Built by Claude Opus 5.5, advisor Opus 5.5 (2 calls).
+- Eldon's conditions, verbatim from his line-by-line at c362668d: "(item 5/L1) the comment on the five kept packages in the headless image says they are kept as a precaution; (items 7, 8) add one fail-closed line to the ERP-015 repost rule: a carried repost dated before its merger does not count, with a test; (item 18/19) run sec-004-live-isolation.yml by hand on this branch before merge; (L3) refresh the PR description."
+- Item 5/L1, done. The Dockerfile comment now says the five packages (ace-builds, frappe-gantt, html5-qrcode, js-sha256, qz-tray) are kept only as a precaution: the headless route guard blocks `/app` and `/assets`, so nothing serves them, and they carry no scan findings. Comment only; the `RUN` step is byte-identical.
+- Items 7 and 8, done. `_carried_by_completed_reposts` in `test_erp_015_inventory_valuation.py` now drops a carried row dated before its merger's own posting date. It fails closed: a merger or a carried row with a missing or unreadable date vouches for nothing. A carried row on the same date as its merger still counts, as in the real-bench run.
+  - New cases in the table: carried repost dated before its merger, merger without a date, merger with an unreadable date, carried row without a date. All four must fail.
+  - One new positive case: a carried repost dated after its merger passes. It catches a reversed comparison.
+  - The four new cases failed before the line was added, and pass after it.
+  - Mutation check on a scratch copy: `<=` in place of `<`, a reversed `>`, the skip removed, and the merger date forced to the earliest date. Each one fails the test.
+  - The module and function docstrings now state the date rule.
+- Residual, not covered: the rule compares dates only. A carried row on the same day as its merger but at an earlier time is not told apart, because the probe does not read the repost's posting time.
+- Tests run: the ERP-015 file as CI runs it (`PYTHONPATH=apps/engine/change_engine python3 -m unittest ...test_erp_015_inventory_valuation.py`): 20 tests, OK, 10 live tests skipped (no bench). Also run: the Dockerfile tests `test_build_context`, `test_erp_040_pin_manifest` and `test_hrms_build_pin` (1 skipped), and `test_erp_031_real_bench_valuation` (31): all OK.
+  - Not run locally: the live ERP-015 layer (`test_9`). The real-bench CI job on the next push runs it, and the tighter rule applies there.
+- Item 18/19, not done here: the by-hand run of `sec-004-live-isolation.yml` on this branch is left for the partner's coordinator.
+- L3: a refreshed PR description is drafted for the coordinator to post.
+- L2 (the future deploy job names the headless target) is proposed for a follow-up plan row, not this PR. The partner's coordinator records the row and asks Eldon to object if he disagrees.

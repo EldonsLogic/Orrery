@@ -72,10 +72,12 @@ ENV ENGINE_OFFLINE_INSTALL=1
 # are prebuilt and no headless path we serve builds them or runs Node (no socket.io service). Engine features
 # that call Node, such as compiling a custom Website Theme (needs sass), fail here; the route guard blocks them.
 # Removed: npm, corepack and yarn with their command shims, the npm cache, erpnext's node_modules and frappe's
-# node_modules (esbuild and its Go binaries included) except the five packages the Desk loads at runtime from
-# /assets/frappe/node_modules (ace-builds, frappe-gantt, html5-qrcode, js-sha256, qz-tray). The files stay in the
-# pinned base image's lower layers; a fresh stage copying only runtime files would drop the FROM digest pin and
-# the licence gate's layer check, so they are removed here instead.
+# node_modules (esbuild and its Go binaries included) except five packages (ace-builds, frappe-gantt, html5-qrcode,
+# js-sha256, qz-tray). These five are kept only as a precaution (Eldon review item 5/L1): the Desk serves them from
+# /assets/frappe/node_modules, but the headless route guard blocks /app and /assets (HEADLESS.md), so nothing here
+# serves them, and they carry no scan findings. The removed files stay in the pinned base image's lower layers;
+# a fresh stage copying only runtime files would drop the FROM digest pin and the licence gate's layer check, so
+# they are removed here instead.
 RUN set -eu; \
     apps=/home/frappe/frappe-bench/apps; \
     keep="ace-builds frappe-gantt html5-qrcode js-sha256 qz-tray"; \

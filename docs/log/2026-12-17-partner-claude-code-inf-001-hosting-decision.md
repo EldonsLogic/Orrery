@@ -33,3 +33,13 @@ Unknown.
 - CMP-004: secp256k1 signing proof with Cloud HSM in Dammam, non-production project, sandbox keys only.
 - Billing path for Dammam (LEG-010 is `done` in the plan; its remaining work is tracked outside the plan, so this condition has no plan row).
 - Before acceptance, re-check Azure Saudi Arabia East and AWS Saudi availability and Microsoft's CST registration.
+
+## Fix round 1 (RULES 42 review, round 1: PASS, 0 Blocker, 0 High, 5 Medium)
+- Model: Claude Opus 5.5 (implementation sub-agent). Sources re-read 2026-12-17: ZATCA VAT Implementing Regulations (Art. 66), Google Cloud KMS algorithms page, Google Dammam access page, Azure Key Vault and Managed HSM key pages, AWS health feed, 18 U.S.C. 2713 (Cornell).
+- M1: condition heading now says "before any production secret or real customer data"; condition 1 records the reviewer's recommendation of a separate store ADR (ADR-0038 items 1 to 21 plus the eight criteria of secrets-management.md section 3; both founders confirm on acceptance) and says accepting ADR-0129 does not meet ADR-0038 item 22; Consequences say a follow-up plan row is required and INF-005 must depend on it. No plan row added here (PLAN.md is not in this task's paths); the coordinator raises it. The INDEX row still says "before real customer data"; its rewording is also left to the coordinator.
+- M2: Decision item 5 states that ed25519 keys cannot be HSM-backed on Google (software level only) or Azure (not listed), with three options for the store ADR; no production ed25519 key until it decides.
+- M3: Art. 66(3) quoted in full (terminal or access point wording); para 4(a) described as permissive, 4(b) noted; in-Kingdom storage marked as our planning default until counsel answers Q-863.
+- M4: new condition 5 (founders decide per country, with counsel, on a second in-country location, an encrypted copy abroad, or written risk acceptance, before real customer data); AWS feed wording quoted.
+- M5: Risks add provider and foreign-authority access (18 U.S.C. 2713 quoted), Google's Dammam controls (Assured Workloads, CNTXT-run EKM with Key Access Justifications, KSA Data Boundary), and the limit that external keys cannot hold secp256k1 or ed25519; Azure equivalents not researched.
+- Also, in text already being edited: "able to sign Saudi e-invoices" changed to "lists the needed key type" (review L2). Other Lows untouched.
+- Provider choice and Status (Proposed) unchanged.

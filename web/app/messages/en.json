@@ -2598,6 +2598,7 @@
     "instagram": "Instagram messages are not available yet.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
+    "results": "{count, plural, one {# conversation} other {# conversations}}",
     "filter": {
       "channel": "Channel",
       "state": "Status",

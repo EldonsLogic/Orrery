@@ -68,10 +68,13 @@ describe('inbox fixture follows the DSC-022 contract', () => {
 describe('inbox filter', () => {
   it('keeps rows by channel and state, and everything for "all"', () => {
     expect(filterConversations(conversations, 'all', 'all')).toEqual(conversations);
-    expect(filterConversations(conversations, 'sms', 'all').every((c) => c.channel === 'sms')).toBe(true);
-    expect(filterConversations(conversations, 'all', 'blocked').every((c) => c.state === 'blocked')).toBe(true);
-    const both = filterConversations(conversations, 'whatsapp', 'closed');
-    expect(both.every((c) => c.channel === 'whatsapp' && c.state === 'closed')).toBe(true);
+    const sms = filterConversations(conversations, 'sms', 'all');
+    expect(sms.map((c) => c.conversationId)).toContain('conv_0003');
+    expect(sms.every((c) => c.channel === 'sms')).toBe(true);
+    const blocked = filterConversations(conversations, 'all', 'blocked');
+    expect(blocked.map((c) => c.conversationId)).toEqual(['conv_0003']);
+    expect(filterConversations(conversations, 'messenger', 'closed').map((c) => c.conversationId)).toEqual(['conv_0002']);
+    expect(filterConversations(conversations, 'whatsapp', 'closed')).toEqual([]);
     expect(filterConversations(conversations, 'messenger', 'blocked')).toEqual([]);
   });
 });
@@ -85,6 +88,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
 
   it('offers no control that writes or sends', () => {
     for (const el of all(true)) expect(render(locale, el)).not.toMatch(/<(button|input|textarea|form)\b/);
+    for (const c of conversations) expect(render(locale, <Thread allowed id={c.conversationId} />)).not.toMatch(/<select\b/);
   });
   it('shows no contact or message to a role without access', () => {
     for (const el of all(false)) {
@@ -113,7 +117,11 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(none).toContain(t.noMatch);
     expect(none).not.toContain('href="/inbox/conv_');
     const sms = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'sms', state: 'all' }} />);
+    expect(sms).toMatch(/href="\/inbox\/conv_0003\/?"/);
     expect(sms).not.toContain('href="/inbox/conv_0001');
+    expect(sms.match(/role="status"/g)).toHaveLength(1);
+    expect(sms).not.toContain(t.noMatch);
+    expect(none.match(/role="status"/g)).toHaveLength(1);
   });
   it('shows customer text as plain text, flagged, and never as a link or markup', () => {
     const out = render(locale, <Thread allowed id="conv_0002" />);

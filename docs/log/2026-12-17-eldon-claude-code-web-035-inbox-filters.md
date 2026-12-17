@@ -12,6 +12,7 @@ WEB-035 (screen merged in #708): added channel and status filters to the inbox l
 - web/app/src/components/inbox/: filter function, two selects, CSS, tests
 - web/app/messages/en.json, ar.json: inbox.filter, inbox.noMatch
 - The write-control test now allows select (filters) and still bans button, input, textarea, form
+- Review fixes (PR #800): positive filter tests, one always-present result status line (inbox.results, plural-safe en/ar), no select in Thread, min(100%, 256px) filter column
 
 ## Decisions
 - No ADR. Filters are screen-only on fixtures; no reply or send control. Arabic copy needs a native read (RULES 32).

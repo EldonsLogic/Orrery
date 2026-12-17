@@ -81,9 +81,10 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
           {STATES.map((s) => <option key={s} value={s}>{t(`state.${s}`)}</option>)}
         </Select>
       </div>
-      {sorted.length === 0 ? (
-        <p className={styles.muted} role="status">{rows.length === 0 ? t('empty') : t('noMatch')}</p>
-      ) : (
+      <p className={styles.muted} role="status">
+        {rows.length === 0 ? t('empty') : sorted.length === 0 ? t('noMatch') : t('results', { count: sorted.length })}
+      </p>
+      {sorted.length === 0 ? null : (
         <ul className={styles.cards}>
           {sorted.map((c) => {
             const last = latest(c);

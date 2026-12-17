@@ -10,6 +10,7 @@ This table is the single list of work. Order is by dependency and gates, not by 
 - A row is `done` only when its output is merged and linked from the session log.
 - Founder exception (2026-12-09, GOV-020): Eldon closed some of his own human-only rows by his word; their notes say the work is tracked by the founder outside the plan.
 - Founder exception (2026-12-17, GOV-020): Eldon closed more of his own human-only rows whose outcome cannot change code, contracts or compliance rules; same note on each row. LEG-008, LEG-009, LEG-010 and LEG-014 were closed the same way after he was told what each answer feeds ("Close those four").
+- Founder exception (2026-12-17, GOV-020): Eldon told the coordinator in chat that the held rows must be closed with answers from research, with no outside counsel or person contacted. LEG-017 was closed that way on the research record `docs/legal/leg-017-gpl-distribution-research.md`; on-premises and hybrid delivery stay blocked by ADR-0074 rule 3 and decision 5 and ADR-0029 until a new ADR.
 - `scripts/check_docs.py` parses this table; keep the 7 columns and the ID format `PREFIX-NNN`.
 
 Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT data, CMP compliance, BPL Blueprint and library (Part 2), DSC discovery (Part 1), ERP runtime (Part 3), OPR operate (Part 4), PLT platform (Part 5), INF infrastructure, BRD brand and design system, WEB marketing site and app screens, QA quality, GTM go-to-market, FND fundraising. CE-SEC is the change-engine security series.
@@ -61,7 +62,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | LEG-014 | Contractor and employee agreements; AI-tool confidentiality policy; closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G2 | LEG-010 | eldon | done |
 | LEG-015 | Terms of service, privacy policy, data processing agreement | Legal | G3 | LEG-012,LEG-013 | eldon | todo |
 | LEG-016 | Insurance: professional indemnity and cyber; closed 2026-12-09 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G3 | LEG-010 | eldon | done |
-| LEG-017 | Hybrid or on-prem distribution legal review (GPL) | Legal | G5 | LEG-006 | eldon | todo |
+| LEG-017 | Hybrid or on-prem distribution legal review (GPL): research record docs/legal/leg-017-gpl-distribution-research.md; closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G5 | LEG-006 | eldon | done |
 | LEG-018 | Counsel: is any customer-visible open-source notice required for the engine in a SaaS (single allowed exception to ADR-0016)? Counsel question brief written: docs/legal/counsel-brief-open-source-notice.md; stays doing until counsel's written answer (open item moved to Info needed from Eldon (no PR), 2026-12-16) | Legal | G1 | LEG-006 | eldon | done |
 | CE-SEC-001 | Change engine: stop accepting caller-supplied roles from request kwargs on whitelisted endpoints | Security | G0 | BPL-001 | partner | done |
 | CE-SEC-002 | Change engine: role lookup must fail closed, never fall back to System Manager on error | Security | G0 | BPL-001 | partner | done |

@@ -57,13 +57,16 @@ KNOWN_CONFLICTS = {
 def _rigid(record, row=None):
     """Rigid field names of a record, of a row of it, or of a row type through every parent that lists it.
 
-    None when the list knows neither the record nor the row type, so a caller can fail closed.
+    None when the list does not name the record, or the row under that record, so a caller can fail closed. Under a
+    known record every row type of that record counts, whatever the row label says: the engine picks the row type
+    from the table field, not from the label.
     """
     types = RIGID["recordTypes"]
-    if row:
-        if record not in types or (row not in types[record].get("rows", {}) and row not in types):
+    if row is not None:
+        rows = types.get(record, {}).get("rows", {})
+        if record not in types or row not in rows:
             return None
-        groups = list(types[record].get("rows", {}).get(row, {}).values())
+        groups = [g for spec in rows.values() for g in spec.values()]
         groups += list(types.get(row, {}).get("fields", {}).values())
     elif record in types:
         groups = list(types[record].get("fields", {}).values())
@@ -275,8 +278,16 @@ def _bom_without_concepts(m):
     (_activity_record("call", engineDocType="Project", fixedValues={"company": "x"}),
      ("Project", None, "company", "rigid")),
     (_bom_without_concepts, ("BOM", None, "rm_cost_as_per", "rigid")),
+    (lambda m: _entry(m, "timesheet")["fields"][0].update(engineRow="CRM Note", engineField="billing_rate"),
+     ("Timesheet", "CRM Note", "billing_rate", "unknown")),
+    (_activity_record("note", asRowsOf={"engineDocTypes": ["Item"], "engineField": "notes"},
+                      fieldTargets={"subject": "expense_account", "due_at": None}),
+     ("Item", "CRM Note", "expense_account", "unknown")),
+    (lambda m: _entry(m, "item")["fields"].append(_field("account", "expense_account", engineRow="Item Tax")),
+     ("Item", "Item Tax", "expense_account", "rigid")),
 ], ids=["engineField", "engineRow", "child_entry", "via_row", "via_item_row", "via_unknown_record",
-        "unknown_record", "fieldTargets", "fieldTargets_as_rows", "fixedValues", "no_concepts_marker"])
+        "unknown_record", "fieldTargets", "fieldTargets_as_rows", "fixedValues", "no_concepts_marker",
+        "row_labelled_as_a_record", "note_rows_of_another_record", "row_labelled_as_another_row"])
 def test_the_rigid_check_catches_a_bad_field_mapping(break_it, hit):
     bad = copy.deepcopy(MAPPING)
     break_it(bad)

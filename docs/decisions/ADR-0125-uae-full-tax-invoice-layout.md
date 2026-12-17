@@ -1,8 +1,8 @@
 # ADR-0125: UAE full tax invoice layout (CMP-046 slice 1): contents, refusals and neutral print
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending (both founders accept it; an agent's approval never accepts an ADR)
+Approved by: Eldon and partner (Eldon 2026-12-17, PR #759 comment 7814151807; partner 2026-12-17, PR #759 comment 7821342572)
 
 ## Context
 - PR #759 (CMP-046 slice 1) adds the branded UAE full tax invoice layout, locked as `tax_invoice_ae` (`apps/engine/change_engine/change_engine/print_formats/uae_tax_invoice.py`). It also changes when the neutral print refuses a UAE invoice.

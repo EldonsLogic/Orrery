@@ -82,3 +82,9 @@ Builder Claude Opus 5.5, advisor Opus 5.5 (2 calls).
 - These test edits are in commit 564602e1.
 - Rerun of the full local real-bench (`inf006fix3`) on 564602e1, exit 0: CE-SEC-005 57/57, ERP-046 6/6, ERP-014 7/7, ERP-015 10/10, BPL-027 10/10. The stack was then torn down with `down -v`.
 - The mutation check was repeated, and each guard switched off fails the changed tests. With the callback guard off, the new queued-job check catches the stored name.
+
+## Live isolation suite fix (RULES 42 review M1)
+Builder Claude Opus 5.5, advisor Opus 5.5 (3 calls).
+- `live_sec_004_bench_attacks.py` `test_virtual_field_options_spare_the_prefix_twins_failed_job` now expects the new engine's own refusal. All three expressions are refused by upstream before they run: the cleanup alias through `frappe.call` and through `frappe.enqueue`, and the job's Redis client. The read must answer 500 with exactly `AttributeError: module has no attribute 'call'` (or `'enqueue'`). Both the twin's job and the actor's own job must survive. A new positive control reads back an allowed expression (200 with its value). Our sink and the exact cleanup stay tested in-process (real_bench, live_http test_11).
+- Live run 1 (`sec004-inf006lf`, frappe 15.131.0): the virtual-field test passed. `test_low_role_principal_cannot_cross_tenants_or_escalate` failed because frappe 15.131 now sends the exception line only to system users. Now, when the line is absent, a low-role `register_runtime_policy` call must answer 500 with `exc_type` exactly `PermissionError`. An admin read must also show the policy was not registered. The shared helpers are unchanged.
+- Live run 2: 33/33 OK, exit 0, and the stack was torn down.

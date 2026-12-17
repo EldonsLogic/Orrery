@@ -445,7 +445,21 @@ class CrossTenantIsolation(LiveBench):
                                                "error_message": "bad"}})
         resp = self.http("POST", "/api/method/change_engine.api.endpoints.register_runtime_policy",
                          self.A["site"], body=reg_body, headers={"Content-Type": "application/json"}, token=low_tok)
-        self.assert_refused(resp, "low-role register_runtime_policy")
+        if final_exception_lines(resp[1]):
+            self.assert_refused(resp, "low-role register_runtime_policy")
+        else:
+            # INF-006 (frappe 15.131, utils/response.py `is_traceback_allowed`): a caller who is not a system user no
+            # longer gets the exception line, only `exc_type`. So for this caller: HTTP 500 naming exactly
+            # PermissionError (the adapter's refusal), and the policy must not have been registered (checked below).
+            self.assertEqual(resp[0], 500, f"low-role register_runtime_policy: not refused: {resp[1][:300]!r}")
+            self.assertEqual(json.loads(resp[1]).get("exc_type"), "PermissionError",
+                             f"low-role register_runtime_policy: not the adapter's refusal: {resp[1][:300]!r}")
+        policies = self.http("GET", "/api/method/change_engine.api.endpoints.get_runtime_policies", self.A["site"],
+                             token=self.token_a)
+        self.assertEqual(policies[0], 200, policies[1][:300])
+        self.assertIsInstance(json.loads(policies[1]).get("message"), list,
+                              "the policy list is not readable, the side-effect check is vacuous")
+        self.assertNotIn(b"POL_LOW_BAD", policies[1], "low-role register_runtime_policy registered its policy")
 
     # ---------- 2. Host / X-Forwarded-Host / site-selector header swaps ----------
     def test_header_swaps_do_not_reach_b(self):
@@ -1141,90 +1155,87 @@ class PrefixTwinJobLeak(LiveBench):
                     self.assertEqual(response_payload(body), exact, f"{label}: count is not the exact own-site count")
 
     def test_virtual_field_options_spare_the_prefix_twins_failed_job(self):
-        """Round 7 (the sink): a virtual Custom Field's `options` run in the web process with the full sandbox globals
-        on every read of a ToDo (upstream model/document.py). Neither a cleanup alias nor the RQ job `frappe.enqueue`
-        returns (its `connection` is the shared Redis queue client) may delete the other twin's failed job, both ways:
-        A on T (the upstream prefix filter matched T's ids from A) and T on A (open through the Redis client).
-        Round 10, positive control for the two cleanup aliases: the actor's own failed job is deleted, so the read did
-        run the cleanup and the twin's job survives because the cleanup is exact.
-        Round 11, the Redis-client case (Eldon item 13): the ToDo must be created, and the read that evaluates the
-        field must return the sink's refusal. So the twin's job survives because the sink refused the read, not
-        because the field was never evaluated (see the second loop)."""
+        """Round 7 (the sink): a virtual Custom Field's `options` are evaluated in the web process on every read of a
+        ToDo (upstream model/document.py). Neither a cleanup alias nor the RQ job `frappe.enqueue` returns (its
+        `connection` is the shared Redis queue client) may delete the other twin's failed job, both ways: A on T (the
+        upstream prefix filter matched T's ids from A) and T on A (open through the Redis client).
+        INF-006 (frappe 15.131): the read now evaluates `options` with only the data helpers
+        (`expression_safe_globals`), so upstream refuses all three expressions before they run: the read must answer
+        500 with upstream's exact `AttributeError` (no `frappe.call`, no `frappe.enqueue`), the twin's job must survive
+        and the actor's own failed job too (nothing ran). Our sink and the exact cleanup are still tested directly with
+        the old full globals in test_ce_sec_005_real_bench and test_ce_sec_005_live_http test_11. If upstream ever gives
+        expressions `frappe.call` or `frappe.enqueue` again, this test fails on purpose so the case is re-checked.
+        Positive control: a field whose expression the data helpers allow is read back with its value (200), so the
+        500s are refusals of those expressions, not a read that fails anyway.
+        The ToDo is created before the field exists, so its create evaluates nothing and must succeed. Created after
+        the field, the create itself evaluates it when the engine builds the answer; the refusal then raises there and
+        again in the engine's error handler, and the server answers its bare 500 page, which carries no text to check.
+        The read goes through `frappe.client.get`, whose handler builds the document's dict itself (upstream
+        `frappe/client.py` `get`), so the refusal is raised once and answered as a JSON error whose final exception
+        line is checked here."""
         self.assertTrue(self.T["site"].startswith(self.A["site"]))
         as_json = {"Content-Type": "application/json"}
         directions = (
             (self.A, self.sid_a, self.mark_a, self.T, self.sid_t, self.mark_t),
             (self.T, self.sid_t, self.mark_t, self.A, self.sid_a, self.mark_a),
         )
+
+        def with_field(actor, sid, options, check):
+            """Create a ToDo, then a virtual field with `options`, read the ToDo, and pass the answer to `check`."""
+            status, body, _ = self.http("POST", "/api/resource/ToDo", actor["site"], sid=sid,
+                                        body=json.dumps({"description": "sec021"}), headers=as_json)
+            self.assertEqual(status, 200, f"the ToDo was not created: {body[:300]!r}")
+            todo, field_name = json.loads(body)["data"]["name"], None
+            try:
+                name = f"sec021_v{uuid.uuid4().hex[:6]}"
+                field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
+                         "options": options}
+                status, body, _ = self.http("POST", "/api/resource/Custom%20Field", actor["site"], sid=sid,
+                                            body=json.dumps(field), headers=as_json)
+                self.assertEqual(status, 200, body[:300])
+                field_name = json.loads(body)["data"]["name"]
+                read = self.http("GET", "/api/method/frappe.client.get?" + urlencode(
+                    {"doctype": "ToDo", "name": todo}), actor["site"], sid=sid)
+                check(read, name, todo)
+            finally:
+                # The field goes first: deleting a ToDo stores its dict, which would evaluate the field again.
+                if field_name:
+                    self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
+                self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
+
         for actor, sid, actor_mark, victim, sid_victim, mark in directions:
-            for options in (
-                "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
-                "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
-            ):
-                with self.subTest(actor=actor["site"], options=options):
-                    failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per route
+            cases = (
+                ("cleanup alias (call)", "call",
+                 lambda _: "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')"),
+                ("cleanup alias (enqueue)", "enqueue",
+                 lambda _: "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)"),
+                ("the job's Redis client", "enqueue",
+                 lambda twin: f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{twin}')"),
+            )
+            for label, missing, options in cases:
+                with self.subTest(actor=actor["site"], options=label):
+                    failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per case
                     own = self.plant_failed_job(actor, sid, actor_mark)
-                    name = f"sec021_v{uuid.uuid4().hex[:6]}"
-                    field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
-                             "options": options}
-                    status, body, _ = self.http("POST", "/api/resource/Custom%20Field", actor["site"], sid=sid,
-                                                body=json.dumps(field), headers=as_json)
-                    self.assertEqual(status, 200, body[:300])
-                    field_name = json.loads(body)["data"]["name"]
-                    todo = None
-                    try:
-                        status, body, _ = self.http("POST", "/api/resource/ToDo", actor["site"], sid=sid,
-                                                    body=json.dumps({"description": "sec021"}), headers=as_json)
-                        todo = json.loads(body)["data"]["name"] if status == 200 else None
-                        if todo:
-                            self.http("GET", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
-                        kept = self.http("GET", self.job_path(failed), victim["site"], sid=sid_victim)
-                        self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
-                                                       f"virtual field on {actor['site']}")
-                        self.assertIn(failed, self.failed_ids(victim, sid_victim))
-                        self.assertNotIn(own, self.failed_ids(actor, sid),
-                                         f"positive control: the read on {actor['site']} did not run the cleanup")
-                    finally:
-                        if todo:
-                            self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
-                        self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
-        # Round 11: the job's Redis client. The ToDo is created before the field exists, so its create evaluates
-        # nothing and must succeed. Created after the field, the create itself evaluates it when the engine builds the
-        # answer. The refusal then raises there and again in the engine's error handler, the request is rolled back,
-        # and the server answers its bare 500 page, which carries no text to check. The read goes through
-        # `frappe.client.get`, whose handler builds the document's dict itself (upstream `frappe/client.py` `get`).
-        # The sink's SyntaxError (`sec_021_rq_sinks.py` `_refuse_queue_objects`) is raised once there, and the engine
-        # answers it as a JSON error whose final exception line is checked here.
-        refusal = "SyntaxError: Reading Job attributes is not allowed"
-        for actor, sid, _, victim, sid_victim, mark in directions:
-            with self.subTest(actor=actor["site"], options="the job's Redis client"):
-                failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per direction
-                status, body, _ = self.http("POST", "/api/resource/ToDo", actor["site"], sid=sid,
-                                            body=json.dumps({"description": "sec021"}), headers=as_json)
-                self.assertEqual(status, 200, f"the ToDo was not created: {body[:300]!r}")
-                todo, field_name = json.loads(body)["data"]["name"], None
-                try:
-                    name = f"sec021_v{uuid.uuid4().hex[:6]}"
-                    field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
-                             "options": f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{failed}')"}
-                    status, body, _ = self.http("POST", "/api/resource/Custom%20Field", actor["site"], sid=sid,
-                                                body=json.dumps(field), headers=as_json)
-                    self.assertEqual(status, 200, body[:300])
-                    field_name = json.loads(body)["data"]["name"]
-                    read = self.http("GET", "/api/method/frappe.client.get?" + urlencode(
-                        {"doctype": "ToDo", "name": todo}), actor["site"], sid=sid)
-                    self.assertEqual(read[0], 500, f"the read was not refused: {read[1][:300]!r}")
-                    self.assertEqual(final_exception_lines(read[1]), [refusal],
-                                     f"not the sink's refusal: {read[1][:500]!r}")
+
+                    def refused(read, _name, _todo, missing=missing):
+                        self.assertEqual(read[0], 500, f"the read was not refused: {read[1][:300]!r}")
+                        self.assertEqual(final_exception_lines(read[1]),
+                                         [f"AttributeError: module has no attribute '{missing}'"],
+                                         f"not upstream's expression refusal: {read[1][:500]!r}")
+
+                    with_field(actor, sid, options(failed), refused)
                     kept = self.http("GET", self.job_path(failed), victim["site"], sid=sid_victim)
                     self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
                                                    f"virtual field on {actor['site']}")
                     self.assertIn(failed, self.failed_ids(victim, sid_victim))
-                finally:
-                    # The field goes first: deleting a ToDo stores its dict, which would evaluate the field again.
-                    if field_name:
-                        self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
-                    self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
+                    self.assertIn(own, self.failed_ids(actor, sid), f"the refused read on {actor['site']} ran it")
+            with self.subTest(actor=actor["site"], options="positive control"):
+
+                def answered(read, name, todo):
+                    self.assertEqual(read[0], 200, f"the allowed expression was not read: {read[1][:300]!r}")
+                    self.assertEqual(json.loads(read[1])["message"][name], f"sec021-ok-{todo}")
+
+                with_field(actor, sid, "'sec021-ok-' + doc.name", answered)
 
 
 if __name__ == "__main__":

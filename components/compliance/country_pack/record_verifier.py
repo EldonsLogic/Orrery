@@ -3,9 +3,10 @@
 Pure functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
 the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads a file,
 the store or a clock. Every refusal is a `PackStoreRefusal` with a stable code from the ADR-0071 item 2 table;
-its message is fixed text, never payload content or a staff id (item 5). Not built yet: a real ed25519
-`SignatureVerifier` (no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge
-checks (CMP-045), and wiring into the loader (CMP-043, CMP-044).
+its message is fixed text, never payload content or a staff id (item 5). Not built yet: step 10 (`validate_pack`
+and the existing go-live gate on the in-memory bundle, `go_live_refused`; CMP-042 stays open until it is built), a
+real ed25519 `SignatureVerifier` (no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and
+challenge checks (CMP-045), and wiring into the loader (CMP-043, CMP-044).
 """
 
 from __future__ import annotations
@@ -198,8 +199,8 @@ def check_signature(verifier: SignatureVerifier, key: PublishKey, domain: bytes,
 def bundle_files(bundle: PackBundle) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The `files` list recomputed from the bundle's exact bytes, sorted by path (ADR-0071 1.1, 1.2), and each
     file strictly parsed; the closed file set, sizes, UTF-8 without a byte order mark refuse `file_set_invalid`.
-    Only the names in the bundle are seen: other entries in the store's version directory are not yet refused
-    (`read_bundle` reads the known names only; slice 2 or the CMP-043 store port must pass every name held)."""
+    Only the names in the bundle are seen here; other entries in the store's version directory are refused by
+    `check_directory_names`, which `verify_record` runs first."""
     names = set(bundle.contents)
     if bundle.unreadable or not _REQUIRED_FILES <= names or not names <= set(BUNDLE_FILES):
         raise PackStoreRefusal("file_set_invalid", "the bundle is not the closed file set")
@@ -232,6 +233,31 @@ def check_directory_names(names: Iterable[str], bundle: PackBundle) -> None:
     if held is None or not all(type(name) is str for name in held) or len(set(held)) != len(held) \
             or set(held) != set(bundle.contents) | set(bundle.unreadable):
         raise PackStoreRefusal("file_set_invalid", "the version directory is not the closed file set")
+
+
+def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], index: Mapping[str, Any]) -> None:
+    """Step 5 as defence in depth over the caller's verified index: usable version lists and the pin's country
+    (`index_malformed`), the pinned entry in `published` (`pin_digest_mismatch`) and its version, by SemVer
+    precedence, not in `withdrawn` (`version_withdrawn`). The floor and the index content rules are CMP-043's."""
+    fields = ("version", "contentDigest", "publishId")
+    try:
+        if index["countryCode"] != pin.get("countryCode"):
+            raise ValueError("another country's index")
+        published, withdrawn = index["published"], index["withdrawn"]
+        if type(published) is not list or type(withdrawn) is not list \
+                or not all(type(entry) is dict for entry in published + withdrawn):
+            raise ValueError("bad lists")
+        withdrawn_keys = {semver_key(entry["version"]) for entry in withdrawn}
+    except Exception:  # the caller verified the index (CMP-043); still fail closed on anything unusable
+        raise PackStoreRefusal("index_malformed", "the index is unusable for this pin") from None
+    if not any(all(entry.get(f) == index_entry.get(f) for f in fields) for entry in published):
+        raise PackStoreRefusal("pin_digest_mismatch", "the pinned entry is not published in the index")
+    try:  # an unusable pinned version is the record's fault, refused `record_malformed` at step 6
+        pinned = semver_key(index_entry.get("version"))
+    except ValueError:
+        pinned = None
+    if pinned in withdrawn_keys or any(entry["version"] == index_entry.get("version") for entry in withdrawn):
+        raise PackStoreRefusal("version_withdrawn", "the pinned version is withdrawn")
 
 
 def check_lineage(record: Mapping[str, Any], index: Mapping[str, Any]) -> None:
@@ -308,6 +334,7 @@ def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[
     statement = sha256_digest(canonical_json({f: record[f] for f in _STATEMENT}))
     if any(o["statementDigest"] != statement for o in offs):
         refuse("signoff_statement_mismatch", "a sign-off is not over this content and diff")
+    mfa_ok = True
     try:
         published_at, refs = _utc(record["publishedAt"]), []
         for o in offs:
@@ -324,6 +351,8 @@ def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[
         if refs[0] == refs[1] or published_at > now + MAX_CLOCK_SKEW:
             raise ValueError("repeated assertion or future publish")
     except ValueError:
+        mfa_ok = False
+    if not mfa_ok:  # refused outside the except block, so no ValueError is chained into the refusal
         refuse("signoff_mfa", "a sign-off step-up is missing, unbound or out of time")
     for o, signer in ((acct, acct_signer), (founder, founder_signer)):
         signature = o.get("signerSignature")
@@ -349,7 +378,8 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
                   bundle: PackBundle, directory_names: Iterable[str], signers: Mapping[str, Signer],
                   founders: Mapping[str, str], assertion_verifier: AssertionVerifier | None,
                   now: datetime) -> dict[str, Any]:
-    """ADR-0071 item 2 steps 5 to 9 for one record; returns the verified record payload.
+    """ADR-0071 item 2 steps 5 to 9 for one record (step 5 without the floor; step 10 not built); returns the
+    verified record payload.
 
     `pin` and `index_entry` use the contract's field names. Precondition: the caller (CMP-043) took `index_entry`
     and `index` (its `published` and `withdrawn` lists) from an index it verified under an active key;
@@ -365,6 +395,7 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
         raise PackStoreRefusal("store_path_not_live", "no assertion verifier in production")
     if any(index_entry.get(f) != pin.get(f) for f in ("version", "contentDigest", "publishId")):
         raise PackStoreRefusal("pin_digest_mismatch", "the pin is not the index entry")
+    check_pin_listed(pin, index_entry, index)
     envelope = parse_envelope(token)
     record = envelope.body
     check_signature(signature_verifier, check_key(trust, record, index=False), RECORD_DOMAIN, envelope)

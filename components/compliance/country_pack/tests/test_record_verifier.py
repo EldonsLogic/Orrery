@@ -125,7 +125,8 @@ class VerifierCase(unittest.TestCase):
         pin = {**{k: record[k] for k in ("countryCode", "packId", "version", "contentDigest", "publishId")},
                **(pin or {})}
         entry = {**{k: pin[k] for k in ("version", "contentDigest", "publishId")}, **(entry or {})}
-        index = {"published": [PREVIOUS, entry], "withdrawn": []} if index is None else index
+        index = {"countryCode": pin["countryCode"], "published": [PREVIOUS, entry], "withdrawn": []} \
+            if index is None else index  # the caller fetches the pin's country index (CMP-043)
         names = [*bundle.contents, *bundle.unreadable] if names is None else names
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
                              signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,

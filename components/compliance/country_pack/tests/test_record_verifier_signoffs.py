@@ -76,7 +76,8 @@ class SignOffAndLineageTests(VerifierCase):
             pred = {"version": version, "contentDigest": D1}
             self.refuses("predecessor_invalid", record=_record(predecessor=pred))
         for listing in ("published", "withdrawn"):
-            index = {"published": [], "withdrawn": [], listing: [dict(PREVIOUS, contentDigest=D3)]}
+            index = {"countryCode": "SA", "published": [], "withdrawn": [],
+                     listing: [dict(PREVIOUS, contentDigest=D3)]}
             index["published"] = index["published"] + [{k: _record()[k] for k in ("version", "contentDigest",
                                                                                    "publishId")}]
             self.refuses("predecessor_invalid", index=index)
@@ -87,10 +88,31 @@ class SignOffAndLineageTests(VerifierCase):
         self.assertTrue(self.refuses("record_mismatch",
                                      record=_record(supersedes="01JD0000000000000000000002")).security)
         self.verify(record=_record(supersedes="01JD0000000000000000000001"))
-        for index in ({"published": []}, {"published": [{"version": "01.0.0", "contentDigest": D1}],
-                                          "withdrawn": []}, {"published": "x", "withdrawn": []},
-                      {"published": [{"version": "0.1.0", "contentDigest": "D1"}], "withdrawn": []}):
+        entry = {k: _record()[k] for k in ("version", "contentDigest", "publishId")}
+        for index in ({"published": [entry]}, {"published": [entry, {"version": "01.0.0", "contentDigest": D1}],
+                                               "withdrawn": []}, {"published": "x", "withdrawn": []},
+                      {"published": [entry, {"version": "0.1.0", "contentDigest": "D1"}], "withdrawn": []}):
+            self.refuses("index_malformed", index=dict(index, countryCode="SA"))
+        # RULES 42 #817 L4: a predecessor of the record's own version with its own (listed) digest
+        own = _record(predecessor={"version": "0.2.0", "contentDigest": _record()["contentDigest"]})
+        self.refuses("predecessor_invalid", record=own)
+
+    def test_pin_listed_in_index(self) -> None:  # step 5 defence in depth (RULES 42 #817 L1; choice (j))
+        entry = {k: _record()[k] for k in ("version", "contentDigest", "publishId")}
+        base = {"countryCode": "SA", "published": [PREVIOUS, entry], "withdrawn": []}
+        self.verify(index=base)
+        for index in (dict(base, countryCode="AE"), {k: v for k, v in base.items() if k != "countryCode"},
+                      dict(base, withdrawn=None), dict(base, published=[PREVIOUS, entry, "x"]),
+                      dict(base, withdrawn=[{"version": "1.0.0-01", "contentDigest": D1, "reasonRef": "r:1"}])):
             self.refuses("index_malformed", index=index)
+        for published in ([PREVIOUS], [PREVIOUS, dict(entry, contentDigest=D1)],
+                          [PREVIOUS, dict(entry, publishId="01JD0000000000000000000009")]):
+            self.assertTrue(self.refuses("pin_digest_mismatch", index=dict(base, published=published)).security)
+        for version in ("0.2.0", "0.2.0+other"):  # by precedence, so build metadata cannot dodge the lookup
+            withdrawn = [{"version": version, "contentDigest": entry["contentDigest"], "reasonRef": "r:1"}]
+            self.refuses("version_withdrawn", index=dict(base, withdrawn=withdrawn))
+        withdrawn_only = dict(base, published=[PREVIOUS], withdrawn=[dict(entry, reasonRef="r:1")])
+        self.refuses("pin_digest_mismatch", index=withdrawn_only)
 
     def test_semver_prerelease_rules(self) -> None:  # RULES 42 L6
         for bad in ("1.0.0-01", "1.0.0-a..b", "1.0.0-a.", "1.0.0-00"):
@@ -123,7 +145,8 @@ class SignOffAndLineageTests(VerifierCase):
         self.refuses_record("signoff_signer_unknown", _with(_record(), 1, founderLogin="eldonslogic"))
         for cert in ({"founder": "partner"}, {"accountant": dict(CERT["accountant"], name="Someone Else")},
                      {"accountant": dict(CERT["accountant"], signOffRef="cert:other")},  # T39
-                     {"accountant": dict(CERT["accountant"], extra=1)}, {"accountant": "x"}):
+                     {"accountant": dict(CERT["accountant"], extra=1)}, {"accountant": "x"},
+                     {"accountant": dict(CERT["accountant"], market="AE")}):  # #817 L4
             self.refuses_record("signoff_certification_mismatch", _record(), bundle=_evidence(**cert))
         self.refuses_record("signoff_signer_unknown", _with(_record(), 0, market="AE"))
         blank = dict(CERT["accountant"], signOffRef=" ")
@@ -164,6 +187,9 @@ class SignOffAndLineageTests(VerifierCase):
                  _record(publishedAt="2026-11-20T10:00:41Z")]  # 31 s after now
         for record in cases:
             self.refuses_record("signoff_mfa", record)
+        refusal = self.refuses("signoff_mfa", record=_with(_record(), 0, signedAt="2026-02-30T09:15:00Z"))
+        self.assertIsNone(refusal.__context__)  # #817 L5: no ValueError chained into the refusal
+        self.assertIsNone(refusal.__cause__)
         self.verify(record=_with(_record(), 0, **{"mfa.authTime": "2026-11-20T09:10:00Z"}))  # exactly 300 s
         self.verify(record=_record(publishedAt="2026-11-20T10:00:40Z"), now=NOW)  # exactly 30 s ahead
         self.assertRaises(TypeError, self.verify, now=NOW.replace(tzinfo=None))
@@ -203,6 +229,9 @@ class SignOffAndLineageTests(VerifierCase):
         self.verify(record=record, token=_token(record, public=PK_PROD), trust=staging, assertion=spy)  # totp
         self.assertEqual(spy.calls, [])  # outside production no per-signer assertion is consulted
         self.refuses_record("signoff_assertion_invalid", _with(_record(), 0, signerSignature={"format": 1}))
+        missing = {k: v for k, v in ASSERTION.items() if k != "clientDataJSON"}  # #817 L4: the closed key set
+        for bad in (missing, dict(ASSERTION, extra="x"), dict(ASSERTION, authenticatorData="A" * 4097)):
+            self.refuses_record("signoff_assertion_invalid", _with(_record(), 0, signerSignature=bad))
 
     def test_held_back_schema_fault_never_passes(self) -> None:  # the step 9 fallback (RULES 42 M2)
         schema = self.trust.record_schema

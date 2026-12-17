@@ -12,12 +12,12 @@ CMP-042 slice 2 of the signed pack record verifier. It adds ADR-0071 item 2 step
 - `components/compliance/country_pack/record_verifier.py`:
   - `semver_key` (line 129): empty pre-release identifiers and numeric ones with a leading zero now raise (RULES 42 L6). Predecessor ordering depends on this.
   - `check_directory_names` (line 225): every name the store holds for the version must be a bundle name, with no duplicates and no non-strings. Otherwise it refuses `file_set_invalid` (M3).
-  - `check_lineage` (line 237), step 7:
+  - `check_lineage` (line 263), step 7:
     - `predecessor` must be strictly lower by SemVer precedence.
     - Where the index lists that version in `published` or `withdrawn`, the digest must match. The match is by precedence, so `0.1.0+x` cannot dodge the lookup. Either failure refuses `predecessor_invalid`.
     - A `supersedes` equal to the record's own `publishId` refuses `record_mismatch`.
     - Unusable index lists refuse `index_malformed`.
-  - `check_signoffs` (line 270), step 9, in the table order. Every check is written by hand with type guards, so a malformed entry gets a code, never a crash. The codes, in order:
+  - `check_signoffs` (line 296), step 9, in the table order. Every check is written by hand with type guards, so a malformed entry gets a code, never a crash. The codes, in order:
     - `signoff_count`;
     - `signoff_role` (roles, and each entry's field set);
     - `signoff_same_person`;
@@ -27,7 +27,7 @@ CMP-042 slice 2 of the signed pack record verifier. It adds ADR-0071 item 2 step
     - `signoff_mfa` (fields, method, `assertionRef` format and distinct, `boundTo`, the 0 to 300 s window, `signedAt` at most `publishedAt`, `publishedAt` at most now plus 30 s, impossible dates);
     - `signoff_assertion_invalid`. In production every entry needs `webauthn`, a well-formed `signerSignature` whose `credentialId` is one of that signer's roster credentials, and an `AssertionVerifier` result that is exactly `True` (an exception refuses). Outside production the field is optional and only its shape and credential are checked.
     - The last line is the fallback: any contract error held back from step 6 refuses `signoff_role`.
-  - `verify_record` (line 346):
+  - `verify_record` (line 376):
     - New required inputs: `index`, `directory_names`, `signers`, `founders`, `assertion_verifier` and `now`.
     - A naive `now` raises `TypeError`.
     - Production with no `AssertionVerifier` refuses `store_path_not_live` (RULES 42 L4, in this file).
@@ -67,13 +67,15 @@ The ADR names no code for these cases, so one was chosen for each and pinned by 
 - (f) `supersedes` equal to the record's own `publishId`: `record_mismatch`. Step 7 lists only `record_mismatch` and `predecessor_invalid`.
 - (g) A contract fault under `signOffs` that no hand check catches: `signoff_role` (the entry is not the shape of its role).
 - (h) A malformed `index` input: `index_malformed`. The caller is meant to have verified the index already.
-- (i) Outside production, a `signerSignature` that is present must be well formed and name one of that signer's roster credentials. That is stricter than the ADR, which leaves it unchecked there.
+- (i) Outside production, a `signerSignature` that is present must be well formed and name one of that signer's roster credentials. That is stricter than the ADR, which leaves it unchecked there. It is never passed to the `AssertionVerifier` outside production (ADR-0071 1.8: "production-only"), while the record contract's `x-validator-rules` say "every signerSignature verifies" and the ADR says the contract wins. That conflict is open; the question goes to Eldon on the PR (#817 review L3), and the code is unchanged until he answers.
+- (j) Added in fix round 1: an `index` whose `countryCode` is not the pin's refuses `index_malformed`. ADR-0071 step 5 names no code for it; step 3 checks the index `countryCode` and lists `index_malformed`.
 
 ## Open items
 - Not built, needs other rows or decisions:
+  - **step 10**: `validate_pack` and the existing go-live gate on the in-memory bundle (`go_live_refused`). The CMP-042 row covers steps 6 to 10, and neither CMP-043 nor CMP-044 picks step 10 up, so CMP-042 stays `doing` until it is built here (#817 review M1);
   - the real ed25519 `SignatureVerifier` and the shared vectors (T07), which wait for the dependency decision;
   - the real `AssertionVerifier`: WebAuthn parsing, the challenge rule, origin and flags (CMP-045);
-  - the full `supersedes` target check (same `packId`, `version`, `contentDigest` as the replaced record, two fresh sign-offs), which needs the replaced record (CMP-043 store port, `check_upgrade` 3.2).
+  - the full `supersedes` target check (same `packId`, `version`, `contentDigest` as the replaced record, two fresh sign-offs), which needs the replaced record. The fresh sign-offs are now named in the CMP-043 row with test CMP39-T54 (new; the next ADR-0071 revision must add it to the test list), see Fix round 1 M2.
 - Not in this slice's paths, carried:
   - L3 (a deny-list through a symlink) and the `trust_files.py` half of L4 (`load_publish_trust` checks the verifier only against `None`);
 - L1 (isolating tests for older checks): in my paths, but carried to keep this PR near the size guide.
@@ -87,4 +89,20 @@ Unknown.
 
 ## Next step
 - CMP-043, the pack store read path. It will call `verify_record` with the verified index, `directory_names` from the store port, `load_signers()` and the founders map.
-- The CMP-042 row can move to `done` once the ed25519 dependency decision is recorded, or with T07 handed on to a later row. That is the coordinator's call.
+- The CMP-042 row stays `doing`: step 10 is not built (#817 review M1), and the ed25519 dependency decision (T07) is still open. It can close only once step 10 is built and T07 is either built or handed to a named row.
+
+## Fix round 1 (#817 review by Claude Fable 5.2, 2 Medium, 5 Low)
+Tool and model: claude-code, Claude Opus 5.5 (builder sub-agent); advisor calls: 2.
+
+| Finding | What changed | Test |
+|---|---|---|
+| M1 step 10 not built | Module docstring and `verify_record` docstring list step 10 as not built; Open items and Next step above say CMP-042 stays `doing` until it is built | none (no code) |
+| M2 fresh sign-offs on republish | No code. CMP-043 row in `docs/PLAN.md` now names the check against the replaced record (each `signedAt` after the replaced record's `publishedAt`, no `mfa.assertionRef` of the replaced record reused; the statement does not cover `publishId` or `supersedes`, so binding a sign-off to one republish would need a contract change, Eldon's lane) with test CMP39-T54 (new) | owned by CMP-043 |
+| L1 step 5 claimed, only pin equality done | New `check_pin_listed`: index `countryCode` equals the pin's and the lists are usable (`index_malformed`), the pinned entry is in `published` (`pin_digest_mismatch`), its version not in `withdrawn` by SemVer precedence (`version_withdrawn`). Floor stays CMP-043. Test fixtures: the default index carries the pin's `countryCode` | `test_pin_listed_in_index` |
+| L2 stale docstring | `bundle_files` docstring points to `check_directory_names` | none |
+| L3 dev `signerSignature` not verified | No code; conflict recorded in choice (i); question to Eldon on the PR | none |
+| L4 four test gaps | Predecessor of the own version with its own digest; `certification.accountant.market` mismatch; `signerSignature` with a missing key and an extra key; an oversize `authenticatorData` | in `test_predecessor_and_supersedes`, `test_founder_and_certification`, `test_production_needs_each_signers_assertion` |
+| L5 chained `signoff_mfa` | A flag is set in `except ValueError`; the refusal is raised after it, so no context is chained | `test_mfa_and_times` asserts `__context__` and `__cause__` are `None` |
+
+- Mutations: each of the 10 mutations (the four L4 ones Fable named, L5 raised inside `except`, and five for L1: the call removed, the country check, the published membership, the withdrawn check, the precedence half of it) makes its test fail, and the test passes on the real code; the file was restored byte for byte after each.
+- `python3 -m unittest discover -s components/compliance/country_pack/tests -t .`: 252 tests, OK (Python 3.12, jsonschema 4.26.0, scratch venv).

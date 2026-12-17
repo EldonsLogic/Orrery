@@ -1,4 +1,4 @@
-"""Per-company calendar and week settings (CMP-023), holidays (CMP-024) and time zones (CMP-026)."""
+"""Per-company calendar and week settings (CMP-023), holidays and working days (CMP-024) and time zones (CMP-026)."""
 
 from .holidays import (
     Announcement,
@@ -19,6 +19,7 @@ from .settings import (
     resolve_calendar_settings,
 )
 from .timezones import business_date, company_zone, to_local, to_utc
+from .working_days import WorkingDayCalendar
 
 __all__ = [
     "Announcement",
@@ -31,6 +32,7 @@ __all__ = [
     "HolidayRule",
     "RamadanRange",
     "ReducedPeriod",
+    "WorkingDayCalendar",
     "WorkingHours",
     "business_date",
     "company_zone",

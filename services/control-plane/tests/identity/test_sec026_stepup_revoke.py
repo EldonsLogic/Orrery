@@ -98,15 +98,51 @@ def test_revoke_ticket_from_another_session_refused(s):
     assert code(lambda: s.support.revoke(s.claims("p-owner"), gid, t)) == "IDN-065"
 
 
-def test_revoke_ticket_is_single_use(s):
-    gid = s.support.request(s.staff_claims(), "t-a", "x", SCOPE, 3600)
-    owner = s.claims("p-owner")
+def test_revoke_ticket_is_single_use(s, monkeypatch):
+    """The ticket is spent by the revoke that loses the race (IDN-042); reusing it
+    on the same still-approved grant must reach redemption and be refused."""
+    gid, owner = approved(s)
     t = revoke_ticket(s, owner, gid)
-    s.support.revoke(owner, gid, t)
-    assert code(lambda: s.support.revoke(owner, gid, t)) == "IDN-042"  # already revoked
-    gid2 = s.support.request(s.staff_claims(), "t-a", "y", SCOPE, 3600)
-    assert code(lambda: s.support.revoke(owner, gid2, t)) == "IDN-065"
-    assert s.repo.get_grant(gid2).status is GrantStatus.PENDING
+    real = s.repo.transition_grant
+    monkeypatch.setattr(s.repo, "transition_grant", lambda *a, **k: None)
+    assert code(lambda: s.support.revoke(owner, gid, t)) == "IDN-042"
+    monkeypatch.setattr(s.repo, "transition_grant", real)
+    assert code(lambda: s.support.revoke(owner, gid, t)) == "IDN-065"
+    assert s.repo.get_grant(gid).status is GrantStatus.APPROVED
+    s.support.revoke(owner, gid, revoke_ticket(s, owner, gid))
+    assert s.repo.get_grant(gid).status is GrantStatus.REVOKED
+
+
+def test_refused_revoke_writes_the_audit_denial(s):
+    gid, owner = approved(s)
+    assert code(lambda: s.support.revoke(owner, gid, "not-a-ticket")) == "IDN-065"
+    ev = [e for e in s.audit.events() if e.action == "support.revoke"][-1]
+    assert ev.decision == "deny" and ev.code == "IDN-065"
+    assert "not-a-ticket" not in repr(ev)
+
+
+def test_concurrent_double_revoke_with_one_ticket(s):
+    import threading
+    gid, owner = approved(s)
+    t = revoke_ticket(s, owner, gid)
+    gate, out = threading.Barrier(2), []
+
+    def go():
+        gate.wait()
+        try:
+            s.support.revoke(owner, gid, t)
+            out.append("ok")
+        except IdentityError as e:
+            out.append(e.code)
+
+    ts = [threading.Thread(target=go) for _ in range(2)]
+    for th in ts:
+        th.start()
+    for th in ts:
+        th.join()
+    assert out.count("ok") == 1 and len(out) == 2
+    assert [c for c in out if c != "ok"][0] in {"IDN-065", "IDN-042"}
+    assert s.repo.get_grant(gid).status is GrantStatus.REVOKED
 
 
 def test_expired_revoke_ticket_refused(s):

@@ -22,3 +22,6 @@ Unknown.
 
 ## Next step
 SEC-026: F2 for owner "MFA for all", the review queue, feature flags and ADR-0118 paths; attempt-row expiry, KMS-backed SecretBox and the real store (Q-222).
+
+## Review follow-up (Sonnet review Lows)
+Added three revoke tests (real single-use replay, refusal audit denial, concurrent double revoke) and tidied the support.py docstring; mutations (non-consuming take, dropped denial record) failed the first two tests; the concurrent test passes under the first mutation because the status compare-and-set also admits one revoke, so it guards the outcome, not the take.

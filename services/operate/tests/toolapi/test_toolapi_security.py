@@ -23,7 +23,9 @@ def names(res):
 
 
 def trans(res, name):
-    return {t["id"]: t for t in tool(res, name)["transitions"]}
+    """Every transition of the entity: the shared tool and the split R4 tools `<name>_<id>` (Q-104)."""
+    return {t["id"]: t for x in res.tools if x["name"] == name or x["name"].startswith(name + "_")
+            for t in x["transitions"]}
 
 
 def add_entity(b, eid, fields=None, actions=("read", "create", "update", "submit", "cancel", "delete"), kind="document"):
@@ -351,7 +353,7 @@ def test_t9_checker_recomputes_risk_and_effects(bp):
     assert "TAPI-RISK-003" in rechecked(d)
 
     d = copy.deepcopy(good)  # posted ledger transition relabelled as leaving the initial state
-    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
+    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition_mark_paid")
     tr = next(x for x in t["transitions"] if x["id"] == "mark_paid")
     tr["kind"], tr["risk_class"], tr["agent_creatable"] = "advance", "R3", True
     assert "TAPI-RISK-003" in rechecked(d)
@@ -558,7 +560,7 @@ def test_checker_refuses_duplicate_transition_ids_and_mixed_state_kinds(bp):
     t["transitions"].append(copy.deepcopy(x))
     assert "TAPI-TRANS-002" in {i.code for i in check_tool_api(d)}
     d, _ = _invoice_draft_discard(bp)
-    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
+    t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")
     y = next(y for y in t["transitions"] if y["from_state_kind"] != "initial")
     y["from_state_kind"] = "initial"  # the same state would be initial for one move and not for another
     assert "TAPI-TRANS-002" in {i.code for i in check_tool_api(d)}

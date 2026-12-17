@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 
+from .gen_util import is_transition_tool
 from .result import SET_VERSION, canonical
 
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
@@ -91,7 +92,7 @@ def expected_keys(t: dict) -> frozenset:
     name, ent = t.get("name"), t.get("entity")
     if ent is None:
         return BASE_KEYS | ({"requires_by_value"} if name in BY_VALUE_TOOLS else set())
-    return ENTITY_KEYS | ({"transitions"} if str(name).endswith(".transition") else set())
+    return ENTITY_KEYS | ({"transitions"} if is_transition_tool(name) else set())
 
 
 def _labels(v, add, p, locales=None) -> None:

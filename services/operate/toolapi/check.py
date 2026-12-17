@@ -11,6 +11,7 @@ import re
 
 from . import classify as C
 from . import policy as P
+from .gen_util import SPLIT_PREFIX
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 from .shape import check_set_version, check_tool_shape, same
@@ -90,9 +91,11 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         bad = [n for n in _props(sch) if C.status_like(n, has_wf)]
         if bad and verb in ("create", "update"):
             add("TAPI-ARG-002", p, f"status-like field(s) {bad} must not be writable")
-    elif verb == "transition":
+    elif verb == "transition" or verb.startswith(SPLIT_PREFIX):
         kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True),
                                                      policy.discard_evidence(ent))
+        _check_split(t, verb, risk, add, p)
+        verb = "transition"
     else:
         add("TAPI-RISK-003", p, f"unknown entity verb {verb!r}; cannot recompute its risk")
         return
@@ -145,6 +148,21 @@ def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
             add("TAPI-APPROVAL-001", tp, "transition approval.agent_required differs from its rules, effects and risk")
         worst = max(worst, risk, key=_RANK.get)
     return worst
+
+
+def _check_split(t, verb, worst, add, p) -> None:
+    """Q-104 (ADR-0128): an R4 move is alone in `<entity>.transition_<id>`; the shared tool holds none; the
+    `transition_id` enum is exactly the transition ids, so no move is callable that the checker did not rate."""
+    trs = [tr for tr in t.get("transitions") or [] if isinstance(tr, dict)]
+    ids = [tr.get("id") for tr in trs]
+    prop = ((t.get("input_schema") or {}).get("properties") or {}).get("transition_id")
+    if not isinstance(prop, dict) or prop.get("enum") != ids:
+        add("TAPI-TRANS-003", p + "/input_schema", "transition_id enum differs from the transition ids")
+    if verb == "transition":
+        if worst == "R4":
+            add("TAPI-TRANS-003", p, "an R4 transition must be its own tool, not in the shared transition tool")
+    elif len(trs) != 1 or ids[0] != verb[len(SPLIT_PREFIX):] or worst != "R4":
+        add("TAPI-TRANS-003", p, "a split transition tool must hold exactly its own one R4 transition")
 
 
 def _check_hidden_filters(t, add, p) -> None:

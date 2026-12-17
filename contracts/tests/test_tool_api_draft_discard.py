@@ -17,8 +17,8 @@ def _para(head):
 
 
 def test_version_bumped_and_listed():
-    assert re.search(r"^Version: 0\.4\.1$", DOC, re.M)
-    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.4.1 |" in README
+    v = re.search(r"^Version: (0\.(?:4\.[1-9]|[5-9]\.\d+))$", DOC, re.M)  # 0.4.1 or later (0.5.0: ADR-0128)
+    assert v and f"| 3 | Tool API | [tool-api.md](tool-api.md) | {v.group(1)} |" in README
 
 
 def test_transitions_paragraph_states_r3_default_and_evidence():

@@ -5,7 +5,7 @@ import copy
 
 from . import classify as C
 from . import policy as P
-from .gen_util import _ID, _RANK, _loc
+from .gen_util import _ID, _RANK, _loc, split_name
 from .schema import object_schema
 
 
@@ -55,8 +55,19 @@ class TransitionTools:
                 "from_state_kind": fk, "to_state_kind": tk, "approval_step": bool(t.get("approval")),
                 "declared_kind": declared,
             })
-        if not ts:
-            return
+        # Q-104 (ADR-0128): each R4 move is its own tool, so it never raises the shared tool's risk
+        shared = [t for t in ts if t["risk_class"] != "R4"]
+        if shared:
+            self._transition_tool(f"{eid}.transition", eid, shared, record, labels, en, cls, comp,
+                                  f"Move a {en} through its workflow. Each transition has its own roles, risk class "
+                                  "and approval; code checks them.")
+        for t in ts:
+            if t["risk_class"] == "R4":
+                self._transition_tool(split_name(eid, t["id"]), eid, [t], record, labels, en, cls, comp,
+                                      f"Move a {en} through the {t['id']} transition. It always needs a person's "
+                                      "approval; code checks its roles.")
+
+    def _transition_tool(self, name, eid, ts, record, labels, en, cls, comp, desc) -> None:
         risk = max((t["risk_class"] for t in ts), key=_RANK.get)
         eff = self.effects(eid, True)
         roles = sorted({r for t in ts for r in t["allowed_roles"]})
@@ -68,14 +79,13 @@ class TransitionTools:
                 "self_approval": any(t["approval"]["self_approval"] for t in ts),
                 "agent_required": True, "per_transition": True}
         appr["rule"] = appr["rules"][0] if appr["rules"] else None
-        self.add(f"{eid}.transition", "write", eid, roles, {"entity": eid, "action": "transition"}, risk, eff, appr,
+        self.add(name, "write", eid, roles, {"entity": eid, "action": "transition"}, risk, eff, appr,
                  object_schema({"id": {"type": "string", "pattern": P.ID_PATTERN},
                                 "transition_id": {"type": "string", "enum": [t["id"] for t in ts]},
                                 "expected_version": {"type": "integer", "minimum": 1},
                                 "reason": {"type": "string", "maxLength": 500}},
                                ["id", "transition_id", "expected_version"]),
-                 record, self.labels_for("transition", labels),
-                 f"Move a {en} through its workflow. Each transition has its own roles, risk class and approval; code checks them.",
+                 record, self.labels_for("transition", labels), desc,
                  "transition", {"entity_class": cls, "transitions": ts, "field_access": self.field_access(eid, roles)}, comp)
         # the tool-level flag must agree with the per-transition flags
         self.tools[-1]["agent_creatable"] = agent

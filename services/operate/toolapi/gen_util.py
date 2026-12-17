@@ -19,3 +19,17 @@ def filter_schema(fields: list[str]) -> dict:
 
 def _loc(labels) -> dict:
     return {k: v for k, v in sorted(labels.items()) if isinstance(v, str)} if isinstance(labels, dict) else {}
+
+
+SPLIT_PREFIX = "transition_"
+
+
+def split_name(eid: str, tid: str) -> str:
+    """The tool of one R4 transition (Q-104, ADR-0128): `<entity>.transition_<transition id>`."""
+    return f"{eid}.{SPLIT_PREFIX}{tid}"
+
+
+def is_transition_tool(name) -> bool:
+    """`<entity>.transition` or a split `<entity>.transition_<id>`: both carry `transitions[]`."""
+    verb = str(name).partition(".")[2]
+    return verb == "transition" or verb.startswith(SPLIT_PREFIX)

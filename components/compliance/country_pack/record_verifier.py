@@ -1,28 +1,30 @@
-"""Signed pack record verifier, slice 1 (CMP-042; ADR-0071 1.2, 1.3, 1.5, 1.7 and item 2 steps 5 to 8).
+"""Signed pack record verifier (CMP-042; ADR-0071 1.2 to 1.5, 1.7, 1.8 and item 2 steps 5 to 9).
 
 Pure functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
 the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads a file,
 the store or a clock. Every refusal is a `PackStoreRefusal` with a stable code from the ADR-0071 item 2 table;
-its message is fixed text, never payload content or a staff id (item 5). Not built yet: sign-off and MFA checks
-(step 9), a real ed25519 `SignatureVerifier` (no crypto library in the repo), and wiring into the loader
-(CMP-043, CMP-044).
+its message is fixed text, never payload content or a staff id (item 5). Not built yet: a real ed25519
+`SignatureVerifier` (no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge
+checks (CMP-045), and wiring into the loader (CMP-043, CMP-044).
 """
 
 from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import hashlib
 import json
 import re
-from typing import TYPE_CHECKING, Any, Mapping, Protocol
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Protocol
+import unicodedata
 
 from .bundle import BUNDLE_FILES, MAX_FILE_BYTES, PackBundle
 from .loader import CountryPackError
 from .strict_json import loads_strict
 
 if TYPE_CHECKING:
-    from .trust_files import PublishKey, PublishTrust
+    from .trust_files import PublishKey, PublishTrust, Signer
 
 # Every code of ADR-0071 item 2 and items 3.2 and 6; True marks an S code (also a platform security event).
 CODES: Mapping[str, bool] = {
@@ -51,6 +53,15 @@ _B64URL = re.compile(r"[A-Za-z0-9_-]*")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # ASCII only: Python's `\d`, which the contract's semver pattern uses, also matches Arabic-Indic digits.
 _SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
+_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
+_ASSERTION_FIELDS = {"credentialId": 16, "authenticatorData": 49, "clientDataJSON": 16, "signature": 16}
+_ASSERTION_MAX = {"credentialId": 1366, "authenticatorData": 4096, "clientDataJSON": 4096, "signature": 2048}
+_SIGNOFF_FIELDS = {"market_accountant": {"role", "signerId", "signedAt", "statementDigest", "name", "market",
+                                         "signOffRef"},
+                   "founder": {"role", "signerId", "signedAt", "statementDigest", "founderLogin"}}  # mfa: step 9
+_STATEMENT = ("packId", "version", "contentDigest", "diffDigest", "changeKind")
+MAX_AUTH_AGE, MAX_CLOCK_SKEW = timedelta(seconds=300), timedelta(seconds=30)
 _REQUIRED_FILES = frozenset({"pack.json", "manifest.json", "evidence.json"})
 _IDENTITY = ("packId", "countryCode", "componentId", "version")
 
@@ -115,6 +126,8 @@ def semver_key(version: Any) -> tuple:
     if match is None:
         raise ValueError("not a version")
     pre = match.group(4)
+    if pre is not None and any(not p or (p.isdigit() and p != "0" and p.startswith("0")) for p in pre.split(".")):
+        raise ValueError("empty pre-release identifier or numeric one with a leading zero")
     ids = () if pre is None else tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
     return int(match.group(1)), int(match.group(2)), int(match.group(3)), pre is None, ids
 
@@ -209,24 +222,158 @@ def content_digest(country_code: str, pack_id: str, version: str, files: list[di
     return sha256_digest(canonical_json(body))
 
 
+def check_directory_names(names: Iterable[str], bundle: PackBundle) -> None:
+    """Every name the store holds in the version directory must be a bundle file read into `bundle`, so an extra
+    file, directory or other entry refuses `file_set_invalid` (ADR-0071 1.1; RULES 42 M3)."""
+    try:
+        held = tuple(names) if type(names) is not str else None
+    except Exception:
+        held = None
+    if held is None or not all(type(name) is str for name in held) or len(set(held)) != len(held) \
+            or set(held) != set(bundle.contents) | set(bundle.unreadable):
+        raise PackStoreRefusal("file_set_invalid", "the version directory is not the closed file set")
+
+
+def check_lineage(record: Mapping[str, Any], index: Mapping[str, Any]) -> None:
+    """Step 7: `predecessor` lower and, where the index lists that version in `published` or `withdrawn`, with the
+    same digest; `supersedes` null or another `publishId`. Versions compare by SemVer precedence."""
+    try:
+        listed = [(semver_key(entry["version"]), entry["contentDigest"])
+                  for name in ("published", "withdrawn") for entry in index[name]]
+        if not all(is_digest(digest) for _, digest in listed):
+            raise ValueError("bad digest")
+    except Exception:  # the caller verified the index (CMP-043); still fail closed on anything unusable
+        raise PackStoreRefusal("index_malformed", "the index version lists are unusable") from None
+    predecessor = record["predecessor"]
+    if predecessor is not None:
+        key = semver_key(predecessor["version"])
+        if not key < semver_key(record["version"]) \
+                or any(k == key and digest != predecessor["contentDigest"] for k, digest in listed):
+            raise PackStoreRefusal("predecessor_invalid", "the predecessor is not a lower listed release")
+    if record["supersedes"] == record["publishId"]:
+        raise PackStoreRefusal("record_mismatch", "the record supersedes itself")
+
+
+def _utc(value: Any) -> datetime:
+    if type(value) is not str or _UTC.fullmatch(value) is None:
+        raise ValueError("not an RFC 3339 UTC time")
+    return datetime.fromisoformat(value)  # a date that does not exist raises ValueError
+
+
+def _assertion_shape(value: Any) -> bool:
+    return type(value) is dict and set(value) == {"format", *_ASSERTION_FIELDS} \
+        and value["format"] == "webauthn.get.v1" \
+        and all(type(value[f]) is str and _B64URL.fullmatch(value[f]) and lo <= len(value[f]) <= _ASSERTION_MAX[f]
+                for f, lo in _ASSERTION_FIELDS.items())
+
+
+def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[str, Signer],
+                   founders: Mapping[str, str], evidence: Any, assertion_verifier: AssertionVerifier | None,
+                   now: datetime, schema_faults: bool) -> None:
+    """Step 9, in the ADR-0071 table order. Each sign-off is checked by hand, so a malformed entry gets its
+    `signoff_*` code (CMP39-T48), never a crash; `schema_faults` (contract errors held back from step 6, all under
+    `signOffs`) refuses at the end even if no hand check caught them, so no schema fault ever passes."""
+    def refuse(code: str, reason: str) -> None:
+        raise PackStoreRefusal(code, reason)
+
+    offs = record["signOffs"]
+    if type(offs) is not list or len(offs) != 2:
+        refuse("signoff_count", "a record needs exactly two sign-offs")
+    roles = [o.get("role") if type(o) is dict else None for o in offs]
+    if not all(type(r) is str for r in roles) or sorted(roles) != ["founder", "market_accountant"] \
+            or any(set(o) - {"mfa", "signerSignature"} != _SIGNOFF_FIELDS[o["role"]] for o in offs):
+        refuse("signoff_role", "the sign-offs are not one market accountant and one founder")
+    acct, founder = sorted(offs, key=lambda o: o["role"] != "market_accountant")
+    if acct["signerId"] == founder["signerId"]:
+        refuse("signoff_same_person", "both sign-offs name the same person")
+    roster = [signers.get(o["signerId"]) if type(o["signerId"]) is str else None for o in (acct, founder)]
+    if record["publishedBy"] not in (acct["signerId"], founder["signerId"]) \
+            or any(s is None or s.role != o["role"] for s, o in zip(roster, (acct, founder))):
+        refuse("signoff_signer_unknown", "a signer or the publisher is not on the signer roster")
+    acct_signer, founder_signer = roster
+    country, login = record["countryCode"], (founder_signer.founder_login or "").casefold()
+    folded = unicodedata.normalize("NFKC", acct_signer.name or "").casefold().strip()
+    founder_words = {k.casefold() for k in founders} | {unicodedata.normalize("NFKC", v).casefold() for v in
+                                                         founders.values()}
+    if founder["founderLogin"] != founder_signer.founder_login or login not in founders \
+            or acct_signer.market != country or acct["market"] != country or acct["name"] != acct_signer.name \
+            or folded in founder_words:
+        refuse("signoff_signer_unknown", "a sign-off does not match the signer roster")
+    cert = evidence.get("certification") if type(evidence) is dict else None
+    cert_acct = cert.get("accountant") if type(cert) is dict else None
+    if type(cert_acct) is not dict or set(cert_acct) != {"name", "market", "signOffRef"} \
+            or any(cert_acct[f] != acct[f] for f in cert_acct) or cert.get("founder") != founders[login] \
+            or type(acct["signOffRef"]) is not str or _REF.fullmatch(acct["signOffRef"]) is None:
+        refuse("signoff_certification_mismatch", "the sign-offs do not match evidence.json certification")
+    statement = sha256_digest(canonical_json({f: record[f] for f in _STATEMENT}))
+    if any(o["statementDigest"] != statement for o in offs):
+        refuse("signoff_statement_mismatch", "a sign-off is not over this content and diff")
+    try:
+        published_at, refs = _utc(record["publishedAt"]), []
+        for o in offs:
+            mfa = o.get("mfa")
+            if type(mfa) is not dict or set(mfa) != {"assertionRef", "method", "authTime", "boundTo"} \
+                    or mfa["method"] not in ("totp", "webauthn") or type(mfa["assertionRef"]) is not str \
+                    or _REF.fullmatch(mfa["assertionRef"]) is None \
+                    or mfa["boundTo"] != {"signerId": o["signerId"], "statementDigest": o["statementDigest"]}:
+                raise ValueError("bad mfa")
+            signed_at = _utc(o["signedAt"])
+            if not timedelta(0) <= signed_at - _utc(mfa["authTime"]) <= MAX_AUTH_AGE or signed_at > published_at:
+                raise ValueError("bad time")
+            refs.append(mfa["assertionRef"])
+        if refs[0] == refs[1] or published_at > now + MAX_CLOCK_SKEW:
+            raise ValueError("repeated assertion or future publish")
+    except ValueError:
+        refuse("signoff_mfa", "a sign-off step-up is missing, unbound or out of time")
+    for o, signer in ((acct, acct_signer), (founder, founder_signer)):
+        signature = o.get("signerSignature")
+        if signature is None and key_env != "production":
+            continue  # 1.8: outside production the sign-offs are the publisher's attestation
+        valid = False
+        matched = [c for c in signer.credentials if c[0] == signature["credentialId"]] \
+            if _assertion_shape(signature) else []  # only the credential the assertion names (credentialId, key)
+        if matched and (key_env != "production" or (o["mfa"]["method"] == "webauthn" and assertion_verifier)):
+            try:
+                valid = key_env != "production" or assertion_verifier.verify(
+                    matched[0], o["statementDigest"], signature)
+            except Exception:  # a verifier that fails for any reason never passes a sign-off
+                valid = False
+        if valid is not True:
+            refuse("signoff_assertion_invalid", "a signer's own assertion does not verify")
+    if schema_faults:
+        refuse("signoff_role", "a sign-off is not the contract shape of its role")
+
+
 def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: SignatureVerifier,
-                  pin: Mapping[str, Any], index_entry: Mapping[str, Any], bundle: PackBundle) -> dict[str, Any]:
-    """ADR-0071 item 2 steps 5 to 8 for one record; returns the verified record payload.
+                  pin: Mapping[str, Any], index_entry: Mapping[str, Any], index: Mapping[str, Any],
+                  bundle: PackBundle, directory_names: Iterable[str], signers: Mapping[str, Signer],
+                  founders: Mapping[str, str], assertion_verifier: AssertionVerifier | None,
+                  now: datetime) -> dict[str, Any]:
+    """ADR-0071 item 2 steps 5 to 9 for one record; returns the verified record payload.
 
     `pin` and `index_entry` use the contract's field names. Precondition: the caller (CMP-043) took `index_entry`
-    from an index it verified under an active key. Not checked yet: the step 7 `predecessor` and `supersedes`
-    rules and step 9. Within step 6 the key and the signature are checked on the parsed body before the contract
-    schema, so unsigned store bytes never reach the schema, whose cost can grow with the payload (ADR-0071 treats
-    the store as hostile); `check_key` reads only `kid`, `keyEnv` and `supersedes` and copes with any type.
+    and `index` (its `published` and `withdrawn` lists) from an index it verified under an active key;
+    `directory_names` are every name the store holds for the version; `signers` and `founders` come from
+    `load_signers` and the founders map; `now` is an aware UTC time. Within step 6 the key and the signature are
+    checked on the parsed body before the contract schema, so unsigned store bytes never reach the schema, whose
+    cost can grow with the payload (ADR-0071 treats the store as hostile); `check_key` reads only `kid`, `keyEnv`
+    and `supersedes` and copes with any type. Schema errors under `signOffs` are held back for step 9's codes.
     """
+    if type(now) is not datetime or now.utcoffset() is None:
+        raise TypeError("now must be an aware datetime")
+    if trust.key_env == "production" and assertion_verifier is None:
+        raise PackStoreRefusal("store_path_not_live", "no assertion verifier in production")
     if any(index_entry.get(f) != pin.get(f) for f in ("version", "contentDigest", "publishId")):
         raise PackStoreRefusal("pin_digest_mismatch", "the pin is not the index entry")
     envelope = parse_envelope(token)
     record = envelope.body
     check_signature(signature_verifier, check_key(trust, record, index=False), RECORD_DOMAIN, envelope)
+    schema_faults = False
     try:
-        if next(trust.record_schema.iter_errors(record), None) is not None:
-            raise ValueError("does not match the contract schema")
+        for error in trust.record_schema.iter_errors(record):
+            if not error.absolute_path or error.absolute_path[0] != "signOffs":
+                raise ValueError("does not match the contract schema")
+            schema_faults = True
         semver_key(record["version"])
         if record["predecessor"] is not None:
             semver_key(record["predecessor"]["version"])
@@ -235,6 +382,8 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
     if any(record[f] != pin.get(f) for f in ("countryCode", "packId", "version")) \
             or record["publishId"] != index_entry.get("publishId"):
         raise PackStoreRefusal("record_mismatch", "the record is not the pinned index entry")
+    check_lineage(record, index)
+    check_directory_names(directory_names, bundle)
     files, parsed = bundle_files(bundle)
     recomputed = content_digest(record["countryCode"], record["packId"], record["version"], files)
     if sorted(record["files"], key=lambda f: f["path"]) != files \
@@ -243,4 +392,7 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
     pack = parsed["pack.json"]
     if type(pack) is not dict or any(pack.get(f) != record[f] for f in _IDENTITY):
         raise PackStoreRefusal("record_mismatch", "pack.json does not name the signed pack")
+    check_signoffs(record, key_env=trust.key_env, signers=signers, founders=founders,
+                   evidence=parsed["evidence.json"], assertion_verifier=assertion_verifier, now=now,
+                   schema_faults=schema_faults)
     return record

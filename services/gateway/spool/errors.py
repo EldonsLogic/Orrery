@@ -1,0 +1,76 @@
+"""PLT-028 slice 1: spool errors and the SQLite version check (section 1)."""
+from __future__ import annotations
+
+import sqlite3
+
+from .constants import MIN_SQLITE_VERSION
+
+
+class SpoolError(Exception):
+    """A spool write failed; the request gets 503 `audit_unavailable` (TX1) or retries (TX2)."""
+
+    code = "audit_unavailable"
+
+
+class SpoolStartRefused(SpoolError):
+    """Start refuses to serve (exit non-zero)."""
+
+
+class SqliteTooOld(SpoolStartRefused):
+    pass
+
+
+class SpoolLocked(SpoolStartRefused):
+    """Another process holds the file's `flock` (4.4 step 1, GLB-T08)."""
+
+
+class SpoolNotServing(SpoolError):
+    pass
+
+
+class SpoolFailedClosed(SpoolNotServing):
+    pass
+
+
+class SpoolCorrupt(SpoolNotServing):
+    """SQLite reported SQLITE_CORRUPT or SQLITE_NOTADB (7.3); the file is preserved and not ready."""
+
+
+class EpochFenced(SpoolNotServing):
+    """`owner.epoch` changed under this writer (TX0 fencing); the writer stops for good."""
+
+
+class BodyTooLarge(SpoolError):
+    """A body over 4,096 bytes is a write failure, never truncated (section 1, GLB-T50)."""
+
+
+class RecordRefused(SpoolError):
+    """The caller's fields are not acceptable; nothing is written and the file keeps serving."""
+
+
+def check_sqlite_version(version_info: tuple[int, ...] | None = None) -> None:
+    found = tuple(sqlite3.sqlite_version_info if version_info is None else version_info)
+    if found < MIN_SQLITE_VERSION:
+        raise SqliteTooOld(f"SQLite {found} is older than {MIN_SQLITE_VERSION}")
+
+
+def sqlite_primary(exc: BaseException) -> int | None:
+    """The primary result code (extended code & 0xFF), so an extended code Python cannot name still counts (L3)."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xFF
+    name = str(getattr(exc, "sqlite_errorname", ""))
+    for primary, prefix in ((sqlite3.SQLITE_IOERR, "SQLITE_IOERR"), (sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT"),
+                            (sqlite3.SQLITE_NOTADB, "SQLITE_NOTADB")):
+        if name.startswith(prefix):
+            return primary
+    return None
+
+
+def is_io_error(exc: BaseException) -> bool:
+    return sqlite_primary(exc) == sqlite3.SQLITE_IOERR
+
+
+def is_corrupt(exc: BaseException) -> bool:
+    """7.3: SQLITE_CORRUPT or SQLITE_NOTADB makes the file `corrupt` (review M2)."""
+    return sqlite_primary(exc) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)

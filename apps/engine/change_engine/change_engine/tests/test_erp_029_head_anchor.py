@@ -1,5 +1,6 @@
 """ERP-029 external head anchor (design note section 7 item 6), against an in-memory fake store."""
 from datetime import timedelta
+import logging
 import sqlite3
 import threading
 import time
@@ -250,7 +251,9 @@ def test_busy_commit_is_retried_and_commits_the_same_rows(recon, held_reader):
 
 
 @pytest.mark.parametrize("failure", ["error", "stored_then_lost"])
-def test_promote_failure_after_commit_returns_results_and_the_next_run_rolls_forward(recon, tmp_path, failure):
+def test_promote_failure_after_commit_returns_results_and_the_next_run_rolls_forward(
+    recon, tmp_path, failure, caplog
+):
     path = tmp_path / "policy.sqlite3"
     _admit(path, _request(1), _unknown)
     engine = Engine(recon)
@@ -265,18 +268,64 @@ def test_promote_failure_after_commit_returns_results_and_the_next_run_rolls_for
             return real_cas(expected, new)
         if failure == "stored_then_lost":
             assert real_cas(expected, new) is True
-        raise ConnectionError("store went away after COMMIT")
+        # The store's error text holds both MACs, so the log must not carry it.
+        raise ConnectionError(f"store went away after COMMIT {expected.committed!r} {expected.pending!r}")
 
     anchor.compare_and_set = failing_promote
     reconciler = _reconciler(recon, path, engine)
-    assert _states(reconciler.reconcile())["request-2"] == ("applied", "recorded", False)  # Rows are durable.
+    with caplog.at_level(logging.WARNING, logger=recon.__name__):
+        assert _states(reconciler.reconcile())["request-2"] == ("applied", "recorded", False)  # Rows are durable.
     assert len(_rows(path)) == 2
+    _assert_one_promote_warning(recon, caplog, "anchor_unavailable", path)
     if failure == "error":
         assert anchor.head == committed and anchor.pending == _head_of(path)
     del anchor.compare_and_set
     _reconciler(recon, path, engine).reconcile()  # A fresh instance rolls forward.
     assert _settled(path)
     reconciler.reconcile()
+
+
+def _assert_one_promote_warning(recon, caplog, reason, path):
+    """One WARNING naming the reason and both sequences; no MAC, no traceback (store text could hold one)."""
+    records = [r for r in caplog.records if r.name == recon.__name__]
+    assert [r.levelno for r in records] == [logging.WARNING]
+    message = records[0].getMessage()
+    assert reason in message and "pending sequence 2" in message and "committed sequence 1" in message
+    assert records[0].exc_info is None and records[0].exc_text is None
+    for row in _rows(path):
+        assert row[-1] not in caplog.text  # Neither the committed nor the new head's MAC.
+
+
+def test_promote_lost_race_after_commit_is_logged_and_the_next_run_rolls_forward(recon, tmp_path, caplog):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _unknown)
+    engine = Engine(recon)
+    _reconciler(recon, path, engine).reconcile()
+    _admit(path, _request(2), _applied)
+    anchor = _anchor(path)
+    real_cas = anchor.compare_and_set
+
+    def losing_promote(expected, new):
+        if expected.pending is None or new.pending is not None:
+            return real_cas(expected, new)
+        return False  # Another writer moved the anchor first; nothing stored.
+
+    anchor.compare_and_set = losing_promote
+    reconciler = _reconciler(recon, path, engine)
+    with caplog.at_level(logging.WARNING, logger=recon.__name__):
+        assert _states(reconciler.reconcile())["request-2"] == ("applied", "recorded", False)
+    _assert_one_promote_warning(recon, caplog, "anchor_conflict", path)
+    del anchor.compare_and_set
+    _reconciler(recon, path, engine).reconcile()
+    assert _settled(path)
+
+
+def test_successful_promote_logs_nothing(recon, tmp_path, caplog):
+    path = tmp_path / "policy.sqlite3"
+    with caplog.at_level(logging.DEBUG, logger=recon.__name__):
+        _two_runs(recon, path)
+    assert _settled(path)
+    assert [r for r in caplog.records if r.name == recon.__name__] == []
 
 
 @pytest.mark.parametrize("case", ["head_rewritten", "journal_behind_both", "journal_past_pending"])

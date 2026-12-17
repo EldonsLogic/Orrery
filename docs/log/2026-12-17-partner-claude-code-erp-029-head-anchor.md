@@ -43,3 +43,5 @@ Superseded: the sentences above saying a crash or failed COMMIT after the anchor
 - L6, not changed (partner decision): the partner's option A card said a failed or interrupted run blocks that customer until a person resets the marker. As built now, nothing blocks after a failed run, a failed COMMIT, a crash between the anchor writes, or a lost store reply. Only a journal that matches neither the committed nor the pending head is blocked, and that is real tampering. The gap from the card's wording is wider than in the first build, so the partner should confirm it.
 
 Tests: `test_erp_029_action_outcome_reconciliation.py` and `test_erp_029_head_anchor.py`, 147 passed (no other test imports the reconciler). Nine deliberate breaks, each run in a scratch copy, were all caught by the tests: the sequence check, the row MAC check, the pre-check lock, the roll-forward, the clear, the COMMIT retry, the promote, the named COMMIT refusal, and the neither-head refusal.
+
+Fix for Eldon line-by-line item 10/19 (promote failure now logged at WARNING, no MAC in the log), built by Claude Opus 5.5, advisor Opus 5.5.

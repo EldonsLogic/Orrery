@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import hmac
 from hashlib import sha256
+import logging
 from pathlib import Path
 import sqlite3
 import threading
@@ -31,6 +32,8 @@ from typing import Callable
 from .action_policy_enforcer import canonical_json
 from .action_policy_store import ActionAudit, ActionOutcome, ActionPolicyStore, valid_instant
 from .journal_head_anchor import AnchorState, JournalHead, JournalHeadAnchor, MAX_STORE_CALL_SECONDS, valid_state
+
+logger = logging.getLogger(__name__)
 
 _TERMINAL = ("applied", "failed")
 _REASONS = frozenset({
@@ -421,12 +424,24 @@ class ActionOutcomeReconciler:
         """Phase two, after COMMIT. Best effort: the rows are durable, so a refusal would be false.
 
         A store failure, or a lost race with another run, leaves or finds the pending head
-        resolved by the next run under the write lock (`_check_anchor`).
+        resolved by the next run under the write lock (`_check_anchor`). Either failure is logged
+        at WARNING with the reason code and the two head sequences only: never a MAC, a head or
+        state object (their repr holds the MAC), or the store's exception or traceback.
         """
+        committed_sequence = committed.sequence if committed is not None else 0
         try:
-            self._compare_and_set(AnchorState(committed, new), AnchorState(new))
-        except ReconciliationRefused:
-            pass
+            promoted = self._compare_and_set(AnchorState(committed, new), AnchorState(new))
+        except ReconciliationRefused as refusal:
+            reason = refusal.args[0]
+        else:
+            if promoted:
+                return
+            reason = "anchor_conflict"
+        logger.warning(
+            "journal head anchor promote failed (%s): pending sequence %d, committed sequence %d; "
+            "the next run resolves the pending head",
+            reason, new.sequence, committed_sequence,
+        )
 
     def _compare_and_set(self, expected: AnchorState, new: AnchorState) -> bool:
         try:

@@ -237,8 +237,9 @@ def check_directory_names(names: Iterable[str], bundle: PackBundle) -> None:
 
 def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], index: Mapping[str, Any]) -> None:
     """Step 5 as defence in depth over the caller's verified index: usable version lists and the pin's country
-    (`index_malformed`), the pinned entry in `published` (`pin_digest_mismatch`) and its version, by SemVer
-    precedence, not in `withdrawn` (`version_withdrawn`). The floor and the index content rules are CMP-043's."""
+    (`index_malformed`), the pinned entry (version by SemVer precedence, same digest) not in `withdrawn`
+    (`version_withdrawn`, checked first) and the pinned entry in `published` (`pin_digest_mismatch`). The floor and the
+    index content rules are CMP-043's."""
     fields = ("version", "contentDigest", "publishId")
     try:
         if index["countryCode"] != pin.get("countryCode"):
@@ -247,17 +248,22 @@ def check_pin_listed(pin: Mapping[str, Any], index_entry: Mapping[str, Any], ind
         if type(published) is not list or type(withdrawn) is not list \
                 or not all(type(entry) is dict for entry in published + withdrawn):
             raise ValueError("bad lists")
-        withdrawn_keys = {semver_key(entry["version"]) for entry in withdrawn}
+        withdrawn_keys = [semver_key(entry["version"]) for entry in withdrawn]
     except Exception:  # the caller verified the index (CMP-043); still fail closed on anything unusable
         raise PackStoreRefusal("index_malformed", "the index is unusable for this pin") from None
-    if not any(all(entry.get(f) == index_entry.get(f) for f in fields) for entry in published):
-        raise PackStoreRefusal("pin_digest_mismatch", "the pinned entry is not published in the index")
     try:  # an unusable pinned version is the record's fault, refused `record_malformed` at step 6
         pinned = semver_key(index_entry.get("version"))
     except ValueError:
         pinned = None
-    if pinned in withdrawn_keys or any(entry["version"] == index_entry.get("version") for entry in withdrawn):
+    # withdrawn first: a valid index never lists a withdrawn version in `published` (RULES 42 #817 r2 N1); only
+    # the pinned entry itself (same digest, and same publishId where listed) counts, else `pin_digest_mismatch`
+    if any((key == pinned or entry["version"] == index_entry.get("version"))
+           and entry.get("contentDigest") == index_entry.get("contentDigest")
+           and entry.get("publishId", index_entry.get("publishId")) == index_entry.get("publishId")
+           for key, entry in zip(withdrawn_keys, withdrawn)):
         raise PackStoreRefusal("version_withdrawn", "the pinned version is withdrawn")
+    if not any(all(entry.get(f) == index_entry.get(f) for f in fields) for entry in published):
+        raise PackStoreRefusal("pin_digest_mismatch", "the pinned entry is not published in the index")
 
 
 def check_lineage(record: Mapping[str, Any], index: Mapping[str, Any]) -> None:

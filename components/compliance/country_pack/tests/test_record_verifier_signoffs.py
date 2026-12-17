@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections import deque
 import copy
 import dataclasses
-from datetime import timedelta
 import json
 from pathlib import Path
 import unittest
@@ -112,7 +111,14 @@ class SignOffAndLineageTests(VerifierCase):
             withdrawn = [{"version": version, "contentDigest": entry["contentDigest"], "reasonRef": "r:1"}]
             self.refuses("version_withdrawn", index=dict(base, withdrawn=withdrawn))
         withdrawn_only = dict(base, published=[PREVIOUS], withdrawn=[dict(entry, reasonRef="r:1")])
-        self.refuses("pin_digest_mismatch", index=withdrawn_only)
+        self.assertFalse(self.refuses("version_withdrawn", index=withdrawn_only).security)  # #817 r2 N1
+        for wrong in ({"contentDigest": D1}, {"publishId": "01JD0000000000000000000009"}):  # not the pinned entry
+            withdrawn = [dict(entry, reasonRef="r:1", **wrong)]
+            self.assertTrue(self.refuses("pin_digest_mismatch", index=dict(base, published=[PREVIOUS],
+                                                                            withdrawn=withdrawn)).security)
+        other = [{"version": "0.0.5", "contentDigest": D1, "reasonRef": "r:1"}]  # pin in neither list
+        self.assertTrue(self.refuses("pin_digest_mismatch", index=dict(base, published=[PREVIOUS],
+                                                                        withdrawn=other)).security)
 
     def test_semver_prerelease_rules(self) -> None:  # RULES 42 L6
         for bad in ("1.0.0-01", "1.0.0-a..b", "1.0.0-a.", "1.0.0-00"):

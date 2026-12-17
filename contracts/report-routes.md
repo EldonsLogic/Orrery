@@ -18,7 +18,7 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 `ReportDefinition`: `id` (ID), `kind` (`report` or `dashboard`), `labels` (`{"ar": text, "en": text}`, each at most 200 characters, Blueprint text rendered as plain text), `metrics` (at most 20 of `{"ref": METRIC, "display"?: "table"|"kpi"|"line"|"bar"|"pie"}`), `visibleToRoles` (list of ID).
 
 ## 3. `POST /v1/reports/run`
-Body, at most 1 KiB, exactly these keys: `{"report_id": ID, "period": MONTH, "as_of": DAY}`. Any other key (a `currency`, a tenant) is `bad_request`.
+Request `Content-Type` must be `application/json` (else HTTP 415, `"code": "bad_request"`). Body, at most 1 KiB, exactly these keys: `{"report_id": ID, "period": MONTH, "as_of": DAY}`. Any other key (a `currency`, a tenant) is `bad_request`.
 200: `{"report_id": same id, "labels": {"ar", "en"}, "rows": [ResultRow, ...]}`, at most 20 rows, all or none.
 `ResultRow`: `metric_id` (METRIC), `label_key` (LABEL_KEY), `unit`, `display`, `params` (only `period` MONTH, `as_of` DAY, `currency` CURRENCY; `period` and `as_of`, when present, equal the request), `currency`, `value`, `watermark` (safe integer, the event watermark the figure was computed at). The currency is the tenant's, chosen by the server.
 Refusals (HTTP 422 unless noted): `RPT-001` invalid definition, `RPT-002` no metrics available, `RPT-004` metric unknown or not readable by the caller, `RPT-005` report unknown or not visible to the caller (HTTP 403), `RPT-007` a metric could not be computed. Codes match [tool-api-error-catalog.json](tool-api-error-catalog.json) (`report_*`).

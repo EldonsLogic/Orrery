@@ -306,3 +306,21 @@ def test_empty_key_id_never_trusted(ks, signed):
     rec["header"]["kid"] = ""
     defs, issues = load(rec, ks, trusted_keys=frozenset({""}))
     assert defs is None and codes(issues) & {"TAPI-SIG-001", "TAPI-SIG-002"}
+
+
+def test_pre_0_5_0_signed_set_with_bundled_r4_move_is_refused(bp, ks, monkeypatch):
+    """Q-104 (ADR-0128): a set signed before Tool API 0.5.0 bundles R4 moves in the shared tool; loading rechecks it."""
+    import toolapi.signing as S
+    d = generate_tool_api(bp).definition_set()
+    t = {x["name"]: x for x in d["tools"]}
+    main, s = t["sales_invoice.transition"], t["sales_invoice.transition_mark_paid"]
+    main["transitions"].append(copy.deepcopy(s["transitions"][0]))
+    main["input_schema"]["properties"]["transition_id"]["enum"].append("mark_paid")
+    main["risk_class"], main["agent_creatable"] = "R4", False
+    d["tools"].remove(s)
+    d["contentHash"] = hash_tools(d["tools"])
+    monkeypatch.setattr(S, "check_tool_api", lambda *a, **k: [])  # the old signer accepted this shape
+    record = sign_set(d, ks, KID, TENANT)
+    monkeypatch.undo()
+    got, issues = load(record, ks)
+    assert got is None and "TAPI-TRANS-003" in codes(issues)

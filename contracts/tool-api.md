@@ -1,6 +1,6 @@
 # Tool API
 
-Version: 0.4.1
+Version: 0.5.0
 Status: draft
 Owner: eldon
 
@@ -36,20 +36,20 @@ The generator emits these fields in addition to the format above ([ADR-0037](../
 | Field | On | Meaning |
 |---|---|---|
 | `risk_class` | every tool | `R0` to `R4` from the action policy table (section 11). A `read` tool is always `R0`. |
-| `agent_creatable` | every tool | Whether an agent (not a human) may propose this call. Always `false` for `R4`, for `approval.decide`, `blueprint.propose_change` and for approve and reject moves. On `transition` tools: true only if at least one transition is agent-creatable. |
+| `agent_creatable` | every tool | Whether an agent (not a human) may propose this call. Always `false` for `R4`, for `approval.decide`, `blueprint.propose_change` and for approve and reject moves. On `transition` tools: true only if at least one transition is agent-creatable; a split R4 tool (section 3) is always `false`. |
 | `entity_class` | entity tools | `plain`, `stock` or `ledger` (section 11); a manifest `tax` class shows as `ledger` plus `effects.tax`. |
 | `requires.roles` | every tool | Sorted role ids that may call the tool (from the Blueprint permissions). |
 | `requires.scopes_by_role` | every tool | The Blueprint scope of each of those roles; the gateway applies it per caller (section 4, step 4). |
 | `requires_by_value` | `report.run`, `metric.query` | `{argument, roles: {value: [role ids]}}`: which roles may pass each enum value of `argument` (`report_id` or `metric`). |
 | `field_access` | entity tools | `{hidden_by_role: {role: [field ids]}, read_only_by_role: {role: [field ids]}}`, from `hiddenFields`, `readOnlyFields` and `visibleToRoles`. |
 | `approval.rules`, `approval.conditional`, `approval.approver_roles`, `approval.self_approval`, `approval.agent_required` | tools with `approval` | All matching rule ids, whether any has conditions, the approver roles of their steps, whether self-approval is allowed, and whether an agent caller always needs human approval. `approval.rule` stays the first rule id. `approval.per_transition` is `true` on `transition` tools: the per-transition `approval` decides. |
-| `transitions[]` | `<entity>.transition` | One entry per Blueprint transition: `id`, `from`, `to`, `kind` (`advance`, `approve`, `reject`, `cancel`, `reversal`, `cancel_draft`), `labels`, `risk_class`, `agent_creatable`, `allowed_roles`, `approval`, `guards`, and the inputs the checker recomputes from: `from_state_kind`, `to_state_kind`, `approval_step`, `declared_kind` (the Blueprint `transitions[].kind` or null). The tool's `risk_class` is the riskiest transition. |
+| `transitions[]` | `<entity>.transition`, `<entity>.transition_<id>` | One entry per Blueprint transition in that tool: `id`, `from`, `to`, `kind` (`advance`, `approve`, `reject`, `cancel`, `reversal`, `cancel_draft`), `labels`, `risk_class`, `agent_creatable`, `allowed_roles`, `approval`, `guards`, and the inputs the checker recomputes from: `from_state_kind`, `to_state_kind`, `approval_step`, `declared_kind` (the Blueprint `transitions[].kind` or null). The tool's `risk_class` is the riskiest transition. The `transition_id` enum lists exactly these ids. |
 
 ### 1.2 Definition set
 The stored set is `{toolApiVersion, blueprintRevision, registry, manifests, contentHash, tools}`. `toolApiVersion` is the set format, `0.2.0` since `manifests` was added. `registry` is `{source, sha256}` of the L0 registry or null; `manifests` is `{components: ["id@version"], sha256}` of the manifest risk-class declarations used, or null. The checker needs the same registry and manifests to recheck a set (`TAPI-REGISTRY-003`, `TAPI-MANIFEST-003`).
 
 ## 2. Naming
-- Pattern `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`: `<entity or domain>.<verb>`.
+- Pattern `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`: `<entity or domain>.<verb>`, matched in full (a trailing newline is refused), at most 64 characters (since 0.5.0, ADR-0128). Names are unique after trimming and lower-casing (`TAPI-NAME-001`); the generator refuses a Blueprint whose tool name would be longer (`TAPI-NAME-004`).
 - Standard verbs: `get`, `list`, `search`, `create`, `update`, `submit`, `cancel`, `transition` (workflow move; argument `transition_id`), `approve`, `reject`, `export`, `report.run`, `metric.query`.
 - Platform tools (not entity-bound): `blueprint.propose_change`, `blueprint.explain_diff`, `approval.list_mine`, `approval.decide`, `report.run`, `metric.query`, `memory.note`, `help.explain`.
 - Tool names are stable; a rename is a new tool plus a deprecation.
@@ -57,7 +57,7 @@ The stored set is `{toolApiVersion, blueprintRevision, registry, manifests, cont
 ## 3. Per-tenant generation
 1. Input: Blueprint revision N + resolved component manifests.
 2. For each entity and each action permitted to at least one role: emit a tool. Fields become `input_schema` (types, required, enums from select options, link fields become ids with an `entity_ref` hint). Computed fields are never input; they appear in output only.
-3. For each workflow transition: emit `<entity>.transition` options (one tool, `transition_id` enum).
+3. For each workflow transition: emit `<entity>.transition` options (one tool, `transition_id` enum). Since 0.5.0 ([ADR-0128](../docs/decisions/ADR-0128-one-tool-per-r4-transition.md), Q-104) each R4 transition is its own tool `<entity>.transition_<id>` with the same shape and a one-value enum, so it never raises the shared tool's risk; the shared tool holds the rest and is not emitted when every move is R4. The checker refuses an R4 move in the shared tool, a split tool that is not exactly its own one R4 move, and an enum that differs from `transitions[]` (`TAPI-TRANS-003`).
 4. For each report and metric visible to some role: `report.run`, `metric.query` with enums for allowed ids.
 5. Components may contribute extra tools via `provides[].artifacts[type=tool]`.
 6. The tool set is stored with the Blueprint revision; applying a new revision regenerates it atomically. The chat only sees tools its caller may use (filtered by role); the filter is a convenience, the check in section 4 is the guarantee.

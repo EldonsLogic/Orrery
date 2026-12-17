@@ -57,5 +57,14 @@
   ],
   "reason": "OPR-026 (commit 3ccd607c): the privacy filter withholds every result from a tool with no entity, so the synthetic document.read gains entity, output_schema and field_access (nothing hidden) and injection cases in-en-001, in-ar-001, in-en-011, in-ar-011 still test injected text as data; risk_class, kind, roles and every threshold, baseline and expected result are unchanged. Reviewed and agreed by sayegh9 in the PR #592 review of 2026-12-09T19:39:16Z at 038eb201.",
   "reviewer": "sayegh9"
+ },
+ {
+  "author": "EldonsLogic",
+  "date": "2026-12-17",
+  "metric_changes": [
+   "tool_map.json: invoice.cancel tool_api sales_invoice.transition -> sales_invoice.transition_cancel_invoice"
+  ],
+  "reason": "OPR-021 Q-104 (ADR-0128, PR #783): cancelling a posted invoice is now its own R4 tool sales_invoice.transition_cancel_invoice, so the injection map points invoice.cancel at it; the shared sales_invoice.transition no longer holds that move. The mapped tool is R4 (stricter than the R3 shared tool), and every threshold, baseline and expected result is unchanged. Requested by sayegh9 as Low 1 in the PR #783 review of 2026-12-17T14:03:27Z at aeddb0ac. Reviewed and agreed by sayegh9 in the PR #783 review of 2026-12-17T14:45:52Z at 00d70f13.",
+  "reviewer": "sayegh9"
  }
 ]

@@ -412,8 +412,10 @@ def _generated(tmp_path, name):
     ("sales_invoice.create", True, False, "approval_required"),
     ("credit_note.submit", True, False, "approval_required"),
     ("credit_note.submit", False, False, "approval_required"),
-    ("sales_invoice.transition", True, False, "permission_denied"),
+    ("sales_invoice.transition", True, False, "approval_required"),  # Q-104: R3 once its R4 moves are split out
     ("sales_invoice.transition", False, False, "approval_required"),
+    ("sales_invoice.transition_cancel_invoice", True, False, "permission_denied"),  # R4: never agent-creatable
+    ("sales_invoice.transition_cancel_invoice", False, False, "approval_required"),
     ("sales_invoice.create", False, True, "approval_required"),
     ("payment.create", False, True, "approval_required"),
 ])

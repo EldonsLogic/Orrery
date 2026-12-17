@@ -11,11 +11,12 @@ import re
 
 from . import classify as C
 from . import policy as P
+from .gen_util import MAX_NAME, SPLIT_PREFIX, is_transition_tool
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 from .shape import check_set_version, check_tool_shape, same
 
-_NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+_NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
 _KINDS = {"read", "write", "admin"}
 _PLAIN_VERBS = ("create", "update", "delete", "submit", "cancel")
@@ -90,9 +91,11 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         bad = [n for n in _props(sch) if C.status_like(n, has_wf)]
         if bad and verb in ("create", "update"):
             add("TAPI-ARG-002", p, f"status-like field(s) {bad} must not be writable")
-    elif verb == "transition":
+    elif verb == "transition" or verb.startswith(SPLIT_PREFIX):
         kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True),
                                                      policy.discard_evidence(ent))
+        _check_split(t, verb, risk, add, p)
+        verb = "transition"
     else:
         add("TAPI-RISK-003", p, f"unknown entity verb {verb!r}; cannot recompute its risk")
         return
@@ -147,6 +150,41 @@ def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
     return worst
 
 
+def _check_entity_transitions(tools, add) -> None:
+    """Q-104 (ADR-0128): an entity's moves are spread over its shared and split tools, so a transition id is unique
+    and a state has one kind across all of them, not only inside one tool."""
+    ids, kinds = {}, {}
+    for t in tools:
+        if not isinstance(t, dict) or not is_transition_tool(t.get("name")):
+            continue
+        ent, p = str(t.get("entity")), f"/tools/{t.get('name')}"
+        for j, tr in enumerate(t.get("transitions") or []):
+            if not isinstance(tr, dict):
+                continue
+            tp = f"{p}/transitions/{tr.get('id', j)}"
+            key = (ent, str(tr.get("id")))
+            if ids.setdefault(key, t.get("name")) != t.get("name"):
+                add("TAPI-TRANS-002", tp, "transition id appears in more than one transition tool of this entity")
+            for state, k in ((tr.get("from"), tr.get("from_state_kind")), (tr.get("to"), tr.get("to_state_kind"))):
+                if kinds.setdefault((ent, str(state)), k) != k:
+                    add("TAPI-TRANS-002", tp, f"state {state!r} has two different kinds across this entity's tools")
+
+
+def _check_split(t, verb, worst, add, p) -> None:
+    """Q-104 (ADR-0128): an R4 move is alone in `<entity>.transition_<id>`; the shared tool holds none; the
+    `transition_id` enum is exactly the transition ids, so no move is callable that the checker did not rate."""
+    trs = [tr for tr in t.get("transitions") or [] if isinstance(tr, dict)]
+    ids = [tr.get("id") for tr in trs]
+    prop = ((t.get("input_schema") or {}).get("properties") or {}).get("transition_id")
+    if not isinstance(prop, dict) or prop.get("enum") != ids:
+        add("TAPI-TRANS-003", p + "/input_schema", "transition_id enum differs from the transition ids")
+    if verb == "transition":
+        if worst == "R4":
+            add("TAPI-TRANS-003", p, "an R4 transition must be its own tool, not in the shared transition tool")
+    elif len(trs) != 1 or ids[0] != verb[len(SPLIT_PREFIX):] or worst != "R4":
+        add("TAPI-TRANS-003", p, "a split transition tool must hold exactly its own one R4 transition")
+
+
 def _check_hidden_filters(t, add, p) -> None:
     fa = t.get("field_access") if isinstance(t.get("field_access"), dict) else {}
     hidden = {f for v in (fa.get("hidden_by_role") or {}).values() for f in v}
@@ -190,11 +228,11 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if not isinstance(t, dict) or not isinstance(name, str):
             add("TAPI-SHAPE-001", p, "tool must be an object with a string name")
             continue
-        if not _NAME.match(name):
-            add("TAPI-NAME-004", p, "name does not match <entity>.<verb> snake_case")
-        if name in seen:
-            add("TAPI-NAME-001", p, "duplicate tool name")
-        seen.add(name)
+        if not _NAME.match(name) or len(name) > MAX_NAME:
+            add("TAPI-NAME-004", p, f"name does not match <entity>.<verb> snake_case of at most {MAX_NAME} characters")
+        if name.strip().lower() in seen:
+            add("TAPI-NAME-001", p, "duplicate tool name (after trimming and lower-casing)")
+        seen.add(name.strip().lower())
         check_tool_shape(t, add, p)
         ent = t.get("entity")
         if ent is not None and not name.startswith(f"{ent}."):
@@ -267,6 +305,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if C.identity_entity(str(ent)) or policy.permission_entity(str(ent)):
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
+    _check_entity_transitions(tools, add)
     check_sources(tools, compiled, revision, add)
     try:
         low = canonical(tools).lower()

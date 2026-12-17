@@ -44,3 +44,7 @@ Eldon's line-by-line review (Tier 3) and the partner's review; then the switch-o
 ## Review fix (line-by-line item 23: non-ASCII digits)
 - `MONTH`, `DAY` patterns in `services/operate/readroutes/wire.py` now use explicit `[0-9]` (Python `\d` also matched Arabic-Indic and fullwidth digits, which the audit event schema EVS-DATA-001 refuses, so such a call left no audit record and answered 503). `ID` was already ASCII. No other `\d`, `isdigit`, `isnumeric` or `isalnum` in the package.
 - Tests: Arabic-Indic and fullwidth digits in period, as_of and report_id answer 400 `bad_request` and still write the refused audit event.
+
+## Review fix (line-by-line items 2 and 5)
+- `contracts/report-routes.schema.json` and `contracts/report-routes.md`: MONTH and DAY patterns use `[0-9]` (ASCII digits only), matching the code; conformance vectors unchanged.
+- `services/operate/README.md`: the `readroutes/` paragraph sits under its own heading "Report and department routes (OPR-046)" above "Agent runtime (OPR-001)".

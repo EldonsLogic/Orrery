@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { plainText, textLang } from '../chat/text';
 import type { Locale } from '../i18n';
@@ -24,15 +24,30 @@ export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props)
   const locale = useLocale() as Locale;
   const titleId = useId();
   const newest = state.items[0];
+  // Items are replaced, not edited, so a repeat of a read id is a new object and counts as unread again.
+  const [read, setRead] = useState<ReadonlySet<Notification>>(new Set());
+  const unread = state.items.filter((i) => !read.has(i)).length;
   const display = (key: (typeof PARAMS)[number], raw: string) => {
     const text = plainText(raw).replace(MARKS, '');
     return key === 'count' && WHOLE_NUMBER.test(text) ? formatNumber(locale, Number(text), numberingSystem) : text;
   };
   return (
     <section className={styles.root} aria-labelledby={titleId}>
-      <h2 id={titleId} className={styles.title}>
-        {t('title')}
-      </h2>
+      <div className={styles.titleRow}>
+        <h2 id={titleId} className={styles.title}>
+          {t('title')}
+        </h2>
+        {unread > 0 ? (
+          <>
+            <Badge tone="neutral" data-testid="unread-count">
+              {t('unread', { count: unread })}
+            </Badge>
+            <Button variant="secondary" size="sm" onClick={() => setRead(new Set(state.items))}>
+              {t('markRead')}
+            </Button>
+          </>
+        ) : null}
+      </div>
       {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. */}
       <VisuallyHidden role="status">
         {newest ? <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span> : null}

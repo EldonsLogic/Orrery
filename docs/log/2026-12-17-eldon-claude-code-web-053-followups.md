@@ -19,10 +19,10 @@ Fixed the four Medium findings of the #584 review (Tier 2) that were never appli
 - Native Arabic review of the three `chat.confirm` strings (RULES 32) and the twelve Lows from the #584 review remain.
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None new.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+WEB-053: Vercel `curl -sI` evidence, the twelve Lows of the #584 review (new PR, no new row), native Arabic review.

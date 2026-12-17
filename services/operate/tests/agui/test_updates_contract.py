@@ -63,7 +63,7 @@ def _row_keys(name: str) -> set:
 
 
 def test_custom_rows_are_exactly_the_code_names():
-    assert set(re.findall(r"^\| `([a-z]+\.[a-z]+)` \|", DOC, re.M)) == set(u.UPDATES_CUSTOM_NAMES)
+    assert set(re.findall(r"^\| `([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)` \|", DOC, re.M)) == set(u.UPDATES_CUSTOM_NAMES)
 
 
 def test_live_rows_match_code():

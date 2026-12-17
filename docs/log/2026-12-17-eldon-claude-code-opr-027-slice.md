@@ -26,3 +26,7 @@ OPR-027 stays doing; the rest waits on the gateway (partner lane) and the real o
 ## Review fixes (PR 805, Opus review)
 - contracts/updates-stream.md: frame pointer now `docs/architecture/chat-service.md` and `agui/events.py`; unbuffered gateway claim marked UNVERIFIED; error bodies `{"error":{"code","message_key"}}` with the unexpected-fault 500; 401/403 after the stream opens arrive as `RUN_ERROR` frames.
 - test_updates_contract.py: exact KiB check, exact set of custom rows, `live.update` and `live.ping` keys read from the producer source, body surface list. Each doc mutation was shown to fail.
+
+## Delta review Lows (PR 805)
+- contracts/updates-stream.md: a cursor dated more than 60 s in the future is 400 (matches `age < -60` in updates.py).
+- test_updates_contract.py: custom-row regex now accepts `_` and digits in names; a temporary `live.reset_all` doc row made the test fail, then was removed.

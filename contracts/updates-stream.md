@@ -10,7 +10,7 @@ The server-sent stream that tells the web client about new items on the board, i
 - `POST /v1/agent/updates`, same-origin, behind the gateway. Other methods: 405 with `Allow: POST`. The route answers 404 until it is switched on for the deployment.
 - Identity, tenant and roles come from the verified session and the request host, never from the body.
 - Body (JSON, at most 4 KiB, no other keys): `surfaces` (a non-empty list of `board`, `inbox`, `hr`) and optional `cursor` (the opaque text of an earlier frame).
-- A surface the caller holds no role for is dropped; none left is 403. A cursor from another tenant, user, surface set or role set, or older than its lifetime, is 400: the client retries with no cursor.
+- A surface the caller holds no role for is dropped; none left is 403. A cursor from another tenant, user, surface set or role set, older than its lifetime, or dated more than 60 s in the future, is 400: the client retries with no cursor.
 - Refusals: 400 bad body or cursor, 401 no or changed identity, 403 no permitted surface, 413 body too large, 429 too many open streams (with `Retry-After`). Bodies are `{"error":{"code","message_key"}}`; an unexpected fault before the stream opens is 500 with the same body shape. Once the stream is open, a lost or changed identity or role arrives as a `RUN_ERROR` frame, never as an HTTP status.
 
 ## 2. Answer

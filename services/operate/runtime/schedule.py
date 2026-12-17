@@ -39,7 +39,8 @@ CODES = frozenset({"invalid_schedule", "not_found", "tenant_mismatch", "owner_mi
                    "tool_not_allowed", "draft_only", "owner_permission_lost", "budget_exhausted", "overlap",
                    "clock_fault", "port_refused", "run_failed", "run_timeout", "audit_unavailable",
                    "tenant_budget_missing", "schedule_limit", "roles_unavailable", "platform_unavailable",
-                   "already_active", "schedule_changed", "market_unknown", "market_not_approved"})
+                   "already_active", "schedule_changed", "market_unknown", "market_not_approved",
+                   "kill_switch_engaged"})
 FIELDS = ("agent_role", "tools", "cadence_s", "start_at", "run_cap", "period_s", "period_cap")
 # Platform defaults (ADR-0064 item 6; placeholders per Q-156, UNVERIFIED against real pricing).
 MIN_CADENCE_S, MIN_PERIOD_S, MAX_PERIOD_S = 300, 86400, 366 * 86400
@@ -87,6 +88,11 @@ def _ctx_functions(token: str):
     def draft(tool, args):
         return _RUNS[token]["draft"](tool, args)
     return caller, complete, draft
+
+
+def gateway_agent_id(sid: str) -> str:
+    """The agent id the gateway sees for a schedule (its principal's `agent_id`); the kill-switch flag is keyed by it."""
+    return f"agent_{sid}"
 
 
 class ScheduleRefused(Exception):
@@ -233,11 +239,16 @@ class Scheduler:
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
     seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
     (required: there is no default, so a host cannot forget the OPR-026 market check); `notifier.notify(notice)` tells
-    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once)."""
+    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once).
+    `kill_switch.engaged(tenant, schedule)` is required: a due slot of a killed agent is dropped, never deferred
+    (ALP-025), and a kill seen at the end of a run discards its drafts; anything but `False` counts as engaged."""
 
-    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, notifier=None):
+    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, kill_switch, notifier=None):
         if not callable(market_for):
             raise TypeError("market_for is required")
+        if not callable(getattr(kill_switch, "engaged", None)):
+            raise TypeError("kill_switch needs an engaged method")
+        self._kill = kill_switch
         if notifier is not None and not callable(getattr(notifier, "notify", None)):
             raise TypeError("notifier needs a notify method")
         self._notifier, self._notices = notifier, []   # [notice, attempts, next attempt time], undelivered (ALP-026)
@@ -553,10 +564,13 @@ class Scheduler:
         slot = int((now - sch.start_at) // sch.cadence_s)
         if slot <= self._last_slot.get(sid, -1) or now - self._claimed_at.get(sid, -math.inf) < MIN_CADENCE_S:
             return None, -1, None                                 # real-time floor: start_at edits cannot speed it up
-        if sid in self._inflight:
+        killed = self._killed(sch)
+        if killed is None and sid in self._inflight:
             return sch, slot, "overlap"
         self._last_slot[sid] = slot
         self._claimed_at[sid] = now
+        if killed is not None:
+            return sch, slot, killed                              # the slot is claimed, so it is dropped (ALP-025)
         try:
             roles = self._roles_of(sch.tenant_id, sch.owner_id)
             roles = tuple(roles) if isinstance(roles, tuple) else None
@@ -571,6 +585,16 @@ class Scheduler:
         self._inflight.add(sid)
         self._held[sid] = sch.run_cap
         return sch, slot, None
+
+    def _killed(self, sch: Schedule):
+        """None when the switch is released for this agent; else the refusal (ALP-035, ALP-036: unreachable is engaged)."""
+        try:
+            answer = self._kill.engaged(sch.tenant_id, gateway_agent_id(sch.id))
+        except Exception:
+            answer = None
+        if answer is False:
+            return None
+        return ("kill_switch_engaged", "engaged" if answer is True else "unreachable")
 
     def _settled_at(self, now, meter):
         """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
@@ -616,19 +640,25 @@ class Scheduler:
                 return None
             run_id = f"srun_{sid}_v{sch.version}_{slot}"
             if why is not None:
+                why, extra = why if isinstance(why, tuple) else (why, {})
+                extra = {"detail": extra} if extra else {}
                 if why in ("owner_permission_lost", "budget_exhausted"):
                     self._suspend(sid, why)       # paused until the owner resumes (ALP-026, ALP-033, Q-598)
                 kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
-                extra = {"budget_kind": "period"} if why == "budget_exhausted" else {}   # registry field name
-                self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
-                            spent=self._spent(_owner(sch), now), **extra)
+                if why == "budget_exhausted":
+                    extra["budget_kind"] = "period"                                      # registry field name
+                if why == "kill_switch_engaged":                                         # not a budget path
+                    self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
+                else:
+                    self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
+                                spent=self._spent(_owner(sch), now), **extra)
                 return RunRecord(run_id, sid, slot, "refused", why)
         meter, drafts, cost = None, [], 0
         try:
             self._check_tools(sch)
             principal = {"service": "operate", "tenant_id": sch.tenant_id, "actor_kind": "agent",
-                         "actor_id": f"agent_{sid}", "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
-                         "agent_id": f"agent_{sid}", "run_id": run_id, "thread_id": run_id,
+                         "actor_id": gateway_agent_id(sid), "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
+                         "agent_id": gateway_agent_id(sid), "run_id": run_id, "thread_id": run_id,
                          "tool_grant": list(sch.tools)}
             try:
                 check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
@@ -671,6 +701,9 @@ class Scheduler:
                 cur = self._s[sid]
             if not cur.active or cur.version != sch.version:      # disabled, suspended or edited mid-run
                 raise ScheduleRefused("schedule_changed")
+            killed = self._killed(sch)
+            if killed is not None:                                # killed mid-run: no drafts reach the queue
+                raise ScheduleRefused(*killed)
             if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
             drafts = [{"tool": d["tool"], "args": copy.deepcopy(d.get("args")), "tainted": True} for d in drafts]
@@ -685,7 +718,8 @@ class Scheduler:
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
             code = exc.code if isinstance(exc, ScheduleRefused) else (
                 "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
-            detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            detail = exc.code if isinstance(exc, ModelCallRefused) else (
+                exc.detail if code == "kill_switch_engaged" else "")
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,

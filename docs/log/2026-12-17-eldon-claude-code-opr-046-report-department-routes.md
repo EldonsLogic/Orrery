@@ -40,3 +40,7 @@ Eldon's line-by-line review (Tier 3) and the partner's review; then the switch-o
 ## Review fixes (Sonnet review of PR 803, two Lows)
 - An unexpected failure after the session is verified (for example a definition without `roles`) now writes the `data.report_read` event (outcome `refused`, code `other`, no data) and answers 500 `other`; if that audit write fails the call still answers the plain 500 and the platform counter counts `audit_failed`. The event schema allows only `served` or `refused`, so no `error` outcome was added.
 - The list route copies `display` only from definitions that passed `ReportBuilder.check_definition`, which accepts the closed set table, kpi, line, bar, pie; a definition with any other value is not listed. Tests added for both.
+
+## Review fix (line-by-line item 23: non-ASCII digits)
+- `MONTH`, `DAY` patterns in `services/operate/readroutes/wire.py` now use explicit `[0-9]` (Python `\d` also matched Arabic-Indic and fullwidth digits, which the audit event schema EVS-DATA-001 refuses, so such a call left no audit record and answered 503). `ID` was already ASCII. No other `\d`, `isdigit`, `isnumeric` or `isalnum` in the package.
+- Tests: Arabic-Indic and fullwidth digits in period, as_of and report_id answer 400 `bad_request` and still write the refused audit event.

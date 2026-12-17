@@ -215,7 +215,24 @@ def test_bad_run_bodies_are_bad_request(make_deps, world, raw):
     assert ev["data"]["outcome"] == "refused"
     for k in ("target_id", "period", "as_of"):
         v = ev["data"][k]
-        assert v is None or re.fullmatch(r"[a-z0-9_]{1,64}|\d{4}-\d{2}(-\d{2})?", v)
+        assert v is None or re.fullmatch(r"[a-z0-9_]{1,64}|[0-9]{4}-[0-9]{2}(-[0-9]{2})?", v)
+
+
+@pytest.mark.parametrize("over", [
+    {"period": "\u0662\u0660\u0662\u0666-11"}, {"as_of": "\u0662\u0660\u0662\u0666-11-21"},
+    {"period": "\uff12\uff10\uff12\uff16-11"}, {"as_of": "\uff12\uff10\uff12\uff16-11-21"},
+    {"as_of": "2026-11-\u0662\u0661"}, {"as_of": "2026-\uff11\uff11-21"}, {"period": "2026-\u0661\u0661"},
+    {"report_id": "\u0661\u0662\u0663"}, {"report_id": "\uff11\uff12\uff13"}])
+def test_non_ascii_digits_are_bad_request_and_still_audited(make_deps, world, over):
+    deps = make_deps()
+    res = call(deps, "POST", RUN, body=run_body(**over))
+    assert (res.status, body(res)) == (400, {"code": "bad_request"})
+    assert world.loads == 0
+    [ev] = audit_events(deps)
+    assert ev["data"]["outcome"] == "refused" and ev["data"]["code"] == "bad_request"
+    assert ev["data"]["period"] is None or ev["data"]["period"].isascii()
+    assert ev["data"]["as_of"] is None or ev["data"]["as_of"].isascii()
+    assert deps.counter.total(RUN, "audit_failed") == 0
 
 
 def test_dates_follow_the_tenant_time_zone_and_ten_year_floor(make_deps):

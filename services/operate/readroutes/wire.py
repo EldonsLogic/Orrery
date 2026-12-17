@@ -13,8 +13,8 @@ from datetime import date
 from agui.events import ENGINE_MARKERS
 
 ID = re.compile(r"[a-z0-9_]{1,64}")
-MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
-DAY = re.compile(r"\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
+MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
+DAY = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
 MAX_BODY_BYTES = 1024
 MAX_TEXT = 200
 YEARS_BACK = 10  # proposed (ADR-0126 item 14)

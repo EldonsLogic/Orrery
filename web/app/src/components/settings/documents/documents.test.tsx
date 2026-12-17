@@ -9,7 +9,7 @@ import { fixtureSession, type SessionState } from '../../../lib/session';
 import { SessionProvider } from '../../shell/SessionProvider';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
-import { DEFAULT_TEMPLATES, LOCKED_REGIONS, TEMPLATE_KINDS, checkTemplate, createFakeDocumentTemplatesPort, toStored } from '../../../settings/documents/port';
+import { BUYER_SAMPLES, DEFAULT_TEMPLATES, LOCKED_REGIONS, TEMPLATE_KINDS, checkBuyerVat, checkTemplate, createFakeDocumentTemplatesPort, toStored, type DocumentTemplatesPort } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor, DocumentTemplatesScreen } from './DocumentTemplatesScreen';
 
 const ENGINE = new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i');
@@ -202,5 +202,35 @@ describe('stored shape and accent scope', () => {
     expect(view('en', 'tax_invoice', on)).toContain(messages.en.documents.preview.accentLocked);
     for (const kind of ['quote', 'purchase_order'] as const) expect(view('en', kind, on)).toContain('data-accent="on"');
     expect(view('ar', 'tax_invoice', on)).toContain(messages.ar.documents.preview.accentLocked);
+  });
+
+  it('the buyer VAT number check refuses on the verdict code of the deterministic check, not on label text', async () => {
+    const port = createFakeDocumentTemplatesPort();
+    expect(await checkBuyerVat(port, 'valid')).toBe('ok');
+    expect(await checkBuyerVat(port, 'missing')).toBe('missing');
+    expect(await checkBuyerVat(port, 'invalid')).toBe('invalid');
+    // A sample whose label reads "valid" still refuses when the check says so: the UI never reads the label.
+    const lying = { ...port, checkBuyerVat: async () => 'invalid' } as unknown as DocumentTemplatesPort;
+    expect(await checkBuyerVat(lying, 'valid')).toBe('invalid');
+  });
+  it('fails closed: a rejected, unknown or missing verdict never allows printing', async () => {
+    const base = createFakeDocumentTemplatesPort();
+    const mk = (f: () => Promise<unknown>) => ({ ...base, checkBuyerVat: f }) as unknown as DocumentTemplatesPort;
+    expect(await checkBuyerVat(mk(async () => { throw new Error('x'); }), 'valid')).toBe('unavailable');
+    expect(await checkBuyerVat(mk(async () => 'yes'), 'valid')).toBe('unavailable');
+    expect(await checkBuyerVat(mk(async () => undefined), 'valid')).toBe('unavailable');
+  });
+  it.each(['ar', 'en'] as const)('the tax invoice preview offers the buyer check, other kinds do not (%s)', (l) => {
+    const t = messages[l].documents.buyerVat;
+    const out = view(l, 'tax_invoice');
+    expect(out).toContain(t.title);
+    for (const s of BUYER_SAMPLES) expect(out).toContain(t.samples[s]);
+    for (const k of ['quote', 'purchase_order'] as const) expect(view(l, k)).not.toContain(t.title);
+    for (const c of ['ok', 'missing', 'invalid', 'unavailable'] as const) expect(t.result[c].length).toBeGreaterThan(0);
+    expect(out).not.toMatch(ENGINE);
+  });
+  it('the check keeps no tax logic in the UI: no number pattern or checksum in the screen or port', () => {
+    const src = ['../../../settings/documents/port.ts', './DocumentTemplatesScreen.tsx'].map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
+    expect(src).not.toMatch(/\\d\{\d+\}|\.test\(|checksum|modulo/i);
   });
 });

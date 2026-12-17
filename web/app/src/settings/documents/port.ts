@@ -27,7 +27,16 @@ export type StoredDocumentTemplates = { logoPosition: LogoPlacement; accentOnDoc
 export type DocumentTemplatesSettings = { logoPosition: LogoPlacement; accentOnDocuments: boolean; footerText: FooterText };
 export type SaveResult = { ok: true } | { ok: false; code: 'forbidden' | 'invalid' | 'failed' };
 
+/** Sample buyers for the tax invoice check. The id says which fixture is meant; the verdict comes from the port. */
+export const BUYER_SAMPLES = ['valid', 'missing', 'invalid'] as const;
+export type BuyerSample = (typeof BUYER_SAMPLES)[number];
+/** Verdict codes of the deterministic buyer VAT number check. Only `ok` allows printing. `unavailable` is the UI's own fail-closed code. */
+export const BUYER_VAT_CODES = ['ok', 'missing', 'invalid', 'unavailable'] as const;
+export type BuyerVatCode = (typeof BUYER_VAT_CODES)[number];
+
 export interface DocumentTemplatesPort {
+  /** Runs the engine's buyer VAT number check for a sample buyer. The UI never inspects a number or a label. */
+  checkBuyerVat(sample: BuyerSample): Promise<BuyerVatCode>;
   load(): Promise<DocumentTemplatesSettings>;
   /** An adapter sends `toStored(settings)`: the footer is omitted when both languages are empty. */
   save(settings: DocumentTemplatesSettings): Promise<SaveResult>;
@@ -68,12 +77,23 @@ export const toStored = (s: DocumentTemplatesSettings): StoredDocumentTemplates 
 };
 export const fromStored = (s: StoredDocumentTemplates): DocumentTemplatesSettings => ({ ...s, footerText: s.footerText ?? { ar: '', en: '' } });
 
+/** Asks the port and fails closed: an error or any code outside the list becomes `unavailable`, which refuses printing. */
+export async function checkBuyerVat(port: DocumentTemplatesPort, sample: BuyerSample): Promise<BuyerVatCode> {
+  try {
+    const code = await port.checkBuyerVat(sample);
+    return (BUYER_VAT_CODES as ReadonlyArray<unknown>).includes(code) ? code : 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 /** In-memory fake for tests and the fixture screen. Nothing leaves the browser. */
 export function createFakeDocumentTemplatesPort(initial: DocumentTemplatesSettings = DEFAULT_TEMPLATES): DocumentTemplatesPort & { saved: StoredDocumentTemplates[] } {
   let current = toStored(initial);
   const saved: StoredDocumentTemplates[] = [];
   return {
     saved,
+    checkBuyerVat: async (sample) => (sample === 'valid' ? 'ok' : sample),
     load: async () => fromStored(current),
     save: async (s) => {
       if (!checkTemplate(s)) return { ok: false, code: 'invalid' };

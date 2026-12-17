@@ -6,13 +6,17 @@ import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
 import {
+  BUYER_SAMPLES,
   FOOTER_LOCALES,
   FOOTER_MAX,
   LOCKED_REGIONS,
   LOGO_PLACEMENTS,
   TEMPLATE_KINDS,
+  checkBuyerVat,
   footerLocaleOk,
   createFakeDocumentTemplatesPort,
+  type BuyerSample,
+  type BuyerVatCode,
   type DocumentTemplatesPort,
   type DocumentTemplatesSettings,
   type LogoPlacement,
@@ -51,6 +55,18 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
   const t = useTranslations('documents');
   const locale = useLocale();
   const [kind, setKind] = useState<TemplateKind>(initialKind);
+  const [sample, setSample] = useState<BuyerSample>('valid');
+  const [verdict, setVerdict] = useState<{ sample: BuyerSample; code: BuyerVatCode } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const runCheck = async () => {
+    const asked = sample;
+    setChecking(true);
+    const code = await checkBuyerVat(port, asked);
+    setVerdict({ sample: asked, code });
+    setChecking(false);
+  };
+  // A verdict belongs to the buyer it was run for.
+  const shown = verdict && verdict.sample === sample ? verdict.code : null;
   const ctrl = useMemo(() => createDocumentTemplatesController(port, initial), [port, initial]);
   useEffect(() => ctrl.attach(), [ctrl]);
   const { settings: cur, status, loaded } = useSyncExternalStore(ctrl.subscribe, ctrl.get, ctrl.get);
@@ -117,6 +133,33 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
               </ul>
             </Stack>
           </Card>
+          {kind === 'tax_invoice' ? (
+            <Card as="section" aria-labelledby="documents-buyer-vat">
+              <Stack>
+                <h2 id="documents-buyer-vat" className={styles.subTitle}>{t('buyerVat.title')}</h2>
+                <p className={styles.muted}>{t('buyerVat.note')}</p>
+                <Select label={t('buyerVat.sample')} value={sample} onChange={(e) => setSample(e.target.value as BuyerSample)}>
+                  {BUYER_SAMPLES.map((s) => (
+                    <option key={s} value={s}>
+                      {t(`buyerVat.samples.${s}`)}
+                    </option>
+                  ))}
+                </Select>
+                <div>
+                  <Button onClick={() => void runCheck()} loading={checking} disabled={!editable}>
+                    {t('buyerVat.run')}
+                  </Button>
+                </div>
+                <div aria-live="polite">
+                  {shown ? (
+                    <Alert tone={shown === 'ok' ? 'success' : 'danger'} title={shown === 'ok' ? t('buyerVat.allowed') : t('buyerVat.refused')}>
+                      {t(`buyerVat.result.${shown}`)}
+                    </Alert>
+                  ) : null}
+                </div>
+              </Stack>
+            </Card>
+          ) : null}
           <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
           {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
           {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}

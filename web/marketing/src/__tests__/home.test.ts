@@ -29,7 +29,7 @@ describe('home copy (content/home)', () => {
 
   it('keeps the partner wording that must not drift', () => {
     expect(en.closing).toEqual({ l1: 'Crafted by us.', l2: 'Commanded by you.' });
-    expect(en.hero.line1).toBe('Your whole business.');
+    expect(en.hero.line1).toBe('Bring sales, stock and accounts together.');
   });
 
   it('never names the engine, uses forbidden claims, or writes the brand in Arabic script', () => {

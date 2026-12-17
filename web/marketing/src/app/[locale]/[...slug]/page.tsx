@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { ContactPage } from '../../../components/site/ContactPage';
 import { PagePlaceholder } from '../../../components/site/PagePlaceholder';
 import { CountryHub } from '../../../components/site/page/CountryHub';
 import { CountryPage } from '../../../components/site/page/CountryPage';
@@ -85,5 +86,6 @@ export default async function Page({ params }: { params: Promise<{ locale: strin
   if (page.path in TOOL_PATHS) return <ToolPage locale={locale} page={page} />;
   if (page.path === 'tools') return <ToolsHub locale={locale} page={page} />;
   if (page.path === 'integrations') return <IntegrationsPage locale={locale} page={page} />;
+  if (page.path === 'contact') return <ContactPage locale={locale} page={page} />;
   return <PagePlaceholder locale={locale} page={page} />;
 }

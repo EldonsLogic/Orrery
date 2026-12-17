@@ -9,7 +9,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   const copy = homeCopy(locale);
-  const title = `Seshna — ${lookup(copy, 'hero.line1')} ${lookup(copy, 'hero.line2')}`;
+  const title = `Seshna — ${lookup(copy, 'hero.line1')}`;
   return buildMetadata(locale, '', title, lookup(copy, 'hero.description'));
 }
 

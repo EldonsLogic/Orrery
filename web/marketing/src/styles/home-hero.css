@@ -33,7 +33,6 @@
 .h-root .h-hero-content h1 { font-size: clamp(2.6rem, min(4.6vw, 8.6svh), 4.2rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; }
 [dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
 [dir='rtl'] .h-hero-eyebrow { letter-spacing: 0; }
-.h-line2 { display: block; margin-block-start: 8px; color: var(--h-brand); }
 .h-hero-description { max-inline-size: 43.125rem; margin: 1.75rem auto 0; font-size: 1.05rem; line-height: 1.9; color: var(--h-muted); }
 .h-hero-actions { display: flex; align-items: center; justify-content: center; gap: var(--h-sp-1h); margin-block-start: 1.875rem; }
 .h-hero-actions .s-btn { min-block-size: 3rem; padding: 0.75rem 1.4375rem; border-radius: 5px; font-size: 0.875rem; }
@@ -108,7 +107,6 @@
   .h-hero-eyebrow { max-inline-size: 18.75rem; margin: 0 auto 1.375rem; font-size: 0.65rem; line-height: 1.9; letter-spacing: 0.07em; }
   [dir='rtl'] .h-hero-eyebrow { letter-spacing: 0; }
   .h-root .h-hero-content h1 { font-size: clamp(2.1rem, 8.8vw, 2.8rem); letter-spacing: -0.06em; line-height: 1.25; }
-  .h-line2 { margin-block-start: 6px; }
   .h-hero-description { margin-block-start: 1.375rem; font-size: 1rem; line-height: 1.85; }
   .h-hero-base { margin-block-start: 0.75rem; }
   .h-slide-status { gap: 10px; font-size: 0.78rem; }
@@ -145,12 +143,11 @@
   .h-slide-intro .h-hero-content { padding: 1.25rem 1rem; }
   .h-hero-eyebrow { margin-block-end: 0.875rem; font-size: 0.62rem; line-height: 1.6; }
   .h-root .h-hero-content h1 { font-size: clamp(2rem, 8.6vw, 2.6rem); letter-spacing: -0.03em; line-height: 1.15; }
-  .h-line2 { margin-block-start: 2px; }
   .h-hero-description { margin-block-start: 0.875rem; font-size: 0.9rem; line-height: 1.6; }
   .h-hero-actions { margin-block-start: 1.125rem; }
   .h-hero-actions .s-btn { min-block-size: 2.75rem; }
   .h-ask { margin-block-start: 1rem; gap: 0.5rem; }
   .h-ask-result { font-size: 0.65rem; }
-  .h-hero-note { display: none; }
+  .h-hero-note { margin-block-start: 0.625rem; font-size: 0.68rem; line-height: 1.5; }
   .h-hero-base { margin-block-start: 0.5rem; }
 }

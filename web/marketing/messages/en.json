@@ -4,7 +4,6 @@
     "home": "Home",
     "breadcrumb": "Breadcrumb",
     "placeholder": "This page is being written.",
-    "demoNote": "Internal note for previews: the layout, menu and footer are final; the copy is not.",
     "switchTo": "العربية",
     "switchLabel": "Switch language to Arabic",
     "backToTop": "Back to top",
@@ -456,6 +455,18 @@
       "title": "Corporate tax",
       "description": "A tax on a company's taxable profit, separate from VAT."
     }
+  },
+  "contactPage": {
+    "seeTitle": "What you will see in a demo",
+    "sees": [
+      "A short conversation about how your company sells, buys, stocks and pays.",
+      "A draft Blueprint: the modules and settings Seshna would propose for your company.",
+      "Sample screens in Arabic and English, where a person confirms every proposed change."
+    ],
+    "sample": "Demos use sample data, not your company's records.",
+    "next": "Email us your company name, your country and what you would like to see. We will reply with the next steps.",
+    "cta": "Email",
+    "subject": "Seshna demo request"
   },
   "pageKit": {
     "seshInAction": "{assistant} in action",

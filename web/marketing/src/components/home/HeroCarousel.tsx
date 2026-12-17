@@ -72,9 +72,9 @@ export function HeroCarousel() {
         <HeroField active={SLIDES[active] === 'intro'} />
         <div ref={gen.ref} className={`h-hero-content ${gen.className}`}>
           <p className="h-hero-eyebrow">{t('hero.eyebrow')}</p>
-          <h1 className="s-h1"><Gen text={t('hero.line1')} base={150} /><span className="h-line2"><Gen text={t('hero.line2')} base={150 + words(t('hero.line1')) * HEAD_MS} /></span></h1>
-          <p className="h-hero-description"><Gen text={t('hero.description')} base={700} /></p>
-          <div className="h-hero-actions">{link('setup', t('ui.explore'), true)}{link('daily', t('nav.daily'))}</div>
+          <h1 className="s-h1"><Gen text={t('hero.line1')} base={150} /></h1>
+          <p className="h-hero-description"><Gen text={t('hero.description')} base={150 + words(t('hero.line1')) * HEAD_MS} /></p>
+          <div className="h-hero-actions">{link('setup', t('hero.cta'), true)}{link('daily', t('nav.daily'))}</div>
           <HeroAsk />
           <span className="h-hero-note">{t('hero.note')}</span>
         </div>

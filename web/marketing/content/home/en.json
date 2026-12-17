@@ -19,7 +19,7 @@
   },
   "nav": {
     "setup": "How it works",
-    "daily": "In your day",
+    "daily": "See daily operations",
     "platform": "The platform",
     "trust": "Why Seshna"
   },
@@ -51,9 +51,9 @@
   },
   "hero": {
     "eyebrow": "The AI-native business operating system for the Middle East",
-    "line1": "Your whole business.",
-    "line2": "One intelligent system.",
-    "description": "Tell Seshna how your company works, in Arabic or English. It plans your system, tests it before go-live, and runs your whole business in one place.",
+    "line1": "Bring sales, stock and accounts together.",
+    "description": "Seshna is designed for owner-led companies with 10–100 employees. Explore how your team could manage daily work in one system, in Arabic or English.",
+    "cta": "See how it works →",
     "note": "An interactive look at the product. Sample data, real possibilities.",
     "benefit1": "Arabic & English",
     "benefit2": "People stay in control",
@@ -63,11 +63,11 @@
       "p1": "Set up a system for my trading company.",
       "r1": "Blueprint drafted · ready for your review",
       "p2": "What is waiting for my approval?",
-      "r2": "Approvals gathered · nothing posts until you approve",
+      "r2": "Approvals gathered · entries post only after you approve",
       "p3": "Add a second branch in Jeddah.",
       "r3": "Change drafted · you confirm before it goes live",
       "p4": "كيف حال المبيعات هذا الشهر؟",
-      "r4": "Answered in Arabic · from your own records"
+      "r4": "Answered in Arabic"
     }
   },
   "problem": {
@@ -121,11 +121,11 @@
     "description": "Every change is previewed, approved by a person and recorded. The numbers come from code, never from the AI.",
     "review": {
       "title": "Nothing changes without a yes",
-      "description": "Proposed changes wait for a person to approve them. Accounting, tax and payroll are calculated by fixed rules, never written by AI."
+      "description": "Proposed changes wait for a person to approve them. Accounting, tax and payroll are calculated by fixed rules in the workflows we support, never written by AI."
     },
     "permissions": {
       "title": "Access follows each role",
-      "description": "People and AI agents see and do only what their role allows."
+      "description": "Roles decide what people and AI agents can see and do."
     },
     "language": {
       "title": "Arabic and English, built in",
@@ -1730,7 +1730,7 @@
       "answer": {
         "label": "Ask a question",
         "prompt": "How are our open sales orders?",
-        "description": "Answers come from your records, with the sources one tap away.",
+        "description": "Ask in plain language and read the answer on screen.",
         "title": "Ask Seshna",
         "active": "ask",
         "highlight": 1,
@@ -1786,7 +1786,7 @@
       "approval": {
         "label": "Review approvals",
         "prompt": "What is waiting for my approval?",
-        "description": "Seshna drafts the work. Nothing posts until a person approves it.",
+        "description": "Entries are drafted by Seshna and posted only after a person approves them.",
         "title": "Approvals",
         "active": "approvals",
         "highlight": 1,

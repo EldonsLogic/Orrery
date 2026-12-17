@@ -28,7 +28,6 @@ export function PagePlaceholder({ locale, page }: { locale: Locale; page: SitePa
         <div className="s-container">
           <Reveal className="s-note" delay={80}>
             <p>{common('placeholder')}</p>
-            <p className="s-note-sub">{common('demoNote')}</p>
           </Reveal>
         </div>
       </section>

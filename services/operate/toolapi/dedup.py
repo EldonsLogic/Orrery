@@ -1,0 +1,81 @@
+"""Durable deduplication for business writes (Q-613, ADR-0069 2.14, tool-api.md section 6).
+
+One sqlite file owned by the Tool API service. The key is (tenant, tool, Idempotency-Key); the row also binds the first
+authenticated subject and the input hash. `reserve` inserts the key atomically before any effect runs, so concurrent
+calls with one key produce one effect. A different subject or different input gets `conflict` and no stored content.
+Entries live at least 24 hours (injected clock). The engine is never re-sent a request whose key is stored, even when
+its first outcome was unknown (4.2): the stored outcome, or `in_progress`, is returned. Local demo store: stored
+results are business data at rest, so the file path belongs on the tenant's own volume (production: tenant database)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+
+MIN_TTL_S = 24 * 3600
+
+
+class DedupError(Exception):
+    """The store cannot be used. Callers fail closed."""
+
+
+class DedupStore:
+    def __init__(self, path: str, *, ttl_s: int = 48 * 3600, clock=time.time):
+        if not isinstance(ttl_s, int) or ttl_s < MIN_TTL_S:
+            raise ValueError("ttl_s must be an integer of at least 24 hours")
+        self._path, self._ttl, self._clock = path, ttl_s, clock
+        self._lock = threading.Lock()
+        with self._conn() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS dedup (tenant TEXT NOT NULL, tool TEXT NOT NULL, key TEXT NOT NULL, "
+                      "subject TEXT NOT NULL, input_hash TEXT NOT NULL, state TEXT NOT NULL, result TEXT, "
+                      "expires REAL NOT NULL, PRIMARY KEY (tenant, tool, key))")
+
+    def _conn(self):
+        try:
+            c = sqlite3.connect(self._path, timeout=10, isolation_level=None)
+            c.execute("PRAGMA journal_mode=WAL")
+            return c
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None
+
+    def close(self) -> None:
+        pass  # a connection is opened per operation
+
+    def reserve(self, tenant: str, tool: str, key: str, subject: str, input_hash: str):
+        """Returns ("new", None), ("replay", result), ("in_progress", None) or ("conflict", None)."""
+        now = self._clock()
+        try:
+            with self._lock:
+                c = self._conn()
+                try:
+                    c.execute("BEGIN IMMEDIATE")
+                    c.execute("DELETE FROM dedup WHERE expires <= ?", (now,))
+                    row = c.execute("SELECT subject, input_hash, state, result FROM dedup WHERE tenant=? AND tool=? AND key=?",
+                                    (tenant, tool, key)).fetchone()
+                    if row is None:
+                        c.execute("INSERT INTO dedup VALUES (?,?,?,?,?, 'pending', NULL, ?)",
+                                  (tenant, tool, key, subject, input_hash, now + self._ttl))
+                        c.execute("COMMIT")
+                        return "new", None
+                    c.execute("COMMIT")
+                finally:
+                    c.close()
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None
+        subj, h, state, result = row
+        if subj != subject or h != input_hash:
+            return "conflict", None
+        return ("replay", json.loads(result)) if state == "done" else ("in_progress", None)
+
+    def finish(self, tenant: str, tool: str, key: str, result: dict) -> None:
+        try:
+            with self._lock:
+                c = self._conn()
+                try:
+                    c.execute("UPDATE dedup SET state='done', result=? WHERE tenant=? AND tool=? AND key=?",
+                              (json.dumps(result, sort_keys=True), tenant, tool, key))
+                finally:
+                    c.close()
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None

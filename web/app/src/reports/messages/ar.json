@@ -13,7 +13,8 @@
   },
   "controls": {
     "period": "الفترة",
-    "currency": "العملة"
+    "currency": "العملة",
+    "refresh": "تحديث الأرقام"
   },
   "table": {
     "caption": "أرقام {name}",

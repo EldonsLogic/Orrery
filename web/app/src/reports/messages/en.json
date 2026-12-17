@@ -13,7 +13,8 @@
   },
   "controls": {
     "period": "Period",
-    "currency": "Currency"
+    "currency": "Currency",
+    "refresh": "Refresh figures"
   },
   "table": {
     "caption": "Figures in {name}",

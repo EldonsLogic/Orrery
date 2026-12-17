@@ -139,9 +139,14 @@ def test_no_authorizer_denies(tmp_path):
 def test_agent_r3_and_tainted_refused_not_executed(parts):
     svc, eng, *_ = parts
     assert code(svc.call(req(tool="payment.create", agent_class=True, arguments={"item": "I", "qty": "1"}))) == "approval_required"
-    assert code(svc.call(req(tainted=True))) == "approval_required"
+    assert code(svc.call(req(agent_class=True, tainted=True, idempotency_key=KEY2))) == "approval_required"
     assert eng.calls == []
     assert svc.call(req(agent_class=True, idempotency_key=KEY2))["status"] == "ok"  # untainted agent R1 may run
+
+
+def test_human_caller_ignores_tainted(parts):
+    svc, eng, *_ = parts
+    assert svc.call(req(agent_class=False, tainted=True))["status"] == "ok"
 
 
 def test_request_defaults_are_agent_and_tainted():
@@ -278,3 +283,63 @@ def test_every_call_audited_without_raw_arguments(parts):
     for r in audit.records:
         assert r["tenant_id"] == "t1" and r["user_id"] == "u1" and r["audit_id"] and "arguments" not in r
     assert "ITEM-1" not in str(audit.records)
+
+
+def test_read_runs_only_after_audit_record(tmp_path):
+    eng = Engine()
+    svc = ToolCallService([tool("item.get", "read", "R0")], store=DedupStore(str(tmp_path / "d")), engine=eng,
+                          authorizer=Auth(), audit=Audit(fail=True))
+    assert code(svc.call(req(tool="item.get", arguments={}, idempotency_key=None))) == "audit_unavailable" and eng.calls == []
+
+
+@pytest.mark.parametrize("args", [{"lines": "junk"}, {"lines": [{"qty": "1", "extra": 1}]}, {"lines": [1]},
+                                  {"price": {"currency": "SAR"}}, {"price": {"currency": "SAR", "value": "1", "x": 1}},
+                                  {"lines": [{"qty": 5}]}])
+def test_nested_shapes_refused(tmp_path, args):
+    props = {"lines": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                  "properties": {"qty": {"type": "string"}}}},
+             "price": {"type": "object", "additionalProperties": False, "required": ["currency", "value"],
+                       "properties": {"currency": {"type": "string"}, "value": {"type": "string"}}}}
+    eng = Engine()
+    svc = ToolCallService([tool(props=props)], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert code(svc.call(req(arguments=args))) == "invalid_arguments" and eng.calls == []
+
+
+def test_missing_or_broken_schema_refuses(tmp_path):
+    for bad in (None, {"type": "nonsense"}):
+        t = tool()
+        t["input_schema"] = bad
+        eng = Engine()
+        svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+        assert code(svc.call(req())) == "invalid_arguments" and eng.calls == []
+
+
+def test_two_stores_on_one_file_give_one_effect(tmp_path):
+    path = str(tmp_path / "shared.sqlite")
+    engs = [Engine(), Engine()]
+    svcs = [ToolCallService([tool()], store=DedupStore(path), engine=e, authorizer=Auth(), audit=Audit()) for e in engs]
+    ts = [threading.Thread(target=svcs[i % 2].call, args=(req(),)) for i in range(10)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(engs[0].calls) + len(engs[1].calls) == 1
+
+
+def test_generated_quantity_fields_are_flagged_and_only_quantities():
+    import json
+    from pathlib import Path
+    from toolapi import generate_tool_api
+    from toolapi.quantity import is_quantity_name
+    bp = json.loads((Path(__file__).resolve().parents[4] / "services/blueprint/fixtures/trading-distribution.blueprint.json").read_text())
+    flagged = set()
+
+    def walk(s):
+        if isinstance(s, dict):
+            for k, v in (s.get("properties") or {}).items():
+                if is_quantity_name(k, v):
+                    flagged.add((k, v.get("type"), "pattern" in v))
+                walk(v)
+            walk(s.get("items"))
+    for t in generate_tool_api(bp).tools:
+        walk(t["input_schema"])
+    assert {k for k, _, _ in flagged} == {"quantity", "min_quantity", "rejected_quantity"}
+    assert all(ty == "string" and pat for _, ty, pat in flagged)  # no select, link or other type is caught by name

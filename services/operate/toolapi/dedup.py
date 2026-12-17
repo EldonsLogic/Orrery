@@ -35,6 +35,7 @@ class DedupStore:
         try:
             c = sqlite3.connect(self._path, timeout=10, isolation_level=None)
             c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA synchronous=FULL")  # a committed reservation survives power loss
             return c
         except sqlite3.Error as e:
             raise DedupError(type(e).__name__) from None

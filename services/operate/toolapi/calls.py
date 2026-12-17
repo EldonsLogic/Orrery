@@ -44,21 +44,18 @@ def _err(code: str, **details) -> dict:
 
 
 def _schema_fields(tool: dict, args: dict) -> list[str]:
-    sch = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else {}
-    props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
-    bad = [f"/{k}" for k in args if k not in props] + [f"/{k}" for k in sch.get("required", []) if k not in args]
-    for k, v in args.items():
-        s = props.get(k)
-        if not isinstance(s, dict):
-            continue
-        t = s.get("type")
-        if (t == "string" and not isinstance(v, str)) or (t == "integer" and (isinstance(v, bool) or not isinstance(v, int))) \
-                or (t == "boolean" and not isinstance(v, bool)):
-            bad.append(f"/{k}")
-        elif isinstance(v, str) and ((s.get("pattern") and not re.search(s["pattern"], v))
-                                     or (isinstance(s.get("enum"), list) and v not in s["enum"])):
-            bad.append(f"/{k}")
-    return sorted(set(bad))
+    """Pointers of arguments that fail the tool's whole input schema (objects, arrays and money included).
+    No schema, no validator or a broken schema all refuse: arguments are never passed on unchecked."""
+    sch = tool.get("input_schema")
+    try:
+        from jsonschema import Draft202012Validator
+        if not isinstance(sch, dict):
+            return [""]
+        Draft202012Validator.check_schema(sch)
+        errs = list(Draft202012Validator(sch).iter_errors(args))
+    except Exception:
+        return [""]
+    return sorted({"/" + "/".join(str(x) for x in e.absolute_path) if e.absolute_path else "" for e in errs})
 
 
 class ToolCallService:
@@ -130,12 +127,12 @@ class ToolCallService:
             return _err("permission_denied")
         if req.agent_class and risk >= 2:  # no recorded approval exists in this slice, so R2 and above never run for an agent
             return _err("approval_required")
-        if req.tainted and risk >= 1:
+        if req.agent_class and req.tainted and risk >= 1:  # a human caller's `tainted` is ignored (section 4.1)
             return _err("approval_required")
+        if not self._audit_start(req, tool, audit_id, ahash):
+            return _err("audit_unavailable")  # no audit record, no execution
         if not write:
             return self._execute(req, tool)
-        if not self._audit_start(req, tool, audit_id, ahash):
-            return _err("audit_unavailable")
         try:
             state, stored = self._store.reserve(req.tenant_id, req.tool, req.idempotency_key, req.user_id, ahash)
         except DedupError:

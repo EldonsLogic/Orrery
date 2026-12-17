@@ -10,6 +10,10 @@ and writes nothing; every error fails closed.
 Q-558 (a): the stuck threshold is set per action and must be at least twice the handler
 deadline. Q-558 (c) and Q-428: each entry records the id of the key that sealed it, and a
 retired key verifies only the entries up to the last one it sealed.
+
+Section 7 item 6: an injected external head anchor (`journal_head_anchor`) must equal the
+journal's newest `(sequence, mac)`; a shorter, longer, rewritten or unanchored journal is
+refused. There is no default anchor store, so a reconciler without one cannot be built.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -24,6 +28,7 @@ from typing import Callable
 
 from .action_policy_enforcer import canonical_json
 from .action_policy_store import ActionAudit, ActionOutcome, ActionPolicyStore, valid_instant
+from .journal_head_anchor import JournalHead, JournalHeadAnchor, valid_head
 
 _TERMINAL = ("applied", "failed")
 _REASONS = frozenset({
@@ -120,12 +125,15 @@ class ActionOutcomeReconciler:
         journal_key: bytes, journal_key_id: str, clock: Callable[[], datetime],
         stuck_after: Mapping[str, timedelta], handler_deadline: timedelta,
         retired_journal_keys: Mapping[str, RetiredJournalKey] | None = None,
+        head_anchor: JournalHeadAnchor | None = None,
     ):
         """`stuck_after` maps each action id to its stuck threshold (Q-558 (a)).
 
         `journal_key` seals new entries under `journal_key_id`; `retired_journal_keys`
         (key id to key and its last sealed entry) only verify entries sealed before a
-        rotation (Q-428). Every key must have different bytes.
+        rotation (Q-428). Every key must have different bytes. `head_anchor` is the external
+        store of the journal's newest entry, shared by every reconciler on this database;
+        it is required (no default store).
         """
         if not _identifier(tenant_id):
             raise ValueError("Reconciliation requires a bound tenant")
@@ -154,6 +162,8 @@ class ActionOutcomeReconciler:
             raise ValueError("Reconciliation requires each stuck threshold to be at least twice the handler deadline")
         if not callable(read_engine_state) or not callable(clock):
             raise ValueError("Reconciliation requires an engine reader and a clock")
+        if not isinstance(head_anchor, JournalHeadAnchor):
+            raise ValueError("Reconciliation requires an external journal head anchor store")
         self._store = ActionPolicyStore(path)  # Refuses non-durable storage.
         self._uri = Path(path).resolve().as_uri() + "?mode=rw"
         self._tenant = tenant_id
@@ -162,6 +172,7 @@ class ActionOutcomeReconciler:
         self._keys = MappingProxyType({**{kid: seal.key for kid, seal in retired.items()}, journal_key_id: journal_key})
         self._seals = MappingProxyType({kid: (seal.last_sequence, seal.last_mac) for kid, seal in retired.items()})
         self._clock = clock
+        self._anchor = head_anchor
         self._stuck_after = MappingProxyType(thresholds)
         self._handler_deadline = handler_deadline
         self._lock = threading.Lock()  # One run at a time per instance.
@@ -223,9 +234,11 @@ class ActionOutcomeReconciler:
                 selected = list(dict.fromkeys(request_ids))
             db = sqlite3.connect(self._uri, uri=True)
             try:
+                # Under the write lock, so no other run sits between its anchor advance and COMMIT.
+                db.execute("BEGIN IMMEDIATE")
                 self._verify(db)
             finally:
-                db.close()
+                db.close()  # Rolls back; nothing was written.
             self._check_clock(admissions, now)  # Before any read-back or write.
             self._check_thresholds(admissions, selected)
             planned = {}
@@ -343,6 +356,7 @@ class ActionOutcomeReconciler:
                     if latest is None or state in _TERMINAL or reason != latest.reason or (stuck and not latest.stuck):
                         self._insert(db, rid, state, reason, stuck, now)
                     results.append(ReconciledOutcome(self._tenant, rid, state, reason, stuck))
+                self._advance_anchor(saved[0], saved[1])  # Last step before COMMIT.
             return tuple(results)
         except sqlite3.IntegrityError:
             self._sequence, self._prev, self._prev_key_id, self._latest = saved
@@ -352,6 +366,37 @@ class ActionOutcomeReconciler:
             raise
         finally:
             db.close()
+
+    def _advance_anchor(self, sequence: int, mac: str) -> None:
+        """Move the anchor from the verified head to the new head; any failure rolls the run back.
+
+        A crash or failed COMMIT after this leaves the anchor ahead of the journal, and later
+        runs refuse until a person re-anchors (a TODO: no reset step exists yet).
+        """
+        if self._sequence == sequence:
+            return  # Nothing appended.
+        expected = JournalHead(sequence, mac) if sequence else None
+        try:
+            stored = self._anchor.advance_head(expected, JournalHead(self._sequence, self._prev))
+        except Exception:
+            raise ReconciliationRefused("anchor_unavailable") from None
+        if stored is not True:
+            raise ReconciliationRefused("journal_tampered")  # The anchor moved without the journal.
+
+    def _check_anchor(self) -> None:
+        """Refuse unless the anchor equals the verified head; an empty journal needs no anchor."""
+        try:
+            head = self._anchor.read_head()
+        except Exception:
+            raise ReconciliationRefused("anchor_unavailable") from None
+        if head is None:
+            if self._sequence:
+                raise ReconciliationRefused("journal_tampered")  # Entries no anchor vouches for.
+            return
+        if not valid_head(head):
+            raise ReconciliationRefused("anchor_unavailable")
+        if head.sequence != self._sequence or not hmac.compare_digest(head.mac.encode(), self._prev.encode()):
+            raise ReconciliationRefused("journal_tampered")  # Shorter, longer, wiped or rewritten.
 
     def _insert(self, db: sqlite3.Connection, rid: str, state: str, reason: str, stuck: bool, now: datetime) -> None:
         sequence = self._sequence + 1
@@ -384,9 +429,9 @@ class ActionOutcomeReconciler:
         an id never returns once the chain left it, and nothing follows the current key's
         run. A retired key verifies only rows up to its sealed `last_sequence`, and the row
         there must carry its id and sealed MAC, so a leaked retired key cannot add or replace
-        a later entry, and the journal cannot be cut back below a seal. Deleting the newest
-        entries after the newest seal needs no key and a fresh instance cannot detect it;
-        the external head anchor (design note section 7 item 6) closes that.
+        a later entry, and the journal cannot be cut back below a seal. The head must equal
+        the external anchor (design note section 7 item 6), so deleting, adding or rewriting
+        the newest entries, or restoring an older copy, is refused by a fresh instance too.
         """
         floor = self._sequence
         saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))
@@ -427,6 +472,7 @@ class ActionOutcomeReconciler:
                     self._latest[request_id] = _Entry(state, reason, bool(stuck), instant)
             if self._sequence < floor or sealed != set(self._seals):  # A sealed entry is missing.
                 raise ReconciliationRefused("journal_tampered")
+            self._check_anchor()
         except Exception:
             self._sequence, self._prev, self._prev_key_id, self._latest = saved
             raise

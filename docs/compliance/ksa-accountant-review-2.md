@@ -9,7 +9,7 @@ Plan ID: LEG-027 (native Saudi accountant confirms what the review 1 reviewer co
 Second external accountant review of the same 92-item question pack as review 1, answered on 2026-12-17. The reviewer is named nowhere in the repo and is called "reviewer 2" here.
 
 - **Form.** A JSON answers file (per item: ID, section, pack items covered, question, our assumption, answer, comment; plus a sign-off block marked confirmed and dated 2026-12-17), held by Eldon outside the repo and never committed. Questions and assumptions are in English; the reviewer's form language is Arabic.
-- **Credentials.** The repo holds no statement of the reviewer's qualification or country of practice. LEG-027 asks for a native Saudi accountant; this record cannot show that criterion is met (see section 5).
+- **Credentials.** The repo holds no statement of the reviewer's qualification or country of practice. LEG-027 asks for a native Saudi accountant; this record cannot show that criterion is met (see section 5). The one comment (F21) speaks from Egypt and UAE practice and says "not sure about KSA", which is evidence against calling reviewer 2 a native Saudi accountant. LEG-027 is closed by Eldon's word, PR #773.
 - **Question pack.** Not stored in the repo; IDs and assumptions match review 1 (same items, same groupings). Reviewer 2's X5 covers review 1's "X5 / H1", H2 covers "H2 / H3", and so on.
 - **"Reviewer states"** is the reviewer's comment, if any. A bare OK is recorded as "no comment".
 
@@ -25,7 +25,7 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 
 | ID | Ours | Answer | Reviewer states | Product change |
 |---|---|---|---|---|
-| A1 | Accrual only, SAR 2 decimals; cash basis refused | Not answered | no comment | None; review 1 stands. |
+| A1 | Accrual only, SAR 2 decimals; cash basis refused | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 | A3 | IFRS for SMEs as adopted in KSA; 2015 vs 2025 edition needs confirmation | OK | no comment | None (names no edition or SOCPA date; section 5). |
 | A5 | Perpetual, moving average; delivery posts cost of sales | OK | no comment | None; review 1 additions stand. |
 | A6 | Standard posting model; categories S, Z, E, O | OK | no comment | None; review 1 additions stand. |
@@ -84,7 +84,7 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 | F13 | Boxes 14 to 16 uncalculated; corrections refused | OK | no comment | None; review 1 proposal (CMP-067) stands. |
 | F16 | Due date last day of next month; calendar month or quarter only | OK | no comment | As D6. |
 | F17 | Purchase adjustment negatives reduce input VAT | OK | no comment | None; LEG-026 portal test still governs (section 4.2). |
-| F18 | SAR 15,000 versus 5,000 | Not answered | no comment | None; review 1 stands. |
+| F18 | SAR 15,000 versus 5,000 | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 | F19 | First or stub period filed like any other; refused for now | OK | no comment | As D6; two-part item (section 4.1). |
 | F20 | Earlier-period purchase notes and late claims in Adjustment column; refused for now | OK | no comment | As D6; two-part item (section 4.1). |
 | F21 | Exempt sales without e-invoice still go in Box 5; refused for now; what evidence | **Change** | "must be filed in Egypt - nothing goes without official records - this in Egypt we not sure about kSA - also UAE is a must have record for any invoice" | None (section 4.2). |
@@ -106,9 +106,9 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 | H2 | Issued VAT 0.01 off: accept, warn, keep issued figure (covers H3) | Not answered | no comment | None; LEG-026 stands. |
 | H4 | Mixed zero-rated invoice (covers H5) | Not answered | no comment | None. |
 | H6 | Zero-rated private education to a citizen: refuse | Not answered | no comment | None. |
-| H7 | Refuse purchase note on earlier purchase, late claim, import VAT via return (covers H8, H9) | Not answered | no comment | None; review 1 stands. |
+| H7 | Refuse purchase note on earlier purchase, late claim, import VAT via return (covers H8, H9) | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 | H10 | Tiny-invoice rounding | Not answered | no comment | None. |
-| P1 | Opening stock credited to 3100 Capital; sale; trial balance; discount (covers P3, P6, P9) | Not answered | no comment | None; review 1 stands. |
+| P1 | Opening stock credited to 3100 Capital; sale; trial balance; discount (covers P3, P6, P9) | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 | P2 | Delivery: Dr 5110 100, Cr 1140 100 | Not answered | no comment | None. |
 | P4 | Sale with 15% VAT: 172.50 / 150.00 / 22.50 | Not answered | no comment | None. |
 | P5 | Receipt then invoice via 2120 | Not answered | no comment | None. |
@@ -121,34 +121,34 @@ No option chosen on any of the 28 option-style items. Ours is our recommendation
 
 | ID | Ours (recommendation) | Answer | Reviewer states | Product change |
 |---|---|---|---|---|
-| Q1 | Half away from zero for negatives | Not answered | no comment | None; review 1 stands. |
-| Q2 | IFRS for SMEs with this chart | Not answered | no comment | None; review 1 stands. |
-| Q3 | a: leave out zakat, EOSB, GOSI, salary, withholding | Not answered | no comment | None; review 1 stands. |
-| Q4 | One account 2210 | Not answered | no comment | None; review 1 stands. |
-| Q5 | 2230; refund a current asset | Not answered | no comment | None; review 1 stands. |
-| Q6 | a: leave advances unconnected | Not answered | no comment | None; review 1 stands. |
-| Q7 | No approval for the automatic entry from an approved delivery | Not answered | no comment | None; review 1 stands. |
-| Q8 | Zero difference in simulation | Not answered | no comment | None; review 1 stands. |
-| Q9 | a: owner alone signs | Not answered | no comment | None; review 1 stands. |
-| Q10 | Keep 10% threshold | Not answered | no comment | None; review 1 stands. |
-| Q11 | (no recommendation) | Not answered | no comment | None; review 1 stands. |
-| Q12 | a: customs-paid VAT only | Not answered | no comment | None; review 1 stands. |
-| Q13 | a: keep refusing partial or no deduction | Not answered | no comment | None; review 1 stands. |
-| Q14 | Post 2220 and 1153; net to zero | Not answered | no comment | None; review 1 stands. |
-| Q15 | a: refuse unmapped reasons | Not answered | no comment | None; review 1 stands. |
-| Q16 | Portal uses the same 16 boxes | Not answered | no comment | None; review 1 stands. |
-| Q17 | Portal computes VAT; Box 9 VAT 0.00 | Not answered | no comment | None; review 1 stands. |
-| Q18 | Adjustment as a negative number | Not answered | no comment | None; review 1 stands. |
-| Q19 | Halalas accepted | Not answered | no comment | None; review 1 stands. |
-| Q20 | Out-of-scope never reported | Not answered | no comment | None; review 1 stands. |
-| Q21 | c: refuse all corrections | Not answered | no comment | None; review 1 stands. |
-| Q22 | a: no period exceptions | Not answered | no comment | None; review 1 stands. |
-| Q23 | (no recommendation) | Not answered | no comment | None; review 1 stands. |
-| Q24 | Split mixed zero-rated invoice by reason | Not answered | no comment | None; review 1 stands. |
-| Q25 | 15 days after month end; warn when late | Not answered | no comment | None; review 1 stands. |
-| Q26 | Name governing text | Not answered | no comment | None; review 1 stands. |
-| Q27 | a: refuse late claims | Not answered | no comment | None; review 1 stands. |
-| Q28 | a: keep as is | Not answered | no comment | None; review 1 stands. |
+| Q1 | Half away from zero for negatives | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q2 | IFRS for SMEs with this chart | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q3 | a: leave out zakat, EOSB, GOSI, salary, withholding | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q4 | One account 2210 | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q5 | 2230; refund a current asset | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q6 | a: leave advances unconnected | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q7 | No approval for the automatic entry from an approved delivery | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q8 | Zero difference in simulation | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q9 | a: owner alone signs | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q10 | Keep 10% threshold | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q11 | (no recommendation) | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q12 | a: customs-paid VAT only | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q13 | a: keep refusing partial or no deduction | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q14 | Post 2220 and 1153; net to zero | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q15 | a: refuse unmapped reasons | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q16 | Portal uses the same 16 boxes | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q17 | Portal computes VAT; Box 9 VAT 0.00 | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q18 | Adjustment as a negative number | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q19 | Halalas accepted | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q20 | Out-of-scope never reported | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q21 | c: refuse all corrections | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q22 | a: no period exceptions | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q23 | (no recommendation) | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q24 | Split mixed zero-rated invoice by reason | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q25 | 15 days after month end; warn when late | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q26 | Name governing text | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q27 | a: refuse late claims | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
+| Q28 | a: keep as is | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 
 ## 4. Conflicts with review 1
 
@@ -179,7 +179,7 @@ Neither review is adopted by this record. The founders decide which governs (Q-9
 
 Notes:
 1. The current chart (`apps/engine/compliance/ksa/sa_trading_chart_of_accounts.json`) names 1220 "مجمع الإهلاك"; review 1 asked for "مجمع الاستهلاك". Reviewer 2's OK on C-STD1 would accept the current name, but only if the form showed the reviewer the current Arabic names; the pack is not in the repo, so this is not confirmed.
-2. F19, F20 and F21 each state a reading and then "we refuse it for now". Review 1 accepted the reading and asked us to stop refusing. A bare OK does not say which part it approves.
+2. F19 and F20 each state a reading and then "we refuse it for now". Review 1 accepted the reading and asked us to stop refusing. A bare OK does not say which part it approves.
 
 Not conflicts: H7 (review 1 Disagree) and P1 (review 1 Change) are Not answered by reviewer 2. The Q1 to Q28 option choices of review 1 (eight different from our recommendation) have no reviewer 2 answer.
 
@@ -201,7 +201,7 @@ LEG-027 has three items. On this record none is confirmed; each has at most a ba
 | SOCPA endorsement and Saudi effective date of the 2025 edition | A3 (asks to confirm the 2015 to 2025 move); C96 ("as endorsed by SOCPA") | OK, no comment | No. Names no edition, no SOCPA document and no Saudi date. Missing: the SOCPA notice or the date, with its source. |
 | Edition of the Arabic Implementing Regulations | F22 ("Please tell us which text you rely on"); Q26 (asks to name the text and version) | F22 OK, no comment; Q26 Not answered | No. An OK to an open question names no text. Missing: the edition (or amendment list) and where it was read. |
 
-Also: 43 items are Not answered, including all of Q1 to Q28; A10 is Not sure; the only comment (F21) is about Egypt and the UAE and says the reviewer is unsure about KSA. The record holds nothing showing reviewer 2 is a native Saudi accountant, which LEG-027 requires; only Eldon can state that. LEG-027 stays `todo`.
+Also: 43 items are Not answered, including all of Q1 to Q28; A10 is Not sure; the only comment (F21) is about Egypt and the UAE and says the reviewer is unsure about KSA. The record holds nothing showing reviewer 2 is a native Saudi accountant, which LEG-027 requires; the F21 comment speaks from Egypt and UAE practice and says "not sure about KSA", which is evidence against calling reviewer 2 a native Saudi accountant. LEG-027 is closed by Eldon's word, PR #773.
 
 ## 6. What this record does not do
 

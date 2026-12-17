@@ -136,9 +136,16 @@ The partner decided on 2026-12-16, verbatim: "3. A 4. B 5. A".
 - `python3 scripts/check_repo_hygiene.py`: OK.
 
 ## Fix round 3 (2026-12-17)
-Eldon's CHANGES_REQUESTED at e917d648, three items (Claude Sonnet 5.5).
+Eldon's CHANGES_REQUESTED at e917d648, three items (Claude Opus 5.5).
 - **1 Medium, template id:** `TEMPLATE_ID` is now `etp_invoice_notice`, which fits the send contract's `ref` pattern. The catalogue keeps its own name through a new `CATALOGUE_ID = "invoice_notice"` (file `email_invoice_notice.json`, its `template_id` field), so no file moved. The `data-template` marker is `etp_invoice_notice/1/sha256:...` (one prefix) and the Arabic review key is `email.etp_invoice_notice.<key>`. The source hash does not include the id, so both golden hashes are unchanged and the version stays 1. Test added against the contract pattern.
 - **2 Low, due date before issue date:** refused with `due_date must not be before issue_date`; tests for before, same day and after.
 - **3 Low, engine-word error:** each free-text value and the display name is checked first; the error is `<slot> contains a reserved word; remove it or send this notice another way` (slot is `customer_name`, `invoice_number` or `display_name`). The whole-message scan stays as the backstop. The refusal itself is unchanged (partner decision 5 A). Test added.
 - **Not done:** Eldon's optional link check on the display name (not blocking). The `docs/open-questions.md` entry for names with an engine word stays for the coordinator (not in this PR's owned paths).
 - **Tests:** `test_erp_017_branded_emails.py` 35 tests, OK (was 32).
+
+## Fix for Eldon line-by-line item 8/14 (2026-12-17)
+Fix for Eldon line-by-line item 8/14 (Option B: refuse =? and link-check display_name in the subject), built by Claude Opus 5.5, advisor Opus 5.5.
+- **Change:** in `render_invoice_notice_email`, after the engine-word check, the display name (the subject's only free text) is checked on its normalised copy: `=?` (the opener of an encoded word a mail client would decode after our engine-name scan) is refused with `display_name must not contain an encoded word ('=?')`, and the body's link check now also runs on it (`display_name must not contain a link or web address`). Nothing else changed; both golden hashes are unchanged.
+- This also does Eldon's optional link check on the display name that fix round 3 listed as not done.
+- **Correction:** the fix round 3 line above first said Claude Sonnet 5.5; it was built by Claude Opus 5.5 (as its commit says). Corrected in place, since this is this PR's own session log.
+- **Tests:** `test_erp_017_branded_emails.py` 38 tests, OK (was 35): encoded words (plain, full-width, mark-split) refused, links refused, normal Arabic and English names and bare hosts such as `noon.com` still pass. The two refusal tests failed before the fix.

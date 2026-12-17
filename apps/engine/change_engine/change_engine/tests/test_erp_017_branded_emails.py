@@ -355,6 +355,33 @@ class EngineInvisible(unittest.TestCase):
         out = render(branding={**BRAND, "logo": svg("Oasis")})
         self.assertEqual(parse(out.html).tags.count("img"), 1)
 
+    # Eldon line-by-line item 8/14 (Option B): the display name is the subject's only free text.
+    def test_display_name_encoded_word_is_refused(self):
+        for lang in ("ar", "en"):
+            for name in ("=?utf-8?q?=45RPNext?=", "Oasis =?utf-8?b?RVJQ?=", "a=?b",
+                         "Oasis ＝？Store", "Oasis =́?Store"):
+                with self.assertRaisesRegex(be.EmailTemplateError,
+                                            "display_name must not contain an encoded word",
+                                            msg=(lang, name)):
+                    render(lang, branding=named(name))
+
+    def test_display_name_link_is_refused(self):
+        for lang in ("ar", "en"):
+            for name in ("https://evil.example", "www.evil.example", "pay@evil.example",
+                         "10.0.0.1", "//evil.example", "ｗｗｗ．evil．example"):
+                with self.assertRaisesRegex(be.EmailTemplateError,
+                                            "display_name must not contain a link or web address",
+                                            msg=(lang, name)):
+                    render(lang, branding=named(name))
+
+    def test_normal_display_names_still_pass_the_subject_checks(self):
+        for lang in ("ar", "en"):
+            out = render(lang)
+            self.assertIn("متجر الواحة" if lang == "ar" else "Oasis Store", out.subject)
+            for name in ("noon.com", "Dr.Ahmed Clinic", "Oasis Trading W.L.L.", "Q&A? Co = Ltd",
+                         "م.خالد"):
+                self.assertIn(name, render(lang, branding=named(name)).subject)
+
 
 def catalogue():
     return copy.deepcopy(email_copy.load_catalogue(be.CATALOGUE_ID))

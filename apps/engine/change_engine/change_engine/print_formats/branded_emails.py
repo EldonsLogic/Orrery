@@ -269,6 +269,13 @@ def render_invoice_notice_email(
     if brand_name is None:
         raise EmailTemplateError("the sender's display name is required")
     _refuse_engine_word("display_name", brand_name)
+    # The subject's only free text. '=?' opens an RFC 2047 encoded word that a mail client decodes
+    # after the engine-name scan (ADR-0016); a link is refused as in the body's free text.
+    checked = _detect(brand_name)
+    if "=?" in checked:
+        raise EmailTemplateError("display_name must not contain an encoded word ('=?')")
+    if _LINK.search(checked):
+        raise EmailTemplateError("display_name must not contain a link or web address")
 
     tokens = document_tokens()
     source = _SOURCES[language]

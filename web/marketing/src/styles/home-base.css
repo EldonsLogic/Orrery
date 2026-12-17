@@ -56,10 +56,6 @@
 
 /* Generated feel: section text streams in word by word once, as if Seshna were writing it. Without JS (and under reduced
    motion) every word is simply visible: the hiding class is only added after mount. */
-.h-chapter-tag { display: flex; align-items: center; gap: 0.625rem; margin-block-end: 1.25rem; font-size: 0.82rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.06em; text-transform: uppercase; color: var(--h-brand); }
-/* The number matches the step tracker's filled node, tying each section to the bar at the top. */
-.h-chapter-num { display: inline-grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; background: var(--h-brand); color: var(--color-primary-label, var(--h-bg)); font-size: 0.72rem; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
-.h-heading > .h-lead { color: var(--h-ink); font-size: 1.125rem; font-weight: 500; }
 .composing-dot, .h-ready-dot { display: inline-block; block-size: 4px; inline-size: 4px; border-radius: 50%; background: currentcolor; }
 .composing-dot { animation: h-pulse 1s infinite; }
 .gen-word { display: inline; }
@@ -72,28 +68,28 @@
 .js-gen .gen-card::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-control); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--h-brand) 10%, transparent), transparent) 150% 0 / 200% 100%; opacity: 0; pointer-events: none; }
 .js-gen.revealed .gen-card::after { animation: h-gen-sweep 1.1s ease var(--base, 0ms) 1 both; }
 /* A thin brand line sweeps along whatever Seshna is composing. */
-.h-frame-bar::after, .h-mv-top::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 1px; background: linear-gradient(90deg, transparent, var(--h-brand), var(--h-accent), transparent) 0 0 / 40% 100% no-repeat; opacity: 0; pointer-events: none; }
-.h-frame-bar::after, .h-mv-top::after { inset-block-end: -1px; block-size: 2px; }
-.js-gen.revealed:not(.gen-done) .h-screen-frame:is([data-phase='typing'], [data-phase='building']) .h-frame-bar::after, .h-module-visual[data-ready='false'] .h-mv-top::after { opacity: 1; animation: h-sweep 1.3s linear infinite; }
-[dir='rtl'] [dir='rtl'] .h-frame-bar::after, [dir='rtl'] .h-mv-top::after { animation-direction: reverse; }
+.h-frame-bar::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 1px; background: linear-gradient(90deg, transparent, var(--h-brand), var(--h-accent), transparent) 0 0 / 40% 100% no-repeat; opacity: 0; pointer-events: none; }
+.h-frame-bar::after { inset-block-end: -1px; block-size: 2px; }
+.js-gen.revealed:not(.gen-done) .h-screen-frame:is([data-phase='typing'], [data-phase='building']) .h-frame-bar::after { opacity: 1; animation: h-sweep 1.3s linear infinite; }
+[dir='rtl'] .h-frame-bar::after { animation-direction: reverse; }
 @keyframes h-gen-head { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: none; } }
 @keyframes h-gen-word { from { opacity: 0; } to { opacity: 1; } }
 @keyframes h-gen-sweep { 0% { opacity: 1; background-position: 150% 0; } 100% { opacity: 0; background-position: -50% 0; } }
 @keyframes h-sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .js-gen .gen-word, .js-gen.revealed .gen-word { opacity: 1; filter: none; animation: none; }
-  .js-gen.revealed .gen-card::after, .h-frame-bar::after, .h-mv-top::after { animation: none; display: none; }
+  .js-gen.revealed .gen-card::after, .h-frame-bar::after { animation: none; display: none; }
 }
 
 /* RTL: the partner resets heading tracking and leading for Arabic; the home tags drop their tracking. */
 [dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
-[dir='rtl'] :is(.h-hero-eyebrow, .h-intent-label, .h-converge-head, .h-converge-foot, .h-mv-top) { letter-spacing: 0; }
+[dir='rtl'] :is(.h-hero-eyebrow, .h-intent-label) { letter-spacing: 0; }
 
 /* The partner's 1100px and 850px breakpoints (section widths and spacing; the 960 and 520 ones live beside their rules). */
 @media (max-width: 68.75rem) { .h-root .s-container { inline-size: calc(100% - 4.5rem); } }
 @media (max-width: 53.125rem) {
   .h-root .s-container { inline-size: calc(100% - 3rem); }
-  .h-root .h-section.h-problem, .h-root .h-section.h-platform, .h-root .h-section.h-trust { padding-block: 4.125rem; }
+  .h-root .h-section.h-capabilities, .h-root .h-section.h-faq, .h-root .h-section.h-trust { padding-block: 4.125rem; }
   .h-root .h-section.h-showcase { padding-block: 4.125rem 1.75rem; }
   .h-root .h-heading h2 { font-size: 2.6rem; }
 }

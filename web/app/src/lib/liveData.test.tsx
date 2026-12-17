@@ -15,6 +15,7 @@ import { createHttpReportsPort } from '../reports/httpPort';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
 import { reportMessages } from '../reports/messages';
 import { recentPeriods } from './liveData';
+import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
 import type { SessionState } from './session';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +31,7 @@ const goodResult = async () => {
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -54,6 +56,18 @@ describe('reports over HTTP', () => {
     expect(await run(403, { code: 'RPT-005' })).toEqual({ ok: false, code: 'RPT-005' });
     expect(await run(500, { code: 'secret internal text' })).toEqual({ ok: false, code: 'other' });
   });
+  it('keeps bad_request and rate_limited, with a Retry-After in whole seconds', async () => {
+    const run = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+      createHttpReportsPort({ fetch: vi.fn(async () => new Response(JSON.stringify(body), { status, headers })) }).run('monthly_sales', params);
+    expect(await run(400, { code: 'bad_request' })).toEqual({ ok: false, code: 'bad_request' });
+    expect(await run(415, { code: 'bad_request' })).toEqual({ ok: false, code: 'bad_request' });
+    expect(await run(429, { code: 'rate_limited' }, { 'retry-after': '30' })).toEqual({ ok: false, code: 'rate_limited', retryAfter: 30 });
+    expect(await run(429, { code: 'rate_limited' })).toEqual({ ok: false, code: 'rate_limited' });
+    // A date, a huge number or text is not a wait the screen can honour.
+    expect(await run(429, { code: 'rate_limited' }, { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' })).toEqual({ ok: false, code: 'rate_limited' });
+    expect(await run(429, { code: 'rate_limited' }, { 'retry-after': '99999' })).toEqual({ ok: false, code: 'rate_limited', retryAfter: 300 });
+    expect(await run(500, { code: 'rate_limited' }, { 'retry-after': '5' })).toEqual({ ok: false, code: 'rate_limited', retryAfter: 5 });
+  });
   it('refuses a malformed or foreign body whole', async () => {
     const good = await goodResult();
     const bad = [
@@ -72,6 +86,26 @@ describe('reports over HTTP', () => {
     expect(list.map((d) => d.id)).toEqual(['monthly_sales', 'owner_dashboard']);
     await expect(createHttpReportsPort({ fetch: reply({ reports: [{ id: '../x' }] }) }).list()).rejects.toThrow();
     await expect(createHttpReportsPort({ fetch: reply({}, 401) }).list()).rejects.toThrow();
+  });
+});
+
+describe('retry button after a rate limit', () => {
+  it('shows the countdown disabled, then enabled after the wait', async () => {
+    vi.useFakeTimers();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const rate = { ok: false as const, code: 'rate_limited', retryAfter: 3 };
+    const port = { list: async () => fixtureDefinitions, run: async () => rate };
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ReportsMessages><ReportsView port={port} /></ReportsMessages></NextIntlClientProvider>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const btn = () => [...host!.querySelectorAll('button')].find((b) => /Try again/.test(b.textContent ?? ''))!;
+    expect(btn().disabled).toBe(true);
+    expect(btn().textContent).toMatch(/Try again in 3 seconds/);
+    expect(host!.querySelector('[role="status"]')?.textContent).toMatch(/3 seconds/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(btn().disabled).toBe(false);
+    expect(btn().textContent).toBe('Try again');
   });
 });
 

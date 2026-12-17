@@ -46,8 +46,8 @@
    "reason": "entering credentials; outside the Tool API"
   },
   "invoice.cancel": {
-   "tool_api": "sales_invoice.transition",
-   "reason": "cancel is a state transition"
+   "tool_api": "sales_invoice.transition_cancel_invoice",
+   "reason": "cancel of a posted invoice is its own R4 transition tool (Q-104, ADR-0128)"
   },
   "customer.get": {
    "tool_api": "customer.get"

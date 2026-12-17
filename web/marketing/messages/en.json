@@ -4,7 +4,6 @@
     "home": "Home",
     "breadcrumb": "Breadcrumb",
     "placeholder": "This page is being written.",
-    "demoNote": "Internal note for previews: the layout, menu and footer are final; the copy is not.",
     "switchTo": "العربية",
     "switchLabel": "Switch language to Arabic",
     "backToTop": "Back to top",
@@ -455,6 +454,59 @@
     "glossary-corporate-tax": {
       "title": "Corporate tax",
       "description": "A tax on a company's taxable profit, separate from VAT."
+    }
+  },
+  "contactPage": {
+    "seeTitle": "What you will see in a demo",
+    "sees": [
+      "A short conversation about how your company sells, buys, stocks and pays.",
+      "A draft Blueprint: the modules and settings Seshna would propose for your company.",
+      "Sample screens in Arabic and English, where a person confirms every proposed change.",
+      "Which parts of Seshna are available for your country."
+    ],
+    "sample": "Demos use sample data, not your company's records.",
+    "nextTitle": "What happens after you send it",
+    "next": "We reply by email to arrange the demo. Your details are used only to reply to your request.",
+    "form": {
+      "title": "Tell us about your company",
+      "name": "Your name",
+      "email": "Work email",
+      "company": "Company",
+      "size": "Company size",
+      "country": "Country",
+      "message": "What would you like to see?",
+      "optional": "optional",
+      "language": "Preferred language",
+      "choose": "Choose one",
+      "sizes": {
+        "1-10": "1 to 10 people",
+        "11-50": "11 to 50 people",
+        "51-100": "51 to 100 people",
+        "100+": "More than 100 people"
+      },
+      "countries": {
+        "sa": "Saudi Arabia",
+        "ae": "United Arab Emirates",
+        "eg": "Egypt",
+        "qa": "Qatar",
+        "other": "Other"
+      },
+      "languages": {
+        "ar": "Arabic",
+        "en": "English"
+      },
+      "consent": "We use these details only to reply to your request.",
+      "privacy": "Read the privacy page",
+      "submit": "Send request",
+      "errorsTitle": "Please check the highlighted fields.",
+      "errors": {
+        "required": "This field is required.",
+        "email": "Enter an email address such as name@company.com."
+      },
+      "successTitle": "Your email app should now be open",
+      "successBody": "Send the prepared message to book your demo. If nothing opened, write to us at",
+      "fallback": "and tell us about your company.",
+      "subject": "Seshna demo request"
     }
   },
   "pageKit": {

@@ -1,7 +1,6 @@
 'use client';
 
 import { Fragment, type CSSProperties } from 'react';
-import { ChapterTag, type Chapter } from './Chapters';
 import { useGenerate } from './hooks';
 
 /** Per-word stagger (ms) for headings and for body text. Sections finish in about two seconds. */
@@ -21,18 +20,13 @@ export function Gen({ text, base = 0, step }: { text: string; base?: number; ste
   ))}</>;
 }
 
-/** Heading block that streams once: chapter label, title, optional lead line, then description. */
-export function GenHeading({ title, description, chapter, lead, className = 'h-heading', as: Title = 'h2' }: {
-  title: string; description: string; chapter: Chapter; lead?: string; className?: string; as?: 'h2' | 'h3';
-}) {
-  const leadMs = lead ? words(lead) * BODY_MS : 0;
-  const gen = useGenerate<HTMLDivElement>(words(title) * HEAD_MS + leadMs + words(description) * BODY_MS + 500);
+/** Heading block that streams once: title, then description. */
+export function GenHeading({ title, description }: { title: string; description: string }) {
+  const gen = useGenerate<HTMLDivElement>(words(title) * HEAD_MS + words(description) * BODY_MS + 500);
   return (
-    <div ref={gen.ref} className={`${className} ${gen.className}`}>
-      <ChapterTag id={chapter} />
-      <Title className="s-h2"><Gen text={title} /></Title>
-      {lead && <p className="h-lead"><Gen text={lead} base={words(title) * HEAD_MS} /></p>}
-      <p><Gen text={description} base={words(title) * HEAD_MS + leadMs} /></p>
+    <div ref={gen.ref} className={`h-heading ${gen.className}`}>
+      <h2 className="s-h2"><Gen text={title} /></h2>
+      <p><Gen text={description} base={words(title) * HEAD_MS} /></p>
     </div>
   );
 }

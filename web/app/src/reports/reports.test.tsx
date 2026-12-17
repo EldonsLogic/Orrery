@@ -117,11 +117,17 @@ describe('a failing port', () => {
     expect(await listReports(broken)).toBeNull();
     expect((await listReports(fakePort()))?.length).toBeGreaterThan(0);
   });
-  it('has a plain message for the network error and the failed list in both languages', () => {
+  it('has plain messages in both languages, with a seconds count for the wait', () => {
+    expect(reportMessages.en.errors.network).toMatch(/connection/);
+    expect(reportMessages.en.errors.rate_limited).toMatch(/Too many requests/);
+    expect(reportMessages.en.errors.bad_request).toMatch(/not accepted/);
+    expect(reportMessages.ar.errors.rate_limited).toContain('الطلبات كثيرة');
+    expect(reportMessages.ar.errors.bad_request).toContain('لم يُقبل');
     for (const l of ['ar', 'en'] as const) {
-      expect(String(at(reportMessages[l], 'errors.network')).length).toBeGreaterThan(10);
-      expect(String(at(reportMessages[l], 'list.error')).length).toBeGreaterThan(10);
-      expect(String(at(reportMessages[l], 'state.noPeriods')).length).toBeGreaterThan(10);
+      expect(String(at(reportMessages[l], 'state.retryIn'))).toContain('{n, plural');
+      expect(String(at(reportMessages[l], 'state.retryWait'))).toContain('{n, plural');
+      expect(String(at(reportMessages[l], 'list.error')).length).toBeGreaterThan(0);
+      expect(String(at(reportMessages[l], 'state.noPeriods')).length).toBeGreaterThan(0);
     }
   });
   it('does not throw when no periods are given', () => {

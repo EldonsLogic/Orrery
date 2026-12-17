@@ -66,11 +66,14 @@ export function buildActions({ entity, workflow, tools, caller, record }: Action
   if (sub) out.push(fromTool('submit', sub));
   const cancel = one('cancel');
   if (cancel) out.push(fromTool('cancel', cancel));
-  const tt = one('transition');
-  for (const tr of tt?.transitions ?? []) {
-    if (tr.from !== record.state || !roleAllows(tr.allowed_roles, caller)) continue;
-    const kind: ActionKind = CANCEL_KINDS.has(tr.kind) ? 'cancel' : tr.kind === 'advance' ? 'submit' : 'transition';
-    out.push(fromTransition(kind, tt!, tr));
+  // the shared `<entity>.transition` tool, then each R4 move's own `<entity>.transition_<id>` tool (Q-104, ADR-0128)
+  const split = tools.filter((t) => t.entity === entity.id && t.name.startsWith(`${entity.id}.transition_`) && usable(t, caller));
+  for (const tt of [one('transition'), ...split]) {
+    for (const tr of tt?.transitions ?? []) {
+      if (tr.from !== record.state || !roleAllows(tr.allowed_roles, caller)) continue;
+      const kind: ActionKind = CANCEL_KINDS.has(tr.kind) ? 'cancel' : tr.kind === 'advance' ? 'submit' : 'transition';
+      out.push(fromTransition(kind, tt!, tr));
+    }
   }
   return out;
 }

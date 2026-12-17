@@ -159,3 +159,29 @@ def test_generated_trading_tool_set():
     assert dn.risk_class == "R1" and dn.action == "invalid_arguments"
     assert by[("DN-1", "post")].action == "blocked"
     assert {a.code for a in plan.anomalies} >= {"SIM-109", "SIM-111", "SIM-117"}
+
+
+def test_generated_r4_move_resolves_to_its_own_tool():
+    """Q-104 (ADR-0128): an R4 move is its own tool `<entity>.transition_<id>`; the planner finds it and holds it."""
+    sys.path.insert(0, str(ROOT / "services" / "operate"))
+    try:
+        from toolapi.generate import generate_tool_api
+    finally:
+        sys.path.pop(0)
+    bp = json.loads((ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json").read_text())
+    ts = generate_tool_api(bp).definition_set()
+    mapping = {"sales_invoice": {"entity": "sales_invoice", "lines": "lines", "constants": {"branch": "hq_riyadh"},
+                                 "post": {"transition": "cancel_invoice"},
+                                 "header": {"party": "customer", "date": "invoice_date"},
+                                 "line": {"item": "item", "qty": "quantity", "unit_price": "unit_price"}}}
+    rows = [r for r in h.month_rows() if r["type"] == "sales_invoice"]
+    post = {s.source_id.split(":")[-1]: s for s in _plan(rows=rows, ts=ts, mapping=mapping).steps if s.stage == "post"}
+    assert post["SI-1"].tool == "sales_invoice.transition_cancel_invoice" and post["SI-1"].transition_id == "cancel_invoice"
+    assert post["SI-1"].risk_class == "R4" and post["SI-1"].action != "execute"
+
+
+def test_port_refuses_a_transition_tool_without_transitions():
+    """A `.transition` tool that lost its `transitions` list is refused, as before Q-104."""
+    p = h.port()
+    tool = {"name": "sales_invoice.transition", "risk_class": "R1", "requires": {"roles": ["accountant"]}}
+    assert p._risk_roles(tool, {"transition_id": "submit_invoice"}) == (None, [])

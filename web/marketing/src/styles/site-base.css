@@ -4,6 +4,7 @@
    raised surface, primary hover and label) are read with a derived fallback, so the file also works when only tokens.css is loaded. */
 :root {
   --site-muted: var(--color-text-muted, color-mix(in srgb, var(--color-text) 70%, var(--color-background)));
+  --site-muted-strong: color-mix(in srgb, var(--color-text) 60%, var(--site-muted));
   --site-line: var(--color-border, color-mix(in srgb, var(--color-text) 14%, var(--color-background)));
   --site-primary-hover: var(--color-primary-hover, color-mix(in srgb, var(--color-primary) 88%, var(--color-text)));
   --site-on-primary: var(--color-primary-label, var(--color-background));

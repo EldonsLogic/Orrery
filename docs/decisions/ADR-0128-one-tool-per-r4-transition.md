@@ -26,6 +26,7 @@ Q-104: the generator emitted one `<entity>.transition` tool per entity, with eve
 ## Consequences
 - Agents may propose the R3 and lower moves of entities that also have R4 moves; each such proposal still needs human approval (R3 `agent_required`).
 - Three more tools on the trading fixture (`sales_invoice.transition_mark_paid`, `sales_invoice.transition_cancel_invoice`, `stock_transfer.transition_receive_transfer`).
+- A split name can be up to about 140 characters (entity and transition ids are each up to 64). The contract sets no name length cap; no model adapter maps tool names yet, and the one that does must handle long names without truncating two tools to one name.
 - Tool names stay stable (section 2): a later change of a transition's risk to or from R4 moves it between tools, which is a rename; that lands with the per-transition rules in the call service (OPR-021 remainder).
 
 ## Supersedes

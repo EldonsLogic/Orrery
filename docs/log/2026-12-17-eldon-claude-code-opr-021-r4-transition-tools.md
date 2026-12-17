@@ -23,12 +23,12 @@ Slice of OPR-021 (Tier 3, tool permission model): Q-104, each R4 workflow transi
 - services/operate/toolapi/gen_transitions.py: R4 moves emitted as their own tools; shared-tool emission moved into `_transition_tool`
 - services/operate/toolapi/gen_util.py: `split_name`, `is_transition_tool`; shape.py: split tools keep `transitions`
 - services/operate/toolapi/check.py: `_check_split` (TAPI-TRANS-003), split verb routed to the transition recompute
-- services/blueprint/simulator/plan.py: a mapped transition resolves to its split tool
+- services/blueprint/simulator/plan.py: a mapped transition resolves to its split tool; simulated_port.py: per-transition lookup keyed on `transitions`, not the name suffix
 - tests: new test_r4_transition_split.py (6 tests), contracts/tests/test_tool_api_r4_split.py (2), one simulator test; old tests updated where they read R4 moves from the shared tool (tool count 88 to 91, `sales_invoice.transition` now R3 and agent-creatable, the R4 tool still `permission_denied` for agents in the call service)
 - contracts/tool-api.md (0.5.0, sections 1.1 and 3), contracts/README.md, contracts/tests/test_tool_api_draft_discard.py (version check accepts 0.4.1 or later)
 
 ## Tests
-Tests first: the 6 new toolapi tests and the simulator test failed before the code. `services/operate/tests` 3259 passed, 13 skipped; `services/blueprint/tests` 4476 passed; `evals/tests` 611 passed, 22 xfailed; `contracts/tests` 1337 passed; `services/operate/tests/toolapi` 1198 passed.
+Tests first: the 6 new toolapi tests and the simulator test failed before the code. `services/operate/tests` 3259 passed, 13 skipped; `services/blueprint/tests` 4476 passed; `evals/tests` 611 passed, 22 xfailed; `contracts/tests` 1337 passed; `services/operate/tests/toolapi` 1198 passed; discovery 821, control-plane 1494, gateway 145 passed. Not run: web/app (its tools.json fixture is static, not generated).
 
 ## Decisions
 - ADR-0128 (Proposed): name `<entity>.transition_<id>`, R4 only, shared tool omitted when every move is R4, enum check added.

@@ -43,7 +43,7 @@ class SimulatedPort:
     # ---- helpers ------------------------------------------------------------------------------------------------
     def _risk_roles(self, tool: dict, args: dict):
         risk, roles = tool.get("risk_class"), (tool.get("requires") or {}).get("roles") or []
-        if tool["name"].endswith(".transition"):
+        if "transitions" in tool:  # the shared tool or a split R4 tool (Q-104)
             tr = [t for t in tool.get("transitions") or [] if t.get("id") == args.get("transition_id")]
             if len(tr) != 1:
                 return None, []

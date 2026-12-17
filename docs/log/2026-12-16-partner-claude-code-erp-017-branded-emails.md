@@ -149,3 +149,4 @@ Fix for Eldon line-by-line item 8/14 (Option B: refuse =? and link-check display
 - This also does Eldon's optional link check on the display name that fix round 3 listed as not done.
 - **Correction:** the fix round 3 line above first said Claude Sonnet 5.5; it was built by Claude Opus 5.5 (as its commit says). Corrected in place, since this is this PR's own session log.
 - **Tests:** `test_erp_017_branded_emails.py` 38 tests, OK (was 35): encoded words (plain, full-width, mark-split) refused, links refused, normal Arabic and English names and bare hosts such as `noon.com` still pass. The two refusal tests failed before the fix.
+- 2026-12-17 ~17:15Z (partner coordinator 176, Claude Opus 5.5, advisor Opus 5.5): ERP-017 row text records Eldon's line-by-line item 7 condition for the sending slice (amount and currency come straight from the posted invoice), as he asked, on this PR.

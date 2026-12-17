@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Card, Select, Spinner, Table } from '../../ui';
+import { Alert, Button, Card, Select, Spinner, Table, VisuallyHidden } from '../../ui';
 import { failureOf, type ListFailure } from '../../lib/liveData';
 import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
@@ -102,6 +102,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const [attempt, setAttempt] = useState(0);
   const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
+  const [refreshed, setRefreshed] = useState(false);
+  const byRefresh = useRef(false); // the next answer follows a Refresh click
   const periodId = useId();
 
   useEffect(() => {
@@ -122,12 +124,17 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     if (!selected || !p) return;
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
+    setRefreshed(false);
     runReport(port, selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
-      if (live) setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
+      if (!live) return;
+      setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
+      setRefreshed(a.ok && byRefresh.current);
+      byRefresh.current = false;
     });
     return () => { live = false; };
   }, [port, selected, period, periods, currency, attempt]);
 
+  const busy = (state.kind === 'loading' && periods.length > 0) || !selected;
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
 
   const body = () => {
@@ -178,8 +185,22 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
               <Select id={periodId} label={t('controls.period')} value={period} onChange={(e) => setPeriod(e.target.value)}>
                 {periods.map((p) => <option key={p.period} value={p.period}>{periodText(p.period, locale)}</option>)}
               </Select>
+              {/* No stream surface for these figures yet (contract report-routes.md section 6): read again on demand. */}
+              {/* aria-disabled, not disabled: a native disabled button drops keyboard focus to the page. */}
+              <Button
+                variant="secondary"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  byRefresh.current = true;
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                {t('controls.refresh')}
+              </Button>
             </div>
             {body()}
+            {refreshed ? <VisuallyHidden role="status">{t('state.refreshed')}</VisuallyHidden> : null}
           </div>
         </div>
       )}

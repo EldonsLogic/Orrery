@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -32,7 +33,9 @@ from gateway import (  # noqa: E402
     ProviderNotReached,
     ProviderResponse,
     RegionalBudgetStores,
+    TransportFailure,
 )
+from gateway.router import MAX_NESTING_DEPTH, MAX_REQUEST_BYTES  # noqa: E402
 
 # Synthetic rates, not real prices: one micro-USD per token on `mid`, two on `frontier`.
 RATES = {"mid": ModelRate(tier="mid", input_micro_usd_per_mtok=1_000_000, output_micro_usd_per_mtok=1_000_000),
@@ -111,6 +114,14 @@ def _ok(inp: int = 1, out: int = 1, seen: list | None = None):
             seen.append((route.model_id, req.max_output_tokens))
         return ProviderResponse(output=f"ok:{route.model_id}", input_tokens=inp, output_tokens=out)
     return run
+
+
+def _nested(depth: int) -> list:
+    """A list nested `depth` containers deep: `[]` is depth 1."""
+    value: list = []
+    for _ in range(depth - 1):
+        value = [value]
+    return value
 
 
 def _req(payload="", inp: int = 1, out: int = 1, **kw) -> ModelCallRequest:
@@ -238,17 +249,42 @@ class InputBoundTests(unittest.TestCase):
         self.assertEqual(store.reserved, [(len(canonical) + 3 * 4 + 10, len(canonical) + 3 * 4 + 10)])
 
     def test_unmeasurable_or_oversized_input_is_refused_before_reserving(self) -> None:
-        deep: list = []
-        for _ in range(100_000):  # too deep to serialize
-            deep = [deep]
-        for payload in ("x" * (1024 * 1024 + 1), "\ud800", {"k": object()}, deep, {1: "a", "b": 2}):
-            with self.subTest(kind=type(payload).__name__):
+        # Fix round 2 (item 15): one level over the explicit cap, not a depth only the interpreter refuses.
+        deep = _nested(MAX_NESTING_DEPTH + 1)
+        cycle: dict = {}
+        cycle["self"] = cycle
+        for payload in ("x" * (MAX_REQUEST_BYTES + 1), b"x" * (MAX_REQUEST_BYTES + 1), "\ud800", {"k": object()},
+                        deep, {"k": deep}, cycle, {1: "a", "b": 2}):
+            with self.subTest(kind=type(payload).__name__, size=len(payload)):
                 seen: list = []
                 store = RecordingStore()
                 with self.assertRaises(ModelCallRefused) as err:
                     _router(_meter(), store, _ok(seen=seen)).execute(_ctx(), _req(payload=payload))
                 self.assertEqual((err.exception.code, err.exception.reason), ("invalid_request", "schema"))
                 self.assertEqual((seen, store.reserved), ([], []))
+
+    def test_a_payload_nested_exactly_to_the_cap_is_measured(self) -> None:
+        store = RecordingStore()
+        payload = _nested(MAX_NESTING_DEPTH)
+        size = len(json.dumps(payload, separators=(",", ":")).encode())
+        _router(_meter(), store, _ok()).execute(_ctx(), _req(payload=payload, inp=1, out=10))
+        self.assertEqual(store.reserved, [(size + 10, size + 10)])
+
+    # Fix round 2 (item 5): an oversized str is refused on its length, before a byte of it is encoded.
+    def test_an_oversized_str_is_refused_before_it_is_encoded(self) -> None:
+        encoded: list = []
+
+        class Text(str):
+            def encode(self, *args, **kw):
+                encoded.append(len(self))
+                return super().encode(*args, **kw)
+
+        for router in (_router(_meter(), RecordingStore(), _ok()),
+                       MeteredGatewayRouter(meter=_meter(), routes={"mid": MID_A}, transport=_ok())):
+            with self.subTest(regional=router._caller_required), self.assertRaises(ModelCallRefused) as err:
+                router.execute(_ctx(), _req(payload=Text("x" * (MAX_REQUEST_BYTES + 1))))
+            self.assertEqual((err.exception.code, err.exception.reason), ("invalid_request", "schema"))
+        self.assertEqual(encoded, [])
 
     def test_a_regional_router_needs_the_framing_allowance(self) -> None:
         with self.assertRaises(ValueError):
@@ -345,6 +381,21 @@ class FixRound1Tests(unittest.TestCase):
         router = MeteredGatewayRouter(meter=_meter(), routes={"mid": MID_A}, transport=_ok())
         self.assertEqual(router.execute(_ctx(), _req(payload={"amount": Decimal("1.5")})).output, "ok:synthetic-mid-a")
 
+    # Fix round 2 (Fable r2 Low): a value whose `__str__` raises on the lenient path is `schema`, not a raw error.
+    def test_a_payload_whose_str_raises_is_refused_on_a_default_router(self) -> None:
+        class Broken:
+            def __str__(self) -> str:
+                raise RuntimeError("synthetic")
+
+        events: list = []
+        seen: list = []
+        router = MeteredGatewayRouter(meter=_meter(events), routes={"mid": MID_A}, transport=_ok(seen=seen))
+        with self.assertRaises(ModelCallRefused) as err:
+            router.execute(_ctx(), _req(payload={"k": Broken()}))
+        self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
+                         ("invalid_request", "schema", True))
+        self.assertEqual((seen, events), ([], []))
+
     # L6: the size check stops at the limit instead of building the whole body first.
     def test_the_size_check_stops_at_the_limit(self) -> None:
         touched: list = []
@@ -422,6 +473,36 @@ class FixRound1Tests(unittest.TestCase):
         self.assertFalse(STORE_FAILURES.is_latched(meter.budget_store))
         with self.assertRaises(BudgetRefusedError):  # with `enforce_budget` it still refuses, nothing recorded
             meter.record_call(_ctx(), self._usage(60))
+        self.assertEqual(len(events), 1)
+
+    # Fix round 2 (item 2): one missing layer does not drop the charge on the layers that resolve.
+    def test_unenforced_spend_charges_every_layer_that_resolves(self) -> None:
+        from gateway import BudgetLayer, Spend
+        from gateway.budget_store import STORE_FAILURES
+        cap = BudgetPolicy(max_cost_micro_usd=1000, max_total_tokens=1000)
+        events: list = []
+        meter = GatewayMeter(price_book=PriceBook(tier_rates=RATES), default_budget=cap,
+                             event_sink=events.append,
+                             required_layers=frozenset({"platform", "tenant", "session"}))  # no session policy
+        meter.set_platform_budget(cap)
+        store = meter.budget_store
+        self._latch_cleanup(store)
+        ctx = _ctx(actor_kind="user", actor_id="u_1", token_id="tok_secret_sentinel", agent_id=None, run_id=None)
+        with self.assertLogs("gateway.metering", level="WARNING") as logs:
+            meter.record_call(ctx, self._usage(60), enforce_budget=False)
+        self.assertEqual(len(events), 1)
+        platform = BudgetLayer(kind="platform", layer_id="platform", policy=cap)
+        tenant = BudgetLayer(kind="tenant", layer_id="t_a", policy=cap)
+        for layer in (platform, tenant):
+            with self.subTest(layer=layer.kind):
+                self.assertEqual(store.headroom("t_a", (layer,)), Spend(940, 940))
+        self.assertFalse(STORE_FAILURES.is_latched(store))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("layer=session reason=policy_missing", logs.output[0])
+        self.assertNotIn("tok_secret_sentinel", "".join(logs.output))
+        with self.assertRaises(BudgetRefusedError) as err:  # with `enforce_budget` it still refuses
+            meter.record_call(ctx, self._usage(60))
+        self.assertEqual((err.exception.reason, err.exception.scope), ("policy_missing", "session"))
         self.assertEqual(len(events), 1)
 
     # M4 (c): a failed store write after the event latches the store.
@@ -596,7 +677,7 @@ class FallbackTests(unittest.TestCase):
 
     def test_only_a_transport_failure_falls_back(self) -> None:
         # Fix round 1 (H1): contract section 7 and ADR-0053 decision 3. Any other error is charged once and ends.
-        from gateway.router import TransportFailure
+        # `TransportFailure` comes from the package export (fix round 2), which PLT-009 adapters import.
 
         class ProviderRefusal(Exception):
             pass
@@ -673,6 +754,31 @@ class FallbackTests(unittest.TestCase):
             _router(meter, store, self._chain_transport({"synthetic-mid-a": TimeoutError()}, seen),
                     routes={"mid": (MID_A, unpriced)})
         self.assertEqual((seen, store.reserved, events), ([], [], []))
+
+    # Fix round 2 (item 5): a non-transport failure ends `chain_exhausted` (the contract's closed reason for
+    # `model_unavailable`), charged once and never sent to another entry.
+    def test_a_non_transport_failure_ends_chain_exhausted_without_a_retry(self) -> None:
+        for error in (TypeError("adapter bug"), PermissionError("provider 403")):
+            with self.subTest(error=type(error).__name__):
+                events: list = []
+                seen: list = []
+                router = _router(_meter(events), RecordingStore(), self._chain_transport(
+                    {"synthetic-mid-a": error, "synthetic-mid-b": ProviderResponse("ok", 1, 1)}, seen),
+                    routes={"mid": (MID_A, MID_B)})
+                with self.assertRaises(ModelCallRefused) as err:
+                    router.execute(_ctx(), _req(inp=5, out=5))
+                self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
+                                 ("model_unavailable", "chain_exhausted", False))
+                self.assertIs(err.exception.__cause__, error)
+                self.assertFalse(getattr(err.exception, "retryable", False))
+                self.assertEqual((seen, len(events)), (["synthetic-mid-a"], 1))
+
+    def test_transport_failure_is_exported_for_adapters(self) -> None:
+        import gateway
+        from gateway.router import ProviderNotReached as RouterNotReached, TransportFailure as RouterFailure
+        self.assertIs(gateway.TransportFailure, RouterFailure)
+        self.assertIn("TransportFailure", gateway.__all__)
+        self.assertTrue(issubclass(RouterNotReached, gateway.TransportFailure))
 
     def test_a_weaker_fallback_entry_is_rejected(self) -> None:
         small = ModelRoute(tier="small", model_id="synthetic-small", provider="synthetic")

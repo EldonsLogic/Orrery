@@ -552,6 +552,17 @@ class GatewayMeter:
         the id is `policy_missing`. Any other layer is applied only when a policy exists for it. The session id is
         the verified `session_id` only, never the body's `correlation_id`.
         """
+        layers, missing = self._resolve_layers(ctx)
+        if missing:
+            kind, reason = missing[0]
+            detail = "has no id in the verified context" if reason == "layer_unbound" else "has no policy"
+            raise BudgetRefusedError(f"{kind} budget layer {detail}", reason=reason, scope=kind,
+                                     tenant_id=ctx.tenant_id)
+        return layers
+
+    def _resolve_layers(self, ctx: GatewayContext) -> tuple[tuple[BudgetLayer, ...], tuple[tuple[str, str], ...]]:
+        """Every layer that resolves, and each configured layer that does not as (kind, reason), outermost first.
+        `budget_layers` refuses on the first missing one; unenforced spend in `record_call` charges the rest."""
         tid = ctx.tenant_id
         with self._lock:
             candidates = (
@@ -564,18 +575,18 @@ class GatewayMeter:
             )
             configured = {kind for kind, tenants in self._configured.items() if tid in tenants}
         layers: list[BudgetLayer] = []
+        missing: list[tuple[str, str]] = []
         for kind, layer_id, policy in candidates:
             required = kind in self._required_layers or kind in configured
             if required and layer_id is None:
-                raise BudgetRefusedError(f"{kind} budget layer has no id in the verified context",
-                                         reason="layer_unbound", scope=kind, tenant_id=tid)
+                missing.append((kind, "layer_unbound"))
+                continue
             if policy is None:
                 if required:
-                    raise BudgetRefusedError(f"{kind} budget layer has no policy",
-                                             reason="policy_missing", scope=kind, tenant_id=tid)
+                    missing.append((kind, "policy_missing"))
                 continue
             layers.append(BudgetLayer(kind=kind, layer_id=layer_id, policy=policy))
-        return tuple(layers)
+        return tuple(layers), tuple(missing)
 
     def _effective_tenant_budget(self, tenant_id: str) -> BudgetPolicy | None:
         return self._tenant_budgets.get(tenant_id, self._default_budget)
@@ -769,8 +780,9 @@ class GatewayMeter:
 
         Without `enforce_budget` the spend already happened, so the event is always written. A store problem (the
         store already latched, or a failed store write) latches it with an `UnsettledCharge` (`commit`) for an
-        operator instead of raising. A configuration gap (`policy_missing`, `layer_unbound`) is logged and the
-        spend stays off the store's layers: latching would refuse every tenant on a shared store over one tenant's
+        operator instead of raising. A configuration gap (`policy_missing`, `layer_unbound`) is logged per missing
+        layer and the spend is charged on every layer that resolves (platform and tenant included); only the
+        missing layer stays off the store: latching would refuse every tenant on a shared store over one tenant's
         configuration. With `enforce_budget` all of these refuse before anything is recorded, except a failed store
         write after the event, which latches and refuses.
         """
@@ -791,14 +803,14 @@ class GatewayMeter:
 
         store, layers, hold, unplaced = self._budget_store, (), None, False
         if charge_store and (cost.cost_micro_usd or cost.total_tokens):
-            try:
+            if enforce_budget:
                 layers = self.budget_layers(ctx)  # outside self._lock, which it takes
-            except BudgetRefusedError as exc:
-                if enforce_budget:
-                    raise
-                # FAIL-OPEN for the store: the spend is metered but not on the store's layers. Ids only, no text.
-                _log.warning("unenforced spend not on the budget store: tenant=%s reason=%s", ctx.tenant_id,
-                             exc.reason)
+            else:
+                layers, missing = self._resolve_layers(ctx)
+                for kind, reason in missing:
+                    # FAIL-OPEN for this layer only: every layer that resolves is still charged. Ids only, no text.
+                    _log.warning("unenforced spend not on budget layer: tenant=%s layer=%s reason=%s",
+                                 ctx.tenant_id, kind, reason)
             if layers and STORE_FAILURES.is_latched(store):
                 if enforce_budget:
                     raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",

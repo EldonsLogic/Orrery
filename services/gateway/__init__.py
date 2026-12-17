@@ -51,6 +51,7 @@ from .router import (
     ModelRoute,
     ProviderNotReached,
     ProviderResponse,
+    TransportFailure,
 )
 from .ulid import UlidGenerator, is_valid_ulid
 
@@ -95,6 +96,7 @@ __all__ = [
     "TOKENS_PER_MTOK",
     "TenantContextError",
     "TenantUsageSummary",
+    "TransportFailure",
     "UlidGenerator",
     "UsageTotals",
     "VALID_TIERS",

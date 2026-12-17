@@ -55,7 +55,23 @@ class TransportFailure(Exception):
     """A transport failure that allows a fallback (contract section 7, ADR-0053 decision 3): a timeout, a connection
     error, a provider 5xx, 429 or overload. `TimeoutError` and `ConnectionError` count as well. Any other exception
     from a transport (a provider refusal, a filter block, a schema failure, a bug) never falls back: the attempt is
-    charged once and the call ends `model_unavailable`."""
+    charged once and the call ends `model_unavailable`/`chain_exhausted`, released `false`, never re-sent.
+
+    Adapter mapping rule (PLT-009 transports): the router recognises only this class, its subclass
+    `ProviderNotReached`, and the built-in `TimeoutError` and `ConnectionError`. An adapter must catch its HTTP
+    library's own exception classes and its provider's status codes and raise one of these `from` the original:
+    nothing written yet (for example `ConnectionRefusedError` on connect, or a 429 or overload answered before the
+    request was accepted) raises `ProviderNotReached`, which releases the hold; a timeout or connection loss after
+    the request may have been sent (for example an HTTP client's read timeout), a 5xx, or a 429 or overload after
+    acceptance raises `TransportFailure`, which is charged at the hold. Anything else (a 4xx refusal, a filter
+    block, a reply that fails the schema) must not be raised as either class.
+
+    An unmapped exception that subclasses the built-in `ConnectionError` or `TimeoutError` (a raw
+    `ConnectionRefusedError` included) still falls back, but is charged at the hold and never released: so a refused
+    connect must be mapped to `ProviderNotReached`. Any other unmapped class ends the call without fallback (fails
+    closed, costs availability only). httpx 0.29.0 (checked locally 2026-12-18): `httpx.ReadTimeout` and
+    `httpx.ConnectError` derive from `httpx.TransportError`, not from the built-ins, so an httpx adapter must map
+    them."""
 
 
 class ProviderNotReached(TransportFailure):
@@ -69,6 +85,9 @@ _log = logging.getLogger(__name__)
 
 
 MAX_REQUEST_BYTES = 1024 * 1024  # contract section 2: 1 MiB on the canonical unescaped UTF-8 form
+# Contract section 2: "nesting too deep to serialize" is `schema`. Counted in JSON containers (a dict, list or
+# tuple): a bare list is depth 1. Explicit, so the refusal never depends on the interpreter's recursion limit.
+MAX_NESTING_DEPTH = 100
 MAX_OUTPUT_TOKENS = 32000
 MAX_ATTEMPTS = 3  # contract section 7
 _TIER_RANK = {"small": 0, "mid": 1, "frontier": 2}
@@ -117,7 +136,8 @@ def _input_bound(payload: Any, per_item: int, strict: bool = True) -> int:
     wrappers and delimiters, and tool specs resolved from the release manifest. Framing is counted per item of a
     top-level `blocks` or `tools` list only; any other shape gets one allowance. `strict=False` (a default router
     with no framing allowance, validation only) writes values JSON cannot hold with `str`, as the Operate port's own
-    estimate does, so only the 1 MiB limit and lone surrogates refuse there.
+    estimate does, so only the 1 MiB limit, lone surrogates, nesting deeper than `MAX_NESTING_DEPTH` (a cycle
+    included) and a value whose `str` raises refuse there.
     """
     body = dataclasses.asdict(payload) if dataclasses.is_dataclass(payload) and not isinstance(payload, type) \
         else payload
@@ -128,6 +148,7 @@ def _input_bound(payload: Any, per_item: int, strict: bool = True) -> int:
     elif isinstance(body, str):
         size = len(body.encode("utf-8"))  # strict: a lone surrogate raises
     else:
+        _check_shape(body)
         # Encoded piece by piece, so an oversized body stops at the limit instead of being built whole first.
         encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
                                    default=None if strict else str)
@@ -142,6 +163,30 @@ def _input_bound(payload: Any, per_item: int, strict: bool = True) -> int:
     if isinstance(body, Mapping):
         items = max(1, sum(len(body[k]) for k in ("blocks", "tools") if isinstance(body.get(k), (list, tuple))))
     return size + items * per_item
+
+
+def _check_shape(body: Any) -> None:
+    """Refuses a body nested deeper than `MAX_NESTING_DEPTH` (a cycle included) before it is encoded. The walk is
+    iterative and descends only where the JSON encoder does (dict, list, tuple). It stops once it has seen more
+    values than `MAX_REQUEST_BYTES`: each JSON value is at least one byte, so that body is too large anyway."""
+    stack = [(body, 1)]
+    seen = 0
+    while stack:
+        value, depth = stack.pop()
+        seen += 1
+        if seen > MAX_REQUEST_BYTES:
+            raise ValueError("request too large")
+        if isinstance(value, dict):
+            children = value.values()
+        elif isinstance(value, (list, tuple)):
+            children = value
+        else:
+            continue
+        if depth > MAX_NESTING_DEPTH:
+            raise ValueError("request nested too deep")
+        if seen + len(stack) + len(children) > MAX_REQUEST_BYTES:  # bounds the walk's own memory too
+            raise ValueError("request too large")
+        stack.extend((child, depth + 1) for child in children)
 
 
 def _is_count(value: object, low: int) -> bool:
@@ -451,9 +496,15 @@ class MeteredGatewayRouter:
             out_high, out_low = _output_limits(request)
             in_bound = request.estimated_input_tokens
             if request.tier != "code":  # `code` is never a model
-                # Always checked (1 MiB, lone surrogates); the hold uses the bound only once a framing allowance is
-                # set. FAIL-OPEN on a default router without one: its hold stays the caller's estimate.
-                bound = _input_bound(request.payload, self._framing or 0, strict=self._framing is not None)
+                # Always checked (1 MiB, lone surrogates, nesting depth); the hold uses the bound only once a
+                # framing allowance is set. FAIL-OPEN on a default router without one: its hold stays the caller's
+                # estimate.
+                try:
+                    bound = _input_bound(request.payload, self._framing or 0, strict=self._framing is not None)
+                except Exception as exc:
+                    # Any failure to measure the payload is `schema`, never a raw exception (a `__str__` that
+                    # raises on a default router's lenient path, a dataclass field that cannot be copied).
+                    raise _invalid("schema") from exc
                 if self._framing is not None:
                     in_bound = max(in_bound, bound)
             planned = [self._usage(request, ctx, route.model_id, route.tier, in_bound, out_high, 0, 0)

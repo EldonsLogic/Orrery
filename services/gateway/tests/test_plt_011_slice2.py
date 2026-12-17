@@ -6,6 +6,7 @@ docs/architecture/model-gateway.md sections 3.2 and 3.3.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 import sys
@@ -77,12 +78,31 @@ def _meter(events: list | None = None, tenant_policy: BudgetPolicy = BIG) -> Gat
     return meter
 
 
+def _caller_of(ctx: GatewayContext) -> dict:
+    """The body `caller` that matches a verified context (contract section 2)."""
+    ids = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
+           "thread_id", "correlation_id")
+    caller = {k: getattr(ctx, k) for k in ids if getattr(ctx, k) is not None}
+    caller["role_ids"] = list(ctx.role_ids)
+    return caller
+
+
+class _AutoCallerRouter(MeteredGatewayRouter):
+    """Test helper (#818 fix round 1, M1): a regional router requires the body `caller`; tests about other rules
+    send the one that matches their context. The caller rules themselves use the plain router."""
+
+    def execute(self, ctx, request, **kw):
+        if request.caller is None:
+            request = dataclasses.replace(request, caller=_caller_of(ctx))
+        return super().execute(ctx, request, **kw)
+
+
 def _router(meter: GatewayMeter, store: LocalBudgetStore, transport, *, routes=None, framing: int = 0,
-            **kw) -> MeteredGatewayRouter:
-    return MeteredGatewayRouter(meter=meter, routes=routes or {"mid": MID_A}, transport=transport,
-                                budget_stores=RegionalBudgetStores({"r1": store}, lambda t: "r1"), hold_ttl_s=60,
-                                max_attempt_timeout_s=10, alert_sink=lambda alert: None,
-                                input_framing_tokens=framing, **kw)
+            auto_caller: bool = True, **kw) -> MeteredGatewayRouter:
+    cls = _AutoCallerRouter if auto_caller else MeteredGatewayRouter
+    return cls(meter=meter, routes=routes or {"mid": MID_A}, transport=transport,
+               budget_stores=RegionalBudgetStores({"r1": store}, lambda t: "r1"), hold_ttl_s=60,
+               max_attempt_timeout_s=10, alert_sink=lambda alert: None, input_framing_tokens=framing, **kw)
 
 
 def _ok(inp: int = 1, out: int = 1, seen: list | None = None):
@@ -143,13 +163,40 @@ class CallerMismatchTests(unittest.TestCase):
     def test_token_id_is_required_for_a_user_and_forbidden_otherwise(self) -> None:
         user = dict(actor_kind="user", actor_id="m_1", agent_id=None, run_id=None)
         self._refused(_ctx(**user), _req(caller=_caller(**user)))
-        self._refused(_ctx(token_id="tok_9"), _req(caller=_caller(token_id="tok_9")))
+        self._refused(_ctx(), _req(caller=_caller(token_id="tok_9")))
+        # Fix round 1 (L8): a verified context carries `token_id` only for a user actor.
+        from gateway import TenantContextError
+        with self.assertRaises(TenantContextError):
+            _ctx(token_id="tok_9")
+
+    def test_a_user_context_without_a_token_id_is_refused_on_a_regional_router(self) -> None:
+        # Fix round 1 (L8): the required body `caller` must carry the user's token id and match the context.
+        self._refused(_ctx(actor_kind="user", actor_id="m_1", agent_id=None, run_id=None), _req())
+
+    def test_a_regional_router_requires_the_body_caller(self) -> None:
+        # Fix round 1 (M1): `caller` is required (contract section 2); a regional router refuses it missing.
+        events: list = []
+        seen: list = []
+        store = RecordingStore()
+        router = _router(_meter(events), store, _ok(seen=seen), auto_caller=False)
+        with self.assertRaises(ModelCallRefused) as err:
+            router.execute(_ctx(), _req())
+        self.assertEqual((err.exception.code, err.exception.reason), ("invalid_request", "schema"))
+        self.assertEqual((seen, store.reserved, events), ([], [], []))
 
     def test_the_body_agent_id_must_match_the_run_token(self) -> None:
         self._refused(_ctx(), _req(agent_id="agent_y"))
-        # No run token in the context (the Operate port today): the body value stays an event-only fallback.
-        router = _router(_meter(), RecordingStore(), _ok())
-        router.execute(_ctx(agent_id=None, run_id=None), _req(agent_id="agent_y"))
+        # No run token in the context (the Operate port today, a default router with no body caller): the body
+        # value stays an event-only fallback.
+        events: list = []
+        MeteredGatewayRouter(meter=_meter(events), routes={"mid": MID_A}, transport=_ok()).execute(
+            _ctx(agent_id=None, run_id=None), _req(agent_id="agent_y"))
+        self.assertEqual(events[0]["data"]["agent_id"], "agent_y")
+
+    def test_the_body_agent_id_must_match_the_body_caller(self) -> None:
+        # Fix round 1 (L1): no run token, a caller that matches the context, and a different body `agent_id`.
+        ctx = _ctx(agent_id=None, run_id=None)
+        self._refused(ctx, _req(agent_id="agent_y", caller=_caller(agent_id=None, run_id=None)))
 
     def test_mismatch_comes_before_any_budget_refusal(self) -> None:
         events: list = []
@@ -265,6 +312,154 @@ class DirectRecordCallTests(unittest.TestCase):
         meter = _meter()
         MeteredGatewayRouter(meter=meter, routes={"mid": MID_A}, transport=_ok(3, 4)).execute(_ctx(), _req())
         self.assertEqual(meter.budget_store.attribution("t_a").committed_by_agent["ag_1"].tokens, 7)
+
+
+class FixRound1Tests(unittest.TestCase):
+    """#818 round-1 review (Claude Fable 5.2): M1, M3, M4 (a) to (d), L2, L6 and the `_finish` template."""
+
+    def _usage(self, tokens: int):
+        from gateway import CallUsage
+        return CallUsage(model_id="synthetic-mid-a", tier="mid", purpose="agent", input_tokens=tokens,
+                         output_tokens=0)
+
+    def _latch_cleanup(self, store) -> None:
+        from gateway.budget_store import STORE_FAILURES
+        self.addCleanup(STORE_FAILURES.clear, store)  # the latch is process-wide, keyed by id(store)
+
+    # M1: a default router still refuses what the contract calls `schema`.
+    def test_a_default_router_refuses_oversized_or_surrogate_input(self) -> None:
+        for payload in ("x" * (1024 * 1024 + 1), "\ud800", {"k": "\udc00"}, ["y" * (1024 * 1024)]):
+            with self.subTest(kind=type(payload).__name__):
+                events: list = []
+                seen: list = []
+                router = MeteredGatewayRouter(meter=_meter(events), routes={"mid": MID_A}, transport=_ok(seen=seen))
+                with self.assertRaises(ModelCallRefused) as err:
+                    router.execute(_ctx(), _req(payload=payload))
+                self.assertEqual((err.exception.code, err.exception.reason), ("invalid_request", "schema"))
+                self.assertEqual((seen, events), ([], []))
+
+    def test_a_default_router_still_serves_values_json_cannot_hold(self) -> None:
+        # The Operate port's payload may carry such values (its own estimate uses `str`); only a regional router,
+        # which measures the hold, refuses them (InputBoundTests).
+        from decimal import Decimal
+        router = MeteredGatewayRouter(meter=_meter(), routes={"mid": MID_A}, transport=_ok())
+        self.assertEqual(router.execute(_ctx(), _req(payload={"amount": Decimal("1.5")})).output, "ok:synthetic-mid-a")
+
+    # L6: the size check stops at the limit instead of building the whole body first.
+    def test_the_size_check_stops_at_the_limit(self) -> None:
+        touched: list = []
+
+        class Late:
+            def __str__(self) -> str:
+                touched.append(1)
+                return "late"
+
+        router = MeteredGatewayRouter(meter=_meter(), routes={"mid": MID_A}, transport=_ok())
+        with self.assertRaises(ModelCallRefused):
+            router.execute(_ctx(), _req(payload=["y" * (1024 * 1024 + 1), Late()]))
+        self.assertEqual(touched, [])
+
+    # L2: `code` is never a model, so its payload is not bounded or held.
+    def test_a_code_call_is_not_bounded_by_its_payload(self) -> None:
+        store = RecordingStore()
+        code = ModelRoute(tier="code", model_id="synthetic-code", provider="synthetic")
+        router = _router(_meter(), store, _ok(0, 0), routes={"code": code}, framing=4)
+        router.execute(_ctx(), ModelCallRequest(tier="code", purpose="agent", payload="x" * 100))
+        self.assertEqual(store.reserved, [])
+
+    # M4 (d) and the `_finish` template: a charged attempt is metered at the lowered limit it was held at.
+    def _lowered(self, transport) -> tuple[list, RecordingStore]:
+        events: list = []
+        store = RecordingStore()
+        router = _router(_meter(events, tenant_policy=BudgetPolicy(max_cost_micro_usd=410)), store, transport)
+        with self.assertRaises(ModelCallRefused) as err:
+            router.execute(_ctx(), _req(payload="x" * 100, max_output_tokens=1000, min_output_tokens=100))
+        self.assertFalse(err.exception.reservation_released)
+        return events, store
+
+    def test_a_charged_timeout_is_metered_at_the_lowered_limit(self) -> None:
+        def timeout(route, req, ctx):
+            raise TimeoutError()
+
+        events, store = self._lowered(timeout)
+        self.assertEqual(len(events), 1)
+        self.assertEqual((events[0]["data"]["output_tokens"], events[0]["data"]["cost_micro_usd"]), (310, 410))
+        self.assertEqual(store.attribution("t_a").committed_by_agent["ag_1"].cost_micro_usd, 410)
+
+    def test_an_unusable_reply_is_metered_at_the_lowered_limit(self) -> None:
+        events, store = self._lowered(lambda route, req, ctx: ProviderResponse("x", -1, 1))  # negative usage
+        self.assertEqual(len(events), 1)
+        self.assertEqual((events[0]["data"]["output_tokens"], events[0]["data"]["cost_micro_usd"]), (310, 410))
+        self.assertEqual(store.attribution("t_a").committed_by_agent["ag_1"].cost_micro_usd, 410)
+
+    # M3: without `enforce_budget` the spend already happened, so its event is never dropped.
+    def test_unenforced_spend_on_a_latched_store_is_still_metered(self) -> None:
+        from gateway.budget_store import STORE_FAILURES, UnsettledCharge
+        events: list = []
+        meter = _meter(events)
+        self._latch_cleanup(meter.budget_store)
+        STORE_FAILURES.latch(meter.budget_store, UnsettledCharge("commit", "t_a", None, 1, 1, None, None, None))
+        # M4 (b): with `enforce_budget` the latch refuses before anything is recorded.
+        with self.assertRaises(BudgetRefusedError) as err:
+            meter.record_call(_ctx(), self._usage(60))
+        self.assertEqual(err.exception.reason, "meter_unavailable")
+        self.assertEqual(events, [])
+        meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
+        self.assertEqual(len(events), 1)
+        self.assertEqual([c.tokens for c in STORE_FAILURES.unsettled(meter.budget_store)], [1, 60])
+
+    def test_unenforced_spend_with_an_unresolvable_layer_is_still_metered(self) -> None:
+        from gateway.budget_store import STORE_FAILURES
+        events: list = []
+        meter = GatewayMeter(price_book=PriceBook(tier_rates=RATES), event_sink=events.append,
+                             required_layers=frozenset({"platform", "tenant"}))  # no policies: policy_missing
+        self._latch_cleanup(meter.budget_store)
+        with self.assertLogs("gateway.metering", level="WARNING") as logs:
+            meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
+        self.assertEqual(len(events), 1)
+        self.assertIn("reason=policy_missing", logs.output[0])
+        # A configuration gap is not a store failure: the shared store is not latched for every tenant.
+        self.assertFalse(STORE_FAILURES.is_latched(meter.budget_store))
+        with self.assertRaises(BudgetRefusedError):  # with `enforce_budget` it still refuses, nothing recorded
+            meter.record_call(_ctx(), self._usage(60))
+        self.assertEqual(len(events), 1)
+
+    # M4 (c): a failed store write after the event latches the store.
+    def test_a_failed_store_write_latches_the_store(self) -> None:
+        from gateway.budget_store import STORE_FAILURES
+        for enforce in (True, False):
+            with self.subTest(enforce=enforce):
+                events: list = []
+                meter = _meter(events)
+                store = meter.budget_store
+                self._latch_cleanup(store)
+
+                def broken(*args, **kw):
+                    raise ConnectionError("write lost")
+
+                store.commit = broken
+                store.charge_unreserved = broken
+                if enforce:
+                    with self.assertRaises(BudgetRefusedError) as err:
+                        meter.record_call(_ctx(), self._usage(60))
+                    self.assertFalse(err.exception.reservation_released)
+                else:
+                    meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
+                self.assertEqual(len(events), 1)
+                self.assertTrue(STORE_FAILURES.is_latched(store))
+                self.assertEqual([(c.stage, c.tokens) for c in STORE_FAILURES.unsettled(store)], [("commit", 60)])
+
+    # M4 (a): the store hold is released when the meter's own check refuses.
+    def test_the_store_hold_is_released_when_the_meter_check_refuses(self) -> None:
+        events: list = []
+        meter = _meter(events, tenant_policy=BudgetPolicy(max_cost_micro_usd=100))
+        meter.record_call(_ctx(), self._usage(60), charge_store=False)  # the meter's ledger knows 60, the store 0
+        from gateway import BudgetExceededError
+        with self.assertRaises(BudgetExceededError):
+            meter.record_call(_ctx(), self._usage(60))  # the store holds 60, the ledger refuses 120 > 100
+        attribution = meter.budget_store.attribution("t_a")
+        self.assertEqual(sum(v.tokens for v in attribution.held_by_agent.values()), 0)
+        self.assertEqual(len(events), 1)
 
 
 class OutputLimitTests(unittest.TestCase):
@@ -385,15 +580,77 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
 
     def test_the_chain_is_at_most_three_attempts(self) -> None:
+        # Fix round 1 (L5): a longer chain is refused when the router is built, not cut silently.
+        four = {"mid": tuple(ModelRoute(tier="mid", model_id=f"m{i}", provider="synthetic") for i in range(4))}
+        with self.assertRaises(ValueError):
+            _router(_meter(), RecordingStore(), _ok(), routes=four)
         seen: list = []
-        routes = {"mid": tuple(ModelRoute(tier="mid", model_id=f"m{i}", provider="synthetic") for i in range(4))}
+        three = {"mid": four["mid"][:3]}
         router = _router(_meter(), RecordingStore(),
-                         self._chain_transport({f"m{i}": ProviderNotReached() for i in range(4)}, seen), routes=routes)
+                         self._chain_transport({f"m{i}": ProviderNotReached() for i in range(3)}, seen), routes=three)
         with self.assertRaises(ModelCallRefused) as err:
             router.execute(_ctx(), _req())
         self.assertEqual((err.exception.code, err.exception.reason), ("model_unavailable", "chain_exhausted"))
         self.assertTrue(err.exception.reservation_released)
         self.assertEqual(seen, ["m0", "m1", "m2"])
+
+    def test_only_a_transport_failure_falls_back(self) -> None:
+        # Fix round 1 (H1): contract section 7 and ADR-0053 decision 3. Any other error is charged once and ends.
+        from gateway.router import TransportFailure
+
+        class ProviderRefusal(Exception):
+            pass
+
+        chain = {"mid": (MID_A, MID_B, FRONTIER)}
+        for error in (ValueError("bad"), ProviderRefusal(), RuntimeError("bug")):
+            with self.subTest(error=type(error).__name__):
+                events: list = []
+                seen: list = []
+                store = RecordingStore()
+                router = _router(_meter(events), store, self._chain_transport(
+                    {"synthetic-mid-a": error, "synthetic-mid-b": ProviderResponse("ok", 1, 1),
+                     "synthetic-frontier": ProviderResponse("ok", 1, 1)}, seen), routes=chain)
+                with self.assertRaises(ModelCallRefused) as err:
+                    router.execute(_ctx(), _req(inp=5, out=5))
+                self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
+                                 ("model_unavailable", "chain_exhausted", False))
+                self.assertEqual(seen, ["synthetic-mid-a"])
+                self.assertEqual(len(events), 1)
+                self.assertEqual(store.attribution("t_a").committed_by_agent["ag_1"].tokens, 10)
+                self.assertEqual(store.held_tokens(), 0)
+        for error in (TransportFailure(), ConnectionResetError(), TimeoutError()):
+            with self.subTest(error=type(error).__name__):
+                seen = []
+                router = _router(_meter(), RecordingStore(), self._chain_transport(
+                    {"synthetic-mid-a": error, "synthetic-mid-b": ProviderResponse("ok", 1, 1)}, seen),
+                    routes={"mid": (MID_A, MID_B)})
+                self.assertEqual(router.execute(_ctx(), _req(inp=5, out=5)).attempts, 2)
+
+    def test_attempts_share_the_call_id_and_have_their_own_event_ids(self) -> None:
+        # Fix round 1 (L3): documented, not changed; an attempt number lands with `fallback_from` logging.
+        events: list = []
+        router = _router(_meter(events), RecordingStore(), self._chain_transport(
+            {"synthetic-mid-a": TimeoutError(), "synthetic-mid-b": ProviderResponse("ok", 3, 4)}, []),
+            routes={"mid": (MID_A, MID_B)})
+        router.execute(_ctx(), _req(inp=5, out=5), call_id="call_1")
+        self.assertEqual(len({e["event_id"] for e in events}), 2)
+        self.assertEqual(router._meter.calls_for_tenant("t_a")[0].call_id, "call_1")
+        self.assertEqual(router._meter.calls_for_tenant("t_a")[1].call_id, "call_1")
+
+    def test_a_failed_release_is_logged(self) -> None:
+        # Fix round 1 (L7): fails closed (the hold stays until its TTL), and an operator sees it.
+        class NoRelease(RecordingStore):
+            def release(self, hold_id, *, tenant_id):
+                raise ConnectionError("store down")
+
+        store = NoRelease()
+        router = _router(_meter(), store, self._chain_transport(
+            {"synthetic-mid-a": ProviderNotReached(), "synthetic-mid-b": ProviderResponse("ok", 1, 1)}, []),
+            routes={"mid": (MID_A, MID_B)})
+        with self.assertLogs("gateway.router", level="WARNING") as logs:
+            router.execute(_ctx(), _req(inp=5, out=5))
+        self.assertIn("release failed", logs.output[0])
+        self.assertEqual(store.held_tokens(), 10)  # the first hold still counts against the caps
 
     def test_an_exhausted_chain_with_a_charged_attempt_reports_the_charge(self) -> None:
         router = _router(_meter(), RecordingStore(), self._chain_transport(
@@ -411,10 +668,10 @@ class FallbackTests(unittest.TestCase):
         meter = GatewayMeter(price_book=PriceBook(tier_rates={"mid": RATES["mid"]}), default_budget=BIG,
                              event_sink=events.append, required_layers=frozenset({"platform", "tenant"}))
         meter.set_platform_budget(BIG)
-        router = _router(meter, store, self._chain_transport({"synthetic-mid-a": TimeoutError()}, seen),
-                         routes={"mid": (MID_A, unpriced)})
-        with self.assertRaises(KeyError):
-            router.execute(_ctx(), _req())
+        # Fix round 1 (L4): refused when the router is built, not per call.
+        with self.assertRaises(ValueError):
+            _router(meter, store, self._chain_transport({"synthetic-mid-a": TimeoutError()}, seen),
+                    routes={"mid": (MID_A, unpriced)})
         self.assertEqual((seen, store.reserved, events), ([], [], []))
 
     def test_a_weaker_fallback_entry_is_rejected(self) -> None:

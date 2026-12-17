@@ -4,6 +4,7 @@ Contract: contracts/model-call.md section 6; design: docs/architecture/model-gat
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 import sys
 import threading
@@ -90,12 +91,31 @@ def _regional_meter(events: list | None = None, **kw) -> GatewayMeter:
     return meter
 
 
+def _caller_of(ctx: GatewayContext) -> dict:
+    """The body `caller` that matches a verified context (contract section 2)."""
+    ids = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
+           "thread_id", "correlation_id")
+    caller = {k: getattr(ctx, k) for k in ids if getattr(ctx, k) is not None}
+    caller["role_ids"] = list(ctx.role_ids)
+    return caller
+
+
+class _AutoCallerRouter(MeteredGatewayRouter):
+    """Test helper (#818 fix round 1, M1): a regional router requires the body `caller`; tests about other rules
+    send the one that matches their context. The caller rules themselves use the plain router."""
+
+    def execute(self, ctx, request, **kw):
+        if request.caller is None:
+            request = dataclasses.replace(request, caller=_caller_of(ctx))
+        return super().execute(ctx, request, **kw)
+
+
 def _regional(meter: GatewayMeter, store, transport, *, region_of=lambda t: "r1", alerts: list | None = None,
               **kw) -> MeteredGatewayRouter:
-    return MeteredGatewayRouter(meter=meter, routes=ROUTES, transport=transport,
-                                budget_stores=RegionalBudgetStores({"r1": store}, region_of), hold_ttl_s=60,
-                                max_attempt_timeout_s=10, input_framing_tokens=0,
-                                alert_sink=alerts.append if alerts is not None else (lambda alert: None), **kw)
+    return _AutoCallerRouter(meter=meter, routes=ROUTES, transport=transport,
+                             budget_stores=RegionalBudgetStores({"r1": store}, region_of), hold_ttl_s=60,
+                             max_attempt_timeout_s=10, input_framing_tokens=0,
+                             alert_sink=alerts.append if alerts is not None else (lambda alert: None), **kw)
 
 
 class LocalStoreTests(unittest.TestCase):
@@ -559,10 +579,13 @@ class FixRound1RouterTests(unittest.TestCase):
             (_req(5, 5), "c" * 257),
         ]
         for request, call_id in bad:
+            # #818 fix round 1: the regional router compares the required body `caller` first, so an empty body
+            # `agent_id` (no run token, none in the caller) is now refused as `caller_mismatch`.
+            reason = "caller_mismatch" if request.agent_id == "" else "schema"
             with self.subTest(request=request, call_id=call_id), self.assertRaises(ModelCallRefused) as err:
                 router.execute(_ctx(), request, call_id=call_id)
             self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
-                             ("invalid_request", "schema", True))
+                             ("invalid_request", reason, True))
         self.assertEqual((calls, events), ([], []))
         self.assertEqual(store.attribution("t_a").held_by_agent, {})
 

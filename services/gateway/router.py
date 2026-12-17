@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 import json
+import logging
 import threading
 import time
 from typing import Any, Callable, Mapping, Sequence
@@ -50,10 +51,21 @@ class ModelCallRefused(GatewayMeteringError):
         self.reservation_released = reservation_released
 
 
-class ProviderNotReached(Exception):
+class TransportFailure(Exception):
+    """A transport failure that allows a fallback (contract section 7, ADR-0053 decision 3): a timeout, a connection
+    error, a provider 5xx, 429 or overload. `TimeoutError` and `ConnectionError` count as well. Any other exception
+    from a transport (a provider refusal, a filter block, a schema failure, a bug) never falls back: the attempt is
+    charged once and the call ends `model_unavailable`."""
+
+
+class ProviderNotReached(TransportFailure):
     """Raised by a transport only when the provider certainly received nothing (connection refused before the
     request was written, a 429 or overload answered before acceptance). Only this error releases the hold; any other
     transport error may follow a send and is charged at the hold (contract section 6.3)."""
+
+
+_FALLBACK_ERRORS = (TransportFailure, TimeoutError, ConnectionError)
+_log = logging.getLogger(__name__)
 
 
 MAX_REQUEST_BYTES = 1024 * 1024  # contract section 2: 1 MiB on the canonical unescaped UTF-8 form
@@ -70,7 +82,7 @@ def _invalid(reason: str) -> ModelCallRefused:
     return ModelCallRefused("invalid request", code="invalid_request", reason=reason, reservation_released=True)
 
 
-def _check_caller(request: "ModelCallRequest", ctx: GatewayContext) -> None:
+def _check_caller(request: "ModelCallRequest", ctx: GatewayContext, required: bool) -> None:
     """The body is only compared with the verified principal (contract section 1 rule 2): any difference, or an id
     on one side only, is `caller_mismatch`. `correlation_id` is the one field taken from the body, so not compared."""
     run_token = ctx.agent_id is not None or ctx.run_id is not None
@@ -78,7 +90,11 @@ def _check_caller(request: "ModelCallRequest", ctx: GatewayContext) -> None:
         raise _invalid("caller_mismatch")
     caller = request.caller
     if caller is None:
-        return  # PLT-025 callers send no body caller; the context is the only identity
+        if required:
+            raise _invalid("schema")  # the contract requires `caller` (section 2)
+        # FAIL-OPEN on a default router: PLT-025 and Operate callers send no body caller, so the context is the
+        # only identity and nothing is compared (nor is a user context without `token_id` noticed).
+        return
     if not isinstance(caller, Mapping) or not set(caller) <= _CALLER_KEYS:
         raise _invalid("schema")
     roles = caller.get("role_ids", ())
@@ -92,23 +108,40 @@ def _check_caller(request: "ModelCallRequest", ctx: GatewayContext) -> None:
         raise _invalid("caller_mismatch")
 
 
-def _input_bound(payload: Any, per_item: int) -> int:
+def _input_bound(payload: Any, per_item: int, strict: bool = True) -> int:
     """UTF-8 bytes of the canonical payload plus a framing allowance per block and per tool (contract section 6.1).
-    No token is shorter than one byte for a byte-level tokenizer (UNVERIFIED per provider, checked at admission)."""
+    No token is shorter than one byte for a byte-level tokenizer (UNVERIFIED per provider, checked at admission).
+
+    What it covers: the request `payload` only. Not yet counted (left until the gateway assembles the prompt
+    itself): platform and tenant blocks resolved from `prompt_version`, content resolved by reference, data
+    wrappers and delimiters, and tool specs resolved from the release manifest. Framing is counted per item of a
+    top-level `blocks` or `tools` list only; any other shape gets one allowance. `strict=False` (a default router
+    with no framing allowance, validation only) writes values JSON cannot hold with `str`, as the Operate port's own
+    estimate does, so only the 1 MiB limit and lone surrogates refuse there.
+    """
     body = dataclasses.asdict(payload) if dataclasses.is_dataclass(payload) and not isinstance(payload, type) \
         else payload
+    if isinstance(body, (bytes, str)) and len(body) > MAX_REQUEST_BYTES:
+        raise ValueError("request too large")  # a str has at least one UTF-8 byte per character
     if isinstance(body, bytes):
-        data = body
+        size = len(body)
+    elif isinstance(body, str):
+        size = len(body.encode("utf-8"))  # strict: a lone surrogate raises
     else:
-        text = body if isinstance(body, str) else json.dumps(body, sort_keys=True, ensure_ascii=False,
-                                                              separators=(",", ":"), allow_nan=False)
-        data = text.encode("utf-8")  # strict: a lone surrogate raises
-    if len(data) > MAX_REQUEST_BYTES:
+        # Encoded piece by piece, so an oversized body stops at the limit instead of being built whole first.
+        encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                                   default=None if strict else str)
+        size = 0
+        for chunk in encoder.iterencode(body):
+            size += len(chunk.encode("utf-8"))
+            if size > MAX_REQUEST_BYTES:
+                break
+    if size > MAX_REQUEST_BYTES:
         raise ValueError("request too large")
     items = 1
     if isinstance(body, Mapping):
         items = max(1, sum(len(body[k]) for k in ("blocks", "tools") if isinstance(body.get(k), (list, tuple))))
-    return len(data) + items * per_item
+    return size + items * per_item
 
 
 def _is_count(value: object, low: int) -> bool:
@@ -232,6 +265,13 @@ class MeteredGatewayRouter:
                     e.tier != "code" if tier == "code" else _TIER_RANK.get(e.tier, -1) < _TIER_RANK.get(tier, 99))
                     for e in entries):
                 raise ValueError(f"route chain for tier {tier!r} is empty or has a weaker entry")
+            if len(entries) > MAX_ATTEMPTS:
+                raise ValueError(f"route chain for tier {tier!r} is longer than {MAX_ATTEMPTS} attempts")
+            for entry in entries:  # an unpriced entry fails at start, not per call (each call prices again)
+                try:
+                    meter.price_book.resolve(entry.model_id, entry.tier)
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(f"route chain for tier {tier!r} has an unpriced entry") from exc
             self._routes[tier] = entries
         self._transport = transport
         if input_framing_tokens is not None and (not isinstance(input_framing_tokens, int)
@@ -259,6 +299,8 @@ class MeteredGatewayRouter:
         # The byte bound applies once a framing allowance is configured, always on a regional router. A default
         # router without one keeps the PLT-025 caller estimate (the Operate port and its tests, Eldon's lane).
         self._framing = input_framing_tokens
+        # A regional router requires the body `caller` (contract section 2); a default router does not (fail-open).
+        self._caller_required = budget_stores is not None
         self._alert_sink = alert_sink
         self._undelivered: list[OverrunAlert] = []  # alerts with no sink, or whose sink failed
         self._undelivered_lock = threading.Lock()
@@ -395,7 +437,7 @@ class MeteredGatewayRouter:
         *,
         call_id: str | None = None,
     ) -> ModelCallResult:
-        chain = self._chain_for(request.tier)[:MAX_ATTEMPTS]
+        chain = self._chain_for(request.tier)
         # Every entry is priced before anything is reserved: an unpriced fallback entry must not surface after an
         # earlier attempt was charged, hiding the charge (contract 6.5).
         rates = [self._meter.price_book.resolve(route.model_id, route.tier) for route in chain]
@@ -405,11 +447,15 @@ class MeteredGatewayRouter:
         try:
             if call_id:
                 _require_short_str("call_id", call_id)
-            _check_caller(request, ctx)
+            _check_caller(request, ctx, self._caller_required)
             out_high, out_low = _output_limits(request)
             in_bound = request.estimated_input_tokens
-            if request.tier != "code" and self._framing is not None:  # `code` is never a model
-                in_bound = max(in_bound, _input_bound(request.payload, self._framing))
+            if request.tier != "code":  # `code` is never a model
+                # Always checked (1 MiB, lone surrogates); the hold uses the bound only once a framing allowance is
+                # set. FAIL-OPEN on a default router without one: its hold stays the caller's estimate.
+                bound = _input_bound(request.payload, self._framing or 0, strict=self._framing is not None)
+                if self._framing is not None:
+                    in_bound = max(in_bound, bound)
             planned = [self._usage(request, ctx, route.model_id, route.tier, in_bound, out_high, 0, 0)
                        for route in chain]
         except ModelCallRefused:
@@ -435,20 +481,28 @@ class MeteredGatewayRouter:
                     try:
                         store.release(hold.hold_id, tenant_id=ctx.tenant_id)
                     except Exception:
-                        pass  # the TTL sweep still ends it
+                        # Fails closed (the hold over-counts until its TTL; a default router has none, so it stays
+                        # until an operator releases it). Logged with ids only, no caller text.
+                        _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
                 continue  # nothing was sent: fall back (contract section 7)
-            except Exception:
+            except Exception as exc:
                 # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched and its
                 # hold stays open until `release` or the TTL sweep ends it (counted against the caps meanwhile).
                 if hold is None:
                     raise
                 # The request may have reached the provider (a timeout or reset after send): charge the hold and
-                # meter it once (contract section 6.3), no content, then fall back.
+                # meter it once (contract section 6.3), no content. Every attempt's event shares the call's
+                # `call_id` and has its own `event_id`; an attempt number lands with `fallback_from` logging.
                 self._settle(ctx, store, dataclasses.replace(template, output_tokens=out_limit,
                                                              latency_ms=_elapsed_ms(t0)), call_id,
                              cost=hold.cost_micro_usd, tokens=hold.tokens, hold=hold, layers=layers)
                 charged = True
-                continue
+                if isinstance(exc, _FALLBACK_ERRORS):
+                    continue  # a transport failure: fall back (contract section 7)
+                # Not a transport failure (a provider refusal, a filter block, a schema failure, a bug): never
+                # re-sent to another entry (ADR-0053 decision 3).
+                raise ModelCallRefused("model call failed", code="model_unavailable", reason="chain_exhausted",
+                                       reservation_released=False) from exc
             return self._finish(ctx, request, route, resp, call_id, t0, hold, store, layers,
                                 dataclasses.replace(template, output_tokens=out_limit), attempt)
         raise ModelCallRefused("model chain exhausted", code="model_unavailable", reason="chain_exhausted",

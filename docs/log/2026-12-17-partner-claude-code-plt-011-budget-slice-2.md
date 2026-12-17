@@ -113,3 +113,53 @@ Not measured.
 
 ## Next step
 Coordinator: commit, push, open the PR (Tier 3 proposed) and ask for the RULES 42 security review by a different model. Then the left items above, and the slice 1 founder questions.
+
+## Fix round 1
+Round-1 RULES 42 review on PR #818 at b2c473c2 by Claude Fable 5.2 (same family, different model): CHANGES-grade, with 1 High, 4 Medium and 8 Low findings. Fixed by an implementation sub-agent (Opus 5.5) in the same worktree. Every finding is fixed in this PR (RULES 53). Paths touched: `router.py`, `metering.py` and the two PLT-011 test files. `budget_store.py` did not need a change.
+
+**A correction to the text above.** "Open questions for the founders" says that each item there "fails closed or takes the narrower choice". Two do not, and both are fail-open on a **default** router (the one the Operate port uses):
+- **A missing body `caller` is not checked**, so a user context with no `token_id` goes unnoticed too.
+- **The byte bound is not used for the hold** when no framing allowance is set. The hold stays the caller's estimate, and resolved content is not counted on any router (M2 below).
+
+A regional router now closes the first gap. The default router keeps both gaps until the Operate port sends a body `caller` and the framing allowance is set (Eldon's lane).
+
+| Finding | Fix | Test (failing first: against b2c473c2, or by mutation) |
+|---|---|---|
+| H1: fallback ran on any exception | New `TransportFailure` in `router.py`, which `ProviderNotReached` now subclasses. Only `TransportFailure`, `TimeoutError` or `ConnectionError` falls back. Any other exception charges the hold once, meters it once, and ends the call `model_unavailable`/`chain_exhausted`, released `false`. The call is never re-sent. With no hold (a `code` call) the exception is raised again, as before. | `test_only_a_transport_failure_falls_back`: on b2c473c2 with only a stub `TransportFailure` class added, the ValueError, provider-refusal and RuntimeError subtests failed (`ModelCallRefused not raised`: the call fell back to the next entry and was served). |
+| M1: fail-open defaults described as fail closed | The wording is corrected here and in PR body v2. A regional router now refuses a missing body `caller` (`schema`). Every router checks the 1 MiB limit and lone surrogates; this was small and broke no Operate test. A default router without an allowance validates leniently (values JSON cannot hold are written with `str`, as the Operate port's own estimate does) and keeps the caller's estimate as the hold. | `test_a_regional_router_requires_the_body_caller` and `test_a_default_router_refuses_oversized_or_surrogate_input`: both failed on b2c473c2. `test_a_default_router_still_serves_values_json_cannot_hold`. |
+| M2: the bound covers `payload` only | Documented in the `_input_bound` docstring and under "What is left". Content resolved from `prompt_version` or by reference, data wrappers and resolved tool specs are not counted. Framing is counted per item of a top-level `blocks`/`tools` list only; any other shape gets one allowance. The gateway does not assemble the prompt yet, so no shape is guessed. | Documentation only. |
+| M3: `record_call(enforce_budget=False)` could drop the event | Without `enforce_budget` the event is always written. A store problem (a store already latched, or a failed store write) latches it with an `UnsettledCharge("commit")`, and nothing is raised. A configuration gap (`policy_missing`, `layer_unbound`) is logged as a warning (tenant id and reason only) and the spend stays off the store's layers. This is fail-open for the store, chosen because a latch would refuse every tenant on a shared store over one tenant's configuration (the slice 1 `HoldNotFound` precedent). With `enforce_budget`, behaviour is unchanged. Only `services/gateway/__main__.py` calls it this way. | `test_unenforced_spend_on_a_latched_store_is_still_metered` and `test_unenforced_spend_with_an_unresolvable_layer_is_still_metered`: both errored on b2c473c2. |
+| M4(a): release of the store hold when the meter's check refuses | The code was right; a test is added. | `test_the_store_hold_is_released_when_the_meter_check_refuses`: the mutation is killed. |
+| M4(b): the latch check in `record_call` | Test added. | `test_unenforced_spend_on_a_latched_store_is_still_metered` (first half): the mutation is killed. |
+| M4(c): a failed store write latches | Test added for both modes. | `test_a_failed_store_write_latches_the_store`: the mutation is killed (and the `enforce=False` subtest failed on b2c473c2). |
+| M4(d), and the `_finish` template (`router.py:453` at b2c473c2) | Tests added. | `test_a_charged_timeout_is_metered_at_the_lowered_limit` and `test_an_unusable_reply_is_metered_at_the_lowered_limit` (310 tokens, 410 micro-USD, equal to the store commit): both mutations are killed. |
+| L1: body `agent_id` against `caller.agent_id` | Test added. | `test_the_body_agent_id_must_match_the_body_caller`: the mutation is killed. |
+| L2: `code` skips the bound | Test added. | `test_a_code_call_is_not_bounded_by_its_payload`: the mutation is killed. |
+| L3: attempts share `call_id` | Documented, not changed. Every attempt's event has its own `event_id`; an attempt number lands with `fallback_from` logging. | `test_attempts_share_the_call_id_and_have_their_own_event_ids`. |
+| L4: an unpriced entry raised a raw `KeyError` per call | Every chain entry is priced in `__init__`; an unpriced one raises `ValueError` there. Each call still prices again. | `test_an_unpriced_fallback_entry_refuses_before_anything_is_charged` (changed on purpose): failed on b2c473c2. |
+| L5: a chain over 3 was cut silently | Refused in `__init__`. | `test_the_chain_is_at_most_three_attempts` (changed on purpose): failed on b2c473c2. |
+| L6: the whole body was serialized before the 1 MiB check | A `str` or `bytes` over the limit in characters is refused before it is encoded. A structure is encoded piece by piece (`JSONEncoder.iterencode`, same settings) and stops at the limit. | `test_the_size_check_stops_at_the_limit`: the mutation (no early stop) is killed. On b2c473c2 it failed only because a default router had no check at all. The existing canonical-bytes test still passes. Cost (local, one run): about 0.2 ms for a typical 8 KB payload (0.07 ms with one-shot `json.dumps`), and about 4.4 ms near 1 MiB (4.9 ms one-shot). The usual case is slower, and the oversize case is bounded. |
+| L7: a failed release was swallowed | Logged as a warning (`gateway.router`, tenant and hold id only). It still fails closed: the hold counts until its TTL, or, on a default router, until an operator releases it. It is not latched, because one failed release would refuse every tenant. | `test_a_failed_release_is_logged`: failed on b2c473c2. |
+| L8: a user context without `token_id` | The contract makes `token_id` required for a user and forbidden for any other kind. `GatewayContext` now refuses a `token_id` on a non-user actor. A user without one is refused on a regional router through the required `caller`. A default router still accepts one (fail-open), because `services/operate/runtime/gateway_port.py` builds exactly that context (Eldon's lane). | `test_token_id_is_required_for_a_user_and_forbidden_otherwise` (changed on purpose: it failed on b2c473c2) and `test_a_user_context_without_a_token_id_is_refused_on_a_regional_router`. |
+
+**Existing tests changed on purpose.**
+- Both test files now build regional routers through `_AutoCallerRouter`, a test helper that sends the body `caller` matching the context when a test sends none. The caller rules themselves are tested on the plain router.
+- `test_bad_fields_are_refused_before_anything_is_reserved_or_sent`: an empty body `agent_id` is now `caller_mismatch`, not `schema`, because the caller is compared first.
+- `test_the_body_agent_id_must_match_the_run_token`: the event-only fallback case now runs on a default router, the Operate case.
+- The 4-entry chain test, the unpriced-entry test and the `token_id` test are described in the table.
+
+**Mutation check.** 20 mutations were applied one at a time in a scratch copy outside the repo, and both PLT-011 test files were run each time. All 20 were killed: M4(a) to (d), the `_finish` template, L1, L2, H1, the required caller, validation on the default router, strict mode on a regional router, M3 (the latched store, plus three for the configuration gap: latching, the warning, and raising), and L4 to L8.
+
+**Correction to "Left for later" above.** That section says no new class needs exporting. That is no longer true: `TransportFailure` (`router.py`) should be added to `services/gateway/__init__.py` and `__all__`, and that file is outside this task. Until then, a PLT-009 transport imports it from `gateway.router`.
+
+**Checks.**
+- CI command in the uv environment: 268 tests OK, 1 expected failure.
+- Operate `test_trace_gateway.py` and `test_review_fixes.py` (pytest, read-only): 20 passed. These are the only Operate tests that import the gateway, checked with a grep over all `.py` files including `conftest.py`.
+- `compileall services/gateway`: OK.
+- `check_repo_hygiene.py`: OK.
+
+**Size.** Against d670a6b1, about 380 added and 80 removed non-test lines.
+
+**Founder question 5** (Fable: it needs an entry before merge). This task could not edit `docs/open-questions.md`. The exact entry text is in the coordinator's result file for the coordinator to add.
+
+**Review during the fix.** Advisor (Opus-class), 2 calls: one before the approach, one before done.

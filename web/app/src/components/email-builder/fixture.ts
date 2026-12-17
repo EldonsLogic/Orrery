@@ -147,6 +147,17 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   return out;
 }
 
+/** Puts a copy of the block at `at` (fresh id, own data) right after it; at the limit or out of range nothing changes. */
+export function duplicateBlock(list: readonly Block[], at: number): Block[] {
+  const src = list[at];
+  if (!src || list.length >= MAX_BLOCKS) return [...list];
+  const prefix = src.type;
+  let n = 1;
+  while (list.some((b) => b.id === `${prefix}_${n}`)) n += 1;
+  const copy = { ...structuredClone(src), id: `${prefix}_${n}` } as Block;
+  return [...list.slice(0, at + 1), copy, ...list.slice(at + 1)];
+}
+
 // The schema's own patterns (`headerText`, `httpsLink`); a test compares them with contracts/blueprint.schema.json.
 export const controlChars = '[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]';
 export const hiddenChars = '[\\u00ad\\u200b\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff]';

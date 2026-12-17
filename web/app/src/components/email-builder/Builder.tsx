@@ -12,7 +12,7 @@ import { Field } from '../../ui/Field';
 import { segmentsFor, type Labels } from '../marketing/fixture';
 import { EmailPreview } from './EmailPreview';
 import {
-  blockTypes, dateProblem, gapAt, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, resolveBlock, saudiNow,
+  blockTypes, dateProblem, duplicateBlock, gapAt, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, resolveBlock, saudiNow,
   savedBlocks, sendWindows, subjectTest, textStyleList, timeInWindow, toneList,
   type Block, type BlockType, type Lang, type SendPlan, type Template, type TextStyle, type Tone, type Variant,
 } from './fixture';
@@ -146,6 +146,16 @@ export function Builder({
     if (selected === b.id) setSelected(null);
     setAnnouncement(t('blocks.removed', { name: name(b) }));
   };
+  const duplicate = (at: number) => {
+    if (blocks.length >= MAX_BLOCKS) return;
+    const b = blocks[at]!;
+    const next = duplicateBlock(blocks, at);
+    const copy = next[at + 1]!;
+    refocus.current = { id: copy.id, control: 'name' };
+    setBlocks(next);
+    setSelected(copy.id);
+    setAnnouncement(t('blocks.duplicated', { name: name(b), position: at + 2, total: next.length }));
+  };
   const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
     issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
 
@@ -272,6 +282,8 @@ export function Builder({
                       onClick={() => move(i, i - 1, 'up')}><Icon name="arrowUp" /></button>
                     <button type="button" data-control="down" className={styles.tool} disabled={i === blocks.length - 1}
                       aria-label={t('blocks.down', { name: name(b) })} onClick={() => move(i, i + 1, 'down')}><Icon name="arrowDown" /></button>
+                    <button type="button" className={styles.tool} disabled={blocks.length >= MAX_BLOCKS}
+                      aria-label={t('blocks.duplicate', { name: name(b) })} onClick={() => duplicate(i)}><Icon name="copy" /></button>
                     <button type="button" className={styles.tool} disabled={blocks.length === 1} aria-label={t('blocks.remove', { name: name(b) })}
                       onClick={() => remove(i)}><Icon name="close" /></button>
                   </span>

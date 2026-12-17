@@ -2679,6 +2679,8 @@
       "up": "نقل للأعلى: {name}",
       "down": "نقل للأسفل: {name}",
       "remove": "حذف: {name}",
+      "duplicate": "تكرار: {name}",
+      "duplicated": "نُسخت الكتلة «{name}» في الموضع {position} من {total}",
       "moved": "انتقلت الكتلة «{name}» إلى الموضع {position} من {total}",
       "removed": "حُذفت الكتلة «{name}»"
     },

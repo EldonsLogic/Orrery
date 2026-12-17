@@ -124,3 +124,4 @@ Built by Claude Opus 5.5, advisor Opus 5.5 (2 calls).
 - Item 18/19, not done here: the by-hand run of `sec-004-live-isolation.yml` on this branch is left for the partner's coordinator.
 - L3: a refreshed PR description is drafted for the coordinator to post.
 - L2 (the future deploy job names the headless target) is proposed for a follow-up plan row, not this PR. The partner's coordinator records the row and asks Eldon to object if he disagrees.
+- Item 18/19 follow-up: the by-hand run 50111384760 was inconclusive (tenant A's `default/finished` RQ Job page full at 20 rows; the list shows one fixed page). The SEC-004 suite now deletes the reader's own finished jobs only (exact `<site>::` ids; a foreign id or another tenant's marker on the page fails as a leak; rows with this run's markers stay) and then rescans; the 20-row full-bucket refusal is unchanged. Proof waits on the next by-hand run (Opus 5.5).

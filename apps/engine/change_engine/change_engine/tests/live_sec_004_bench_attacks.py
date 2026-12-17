@@ -31,6 +31,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 import unittest
 import uuid
@@ -233,6 +234,32 @@ def assert_bucket_complete(body: bytes, what: str, page: int = RQ_PAGE) -> list:
     return rows
 
 
+def finished_rows_to_drain(body: bytes, site: str, own_marks: tuple, foreign_marks: tuple, what: str) -> list:
+    """INF-006: the ids of a FULL `finished` page that the reader may delete to see the rows behind it.
+
+    Only the reader's own jobs go: every row's id must start with exactly `<site>::` (the prefix twin's `<site>.sa::`
+    does not), and a row with any other id, or a page carrying another tenant's marker, is a leak and fails here.
+    Rows with this run's own markers stay (later tests read them by id). A page that is not full, or not a JSON data
+    page, gives no ids; `assert_bucket_complete` then decides on it as before."""
+    try:
+        rows = json.loads(body)["data"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    if not isinstance(rows, list) or len(rows) < RQ_PAGE:
+        return []
+    for mark in foreign_marks:
+        if mark.encode() in body:
+            raise AssertionError(f"{what}: tenant marker leaked into the RQ Job list")
+    ids = []
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.startswith(f"{site}::") or row.get("job_id") != name:
+            raise AssertionError(f"{what}: RQ Job list shows a job that is not {site}'s own: {name!r}")
+        if not any(mark in json.dumps(row) for mark in own_marks):
+            ids.append(name)
+    return ids
+
+
 def _should_skip_live() -> bool:
     if os.environ.get(CONTEXT_ENV):
         return False
@@ -372,9 +399,45 @@ class LiveBench(unittest.TestCase):
                 resp = cls.http("GET", path, tenant["site"], sid=sid)
                 if resp[0] != 200:
                     raise AssertionError(f"RQ Job list {queue}/{status} must answer (HTTP {resp[0]}), or the leak check is vacuous")
+                if require_complete and status == "finished":
+                    resp = cls.drain_own_finished(tenant, sid, queue, path, resp)
                 if require_complete:
                     assert_bucket_complete(resp[1], f"{tenant['site']} {queue}/{status}")
                 yield queue, status, resp
+
+    DRAIN_ROUNDS = 10  # at most 10 full pages (200 own finished jobs) are deleted per bucket
+
+    @classmethod
+    def drain_own_finished(cls, tenant, sid, queue, path, resp):
+        """INF-006: a full `finished` page hides the rows behind it (the list shows one fixed page of 20). Finished
+        jobs live 10 minutes (upstream RQ_RESULTS_TTL), and the site's own provisioning and the suite's own work can
+        leave 20 or more there. Delete the reader's OWN finished jobs (`finished_rows_to_drain`), then list again.
+        The fresh list still goes through `assert_bucket_complete`, so a bucket that stays full is inconclusive."""
+        site = tenant["site"]
+        marks = {cls.A["site"]: cls.mark_a, cls.B["site"]: cls.mark_b, cls.T["site"]: cls.mark_t}
+        own = (marks[site],) if site in marks else ()
+        foreign = tuple(m for s, m in marks.items() if s != site)
+        removed = []
+        for _ in range(cls.DRAIN_ROUNDS):
+            ids = finished_rows_to_drain(resp[1], site, own, foreign, f"{site} {queue}/finished")
+            if not ids:
+                break
+            names = {row["name"]: row.get("job_name") for row in json.loads(resp[1])["data"]}
+            for job_id in ids:
+                got = cls.http("DELETE", f"/api/resource/RQ%20Job/{quote(job_id, safe='')}", site, sid=sid)
+                if got[0] not in (200, 202):
+                    raise AssertionError(f"{site} could not delete its own finished job (HTTP {got[0]}), "
+                                         "leak check inconclusive")
+                removed.append(names.get(job_id))
+            resp = cls.http("GET", path, site, sid=sid)
+            if resp[0] != 200:
+                raise AssertionError(f"RQ Job list {queue}/finished must answer (HTTP {resp[0]}), "
+                                     "or the leak check is vacuous")
+        if removed:
+            counts = {name: removed.count(name) for name in sorted(set(removed), key=str)}
+            print(f"SEC-004 drain: {site} {queue}/finished: deleted {len(removed)} own finished jobs {counts}",
+                  file=sys.stderr)
+        return resp
 
     @classmethod
     def wait_for_rq_job_marker(cls, tenant, sid, marker, timeout=30):

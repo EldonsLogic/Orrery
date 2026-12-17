@@ -23,3 +23,8 @@ Unknown.
 
 ## Next step
 BPL-060 stays `doing`. Left, all outside a validator slice in Eldon's lane: segment member counts within the viewer's row scope and hiding counts and approval from roles outside `visibleToRoles` (no marketing component or send path exists yet; the component is BPL-059, partner's lane); the href placeholder check needs the closed non-identifier placeholder list, which the contract gives to the marketing component (BPL-059); the renderer's contrast refusal needs the renderer; server-side stamping of `modules.manufacturing.provenance` (BP-MOD-018 relies on it) has no owner location yet.
+
+## Review follow-up (Sonnet 5.5 review of #797, Lows 1 to 4)
+- Schema wording only, no behaviour or version change: the renderer's contrast refusal is owed (UNVERIFIED), the campaign rule names `modules.marketing.entities.campaign` (what BP-MOD-019 compares), the manufacturing rules say the validator emits an error (BP-MOD-017, BP-MOD-018).
+- `docs/PLAN.md` BPL-060 row no longer calls the "contract text until BPL-060" marking the work. ADR-0079 did not repeat the wording.
+- Checks: schema parses as JSON; `pytest` is not installed here so the contract tests were not run.

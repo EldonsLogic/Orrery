@@ -26,7 +26,7 @@ Slice of OPR-021 (Tier 3, tenancy and idempotency): the Tool API call service `t
 The recorded-approval store (agent R2 and tainted R1 are always refused). Audit records omit redacted arguments (hash only).
 
 ## Decisions
-- Open items of OPR-021 checked on origin/main: Q-104, Q-105, Q-108, Q-140 landed (#467, #650, #748, #611). Q-157/Q-162 wiring needs the OPR-004 compile path (OPR-004 depends on ERP-008, the partner's, todo): left. This slice does Q-613 and Q-557 only.
+- Open items of OPR-021 checked on origin/main: Q-105, Q-108, Q-140 landed (#467, #650, #748, #611). Q-104 is still open (correction after the Opus review). Q-157/Q-162 wiring needs the OPR-004 compile path (OPR-004 depends on ERP-008, the partner's, todo): left. This slice does Q-613 and Q-557 only.
 - Role and scope loading is OPR-004: an injected `Authorizer` port is called on every call and on every replay; missing or raising authorizer denies.
 
 ## Tokens or cost
@@ -34,3 +34,6 @@ Unknown.
 
 ## Next step
 Q-157/Q-162 once OPR-004 lands; ERP-041 covers the importer and adapter side of Q-557.
+
+## Review round 1 (Opus security review of #767)
+Fixed all 13 findings in this PR. Tests first: 28 of the new tests failed before the fix (red count observed), then 78 passed. Human tainted calls: tool-api.md 4.1 (lines 120-121) ignores `tainted` for humans, section 10 still refuses tainted ledger, tax and external-send writes for every caller; both are applied. Transition tools are refused as a whole until per-transition rules are enforced. Not done: durable audit spool for the final record (gateway rows).

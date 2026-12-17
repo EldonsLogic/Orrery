@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from decimal import Decimal
 import uuid
 from dataclasses import dataclass
 
@@ -58,6 +59,36 @@ def _schema_fields(tool: dict, args: dict) -> list[str]:
     return sorted({"/" + "/".join(str(x) for x in e.absolute_path) if e.absolute_path else "" for e in errs})
 
 
+def _cap(v, n=200):
+    return v if not isinstance(v, str) or len(v) <= n else v[:n] + "..."
+
+
+def _jsonable(v):
+    """Decimal to string (numbers come from code, never floats), keys to text; anything else stays and is checked."""
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def _gate(req, tool) -> bool:
+    """True when the call must stop for an approval. No approval store exists in this slice, so such a call is refused.
+    A missing or malformed approval or effects block, and any tool with transitions (their own rules, risk and
+    agent flags are not enforced here yet), count as fully gated."""
+    appr, eff = tool.get("approval"), tool.get("effects")
+    if not isinstance(appr, dict) or not isinstance(eff, dict) or "transitions" in tool:
+        return True
+    if appr.get("required") is not False or appr.get("conditional") is not False or appr.get("rules") != []:
+        return True
+    if req.agent_class and appr.get("agent_required") is not False:
+        return True
+    effects = any(eff.get(k) is not False for k in ("ledger", "tax", "external_send"))
+    return bool(req.tainted and effects)  # tool-api.md section 10, whoever the caller is
+
+
 class ToolCallService:
     def __init__(self, tools: list[dict], *, store: DedupStore, engine, authorizer, audit, clock=time.time):
         self._tools = {t["name"]: t for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str)}
@@ -83,21 +114,25 @@ class ToolCallService:
 
     def _record(self, req, tool, resp, audit_id, ahash, t0, status="done") -> dict:
         rec = {"audit_id": audit_id, "ts": t0, "tenant_id": req.tenant_id, "user_id": req.user_id,
-               "role_ids": list(req.role_ids or ()), "session_id": req.session_id, "tool": req.tool,
+               "role_ids": [_cap(x, 64) for x in list(req.role_ids or ())[:50]], "session_id": req.session_id, "tool": req.tool,
                "tool_version": (tool or {}).get("version"), "blueprint_revision": ((tool or {}).get("source") or {}).get("blueprint_revision"),
                "idempotency_key": req.idempotency_key, "arguments_hash": ahash, "status": resp["status"],
                "error_code": (resp.get("error") or {}).get("code"), "approval_id": None,
                "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed"))}
-        try:
-            self._audit.write(rec)
-        except Exception:
-            return {**_err("audit_unavailable"), "audit_id": audit_id}  # a stored effect is returned on retry with the same key
+        rec = {k: (_cap(v) if isinstance(v, str) else v) for k, v in rec.items()}
+        for attempt in (1, 2):  # one retry; a durable spool belongs to the gateway rows (ADR-0069)
+            try:
+                self._audit.write(rec)
+                break
+            except Exception:
+                if attempt == 2:
+                    return {**_err("audit_unavailable"), "audit_id": audit_id}  # a stored effect is returned on retry with the same key
         return {**resp, "audit_id": audit_id}
 
     def _audit_start(self, req, tool, audit_id, ahash) -> bool:
         try:
-            self._audit.write({"audit_id": audit_id, "ts": self._clock(), "tenant_id": req.tenant_id, "user_id": req.user_id,
-                               "tool": req.tool, "arguments_hash": ahash, "status": "started"})
+            self._audit.write({"audit_id": audit_id, "ts": self._clock(), "tenant_id": _cap(req.tenant_id), "user_id": _cap(req.user_id),
+                               "tool": _cap(req.tool), "arguments_hash": ahash, "status": "started"})
             return True
         except Exception:
             return False
@@ -110,7 +145,7 @@ class ToolCallService:
         if not isinstance(req.arguments, dict):
             return _err("invalid_arguments", fields=[""])
         ahash = self._hash(req.arguments)
-        write = tool.get("kind") in ("write", "admin")
+        write = tool.get("kind") != "read"  # missing or unknown kind is a write
         if ahash is None or (write and not (isinstance(req.idempotency_key, str) and _KEY.match(req.idempotency_key))):
             return _err("invalid_arguments", fields=["/idempotency_key" if ahash else ""])
         fields = sorted(set(_schema_fields(tool, req.arguments)) | set(quantity_violations(tool, req.arguments)))
@@ -125,9 +160,7 @@ class ToolCallService:
         risk = _RANK.get(tool.get("risk_class"), 4)  # unknown class rates as R4
         if req.agent_class and not tool.get("agent_creatable"):
             return _err("permission_denied")
-        if req.agent_class and risk >= 2:  # no recorded approval exists in this slice, so R2 and above never run for an agent
-            return _err("approval_required")
-        if req.agent_class and req.tainted and risk >= 1:  # a human caller's `tainted` is ignored (section 4.1)
+        if (req.agent_class and (risk >= 2 or (req.tainted and risk >= 1))) or _gate(req, tool):
             return _err("approval_required")
         if not self._audit_start(req, tool, audit_id, ahash):
             return _err("audit_unavailable")  # no audit record, no execution
@@ -159,7 +192,12 @@ class ToolCallService:
     def _execute(self, req, tool) -> dict:
         try:
             result = self._engine.execute(req.tenant_id, req.user_id, tool, req.arguments)
-            canonical(result)
         except Exception:
             return _err("engine_error")  # no engine text, no stack trace
+        try:
+            result = _jsonable(result)
+            canonical(result)
+        except Exception:
+            # the effect happened: never report it as a failure a retry could repeat (ADR-0069 4.2)
+            return _err("internal_error", outcome="unknown")
         return {"status": "ok", "result": result}

@@ -7,11 +7,14 @@ import re
 
 MAX_DECIMALS = 2
 _PLAIN = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,18})?$")
+EXTRA_NAMES = frozenset({"reorder_level"})  # stock thresholds compared with 2-decimal ledger quantities (not a generator change)
 _TOKENS = re.compile(r"[^a-z0-9]+")
 
 
 def is_quantity_name(name: str, schema) -> bool:
     if isinstance(schema, dict) and schema.get("x-quantity") is True:
+        return True
+    if str(name) in EXTRA_NAMES:
         return True
     return bool({"qty", "quantity", "quantities"} & set(_TOKENS.split(re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name)).lower())))
 
@@ -37,9 +40,10 @@ def quantity_violations(tool: dict, arguments) -> list[str]:
             props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
             for k, v in value.items():
                 sub = props.get(k) if isinstance(props.get(k), dict) else {}
-                if is_quantity_name(k, sub) and not isinstance(v, (dict, list)):
-                    if not _ok(v):
-                        out.append(f"{ptr}/{k}")
+                if is_quantity_name(k, sub) and not isinstance(v, dict):
+                    for i, x in ([(None, v)] if not isinstance(v, list) else enumerate(v)):
+                        if not _ok(x):
+                            out.append(f"{ptr}/{k}" + ("" if i is None else f"/{i}"))
                 else:
                     walk(v, sub, f"{ptr}/{k}")
         elif isinstance(value, list):

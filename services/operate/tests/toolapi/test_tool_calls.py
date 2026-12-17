@@ -1,4 +1,5 @@
 """OPR-021 (Q-613, Q-557): durable deduplication, quantity precision and the call service. Synthetic data."""
+import sqlite3
 import threading
 
 import pytest
@@ -15,7 +16,10 @@ def tool(name="stock_entry.create", kind="write", risk="R1", props=None, require
     props = props or {"item": {"type": "string", "pattern": "^[A-Z0-9-]{1,20}$"},
                       "qty": {"type": "string", "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,6})?$"}}
     return {"name": name, "version": 3, "kind": kind, "risk_class": risk, "idempotency": "required" if kind != "read" else "none",
-            "agent_creatable": True, "source": {"blueprint_revision": 7},
+            "agent_creatable": True,
+            "approval": {"required": False, "rule": None, "rules": [], "conditional": False, "approver_roles": [],
+                         "self_approval": False, "agent_required": False},
+            "effects": {"ledger": False, "tax": False, "external_send": False}, "source": {"blueprint_revision": 7},
             "input_schema": {"type": "object", "additionalProperties": False, "properties": props, "required": list(required)}}
 
 
@@ -144,9 +148,19 @@ def test_agent_r3_and_tainted_refused_not_executed(parts):
     assert svc.call(req(agent_class=True, idempotency_key=KEY2))["status"] == "ok"  # untainted agent R1 may run
 
 
-def test_human_caller_ignores_tainted(parts):
-    svc, eng, *_ = parts
+def test_human_tainted_plain_entity_runs(parts):
+    svc, eng, *_ = parts  # tool-api.md 4.1 (line 120-121): a human caller's tainted flag is ignored, except section 10 effects
     assert svc.call(req(agent_class=False, tainted=True))["status"] == "ok"
+
+
+@pytest.mark.parametrize("eff", ["ledger", "tax", "external_send"])
+@pytest.mark.parametrize("agent", [False, True])
+def test_tainted_on_effect_tools_refused_for_everyone(tmp_path, eff, agent):
+    t = tool()
+    t["effects"][eff] = True
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert code(svc.call(req(agent_class=agent, tainted=True))) == "approval_required" and eng.calls == []
 
 
 def test_request_defaults_are_agent_and_tainted():
@@ -261,7 +275,7 @@ def test_store_error_fails_closed(parts):
     svc, eng, auth, audit, store, *_ = parts
     store.close()
     store._path = "/nonexistent-dir/x/db"
-    assert code(svc.call(req())) in ("internal_error", "engine_error") and eng.calls == []
+    assert code(svc.call(req())) == "internal_error" and eng.calls == []
 
 
 def test_read_tool_needs_no_key_and_is_not_stored(parts):
@@ -341,5 +355,169 @@ def test_generated_quantity_fields_are_flagged_and_only_quantities():
             walk(s.get("items"))
     for t in generate_tool_api(bp).tools:
         walk(t["input_schema"])
-    assert {k for k, _, _ in flagged} == {"quantity", "min_quantity", "rejected_quantity"}
+    assert {k for k, _, _ in flagged} == {"quantity", "min_quantity", "rejected_quantity", "reorder_level"}
     assert all(ty == "string" and pat for _, ty, pat in flagged)  # no select, link or other type is caught by name
+
+
+def gated(tmp_path, **patch):
+    t = tool()
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(t.get(k), dict):
+            t[k].update(v)
+        else:
+            t[k] = v
+    eng = Engine()
+    return ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit()), eng
+
+
+@pytest.mark.parametrize("appr", [{"agent_required": True}, {"agent_required": "no"}, {"agent_required": None}])
+def test_agent_required_flag_refuses_agents_not_humans(tmp_path, appr):
+    svc, eng = gated(tmp_path, approval=appr)
+    assert code(svc.call(req(agent_class=True, tainted=False))) == "approval_required" and eng.calls == []
+    assert svc.call(req(agent_class=False, idempotency_key=KEY2))["status"] == "ok"
+
+
+@pytest.mark.parametrize("appr", [{"required": True}, {"conditional": True}, {"rules": ["r1"]}, {"required": "yes"}])
+def test_approval_required_refuses_humans(tmp_path, appr):
+    svc, eng = gated(tmp_path, approval=appr)
+    assert code(svc.call(req(agent_class=False))) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("drop", ["approval", "effects"])
+def test_missing_or_malformed_blocks_fully_gated(tmp_path, drop):
+    for bad in (None, "x", []):
+        svc, eng = gated(tmp_path, **{drop: bad})
+        assert code(svc.call(req(agent_class=False, tainted=False))) == "approval_required" and eng.calls == []
+
+
+def test_transition_tools_refused_until_rules_enforced(tmp_path):
+    svc, eng = gated(tmp_path, transitions={"approve_po": {}})
+    assert code(svc.call(req(agent_class=False, tainted=False))) == "approval_required" and eng.calls == []
+
+
+def _generated(tmp_path, name):
+    import json
+    from pathlib import Path
+    from toolapi import generate_tool_api
+    bp = json.loads((Path(__file__).resolve().parents[4] / "services/blueprint/fixtures/trading-distribution.blueprint.json").read_text())
+    t = dict({x["name"]: x for x in generate_tool_api(bp).tools}[name],
+             input_schema={"type": "object", "additionalProperties": False, "properties": {}})  # only the gate is under test
+    eng = Engine()
+    return ToolCallService([t], store=DedupStore(str(tmp_path / name)), engine=eng, authorizer=Auth(), audit=Audit()), eng
+
+
+@pytest.mark.parametrize("name,agent,tainted,expect", [
+    ("payment.create", True, False, "approval_required"),
+    ("sales_invoice.create", True, False, "approval_required"),
+    ("credit_note.submit", True, False, "approval_required"),
+    ("credit_note.submit", False, False, "approval_required"),
+    ("sales_invoice.transition", True, False, "permission_denied"),
+    ("sales_invoice.transition", False, False, "approval_required"),
+    ("sales_invoice.create", False, True, "approval_required"),
+    ("payment.create", False, True, "approval_required"),
+])
+def test_generated_tools_are_gated(tmp_path, name, agent, tainted, expect):
+    svc, eng = _generated(tmp_path, name)
+    r = svc.call(req(tool=name, arguments={}, agent_class=agent, tainted=tainted))
+    assert code(r) == expect and eng.calls == []
+
+
+@pytest.mark.parametrize("name,agent", [("customer.get", True), ("customer.get", False), ("customer.list", True),
+                                        ("credit_note.create", False)])
+def test_generated_tools_positive_control(tmp_path, name, agent):
+    svc, eng = _generated(tmp_path, name)
+    r = svc.call(req(tool=name, arguments={}, agent_class=agent, tainted=False))
+    assert r["status"] == "ok" and len(eng.calls) == 1
+
+
+@pytest.mark.parametrize("kind", [None, "Write", "update", "", 5])
+def test_unknown_kind_is_a_write(tmp_path, kind):
+    svc, eng = gated(tmp_path, kind=kind)
+    assert code(svc.call(req(agent_class=False, idempotency_key=None))) == "invalid_arguments"
+    assert svc.call(req(agent_class=False))["status"] == "ok"
+    assert svc.call(req(agent_class=False))["replayed"] is True and len(eng.calls) == 1
+
+
+def test_decimal_engine_result_is_stored_and_replayed(tmp_path):
+    from decimal import Decimal
+    svc, eng = gated(tmp_path)
+    eng.execute = lambda *a: (eng.calls.append(a), {"id": "X", "amount": Decimal("10.50")})[1]
+    a = svc.call(req(agent_class=False))
+    b = svc.call(req(agent_class=False))
+    assert a["status"] == "ok" and a["result"]["amount"] == "10.50"
+    assert b["status"] == "ok" and b["replayed"] is True and len(eng.calls) == 1
+
+
+def test_unserialisable_result_after_effect_is_unknown_outcome_not_engine_error(tmp_path):
+    svc, eng = gated(tmp_path)
+    eng.execute = lambda *a: (eng.calls.append(a), {"id": object()})[1]
+    a = svc.call(req(agent_class=False))
+    b = svc.call(req(agent_class=False))
+    assert a["status"] == "error" and a["error"]["details"].get("outcome") == "unknown" and code(a) != "engine_error"
+    assert b["replayed"] is True and len(eng.calls) == 1
+
+
+def test_expired_pending_row_is_never_resent(parts):
+    svc, eng, auth, audit, store, clock, tmp = parts
+    h = svc._hash({"item": "ITEM-1", "qty": "5.25"})
+    store.reserve("t1", "stock_entry.create", KEY, "u1", h)  # a crash left this exact call pending
+    clock.t += 10 * 24 * 3600
+    r = svc.call(req())
+    assert code(r) == "engine_error" and r["error"]["details"]["reason"] == "in_progress" and eng.calls == []
+    assert store.stuck_pending("t1") == 1
+
+
+def test_dedup_files_are_0600(tmp_path):
+    import os
+    import stat
+    path = str(tmp_path / "d.sqlite")
+    st = DedupStore(path)
+    st.reserve("t", "a.b", KEY, "u", "h")
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    os.chmod(path, 0o644)
+    DedupStore(path)  # an existing file is tightened too
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    keep = sqlite3.connect(path)  # a held connection keeps -wal and -shm on disk
+    keep.execute("PRAGMA journal_mode=WAL")
+    keep.execute("SELECT count(*) FROM dedup").fetchone()
+    for f in (path + "-wal", path + "-shm"):
+        if os.path.exists(f):
+            assert stat.S_IMODE(os.stat(f).st_mode) == 0o600, f
+    keep.close()
+
+
+def test_finish_without_row_raises(tmp_path):
+    from toolapi.dedup import DedupError
+    with pytest.raises(DedupError):
+        DedupStore(str(tmp_path / "d")).finish("t", "a.b", KEY, {"status": "ok"})
+
+
+def test_audit_caps_caller_strings(parts):
+    svc, eng, auth, audit, *_ = parts
+    svc.call(req(tool="x" * 5000, idempotency_key="y" * 5000, session_id="z" * 5000, role_ids=("r" * 5000,) * 500))
+    for r in audit.records:
+        assert len(r.get("role_ids", [])) <= 50
+        assert all(len(str(v)) <= 300 for k, v in r.items() if k != "role_ids")
+        assert all(len(x) <= 70 for x in r.get("role_ids", []))
+
+
+def test_final_audit_write_retried_once(parts):
+    svc, eng, auth, audit, *_ = parts
+    n = {"n": 0}
+    real = audit.write
+
+    def flaky(rec):
+        if rec["status"] != "started":
+            n["n"] += 1
+            if n["n"] == 1:
+                raise OSError("blip")
+        real(rec)
+    audit.write = flaky
+    assert svc.call(req())["status"] == "ok"
+
+
+def test_quantity_list_scalars_and_reorder_level():
+    t = tool()
+    assert quantity_violations(t, {"quantities": ["1.239", "2"]}) == ["/quantities/0"]
+    assert quantity_violations(t, {"reorder_level": "1.239"}) == ["/reorder_level"]
+    assert quantity_violations(t, {"reorder_level": "1.23"}) == []

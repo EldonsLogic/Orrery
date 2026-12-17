@@ -9,6 +9,7 @@ results are business data at rest, so the file path belongs on the tenant's own 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -26,10 +27,21 @@ class DedupStore:
             raise ValueError("ttl_s must be an integer of at least 24 hours")
         self._path, self._ttl, self._clock = path, ttl_s, clock
         self._lock = threading.Lock()
-        with self._conn() as c:
+        if path != ":memory:":
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))  # business data at rest: owner only, WAL and SHM inherit it
+                os.chmod(path, 0o600)  # also tightens a file that already exists
+            except OSError as e:
+                raise DedupError(type(e).__name__) from None
+        c = self._conn()
+        try:
             c.execute("CREATE TABLE IF NOT EXISTS dedup (tenant TEXT NOT NULL, tool TEXT NOT NULL, key TEXT NOT NULL, "
                       "subject TEXT NOT NULL, input_hash TEXT NOT NULL, state TEXT NOT NULL, result TEXT, "
                       "expires REAL NOT NULL, PRIMARY KEY (tenant, tool, key))")
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None
+        finally:
+            c.close()
 
     def _conn(self):
         try:
@@ -51,7 +63,8 @@ class DedupStore:
                 c = self._conn()
                 try:
                     c.execute("BEGIN IMMEDIATE")
-                    c.execute("DELETE FROM dedup WHERE expires <= ?", (now,))
+                    # done rows only: a pending row is an unknown outcome and is never forgotten, so it is never re-sent (4.2)
+                    c.execute("DELETE FROM dedup WHERE expires <= ? AND state = 'done'", (now,))
                     row = c.execute("SELECT subject, input_hash, state, result FROM dedup WHERE tenant=? AND tool=? AND key=?",
                                     (tenant, tool, key)).fetchone()
                     if row is None:
@@ -74,9 +87,23 @@ class DedupStore:
             with self._lock:
                 c = self._conn()
                 try:
-                    c.execute("UPDATE dedup SET state='done', result=? WHERE tenant=? AND tool=? AND key=?",
-                              (json.dumps(result, sort_keys=True), tenant, tool, key))
+                    cur = c.execute("UPDATE dedup SET state='done', result=? WHERE tenant=? AND tool=? AND key=? AND state='pending'",
+                                    (json.dumps(result, sort_keys=True), tenant, tool, key))
+                    if cur.rowcount != 1:
+                        raise DedupError("row_missing")
                 finally:
                     c.close()
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None
+
+    def stuck_pending(self, tenant: str) -> int:
+        """Pending rows older than the retention window: unknown outcomes that need a human (ADR-0069 2.12)."""
+        try:
+            c = self._conn()
+            try:
+                return c.execute("SELECT COUNT(*) FROM dedup WHERE tenant=? AND state='pending' AND expires <= ?",
+                                 (tenant, self._clock())).fetchone()[0]
+            finally:
+                c.close()
         except sqlite3.Error as e:
             raise DedupError(type(e).__name__) from None

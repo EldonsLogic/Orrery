@@ -178,7 +178,13 @@ def issue_run_token(identity, cfg: AgentRunConfig, grants, *, caller_token, tena
     `identity` is the IdentityService; its repository is the one checked."""
     if not isinstance(identity, IdentityService) or not isinstance(cfg, AgentRunConfig):
         raise IdentityError("IDN-051")
-    detail = f"agent={agent_id if _is_str(agent_id) else '-'} run={run_id if _is_str(run_id) else '-'}"
+    def _d(v):  # audit detail shows only ids, never a token; a bad type shows as "-"
+        return v if _is_str(v) and v else "-"
+    now = identity.now()
+    exp = now + cfg.ttl
+    detail = (f"agent={_d(agent_id)} run={_d(run_id)} grant={_d(grant_id)} "
+              f"gver={grant_version if _is_int(grant_version) else '-'} "
+              f"obo={_d(on_behalf_of)} thread={_d(thread_id)} exp={exp}")
     with identity.decision("agent_run.issue", Realm.STAFF, None,
                            tenant if _is_str(tenant) else None, detail) as ctx:
         caller = identity.verify_service_token(caller_token)
@@ -190,7 +196,7 @@ def issue_run_token(identity, cfg: AgentRunConfig, grants, *, caller_token, tena
                                grant_id=grant_id, grant_version=grant_version, run_id=run_id,
                                on_behalf_of=on_behalf_of,
                                obo_session_version=obo_session_version,
-                               thread_id=thread_id, now=identity.now())
+                               thread_id=thread_id, now=now)
 
 
 def _sign_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id: str,

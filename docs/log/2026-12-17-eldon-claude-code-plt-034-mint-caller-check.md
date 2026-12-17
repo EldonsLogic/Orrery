@@ -29,3 +29,8 @@ Unknown.
 
 ## Next step
 PLT-034: ADR-0120 security review and acceptance; durable grant store (Q-151); run registry for the "run it started" check. Gateway consumer is partner work (PLT-051 style).
+
+## Review fixes (Sonnet review of PR #794)
+- Medium: the `agent_run.issue` audit detail now carries grant id and version, the on-behalf-of person, the thread and the expiry besides agent and run (ids only, no tokens). Tests assert each field.
+- Low: added a test where a run token passed as `caller_token` is refused.
+- Control-plane tests: 1563 passed.

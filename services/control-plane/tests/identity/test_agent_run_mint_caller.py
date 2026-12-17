@@ -158,3 +158,28 @@ def test_bad_identity_or_config_refused():
     with pytest.raises(IdentityError):
         AgentRunConfig(issuer="https://id.test", audience="https://agents.test",
                        signer=SIGNER, runtime_staff_id=None)
+
+
+def test_mint_audit_detail_names_grant_person_thread_and_expiry():
+    w, grants = _world()
+    caller = _service_token(w)
+    token, exp = _mint(w, grants, caller, thread_id="th_9")
+    detail = _last_mint_event(w).detail
+    for part in ("agent=agt_1", "run=run_1", "grant=gr_1", "gver=1", "obo=p-owner",
+                 "thread=th_9", f"exp={exp}"):
+        assert part in detail.split(), part
+    assert token not in detail and caller not in detail
+
+
+def test_mint_audit_detail_marks_missing_thread():
+    w, grants = _world()
+    _mint(w, grants, _service_token(w), thread_id=None)
+    assert "thread=-" in _last_mint_event(w).detail.split()
+
+
+def test_run_token_as_caller_token_is_refused():
+    w, grants = _world()
+    run_token, _ = _mint(w, grants, _service_token(w))
+    assert _code(lambda: _mint(w, grants, run_token)) in {"IDN-001", "IDN-002", "IDN-003",
+                                                           "IDN-006", "IDN-070"}
+    assert _last_mint_event(w).decision == "deny"

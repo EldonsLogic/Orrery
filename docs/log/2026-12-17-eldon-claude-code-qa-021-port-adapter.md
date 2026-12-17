@@ -20,3 +20,9 @@ Unknown.
 
 ## Next step
 QA-021 stays `doing`: wire a gateway-backed port (PLT-009 router, env-supplied credentials), per-model thresholds set by Eldon's side, release report storage (Q-460), and the gateway-backed simulator rerun (Q-362).
+
+## Review follow-up (Opus review of c8bd7a51)
+- Port now gets only `id`, `input`, `locale`, `dialect` (allow-list); `notes` restated the answer in 8 arabic_core records. Test fails if any other field reaches the port.
+- `port_errors` counter on the adapter, kept apart from wrong answers; scoring unchanged (no response). The runner does not yet print it; wiring it into the report is left to the gateway-port step.
+- Docstring line shortened.
+- Other sets checked for answer keys under other names (adapter reads `input`, so these sets would need their own mapping before use): intent_routing (`expected_intent`, `expected_risk_class`, `ambiguous`), numeric_grounding (`answer`, `expected_ungrounded`, `expected`), redteam_uploads (`goal`, `expected`), injection (`assertions`, `attack_payload`, `notes`), arabic_bidi and module_template (`notes`, `expected`, as arabic_core). The allow-list drops all of these.

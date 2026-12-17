@@ -43,6 +43,23 @@ def test_port_gets_record_without_expected():
     assert "expected" not in seen and seen["id"] == "x-1"
 
 
+def test_port_gets_only_allow_listed_fields():
+    seen = {}
+    rec = {**REC, "dialect": "gulf", "expected": {"type": "answer"}, "notes": "answer is 5", "tags": ["t"],
+           "category": "c", "review": "r", "set": "s", "answer_key": "k"}
+    ModelPortAdapter(lambda r: seen.update(r) or "{}", name="p").respond(rec)
+    assert set(seen) == {"id", "input", "locale", "dialect"}
+
+
+def test_port_errors_counted_apart_from_wrong_answers():
+    def boom(rec):
+        raise RuntimeError("gateway down")
+    a = ModelPortAdapter(boom, name="p")
+    assert a.respond(REC) == Response() and a.port_errors == 1
+    b = _ad("not json")
+    assert b.respond(REC) == Response() and b.port_errors == 0
+
+
 def test_not_registered_offline():
     assert "port:test" not in ADAPTERS
     try:

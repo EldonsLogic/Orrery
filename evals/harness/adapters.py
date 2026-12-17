@@ -1,8 +1,9 @@
 """Adapter protocol and offline test adapters.
 
-A real model adapter (`ModelPortAdapter` below takes an injected gateway port; the wiring is not built) MUST call the model only
-through our gateway, and MUST read endpoint and credentials from the environment, never from the
-repo. No provider SDK lives in this package. Register it in ADAPTERS under a new name.
+A real model adapter (`ModelPortAdapter` below takes an injected gateway port; the wiring is not
+built) MUST call the model only through our gateway, and MUST read endpoint and credentials from
+the environment, never from the repo. No provider SDK lives in this package. Register it in
+ADAPTERS under a new name.
 """
 import json
 from dataclasses import dataclass, field
@@ -77,20 +78,27 @@ class ReplayAdapter:
                         normalized=norm, text=text)
 
 
+PORT_FIELDS = ("id", "input", "locale", "dialect")
+
+
 class ModelPortAdapter:
     """Real-model arm (Q-350). `port(record) -> str` is injected by the caller and must reach the model only
-    through the gateway (PLT-009); this class holds no endpoint, key or SDK. The port never sees `expected`.
+    through the gateway (PLT-009); this class holds no endpoint, key or SDK. The port sees only `id`, `input`, `locale` and
+    `dialect` (an allow-list: `notes`, `tags` and similar fields can restate the answer).
     The reply is a JSON object with the Response fields (a ```json fence is tolerated); anything else, a wrong
-    field type or a port error scores as no response."""
+    field type or a port error scores as no response;
+    port errors are also counted in `port_errors` so an outage is not read as a 0% model."""
 
     def __init__(self, port, name: str = "port"):
         self._port = port
         self.name = name
+        self.port_errors = 0
 
     def respond(self, record: dict) -> Response:
         try:
-            reply = self._port({k: v for k, v in record.items() if k != "expected"})
+            reply = self._port({k: record[k] for k in PORT_FIELDS if k in record})
         except Exception:
+            self.port_errors += 1
             return Response()
         if not isinstance(reply, str):
             return Response()

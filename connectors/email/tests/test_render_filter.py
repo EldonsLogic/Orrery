@@ -398,3 +398,20 @@ def test_oversized_field_is_refused_fast_before_any_scan():
         outbound_filter({"subject": "Hi", "body": body}, "t_alpha", set())
     assert exc.value.code == "EML-009"
     assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("host, allowed, sent", [
+    ("straße.example.test", "strasse.example.test", "https://straße.example.test/x"),   # ß folds to ss
+    ("ΣΑΣ.example.test", "σασ.example.test", "https://σας.example.test/x"),            # final ς folds to σ
+    ("موقع.السعودية", "موقع.السعودية", None),
+])
+def test_link_text_must_match_the_allowlist_without_case_folding(host, allowed, sent):
+    """PR #811 delta check, Low: a link whose raw text only folds to an allowlisted host is refused; an
+    allowlisted host spelled exactly (an Arabic one included) passes."""
+    if sent is None:
+        outbound_filter({"body": "see https://%s/x" % host}, "t_alpha", {allowed})
+        return
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter({"body": "see " + sent}, "t_alpha", {allowed})
+    assert exc.value.code == "EML-009"
+    outbound_filter({"body": "see https://%s/x" % allowed}, "t_alpha", {allowed})

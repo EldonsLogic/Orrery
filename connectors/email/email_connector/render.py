@@ -227,5 +227,5 @@ def outbound_filter(fields, tenant, link_hosts):
         for start, end, host in _links(text):
             if host not in link_hosts:
                 raise ContentRefused("EML-009")
-            if where is not None and raw[where[start]:where[end - 1] + 1].casefold() != text[start:end]:
+            if where is not None and raw[where[start]:where[end - 1] + 1].lower() != text[start:end]:
                 raise ContentRefused("EML-009")  # normalising changed the link: the raw text sent differs

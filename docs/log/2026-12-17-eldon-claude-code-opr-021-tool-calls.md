@@ -37,3 +37,6 @@ Q-157/Q-162 once OPR-004 lands; ERP-041 covers the importer and adapter side of 
 
 ## Review round 1 (Opus security review of #767)
 Fixed all 13 findings in this PR. Tests first: 28 of the new tests failed before the fix (red count observed), then 78 passed. Human tainted calls: tool-api.md 4.1 (lines 120-121) ignores `tainted` for humans, section 10 still refuses tainted ledger, tax and external-send writes for every caller; both are applied. Transition tools are refused as a whole until per-transition rules are enforced. Not done: durable audit spool for the final record (gateway rows).
+
+## Review round 2 (Opus delta review, APPROVE with N1 to N6)
+N1: no code change; Q-900 in docs/open-questions.md records the 4.1 versus 10 conflict (Owner Eldon, before any route binds). N2: a pending key older than `stuck_after_s` answers non-retryable `upstream_timeout_unknown`; `ToolCallService.stuck_pending` is the alert hook. N3: the unknown outcome is `engine_error` with `details.reason: upstream_timeout_unknown` (that reason is not an id in the error catalog). N4: audit records carry `record_id`; the sink must be idempotent on it. N5: non-string audit fields are capped or replaced by their type name. N6: floats in engine results become strings. 8 of the new tests failed before the fix; 95 pass.

@@ -63,10 +63,22 @@ def _cap(v, n=200):
     return v if not isinstance(v, str) or len(v) <= n else v[:n] + "..."
 
 
+def _unknown() -> dict:
+    """The effect may have happened: ADR-0069 4.2 `upstream_timeout_unknown` (a reason, not a catalog code: the error
+    catalog has no such id). Class engine_error, never retryable, a new key is a new action."""
+    return _err("engine_error", reason="upstream_timeout_unknown", outcome="unknown")
+
+
+def _field(v):
+    return _cap(v) if isinstance(v, str) else (v if v is None or isinstance(v, (bool, int, float)) else type(v).__name__)
+
+
 def _jsonable(v):
-    """Decimal to string (numbers come from code, never floats), keys to text; anything else stays and is checked."""
+    """Decimal and float to string (numbers come from code, never floats), keys to text; anything else is checked."""
     if isinstance(v, Decimal):
         return str(v)
+    if isinstance(v, float):
+        return str(Decimal(repr(v))) if v == v and v not in (float("inf"), float("-inf")) else v
     if isinstance(v, dict):
         return {str(k): _jsonable(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
@@ -119,7 +131,8 @@ class ToolCallService:
                "idempotency_key": req.idempotency_key, "arguments_hash": ahash, "status": resp["status"],
                "error_code": (resp.get("error") or {}).get("code"), "approval_id": None,
                "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed"))}
-        rec = {k: (_cap(v) if isinstance(v, str) else v) for k, v in rec.items()}
+        rec = {k: (v if k == "role_ids" else _field(v)) for k, v in rec.items()}
+        rec["record_id"] = f"{audit_id}:{resp['status']}"  # the sink is idempotent on record_id, so the retry below cannot duplicate
         for attempt in (1, 2):  # one retry; a durable spool belongs to the gateway rows (ADR-0069)
             try:
                 self._audit.write(rec)
@@ -129,9 +142,13 @@ class ToolCallService:
                     return {**_err("audit_unavailable"), "audit_id": audit_id}  # a stored effect is returned on retry with the same key
         return {**resp, "audit_id": audit_id}
 
+    def stuck_pending(self, tenant_id: str) -> int:
+        """Hook for the alert on keys stuck pending (ADR-0069 2.12): how many unknown outcomes need a human."""
+        return self._store.stuck_pending(tenant_id)
+
     def _audit_start(self, req, tool, audit_id, ahash) -> bool:
         try:
-            self._audit.write({"audit_id": audit_id, "ts": self._clock(), "tenant_id": _cap(req.tenant_id), "user_id": _cap(req.user_id),
+            self._audit.write({"audit_id": audit_id, "record_id": f"{audit_id}:started", "ts": self._clock(), "tenant_id": _cap(req.tenant_id), "user_id": _cap(req.user_id),
                                "tool": _cap(req.tool), "arguments_hash": ahash, "status": "started"})
             return True
         except Exception:
@@ -172,6 +189,8 @@ class ToolCallService:
             return _err("internal_error")
         if state == "conflict":
             return _err("idempotency_conflict")
+        if state == "unknown":
+            return _unknown()
         if state == "in_progress":
             e = _err("engine_error", reason="in_progress")
             e["error"]["retryable"] = True
@@ -199,5 +218,5 @@ class ToolCallService:
             canonical(result)
         except Exception:
             # the effect happened: never report it as a failure a retry could repeat (ADR-0069 4.2)
-            return _err("internal_error", outcome="unknown")
+            return _unknown()
         return {"status": "ok", "result": result}

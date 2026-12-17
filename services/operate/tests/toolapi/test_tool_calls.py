@@ -453,7 +453,8 @@ def test_unserialisable_result_after_effect_is_unknown_outcome_not_engine_error(
     eng.execute = lambda *a: (eng.calls.append(a), {"id": object()})[1]
     a = svc.call(req(agent_class=False))
     b = svc.call(req(agent_class=False))
-    assert a["status"] == "error" and a["error"]["details"].get("outcome") == "unknown" and code(a) != "engine_error"
+    assert a["status"] == "error" and a["error"]["details"].get("reason") == "upstream_timeout_unknown"
+    assert a["error"]["retryable"] is False
     assert b["replayed"] is True and len(eng.calls) == 1
 
 
@@ -463,8 +464,9 @@ def test_expired_pending_row_is_never_resent(parts):
     store.reserve("t1", "stock_entry.create", KEY, "u1", h)  # a crash left this exact call pending
     clock.t += 10 * 24 * 3600
     r = svc.call(req())
-    assert code(r) == "engine_error" and r["error"]["details"]["reason"] == "in_progress" and eng.calls == []
-    assert store.stuck_pending("t1") == 1
+    assert code(r) == "engine_error" and r["error"]["details"]["reason"] == "upstream_timeout_unknown"
+    assert r["error"]["retryable"] is False and eng.calls == []
+    assert svc.stuck_pending("t1") == 1
 
 
 def test_dedup_files_are_0600(tmp_path):
@@ -521,3 +523,64 @@ def test_quantity_list_scalars_and_reorder_level():
     assert quantity_violations(t, {"quantities": ["1.239", "2"]}) == ["/quantities/0"]
     assert quantity_violations(t, {"reorder_level": "1.239"}) == ["/reorder_level"]
     assert quantity_violations(t, {"reorder_level": "1.23"}) == []
+
+
+def test_fresh_pending_is_retryable_but_stuck_pending_is_not(parts):
+    svc, eng, auth, audit, store, clock, tmp = parts
+    h = svc._hash({"item": "ITEM-1", "qty": "5.25"})
+    store.reserve("t1", "stock_entry.create", KEY, "u1", h)
+    r = svc.call(req())
+    assert r["error"]["details"]["reason"] == "in_progress" and r["error"]["retryable"] is True
+    assert svc.stuck_pending("t1") == 0
+    clock.t += store.stuck_after_s + 1  # well inside the 24 h retention
+    r = svc.call(req())
+    assert r["error"]["details"]["reason"] == "upstream_timeout_unknown" and r["error"]["retryable"] is False
+    assert svc.stuck_pending("t1") == 1 and svc.stuck_pending("t2") == 0 and eng.calls == []
+
+
+class DedupAudit:
+    """A sink that is idempotent on record_id and may persist a record and still raise."""
+    def __init__(self):
+        self.rows, self.raise_once = {}, True
+
+    def write(self, rec):
+        self.rows.setdefault(rec["record_id"], rec)
+        if rec["status"] != "started" and self.raise_once:
+            self.raise_once = False
+            raise OSError("persisted then failed")
+
+
+def test_audit_retry_cannot_duplicate_a_record(tmp_path):
+    a = DedupAudit()
+    svc = ToolCallService([tool()], store=DedupStore(str(tmp_path / "d")), engine=Engine(), authorizer=Auth(), audit=a)
+    assert svc.call(req())["status"] == "ok"
+    ids = [r["audit_id"] for r in a.rows.values()]
+    assert len(a.rows) == 2 and len(set(ids)) == 1  # one started and one terminal record
+
+
+def test_audit_caps_non_string_caller_fields(parts):
+    svc, eng, auth, audit, *_ = parts
+    svc.call(req(session_id={"a": "x" * 5000}, idempotency_key=["y" * 5000], tool=("t" * 5000,)))
+    assert all(len(str(v)) <= 300 for r in audit.records for k, v in r.items() if k != "role_ids")
+
+
+def test_floats_in_engine_results_become_strings(tmp_path):
+    svc, eng = gated(tmp_path)
+    eng.execute = lambda *a: (eng.calls.append(a), {"qty": 1.1, "rows": [{"v": 0.5}], "n": 3})[1]
+    a = svc.call(req(agent_class=False))
+    assert a["result"] == {"qty": "1.1", "rows": [{"v": "0.5"}], "n": 3}
+    assert svc.call(req(agent_class=False))["result"] == a["result"] and len(eng.calls) == 1
+
+
+def test_nan_in_engine_result_is_unknown_outcome(tmp_path):
+    svc, eng = gated(tmp_path)
+    eng.execute = lambda *a: (eng.calls.append(a), {"qty": float("nan")})[1]
+    a = svc.call(req(agent_class=False))
+    assert a["error"]["details"]["reason"] == "upstream_timeout_unknown" and svc.call(req(agent_class=False))["status"] == "error"
+    assert len(eng.calls) == 1
+
+
+def test_open_question_recorded_for_taint_conflict():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[4] / "docs/open-questions.md").read_text(encoding="utf-8")
+    assert "tool-api.md section 4.1" in text and "OPR-021" in text

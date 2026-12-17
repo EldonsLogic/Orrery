@@ -22,10 +22,11 @@ class DedupError(Exception):
 
 
 class DedupStore:
-    def __init__(self, path: str, *, ttl_s: int = 48 * 3600, clock=time.time):
+    def __init__(self, path: str, *, ttl_s: int = 48 * 3600, stuck_after_s: int = 600, clock=time.time):
         if not isinstance(ttl_s, int) or ttl_s < MIN_TTL_S:
             raise ValueError("ttl_s must be an integer of at least 24 hours")
         self._path, self._ttl, self._clock = path, ttl_s, clock
+        self.stuck_after_s = stuck_after_s  # a pending row older than this is an unknown outcome, not a retry
         self._lock = threading.Lock()
         if path != ":memory:":
             try:
@@ -37,7 +38,7 @@ class DedupStore:
         try:
             c.execute("CREATE TABLE IF NOT EXISTS dedup (tenant TEXT NOT NULL, tool TEXT NOT NULL, key TEXT NOT NULL, "
                       "subject TEXT NOT NULL, input_hash TEXT NOT NULL, state TEXT NOT NULL, result TEXT, "
-                      "expires REAL NOT NULL, PRIMARY KEY (tenant, tool, key))")
+                      "expires REAL NOT NULL, created REAL NOT NULL, PRIMARY KEY (tenant, tool, key))")
         except sqlite3.Error as e:
             raise DedupError(type(e).__name__) from None
         finally:
@@ -56,7 +57,8 @@ class DedupStore:
         pass  # a connection is opened per operation
 
     def reserve(self, tenant: str, tool: str, key: str, subject: str, input_hash: str):
-        """Returns ("new", None), ("replay", result), ("in_progress", None) or ("conflict", None)."""
+        """Returns ("new", None), ("replay", result), ("in_progress", None), ("unknown", None) or ("conflict", None).
+        `unknown`: a pending row older than `stuck_after_s`; the outcome is not known and nothing is re-sent."""
         now = self._clock()
         try:
             with self._lock:
@@ -65,11 +67,11 @@ class DedupStore:
                     c.execute("BEGIN IMMEDIATE")
                     # done rows only: a pending row is an unknown outcome and is never forgotten, so it is never re-sent (4.2)
                     c.execute("DELETE FROM dedup WHERE expires <= ? AND state = 'done'", (now,))
-                    row = c.execute("SELECT subject, input_hash, state, result FROM dedup WHERE tenant=? AND tool=? AND key=?",
+                    row = c.execute("SELECT subject, input_hash, state, result, created FROM dedup WHERE tenant=? AND tool=? AND key=?",
                                     (tenant, tool, key)).fetchone()
                     if row is None:
-                        c.execute("INSERT INTO dedup VALUES (?,?,?,?,?, 'pending', NULL, ?)",
-                                  (tenant, tool, key, subject, input_hash, now + self._ttl))
+                        c.execute("INSERT INTO dedup VALUES (?,?,?,?,?, 'pending', NULL, ?, ?)",
+                                  (tenant, tool, key, subject, input_hash, now + self._ttl, now))
                         c.execute("COMMIT")
                         return "new", None
                     c.execute("COMMIT")
@@ -77,10 +79,12 @@ class DedupStore:
                     c.close()
         except sqlite3.Error as e:
             raise DedupError(type(e).__name__) from None
-        subj, h, state, result = row
+        subj, h, state, result, created = row
         if subj != subject or h != input_hash:
             return "conflict", None
-        return ("replay", json.loads(result)) if state == "done" else ("in_progress", None)
+        if state == "done":
+            return "replay", json.loads(result)
+        return ("unknown", None) if now - created > self.stuck_after_s else ("in_progress", None)
 
     def finish(self, tenant: str, tool: str, key: str, result: dict) -> None:
         try:
@@ -97,12 +101,12 @@ class DedupStore:
             raise DedupError(type(e).__name__) from None
 
     def stuck_pending(self, tenant: str) -> int:
-        """Pending rows older than the retention window: unknown outcomes that need a human (ADR-0069 2.12)."""
+        """Pending rows past `stuck_after_s`: unknown outcomes that need a human (ADR-0069 2.12)."""
         try:
             c = self._conn()
             try:
-                return c.execute("SELECT COUNT(*) FROM dedup WHERE tenant=? AND state='pending' AND expires <= ?",
-                                 (tenant, self._clock())).fetchone()[0]
+                return c.execute("SELECT COUNT(*) FROM dedup WHERE tenant=? AND state='pending' AND created <= ?",
+                                 (tenant, self._clock() - self.stuck_after_s)).fetchone()[0]
             finally:
                 c.close()
         except sqlite3.Error as e:

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden } from '../../../ui';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
@@ -12,7 +12,7 @@ import {
   LOCKED_REGIONS,
   LOGO_PLACEMENTS,
   TEMPLATE_KINDS,
-  checkBuyerVat,
+  createLatestBuyerVatCheck,
   footerLocaleOk,
   createFakeDocumentTemplatesPort,
   type BuyerSample,
@@ -58,15 +58,15 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
   const [sample, setSample] = useState<BuyerSample>('valid');
   const [verdict, setVerdict] = useState<{ sample: BuyerSample; code: BuyerVatCode } | null>(null);
   const [checking, setChecking] = useState(false);
-  const latest = useRef(0);
+  // Timeout (TODO for the real adapter): a port call that never settles must end as `unavailable`; this fixture port always settles.
+  const latestCheck = useMemo(() => createLatestBuyerVatCheck(port), [port]);
   const runCheck = async () => {
     const asked = sample;
-    const mine = ++latest.current;
     // The old verdict goes as soon as a new check starts; an answer that is not from the latest check is dropped.
     setVerdict(null);
     setChecking(true);
-    const code = await checkBuyerVat(port, asked);
-    if (mine !== latest.current) return;
+    const code = await latestCheck(asked);
+    if (code === null) return;
     setVerdict({ sample: asked, code });
     setChecking(false);
   };
@@ -155,9 +155,9 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
                     {t('buyerVat.run')}
                   </Button>
                 </div>
-                {/* One live region: the Alert carries its own role (status when allowed, alert when refused). */}
+                {/* One live region: the Alert carries its own role (status when passed, alert when failed). */}
                 {shown ? (
-                  <Alert tone={shown === 'ok' ? 'success' : 'danger'} title={shown === 'ok' ? t('buyerVat.allowed') : t('buyerVat.refused')}>
+                  <Alert tone={shown === 'ok' ? 'success' : 'danger'} title={shown === 'ok' ? t('buyerVat.passed') : t('buyerVat.failed')}>
                     {t(`buyerVat.result.${shown}`)}
                   </Alert>
                 ) : null}

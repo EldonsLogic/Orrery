@@ -31,15 +31,17 @@ export type SaveResult = { ok: true } | { ok: false; code: 'forbidden' | 'invali
 export const BUYER_SAMPLES = ['valid', 'missing', 'invalid'] as const;
 export type BuyerSample = (typeof BUYER_SAMPLES)[number];
 /**
- * PROVISIONAL (finding M2 of the PR 812 review): these four codes exist only in this UI. No engine function or contract
- * emits them yet; they are to be replaced by the real verdict contract under ERP-016. Only `ok` allows printing.
- * `unavailable` is the UI's own fail-closed code.
+ * PROVISIONAL: these four codes exist only in this UI. No engine function or contract emits them yet, so the fake port
+ * below only simulates them. The real `missing` code must map to the engine's existing refusal of a standard tax invoice
+ * with no buyer VAT number (apps/engine/.../tests/test_erp_016_branded_templates.py:2839, print_formats/bilingual_tax_invoice.py:1846).
+ * Open: no plan row owns the follow-up verdict contract or the Tier 3 print gate yet (ERP-016 is done); Eldon decides the row.
+ * `unavailable` is the UI's own fail-closed code. Only `ok` is a pass; the UI blocks nothing.
  */
 export const BUYER_VAT_CODES = ['ok', 'missing', 'invalid', 'unavailable'] as const;
 export type BuyerVatCode = (typeof BUYER_VAT_CODES)[number];
 
 export interface DocumentTemplatesPort {
-  /** Runs the engine's buyer VAT number check for a sample buyer. The UI never inspects a number or a label. */
+  /** Returns the verdict code for a sample buyer's VAT number (the fake port simulates it; the real adapter maps the engine's refusal, see above). The UI never inspects a number or a label. */
   checkBuyerVat(sample: BuyerSample): Promise<BuyerVatCode>;
   load(): Promise<DocumentTemplatesSettings>;
   /** An adapter sends `toStored(settings)`: the footer is omitted when both languages are empty. */
@@ -81,7 +83,7 @@ export const toStored = (s: DocumentTemplatesSettings): StoredDocumentTemplates 
 };
 export const fromStored = (s: StoredDocumentTemplates): DocumentTemplatesSettings => ({ ...s, footerText: s.footerText ?? { ar: '', en: '' } });
 
-/** Asks the port and fails closed: an error or any code outside the list becomes `unavailable`, which refuses printing. */
+/** Asks the port and fails closed: an error or any code outside the list becomes `unavailable` (never a pass). TODO real adapter: a call that never settles must time out into `unavailable`. */
 export async function checkBuyerVat(port: DocumentTemplatesPort, sample: BuyerSample): Promise<BuyerVatCode> {
   try {
     const code = await port.checkBuyerVat(sample);
@@ -89,6 +91,16 @@ export async function checkBuyerVat(port: DocumentTemplatesPort, sample: BuyerSa
   } catch {
     return 'unavailable';
   }
+}
+
+/** Keeps only the newest check: an older answer that arrives late resolves to `null` and must be dropped. */
+export function createLatestBuyerVatCheck(port: DocumentTemplatesPort): (sample: BuyerSample) => Promise<BuyerVatCode | null> {
+  let latest = 0;
+  return async (sample) => {
+    const mine = ++latest;
+    const code = await checkBuyerVat(port, sample);
+    return mine === latest ? code : null;
+  };
 }
 
 /** In-memory fake for tests and the fixture screen. Nothing leaves the browser. */

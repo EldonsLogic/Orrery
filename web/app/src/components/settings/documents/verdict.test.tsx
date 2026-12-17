@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// WEB-009: the screen's own allowed / refused decision for the buyer VAT number check (the gate lives at one place in the screen).
+// WEB-009: the screen's own pass or fail display for the buyer VAT number check.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../../i18n';
-import { createFakeDocumentTemplatesPort, type DocumentTemplatesPort } from '../../../settings/documents/port';
+import { createFakeDocumentTemplatesPort, createLatestBuyerVatCheck, type DocumentTemplatesPort } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor } from './DocumentTemplatesScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,7 +61,7 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
     ['no code', async () => undefined, 'unavailable'],
     ['a thrown error', async () => { throw new Error('down'); }, 'unavailable'],
   ];
-  it.each(cases)('%s: only ok is allowed, everything else is refused in a role=alert', async (_name, fn, shown) => {
+  it.each(cases)('%s: only ok shows a pass, everything else shows a failure in a role=alert', async (_name, fn, shown) => {
     const v = await mount(l, portWith(fn));
     expect(v.alert()).toBeNull();
     await check(v.button());
@@ -70,12 +70,12 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
     expect(a.textContent).toContain(t.result[shown]);
     if (shown === 'ok') {
       expect(a.getAttribute('role')).toBe('status');
-      expect(a.textContent).toContain(t.allowed);
-      expect(a.textContent).not.toContain(t.refused);
+      expect(a.textContent).toContain(t.passed);
+      expect(a.textContent).not.toContain(t.failed);
     } else {
       expect(a.getAttribute('role')).toBe('alert');
-      expect(a.textContent).toContain(t.refused);
-      expect(a.textContent).not.toContain(t.allowed);
+      expect(a.textContent).toContain(t.failed);
+      expect(a.textContent).not.toContain(t.passed);
     }
   });
 
@@ -89,7 +89,7 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
   it('a verdict is not kept for another buyer, and comes back only for the buyer it was run for', async () => {
     const v = await mount(l, portWith(async () => 'ok'));
     await check(v.button());
-    expect(v.alert()?.textContent).toContain(t.allowed);
+    expect(v.alert()?.textContent).toContain(t.passed);
     await choose(v.select, 'missing');
     expect(v.alert()).toBeNull();
   });
@@ -99,29 +99,11 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
     let n = 0;
     const v = await mount(l, portWith(() => (n++ === 0 ? Promise.resolve('ok') : (d.promise as Promise<unknown>))));
     await check(v.button());
-    expect(v.alert()?.textContent).toContain(t.allowed);
+    expect(v.alert()?.textContent).toContain(t.passed);
     await check(v.button());
     expect(v.alert()).toBeNull();
     await act(async () => d.resolve('invalid'));
     expect(v.alert()?.textContent).toContain(t.result.invalid);
-  });
-
-  it('an answer from an older check never replaces the latest one', async () => {
-    const first = deferred();
-    const second = deferred();
-    const pending = [first, second];
-    const v = await mount(l, portWith(() => pending.shift()!.promise));
-    await check(v.button());
-    // The button is held while a check runs, so call its handler directly: this is the defence if a second request ever overlaps.
-    const b = v.button();
-    expect(b.disabled).toBe(true);
-    const propsKey = Object.keys(b).find((k) => k.startsWith('__reactProps'))!;
-    await act(async () => void (b as unknown as Record<string, { onClick: () => void }>)[propsKey].onClick());
-    await act(async () => second.resolve('invalid'));
-    expect(v.alert()?.textContent).toContain(t.result.invalid);
-    await act(async () => first.resolve('ok'));
-    expect(v.alert()?.textContent).toContain(t.result.invalid);
-    expect(v.alert()?.textContent).not.toContain(t.allowed);
   });
 });
 
@@ -131,5 +113,20 @@ describe('the check does not wait for the template settings', () => {
     const port = { ...portWith(async () => 'ok'), load: () => never } as DocumentTemplatesPort;
     const v = await mount('en', port);
     expect(v.button().disabled).toBe(false);
+  });
+});
+
+describe('an answer from an older check never replaces the latest one', () => {
+  it('a late older answer resolves to null, the newest one keeps its code', async () => {
+    const first = deferred();
+    const second = deferred();
+    const pending = [first, second];
+    const run = createLatestBuyerVatCheck(portWith(() => pending.shift()!.promise));
+    const a = run('valid');
+    const b = run('missing');
+    second.resolve('invalid');
+    expect(await b).toBe('invalid');
+    first.resolve('ok');
+    expect(await a).toBeNull();
   });
 });

@@ -844,11 +844,11 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "note": "This card shows the verdict of the buyer VAT number check for a made-up buyer. The check runs on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
+      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
       "sample": "Sample buyer",
       "run": "Check buyer VAT number",
-      "allowed": "Printing allowed",
-      "refused": "Printing refused",
+      "passed": "Check passed",
+      "failed": "Check failed",
       "samples": {
         "valid": "Sample buyer with a VAT number",
         "missing": "Sample buyer without a VAT number",
@@ -858,7 +858,7 @@
         "ok": "The buyer VAT number check passed.",
         "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
         "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
-        "unavailable": "The check could not be completed, so printing stays off. Try again."
+        "unavailable": "The check did not finish. Try again."
       }
     },
     "noAccess": {

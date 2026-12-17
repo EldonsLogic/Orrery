@@ -46,6 +46,9 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 - Lows: 1 KiB cap while reading; date regexes; `visibleToRoles` cut to the caller's roles (stricter than the earlier union rule); free-text character rule; 404 for other methods, query parameters refused; schema, examples and vectors owed in OPR-046; `_defs()` note.
 - Not applied: Low 9 (Eldon's verbatim words for the row are not available to this session).
 
+## Row approval (RULES 53, partner Low 9)
+On 2026-12-17 the coordinator asked: "Do you want option A for the routes with the ADR, and on-demand reload for now?" (option A: our lane builds thin read-only routes in `services/`, with a plan row that needs his yes). Eldon typed: "Yes, go with that".
+
 ## Row count
 `python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 

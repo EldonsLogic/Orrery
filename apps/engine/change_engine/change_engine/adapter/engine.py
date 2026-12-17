@@ -1353,6 +1353,20 @@ class ChangeEngineAdapter:
                     defn_add = params.get("definition")
                     if not isinstance(defn_add, dict) or defn_add.get("id") != segs[3]:
                         return "blocked", "definition_conflict", ddl
+            elif kind.startswith("option."):
+                # 9.3: an option's key is the last pointer segment, `subject.id` and `definition.value`, one and the same.
+                # A reorder addresses the list (`.../options`): its subject is the field, the segment before `options`.
+                sid = subject.get("id") if isinstance(subject, dict) else None
+                if kind == "option.reorder":
+                    if len(segs) < 2 or segs[-1] != "options" or (sid is not None and sid != segs[-2]):
+                        return "blocked", "definition_conflict", ddl
+                else:
+                    if sid is not None and sid != segs[-1]:
+                        return "blocked", "definition_conflict", ddl
+                    if kind == "option.add":
+                        defn_opt = params.get("definition")
+                        if not isinstance(defn_opt, dict) or defn_opt.get("value") != segs[-1]:
+                            return "blocked", "definition_conflict", ddl
         elif kind == "entity.add" or kind.startswith(("field.", "relation.")):
             return "blocked", "unsupported_value_type", ddl
 
@@ -1447,6 +1461,9 @@ class ChangeEngineAdapter:
                     return "blocked", "definition_conflict", ddl
             elif elem is not _MISSING and kind.endswith(".add"):
                 return "blocked", "subject_exists", ddl
+            if held is not None and elem is not _MISSING and kind == "option.add":
+                # a restore never inserts a value that is already active (it would key two options alike)
+                return "blocked", "subject_exists", ddl
 
             reason = (
                 self._storage_reason(segs, defn)
@@ -1484,7 +1501,13 @@ class ChangeEngineAdapter:
         if not isinstance(node, list) or not isinstance(order, list):
             return False
         keys = [_element_key(step["kind"], e) for e in node]
-        return None not in keys and sorted(map(str, order)) == sorted(keys)
+        wanted = [str(k) for k in order]
+        return (
+            None not in keys
+            and len(set(keys)) == len(keys)
+            and len(set(wanted)) == len(wanted)
+            and sorted(wanted) == sorted(keys)
+        )
 
     @staticmethod
     def _storage_reason(segs: list[str], defn: Any) -> tuple[str, str] | None:

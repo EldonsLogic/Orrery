@@ -22,3 +22,12 @@ Not measured.
 
 ## Next step
 BPL-050 slice 2: engine branches with bench proof, then the contract change last (Eldon's lane).
+
+## Fix round 1 (pre-review by Claude Fable 5.2, findings M1 and L1 to L4)
+Built by Claude Sonnet 5.5 (advisor Claude Opus 5.5). H1 (CI wiring of the new test file) was fixed earlier at 05d440cd.
+- M1: `_judge` now refuses `definition_conflict` for `option.*` when the key is not one: for `option.add` and `option.quarantine` `subject.id` (where present) must equal the last pointer segment, and for `option.add` `definition.value` too; for `option.reorder` the pointer must end in `options` and a present `subject.id` must be the field (the segment before it). Same shape as the `field.add` refusal.
+- L1: an `option.add` that would restore a retained copy while the value is active again is refused `subject_exists`.
+- L2: `_order_is_active` also requires each key once in both lists (a duplicate in either fails).
+- L3: new end-to-end test: apply the quarantine of the middle option, roll back, the option is back at index 1.
+- `engine.py` only (`frappe_backend.py`, `ENGINE_STEP_KINDS` and the `_engine_runs` check untouched); `test_bpl_050_value_keys.py` now has 33 tests (was 24).
+- Tests: the new file, ERP-046 and BPL-012 files: 323 passed; `services/blueprint/tests/adapter` 385 passed on `make_harness` and on `make_frappe_harness`. The six new refusal tests fail on the old `engine.py` (checked).

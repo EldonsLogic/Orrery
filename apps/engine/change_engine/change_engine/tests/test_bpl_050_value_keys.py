@@ -173,6 +173,116 @@ def test_a_rollback_whose_inverse_reorder_is_not_exactly_the_active_keys_is_refu
     assert snapshot(a) == before and _option_values(a) == ["zz_new", "company", "individual", "government"]
 
 
+# ------------------------------------------------------------------ review round 1 (M1, L1, L2, L3)
+_UNIT = "/entities/item/fields/unit/options"
+
+
+def _judge_opt(site, kind, ptr, subject_id="__same__", definition=None, order=None):
+    """`_judge` of one hand-built option step (the in-memory adapter has no engine backend); the subject is the option."""
+    sid = ptr.rsplit("/", 1)[-1] if subject_id == "__same__" else subject_id
+    subject = {"kind": "option", "id": sid, "parents": [{"kind": "entity", "id": "item"}, {"kind": "field", "id": "unit"}]}
+    if subject_id is None:
+        subject = {"kind": "option", "parents": subject["parents"]}
+    params = {k: v for k, v in (("definition", definition), ("order", order)) if v is not None}
+    step = {"kind": kind, "pointer": ptr, "subject": subject, "params": params, "ddlImpact": "none"}
+    return ChangeEngineAdapter(test_hooks=True)._judge(_site("piece", "carton"), step, {"item"})
+
+
+def test_option_add_with_a_value_that_differs_from_its_pointer_is_a_definition_conflict():
+    """9.3: the last pointer segment, `subject.id` and `definition.value` are one key. Else `zz_new` would add a second
+    active `piece`."""
+    ok = _judge_opt(None, "option.add", _UNIT + "/zz_new", definition={"value": "zz_new"})
+    assert ok[:2] == ("ok", None)
+    bad = _judge_opt(None, "option.add", _UNIT + "/zz_new", definition={"value": "piece"})
+    assert bad[:2] == ("blocked", "definition_conflict")
+    for definition in ({}, {"value": 7}, {"id": "zz_new"}, "zz_new", None):
+        assert _judge_opt(None, "option.add", _UNIT + "/zz_new", definition=definition)[:2] == ("blocked", "definition_conflict")
+
+
+def test_option_add_and_quarantine_with_a_subject_id_that_differs_from_the_pointer_are_a_definition_conflict():
+    assert _judge_opt(None, "option.add", _UNIT + "/zz_new", subject_id="piece", definition={"value": "zz_new"})[:2] == (
+        "blocked", "definition_conflict")
+    assert _judge_opt(None, "option.quarantine", _UNIT + "/carton", subject_id="piece")[:2] == ("blocked", "definition_conflict")
+    # the matching subject is judged as before; a step with no subject id is not refused for it
+    assert _judge_opt(None, "option.quarantine", _UNIT + "/carton")[:2] == ("ok", None)
+    assert _judge_opt(None, "option.quarantine", _UNIT + "/carton", subject_id=None)[:2] == ("ok", None)
+
+
+def test_option_reorder_with_a_subject_id_that_is_not_the_field_is_a_definition_conflict():
+    subject = {"kind": "field", "id": "other", "parents": [{"kind": "entity", "id": "item"}]}
+    step = {"kind": "option.reorder", "pointer": _UNIT, "subject": subject, "ddlImpact": "none",
+            "params": {"order": ["carton", "piece"]}}
+    adapter = ChangeEngineAdapter(test_hooks=True)
+    assert adapter._judge(_site("piece", "carton"), step, {"item"})[:2] == ("blocked", "definition_conflict")
+    step["subject"] = dict(subject, id="unit")
+    assert adapter._judge(_site("piece", "carton"), step, {"item"})[:2] == ("ok", None)
+
+
+def test_through_the_adapter_a_mismatched_option_add_or_quarantine_is_blocked_with_no_effect():
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a)
+    wrong_value = _option_add()
+    wrong_value["params"]["definition"]["value"] = "company"  # pointer `.../zz_new`, value of an active option
+    wrong_subject = _option_add()
+    wrong_subject["subject"]["id"] = "company"
+    before = snapshot(a)
+    for step in (wrong_value, wrong_subject):
+        plan = call(a, "plan", _option_variant(step))["result"]
+        assert plan["steps"][0]["disposition"] == "blocked" and plan["steps"][0]["reasonCode"] == "definition_conflict", plan
+        out = call(a, "apply", _option_variant(step), token=plan.get("planToken"))
+        assert out["result"]["status"] == "rejected", out
+        assert snapshot(a) == before and _option_values(a) == ["company", "individual", "government"]
+
+
+def test_a_restore_never_inserts_a_value_that_is_already_active():
+    """L1: a value quarantined and later made active again (for example by a `field.set_property /options`) is retained
+    AND active; `option.add` of it must refuse `subject_exists`, never put a second copy in."""
+    adapter = ChangeEngineAdapter(test_hooks=True)
+    site = _site("piece", "carton", "pallet")
+    run = _runner(site)
+    run(_opt_step("option.quarantine", ptr=_UNIT + "/carton"))
+    held = site.retained[_UNIT + "/carton"]
+    site.config["entities"][0]["fields"][0]["options"].append(copy.deepcopy(held["definition"]))  # active again
+    step = {"kind": "option.add", "pointer": _UNIT + "/carton", "ddlImpact": "none", "params": {"definition": held["definition"]},
+            "subject": {"kind": "option", "id": "carton", "parents": [{"kind": "entity", "id": "item"}, {"kind": "field", "id": "unit"}]}}
+    assert adapter._judge(site, step, {"item"})[:2] == ("blocked", "subject_exists")
+    # with no active copy the same step is a plain restore
+    site.config["entities"][0]["fields"][0]["options"].pop()
+    assert adapter._judge(site, step, {"item"})[:2] == ("ok", None)
+
+
+@pytest.mark.parametrize("order,keys", [(["a", "a"], ["a", "a"]), (["a", "b"], ["a", "a"]), (["a", "a"], ["a", "b"])])
+def test_the_active_key_check_enforces_each_key_once_in_either_list(order, keys):
+    """L2: sorted-list equality alone accepts `[a, a]` against a list that holds `a` twice."""
+    site = SimpleNamespace(config={"entities": [{"id": "item", "fields": [{"id": "u", "type": "select",
+                                   "options": [{"value": k} for k in keys]}]}]})
+    step = {"kind": "option.reorder", "pointer": "/entities/item/fields/u/options", "params": {"order": order}}
+    assert ChangeEngineAdapter._order_is_active(site, step) is False
+
+
+def test_apply_of_a_middle_option_removal_then_rollback_restores_it_at_its_former_index():
+    """L3, end to end: option.quarantine of the middle option, then a rollback (the inverse is the restoring add)."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a)
+    subject = {"kind": "option", "id": "individual", "parents": _option_add()["subject"]["parents"]}
+    definition = {"value": "individual", "labels": {"ar": "individual", "en": "individual"}}
+    removal = {"seq": 1, "phase": 15, "kind": "option.quarantine", "subject": subject, "pointer": _OPTS + "/individual",
+               "impact": "config", "ddlImpact": "none", "reversible": True, "params": {"definition": definition},
+               "sourceOps": [_OPTS + "/individual"]}
+    restore = dict(removal, phase=5, kind="option.add")
+    art = _option_variant(removal)
+    art = copy.deepcopy(art)
+    art["inverse"]["steps"], art["inverse"]["postConditions"] = [restore], []
+    art = _seal(art)
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _option_values(a) == ["company", "government"]
+    assert a.call("export_config", ctx(), {})["result"]["retained"] == [{"pointer": _OPTS + "/individual", "state": "quarantined"}]
+    out = call(a, "rollback", art)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _option_values(a) == ["company", "individual", "government"]  # the former index (1), not appended
+    assert a.call("export_config", ctx(), {})["result"]["retained"] == []
+
+
 # ------------------------------------------------------------------ the engine backend fails closed on an unknown kind
 @pytest.fixture
 def engine_env(monkeypatch):

@@ -1,6 +1,6 @@
 # connectors/email
 
-Status: second slice (DSC-026, doing)
+Status: third slice (DSC-026, doing)
 Owner: eldon
 
 Email sending connector built from [contracts/connector-email.md](../../contracts/connector-email.md) (DSC-025, ADR-0081). Sandbox provider and synthetic data only: no real sends, no credentials, no network. Python standard library only (no new dependency, no licence to record).
@@ -13,7 +13,7 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 - Batch recipients resolved from `segmentRef` at execution; count and set hash recomputed, a mismatch voids the approval.
 - Per recipient at execution: active suppression under any held address-hash key and not validly lifted (`EML-005`, see below), latest marketing consent by `recordedAt` granted (`EML-004`), sandbox test allowlist (`EML-012`). A batch skips and counts; a single send is refused.
 - Open and click tracking refused (`EML-010`) until the per-recipient tracking-consent gate exists.
-- Marketing List-Unsubscribe URL from deployment config, per-recipient token of 128 random bits, stored hashed only.
+- Marketing List-Unsubscribe URL from deployment config, per-recipient token of 128 random bits (hex), stored hashed only.
 - Caller must be `sentBy` (authenticated user passed in, never from payload); voids touch only records over the claimed payload hash and are written back.
 - `fromLocalPart`, `params` (count, length, control characters) and enum values checked at the gate; a contact address must be exactly one valid address.
 - Consent: latest by parsed `recordedAt`, a revoke wins a tie, and after a revoke only the contact's own later opt-in counts; consent country is the contact's.
@@ -21,6 +21,14 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 - Idempotency key claimed atomically (a second run in flight gets `request_in_progress`); each recipient claimed before the provider call. At most once per recipient: a provider refusal releases the claim, an unknown outcome keeps it (`outcome_unknown`). A store loss after the claim leaves the key `in_progress` and later runs refused until an operator clears it.
 - Each recipient checked just before its own send, including the approval; unsubscribe tokens stored hashed with tenant, connection, send key, contact and purpose.
 - Store outage, malformed request or any unexpected error refuses the send (fail closed); refusals carry only a code, no cause text.
+
+## Rendering and outbound filter (`email_connector/render.py`, `EML-009`)
+- A template revision is typed parts: a literal `subject` and a `body` list whose parts are each exactly one of `text`, `slot` (index into `params`), `link` (a fixed https URL) or `unsubscribeLink`. A param fills a body slot only, never a header or link target. Every slot filled and every param used, or `invalid_request`. The body is plain text.
+- The stored source must hash to the pinned `templateHash` (JCS sha256), so the service renders exactly the approved revision (`EML-017`, voids both).
+- A marketing body needs its `unsubscribeLink` part (`EML-006`); a transactional template with one is refused.
+- Before any claim, and again per recipient before the provider call, the full message (subject, body, From, List-Unsubscribe) is checked on an NFKC, zero-width-stripped, case-folded copy: engine markers (ADR-0016), secret patterns, another tenant's `t_` id, encoded runs of 100 characters or more, and every link or bare host (addresses' domains included) exactly on the tenant's `link_allowlists`, the deployment's `platform_link_hosts` or the unsubscribe host, over https. A hit is `EML-009` with no content in the refusal; no tenant allowlist means every link is refused.
+- The provider receives the rendered `subject` and `body`, never the raw params.
+- Not covered: the 5.3 figures-against-tool-results check (an email carries no model figures yet), HTML bodies with escaping, attachments and their metadata, Reply-To.
 
 ## Webhook receiver (`email_connector/webhook.py`, `receive_webhook`)
 - Tenant and connection from the opaque endpoint id; an unknown endpoint is 404 and a platform counter only. Body over 1 MiB is 413 (above SendGrid's 768 KB batch), with an audit record and alert for the bound tenant. Nested JSON too deep to parse is refused, never raised.
@@ -45,6 +53,6 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 `record_lift(store, tenant, lift, actor, now)` appends a lift only if it is valid, names the verified caller as `liftedBy`, carries `kind`, a new `suppressionId` and `providerSync`, and gets `createdAt` from `now`; `suppressed` re-validates every lift on read, so an invalid lift in the store still suppresses. A lift keeps the superseded entry's reason, scope, address hash, key id and contact; its basis is fixed by reason. A complaint or unsubscribe is lifted only by that same contact (`ct_`) naming a granted email marketing consent of the contact's country, `capturedBy: contact`, captured after the suppression, with no revoke since; an entry with no contact cannot be lifted that way. Bounces need `address_reverified` by a human tenant user, `manual` a tenant user. Because lifts are re-checked on every read, a lift stops counting if its lifter is later removed, or if the contact revokes after the lift (a later marketing unsubscribe then revives a lifted complaint, scope `all`). This is intended, fail closed: judging a lift as of its own `createdAt` would trust a field a row that skipped `record_lift` could set.
 
 ## Not yet built (later slices of DSC-026)
-Real SNS and SendGrid signature verifiers, SNS subscription confirmation, soft-bounce counting (`soft_bounce_repeated`, Q-729), alerts beyond the in-store audit flag, a lease for stuck send claims, an index for the claim lookup by (tenant, connection, address hash) in the real store, one-click unsubscribe endpoint, address-hash key rotation, connect staging (`EML-015`, `EML-011`), rendering with the 5.3 output filter and engine-marker check (`EML-009`), tracking consent (`EML-010`), rate limits and warm-up (`EML-007`), real provider adapters, full schema validation at the boundary (unknown keys), audit records and `email.*` events for sends, refusals and voids (contract section 12), sandbox allowlist by address rather than `contactRef`, Unicode and punycode address normalisation, an index for suppression and consent reads (`active_matches`, lift checks and `record_lift` scan all suppression and consent rows today).
+Real SNS and SendGrid signature verifiers, SNS subscription confirmation, soft-bounce counting (`soft_bounce_repeated`, Q-729), alerts beyond the in-store audit flag, a lease for stuck send claims, an index for the claim lookup by (tenant, connection, address hash) in the real store, one-click unsubscribe endpoint, address-hash key rotation, connect staging (`EML-015`, `EML-011`), HTML body rendering and attachment metadata in the `EML-009` filter, tracking consent (`EML-010`), rate limits and warm-up (`EML-007`), real provider adapters, full schema validation at the boundary (unknown keys), audit records and `email.*` events for sends, refusals and voids (contract section 12), sandbox allowlist by address rather than `contactRef`, Unicode and punycode address normalisation, an index for suppression and consent reads (`active_matches`, lift checks and `record_lift` scan all suppression and consent rows today).
 
-Tests: `tests/test_send_gate.py`, `tests/test_webhooks.py`, `tests/test_suppression_lift.py` (`python3 -m pytest connectors/email/tests -q`).
+Tests: `tests/test_send_gate.py`, `tests/test_render_filter.py`, `tests/test_webhooks.py`, `tests/test_suppression_lift.py` (`python3 -m pytest connectors/email/tests -q`).

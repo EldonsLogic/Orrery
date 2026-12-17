@@ -22,7 +22,7 @@ describe('marketing CSP, enforcing header', () => {
     for (const d of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"]) expect(csp).toContain(d);
   });
   it('enforces script-src and default-src, with no Report-Only header left', () => {
-    expect(csp).toMatch(/(^|; )script-src 'self' /);
+    expect(csp.split('; ').find((d) => d.startsWith('script-src '))).toBe(`script-src 'self' ${sha(THEME_BOOT_SCRIPT)}`);
     expect(csp).toMatch(/(^|; )default-src 'self'(;|$)/);
     expect(header('Content-Security-Policy-Report-Only')).toBeUndefined();
   });

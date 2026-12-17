@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkPage, cspHash, isExecutableType, parseAttrs, policyFor, urlPathOf } from './check-export-csp.mjs';
+import { assetOrigins, checkPage, cspHash, isExecutableType, parseAttrs, policyFor, sourceMatches, urlPathOf } from './check-export-csp.mjs';
 
 const BOOT = "try{document.documentElement.dataset.x='1'}catch(e){}";
 const POLICY = `default-src 'self'; script-src 'self' ${cspHash(BOOT)}; object-src 'none'`;
@@ -86,6 +86,51 @@ test('CLI fails on a miss and passes on a clean export', () => {
     const r = run();
     assert.equal(r.status, 1);
     assert.match(r.stderr, /\/en\/: inline script/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// WEB-053 follow-up (PR 584 review M1 to M4).
+test('M2: script-src is an allow-list; script-src-elem, script-src-attr and loose sources fail', () => {
+  const pol = (extra, src = `'self' ${cspHash(BOOT)}`) => `default-src 'self'; script-src ${src}; ${extra}`.replace(/; $/, '');
+  assert.deepEqual(checkPage(page(''), pol("object-src 'none'")), []);
+  assert.match(checkPage(page(''), pol("script-src-elem 'self' 'unsafe-inline'")).join(), /script-src-elem/);
+  assert.match(checkPage(page(''), pol("script-src-attr 'unsafe-inline'")).join(), /script-src-attr/);
+  for (const bad of ["'strict-dynamic'", "'wasm-unsafe-eval'", 'https://*', '*.example.com', 'https://cdn.example', 'filesystem:', 'https:'])
+    assert.match(checkPage(page(''), pol("object-src 'none'", `'self' ${cspHash(BOOT)} ${bad}`)).join(), /script-src allows/, bad);
+  assert.deepEqual(checkPage(page(''), `default-src 'self'; script-src 'none'`.replace("'none'", `'self' ${cspHash(BOOT)}`)), []);
+});
+test('M4: every NEXT_PUBLIC_ASSET_ORIGIN origin must be in img-src', () => {
+  const pol = (img) => `default-src 'self'; script-src 'self' ${cspHash(BOOT)}; img-src ${img}`;
+  assert.deepEqual(checkPage(page(''), pol("'self' data:"), 'p', []), []);
+  assert.match(checkPage(page(''), pol("'self' data:"), 'p', ['https://cdn.example']).join(), /img-src.*https:\/\/cdn\.example/);
+  assert.deepEqual(checkPage(page(''), pol("'self' https://cdn.example"), 'p', ['https://cdn.example']), []);
+  assert.match(checkPage(page(''), `default-src 'self'; script-src 'self' ${cspHash(BOOT)}`, 'p', ['https://cdn.example']).join(), /img-src/);
+  assert.deepEqual(assetOrigins('https://a.example/logo, https://b.example'), ['https://a.example', 'https://b.example']);
+  assert.deepEqual(assetOrigins(undefined), []);
+});
+test('M3: sourceMatches accepts the named lookahead form, not the unnamed group', () => {
+  const src = '/:path((?!design-system(?:/|$)).*)';
+  assert.equal(sourceMatches(src, '/login/'), true);
+  assert.equal(sourceMatches(src, '/design-system/'), false);
+  assert.equal(sourceMatches(src, '/design-system'), false);
+  assert.equal(sourceMatches('/design-system', '/design-system'), true);
+  assert.throws(() => sourceMatches('/:a/:b', '/x/y'), /unsupported/);
+});
+test('M1: both scripts run through a symlinked path', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'csp-link-'));
+  try {
+    symlinkSync(here, join(dir, 'scripts'));
+    mkdirSync(join(dir, 'out/en'), { recursive: true });
+    const vercel = join(dir, 'vercel.json');
+    writeFileSync(vercel, JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: POLICY }] }] }));
+    writeFileSync(join(dir, 'out/en/index.html'), page('<script>alert(1)</script>'));
+    const chk = spawnSync(process.execPath, [join(dir, 'scripts/check-export-csp.mjs'), join(dir, 'out'), vercel], { encoding: 'utf8' });
+    assert.equal(chk.status, 1);
+    const ext = spawnSync(process.execPath, [join(dir, 'scripts/externalize-inline-scripts.mjs'), join(dir, 'out'), vercel], { encoding: 'utf8' });
+    assert.match(ext.stdout, /1 pages rewritten/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -4,7 +4,7 @@
 // has an inline event handler or javascript: URL, or when a script src is not same-origin.
 // Usage: node check-export-csp.mjs <outDir> <vercel.json>
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,10 +58,12 @@ export function parsePolicy(value) {
   return d;
 }
 
-/** Vercel `source` patterns used here are plain paths plus regex groups; named params are not supported. */
+/** Vercel `source` patterns used here are plain paths, regex groups and the named-group form `/:name(regex)` (the form
+ * Vercel's reference shows for a negative lookahead). Any other named parameter is refused. */
 export function sourceMatches(source, urlPath) {
-  if (/:[A-Za-z_]/.test(source)) throw new Error(`unsupported vercel source pattern (named param): ${source}`);
-  return new RegExp(`^${source}$`).test(urlPath);
+  const plain = source.replace(/:[A-Za-z_]\w*(?=\()/g, '');
+  if (/:[A-Za-z_]/.test(plain)) throw new Error(`unsupported vercel source pattern (named param): ${source}`);
+  return new RegExp(`^${plain}$`).test(urlPath);
 }
 
 /** The enforced CSP for a URL path. Throws if more than one rule sets it (Vercel's precedence would then matter). */
@@ -90,16 +92,35 @@ export function htmlFiles(dir) {
   return out.sort();
 }
 
+/** Origins from a comma- or space-separated NEXT_PUBLIC_ASSET_ORIGIN value (a full URL is cut to its origin). */
+export function assetOrigins(value) {
+  const out = [];
+  for (const v of (value ?? '').split(/[\s,]+/).filter(Boolean)) {
+    try {
+      out.push(new URL(v).origin);
+    } catch {
+      out.push(v);
+    }
+  }
+  return out;
+}
+
 /** Problems for one page. Pure: tests call it directly. */
-export function checkPage(html, policy, where = 'page') {
+export function checkPage(html, policy, where = 'page', imgOrigins = []) {
   const problems = [];
   if (!policy) return [`${where}: no enforced Content-Security-Policy header`];
   const d = parsePolicy(policy);
   const scriptSrc = d.get('script-src') ?? d.get('default-src');
   if (!scriptSrc) return [`${where}: CSP has neither script-src nor default-src`];
+  // Allow-list: 'self', 'none' and sha256 hashes only; script-src-elem and script-src-attr override script-src.
   for (const s of scriptSrc) {
-    if (/^'unsafe-(inline|eval|hashes)'$/i.test(s) || s === '*' || /^(data|blob|https?):$/i.test(s))
-      problems.push(`${where}: script-src allows ${s}`);
+    if (!/^('self'|'none'|'sha256-[A-Za-z0-9+/]+={0,2}')$/.test(s)) problems.push(`${where}: script-src allows ${s}`);
+  }
+  for (const n of ['script-src-elem', 'script-src-attr'])
+    if (d.has(n)) problems.push(`${where}: CSP sets ${n}, which overrides script-src; remove it`);
+  if (imgOrigins.length) {
+    const img = d.get('img-src') ?? d.get('default-src') ?? [];
+    for (const o of imgOrigins) if (!img.includes(o)) problems.push(`${where}: img-src lacks asset origin ${o}`);
   }
   const allowed = new Set(scriptSrc.filter((s) => s.startsWith("'sha256-")));
 
@@ -128,14 +149,15 @@ export function checkExport(outDir, vercelPath) {
   const vercel = JSON.parse(readFileSync(vercelPath, 'utf8'));
   const files = htmlFiles(outDir);
   const problems = [];
+  const imgOrigins = assetOrigins(process.env.NEXT_PUBLIC_ASSET_ORIGIN);
   for (const f of files) {
     const url = urlPathOf(outDir, f);
-    problems.push(...checkPage(readFileSync(f, 'utf8'), policyFor(vercel, url), url));
+    problems.push(...checkPage(readFileSync(f, 'utf8'), policyFor(vercel, url), url, imgOrigins));
   }
   return { files: files.length, problems };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [outDir, vercelPath] = process.argv.slice(2).map((p) => resolve(p));
   if (!outDir || !vercelPath) {
     console.error('usage: check-export-csp.mjs <outDir> <vercel.json>');

@@ -842,6 +842,25 @@
       },
       "accentLocked": "The accent is not applied to legally required elements. The lines of a tax invoice are locked, so choose a quote or a purchase order to see it on a table header."
     },
+    "buyerVat": {
+      "title": "Before printing a tax invoice",
+      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
+      "sample": "Sample buyer",
+      "run": "Check buyer VAT number",
+      "passed": "Check passed",
+      "failed": "Check failed",
+      "samples": {
+        "valid": "Sample buyer with a VAT number",
+        "missing": "Sample buyer without a VAT number",
+        "invalid": "Sample buyer with a rejected VAT number"
+      },
+      "result": {
+        "ok": "The buyer VAT number check passed.",
+        "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
+        "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
+        "unavailable": "The check did not finish. Try again."
+      }
+    },
     "noAccess": {
       "title": "Not available",
       "body": "Only workspace administrators can change document templates."

@@ -16,7 +16,7 @@ The reports adapter keeps `bad_request` and `rate_limited` and reads `Retry-Afte
 - docs/PLAN.md: WEB-006 row drops the finished codes item (WEB-025 keeps it for departments)
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None.
 
 ## Tokens or cost
 Unknown.

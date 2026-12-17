@@ -90,3 +90,8 @@ export const threadOf = (conversationId: string, all: readonly Message[] = messa
 
 // The contract defines no inbox roles and the Blueprint has no inbox module yet, so only the owner is let in.
 export const maySee = (roleIds: ReadonlyArray<string>): boolean => roleIds.includes('owner');
+
+/** The list filter: `all` keeps every row. Pure, so a test can check it without a browser. */
+export function filterConversations<T extends Pick<Conversation, 'channel' | 'state'>>(rows: readonly T[], channel: Channel | 'all', state: Conversation['state'] | 'all'): T[] {
+  return rows.filter((c) => (channel === 'all' || c.channel === channel) && (state === 'all' || c.state === state));
+}

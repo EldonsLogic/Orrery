@@ -3,7 +3,8 @@ PLT-038). Deterministic, rigid zone (ADR-0031): it decides what is proposed for 
 
 A job reads only. It writes its own journal, raises alerts and asks the approval port to open posting proposals.
 It never writes the engine, a provider, a submission attempt or a mapping, never retries, posts or reverses.
-Grace period, clock skew and alert age are founder decisions (section 8 point 1), so they have no defaults here.
+Grace period, clock skew and alert age are founder decisions (section 8 point 1), so they have no defaults here;
+the scheduler (`scheduler.py`) holds cautious placeholder defaults in its config.
 
 Not built here: approval-inbox items for `missing_at_provider`, `mismatch` and stuck unknowns (only alerts), a
 resolution entry that lets a person close a discrepancy, and section 6.5 rule 3 (rejected proposals and expiry
@@ -240,7 +241,8 @@ def run_job(tenant_id: str, account: str, module: str, findings: list[dict], sta
                                                             "currency": f["currency"]})
         elif f["result"] in DISCREPANCIES:
             on_alert(f["result"], detail)
-    for aged in aged_discrepancies(journal.entries(tenant_id, account), now, max_age_seconds):
+    own = [e for e in journal.entries(tenant_id, account) if e.get("module") == module]  # chain shared by modules
+    for aged in aged_discrepancies(own, now, max_age_seconds):
         on_alert("aged_discrepancy", {"tenant_id": tenant_id, "account": account, **aged})
     return head
 
@@ -293,7 +295,8 @@ def aged_discrepancies(entries: list[dict], now: int, max_age_seconds: int) -> l
 def run_nightly(jobs: Iterable[tuple[str, str, str, Callable[[], int]]],
                 on_alert: Callable[[str, dict], None]) -> dict[tuple[str, str, str], str]:
     """Run each (tenant, account, module) job on its own: one failing, or a failing alert channel, never stops
-    the others."""
+    the others. Replaced by `scheduler.Scheduler.tick` (lease, fence, run ledger); not for new callers, and removed
+    with its tests in a later slice."""
     status = {}
     for tenant_id, account, module, job in jobs:
         try:

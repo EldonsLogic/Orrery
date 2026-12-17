@@ -12,10 +12,12 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "qatar_pilot_synthetic.
 
 
 def odoo_to_tool_rows(export: dict) -> tuple:
-    """Test-only stand-in for the Tool API reads: Odoo-shaped sample -> sales_invoice / customer rows."""
-    invoices = [{"name": m["name"], "customer": f"c_{m['partner_id'][0]}", "due_date": m["invoice_date_due"],
-                 "outstanding_amount": m["amount_residual"], "currency": m["currency_id"][1],
-                 "docstatus": 1 if m["state"] == "posted" else 0, "is_return": False}
+    """Test-only stand-in for the Tool API reads: Odoo-shaped sample -> rows in the generated Tool API shape
+    (sales_invoice.list row, customer.get result). `language` is an optional extra the real customer.get lacks."""
+    invoices = [{"id": m["name"], "customer": f"c_{m['partner_id'][0]}", "due_date": m["invoice_date_due"],
+                 "outstanding_amount": {"currency": m["currency_id"][1], "value": m["amount_residual"]},
+                 "state": ("paid" if m["payment_state"] == "paid" else "submitted") if m["state"] == "posted"
+                 else "draft"}
                 for m in export["account.move"] if m["move_type"] == "out_invoice"]
     customers = {f"c_{p['id']}": {"customer_name": p["name"], "language": p["lang"][:2], "notes": p["comment"]}
                  for p in export["res.partner"]}

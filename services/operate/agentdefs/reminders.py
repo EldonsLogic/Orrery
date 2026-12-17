@@ -46,16 +46,16 @@ def _iso(v: str) -> str:
 
 
 def _parse(row, customers):
-    """Return (name, customer, due date, amount, currency) or None when any field is not exactly as expected."""
+    """Return (id, customer, due date, amount, currency, state) or None when any field is not exactly as expected.
+    Reads the generated Tool API row: `id`, `customer`, `due_date`, `outstanding_amount` {currency, value}, `state`."""
     try:
-        name, cust, due, amt, cur = (row["name"], row["customer"], row["due_date"], row["outstanding_amount"],
-                                     row["currency"])
+        name, cust, due, out, state = row["id"], row["customer"], row["due_date"], row["outstanding_amount"], row["state"]
+        amt, cur = out["value"], out["currency"]
         ok = (isinstance(name, str) and _ID.fullmatch(name) and isinstance(cust, str) and _ID.fullmatch(cust)
               and cust in customers
               and isinstance(due, str) and _DATE.fullmatch(due) and isinstance(amt, str) and _AMOUNT.fullmatch(amt)
-              and isinstance(cur, str) and _CURRENCY.fullmatch(cur) and type(row["docstatus"]) is int
-              and row.get("is_return", False) is False)
-        return (name, cust, date.fromisoformat(due), Decimal(amt), cur, row["docstatus"]) if ok else None
+              and isinstance(cur, str) and _CURRENCY.fullmatch(cur) and isinstance(state, str))
+        return (name, cust, date.fromisoformat(due), Decimal(amt), cur, state) if ok else None
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return None
 
@@ -73,7 +73,7 @@ def _record(meter, grant, delta):
 
 
 def _safe_name(row) -> str:
-    return sanitise_text(str(row.get("name", "")), 64)[0] if isinstance(row, dict) else ""
+    return sanitise_text(str(row.get("id", "")), 64)[0] if isinstance(row, dict) else ""
 
 
 def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_defs: dict, current_version, now,
@@ -84,10 +84,15 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_def
     usage = check_run(defn, grant, tool_defs, current_version=current_version, now=now, kill=kill, meter=meter,
                       session_tenant=session_tenant)
     rules, run_caps, day_caps = defn["rules"], grant["caps"]["per_run"], grant["caps"]["per_day"]
-    _need_run(type(tool_calls_used) is int and 0 <= tool_calls_used <= run_caps["tool_calls"])
-    if usage["tool_calls"] + tool_calls_used > day_caps["tool_calls"]:
+    if type(tool_calls_used) is not int or tool_calls_used < 0:
+        raise AgentRefused("run_cap_exceeded")
+    over = tool_calls_used > run_caps["tool_calls"] or usage["tool_calls"] + tool_calls_used > day_caps["tool_calls"]
+    # Calls already made count even when the run is refused (meter correctness).
+    _record(meter, grant, {"runs": 1, "tool_calls": tool_calls_used} if over else {"runs": 1})
+    if tool_calls_used > run_caps["tool_calls"]:
+        raise AgentRefused("run_cap_exceeded")
+    if over:
         raise AgentRefused("daily_cap_reached")
-    _record(meter, grant, {"runs": 1})
     limit = max(0, min(run_caps["drafts"], day_caps["drafts"] - usage["drafts"]))
     row_limit = max(0, min(run_caps["rows_read"], day_caps["rows_read"] - usage["rows_read"]))
     rows = list(invoices)
@@ -99,10 +104,10 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_def
         if p is None:
             skipped.append((_safe_name(row), "malformed"))
             continue
-        name, cust, due, amount, cur, docstatus = p
+        name, cust, due, amount, cur, state = p
         days = (today - due).days
         last = last_reminded.get(name)
-        if docstatus != 1 or amount <= 0:
+        if state != "submitted" or amount <= 0:
             skipped.append((name, "not_open"))
         elif days < rules["min_days_overdue"]:
             skipped.append((name, "not_overdue_enough"))

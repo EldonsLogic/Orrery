@@ -965,3 +965,4 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - ~00:03Z 2026-12-17 c164: merged log PR #736 (2026-12-16) at 42bc067c (only engine-image-vulnerabilities red, not a required check; log-only PR); started the 2026-12-17 log PR. Quiet checks 22:31Z-23:46Z: no head moved, 2/20 open.
 - ~04:20Z 2026-12-17 c164: quiet checks 00:16Z-04:16Z (no head moved, 2/20 open). Retiring near the soft limit (~210k); handoff written; launching coordinator 165 (automatic start 38 of 40).
 - ~04:30Z 2026-12-17 c165 (automatic start 38 of 40, Opus 5.5, advisor Opus 5.5): started; timer f9b39c58. pr-status: 2/20 open; #747 has Eldon's line-by-line at 2a755267 (his merge); #743 waits on the scheduler card; #750 and #759 wait on Eldon and partner cards (only engine-image red). No main change since c164's scout: no ready partner row.
+- ~08:06Z 2026-12-17 c165: quiet checks 04:40Z-08:06Z (no head moved, 2/20 open, no ready row).

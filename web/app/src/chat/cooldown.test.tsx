@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+// SEC-009: the chat honours a rate-limit wait. A refusal with Retry-After holds the send button for that many seconds.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import { messages } from '../i18n';
+import { ChatScreen } from '../components/chat/ChatScreen';
+import { createFakePort } from './fake';
+import { parseChatEvent } from './events';
+import { chatReducer, initialChatState } from './reducer';
+import type { ChatEvent } from './types';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+afterEach(() => {
+  vi.useRealTimers();
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  vi.unstubAllGlobals();
+});
+const media = () => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+
+const type = (area: HTMLTextAreaElement, text: string) => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text);
+  area.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+describe('rate-limit wait (SEC-009)', () => {
+  it('keeps the wait from a run_error and clears it on the next send', () => {
+    const limited = chatReducer(initialChatState(), { kind: 'event', event: { type: 'run_error', code: 'rate_limited', retryAfter: 30 } });
+    expect(limited).toMatchObject({ errorCode: 'rate_limited', retryAfter: 30 });
+    const next = chatReducer(limited, { kind: 'user_send', id: 'u1', text: 'hi' });
+    expect(next.retryAfter).toBeUndefined();
+    expect(chatReducer(initialChatState(), { kind: 'event', event: { type: 'run_error', code: 'forbidden' } }).retryAfter).toBeUndefined();
+  });
+
+  it('accepts only a whole wait of 1 to 300 seconds on a run_error event', () => {
+    expect(parseChatEvent({ type: 'run_error', code: 'rate_limited', retryAfter: 30 })).toEqual({ type: 'run_error', code: 'rate_limited', retryAfter: 30 });
+    for (const bad of [0, -1, 1.5, 301, '30', null]) {
+      expect(parseChatEvent({ type: 'run_error', code: 'rate_limited', retryAfter: bad })).toEqual({ type: 'run_error', code: 'rate_limited' });
+    }
+  });
+
+  it('holds the send button for the wait, then lets the person send again', () => {
+    vi.useFakeTimers();
+    media();
+    const replies: ChatEvent[][] = [[{ type: 'run_error', code: 'rate_limited', retryAfter: 2 }], [{ type: 'run_finished', outcome: 'done' }]];
+    const port = createFakePort(() => replies.shift() ?? []);
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <NextIntlClientProvider locale="en" messages={messages.en}>
+          <ChatScreen port={port} roles={[]} />
+        </NextIntlClientProvider>,
+      ),
+    );
+    const area = host.querySelector('textarea')!;
+    const sendButton = () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    act(() => type(area, 'first'));
+    act(() => sendButton().click());
+    expect(port.sent).toHaveLength(1);
+    expect(host.textContent).toContain(messages.en.chat.errors.rate_limited);
+
+    act(() => type(area, 'second'));
+    expect(sendButton().disabled).toBe(true);
+    act(() => area.form!.requestSubmit());
+    expect(port.sent).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(2_250));
+    expect(sendButton().disabled).toBe(false);
+    act(() => sendButton().click());
+    expect(port.sent).toHaveLength(2);
+  });
+});

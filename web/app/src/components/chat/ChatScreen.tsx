@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { followsStream } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
+import { useCooldown } from '../../lib/liveData';
 import { suggestionKeys } from '../../chat/suggestions';
 import type { ChatPort } from '../../chat/types';
 import { Mark } from '../../ui';
@@ -25,6 +26,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
   const t = useTranslations('chat');
   const { state, send, cancel, respond, setMode } = useChat(port);
   const running = state.run !== 'idle';
+  const wait = useCooldown(state.retryAfter);
   const keys = suggestionKeys(roles);
   const input = useRef<HTMLTextAreaElement>(null);
   const streaming = state.messages.some((m) => m.streaming);
@@ -99,7 +101,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
       </div>
       <div className={styles.dock}>
-        <Composer ref={input} mode={state.mode} running={running} onMode={setMode} onSend={send} onCancel={cancel} />
+        <Composer ref={input} mode={state.mode} running={running} hold={wait > 0} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>
     </section>
   );

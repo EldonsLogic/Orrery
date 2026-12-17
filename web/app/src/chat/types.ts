@@ -29,7 +29,7 @@ export type ChatEvent =
   | { type: 'confirm_required'; confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine>; record?: SourceRef }
   | { type: 'approval_pending'; approvalId: string; tool: string; risk: RiskClass; record?: SourceRef }
   | { type: 'abstain'; clarifyKey: string }
-  | { type: 'run_error'; code: string }
+  | { type: 'run_error'; code: string; retryAfter?: number }
   | { type: 'run_finished'; outcome: 'done' | 'interrupt' | 'cancelled' };
 
 export type SendRequest = { text: string; mode: ChatMode };
@@ -60,6 +60,8 @@ export type ChatState = {
   approvals: ReadonlyArray<PendingApproval>;
   clarifyKey: string | null;
   errorCode: string | null;
+  /** Whole seconds to wait before sending again, from a rate-limit refusal (SEC-009). */
+  retryAfter?: number;
 };
 
 export const MAX_MESSAGE_LENGTH = 4000;

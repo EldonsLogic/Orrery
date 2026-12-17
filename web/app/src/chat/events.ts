@@ -8,6 +8,9 @@ const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.l
 // U+2029), and no bidi override or isolate. Only LRM and RLM stay allowed because real Arabic data contains them.
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const target = (v: unknown): v is string => str(v, 200) && v.trim() !== '' && !v.replace(/[\u200e\u200f]/g, '').match(INVISIBLE);
+/** A rate-limit wait the screen can honour: whole seconds, at most five minutes (as `lib/liveData.ts`). */
+export const MAX_WAIT = 300;
+const isWait = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) <= MAX_WAIT;
 const risk = (v: unknown): v is RiskClass => (RISKS as ReadonlyArray<unknown>).includes(v);
 // Source records: an entity id (Blueprint style) and a record id (document numbers such as SO-00001). Nothing else passes.
 const ENTITY = /^[a-z][a-z0-9_]{0,47}$/;
@@ -85,7 +88,8 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
     case 'abstain':
       return str(e.clarifyKey, 100) ? { type: 'abstain', clarifyKey: e.clarifyKey } : null;
     case 'run_error':
-      return str(e.code, 100) ? { type: 'run_error', code: e.code } : null;
+      if (!str(e.code, 100)) return null;
+      return isWait(e.retryAfter) ? { type: 'run_error', code: e.code, retryAfter: e.retryAfter } : { type: 'run_error', code: e.code };
     case 'run_finished':
       return e.outcome === 'done' || e.outcome === 'interrupt' || e.outcome === 'cancelled' ? { type: 'run_finished', outcome: e.outcome } : null;
     default:

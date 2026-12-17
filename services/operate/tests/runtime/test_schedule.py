@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from runtime import schedule as S
+from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler
 
@@ -79,7 +80,7 @@ def make(port_kw=None, factory=None, roles=None, emit=None, defs=None, market_fo
     s = Scheduler(tool_defs=lambda t: defs if defs is not None else DEFS,
                   roles_of=roles or (lambda t, u: ("sales",)),
                   port_factory=factory or default_factory, clock=clock, emit=emit or events.append,
-                  market_for=market_for or (lambda t: "SA"))
+                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch())
     return s, clock, events, ports
 
 
@@ -688,7 +689,7 @@ def test_platform_errors_are_not_counted_as_the_schedules_fault():
             raise OSError("factory down")
         return fake_port(p, b, cls=Flaky)
     s = Scheduler(tool_defs=defs, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=Clock(0),
-                  emit=lambda e: None, market_for=lambda t: "SA")
+                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch())
     clock = s._clock
     sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
     day = 0

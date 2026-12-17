@@ -7,6 +7,7 @@ import pytest
 
 from runtime import schedule as S
 from runtime.admin_notice import (REASONS, FakeAdminNotifier, NoTenantAdmins, SuspensionNotice, notice_for)
+from runtime.kill_switch import FakeKillSwitch
 from runtime.schedule import Principal, Scheduler
 from test_schedule import DAY, DEFS, OWNER, SPEC, Clock, call, digest_agent, fake_port
 
@@ -19,7 +20,7 @@ def make(notifier="fake", roles=None, emit=None):
     fake = FakeAdminNotifier(ADMINS) if notifier == "fake" else notifier
     s = Scheduler(tool_defs=lambda t: DEFS, roles_of=roles or (lambda t, u: ("sales",)),
                   port_factory=lambda p, b: fake_port(p, b), clock=clock, emit=emit or events.append,
-                  market_for=lambda t: "SA", notifier=fake)
+                  market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), notifier=fake)
     return s, clock, events, fake
 
 
@@ -137,7 +138,7 @@ def test_no_notifier_keeps_the_notice_pending_and_the_schedule_suspended():
 def test_a_notifier_without_notify_is_refused():
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  market_for=lambda t: "SA", notifier=object())
+                  market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), notifier=object())
 
 
 def test_notice_carries_ids_and_codes_only():

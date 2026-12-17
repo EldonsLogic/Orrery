@@ -40,6 +40,12 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 - Pre-auth limits named (ADR-0069 3.2, PLT-030, PLT-031); no new row. Item 15 widened: cookie or identity, host, headers in; status, code body and `Retry-After` out unchanged; listener reachable from the gateway only; security counter alert sink (SEC-008, PLT-028).
 - Builder change for `MET-004` named; refused-call audit failure keeps the refusal; limiter fault 500 `other`; signature-first session check; unknown host 401; header-refused valid sessions not limited or audited (stated).
 
+## Partner reviews (Fable 5.2, rounds 1 and 2)
+- High 1: ADR item 16 cost bounds (no caching of caller-chosen parameters, capped home cache, one event load per run, per-run time limit, per-tenant concurrent-run cap) and a recorded load measurement as switch-on condition (g); tests in OPR-046.
+- Medium 2: opaque `watermark` (keyed hash, safe integer). Medium 3: aggregate-only, reviewed metric-id allow-list replaces the prefix list; HR and identity metrics excluded until review. Medium 4: already handled (predicate before builder).
+- Lows: 1 KiB cap while reading; date regexes; `visibleToRoles` cut to the caller's roles (stricter than the earlier union rule); free-text character rule; 404 for other methods, query parameters refused; schema, examples and vectors owed in OPR-046; `_defs()` note.
+- Not applied: Low 9 (Eldon's verbatim words for the row are not available to this session).
+
 ## Row count
 `python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 

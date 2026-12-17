@@ -11,12 +11,15 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 - `Sec-Fetch-Site` must be `same-origin` or `none` (a missing header is refused like any other value); the run POST also needs an `Origin` equal to the tenant host. No answer carries `Access-Control-*` headers; `OPTIONS` is 404.
 - The gateway gives the route the session cookie or its verified identity, the request host, `Sec-Fetch-Site` and `Origin`, and passes the route's status, `{"code"}` body and `Retry-After` back unchanged; the route's listener accepts the gateway only. Both are switch-on conditions (ADR-0126 item 15): the gateway as built does neither.
 - Check order (ADR-0126 item 4; refusals after the session step are still audited): routes on, method and path; browser headers; session; rate limit (keyed on the session, so wrong-host calls count); host match; content type, size, keys, formats and dates; visibility; compute; audit write (a failed write refuses the call).
-- Answers are `application/json; charset=utf-8` with `Cache-Control: no-store`. A success body is checked whole by the client: one bad part refuses the whole answer.
+- Other methods on these paths are 404; any query parameter is `bad_request`. The body cap of 1 KiB applies while the body is read, with or without a content length.
+- Answers are `application/json; charset=utf-8` with `Cache-Control: no-store`. A success body is checked whole by the client: one bad part refuses the whole answer. The adapters read the code from the body at any status (`web/app/src/lib/liveData.ts`), so `RPT-007` at 503 reaches the screen.
+- Free text (report `labels`, record `title`) has control, bidi, surrogate, private-use and unassigned characters removed and engine words dropped before it is sent; it is rendered as plain text.
+- Only aggregate figures of metrics on the reviewed allow-list are served (ADR-0126 item 12); every `visibleToRoles` is cut to the caller's own matching roles.
 - Errors carry only `{"code": "<CODE>"}`, never server text or data. The complete map:
 
 | HTTP | Code | When |
 |---|---|---|
-| 400 | `bad_request` | malformed or unknown body key, bad id, date not a real calendar value or out of range, body over 1 KiB |
+| 400 | `bad_request` | malformed or unknown body key, any query parameter, bad id, date not a real calendar value or out of range, body over 1 KiB |
 | 401 | `denied` | no valid session, an unknown host, or host and session disagree |
 | 403 | `denied` | `Sec-Fetch-Site` missing or other than `same-origin` or `none`, or a run POST whose `Origin` is not the tenant host |
 | 403 | `RPT-005` | report unknown, or not in the caller's list (role, valid definition, every metric readable); checked before the builder runs |
@@ -26,31 +29,31 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 | 415 | `bad_request` | run POST without `Content-Type: application/json` |
 | 422 | `RPT-001` | a listed report's stored definition changed and is no longer valid at run time |
 | 422 | `DEP-002` | the caller may open the department but its readable metrics give no figure for this tenant by definition |
-| 429 | `rate_limited` | over a limit; `Retry-After` in seconds |
-| 503 | `RPT-007` | a report metric could not be computed (event loader or port failure), retryable |
-| 503 | `DEP-003` | a department figure could not be computed (event loader or port failure), retryable |
+| 429 | `rate_limited` | over a rate limit or the per-tenant concurrent-run cap; `Retry-After` in seconds |
+| 503 | `RPT-007` | a report metric could not be computed (event loader or port failure, or the run's time limit), retryable |
+| 503 | `DEP-003` | a department figure could not be computed (event loader or port failure, or the time limit), retryable |
 | 500 | `other` | a limiter fault, an audit write failure on a served call, a cross-tenant event from the loader (`MET-004`, also alerted), anything else, `RPT-002`, `RPT-003`, `RPT-006`, `RPT-008` and any unlisted code included; no data |
 
 `RPT-*` codes match the `report_*` entries of [tool-api-error-catalog.json](tool-api-error-catalog.json). `RPT-003` stays in the web adapter's list but is never sent (no metric-id probing). `DEP-001`, `DEP-002` and `DEP-003` are route codes, not Tool API catalog entries; their Arabic and English text lives in `web/app/src/departments/messages/{en,ar}.json` (`DEP-003` text is owed there). Before `NEXT_PUBLIC_LIVE_DATA` is turned on, the adapters add `bad_request`, `rate_limited` and `DEP-003` to their known codes and honour `Retry-After` (WEB-006, WEB-025).
 - No path, header, code, id, label or state names the engine (ADR-0016).
-- Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `YYYY-MM` and `DAY` `YYYY-MM-DD`, each a real calendar value not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
+- Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `^\d{4}-(0[1-9]|1[0-2])$` and `DAY` `^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$` (the adapter's patterns), each also a real calendar value (2026-02-31 is `bad_request`) not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
 
 ## 2. `GET /v1/reports`
-200: `{"reports": [ReportDefinition, ...]}`, at most 100: only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller.
-`ReportDefinition`: `id` (ID), `kind` (`report` or `dashboard`), `labels` (`{"ar": text, "en": text}`, each at most 200 characters, Blueprint text rendered as plain text), `metrics` (at most 20 of `{"ref": METRIC, "display"?: "table"|"kpi"|"line"|"bar"|"pie"}`), `visibleToRoles` (list of ID).
+200: `{"reports": [ReportDefinition, ...]}`, at most 100: only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list.
+`ReportDefinition`: `id` (ID), `kind` (`report` or `dashboard`), `labels` (`{"ar": text, "en": text}`, each at most 200 characters, Blueprint text rendered as plain text), `metrics` (at most 20 of `{"ref": METRIC, "display"?: "table"|"kpi"|"line"|"bar"|"pie"}`), `visibleToRoles` (list of ID, only the caller's own matching roles).
 
 ## 3. `POST /v1/reports/run`
 Request `Content-Type` must be `application/json` and `Origin` the tenant host. Body, at most 1 KiB, exactly these keys: `{"report_id": ID, "period": MONTH, "as_of": DAY}`. Any other key (a `currency`, a tenant) is `bad_request`. A report not in the caller's list answers exactly like an unknown one (`RPT-005`), before the builder runs.
 200: `{"report_id": same id, "labels": {"ar", "en"}, "rows": [ResultRow, ...]}`, at most 20 rows, all or none.
-`ResultRow`: `metric_id` (METRIC), `label_key` (LABEL_KEY), `unit`, `display`, `params` (only `period` MONTH, `as_of` DAY, `currency` CURRENCY; `period` and `as_of`, when present, equal the request), `currency`, `value`, `watermark` (safe integer, the event watermark the figure was computed at). The currency is the tenant's, chosen by the server.
+`ResultRow`: `metric_id` (METRIC), `label_key` (LABEL_KEY), `unit`, `display`, `params` (only `period` MONTH, `as_of` DAY, `currency` CURRENCY; `period` and `as_of`, when present, equal the request), `currency`, `value`, `watermark` (safe integer, opaque: a keyed hash of tenant, metric and event sequence, equal while the figure's events are unchanged; never the raw sequence; compare for equality only). The currency is the tenant's, chosen by the server.
 Refusals: `RPT-001`, `RPT-004`, `RPT-005`, `RPT-007` as in the map of section 1.
 
 ## 4. `GET /v1/departments`
-200: `{"departments": [DepartmentId, ...]}`, the departments the caller may open: those with at least one metric the caller can read (ADR-0126 item 12; the Blueprint has no department definition yet). `DepartmentId` is one of `sales`, `purchasing`, `inventory`, `accounting`.
+200: `{"departments": [DepartmentId, ...]}`, the departments the caller may open: those with at least one allow-listed metric the caller can read (ADR-0126 item 12; the Blueprint has no department definition yet). `DepartmentId` is one of `sales`, `purchasing`, `inventory`, `accounting`.
 
 ## 5. `GET /v1/departments/{id}`
 `{id}` is a `DepartmentId`; anything else is 404. The request carries no period.
-200: `{"id": DepartmentId, "visibleToRoles": [ID], "figures": [HomeFigure], "attention": [AttentionItem], "quick": [QuickAction], "recent": [RecentRecord]}`, each list at most 100, all figures or a refusal. `visibleToRoles` is the union of the roles of the department's metrics that the caller can read (from `MetricService.definition()`).
+200: `{"id": DepartmentId, "visibleToRoles": [ID], "figures": [HomeFigure], "attention": [AttentionItem], "quick": [QuickAction], "recent": [RecentRecord]}`, each list at most 100, all figures or a refusal. `visibleToRoles` is the caller's own roles that may read at least one of the department's metrics (from `MetricService.definition()`).
 - `HomeFigure`: `metric_id`, `label_key`, `unit`, `currency`, `value`, `basis` (exactly one of `{"period": MONTH}` or `{"as_of": DAY}`). A month-grain figure uses the current month to date and an as-of figure today, both in the tenant's time zone.
 - `AttentionItem`: `key` (ID, an i18n key), `entity` (Blueprint entity ID), `count` (integer, 0 or more).
 - `QuickAction`: `key` (ID), `entity` (Blueprint entity ID).

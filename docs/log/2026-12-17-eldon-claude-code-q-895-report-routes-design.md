@@ -60,3 +60,12 @@ Unknown.
 
 ## Next step
 Eldon's line-by-line review and the partner's review of ADR-0126; then OPR-046 builds the routes. Partner: gateway edge registration of the four routes and the cookie session (Q-270 item 5).
+
+## Final batch (line-by-line delta 2 and Fable second opinion, Opus 5.5)
+- ADR item 4: (c) signature-first holds for any cookie form (signed token or opaque id); Q-270 item 5 does not fix the form, PLT-030 bounds the store lookup before switch-on; (h) takes a concurrency slot; (i) a refused call whose audit write fails increments the platform counter (`audit_failed`), its only trace.
+- Item 11: watermark key per tenant from one server secret (ADR-0097 item 4 derivation, own label), shared, stable, in the secret store; collision caveat; rotation costs one reload.
+- Item 15: (c) PLT-031 is partner, G3, so the routes stay off until it is done; (d) and (e) need a signed gateway assertion or mutual TLS and a gateway-only listener, never plain headers; (g) has a pass bound (p95 under the time limit at the caps) and switch-on is recorded with evidence for (a) to (g).
+- Item 16: (b) cap inside `MetricService` for every caller, chat metric tool included (uncapped on main today; OPR-046 code caps it); (c) one event load per request for runs and homes, cache bounds compute only, cost bound measured in 15 (g); (d) self-checked deadline, loader timeout, slot held until the work ends and released once, process-wide cap (16), caps per process until Q-562.
+- Consequences, OPR-046 row and PR body list the same seven switch-on conditions; Consequences adds tests for the allow-list, the `visibleToRoles` cut, the watermark and each item 16 bound. Contract section 7 points at item 16.
+- Low 9: applied in 4cd456c7 (row, log and PR body carry the quote).
+- Row count: 598 by the plan-row regex at this head, 619 by `build_status.py`; cap 616. Founders' call.

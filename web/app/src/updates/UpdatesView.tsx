@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { plainText, textLang } from '../chat/text';
 import type { Locale } from '../i18n';
@@ -23,10 +23,18 @@ export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props)
   const t = useTranslations('notifications');
   const locale = useLocale() as Locale;
   const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const newest = state.items[0];
   // Items are replaced, not edited, so a repeat of a read id is a new object and counts as unread again.
   const [read, setRead] = useState<ReadonlySet<Notification>>(new Set());
+  const [announced, setAnnounced] = useState(false);
   const unread = state.items.filter((i) => !read.has(i)).length;
+  const markAllRead = () => {
+    setRead(new Set(state.items));
+    setAnnounced(true);
+    // The button unmounts with the count, so keep focus on the list heading (WCAG 2.4.3).
+    titleRef.current?.focus();
+  };
   const display = (key: (typeof PARAMS)[number], raw: string) => {
     const text = plainText(raw).replace(MARKS, '');
     return key === 'count' && WHOLE_NUMBER.test(text) ? formatNumber(locale, Number(text), numberingSystem) : text;
@@ -34,23 +42,27 @@ export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props)
   return (
     <section className={styles.root} aria-labelledby={titleId}>
       <div className={styles.titleRow}>
-        <h2 id={titleId} className={styles.title}>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
           {t('title')}
         </h2>
         {unread > 0 ? (
           <>
             <Badge tone="neutral" data-testid="unread-count">
-              {t('unread', { count: unread })}
+              {t('unread', { count: unread, n: formatNumber(locale, unread, numberingSystem) })}
             </Badge>
-            <Button variant="secondary" size="sm" onClick={() => setRead(new Set(state.items))}>
+            <Button variant="secondary" size="sm" onClick={markAllRead}>
               {t('markRead')}
             </Button>
           </>
         ) : null}
       </div>
-      {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. */}
+      {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. After mark all as read it says so. */}
       <VisuallyHidden role="status">
-        {newest ? <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span> : null}
+        {announced && unread === 0 ? (
+          <span key="all-read">{t('allRead')}</span>
+        ) : newest ? (
+          <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span>
+        ) : null}
       </VisuallyHidden>
       {state.status === 'denied' ? <Alert tone="warning">{t('denied')}</Alert> : null}
       {state.status === 'error' || state.status === 'closed' ? (

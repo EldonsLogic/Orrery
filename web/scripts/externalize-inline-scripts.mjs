@@ -8,7 +8,7 @@
 // import maps and speculation rules are left alone; check-export-csp.mjs fails the build if any of them needs a hash.
 // Idempotent. Usage: node externalize-inline-scripts.mjs <outDir> <vercel.json>
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cspHash, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
@@ -56,7 +56,7 @@ export function externalizeExport(outDir, vercelPath) {
   return { pages, files: written.size };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [outDir, vercelPath] = process.argv.slice(2).map((p) => resolve(p));
   if (!outDir || !vercelPath) {
     console.error('usage: externalize-inline-scripts.mjs <outDir> <vercel.json>');

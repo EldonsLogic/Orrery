@@ -120,6 +120,7 @@ describe('a failing port', () => {
   it('has a plain message for the network error and the failed list in both languages', () => {
     for (const l of ['ar', 'en'] as const) {
       expect(String(at(reportMessages[l], 'errors.network')).length).toBeGreaterThan(10);
+      for (const k of ['bad_request', 'rate_limited']) expect(String(at(reportMessages[l], `errors.${k}`)).length).toBeGreaterThan(10);
       expect(String(at(reportMessages[l], 'list.error')).length).toBeGreaterThan(10);
       expect(String(at(reportMessages[l], 'state.noPeriods')).length).toBeGreaterThan(10);
     }

@@ -23,3 +23,12 @@ Not measured. Two advisor calls.
 - INF-018: RULES 42 security review of ADR-0131 by a different model or founder, then Eldon's Tier 3 line-by-line.
 - Founder answers FQ1 to FQ6.
 - CMP-004 proves secp256k1 signing at HSM in me-central2, including lower-S acceptance.
+
+## Fix round 1
+Fixer sub-agent (Opus 5.5) fixed the round-1 RULES 42 review of PR #816 by Claude Fable 5.2 (H1, H2, M1 to M6, L1 to L6) in ADR-0131 only.
+- H2 agreed: the compiled-artifact signature covers only the `contentHash` string (`contracts/compiled-artifact.schema.json:89`), so option (a) sends no tenant content across regions; (b) is now argued on HSM backing alone. The raw-payload point is kept for ADR-0068's grant key (`S24`), whose payload holds tenant identifiers.
+- H1: new section 5.5 lists the bypass paths (signer impersonation, onboarding, cross-tenant grants, unlisted root roles) with controls; a separate key-provisioning job is proposed; "provider-enforced" wording is softened.
+- New section 8 covers fail-closed behaviour; sections 6 and 7 cover region loss for every KMS key, the export job (open), the two-person destroy and post-restore reconciliation, and the 45-day window.
+- Provider facts re-read 2026-12-17: IAM deny overview, KMS REST reference, Logging default settings, KMS destroy page, KMS roles, Azure security built-in roles, Secret Manager CMEK. Which permissions can be denied was not re-read and is marked UNVERIFIED.
+- Correction (L6): the "Files touched" and "Decisions" sections above are wrong. This PR also edits `docs/PLAN.md` (INF-018 row set to doing) and `docs/decisions/INDEX.md` (ADR-0131 line).
+- No founder question decided. Advisor calls in this round: 2.

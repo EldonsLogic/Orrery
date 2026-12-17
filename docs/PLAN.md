@@ -9,7 +9,7 @@ This table is the single list of work. Order is by dependency and gates, not by 
 - Pick a `todo` row whose `Depends` are all `done`. Set it to `doing` with an owner in the same PR that starts the work.
 - A row is `done` only when its output is merged and linked from the session log.
 - Founder exception (2026-12-09, GOV-020): Eldon closed some of his own human-only rows by his word; their notes say the work is tracked by the founder outside the plan.
-- Founder exception (2026-12-17, GOV-020): Eldon closed more of his own human-only rows whose outcome cannot change code, contracts or compliance rules; same note on each row.
+- Founder exception (2026-12-17, GOV-020): Eldon closed more of his own human-only rows whose outcome cannot change code, contracts or compliance rules; same note on each row. LEG-008, LEG-009, LEG-010 and LEG-014 were closed the same way after he was told what each answer feeds ("Close those four").
 - `scripts/check_docs.py` parses this table; keep the 7 columns and the ID format `PREFIX-NNN`.
 
 Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT data, CMP compliance, BPL Blueprint and library (Part 2), DSC discovery (Part 1), ERP runtime (Part 3), OPR operate (Part 4), PLT platform (Part 5), INF infrastructure, BRD brand and design system, WEB marketing site and app screens, QA quality, GTM go-to-market, FND fundraising. CE-SEC is the change-engine security series.
@@ -52,13 +52,13 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | LEG-005 | Register seshna.com and the social handles (ADR-0066): seshna.com bought by Eldon 2026-11-27; social handles registered as @getseshna, since @seshna was not available or not chosen; domains and handles for Seshat and Sesh are not registered and not decided (UNVERIFIED, open for the founders, ADR-0082) | Legal | G0 | - | eldon | done |
 | LEG-006 | GPL licence-boundary answer for SaaS-only delivery (ADR-0074, option C): research note (docs/research/gpl-saas-boundary.md, #388) plus counsel's written answer on ADR-0074 uncertainties 3 to 6 and the cited statute texts (counsel-scope Q8); counsel before anything that conveys a copy (LEG-017) (open item moved to Info needed from Eldon (no PR), 2026-12-16) | Legal | G1 | LEG-003 | eldon | done |
 | LEG-007 | Counsel opinion: vendor certification needed to sell ZATCA-compliant software; Market release: SA. | Legal | G1 | LEG-003 | eldon | todo |
-| LEG-008 | Name clearance for Seshna, Seshat and Sesh (ADR-0082): trademark search and counsel opinion (KSA, UAE, Egypt, Qatar, international) | Legal | G1 | LEG-003 | eldon | todo |
-| LEG-009 | Trademark policy check: no ERPNext or Frappe in product name or ads | Legal | G1 | LEG-006 | eldon | todo |
-| LEG-010 | Company entity decision (KSA, UAE, Egypt, Qatar, or several) and incorporation | Legal | G2 | LEG-003,LEG-001 | eldon | todo |
+| LEG-008 | Name clearance for Seshna, Seshat and Sesh (ADR-0082): trademark search and counsel opinion (KSA, UAE, Egypt, Qatar, international); closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G1 | LEG-003 | eldon | done |
+| LEG-009 | Trademark policy check: no ERPNext or Frappe in product name or ads; closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G1 | LEG-006 | eldon | done |
+| LEG-010 | Company entity decision (KSA, UAE, Egypt, Qatar, or several) and incorporation; closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G2 | LEG-003,LEG-001 | eldon | done |
 | LEG-011 | UAE entity serving KSA clients: counsel review; also in this row, no separate row (folded from CMP-071, GOV-088, review-512 M2): the review of Saudi AI and data-hosting rules that affect the gateway and hosting (split from CMP-019); that Saudi review is already done in `docs/compliance/cmp-019-saudi-ai-and-hosting-rules.md` (PR #688); Market release: SA. | Legal | G2 | LEG-010,CMP-001 | eldon | todo |
 | LEG-012 | Counsel opinion: PDPL cross-border processing by LLM providers | Legal | G2 | LEG-003 | eldon | todo |
 | LEG-013 | Customer contract template: fixed setup, anonymised-reuse clause, IP clause, no free pilots | Legal | G2 | LEG-010 | eldon | todo |
-| LEG-014 | Contractor and employee agreements; AI-tool confidentiality policy | Legal | G2 | LEG-010 | eldon | todo |
+| LEG-014 | Contractor and employee agreements; AI-tool confidentiality policy; closed 2026-12-17 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G2 | LEG-010 | eldon | done |
 | LEG-015 | Terms of service, privacy policy, data processing agreement | Legal | G3 | LEG-012,LEG-013 | eldon | todo |
 | LEG-016 | Insurance: professional indemnity and cyber; closed 2026-12-09 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | Legal | G3 | LEG-010 | eldon | done |
 | LEG-017 | Hybrid or on-prem distribution legal review (GPL) | Legal | G5 | LEG-006 | eldon | todo |

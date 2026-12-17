@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ar from '../../messages/ar.json';
 import en from '../../messages/en.json';
 import { CONTACT_EMAIL } from '../site/config';
-import { buildDemoMailto, COMPANY_SIZES, COUNTRIES, LANGUAGES, submitDemoRequest, validateDemoRequest, type DemoRequest } from '../site/demo-request';
+import { buildDemoMailto, MAILTO_MAX, messageBudget, COMPANY_SIZES, COUNTRIES, LANGUAGES, submitDemoRequest, validateDemoRequest, type DemoRequest } from '../site/demo-request';
 
 const valid: DemoRequest = { name: 'Sara Ali', email: 'sara@example.com', company: 'Example Trading', size: '11-50', country: 'sa', message: '', language: 'ar' };
 const labels = {
@@ -50,6 +50,52 @@ describe('demo request', () => {
     const result = submitDemoRequest({ ...valid, email: 'x' }, labels, open);
     expect(result.ok).toBe(false);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('joins the body lines with CRLF as RFC 6068 asks', () => {
+    expect(buildDemoMailto(valid, labels)).toContain('%0D%0A');
+    expect(buildDemoMailto(valid, labels)).not.toMatch(/(?<!%0D)%0A/);
+  });
+
+  it.each([['English', 'a'], ['Arabic', 'ع']])('caps a %s message so the link stays within the limit', (_n, unit) => {
+    const ok = { ...valid, message: unit.repeat(10) };
+    const b = messageBudget(ok, labels);
+    expect(b.tooLong).toBe(false);
+    expect(buildDemoMailto({ ...ok, message: unit.repeat(b.max) }, labels).length).toBeLessThanOrEqual(MAILTO_MAX);
+    const over = { ...valid, message: unit.repeat(b.max + 400) };
+    expect(buildDemoMailto(over, labels).length).toBeGreaterThan(MAILTO_MAX);
+    const ob = messageBudget(over, labels);
+    expect(ob.tooLong).toBe(true);
+    expect(buildDemoMailto({ ...over, message: over.message.slice(0, ob.max) }, labels).length).toBeLessThanOrEqual(MAILTO_MAX);
+    expect(buildDemoMailto({ ...over, message: over.message.slice(0, ob.max + 1) }, labels).length).toBeGreaterThan(MAILTO_MAX);
+  });
+
+  it('Arabic worst case allows far fewer characters than English and is refused with a field error', () => {
+    const ar = messageBudget({ ...valid, message: 'ع'.repeat(50) }, labels).max;
+    const enMax = messageBudget({ ...valid, message: 'a'.repeat(50) }, labels).max;
+    expect(ar).toBeLessThan(enMax / 3);
+    const open = vi.fn();
+    const result = submitDemoRequest({ ...valid, message: 'ع'.repeat(600) }, labels, open);
+    expect(result).toEqual({ ok: false, errors: { message: 'tooLong' } });
+    expect(open).not.toHaveBeenCalled();
+    expect(submitDemoRequest({ ...valid, message: 'a'.repeat(300) }, labels, open)).toEqual({ ok: true });
+  });
+
+  it('keeps the form and its values after a valid submit and moves focus to the message', () => {
+    const src = readFileSync(join(__dirname, '../components/site/DemoForm.tsx'), 'utf8');
+    expect(src).not.toMatch(/if \(sent\) \{\s*return/);
+    expect(src).toMatch(/doneRef\.current\?\.focus\(\)/);
+    expect(src).toMatch(/role="status" tabIndex=\{-1\}/);
+    expect(src).not.toMatch(/setValues\(\{ \.\.\.EMPTY/);
+  });
+
+  it('has the length messages and the plain button label in both languages', () => {
+    for (const m of [en, ar]) {
+      const f = m.contactPage.form;
+      expect(f.errors.tooLong).toContain('[max]');
+      expect(f.count).toContain('[used]');
+    }
+    expect(en.contactPage.form.submit).toBe('Continue in your email app');
   });
 
   it('keeps the pre-launch note and no network call in the module', () => {

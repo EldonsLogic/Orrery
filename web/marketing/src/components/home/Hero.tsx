@@ -17,7 +17,7 @@ const SLIDES = [
 
 /**
  * Hero slider: three slides, each one message with its own finished sample exchange. It advances every few seconds
- * until the visitor hovers, focuses or touches it, or presses Pause; only Play starts it again. Reduced motion never
+ * while the visitor hovers or focuses it, and after a touch or Pause it stays stopped until Play is pressed. Reduced motion never
  * autoplays. Inactive slides are inert and hidden from assistive technology; all three are in the server HTML.
  */
 export function Hero() {

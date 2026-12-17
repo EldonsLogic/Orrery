@@ -497,11 +497,13 @@
       },
       "consent": "We use these details only to reply to your request.",
       "privacy": "Read the privacy page",
-      "submit": "Send request",
+      "submit": "Continue in your email app",
+      "count": "[used] of about [max] characters",
       "errorsTitle": "Please check the highlighted fields.",
       "errors": {
         "required": "This field is required.",
-        "email": "Enter an email address such as name@company.com."
+        "email": "Enter an email address such as name@company.com.",
+        "tooLong": "Your message is too long to send by email. Shorten the message to about [max] characters."
       },
       "successTitle": "Your email app should now be open",
       "successBody": "Send the prepared message to book your demo. If nothing opened, write to us at",

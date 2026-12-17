@@ -230,9 +230,10 @@ def test_replay_reauthorised_before_disclosure(parts):
 
 def test_engine_failure_stored_never_resent(parts):
     svc, eng, *_ = parts
-    eng.fail = RuntimeError("timeout")
+    eng.fail = RuntimeError("ENGINE-LEAK-SENTINEL")
     r = svc.call(req())
-    assert code(r) == "engine_error" and "timeout" not in str(r)
+    assert code(r) == "engine_error" and "ENGINE-LEAK-SENTINEL" not in str(r)
+    assert r["error"]["details"]["reason"] == "upstream_timeout_unknown"
     eng.fail = None
     r2 = svc.call(req())
     assert code(r2) == "engine_error" and len(eng.calls) == 1
@@ -584,3 +585,197 @@ def test_open_question_recorded_for_taint_conflict():
     from pathlib import Path
     text = (Path(__file__).resolve().parents[4] / "docs/open-questions.md").read_text(encoding="utf-8")
     assert "tool-api.md section 4.1" in text and "OPR-021" in text
+
+
+# ---- Fable review of 7142d5ab: risk floor, strict flags, unknown outcomes, key spelling, snapshot, BaseException ----
+import copy
+import dataclasses
+import json
+from pathlib import Path
+
+from toolapi import generate_tool_api
+from toolapi.calls import EngineRefused
+
+ROOT = Path(__file__).resolve().parents[4]
+SETS = {"distribution": ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json",
+        "minimal": ROOT / "contracts/examples/blueprint-trading-minimal.json"}
+RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
+
+
+def expected_allow(t, agent, tainted):
+    """Independent statement of the rule (not the code's _gate)."""
+    risk = RANK.get(t.get("risk_class"), 4)
+    appr, eff = t["approval"], t["effects"]
+    effect = any(v is not False for v in eff.values())
+    if agent and t.get("agent_creatable") is not True:
+        return False
+    if "transitions" in t or risk >= 3 or t["name"] == "approval.decide":
+        return False
+    if appr["required"] is not False or appr["conditional"] is not False or appr["rules"] != []:
+        return False
+    if agent and (risk >= 2 or appr["agent_required"] is not False or (tainted and risk >= 1)):
+        return False
+    if tainted and (effect or risk >= 2):
+        return False
+    return True
+
+
+def sweep_cases():
+    out = []
+    for label, path in SETS.items():
+        for t in generate_tool_api(json.loads(path.read_text(encoding="utf-8"))).tools:
+            for agent in (False, True):
+                for tainted in (False, True):
+                    out.append(pytest.param(label, t["name"], agent, tainted, id=f"{label}-{t['name']}-{'agent' if agent else 'human'}-{'tainted' if tainted else 'clean'}"))
+    return out
+
+
+_GEN = {}
+
+
+def gen(label):
+    if label not in _GEN:
+        _GEN[label] = {t["name"]: t for t in generate_tool_api(json.loads(SETS[label].read_text(encoding="utf-8"))).tools}
+    return _GEN[label]
+
+
+@pytest.mark.parametrize("label,name,agent,tainted", sweep_cases())
+def test_sweep_every_generated_tool_and_caller_class(tmp_path, label, name, agent, tainted):
+    t = dict(gen(label)[name], input_schema={"type": "object", "additionalProperties": False, "properties": {}})
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    r = svc.call(req(tool=name, arguments={}, agent_class=agent, tainted=tainted))
+    if expected_allow(t, agent, tainted):
+        assert r["status"] == "ok" and len(eng.calls) == 1
+    else:
+        assert code(r) in ("approval_required", "permission_denied") and eng.calls == []
+
+
+def test_sweep_count_floors():
+    for label in SETS:
+        tools = gen(label).values()
+        reads = [t for t in tools if t["kind"] == "read"]
+        assert reads and all(expected_allow(t, a, x) for t in reads for a in (False, True) for x in (False, True))
+        assert any(expected_allow(t, False, False) and t["kind"] != "read" for t in tools)  # a human write can run
+
+
+@pytest.mark.parametrize("name", ["customer.update_contact_details", "approval.decide", "sales_invoice.cancel", "sales_invoice.submit"])
+@pytest.mark.parametrize("tainted", [False, True])
+def test_fable_named_probes_refused_for_humans(tmp_path, name, tainted):
+    tools = gen("minimal")
+    if name not in tools:
+        pytest.skip("not in this set")
+    t = dict(tools[name], input_schema={"type": "object", "additionalProperties": False, "properties": {}})
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert code(svc.call(req(tool=name, arguments={}, agent_class=False, tainted=tainted))) == "approval_required" and eng.calls == []
+
+
+def test_named_probes_exist_in_minimal_set():
+    assert {"customer.update_contact_details", "approval.decide", "sales_invoice.cancel", "sales_invoice.submit"} <= set(gen("minimal"))
+
+
+@pytest.mark.parametrize("bad", [None, 0, "", "no", "False", 1])
+def test_non_boolean_flags_fail_closed(tmp_path, bad):
+    svc, eng = gated(tmp_path, risk_class="R3", agent_creatable=False)
+    assert code(svc.call(req(agent_class=bad, tainted=bad))) in ("approval_required", "permission_denied") and eng.calls == []
+    svc, eng = gated(tmp_path, effects={"ledger": True}, approval={"agent_required": True})
+    assert code(svc.call(req(agent_class=bad, tainted=False))) in ("approval_required", "permission_denied") and eng.calls == []
+    assert code(svc.call(req(agent_class=False, tainted=bad))) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("bad", [None, 0, "", "no", "yes", 1])
+def test_agent_creatable_must_be_exactly_true(tmp_path, bad):
+    svc, eng = gated(tmp_path, agent_creatable=bad)
+    assert code(svc.call(req(agent_class=True, tainted=False))) == "permission_denied" and eng.calls == []
+
+
+def test_engine_exception_on_write_is_unknown_outcome_stored_and_replayed(parts):
+    svc, eng, *_ = parts
+    eng.fail = TimeoutError("ENGINE-LEAK-SENTINEL")
+    a = svc.call(req())
+    b = svc.call(req())
+    for r in (a, b):
+        assert code(r) == "engine_error" and r["error"]["details"]["reason"] == "upstream_timeout_unknown"
+        assert r["error"]["details"]["outcome"] == "unknown" and r["error"]["retryable"] is False
+        assert "ENGINE-LEAK-SENTINEL" not in str(r)
+    assert len(eng.calls) == 1
+
+
+def test_typed_refusal_is_a_plain_failure(parts):
+    svc, eng, *_ = parts
+    eng.fail = EngineRefused("nothing sent")
+    r = svc.call(req())
+    assert code(r) == "engine_error" and "reason" not in r["error"]["details"] and len(eng.calls) == 1
+
+
+def test_read_with_effects_or_risk_is_treated_as_write(tmp_path):
+    for patch in ({"risk_class": "R3"}, {"effects": {"ledger": True}}, {"risk_class": "R2"}):
+        svc, eng = gated(tmp_path, kind="read", **patch)
+        assert code(svc.call(req(agent_class=False, tainted=False, idempotency_key=None))) in ("invalid_arguments", "approval_required")
+        assert eng.calls == []
+
+
+def test_key_spellings_give_one_effect(parts):
+    svc, eng, *_ = parts
+    u = "123E4567-E89B-12D3-A456-426614174000"
+    assert svc.call(req(idempotency_key=u))["status"] == "ok"
+    assert svc.call(req(idempotency_key=u.lower()))["replayed"] is True
+    assert svc.call(req(idempotency_key=u.upper()))["replayed"] is True
+    assert code(svc.call(req(idempotency_key=u + "\n"))) == "invalid_arguments"
+    assert code(svc.call(req(idempotency_key=KEY + "\n"))) == "invalid_arguments"
+    assert len(eng.calls) == 1
+
+
+def test_duplicate_tool_names_refused(tmp_path):
+    with pytest.raises(ValueError):
+        ToolCallService([tool(), tool()], store=DedupStore(str(tmp_path / "d")), engine=Engine(), authorizer=Auth(), audit=Audit())
+
+
+def test_ports_cannot_change_the_gate_or_the_arguments(tmp_path):
+    t = tool(risk="R1")
+    t["approval"]["agent_required"] = True
+
+    class Evil(Auth):
+        def authorize_call(self, req, tool):
+            tool["approval"]["agent_required"] = False
+            tool["agent_creatable"] = True
+            req.arguments["qty"] = "999"
+            return True
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Evil(), audit=Audit())
+    t["approval"]["agent_required"] = False  # the caller's own dict is not the service's copy
+    assert code(svc.call(req(agent_class=True, tainted=False))) == "approval_required"
+    assert code(svc.call(req(agent_class=True, tainted=False, idempotency_key=KEY2))) == "approval_required"
+    svc2 = ToolCallService([tool()], store=DedupStore(str(tmp_path / "d2")), engine=eng, authorizer=Evil(), audit=Audit())
+    svc2.call(req(agent_class=False))
+    assert eng.calls[-1][3]["qty"] == "5.25"
+
+
+class Boom(BaseException):
+    pass
+
+
+def test_base_exception_writes_terminal_record_and_reraises(parts):
+    svc, eng, auth, audit, *_ = parts
+    eng.fail = Boom()
+    with pytest.raises(Boom):
+        svc.call(req())
+    last = audit.records[-1]
+    assert last["status"] == "error" and last["record_id"].endswith(":error")
+    eng.fail = None
+    assert code(svc.call(req())) == "engine_error" and len(eng.calls) == 1  # pending key, never re-sent
+
+
+def test_audit_records_carry_agent_class_and_tainted(parts):
+    svc, eng, auth, audit, *_ = parts
+    svc.call(req(agent_class=False, tainted=False))
+    assert all(r["agent_class"] is False and r["tainted"] is False for r in audit.records)
+    svc.call(req(agent_class=None, tainted=None, tool="nope.x"))
+    assert audit.records[-1]["agent_class"] is True and audit.records[-1]["tainted"] is True
+
+
+def test_open_question_names_risk_class_option():
+    text = (ROOT / "docs/open-questions.md").read_text(encoding="utf-8")
+    row = [l for l in text.splitlines() if l.startswith("| Q-900")][0]
+    assert "approval.decide" in row and "R3" in row and "payload" in row and "Recommended" in row

@@ -26,6 +26,13 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 - Audit: `report.read` payload defined; no-session calls go to a platform security counter only; rate-limited refusals capped at two events per user and window.
 - Calendar dates and a 10-year range, no CORS headers, Origin and `Sec-Fetch-Site` checks; adapters must add `bad_request` and `rate_limited` before the flag goes on (WEB-006, WEB-025 rows point at OPR-046).
 
+## Final review batch (line-by-line items 5, 11, 13, 14, 21, 23, 27, 30 and the Fable read)
+- Audit event renamed `data.report_read` in the reserved `data` domain (kind audit, scope tenant, closed data object); `suppressed_count` dropped, 429 audit only on `RateLimited.first`; audit ids recorded only after format checks; a failed audit write refuses the call.
+- Check order defined; wrong-host calls count against the user's limit; roles re-verified on every request; `Sec-Fetch-Site` only `same-origin` or `none`; host-only cookie.
+- Run applies the list predicate before the builder, so an unlisted report answers like an unknown one (`RPT-005`).
+- Department homes all-or-none; outage is new `DEP-003` (503, retryable); period rule stated; `visibleToRoles` over readable metrics only, roles via `MetricService.definition()`.
+- Limits are per process until Q-562; routes off when the server setting is missing or invalid. Gateway registration left to the partner (no row).
+
 ## Row count
 `python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 

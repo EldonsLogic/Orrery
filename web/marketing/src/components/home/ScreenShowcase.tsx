@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowUp, Check, Layers3, LoaderCircle, RotateCcw } from 'lucide-react';
 import { DAILY_SCENES, SETUP_SCENES } from '../../site/home';
 import { AppScreen } from './AppScreen';
-import { ChapterBridge, ChapterTag } from './Chapters';
 import { Gen, words } from './Gen';
 import { useHome, useT } from './HomeContext';
 import { reducedMotion, useGenerate } from './hooks';
@@ -86,8 +85,7 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
     choose(id);
     const frame = frameRef.current;
     if (!frame || !window.matchMedia('(min-width: 961px)').matches) return;
-    const bar = window.matchMedia('(min-width: 851px)').matches ? 52 : 0; // chapter bar under the header (3.25rem)
-    const header = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--site-header-h')) * 16 || 72) + bar;
+    const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--site-header-h')) * 16 || 72;
     const r = frame.getBoundingClientRect();
     if (r.top >= header && r.bottom <= window.innerHeight) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -100,7 +98,7 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
     <section ref={sectionRef} id={kind} className={`h-section h-showcase ${kind}`}>
       <div className="s-container">
         <div ref={heading.ref} className={`h-heading ${heading.className}`}>
-          <ChapterTag id={kind} /><h2 className="s-h2"><Gen text={title} /></h2><p><Gen text={description} base={words(title) * 40} /></p>
+          <h2 className="s-h2"><Gen text={title} /></h2><p><Gen text={description} base={words(title) * 40} /></p>
         </div>
         <div className="h-showcase-composition">
           <div className="h-intent-column">
@@ -133,7 +131,6 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
             <div className="h-frame-footer"><span>{t('ui.realScreen')}</span><button aria-label={t('ui.replay')} onClick={() => choose(selected)}><RotateCcw size={15} /></button></div>
           </div>
         </div>
-        <ChapterBridge id={kind} />
       </div>
     </section>
   );

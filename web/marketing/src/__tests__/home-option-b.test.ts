@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import homeAr from '../../content/home/ar.json';
@@ -6,6 +6,8 @@ import homeEn from '../../content/home/en.json';
 import msgAr from '../../messages/ar.json';
 import msgEn from '../../messages/en.json';
 import { CONTACT_EMAIL } from '../site/config';
+import { CAPABILITY_MODULES } from '../site/home';
+import { pageById } from '../site/pages';
 
 const all = (o: unknown): string[] =>
   Array.isArray(o) ? o.flatMap(all) : o && typeof o === 'object' ? Object.values(o).flatMap(all) : typeof o === 'string' ? [o] : [];
@@ -28,10 +30,65 @@ describe('home hero, option B', () => {
     expect('line2' in homeAr.hero).toBe(false);
   });
 
-  it('uses the hero call to action as the first slide primary button', () => {
-    const carousel = src('components/home/HeroCarousel.tsx');
-    expect(carousel).toContain("t('hero.cta')");
-    expect(carousel).not.toContain('hero.line2');
+  it('uses the hero call to action as the primary button of the static hero', () => {
+    const hero = src('components/home/Hero.tsx');
+    expect(hero).toContain("t('hero.cta')");
+    expect(hero).not.toContain('hero.line2');
+  });
+});
+
+describe('home structure, one continuous scroll', () => {
+  it('has seven sections in order and no chapter navigation', () => {
+    const home = src('components/home/Home.tsx');
+    const order = ['<Hero', 'kind="setup"', 'kind="daily"', '<Capabilities', '<Trust', '<Faq', '<Closing'].map((m) => home.indexOf(m));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const gone of ['ChapterBar', 'Problem', 'HeroCarousel', 'Platform']) expect(home).not.toContain(gone);
+  });
+
+  it('has deleted the carousel, the numbered journey and the pain-point chapter', () => {
+    for (const f of ['Chapters', 'HeroCarousel', 'Problem', 'ConvergeVisual', 'ModuleVisual', 'Platform', 'DotArt']) {
+      expect(existsSync(join(__dirname, '../components/home', `${f}.tsx`)), f).toBe(false);
+    }
+    for (const home of [homeEn, homeAr]) {
+      for (const key of ['chapter', 'problem', 'shift', 'visual', 'visuals', 'module', 'group', 'closing']) expect(key in home, key).toBe(false);
+      for (const key of ['carousel', 'slide', 'prevSlide', 'nextSlide', 'highlights']) expect(key in home.ui, key).toBe(false);
+    }
+  });
+
+  it('has the seven directional headlines in English', () => {
+    const flat = (s: string) => s.replace('\n', ' ');
+    expect(homeEn.hero.line1).toBe('Bring sales, stock and accounts together.');
+    expect(flat(homeEn.setup.title)).toBe('It starts with how you work.');
+    expect(flat(homeEn.daily.title)).toBe('Run your day from one place.');
+    expect(flat(homeEn.platform.title)).toBe('What your team needs.');
+    expect(flat(homeEn.trust.title)).toBe('Seshna drafts. You decide.');
+    expect(flat(homeEn.faq.title)).toBe('Your questions, answered.');
+    expect(flat(homeEn.cta.title)).toBe('See Seshna in action.');
+    expect(all(homeEn).join(' ')).not.toMatch(/entire business|whole business/i);
+  });
+
+  it('has six to eight practical questions in both languages, with no pricing or migration promise', () => {
+    for (const home of [homeEn, homeAr]) {
+      const ids = Object.keys(home.faq).filter((k) => k !== 'title');
+      expect(ids.length).toBeGreaterThanOrEqual(6);
+      expect(ids.length).toBeLessThanOrEqual(8);
+    }
+    expect(homeEn.faq.ask.description).toContain('Email us');
+    expect(src('components/home/Faq.tsx')).toContain('mailto:${CONTACT_EMAIL}');
+  });
+
+  it('ends on one action that leads to the contact page', () => {
+    const closing = src('components/home/Closing.tsx');
+    expect(closing).toContain("pathFor(locale, 'contact')");
+    expect(homeEn.cta.button).toBe('Book a demo');
+  });
+
+  it('lists the capabilities as links to existing module pages', () => {
+    const caps = src('components/home/Capabilities.tsx');
+    expect(caps).toContain('pathFor(locale,');
+    for (const slug of CAPABILITY_MODULES) expect(pageById(`modules-${slug}`), slug).toBeDefined();
+    expect(CAPABILITY_MODULES.length).toBeGreaterThanOrEqual(8);
   });
 });
 

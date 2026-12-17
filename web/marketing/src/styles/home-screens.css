@@ -96,7 +96,7 @@
 @media (min-width: 961px) {
   .h-screen-frame { inline-size: 100%; max-inline-size: max(32rem, calc((100svh - var(--site-header-h, 4.5rem) - 15.75rem) * 1.6)); justify-self: center; }
 }
-/* The chapter bar (3.25rem) sits under the header from 851px up: the sticky screen stops below it. */
+/* The sticky screen stops below the header. */
 @media (min-width: 851px) {
-  .h-screen-frame { inset-block-start: calc(var(--site-header-h) + 3.25rem + var(--h-sp-2h)); }
+  .h-screen-frame { inset-block-start: calc(var(--site-header-h) + var(--h-sp-2h)); }
 }

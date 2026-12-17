@@ -19,9 +19,9 @@
 [dir='rtl'] .h-hero-eyebrow { letter-spacing: 0; }
 .h-hero-description { max-inline-size: 43.125rem; margin: 1.75rem auto 0; font-size: 1.05rem; line-height: 1.9; color: var(--h-muted); }
 .h-hero-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--h-sp-1h); margin-block-start: var(--h-sp-2h); }
-.h-hero-actions .s-btn { min-block-size: 3rem; padding: 0.75rem 1.4375rem; border-radius: 5px; font-size: 0.875rem; }
+.h-hero-actions .s-btn { min-block-size: 3rem; max-inline-size: 100%; white-space: normal; text-align: center; padding: 0.75rem 1.4375rem; border-radius: 5px; font-size: 0.875rem; }
 .h-hero-note { display: block; margin-block-start: 1.25rem; font-size: 0.75rem; color: var(--h-muted); }
-.h-link-arrow { margin-inline-start: var(--h-sp-1); }
+.h-link-arrow { flex: none; margin-inline-start: var(--h-sp-1); }
 [dir='rtl'] .h-link-arrow { transform: scaleX(-1); }
 .h-ask { position: relative; isolation: isolate; margin: var(--h-sp-3) auto 0; max-inline-size: 35rem; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .h-ask::before { content: ''; position: absolute; z-index: -1; inset-inline: 8%; inset-block-start: -1.125rem; block-size: 6rem; background: radial-gradient(closest-side, color-mix(in srgb, var(--h-brand) 30%, transparent), transparent); filter: blur(16px); pointer-events: none; }

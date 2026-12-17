@@ -17,22 +17,26 @@ describe('home hero, option B', () => {
   it('has the new English headline, subhead and call to action', () => {
     expect(homeEn.hero.line1).toBe('Bring sales, stock and accounts together.');
     expect(homeEn.hero.description).toBe('Seshna is designed for owner-led companies with 10–100 employees. Explore how your team could manage daily work in one system, in Arabic or English.');
-    expect(homeEn.hero.cta).toBe('See how it works →');
-    expect(homeEn.nav.daily).toBe('See daily operations');
+    expect(homeEn.hero.cta).toBe('See how it works');
+    expect(homeEn.hero.secondary).toBe('See daily operations');
+    expect(homeEn.hero.cta).not.toMatch(/[→←]/);
     expect('line2' in homeEn.hero).toBe(false);
   });
 
   it('has the new Arabic headline, subhead and call to action', () => {
     expect(homeAr.hero.line1).toBe('مبيعاتك ومخزونك وحساباتك في مكان واحد.');
     expect(homeAr.hero.description).toBe('صُمّم Seshna للشركات التي يديرها أصحابها ويعمل بها من 10 إلى 100 موظف. اكتشف كيف يمكن لفريقك إدارة العمل اليومي من نظام واحد، بالعربية أو الإنجليزية.');
-    expect(homeAr.hero.cta).toBe('شاهد كيف يعمل ←');
-    expect(homeAr.nav.daily).toBe('شاهد سير العمل اليومي');
+    expect(homeAr.hero.cta).toBe('شاهد كيف يعمل');
+    expect(homeAr.hero.secondary).toBe('شاهد سير العمل اليومي');
+    expect(homeAr.hero.cta).not.toMatch(/[→←]/);
     expect('line2' in homeAr.hero).toBe(false);
   });
 
   it('uses the hero call to action as the primary button of the static hero', () => {
     const hero = src('components/home/Hero.tsx');
     expect(hero).toContain("t('hero.cta')");
+    expect(hero).toContain("t('hero.secondary')");
+    expect(hero).not.toContain('nav.daily');
     expect(hero).not.toContain('hero.line2');
   });
 });
@@ -104,6 +108,10 @@ describe('home claims are scoped', () => {
     const en = all(homeEn).join('\n');
     expect(en).not.toContain('see and do only what their role allows');
     expect(en).not.toContain('Nothing posts until');
+    expect(en).not.toContain('Nothing changes without a yes');
+    expect(en).not.toContain('Every change is previewed, approved by a person');
+    const ar = all(homeAr).join('\n');
+    for (const phrase of ['لا شيء يتغير دون موافقتك', 'لا يرى الأشخاص ولا وكلاء الذكاء الاصطناعي إلا ما يسمح به دورهم', 'ولا يُرحَّل شيء إلا بعد', 'كل تغيير تراه قبل حدوثه']) expect(ar, phrase).not.toContain(phrase);
   });
 
   it('has the scoped wording', () => {
@@ -175,5 +183,31 @@ describe('footer headings', () => {
     const css = readFileSync(join(__dirname, '../styles/site-pages.css'), 'utf8');
     expect(css).toMatch(/\.s-footer-col \.s-eyebrow \{[^}]*font-weight: 600[^}]*var\(--site-muted-strong\)/);
     expect(css).toMatch(/\[dir='rtl'\] \.s-footer-col \.s-eyebrow \{ letter-spacing: 0; \}/);
+  });
+});
+
+describe('phone layout rules (also measured in a real browser at 320, 360 and 390)', () => {
+  const header = readFileSync(join(__dirname, '../styles/site-header.css'), 'utf8');
+  const hero = readFileSync(join(__dirname, '../styles/home-hero.css'), 'utf8');
+
+  it('keeps the menu button at 44px and never lets it shrink', () => {
+    expect(header).toMatch(/\.s-burger \{[^}]*flex-shrink: 0[^}]*\}/);
+    expect(header).toMatch(/\.s-burger \{[^}]*inline-size: 2\.75rem/);
+  });
+
+  it('keeps the bar action out of the bar on the narrowest phones and closes the menu from it', () => {
+    expect(header).toMatch(/@media \(max-width: 24rem\)[^@]*\.s-bar-mobile \.s-btn \{ display: none; \}/);
+    expect(readFileSync(join(__dirname, '../components/site/SiteHeader.tsx'), 'utf8')).toMatch(/s-bar-mobile" onClick=\{onNavClick\}/);
+  });
+
+  it('lets the hero buttons wrap and keeps their arrow from shrinking', () => {
+    expect(hero).toMatch(/\.h-hero-actions \{[^}]*flex-wrap: wrap/);
+    expect(hero).toMatch(/\.h-link-arrow \{[^}]*flex: none/);
+    expect(hero).toMatch(/\.h-hero-actions \.s-btn \{[^}]*max-inline-size: 100%/);
+  });
+
+  it('writes the demo as عرض توضيحي, never تجريبي', () => {
+    expect(JSON.stringify(msgAr)).not.toContain('عرض تجريبي');
+    expect(JSON.stringify(msgAr)).not.toContain('العرض التجريبي');
   });
 });

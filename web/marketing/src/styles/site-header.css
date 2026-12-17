@@ -94,12 +94,12 @@
 /* Phones and small laptops: the same markup becomes a full-screen drawer with an accordion. */
 @media (max-width: 67.5rem) {
   /* The language switch and the main action stay in the bar; the drawer keeps the rest of the actions. */
-  .s-bar-mobile { display: flex; align-items: center; gap: var(--s-sp-1); margin-inline-start: auto; }
+  .s-bar-mobile { display: flex; align-items: center; gap: var(--s-sp-1); min-inline-size: 0; margin-inline-start: auto; }
   .s-bar-mobile .s-btn { min-block-size: 2.75rem; padding-inline: var(--s-sp-2); font-size: var(--text-small-size); white-space: nowrap; }
   .s-bar-mobile .s-locale { padding-inline: var(--s-sp-1); }
   .s-drawer .s-actions .s-locale, .s-drawer .s-actions .s-btn { display: none; }
   .s-burger {
-    display: inline-grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem;
+    display: inline-grid; place-items: center; flex-shrink: 0; inline-size: 2.75rem; block-size: 2.75rem;
     border: 1px solid var(--site-line); border-radius: var(--radius-control); background: transparent; cursor: pointer;
   }
   .s-drawer {
@@ -130,4 +130,10 @@
   .s-bar-mobile { gap: var(--s-sp-half); }
   .s-bar-mobile .s-locale .s-icon { display: none; }
   .s-bar-mobile .s-btn { padding-inline: var(--s-sp-1h); }
+}
+
+/* Below 384px the bar keeps the logo, the language switch and the menu button; "Book a demo" is the first item in the menu. */
+@media (max-width: 24rem) {
+  .s-bar-mobile .s-btn { display: none; }
+  .s-drawer .s-actions .s-btn { display: inline-flex; }
 }

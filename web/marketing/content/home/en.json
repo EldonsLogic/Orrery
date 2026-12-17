@@ -16,14 +16,11 @@
     "pauseSlideshow": "Pause slideshow",
     "playSlideshow": "Play slideshow"
   },
-  "nav": {
-    "daily": "See daily operations"
-  },
   "hero": {
     "eyebrow": "The AI-native business operating system for the Middle East",
     "line1": "Bring sales, stock and accounts together.",
     "description": "Seshna is designed for owner-led companies with 10–100 employees. Explore how your team could manage daily work in one system, in Arabic or English.",
-    "cta": "See how it works →",
+    "cta": "See how it works",
     "note": "Sample exchange, shown with sample data.",
     "ask": {
       "label": "Ask Seshna",
@@ -41,7 +38,8 @@
       "description": "Entries are drafted by Seshna and posted only after a person approves them.",
       "prompt": "What is waiting for my approval?",
       "result": "1 purchase order drafted · waiting for you"
-    }
+    },
+    "secondary": "See daily operations"
   },
   "setup": {
     "title": "It starts with how you work.",
@@ -58,9 +56,9 @@
   },
   "trust": {
     "title": "Seshna drafts.\nYou decide.",
-    "description": "Every change is previewed, approved by a person and recorded. The numbers come from code, never from the AI.",
+    "description": "Proposed changes are previewed and wait for a person to approve them. The numbers come from code, not from the AI.",
     "review": {
-      "title": "Nothing changes without a yes",
+      "title": "Proposed changes wait for your yes",
       "description": "Proposed changes wait for a person to approve them. Accounting, tax and payroll are calculated by fixed rules in the workflows we support, never written by AI."
     },
     "permissions": {

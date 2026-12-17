@@ -82,8 +82,8 @@ export function Hero() {
                 <Title className="s-h1">{t(slide.title)}</Title>
                 <p className="h-hero-description">{t(slide.description)}</p>
                 <div className="h-hero-actions">
-                  <a className="s-btn s-btn-primary" href="#setup">{t('hero.cta')}</a>
-                  <a className="s-btn s-btn-secondary" href="#daily">{t('nav.daily')}<ArrowRight className="h-link-arrow" size={15} /></a>
+                  <a className="s-btn s-btn-primary" href="#setup">{t('hero.cta')}<ArrowRight className="h-link-arrow" size={15} /></a>
+                  <a className="s-btn s-btn-secondary" href="#daily">{t('hero.secondary')}<ArrowRight className="h-link-arrow" size={15} /></a>
                 </div>
                 <HeroAsk prompt={t(slide.prompt)} result={t(slide.result)} active={on} />
               </div>

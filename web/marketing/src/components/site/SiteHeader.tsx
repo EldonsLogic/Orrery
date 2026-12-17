@@ -116,7 +116,7 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
           <img className="s-logo-light" src="/brand/lockup-primary.svg" alt="" width="643" height="160" />
           <img className="s-logo-dark" src="/brand/lockup-dark.svg" alt="" width="843" height="360" />
         </Link>
-        <div className="s-bar-mobile">
+        <div className="s-bar-mobile" onClick={onNavClick}>
           <LocaleSwitch locale={locale} label={labels.switchTo} ariaLabel={labels.switchLabel} />
           <Link className="s-btn s-btn-primary" href={hrefs.demo}>{labels.bookDemo}</Link>
         </div>

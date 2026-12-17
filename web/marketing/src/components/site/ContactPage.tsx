@@ -24,7 +24,7 @@ export function ContactPage({ locale, page }: { locale: Locale; page: SitePage }
     optional: f('optional'), language: f('language'), choose: f('choose'), consent: f('consent'), privacy: f('privacy'), submit: f('submit'),
     errorsTitle: f('errorsTitle'), subject: f('subject'), successTitle: f('successTitle'), successBody: f('successBody'), fallback: f('fallback'),
     sizes: keys('sizes', ['1-10', '11-50', '51-100', '100+']), countries: keys('countries', ['sa', 'ae', 'eg', 'qa', 'other']),
-    languages: keys('languages', ['ar', 'en']), errors: { required: f('errors.required'), email: f('errors.email'), tooLong: f('errors.tooLong') }, count: f('count'),
+    languages: keys('languages', ['ar', 'en']), errors: { required: f('errors.required'), email: f('errors.email'), tooLong: f('errors.tooLong'), fieldTooLong: f('errors.fieldTooLong') }, count: f('count'),
   };
   return (
     <main id="main" className="s-main">

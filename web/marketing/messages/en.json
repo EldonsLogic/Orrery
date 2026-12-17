@@ -503,6 +503,7 @@
       "errors": {
         "required": "This field is required.",
         "email": "Enter an email address such as name@company.com.",
+        "fieldTooLong": "This is too long to send by email. Shorten it.",
         "tooLong": "Your message is too long to send by email. Shorten the message to about [max] characters."
       },
       "successTitle": "Your email app should now be open",

@@ -7,7 +7,7 @@ export interface DemoFormText {
   title: string; name: string; email: string; company: string; size: string; country: string; message: string; optional: string;
   language: string; choose: string; consent: string; privacy: string; submit: string; errorsTitle: string; subject: string;
   sizes: Record<string, string>; countries: Record<string, string>; languages: Record<string, string>;
-  errors: { required: string; email: string; tooLong: string }; count: string; successTitle: string; successBody: string; fallback: string;
+  errors: { required: string; email: string; tooLong: string; fieldTooLong: string }; count: string; successTitle: string; successBody: string; fallback: string;
 }
 
 const EMPTY: DemoRequest = { name: '', email: '', company: '', size: '', country: '', message: '', language: '' };
@@ -40,7 +40,7 @@ export function DemoForm({ text, email, privacyHref, locale }: { text: DemoFormT
     else if (result.errors.message) messageRef.current?.focus();
   };
   useEffect(() => { if (sentCount) doneRef.current?.focus(); }, [sentCount]);
-  const message = (f: DemoField) => (errors[f] ? text.errors[errors[f]!] : '');
+  const message = (f: DemoField) => (errors[f] === 'tooLong' ? text.errors.fieldTooLong : errors[f] ? text.errors[errors[f] as 'required' | 'email'] : '');
   const field = (f: DemoField, label: string, control: (props: Record<string, unknown>) => React.ReactNode) => (
     <div className="s-field" data-invalid={Boolean(errors[f])}>
       <label htmlFor={`demo-${f}`}>{label}</label>
@@ -80,9 +80,9 @@ export function DemoForm({ text, email, privacyHref, locale }: { text: DemoFormT
       <div className="s-field">
         <label htmlFor="demo-message">{text.message} <span className="s-field-optional">({text.optional})</span></label>
         <textarea id="demo-message" rows={4} ref={messageRef} value={values.message} onChange={(e) => { set('message', e.target.value); if (errors.message) setErrors((x) => ({ ...x, message: undefined })); }}
-          aria-invalid={Boolean(errors.message) || budget.tooLong} aria-describedby={errors.message || budget.tooLong ? 'demo-message-error demo-message-count' : 'demo-message-count'} />
-        {(errors.message || budget.tooLong) && <p className="s-field-error" id="demo-message-error">{fill(text.errors.tooLong)}</p>}
-        <p className="s-field-count" id="demo-message-count">{fill(text.count)}</p>
+          aria-invalid={Boolean(errors.message) || (budget.tooLong && !budget.fieldTooLong)} aria-describedby={errors.message || (budget.tooLong && !budget.fieldTooLong) ? 'demo-message-error demo-message-count' : 'demo-message-count'} />
+        {(errors.message || (budget.tooLong && !budget.fieldTooLong)) && <p className="s-field-error" id="demo-message-error">{fill(text.errors.tooLong)}</p>}
+        {!budget.fieldTooLong && <p className="s-field-count" id="demo-message-count">{fill(text.count)}</p>}
       </div>
       <p className="s-demo-consent">{text.consent} <a href={privacyHref}>{text.privacy}</a></p>
       <button type="submit" className="s-btn s-btn-primary">{text.submit}</button>

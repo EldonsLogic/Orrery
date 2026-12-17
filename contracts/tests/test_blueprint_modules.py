@@ -298,15 +298,27 @@ def test_one_concept_binds_one_entity():
 
 
 def test_module_validator_rules_say_what_is_implemented():
-    """#396 review M3: a module entry in x-validator-rules either names its validator code or says it is contract
-    text until BPL-060, so the schema never promises a check the validator lacks."""
+    """#396 review M3: a module entry in x-validator-rules names its validator codes, so the schema never promises
+    a check the validator lacks. BPL-060 built the cross-rules, so no entry or doc line still calls them contract
+    text, and each entry names the codes that enforce it."""
     names = ("Modules (", "CRM (", "Projects (", "Manufacturing (", "Marketing (")
     entries = [r for r in SCHEMA["x-validator-rules"] if r.startswith(names)]
     assert entries
     for r in entries:
-        assert "BP-MOD-" in r or "contract text until BPL-060" in r, r[:60]
-    projects = next(r for r in entries if r.startswith("Projects ("))
-    assert "contract text until BPL-060" in projects and "BP-MOD-002" in projects and "BP-MOD-003" in projects
+        assert "BP-MOD-" in r and "contract text until BPL-060" not in r, r[:60]
+    assert "contract text until BPL-060" not in DOC[:DOC.index("## Changelog")]
+    expected = {"Modules (": ("BP-MOD-011", "BP-MOD-012", "BP-MOD-013", "BP-MOD-014"),
+                "CRM (": ("BP-MOD-015",),
+                "Projects (": ("BP-MOD-002", "BP-MOD-003", "BP-MOD-016"),
+                "Manufacturing (": ("BP-MOD-001", "BP-MOD-004", "BP-MOD-017", "BP-MOD-018"),
+                "Marketing (": ("BP-MOD-005", "BP-MOD-006", "BP-MOD-012", "BP-MOD-019", "BP-MOD-020"),
+                "Marketing email (": ("BP-MOD-007", "BP-MOD-008", "BP-MOD-020", "BP-MOD-021", "BP-MOD-022")}
+    for prefix, codes in expected.items():
+        rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith(prefix))
+        for code in codes:
+            assert code in rule, (prefix, code)
+    marketing = next(r for r in entries if r.startswith("Marketing ("))
+    assert "is not checked for resolution" not in marketing
 
 
 def test_adr_states_the_default_break():
@@ -442,7 +454,7 @@ def test_marketing_send_rules_are_stated():
                    "stays binding", "computed by code", "data_class", "never agent-creatable"):
         assert phrase in text, phrase
     rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing ("))
-    assert "contract text until BPL-060" in rule and "BP-MOD-005" in rule
+    assert "BP-MOD-005" in rule and "BP-MOD-020" in rule
 
 
 def test_subcontracting_receipt_role_grant_is_the_human_floor():

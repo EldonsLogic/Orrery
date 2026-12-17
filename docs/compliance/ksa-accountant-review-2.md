@@ -27,8 +27,8 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 |---|---|---|---|---|
 | A1 | Accrual only, SAR 2 decimals; cash basis refused | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |
 | A3 | IFRS for SMEs as adopted in KSA; 2015 vs 2025 edition needs confirmation | OK | no comment | None (names no edition or SOCPA date; section 5). |
-| A5 | Perpetual, moving average; delivery posts cost of sales | OK | no comment | None; review 1 additions stand. |
-| A6 | Standard posting model; categories S, Z, E, O | OK | no comment | None; review 1 additions stand. |
+| A5 | Perpetual, moving average; delivery posts cost of sales | OK | no comment | Review 1 additions unchanged, pending Q-810. |
+| A6 | Standard posting model; categories S, Z, E, O | OK | no comment | Review 1 additions unchanged, pending Q-810. |
 | A9 | A person approves postings; issued invoices never edited or deleted | OK | no comment | None. |
 | A10 | Half-up per category and rate; return only adds issued figures | **Not sure** | no comment | None (differs from review 1, section 4.2). |
 
@@ -38,8 +38,8 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 |---|---|---|---|---|
 | C-STD1 | Standard asset accounts 1000 to 1230; Arabic names unreviewed | OK | no comment | None by this record; review 1 proposal stands (section 4.1). |
 | C-STD2 | Standard liability, income, expense accounts; Arabic names unreviewed | OK | no comment | As C-STD1. |
-| C-STOCK | 1140, 5110, 5120, 5130, 2120, 2130; Arabic names unreviewed | OK | no comment | None; review 1 additions stand. |
-| C-VATIN | Input VAT accounts 1150 to 1153; Arabic names unreviewed | OK | no comment | None; review 1 blocked-VAT addition stands. |
+| C-STOCK | 1140, 5110, 5120, 5130, 2120, 2130; Arabic names unreviewed | OK | no comment | Review 1 additions unchanged, pending Q-810. |
+| C-VATIN | Input VAT accounts 1150 to 1153; Arabic names unreviewed | OK | no comment | Review 1 additions unchanged, pending Q-810. |
 | C-VATOUT | 2210 carries S, Z and E; 2220 reverse charge; Arabic names unreviewed | OK | no comment | None. |
 | C93 | 2230 settlement; refund due a current asset; Arabic name unreviewed | OK | no comment | None. |
 | C-ADV | 2150 and 1170 not linked by default; Arabic names unreviewed | OK | no comment | None by this record; review 1 proposal stands (section 4.1). |
@@ -81,7 +81,7 @@ Columns: **Ours** = our assumption in short (as in review 1). **Answer** = revie
 | F2 | Box 2 uncalculated; refuse if any citizen sale | OK | no comment | None. |
 | F7 | Boxes 7, 8, 9; Box 7 requires same-period supply | OK | no comment | As D6. |
 | F10 | Boxes 10 to 13; 10 and 11 not calculated | OK | no comment | None. |
-| F13 | Boxes 14 to 16 uncalculated; corrections refused | OK | no comment | None; review 1 proposal (CMP-067) stands. |
+| F13 | Boxes 14 to 16 uncalculated; corrections refused | OK | no comment | Review 1 additions unchanged, pending Q-810. |
 | F16 | Due date last day of next month; calendar month or quarter only | OK | no comment | As D6. |
 | F17 | Purchase adjustment negatives reduce input VAT | OK | no comment | None; LEG-026 portal test still governs (section 4.2). |
 | F18 | SAR 15,000 versus 5,000 | Not answered | no comment | Review 1 answer unchanged, pending Q-810. |

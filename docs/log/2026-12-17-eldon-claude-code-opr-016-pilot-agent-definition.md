@@ -21,3 +21,8 @@ Unknown.
 
 ## Next step
 OPR-016 later slices: wire to scheduled runs once OPR-013 lands, grant store and approval flow, review inbox, audit events; native review of the Arabic template.
+
+## Review fixes (Sonnet review of head 38a37324, appended)
+- Caps enforced in code: `UsageMeter` port (default `UnreachableMeter` refuses); per-run tool calls, per-day tool calls, rows, runs and drafts metered; a run at the cap is refused; usage recorded.
+- `build_drafts` calls `check_run` itself (no skippable gate); session tenant must equal grant tenant; tools pinned to the three; default 14-day expiry via `issued_at`; unhashable tool entry gives a coded refusal; tenant id ASCII only; invoice name and customer id strict pattern, skipped names sanitised.
+- Tests 72 to 107. Open: the real usage store comes with the scheduler slice (OPR-013), as ADR-0130 now says.

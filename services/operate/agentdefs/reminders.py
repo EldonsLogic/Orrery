@@ -16,10 +16,13 @@ from pathlib import Path
 
 from runtime.untrusted import sanitise_text
 
+from .definition import AgentRefused, check_run, kill_engaged
+
 FSI, PDI = "⁨", "⁩"
 _CATALOG = Path(__file__).resolve().parent / "i18n" / "reminders.json"
 _AMOUNT = re.compile(r"\d{1,12}(\.\d{1,2})?")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_.\-]{0,63}")   # invoice name and customer id: strict, no free text
 _CURRENCY = re.compile(r"[A-Z]{3}")
 _KEY = "agents.receivables_reminder.draft"
 
@@ -47,7 +50,8 @@ def _parse(row, customers):
     try:
         name, cust, due, amt, cur = (row["name"], row["customer"], row["due_date"], row["outstanding_amount"],
                                      row["currency"])
-        ok = (isinstance(name, str) and name and len(name) <= 64 and isinstance(cust, str) and cust in customers
+        ok = (isinstance(name, str) and _ID.fullmatch(name) and isinstance(cust, str) and _ID.fullmatch(cust)
+              and cust in customers
               and isinstance(due, str) and _DATE.fullmatch(due) and isinstance(amt, str) and _AMOUNT.fullmatch(amt)
               and isinstance(cur, str) and _CURRENCY.fullmatch(cur) and type(row["docstatus"]) is int
               and row.get("is_return", False) is False)
@@ -56,25 +60,44 @@ def _parse(row, customers):
         return None
 
 
-def _kill(kill_check) -> bool:
+def _need_run(cond):
+    if not cond:
+        raise AgentRefused("run_cap_exceeded")
+
+
+def _record(meter, grant, delta):
     try:
-        return kill_check() is not False
-    except Exception:  # noqa: BLE001 - a failing kill check counts as engaged
-        return True
+        meter.record(grant["tenant_id"], grant["agent_id"], delta)
+    except Exception:  # noqa: BLE001 - usage that cannot be recorded would let the caps be bypassed
+        raise AgentRefused("usage_unrecordable") from None
 
 
-def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, today: date, last_reminded: dict,
-                 kill_check, drafts_today: int) -> DraftRun:
+def _safe_name(row) -> str:
+    return sanitise_text(str(row.get("name", "")), 64)[0] if isinstance(row, dict) else ""
+
+
+def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_defs: dict, current_version, now,
+                 kill, meter, session_tenant, today: date, last_reminded: dict, tool_calls_used: int) -> DraftRun:
+    """Runs the whole gate itself (`check_run`: kill switch, grant, session tenant, state, version, expiry, daily
+    caps), meters the run's tool calls, rows and drafts against the per-run and remaining per-day caps, and records
+    the usage. A caller cannot skip the gate by passing its own grant."""
+    usage = check_run(defn, grant, tool_defs, current_version=current_version, now=now, kill=kill, meter=meter,
+                      session_tenant=session_tenant)
     rules, run_caps, day_caps = defn["rules"], grant["caps"]["per_run"], grant["caps"]["per_day"]
-    limit = max(0, min(run_caps["drafts"], day_caps["drafts"] - drafts_today))
+    _need_run(type(tool_calls_used) is int and 0 <= tool_calls_used <= run_caps["tool_calls"])
+    if usage["tool_calls"] + tool_calls_used > day_caps["tool_calls"]:
+        raise AgentRefused("daily_cap_reached")
+    _record(meter, grant, {"runs": 1})
+    limit = max(0, min(run_caps["drafts"], day_caps["drafts"] - usage["drafts"]))
+    row_limit = max(0, min(run_caps["rows_read"], day_caps["rows_read"] - usage["rows_read"]))
     rows = list(invoices)
-    capped = len(rows) > run_caps["rows_read"]
-    rows = rows[:run_caps["rows_read"]]
+    capped = len(rows) > row_limit
+    rows = rows[:row_limit]
     picked, skipped = [], []
     for row in rows:
         p = _parse(row, customers) if isinstance(row, dict) else None
         if p is None:
-            skipped.append((str(row.get("name", ""))[:64] if isinstance(row, dict) else "", "malformed"))
+            skipped.append((_safe_name(row), "malformed"))
             continue
         name, cust, due, amount, cur, docstatus = p
         days = (today - due).days
@@ -90,10 +113,11 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, today: d
     picked.sort(key=lambda x: (x[0], x[1]))
     if len(picked) > limit:
         capped, picked = True, picked[:limit]
-    drafts, cat = [], load_catalog()
+    drafts, cat, stopped = [], load_catalog(), None
     for due, name, cust, amount, cur, days in picked:
-        if _kill(kill_check):
-            return DraftRun(tuple(drafts), tuple(skipped), capped, "killed")
+        if kill_engaged(kill, defn, grant):
+            stopped = "killed"
+            break
         c = customers[cust]
         locale = "en" if str(c.get("language", "")).startswith("en") else "ar"
         cname, flags = sanitise_text(str(c.get("customer_name", "")), 80)
@@ -104,4 +128,5 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, today: d
                        "definition": grant["definition"], "invoice": name, "customer": cust, "locale": locale,
                        "days_overdue": days, "amount": f"{amount:.2f}", "currency": cur, "text": text,
                        "flags": flags})
-    return DraftRun(tuple(drafts), tuple(skipped), capped, None)
+    _record(meter, grant, {"tool_calls": tool_calls_used, "rows_read": len(rows), "drafts": len(drafts)})
+    return DraftRun(tuple(drafts), tuple(skipped), capped, stopped)

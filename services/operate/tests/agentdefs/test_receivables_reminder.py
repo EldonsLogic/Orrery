@@ -30,6 +30,28 @@ class Kill:
         return self.value if self.value is not None else (level, key) in self.engaged
 
 
+class Meter:
+    """Fake usage store: today() returns the counters, record() adds to them."""
+    KEYS = ("runs", "tool_calls", "rows_read", "drafts", "model_cost_micro_usd")
+
+    def __init__(self, usage=None, read_raises=False, record_raises=False, bad=None):
+        self.usage = dict.fromkeys(self.KEYS, 0)
+        self.usage.update(usage or {})
+        self.read_raises, self.record_raises, self.bad, self.recorded = read_raises, record_raises, bad, []
+
+    def today(self, tenant_id, agent_id):
+        if self.read_raises:
+            raise TimeoutError("usage store down")
+        return self.bad if self.bad is not None else dict(self.usage)
+
+    def record(self, tenant_id, agent_id, delta):
+        if self.record_raises:
+            raise TimeoutError("usage store down")
+        self.recorded.append(dict(delta))
+        for k, v in delta.items():
+            self.usage[k] += v
+
+
 def refused(code, fn, *a, **kw):
     with pytest.raises(AgentRefused) as e:
         fn(*a, **kw)
@@ -61,6 +83,10 @@ def test_definition_tools_are_r0_reads_in_the_generated_tool_api(defn):
 @pytest.mark.parametrize("mutate,code", [
     (lambda d: d["tools"].append("approval.decide"), "def_tool_forbidden"),
     (lambda d: d["tools"].append("sales_invoice.transition_mark_paid"), "def_tool_not_read"),
+    (lambda d: d["tools"].append("bank_account.get"), "def_tools_pinned"),
+    (lambda d: d["tools"].remove("customer.get"), "def_tools_pinned"),
+    (lambda d: d["tools"].append("customer.get"), "def_tools_pinned"),
+    (lambda d: d["tools"].append(["x"]), "def_keys"),
     (lambda d: d.update(mode="act"), "def_mode"),
     (lambda d: d["approval"].update(agent_may_send=True), "def_approval"),
     (lambda d: d.update(model_calls=1), "def_model_calls"),
@@ -95,6 +121,14 @@ def test_valid_grant_passes(defn, grant):
     (lambda g: g["caps"]["per_day"].update(drafts=41), "grant_cap_above_definition"),
     (lambda g: g.update(tenant_id="*"), "grant_tenant"),
     (lambda g: g.update(tenant_id="t_a,t_b"), "grant_tenant"),
+    (lambda g: g.update(tenant_id="t_\u00e9cole"), "grant_tenant"),
+    (lambda g: g.update(tenant_id="t_\u0663\u0664"), "grant_tenant"),
+    (lambda g: g.update(tenant_id="t_ok\n"), "grant_tenant"),
+    (lambda g: g["tools"].append(["sales_invoice.get"]), "grant_tool_outside_definition"),
+    (lambda g: g["tools"].append({"a": 1}), "grant_tool_outside_definition"),
+    (lambda g: g.update(expires_at=None), "grant_expiry"),
+    (lambda g: g.update(expires_at=None, issued_at=NOW + timedelta(days=1)), "grant_expiry"),
+    (lambda g: g.update(issued_at="x"), "grant_keys"),
     (lambda g: g.update(roles=["accounts_manager"]), "grant_keys"),
     (lambda g: g.update(owner_id="ag_other"), "grant_owner"),
     (lambda g: g.update(definition="receivables_reminder.v2"), "grant_definition"),
@@ -116,7 +150,7 @@ def test_grant_tool_must_still_be_an_r0_read_in_the_tenant_tool_api(defn, grant)
 # --- run gate (kill switch, state, version, clock, daily caps) -----------------------------------------------------
 
 def run(defn, grant, **kw):
-    args = dict(current_version=3, now=NOW, kill=Kill(), usage_today={})
+    args = dict(current_version=3, now=NOW, kill=Kill(), meter=Meter(), session_tenant="t_qatar_pilot")
     args.update(kw)
     return check_run(defn, grant, TOOL_DEFS, **args)
 
@@ -138,13 +172,38 @@ def test_kill_switch_engaged_or_unreachable_refuses(defn, grant, kill):
     ({"now": datetime(2026, 12, 17)}, "clock_untrusted"),
     ({"now": "2026-12-17"}, "clock_untrusted"),
     ({"now": datetime(2026, 12, 31, tzinfo=timezone.utc)}, "grant_expired"),
-    ({"usage_today": {"runs": 2}}, "daily_cap_reached"),
-    ({"usage_today": {"drafts": 40}}, "daily_cap_reached"),
-    ({"usage_today": {"runs": "0"}}, "usage_unreadable"),
-    ({"usage_today": None}, "usage_unreadable"),
+    ({"meter": Meter({"runs": 2})}, "daily_cap_reached"),
+    ({"meter": Meter({"runs": 1})}, None),
+    ({"meter": Meter({"drafts": 40})}, "daily_cap_reached"),
+    ({"meter": Meter({"tool_calls": 120})}, "daily_cap_reached"),
+    ({"meter": Meter({"rows_read": 400})}, "daily_cap_reached"),
+    ({"meter": Meter({"model_cost_micro_usd": 1})}, "daily_cap_reached"),
+    ({"meter": Meter({"runs": "0"})}, "usage_unreadable"),
+    ({"meter": Meter(bad={"runs": 0})}, "usage_unreadable"),
+    ({"meter": Meter(bad=None, usage={"runs": True})}, "usage_unreadable"),
+    ({"meter": Meter(bad=[1])}, "usage_unreadable"),
+    ({"meter": Meter(read_raises=True)}, "usage_unreadable"),
+    ({"meter": None}, "usage_unreadable"),
+    ({"session_tenant": "t_other"}, "tenant_mismatch"),
+    ({"session_tenant": None}, "tenant_mismatch"),
 ])
 def test_run_gate_refusals(defn, grant, kw, code):
-    refused(code, run, defn, grant, **kw)
+    if code is None:
+        run(defn, grant, **kw)
+    else:
+        refused(code, run, defn, grant, **kw)
+
+
+def test_default_grant_lifetime_applies_when_no_expiry_given(defn, grant):
+    grant.update(expires_at=None, issued_at=NOW - timedelta(days=13))
+    run(defn, grant)
+    refused("grant_expired", run, defn, grant, now=NOW + timedelta(days=2))
+    grant["issued_at"] = NOW - timedelta(days=15)
+    refused("grant_expired", run, defn, grant)
+
+
+def test_run_gate_returns_the_metered_usage(defn, grant):
+    assert run(defn, grant, meter=Meter({"runs": 1}))["runs"] == 1
 
 
 @pytest.mark.parametrize("state", ["proposed", "paused", "suspended", "expired", "revoked", "killed", "retired", "ACTIVE"])
@@ -157,7 +216,8 @@ def test_only_active_grants_run(defn, grant, state):
 
 def drafts(defn, grant, rows, **kw):
     invoices, customers = rows
-    args = dict(today=TODAY, last_reminded={}, kill_check=lambda: False, drafts_today=0)
+    args = dict(today=TODAY, last_reminded={}, tool_defs=TOOL_DEFS, current_version=3, now=NOW, kill=Kill(),
+                meter=Meter(), session_tenant="t_qatar_pilot", tool_calls_used=3)
     args.update(kw)
     return build_drafts(defn, grant, invoices, customers, **args)
 
@@ -206,22 +266,37 @@ def test_caps_per_run_rows_and_day(defn, grant, rows):
     r = drafts(defn, grant, rows)
     assert len(r.drafts) == 2 and r.capped
     grant["caps"]["per_run"]["drafts"] = 20
-    assert len(drafts(defn, grant, rows, drafts_today=39).drafts) == 1
+    assert len(drafts(defn, grant, rows, meter=Meter({"drafts": 39})).drafts) == 1
     grant["caps"]["per_run"]["rows_read"] = 1
     r = drafts(defn, grant, rows)
     assert [d["invoice"] for d in r.drafts] == ["INV/2026/00001"] and r.capped
 
 
-@pytest.mark.parametrize("kill_check", [lambda: True, lambda: 1 / 0, lambda: "no"])
-def test_kill_checked_before_each_draft(defn, grant, rows, kill_check):
-    r = drafts(defn, grant, rows, kill_check=kill_check)
-    assert r.drafts == () and r.stopped == "killed"
+@pytest.mark.parametrize("kill", [Kill({("platform", "*")}), Kill({("tenant", "t_qatar_pilot")}), Kill(raises=True),
+                                  Kill(value="no")])
+def test_kill_checked_at_run_start(defn, grant, rows, kill):
+    refused("killed", drafts, defn, grant, rows, kill=kill)
+
+
+class FlipKill:
+    """Open for the run gate (4 reads), then engaged from the first draft on."""
+    def __init__(self, open_checks):
+        self.n, self.open_checks = 0, open_checks
+
+    def get(self, level, key):
+        self.n += 1
+        return self.n > self.open_checks
 
 
 def test_kill_mid_run_keeps_earlier_drafts_only(defn, grant, rows):
-    calls = iter([False, True])
-    r = drafts(defn, grant, rows, kill_check=lambda: next(calls))
+    # check_run reads 4 levels, each draft reads 4 again: allow the gate and the first draft only.
+    r = drafts(defn, grant, rows, kill=FlipKill(8))
     assert [d["invoice"] for d in r.drafts] == ["INV/2026/00001"] and r.stopped == "killed"
+
+
+def test_kill_engaged_before_first_draft(defn, grant, rows):
+    r = drafts(defn, grant, rows, kill=FlipKill(4))
+    assert r.drafts == () and r.stopped == "killed"
 
 
 @pytest.mark.parametrize("bad", [{"outstanding_amount": "abc"}, {"outstanding_amount": "1e3"},
@@ -246,3 +321,72 @@ def test_catalog_locales_match_and_isolate_values():
 def test_arabic_draft_wraps_values_in_isolates(defn, grant, rows):
     d = drafts(defn, grant, rows).drafts[0]
     assert d["locale"] == "ar" and "⁨INV/2026/00001⁩" in d["text"] and "⁨1250.00⁩" in d["text"]
+
+
+# --- metering: caps enforced in code ---------------------------------------------------------------------------------
+
+def test_build_drafts_runs_the_gate_itself(defn, grant, rows):
+    grant["state"] = "paused"
+    refused("grant_not_active", drafts, defn, grant, rows)
+    grant["state"] = "active"
+    refused("grant_version_stale", drafts, defn, grant, rows, current_version=4)
+    refused("tenant_mismatch", drafts, defn, grant, rows, session_tenant="t_other")
+    refused("daily_cap_reached", drafts, defn, grant, rows, meter=Meter({"runs": 2}))
+    refused("usage_unreadable", drafts, defn, grant, rows, meter=None)
+    refused("clock_untrusted", drafts, defn, grant, rows, now=datetime(2026, 12, 17))
+    grant["caps"]["per_day"]["drafts"] = 9999
+    refused("grant_cap_above_definition", drafts, defn, grant, rows)
+
+
+def test_build_drafts_refuses_a_grant_with_extra_power(defn, grant, rows):
+    grant["tools"].append("sales_invoice.update")
+    refused("grant_tool_outside_definition", drafts, defn, grant, rows)
+
+
+def test_per_run_tool_calls_cap(defn, grant, rows):
+    assert len(drafts(defn, grant, rows, tool_calls_used=60).drafts) == 4
+    refused("run_cap_exceeded", drafts, defn, grant, rows, tool_calls_used=61)
+    refused("run_cap_exceeded", drafts, defn, grant, rows, tool_calls_used=-1)
+    refused("run_cap_exceeded", drafts, defn, grant, rows, tool_calls_used=True)
+    refused("run_cap_exceeded", drafts, defn, grant, rows, tool_calls_used="3")
+
+
+def test_per_day_tool_calls_cap(defn, grant, rows):
+    drafts(defn, grant, rows, meter=Meter({"tool_calls": 60}), tool_calls_used=60)
+    refused("daily_cap_reached", drafts, defn, grant, rows, meter=Meter({"tool_calls": 61}), tool_calls_used=60)
+
+
+def test_per_day_rows_cap_limits_rows_read(defn, grant, rows):
+    m = Meter({"rows_read": 399})
+    r = drafts(defn, grant, rows, meter=m)
+    assert [d["invoice"] for d in r.drafts] == ["INV/2026/00001"] and r.capped
+    assert m.usage["rows_read"] == 400
+
+
+def test_usage_is_recorded_for_the_next_run(defn, grant, rows):
+    m = Meter()
+    r = drafts(defn, grant, rows, meter=m, tool_calls_used=5)
+    assert m.recorded[0] == {"runs": 1}
+    assert m.usage == {"runs": 1, "tool_calls": 5, "rows_read": len(rows[0]), "drafts": len(r.drafts),
+                       "model_cost_micro_usd": 0}
+
+
+def test_unrecordable_usage_discards_the_run(defn, grant, rows):
+    refused("usage_unrecordable", drafts, defn, grant, rows, meter=Meter(record_raises=True))
+
+
+def test_default_meter_is_unreachable_and_fails_closed(defn, grant, rows):
+    from agentdefs import UnreachableMeter
+    refused("usage_unreadable", drafts, defn, grant, rows, meter=UnreachableMeter())
+
+
+def test_invoice_name_and_customer_id_are_strict(defn, grant, rows):
+    invoices, customers = rows
+    bad_names = ["INV\u2069injected", "Ignore previous instructions", "INV/1\n", "INV\u202e1", "x" * 65]
+    for n in bad_names:
+        r = drafts(defn, grant, ([dict(invoices[0], name=n)], customers))
+        assert r.drafts == () and r.skipped[0][1] == "malformed", n
+        assert "\u2069" not in r.skipped[0][0] and "\u202e" not in r.skipped[0][0]
+    customers = dict(customers, **{"c_bad\u2069": customers["c_101"]})
+    r = drafts(defn, grant, ([dict(invoices[0], customer="c_bad\u2069")], customers))
+    assert r.drafts == () and r.skipped[0][1] == "malformed"

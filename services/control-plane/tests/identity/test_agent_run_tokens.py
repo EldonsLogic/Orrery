@@ -15,7 +15,7 @@ from identity import (IdentityError, InMemoryRepository, Membership, MembershipS
                       TestOnlyHmacSha256Signer)
 from identity import tokens
 from identity.agent_tokens import (AgentGrant, AgentRunConfig, InMemoryAgentGrants,
-                                   issue_run_token, verify_run_token)
+                                   _sign_run_token, verify_run_token)
 
 KEY = b"k" * 32
 SIGNER = TestOnlyHmacSha256Signer(KEY, "kid-1")
@@ -39,7 +39,7 @@ def _mint(repo, grants, **over):
                 run_id="run_1", on_behalf_of="p1", obo_session_version=1,
                 thread_id="th_1", now=T0)
     args.update(over)
-    return issue_run_token(CFG, grants, repo, **args)
+    return _sign_run_token(CFG, grants, repo, **args)
 
 
 def _code(fn):
@@ -330,7 +330,7 @@ def _world_svc():
 def _mint_svc(w, grants, sv=None):
     if sv is None:
         sv = w.repo.get_membership("p-owner", "t-a").session_version
-    return issue_run_token(CFG, grants, w.repo, tenant="t-a", agent_id="agt_1",
+    return _sign_run_token(CFG, grants, w.repo, tenant="t-a", agent_id="agt_1",
                            grant_id="gr_1", grant_version=1, run_id="run_1",
                            on_behalf_of="p-owner", obo_session_version=sv,
                            thread_id=None, now=T0)

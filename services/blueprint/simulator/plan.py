@@ -149,6 +149,8 @@ def _resolve(tools: dict, entity: str, post) -> tuple:
         name, tid = f"{entity}.create", None
     elif "transition" in post:
         name, tid = f"{entity}.transition", post["transition"]
+        if f"{name}_{tid}" in tools:  # Q-104 (ADR-0128): an R4 move is its own tool
+            name = f"{name}_{tid}"
     else:
         name, tid = f"{entity}.submit", None
     tool = tools.get(name)

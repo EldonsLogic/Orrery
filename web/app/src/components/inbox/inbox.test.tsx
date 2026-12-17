@@ -10,8 +10,8 @@ import unsupported from '../../../../../contracts/examples/connector-messaging-i
 import draft from '../../../../../contracts/examples/connector-messaging-send-agent-draft-reply.json';
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
-import { byTime, conversations, filterConversations, nameMatches, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
-import { ConversationList, Thread } from './InboxViews';
+import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
+import { ConversationList, Thread, nameMatches } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
@@ -132,6 +132,18 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(nameMatches('مشتر', 'مشترٍ تجريبي')).toBe(true);
     expect(nameMatches('مُشتَر', 'مشترٍ تجريبي')).toBe(true);
     expect(nameMatches('أحمد', 'احمد')).toBe(true);
+  });
+  it('folds each Arabic variant on its own', () => {
+    expect(nameMatches('احمد', 'أحمد')).toBe(true); // alef with hamza (NFKD)
+    expect(nameMatches('ايمن', 'إيمن')).toBe(true); // alef with hamza below (NFKD)
+    expect(nameMatches('ادم', 'آدم')).toBe(true); // alef with madda (NFKD)
+    expect(nameMatches('مصطفي', 'مصطفى')).toBe(true); // alef maksura to yeh
+    expect(nameMatches('علي', 'علی')).toBe(true); // Farsi yeh to yeh
+    expect(nameMatches('محمد', 'مـحـمـد')).toBe(true); // tatweel
+    expect(nameMatches('فاطمه', 'فاطمة')).toBe(true); // teh marbuta to heh
+    expect(nameMatches('كريم', 'کریم')).toBe(true); // Farsi kaf and yeh
+    expect(nameMatches('sample  buyer', 'Sample Buyer')).toBe(true); // runs of spaces
+    expect(nameMatches('sample buyer', 'Sample   Buyer')).toBe(true);
     expect(nameMatches('x', 'Unknown contact')).toBe(false);
   });
   it('offers a name search that narrows the list and says when nothing matches', () => {
@@ -144,6 +156,13 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     const none = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'zzz' }} />);
     expect(none).toContain(t.noMatch);
     expect(none).not.toContain('href="/inbox/conv_');
+  });
+  it('searches names only: a word found only in message text finds no thread', () => {
+    for (const query of ['invoice', 'STOP', 'متوفر']) {
+      const out = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query }} />);
+      expect(out).toContain(t.noMatch);
+      expect(out).not.toContain('href="/inbox/conv_');
+    }
   });
   it('shows customer text as plain text, flagged, and never as a link or markup', () => {
     const out = render(locale, <Thread allowed id="conv_0002" />);

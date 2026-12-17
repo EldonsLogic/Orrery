@@ -11,6 +11,7 @@ WEB-035 slice: a name search on the inbox list (fixtures only, screen only under
 ## Files touched
 - web/app/src/components/inbox/{fixture.ts,InboxViews.tsx,inbox.test.tsx}: nameMatches, search field, tests
 - web/app/messages/{en,ar}.json: inbox.filter.search
+- Review fixes (Opus, PR 809): nameMatches moved into InboxViews.tsx (inside the QA-025 screen allow-list, so Tier 1 holds); tests for names-only search and each Arabic fold, each shown to fail under a temporary mutation; teh marbuta, Farsi yeh and kaf folded; spaces collapsed; toLowerCase; autoComplete off.
 
 ## Decisions
 - None, or link to ADR / strategy decision.

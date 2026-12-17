@@ -6,10 +6,24 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Select, TextField } from '../../ui';
-import { byTime, contactNames, conversations, deliveryOf, filterConversations, nameMatches, threadOf, timeOf, type Channel, type Conversation, type Message } from './fixture';
+import { byTime, contactNames, conversations, deliveryOf, filterConversations, threadOf, timeOf, type Channel, type Conversation, type Message } from './fixture';
 // The same page and card styles as the CRM screens.
 import styles from '../crm/Crm.module.css';
 import own from './Inbox.module.css';
+
+/** Folds case, Arabic marks (NFKD also splits hamza and madda off the alef), tatweel and the yeh, teh marbuta and kaf variants so a typed name finds the stored one. */
+const fold = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, '')
+    .replace(/[\u0649\u06cc]/g, '\u064a')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/\u06a9/g, '\u0643')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+/** Names only, never message text. */
+export const nameMatches = (query: string, name: string): boolean => fold(name).includes(fold(query));
 
 // One formatter per locale: every bubble asks for it on every render.
 const formats = new Map<string, Intl.DateTimeFormat>();
@@ -72,7 +86,7 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
       </header>
       <p className={styles.muted}>{t('instagram')}</p>
       <div className={own.filters}>
-        <TextField type="search" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
+        <TextField type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
         <Select label={t('filter.channel')} value={filter.channel} onChange={(e) => setFilter({ ...filter, channel: e.target.value as Filter['channel'] })}>
           <option value="all">{t('filter.all')}</option>
           {CHANNELS.map((c) => <option key={c} value={c}>{t(`channel.${c}`)}</option>)}

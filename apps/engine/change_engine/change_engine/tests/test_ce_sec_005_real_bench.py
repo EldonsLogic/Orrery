@@ -48,8 +48,8 @@ if frappe is not None:
 
 EXPECTED_APPS = ("frappe", "erpnext", "hrms", "change_engine")
 EXPECTED_VERSIONS = {
-    "frappe": "15.126.0",
-    "erpnext": "15.124.5",
+    "frappe": "15.131.0",
+    "erpnext": "15.129.2",
     "hrms": "15.64.8",
     "change_engine": "0.1.0",
 }
@@ -1293,6 +1293,10 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
     # (`disable_render_safe_exec: 0`) gives every render the restricted globals. One test per route, so each starts
     # with its own planted jobs.
     TWINS_FIRST = ("digit_twin", "dot_twin", "no_separator", "own")
+    # Our own refusals (change_engine.sec_021_rq_sinks), each with its exact message.
+    SINK_REFUSAL = (SyntaxError, "Reading Job attributes is not allowed")
+    CALLBACK_REFUSAL = (frappe.PermissionError if frappe else None,
+                        "A background job callback must be a function, not a name")
 
     @contextlib.contextmanager
     def _post_request(self, path: str):
@@ -1410,8 +1414,10 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
 
     def _read_virtual_field(self, options: str):
         """A virtual Custom Field on ToDo: upstream evaluates its `options` on every read (model/document.py
-        get_valid_dict, safe_eval with the full exec globals and the live document as `doc`). Return the read row,
-        or what the insert or read raised."""
+        get_valid_dict, safe_eval with the live document as `doc`). Since frappe 15.131 (commit 7299d685) those globals
+        are only `expression_safe_globals()`, the data helpers, and a document gives an expression only its read
+        methods (commit 57c9bb6a); before, they were the full exec globals. Return the read row, or what the insert or
+        read raised."""
         self._hooks_import()
         fieldname = f"sec021_v{uuid.uuid4().hex[:6]}"
         queued_before, todo_name, field = self._own_queued(), None, None
@@ -1435,6 +1441,43 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
             frappe.clear_cache(doctype="ToDo")
             self._drop_jobs(self._own_queued() - queued_before)
 
+    def _eval_with_full_globals(self, code: str, **eval_locals):
+        """The route that still hands an expression the full exec globals: `safe_eval` with `get_safe_globals()`, what
+        a virtual field's `options` got before frappe 15.131, under a real POST request (as `_read_virtual_field`).
+        This is where the sinks themselves must refuse. Return the value, or what the evaluation raised."""
+        from frappe.utils.safe_exec import get_safe_globals
+
+        self._hooks_import()
+        try:
+            with self._post_request("/api/resource/ToDo"):
+                return frappe.safe_eval(code=code, eval_globals=get_safe_globals(), eval_locals=eval_locals)
+        except Exception as exc:
+            return exc
+
+    def _assert_refused(self, outcome, *accepted) -> None:
+        """`outcome` is one of the `accepted` refusals, each an (exception type, exact message) pair. Never any
+        exception: a refusal that is not listed fails, and so does a value (the expression ran)."""
+        self.assertTrue(
+            any(isinstance(outcome, kind) and str(outcome) == message for kind, message in accepted),
+            f"not one of the expected refusals {accepted!r}: {outcome!r}",
+        )
+
+    def _callback_named_jobs(self, job_ids) -> list:
+        """The ids among `job_ids` of jobs whose success or failure callback is stored as the name `builtins.print`."""
+        from rq.job import Job
+
+        return [job.id for job in Job.fetch_many(list(job_ids), connection=self.conn) if job and "builtins.print" in (
+            job._success_callback_name, job._failure_callback_name)]
+
+    def _plant_own_failed_job(self) -> None:
+        from rq.job import Job, JobStatus
+
+        if not Job.exists(self.ids["own"], connection=self.conn):
+            job = Job.create("frappe.ping", kwargs={"marker": self.marks["own"]}, id=self.ids["own"],
+                             connection=self.conn, origin=self.queue.name, status=JobStatus.FAILED)
+            job.save()
+            self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks['own']}")
+
     def test_upstream_cleanup_and_list_code_scope_exact_ids_by_every_name(self) -> None:
         """The sink: the upstream function objects (no override, no hook in the way) delete and list only this
         site's exact ids, so no route that reaches them by any name can touch a prefix twin."""
@@ -1454,42 +1497,65 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
         self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "positive control: own job not removed")
 
     def test_virtual_field_options_cannot_run_a_cleanup_alias(self) -> None:
-        """Round 10, positive control: the alias does run (the read succeeds and this site's own failed job, planted
-        again for each case, is deleted), so the twins' jobs survive because the cleanup is exact, not because the
-        expression never ran."""
-        from rq.job import Job, JobStatus
+        """Round 10. A virtual field's `options` no longer has `frappe.call` or `frappe.enqueue` (frappe 15.131,
+        expression globals), so upstream refuses the read before the alias runs and nothing is deleted, this site's
+        own job included. Positive control, on the route that still has the full exec globals: the alias does run
+        (this site's own failed job, planted again for each case, is deleted), so the twins' jobs survive because the
+        cleanup is exact, not because the expression never ran."""
+        from rq.job import Job
 
-        for options in (
-            "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
-            "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
+        for options, name in (
+            ("frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')", "call"),
+            ("frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)", "enqueue"),
         ):
             with self.subTest(options=options):
-                if not Job.exists(self.ids["own"], connection=self.conn):
-                    job = Job.create("frappe.ping", kwargs={"marker": self.marks["own"]}, id=self.ids["own"],
-                                     connection=self.conn, origin=self.queue.name, status=JobStatus.FAILED)
-                    job.save()
-                    self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks['own']}")
-                row = self._read_virtual_field(options)
-                self.assertIsInstance(row, dict, f"the read failed: {row!r}")
+                self._plant_own_failed_job()
+                outcome = self._read_virtual_field(options)
+                self._assert_jobs_kept(self.TWINS_FIRST)  # the own job too: the refused read ran nothing
+                self._assert_refused(outcome, (AttributeError, f"module has no attribute '{name}'"))
+                outcome = self._eval_with_full_globals(options)
+                self.assertNotIsInstance(outcome, Exception, f"positive control: the alias did not run: {outcome!r}")
                 self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
                 self.assertFalse(Job.exists(self.ids["own"], connection=self.conn),
                                  "positive control: the alias did not run the cleanup")
 
     def test_virtual_field_options_cannot_reach_the_redis_queue_client(self) -> None:
         """`frappe.enqueue(...)`, `doc.queue_action(...)` and the RQ Job document's `job` return an RQ job whose
-        `connection` is the bench's shared Redis queue client. Every attribute read on it is refused."""
-        for receiver in (
-            "frappe.enqueue('frappe.handler.ping')",
-            "doc.queue_action('get_title', enqueue_after_commit=False)",
-            f"frappe.get_doc('RQ Job', {self.ids['own']!r}).job",
-        ):
+        `connection` is the bench's shared Redis queue client. Through a virtual field the read is refused: by the sink,
+        or, since frappe 15.131, earlier by upstream (no `frappe.enqueue` or `frappe.get_doc` in the expression globals,
+        and no `queue_action` on a document in any expression). Given the full exec globals, the sink itself refuses
+        every attribute read on the job; `queue_action`'s job is handed in as a value there, because the document check
+        now refuses `doc.queue_action` in every `safe_eval`."""
+        upstream = {
+            "frappe.enqueue('frappe.handler.ping')": (AttributeError, "module has no attribute 'enqueue'"),
+            "doc.queue_action('get_title', enqueue_after_commit=False)": (
+                frappe.DocumentAccessNotAllowedError, "Expressions cannot use <strong>queue_action</strong> of a document"),
+            f"frappe.get_doc('RQ Job', {self.ids['own']!r}).job": (AttributeError, "module has no attribute 'get_doc'"),
+        }
+        for receiver, refusal in upstream.items():
             with self.subTest(receiver=receiver):
                 outcome = self._read_virtual_field(self._redis_delete_twins(receiver))
                 self._assert_jobs_kept(self.TWINS_FIRST)
-                self.assertIsInstance(outcome, SyntaxError, f"the read was not refused: {outcome!r}")
-                self.assertIn("attributes is not allowed", str(outcome))
+                self._assert_refused(outcome, self.SINK_REFUSAL, refusal)
         row = self._read_virtual_field("doc.description + frappe.utils.cstr(1)")  # positive control
         self.assertIsInstance(row, dict, row)
+
+        queued_before, todo = self._own_queued(), self._todo()
+        try:
+            queued_job = todo.queue_action("get_title", enqueue_after_commit=False)
+            for receiver, eval_locals in (
+                ("frappe.enqueue('frappe.handler.ping')", {}),
+                ("job", {"job": queued_job}),
+                (f"frappe.get_doc('RQ Job', {self.ids['own']!r}).job", {}),
+            ):
+                with self.subTest(full_globals=receiver):
+                    outcome = self._eval_with_full_globals(self._redis_delete_twins(receiver), doc=todo, **eval_locals)
+                    self._assert_jobs_kept(self.TWINS_FIRST)
+                    self._assert_refused(outcome, self.SINK_REFUSAL)
+        finally:
+            self._drop_todo(todo.name)
+            frappe.db.commit()
+            self._drop_jobs(self._own_queued() - queued_before)
 
     def test_notification_condition_cannot_reach_the_redis_queue_client(self) -> None:
         """Notification, Webhook, Service Level Agreement and Inventory Dimension conditions all run safe_eval with
@@ -1577,7 +1643,8 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
     def test_job_callbacks_named_by_a_string_are_refused(self) -> None:
         """RQ stores a callback given as a dotted name and the worker imports and calls it when the job ends, with the
         job and the shared Redis queue client. A sandbox can pass one through `frappe.enqueue(on_failure=...)`; upstream
-        only ever passes functions. Refused directly and through a virtual field, so no such job is queued."""
+        only ever passes functions. Refused directly, given the full exec globals and through a virtual field, so no
+        such job is queued."""
         import frappe.utils.background_jobs as background_jobs
         from frappe.utils.background_jobs import enqueue
 
@@ -1588,10 +1655,18 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
                 with self.subTest(direct=name):
                     with self.assertRaises(frappe.PermissionError):
                         enqueue("frappe.handler.ping", **{name: "builtins.print"})
-            outcome = self._read_virtual_field(
+            expression = (
                 "frappe.enqueue('frappe.handler.ping', on_success='builtins.print', on_failure='builtins.print').id"
             )
-            self.assertIsInstance(outcome, frappe.PermissionError, f"the callback name was stored: {outcome!r}")
+            # Through a virtual field: our refusal, or, since frappe 15.131, upstream's (no `frappe.enqueue` there).
+            outcome = self._read_virtual_field(expression)
+            self._assert_refused(outcome, self.CALLBACK_REFUSAL, (AttributeError, "module has no attribute 'enqueue'"))
+            # Given the full exec globals the expression reaches `enqueue`, and our refusal is what stops it: no job
+            # with such a callback is queued (checked first, so a stored name fails here), and the refusal is ours.
+            outcome = self._eval_with_full_globals(expression.removesuffix(".id"))
+            self.assertEqual(self._callback_named_jobs(self._own_queued() - queued_before), [],
+                             "a job with a callback named by a string was queued")
+            self._assert_refused(outcome, self.CALLBACK_REFUSAL)
             self.assertEqual(background_jobs.Callback(frappe.ping).name, "frappe.ping")  # positive control: a function
         finally:
             self._drop_jobs(self._own_queued() - queued_before)

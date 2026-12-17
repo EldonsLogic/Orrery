@@ -157,6 +157,10 @@ class GatewayContext:
     run_id: str | None = None
     grant_id: str | None = None
     grant_version: str | None = None
+    # Verified token id (a user actor) and thread id (run token); compared with the body `caller` only
+    # (contract section 1 rule 2), never written into the usage event.
+    token_id: str | None = None
+    thread_id: str | None = None
 
     def __post_init__(self) -> None:
         validate_tenant_id(self.tenant_id)
@@ -176,7 +180,7 @@ class GatewayContext:
             _require_short_str("component", self.component)
         if self.blueprint_revision is not None:
             require_non_negative_int("blueprint_revision", self.blueprint_revision)
-        for name in ("agent_id", "run_id", "grant_id", "grant_version"):
+        for name in ("agent_id", "run_id", "grant_id", "grant_version", "token_id", "thread_id"):
             if getattr(self, name) is not None:
                 _require_short_str(name, getattr(self, name))
 
@@ -746,8 +750,15 @@ class GatewayMeter:
         event_id: str | None = None,
         occurred_at: datetime | None = None,
         enforce_budget: bool = True,
+        charge_store: bool = True,
     ) -> MeteredCallRecord:
-        """Compute cost, enforce tenant/session budgets, emit `meter.ai_usage`, and store record."""
+        """Compute cost, enforce tenant/session budgets, emit `meter.ai_usage`, and store record.
+
+        Spend recorded here also reaches the meter's own budget store (PLT-011), so later reservations see it: with
+        `enforce_budget` it is held on every layer first (refused over a cap, nothing recorded) and committed after;
+        without, it is charged unreserved. The router settles its own store and passes `charge_store=False`. A
+        regional router's store is not the meter's and is not reached from here.
+        """
         rate = self._price_book.resolve(usage.model_id, usage.tier)
         cost = compute_call_cost(
             rate,
@@ -761,6 +772,41 @@ class GatewayMeter:
         ts_dt = occurred_at or self._clock()
         event = build_ai_usage_event(ctx, usage, cost, event_id=eid, occurred_at=ts_dt)
 
+        from .budget_store import STORE_FAILURES, Attribution, UnsettledCharge  # deferred: it imports this module
+
+        store, layers, hold = self._budget_store, (), None
+        if charge_store and (cost.cost_micro_usd or cost.total_tokens):
+            layers = self.budget_layers(ctx)  # outside self._lock, which it takes
+        if layers and STORE_FAILURES.is_latched(store):
+            raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
+                                     tenant_id=ctx.tenant_id)
+        attribution = Attribution(ctx.agent_id, ctx.grant_id)
+        if layers and enforce_budget and usage.tier != "code":
+            hold = store.reserve(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,
+                                 tokens=cost.total_tokens, attribution=attribution, ttl_s=None)
+        try:
+            record = self._record_locked(ctx, usage, cost, rate, eid, cid, event, enforce_budget)
+        except BaseException:
+            if hold is not None:
+                store.release(hold.hold_id, tenant_id=ctx.tenant_id)
+            raise
+        if layers:
+            try:
+                if hold is not None:
+                    store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost.cost_micro_usd,
+                                 tokens=cost.total_tokens)
+                else:
+                    store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,
+                                            tokens=cost.total_tokens, attribution=attribution)
+            except Exception as exc:  # the event is out: latch so no call runs on an under-counted store
+                STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, hold and hold.hold_id,
+                                                            cost.cost_micro_usd, cost.total_tokens, cid, ctx, usage))
+                raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
+                                         tenant_id=ctx.tenant_id, reservation_released=False) from exc
+        return record
+
+    def _record_locked(self, ctx: GatewayContext, usage: CallUsage, cost: CostBreakdown, rate: Any, eid: str,
+                       cid: str, event: dict[str, Any], enforce_budget: bool) -> MeteredCallRecord:
         sid = ctx.effective_session_id
         record = MeteredCallRecord(
             call_id=cid,

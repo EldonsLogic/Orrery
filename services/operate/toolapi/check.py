@@ -11,12 +11,12 @@ import re
 
 from . import classify as C
 from . import policy as P
-from .gen_util import SPLIT_PREFIX
+from .gen_util import MAX_NAME, SPLIT_PREFIX
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 from .shape import check_set_version, check_tool_shape, same
 
-_NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+_NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
 _KINDS = {"read", "write", "admin"}
 _PLAIN_VERBS = ("create", "update", "delete", "submit", "cancel")
@@ -208,11 +208,11 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if not isinstance(t, dict) or not isinstance(name, str):
             add("TAPI-SHAPE-001", p, "tool must be an object with a string name")
             continue
-        if not _NAME.match(name):
-            add("TAPI-NAME-004", p, "name does not match <entity>.<verb> snake_case")
-        if name in seen:
-            add("TAPI-NAME-001", p, "duplicate tool name")
-        seen.add(name)
+        if not _NAME.match(name) or len(name) > MAX_NAME:
+            add("TAPI-NAME-004", p, f"name does not match <entity>.<verb> snake_case of at most {MAX_NAME} characters")
+        if name.strip().lower() in seen:
+            add("TAPI-NAME-001", p, "duplicate tool name (after trimming and lower-casing)")
+        seen.add(name.strip().lower())
         check_tool_shape(t, add, p)
         ent = t.get("entity")
         if ent is not None and not name.startswith(f"{ent}."):

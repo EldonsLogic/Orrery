@@ -38,3 +38,6 @@ Unknown.
 
 ## Next step
 Independent Opus security review and Eldon's line-by-line (Tier 3). OPR-021 remainder: per-transition rules in the call service, Q-157 and Q-162 once OPR-004 lands, contract 4.1 versus 10 reconciliation (Q-900 condition).
+
+## Review round 1 (Fable security review of #783, APPROVE with M1, L1 to L4)
+M1: `_ID`, `_NAME` and the shape patterns end in `\Z`, so an id or tool name with a trailing newline is refused by the generator and the checker. L1: tool names are unique after trimming and lower-casing (`TAPI-NAME-001`) and capped at 64 characters (`TAPI-NAME-004`, generator and checker; contract section 2 and ADR-0128; the longest fixture name is 42). L2: the simulated port again refuses a `.transition` tool without `transitions`. L3: `web/app/src/records/actions.ts` reads the split tools too (vitest test). L4: a pre-0.5.0 signed set with a bundled R4 move is refused on load (`TAPI-TRANS-003`); the consumer test isolates the `transitions` key; the OPR-028 contract test pins 0.5.0 strictly. Tests first: 3 failed before the fix (newline, cap and uniqueness, port), plus the web test; the signed-set and isolation tests guard behaviour that already held. Suites: operate 3262, blueprint 4478, contracts 1337, evals 611, discovery 821, control-plane 1494, gateway 145, web vitest 1163 passed.

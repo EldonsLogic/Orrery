@@ -9,7 +9,7 @@ import re
 from .gen_util import is_transition_tool
 from .result import SET_VERSION, canonical
 
-_ID = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+_ID = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")
 _TOOL_LOCALES = {"ar", "en"}
 BASE_KEYS = frozenset({"name", "version", "kind", "labels", "description", "entity", "requires", "approval",
                        "idempotency", "input_schema", "output_schema", "limits", "effects", "risk_class",
@@ -26,11 +26,11 @@ FIELD_ACCESS_KEYS = frozenset({"hidden_by_role", "read_only_by_role"})
 # Blueprint `$defs/scope` and `$defs/guard` (contracts/blueprint.schema.json), copied by the generator unchanged.
 _SCOPE_TYPES = {"company", "branch", "warehouse", "department", "own_records", "assigned_records"}
 _SCOPE_WITH_VALUES = {"branch", "warehouse", "department"}
-_GUARD_FIELD = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$")
+_GUARD_FIELD = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?\Z")
 _GUARD_OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"}
 _MONEY_OPS = {"eq", "neq", "gt", "gte", "lt", "lte"}
-_MONEY_AMOUNT = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,6})?$")
-_CURRENCY = re.compile(r"^[A-Z]{3}$")
+_MONEY_AMOUNT = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,6})?\Z")
+_CURRENCY = re.compile(r"^[A-Z]{3}\Z")
 
 
 def same(a, b) -> bool:

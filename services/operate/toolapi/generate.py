@@ -8,7 +8,7 @@ from . import policy as P
 from .result import Issue, ToolApiResult, build_set
 from .gen_platform import PlatformTools
 from .gen_transitions import TransitionTools
-from .gen_util import _ID, _RANK, _loc, filter_schema
+from .gen_util import _ID, _RANK, MAX_NAME, _loc, filter_schema
 from .provenance import resolved_components, source_component
 from .schema import FieldError, field_schema, object_schema
 
@@ -247,6 +247,9 @@ class _Gen(TransitionTools, PlatformTools):
             kind_key, extra=None, source_component=None, limits_key=None):
         if not roles:
             return  # contract 3.2: a tool exists only if at least one role may call it
+        if len(name) > MAX_NAME:
+            self.err("TAPI-NAME-004", f"/tools/{name}", f"tool name is longer than {MAX_NAME} characters")
+            return
         limits = P.tool_limits(name, limits_key or kind)
         t = {
             "name": name, "version": 1, "kind": kind, "labels": labels, "description": desc, "entity": entity,

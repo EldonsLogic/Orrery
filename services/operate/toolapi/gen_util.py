@@ -6,7 +6,8 @@ import re
 from . import policy as P
 from .schema import object_schema
 
-_ID = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+_ID = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")  # \Z: `$` would accept a trailing newline
+MAX_NAME = 64  # tool name length cap (ADR-0128)
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
 
 

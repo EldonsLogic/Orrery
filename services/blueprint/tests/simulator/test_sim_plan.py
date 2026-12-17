@@ -178,3 +178,10 @@ def test_generated_r4_move_resolves_to_its_own_tool():
     post = {s.source_id.split(":")[-1]: s for s in _plan(rows=rows, ts=ts, mapping=mapping).steps if s.stage == "post"}
     assert post["SI-1"].tool == "sales_invoice.transition_cancel_invoice" and post["SI-1"].transition_id == "cancel_invoice"
     assert post["SI-1"].risk_class == "R4" and post["SI-1"].action != "execute"
+
+
+def test_port_refuses_a_transition_tool_without_transitions():
+    """A `.transition` tool that lost its `transitions` list is refused, as before Q-104."""
+    p = h.port()
+    tool = {"name": "sales_invoice.transition", "risk_class": "R1", "requires": {"roles": ["accountant"]}}
+    assert p._risk_roles(tool, {"transition_id": "submit_invoice"}) == (None, [])

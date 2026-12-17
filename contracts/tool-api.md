@@ -49,7 +49,7 @@ The generator emits these fields in addition to the format above ([ADR-0037](../
 The stored set is `{toolApiVersion, blueprintRevision, registry, manifests, contentHash, tools}`. `toolApiVersion` is the set format, `0.2.0` since `manifests` was added. `registry` is `{source, sha256}` of the L0 registry or null; `manifests` is `{components: ["id@version"], sha256}` of the manifest risk-class declarations used, or null. The checker needs the same registry and manifests to recheck a set (`TAPI-REGISTRY-003`, `TAPI-MANIFEST-003`).
 
 ## 2. Naming
-- Pattern `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`: `<entity or domain>.<verb>`.
+- Pattern `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`: `<entity or domain>.<verb>`, matched in full (a trailing newline is refused), at most 64 characters (since 0.5.0, ADR-0128). Names are unique after trimming and lower-casing (`TAPI-NAME-001`); the generator refuses a Blueprint whose tool name would be longer (`TAPI-NAME-004`).
 - Standard verbs: `get`, `list`, `search`, `create`, `update`, `submit`, `cancel`, `transition` (workflow move; argument `transition_id`), `approve`, `reject`, `export`, `report.run`, `metric.query`.
 - Platform tools (not entity-bound): `blueprint.propose_change`, `blueprint.explain_diff`, `approval.list_mine`, `approval.decide`, `report.run`, `metric.query`, `memory.note`, `help.explain`.
 - Tool names are stable; a rename is a new tool plus a deprecation.

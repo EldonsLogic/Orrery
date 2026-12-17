@@ -98,3 +98,45 @@ def test_split_tool_is_still_treated_as_a_transition_by_consumers(bp):
     assert Scheduler._draft_only_refusal(name, s, s["risk_class"]) is True  # never scheduled
     d = Allowlist(frozenset(s["requires"]["roles"]), defs={name: s}).classify(name, {"transition_id": "mark_paid"}, False)
     assert d.kind == "refused"  # R4 is never agent-creatable
+    # the `transitions` key alone gates it: the same tool made R1, plain, ungated and effect-free is still refused
+    low = copy.deepcopy(s)
+    low.update(risk_class="R1", agent_creatable=True, entity_class="plain",
+               effects={k: False for k in s["effects"]},
+               approval=dict(s["approval"], required=False, conditional=False, rules=[], rule=None, agent_required=False))
+    assert calls._gate(human, low) is True
+    assert Scheduler._draft_only_refusal(name, low, "R1") is True
+
+
+def test_trailing_newline_in_an_id_or_name_is_refused(bp):
+    wf = next(w for w in bp["workflows"] if w["entity"] == "sales_invoice")
+    wf["transitions"].append(dict(next(x for x in wf["transitions"] if x["id"] == "mark_paid"), id="mark_paid\n"))
+    res = generate_tool_api(bp)
+    assert not res.ok and "TAPI-NAME-004" in {e.code for e in res.errors}
+    d = generate_tool_api(json_copy(bp, drop="mark_paid\n")).definition_set()
+    s = next(x for x in d["tools"] if x["name"] == "sales_invoice.transition_mark_paid")
+    s["name"] = "sales_invoice.transition_mark_paid\n"
+    assert "TAPI-NAME-004" in codes(d)
+
+
+def test_names_unique_after_normalisation_and_capped_at_64(bp):
+    d = generate_tool_api(bp).definition_set()
+    twin = copy.deepcopy(next(x for x in d["tools"] if x["name"] == "sales_invoice.transition_mark_paid"))
+    twin["name"] = "sales_invoice.transition_mark_paid "
+    d["tools"].append(twin)
+    assert {"TAPI-NAME-001", "TAPI-NAME-004"} <= codes(d)
+    d = generate_tool_api(bp).definition_set()
+    s = next(x for x in d["tools"] if x["name"] == "sales_invoice.transition_mark_paid")
+    s["name"] = "sales_invoice.transition_" + "m" * 40  # 65 characters
+    assert "TAPI-NAME-004" in codes(d)
+    wf = next(w for w in bp["workflows"] if w["entity"] == "sales_invoice")
+    tid = "mark_paid_" + "x" * 30  # the split tool name would be 65 characters
+    next(x for x in wf["transitions"] if x["id"] == "mark_paid")["id"] = tid
+    res = generate_tool_api(bp)
+    assert not res.ok and "TAPI-NAME-004" in {e.code for e in res.errors}
+
+
+def json_copy(bp, drop):
+    b = copy.deepcopy(bp)
+    wf = next(w for w in b["workflows"] if w["entity"] == "sales_invoice")
+    wf["transitions"] = [x for x in wf["transitions"] if x["id"] != drop]
+    return b

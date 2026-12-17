@@ -273,6 +273,18 @@ describe('action model and risk gating', () => {
     expect(approved).toEqual([]); // deliver is for the keeper and the owner
     expect(buildActions({ entity: so, workflow: D.workflows[0], tools: D.tools, caller: keeper, record: { id: 'SO-00003', state: 'approved' } }).map((a) => a.id)).toEqual(['submit:deliver']);
   });
+  it('offers an R4 move from its own split tool `<entity>.transition_<id>` (Q-104)', () => {
+    const so = D.entities.find((e) => e.id === 'sales_order')!;
+    const shared = D.tools.find((t) => t.name === 'sales_order.transition')!;
+    const deliver = shared.transitions!.find((t) => t.id === 'deliver')!;
+    const r4 = { ...deliver, risk_class: 'R4' as const, agent_creatable: false };
+    const split: ToolDef = { ...shared, name: 'sales_order.transition_deliver', risk_class: 'R4', agent_creatable: false, transitions: [r4] };
+    const tools = [...D.tools.map((t) => (t === shared ? { ...t, transitions: t.transitions!.filter((x) => x.id !== 'deliver') } : t)), split];
+    const a = buildActions({ entity: so, workflow: D.workflows[0], tools, caller: keeper, record: { id: 'SO-00003', state: 'approved' } });
+    expect(a.map((x) => [x.id, x.tool, x.mode])).toEqual([['submit:deliver', 'sales_order.transition_deliver', 'needs_approval']]);
+    const other = { ...split, name: 'sales_orderx.transition_deliver' };
+    expect(buildActions({ entity: so, workflow: D.workflows[0], tools: [...tools.filter((t) => t !== split), other], caller: keeper, record: { id: 'SO-00003', state: 'approved' } })).toEqual([]);
+  });
   it('is deny by default: no tool, no action; amend needs its own tool', () => {
     const so = D.entities.find((e) => e.id === 'sales_order')!;
     expect(buildActions({ entity: so, tools: without('sales_order.create').tools, caller: rep })).toEqual([]);

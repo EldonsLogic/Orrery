@@ -41,10 +41,8 @@ class KeyRing:
 
     def current_key_id(self) -> str:
         key_id = self._provider.current_key_id()
-        if not isinstance(key_id, str) or not key_id:
-            raise KeyUnavailable("secret store has no current key version")
-        if len(canonical_body([key_id])) - 4 > KEY_ID_MAX_BYTES:  # TX1 reserves this many encoded bytes (L1)
-            raise KeyUnavailable(f"current key id is longer than {KEY_ID_MAX_BYTES} encoded bytes")
+        if not key_id_ok(key_id):
+            raise KeyUnavailable(f"current key id is empty, not text or longer than {KEY_ID_MAX_BYTES} encoded bytes")
         return key_id
 
     def derived(self, key_id: str) -> tuple[bytes, bytes]:
@@ -70,6 +68,16 @@ class KeyRing:
         except KeyUnavailable:
             return False
         return True
+
+
+def key_id_ok(key_id: object) -> bool:
+    """A non-empty string within the encoded length TX1 reserves for it (L1); TX7 checks a new key id the same way."""
+    if not isinstance(key_id, str) or not key_id:
+        return False
+    try:
+        return len(canonical_body([key_id])) - 4 <= KEY_ID_MAX_BYTES
+    except ValueError:
+        return False
 
 
 def _bytes(x: str | bytes) -> bytes:

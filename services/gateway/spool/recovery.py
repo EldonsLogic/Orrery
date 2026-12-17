@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import hmac
 import sqlite3
+import struct
 from typing import Any
 
 from .constants import (
@@ -103,11 +104,14 @@ def check_open_row_binding(row: dict[str, Any], instance_id: str, stream: str) -
 
 def check_open_row_mac(ring: KeyRing, row: dict[str, Any], instance_id: str, stream: str) -> None:
     _, k_mac = ring.derived(row["key_id"])
-    expected = open_row_mac(
-        k_mac, instance_id=instance_id, stream=stream, audit_id=row["audit_id"], tenant_id=row["tenant_id"],
-        seq=row["seq"], key_id=row["key_id"], reserved_units=row["reserved_units"], chain=row["chain"],
-        intent_body=row["intent_body"],
-    )
+    try:  # `open_intents.seq` has no CHECK: a value outside be64 is tampering, not a crash (#789 L17 class)
+        expected = open_row_mac(
+            k_mac, instance_id=instance_id, stream=stream, audit_id=row["audit_id"], tenant_id=row["tenant_id"],
+            seq=row["seq"], key_id=row["key_id"], reserved_units=row["reserved_units"], chain=row["chain"],
+            intent_body=row["intent_body"],
+        )
+    except (struct.error, OverflowError, TypeError) as exc:
+        raise _Fail(f"open_row_seq:{row['audit_id']}") from exc
     if not hmac.compare_digest(expected, row["row_mac"]):
         raise _Fail(f"open_row_mac:{row['audit_id']}")
 

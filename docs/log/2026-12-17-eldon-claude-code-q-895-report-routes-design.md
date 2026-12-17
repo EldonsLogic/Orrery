@@ -6,7 +6,7 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: OPR-046,WEB-006,WEB-025
 
 ## Summary
-Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0 for four read-only report and department routes, one new plan row OPR-046 (approved by Eldon in chat on 2026-12-17; 611 rows before, 612 after, under the 616 cap), Q-895 marked answered.
+Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0 for four read-only report and department routes, one new plan row OPR-046 (approved by Eldon in chat on 2026-12-17; see the row count below), Q-895 marked answered.
 
 ## Files touched
 - docs/decisions/ADR-0126-report-and-department-read-routes.md: new ADR (routes, tenancy, fail closed, audit, limits, shapes, engine invisibility, labels, reload on demand).
@@ -18,6 +18,16 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 ## Delegated tasks
 - Lane check: `services/operate/`, `contracts/` and `web/` are Eldon's lane (`scripts/lanes.json`); gateway edge registration is the partner's lane and stays outside OPR-046.
 - Advisor (Opus) before the approach: handlers in `services/operate/`, done-only Depends, ID collision check (ADR-0125 is taken on open branch `cmp-046-uae-tax-invoice`, so ADR-0126).
+
+## Review fixes (Sonnet review of PR #768)
+- Full code-to-HTTP map in the contract; unlisted codes (RPT-003, RPT-006, RPT-008) are HTTP 500 `other`; RPT-003 never sent (no metric-id probing, as the builder already does).
+- DEP-001 and DEP-002 stated as route codes whose text lives in the web department messages, not the Tool API catalog.
+- Department source: reviewed metric-prefix list in `services/operate/` data until the Blueprint has a department definition; `visibleToRoles` is the union of the metrics' roles.
+- Audit: `report.read` payload defined; no-session calls go to a platform security counter only; rate-limited refusals capped at two events per user and window.
+- Calendar dates and a 10-year range, no CORS headers, Origin and `Sec-Fetch-Site` checks; adapters must add `bad_request` and `rate_limited` before the flag goes on (WEB-006, WEB-025 rows point at OPR-046).
+
+## Row count
+`python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 
 ## Decisions
 - [ADR-0126](../decisions/ADR-0126-report-and-department-read-routes.md) (Proposed, Tier 3).

@@ -36,6 +36,10 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 ## Delta batch
 - No-session calls: the gateway edge limiter is not built; added with header forwarding (`Sec-Fetch-Site`, `Origin`, `Retry-After`) to the switch-on conditions. One shared valid-definition check (builder `_shape` made public in OPR-046). `MET-004` answers 500 `other` with an alert. Refusals after the session step are still audited.
 
+## Last batch (Fable read of the delta)
+- Pre-auth limits named (ADR-0069 3.2, PLT-030, PLT-031); no new row. Item 15 widened: cookie or identity, host, headers in; status, code body and `Retry-After` out unchanged; listener reachable from the gateway only; security counter alert sink (SEC-008, PLT-028).
+- Builder change for `MET-004` named; refused-call audit failure keeps the refusal; limiter fault 500 `other`; signature-first session check; unknown host 401; header-refused valid sessions not limited or audited (stated).
+
 ## Row count
 `python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 

@@ -1,6 +1,6 @@
 import pytest
 
-from metrics import MetricService, Principal, default_registry
+from metrics import MetricError, MetricService, Principal, default_registry
 from reports import ReportBuilder, ReportError
 
 from pathlib import Path
@@ -122,11 +122,11 @@ def test_run_computes_figures_in_code_with_tenant_and_permissions():
     with pytest.raises(ReportError) as e:
         b.run(CLERK, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "RPT-005"
-    # tenant mismatch in the principal's events refuses everything
+    # tenant mismatch in the principal's events refuses everything, and stays distinguishable (ADR-0126 item 5)
     other = Principal("t_other", "u1", frozenset({"owner"}))
-    with pytest.raises(ReportError) as e:
+    with pytest.raises(MetricError) as e:
         b.run(other, report, {"period": "2026-11", "currency": "SAR"})
-    assert e.value.code == "RPT-007"
+    assert e.value.code == "MET-004"
 
 
 def test_run_params_not_applicable_to_a_metric_are_split_per_metric():

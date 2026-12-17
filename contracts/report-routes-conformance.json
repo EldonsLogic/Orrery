@@ -1,0 +1,316 @@
+{
+  "version": "0.1.0",
+  "contractVersion": "0.1.0",
+  "description": "Conformance vectors for contracts/report-routes.md (ADR-0126, OPR-046). Fictional data. Fixture: tenant host acme.example.test (tenant t_acme) and other host globex.example.test (t_globex); now 2026-11-20T21:30Z, tenant time zone Asia/Riyadh (so today is 2026-11-21), currency SAR; callers owner (role owner), accountant (role accountant), clerk (role warehouse), none (no session cookie), all of t_acme; stored reports monthly_sales (sales.revenue, sales.order_count; visible to owner and accountant) and receivables (finance.receivables_outstanding; accountant only). Each request carries Sec-Fetch-Site same-origin and, on the run POST, Content-Type application/json and Origin https://<host>; `headers` overrides them (null removes one). `expect.status` is the HTTP status, `expect.code` the error body code, `expect.schema` the $defs entry of report-routes.schema.json the success body must match.",
+  "vectors": [
+    {
+      "name": "list served",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 200,
+        "schema": "reportsList"
+      }
+    },
+    {
+      "name": "run served",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 200,
+        "schema": "runResult"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-11",
+        "as_of": "2026-11-21"
+      }
+    },
+    {
+      "name": "departments served",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments",
+      "expect": {
+        "status": 200,
+        "schema": "departmentsList"
+      }
+    },
+    {
+      "name": "home served",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments/sales",
+      "expect": {
+        "status": 200,
+        "schema": "departmentHome"
+      }
+    },
+    {
+      "name": "as-of home served",
+      "caller": "accountant",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments/accounting",
+      "expect": {
+        "status": 200,
+        "schema": "departmentHome"
+      }
+    },
+    {
+      "name": "options is 404",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "OPTIONS",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "name": "unknown department is 404",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments/hr",
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "name": "put on run is 404",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "PUT",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "name": "no session",
+      "caller": "none",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 401,
+        "code": "denied"
+      }
+    },
+    {
+      "name": "session on another tenant's host",
+      "caller": "owner",
+      "host": "other",
+      "method": "GET",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 401,
+        "code": "denied"
+      }
+    },
+    {
+      "name": "cross-site fetch",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 403,
+        "code": "denied"
+      },
+      "headers": {
+        "sec-fetch-site": "cross-site"
+      }
+    },
+    {
+      "name": "missing sec-fetch-site",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/reports",
+      "expect": {
+        "status": 403,
+        "code": "denied"
+      },
+      "headers": {
+        "sec-fetch-site": null
+      }
+    },
+    {
+      "name": "run from another origin",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 403,
+        "code": "denied"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-11",
+        "as_of": "2026-11-21"
+      },
+      "headers": {
+        "origin": "https://evil.example.test"
+      }
+    },
+    {
+      "name": "query parameter",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments",
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      },
+      "query": "tenant=t_other"
+    },
+    {
+      "name": "caller-sent currency",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-11",
+        "as_of": "2026-11-21",
+        "currency": "USD"
+      }
+    },
+    {
+      "name": "31 February",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-11",
+        "as_of": "2026-02-31"
+      }
+    },
+    {
+      "name": "future month",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-12",
+        "as_of": "2026-11-21"
+      }
+    },
+    {
+      "name": "eleven years back",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2015-11",
+        "as_of": "2015-11-21"
+      }
+    },
+    {
+      "name": "text content type",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 415,
+        "code": "bad_request"
+      },
+      "body": {
+        "report_id": "monthly_sales",
+        "period": "2026-11",
+        "as_of": "2026-11-21"
+      },
+      "headers": {
+        "content-type": "text/plain"
+      }
+    },
+    {
+      "name": "unknown report",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 403,
+        "code": "RPT-005"
+      },
+      "body": {
+        "report_id": "nope",
+        "period": "2026-11",
+        "as_of": "2026-11-21"
+      }
+    },
+    {
+      "name": "report not visible to caller",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "POST",
+      "path": "/v1/reports/run",
+      "expect": {
+        "status": 403,
+        "code": "RPT-005"
+      },
+      "body": {
+        "report_id": "receivables",
+        "period": "2026-11",
+        "as_of": "2026-11-21"
+      }
+    },
+    {
+      "name": "department caller cannot open",
+      "caller": "clerk",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments/sales",
+      "expect": {
+        "status": 403,
+        "code": "DEP-001"
+      }
+    },
+    {
+      "name": "department with no served metric",
+      "caller": "owner",
+      "host": "tenant",
+      "method": "GET",
+      "path": "/v1/departments/inventory",
+      "expect": {
+        "status": 403,
+        "code": "DEP-001"
+      }
+    }
+  ]
+}

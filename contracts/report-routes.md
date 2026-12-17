@@ -4,7 +4,7 @@ Version: 0.1.0
 Status: draft
 Owner: eldon
 
-Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and the department homes (WEB-025). Decision: [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md) (Proposed, Q-895). Consumers: `web/app/src/reports/httpPort.ts`, `web/app/src/departments/httpPort.ts`. Producer: `services/operate/` (OPR-046).
+Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and the department homes (WEB-025). Decision: [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md) (Proposed, Q-895). Consumers: `web/app/src/reports/httpPort.ts`, `web/app/src/departments/httpPort.ts`. Producer: `services/operate/readroutes/` (OPR-046). Machine-readable shapes: [report-routes.schema.json](report-routes.schema.json), examples `examples/report-routes-*.json`, conformance vectors [report-routes-conformance.json](report-routes-conformance.json) (run against the handler by `services/operate/tests/readroutes/test_contract.py`).
 
 ## 1. Common rules
 - Same-origin, behind the gateway. The browser sends its HttpOnly, host-only session cookie only; tenant, roles, user and currency come from the verified session (re-verified on every request) and the gateway host, never from body, path or query.
@@ -36,7 +36,7 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 
 `RPT-*` codes match the `report_*` entries of [tool-api-error-catalog.json](tool-api-error-catalog.json). `RPT-003` stays in the web adapter's list but is never sent (no metric-id probing). `DEP-001`, `DEP-002` and `DEP-003` are route codes, not Tool API catalog entries; their Arabic and English text lives in `web/app/src/departments/messages/{en,ar}.json` (`DEP-003` text is owed there). Before `NEXT_PUBLIC_LIVE_DATA` is turned on, the adapters add `bad_request`, `rate_limited` and `DEP-003` to their known codes and honour `Retry-After` (WEB-006, WEB-025).
 - No path, header, code, id, label or state names the engine (ADR-0016).
-- Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `^\d{4}-(0[1-9]|1[0-2])$` and `DAY` `^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$` (the adapter's patterns), each also a real calendar value (2026-02-31 is `bad_request`) not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
+- Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `^[0-9]{4}-(0[1-9]|1[0-2])$` and `DAY` `^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$` (the adapter's patterns, ASCII digits 0-9 only), each also a real calendar value (2026-02-31 is `bad_request`) not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
 
 ## 2. `GET /v1/reports`
 200: `{"reports": [ReportDefinition, ...]}`, at most 100: only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list.

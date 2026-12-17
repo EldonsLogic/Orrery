@@ -345,6 +345,15 @@
    "requires_trace": false,
    "data_schema": "data.audit.schema.json#/$defs/data_lifecycle"
   },
+  "data.report_read": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/report_read",
+   "assumed": "events.md 0.5.0 (ADR-0126 item 6, OPR-046); ids, formats and codes only, never a figure, label or title; trace not required is an assumption"
+  },
   "tenant.state_changed": {
    "schema_version": 1,
    "data_class": "operational",

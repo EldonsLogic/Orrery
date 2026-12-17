@@ -104,12 +104,12 @@ class ReportBuilder:
         return report
 
     # ---- run ---------------------------------------------------------------------------------------------
-    def run(self, principal, report, params) -> dict:
+    def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
+        """`events`, `cache`: passed to `MetricService.get` (one snapshot per request; a route run sets
+        cache=False). `checkpoint()` is called before each metric; if it raises (a deadline), the run refuses
+        RPT-007. A cross-tenant event (MET-004) is raised as is, never folded into RPT-007 (ADR-0126 item 5)."""
         p = self._principal(principal)
-        if not isinstance(report, dict):
-            raise ReportError("RPT-001")
-        r = {k: v for k, v in report.items() if k != "provenance"}
-        self._shape(r, _DRAFT_KEYS)
+        r = self.check_definition(report)
         if not isinstance(params, dict):
             raise ReportError("RPT-001")
         if not (p.role_ids & set(r["visibleToRoles"])):
@@ -125,8 +125,13 @@ class ReportBuilder:
                 raise ReportError("RPT-004")
             keys = {"period" if d.grain == "month" else "as_of"} | ({"currency"} if d.unit == "money" else set())
             try:
-                res = self._svc.get(p, m["ref"], {k: v for k, v in params.items() if k in keys})
+                if checkpoint is not None:
+                    checkpoint()
+                res = self._svc.get(p, m["ref"], {k: v for k, v in params.items() if k in keys},
+                                    events=events, cache=cache)
             except MetricError as e:
+                if e.code == "MET-004":
+                    raise
                 raise ReportError("RPT-004" if e.code in ("MET-001", "MET-002") else "RPT-007") from None
             except Exception:  # event loader or other port failure: coded, no data in the message
                 raise ReportError("RPT-007") from None
@@ -192,6 +197,16 @@ class ReportBuilder:
         if not isinstance(principal, Principal) or not principal.tenant_id or not principal.user_id:
             raise ReportError("RPT-007")
         return principal
+
+    @staticmethod
+    def check_definition(report) -> dict:
+        """The valid-definition check of a stored report (provenance ignored); RPT-001 if invalid. The report
+        routes list and run a report only when it passes (ADR-0126 item 4 (g)). Returns the checked definition."""
+        if not isinstance(report, dict):
+            raise ReportError("RPT-001")
+        r = {k: v for k, v in report.items() if k != "provenance"}
+        ReportBuilder._shape(r, _DRAFT_KEYS)
+        return r
 
     @staticmethod
     def _shape(r, allowed_keys):

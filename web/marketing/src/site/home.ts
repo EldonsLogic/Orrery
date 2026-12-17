@@ -35,12 +35,11 @@ export type HomeCopy = Record<string, unknown> & {
 const COPY = { ar: named(ar), en: named(en) };
 export const homeCopy = (locale: Locale): HomeCopy => COPY[locale] as unknown as HomeCopy;
 
-export const MODULE_GROUPS = [
-  { id: 'core', modules: ['accounting', 'sales', 'purchasing', 'inventory', 'pos', 'manufacturing', 'projects', 'hr', 'assets', 'quality', 'support'] },
-  { id: 'ai', modules: ['discovery', 'blueprint', 'test-month', 'assistant', 'approvals', 'agents', 'reports', 'changes'] },
-  { id: 'region', modules: ['saudi-einvoice', 'uae-einvoice', 'vat', 'vat-return', 'calendars', 'residency', 'migration', 'migration-systems', 'branding', 'roles', 'integrations'] },
-] as const;
-export const FAQ_IDS = ['setup', 'team', 'language', 'control'] as const;
+/** Module pages shown as links in the capabilities grid (slugs under `modules/`). */
+export const CAPABILITY_MODULES = ['accounting', 'banking', 'tax', 'e-invoicing', 'sales', 'purchasing', 'inventory', 'hr', 'payroll', 'crm', 'projects', 'reports'] as const;
+export const FAQ_IDS = ['setup', 'language', 'control', 'data', 'countries', 'start', 'ask'] as const;
+/** Questions whose answer ends with the public email address. */
+export const FAQ_EMAIL_IDS: readonly string[] = ['data', 'countries', 'ask'];
 export const TRUST_IDS = ['review', 'permissions', 'language'] as const;
 export const SETUP_SCENES = ['talk', 'blueprint', 'flows', 'approve'] as const;
 export const DAILY_SCENES = ['overview', 'answer', 'approval', 'change'] as const;

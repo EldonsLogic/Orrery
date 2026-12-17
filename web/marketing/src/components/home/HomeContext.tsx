@@ -5,13 +5,14 @@ import type { Locale } from '../../i18n';
 import { lookup, type HomeCopy } from '../../site/home';
 
 // The home page's copy and its one shared piece of state: the "Pause motion" switch that every loop and canvas obeys.
-type Ctx = { copy: HomeCopy; locale: Locale; rtl: boolean; paused: boolean; toggleMotion: () => void };
+type Ctx = { copy: HomeCopy; locale: Locale; rtl: boolean; paused: boolean; toggleMotion: () => void; pause: () => void };
 const HomeCtx = createContext<Ctx | null>(null);
 
 export function HomeProvider({ copy, locale, children }: { copy: HomeCopy; locale: Locale; children: ReactNode }) {
   const [paused, setPaused] = useState(false);
   const toggleMotion = useCallback(() => setPaused((p) => !p), []);
-  const value = useMemo(() => ({ copy, locale, rtl: locale === 'ar', paused, toggleMotion }), [copy, locale, paused, toggleMotion]);
+  const pause = useCallback(() => setPaused(true), []);
+  const value = useMemo(() => ({ copy, locale, rtl: locale === 'ar', paused, toggleMotion, pause }), [copy, locale, paused, toggleMotion, pause]);
   return <HomeCtx.Provider value={value}>{children}</HomeCtx.Provider>;
 }
 

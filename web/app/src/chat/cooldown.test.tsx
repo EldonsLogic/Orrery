@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import { messages } from '../i18n';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { createFakePort } from './fake';
@@ -128,8 +128,26 @@ describe('rate-limit wait (SEC-009)', () => {
     act(() => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     act(() => type(area, 'second'));
     expect(host.querySelector('button[type="submit"]')!.getAttribute('aria-describedby')).toBe('chat-send-status');
-    expect(status().textContent).toBe(messages.en.chat.composer.wait.replace('{seconds}', '2'));
+    expect(status().textContent).toBe('Too many requests. You can send again in 2 seconds.');
     act(() => vi.advanceTimersByTime(2_250));
     expect(status().textContent).toBe(messages.en.chat.composer.ready);
+  });
+});
+
+describe('SEC-009: wait text uses the plural form of the count', () => {
+  const wait = (locale: 'en' | 'ar', seconds: number) =>
+    (createTranslator({ locale, messages: messages[locale] as never, namespace: 'chat.composer' as never }) as unknown as (k: string, v: object) => string)('wait', { seconds });
+  it('en: singular for 1, plural otherwise', () => {
+    expect(wait('en', 1)).toBe('Too many requests. You can send again in 1 second.');
+    expect(wait('en', 2)).toBe('Too many requests. You can send again in 2 seconds.');
+    expect(wait('en', 3)).toBe('Too many requests. You can send again in 3 seconds.');
+    expect(wait('en', 11)).toBe('Too many requests. You can send again in 11 seconds.');
+  });
+  it('ar: noun changes with the count', () => {
+    const pre = 'طلبات كثيرة. يمكنك الإرسال مجدداً بعد ';
+    expect(wait('ar', 1)).toBe(pre + 'ثانية واحدة.');
+    expect(wait('ar', 2)).toBe(pre + 'ثانيتين.');
+    expect(wait('ar', 3)).toBe(pre + '3 ثوانٍ.');
+    expect(wait('ar', 11)).toBe(pre + '11 ثانية.');
   });
 });

@@ -36,3 +36,8 @@ SEC-009: build the Q-562 shared store once the platform cache exists; update the
 - Composer: polite status line (`composer.wait`, `composer.ready`, ar and en) and `aria-describedby` on the held send button.
 - `docs/security/chat-rate-limits.md` section 5 updated (mapped codes, hold, in-stream refusal has no wait, server enforces).
 - Checks: web vitest 1333 passed, eslint on chat paths clean, tsc clean, docs, hygiene, plan independence ok. `next build` not run here (symlinked node_modules).
+
+## Plural wait text (review item 4)
+- `chat.composer.wait` now uses ICU plural forms in en (one, other) and ar (zero, one, two, few, many, other), like other count keys.
+- Test written first (counts 1, 2, 3, 11 in en and ar); failed on the old text. Arabic wording still needs a native read.
+- Checks: web vitest 1335 passed, tsc, eslint, tokens and RTL lint, docs, hygiene, plan independence ok.

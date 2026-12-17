@@ -1,6 +1,6 @@
 # Real-data and live-posting checklist: research record
 
-Status: AI draft, not legal advice; not counsel-reviewed
+Status: AI draft, not legal advice; not counsel-reviewed; research record only, not the checklist
 Owner: eldon
 Plan ID: LEG-019
 Related: [real-data-and-live-posting-checklists.md](real-data-and-live-posting-checklists.md) (the checklist itself), [../legal/leg-013-anonymised-reuse-clause.md](../legal/leg-013-anonymised-reuse-clause.md)
@@ -20,7 +20,7 @@ Short names for sources used more than once:
 
 | Topic | Checklist rows | Sources added here |
 |---|---|---|
-| Consent and legal basis | RD1, RD2, RD4 | SA-PDPL Art. 5 (consent unless the law provides otherwise), Art. 6(2) (no consent needed to perform an agreement the person is party to or under another law), Art. 7 (consent not a condition of service unless directly related). EG-151 Art. 2 and 6 (consent, contract, legal obligation or legitimate interest); Art. 12 (sensitive data, which includes financial data, needs a licence and explicit written consent). QA-13 Art. 4 (consent or lawful purpose). AE-45 `UNVERIFIED` |
+| Consent and legal basis | RD1, RD2, RD4 | SA-PDPL Art. 5 (consent unless the law provides otherwise), Art. 6(2) (no consent needed to perform an agreement the person is party to or under another law), Art. 6(4) (legitimate interest; not available for sensitive data), Art. 7 (consent not a condition of service unless directly related). EG-151 Art. 2 and 6 (consent, contract, legal obligation or legitimate interest); Art. 12 (sensitive data, which includes financial data, needs a licence and explicit written consent). QA-13 Art. 4 (consent or lawful purpose). AE-45 `UNVERIFIED` |
 | Data location per market | RD3, RD4, SA-RD1, AE-RD1, EG-RD1, QA-RD1 | SA-PDPL Art. 29 (transfer abroad only for listed purposes, with protection and minimum-data conditions; no blanket localisation for personal data), Art. 13(4) (tell people when data goes abroad). EG-151 Art. 14 to 16 (abroad only with equal protection and a licence or permit; consent exceptions). Books in Saudi Arabia and Qatar: rows SA-RD1 and QA-RD1 keep their existing sources. Saudi Transfer Regulation: `UNVERIFIED` |
 | Controller and processor terms | RD1 | SA-PDPL Art. 8 (controller picks processors that give guarantees, monitors them, stays liable) and Art. 1(19). Contract content in the Implementing Regulations Art. 17: `UNVERIFIED`. EG-151 Art. 5(1) (written instructions), 5(4) (delete or return at the end), 5(9) and 5(10) (records, inspection), 5(11) (processor licence), 5(12) (representative in Egypt if abroad). QA-13 Art. 11 and 12 (processor follows instructions). AE-45 Art. 8: `UNVERIFIED` |
 | Retention and deletion | RD6, SA-LP4, AE-LP3, EG-LP3, QA-LP1 | SA-PDPL Art. 11(4) and 18 (destroy when no longer needed or keep without identifiers; keep where a law sets a period). EG-151 Art. 3(4), 4(7), 5(4). QA-13 Art. 10. Tax-record periods stay as in the market LP rows |
@@ -32,4 +32,4 @@ Short names for sources used more than once:
 | Who signs | Roles table, A1 to A6, Checkpoint decisions | Our own rule. Whether a market requires a licence or form for the accountant's statement stays open (O3) |
 
 ## What this adds to the open items
-Nothing new for the founders to decide. The checklist's O1 to O11 stand. Sources still to read in a browser: AE-45 articles, the Saudi Implementing Regulations (Arts. 17 and 24) and Transfer Regulation, the Egypt Executive Regulations, the Arabic text of QA-13, and the current ZATCA onboarding steps. Counsel review of every Lawyer row (O2) before real customer data stays tracked by the founder outside the plan.
+The checklist's O1 to O11 stand. The flip of LEG-019 depends on Q-819 (checklist item O10), which stays open, and on an accountant sign-off that does not exist; this record does not satisfy ADR-0031 condition 3 or Phase 2 evidence E2-1 to E2-6. Sources still to read in a browser: AE-45 articles, the Saudi Implementing Regulations (Arts. 17 and 24) and Transfer Regulation, the Egypt Executive Regulations, the Arabic text of QA-13, and the current ZATCA onboarding steps. Counsel review of every Lawyer row (O2) before real customer data stays tracked by the founder outside the plan.

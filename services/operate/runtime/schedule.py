@@ -90,6 +90,11 @@ def _ctx_functions(token: str):
     return caller, complete, draft
 
 
+def gateway_agent_id(sid: str) -> str:
+    """The agent id the gateway sees for a schedule (its principal's `agent_id`); the kill-switch flag is keyed by it."""
+    return f"agent_{sid}"
+
+
 class ScheduleRefused(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(code)
@@ -584,7 +589,7 @@ class Scheduler:
     def _killed(self, sch: Schedule):
         """None when the switch is released for this agent; else the refusal (ALP-035, ALP-036: unreachable is engaged)."""
         try:
-            answer = self._kill.engaged(sch.tenant_id, sch.id)
+            answer = self._kill.engaged(sch.tenant_id, gateway_agent_id(sch.id))
         except Exception:
             answer = None
         if answer is False:
@@ -642,15 +647,18 @@ class Scheduler:
                 kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
                 if why == "budget_exhausted":
                     extra["budget_kind"] = "period"                                      # registry field name
-                self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
-                            spent=self._spent(_owner(sch), now), **extra)
+                if why == "kill_switch_engaged":                                         # not a budget path
+                    self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
+                else:
+                    self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
+                                spent=self._spent(_owner(sch), now), **extra)
                 return RunRecord(run_id, sid, slot, "refused", why)
         meter, drafts, cost = None, [], 0
         try:
             self._check_tools(sch)
             principal = {"service": "operate", "tenant_id": sch.tenant_id, "actor_kind": "agent",
-                         "actor_id": f"agent_{sid}", "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
-                         "agent_id": f"agent_{sid}", "run_id": run_id, "thread_id": run_id,
+                         "actor_id": gateway_agent_id(sid), "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
+                         "agent_id": gateway_agent_id(sid), "run_id": run_id, "thread_id": run_id,
                          "tool_grant": list(sch.tools)}
             try:
                 check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
@@ -710,7 +718,8 @@ class Scheduler:
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
             code = exc.code if isinstance(exc, ScheduleRefused) else (
                 "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
-            detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            detail = exc.code if isinstance(exc, ModelCallRefused) else (
+                exc.detail if code == "kill_switch_engaged" else "")
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,

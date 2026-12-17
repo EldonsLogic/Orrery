@@ -1,7 +1,7 @@
 """Kill-switch flag read by the scheduler (OPR-013, ALP-025, ALP-035, ALP-036; ADR-0064 Proposed). Port plus fake.
 
 `engaged(tenant_id, agent_id)` answers whether the platform-wide, tenant or per-agent switch stops this scheduled agent
-(`agent_id` is the schedule id). Only the exact value `False` means released: any other answer, or an error, counts as
+(`agent_id` is the id the gateway sees, `agent_<schedule id>`, from `schedule.gateway_agent_id`). Only the exact value `False` means released: any other answer, or an error, counts as
 engaged (unreachable means engaged, ALP-036). Engage and release rights, release reasons and their audit belong to the
 flag store (agent-least-privilege section 12), not to this port; the scheduler only reads it."""
 from __future__ import annotations

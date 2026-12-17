@@ -3,7 +3,7 @@ import pytest
 
 from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
-from runtime.schedule import CODES, Scheduler
+from runtime.schedule import CODES, Scheduler, gateway_agent_id
 from test_schedule import DAY, DEFS, OWNER, SPEC, Clock, call, digest_agent, fake_port
 
 
@@ -28,15 +28,16 @@ def at_day(s, clock, day, agent=digest_agent):
 def test_a_killed_agent_runs_nothing_and_its_slot_is_dropped(level):
     s, clock, events, ports, ks = make()
     sch = s.create(OWNER, **SPEC)
-    ks.engage(level, tenant_id=OWNER.tenant_id, agent_id=sch.id)
+    ks.engage(level, tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, rec.drafts, rec.cost) == ("refused", "kill_switch_engaged", (), 0)
     assert "kill_switch_engaged" in CODES and ports == [], "no model port is made for a killed agent"
     ref = [e for e in events if e["type"] == "agent.run_refused"]
     assert ref and ref[-1]["data"]["code"] == "kill_switch_engaged" and ref[-1]["data"]["detail"] == "engaged"
+    assert "scope" not in ref[-1]["data"] and "spent" not in ref[-1]["data"], "not a budget record"
     assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) == 0
     assert s.get(OWNER, sch.id).active, "a kill is not a suspension; release restores the agent"
-    ks.release(level, tenant_id=OWNER.tenant_id, agent_id=sch.id)
+    ks.release(level, tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
     assert at_day(s, clock, 0) == [], "the dropped slot is not run after release (dropped, not deferred)"
     assert at_day(s, clock, 1)[0].outcome == "completed"
 
@@ -69,15 +70,26 @@ def test_a_kill_engaged_during_a_run_discards_its_drafts_and_never_counts_toward
 
     def agent(ctx):
         call(ctx)
-        ks.engage("agent", tenant_id=OWNER.tenant_id, agent_id=sch.id)
+        ks.engage("agent", tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
         ctx.draft("customer_note.create", {"text": "x"})
     for day in range(S.MAX_FAILURES + 1):
         rec = at_day(s, clock, day, agent)[0]
         assert (rec.outcome, rec.code, rec.drafts) == ("failed", "kill_switch_engaged", ())
         assert rec.cost > 0, "spend is still settled"
-        ks.release("agent", tenant_id=OWNER.tenant_id, agent_id=sch.id)
+        ks.release("agent", tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
+    assert rec.detail == "engaged", "the mid-run kill keeps engaged vs unreachable"
     assert s.get(OWNER, sch.id).active, "a kill is a platform stop, not a failure the schedule caused"
     assert not [e for e in events if e["type"] == "agent.tool_proposed"]
+
+
+def test_the_per_agent_flag_uses_the_id_the_gateway_sees():
+    s, clock, _, ports, ks = make()
+    sch = s.create(OWNER, **SPEC)
+    assert gateway_agent_id(sch.id) == f"agent_{sch.id}"
+    ks.engage("agent", tenant_id=OWNER.tenant_id, agent_id=sch.id)          # bare schedule id: not the gateway's id
+    assert at_day(s, clock, 0)[0].outcome == "completed"
+    ks.engage("agent", tenant_id=OWNER.tenant_id, agent_id=ports[0].principal["agent_id"])
+    assert at_day(s, clock, 1)[0].code == "kill_switch_engaged"
 
 
 def test_a_killed_agent_queues_no_admin_notice():

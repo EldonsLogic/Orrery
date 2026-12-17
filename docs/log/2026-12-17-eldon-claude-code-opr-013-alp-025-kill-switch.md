@@ -23,3 +23,8 @@ Unknown.
 
 ## Next step
 OPR-013: real kill-flag store adapter (D-4 cache age, revoked and expired grants), real notifier (PLT-005), owner notification, host wiring (durable store, scheduler, gateway port).
+
+## Review fixes (Sonnet review of PR 795)
+- Kill-switch key is now the gateway-visible `agent_<schedule id>` via one helper `gateway_agent_id` (used by `_killed` and the run principal); ADR-0064 item 10 says so. Test: a flag under the gateway id kills, one under the bare schedule id does not.
+- The kill refusal record no longer carries budget `scope`/`spent`; the mid-run kill keeps `detail`.
+- ADR-0064 records an open condition for the adapter slice: timeout, and no call under the scheduler lock. Not built here.

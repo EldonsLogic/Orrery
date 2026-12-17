@@ -77,6 +77,17 @@ def _unknown() -> dict:
     return _err("engine_error", reason="upstream_timeout_unknown", outcome="unknown")
 
 
+def _audit_down(tool, resp) -> dict:
+    """The terminal audit record failed. When the engine ran (a write that is done or of unknown outcome) a new key would
+    post twice: not retryable, the stored outcome answers the same key. A failure before the engine ran stays retryable."""
+    e = _err("audit_unavailable")
+    ran = tool is not None and not _is_read(tool) and (
+        resp.get("status") == "ok" or ((resp.get("error") or {}).get("details") or {}).get("outcome") == "unknown")
+    if ran:
+        e["error"]["retryable"] = False
+    return e
+
+
 def _field(v):
     return _cap(v) if isinstance(v, str) else (v if v is None or isinstance(v, (bool, int, float)) else type(v).__name__)
 
@@ -102,9 +113,11 @@ def _is_export(tool) -> bool:
     """Bulk export is egress (contract section 11): it counts as an effect for the taint rule (Q-900)."""
     perm = (tool.get("requires") or {}).get("permission") if isinstance(tool.get("requires"), dict) else None
     name = tool.get("name")
-    return ((isinstance(perm, dict) and perm.get("action") == "export")
+    return ((isinstance(perm, dict) and isinstance(perm.get("action"), str)
+                                       and perm["action"].strip().lower() == "export")
             or (isinstance(name, str) and name.strip().lower().endswith(".export"))
-            or (isinstance(tool.get("effects"), dict) and tool["effects"].get("export") is True))
+            or (isinstance(tool.get("effects"), dict) and "export" in tool["effects"]
+                and tool["effects"]["export"] is not False))  # fail closed: only exactly False or absent is no export
 
 
 def _has_effect(tool) -> bool:
@@ -181,7 +194,7 @@ class ToolCallService:
                                    "reason": _field(((resp.get("error") or {}).get("details") or {}).get("reason"))})
             except Exception:
                 pass
-            return {**_err("audit_unavailable"), "audit_id": audit_id}
+            return {**_audit_down(tool, resp), "audit_id": audit_id}
 
     @staticmethod
     def _hash(arguments):
@@ -207,7 +220,7 @@ class ToolCallService:
                 break
             except Exception:
                 if attempt == 2:
-                    return {**_err("audit_unavailable"), "audit_id": audit_id}  # a stored effect is returned on retry with the same key
+                    return {**_audit_down(tool, resp), "audit_id": audit_id}  # a stored effect is returned on retry with the same key
         return {**resp, "audit_id": audit_id}
 
     def stuck_pending(self, tenant_id: str) -> int:

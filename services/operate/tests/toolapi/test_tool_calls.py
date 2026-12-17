@@ -873,3 +873,61 @@ def test_generated_export_tools_refuse_tainted_human(tmp_path):
     svc, eng = _generated(tmp_path, "customer.export")
     assert code(svc.call(req(tool="customer.export", arguments={}, tainted=True))) == "approval_required" and eng.calls == []
     assert svc.call(req(tool="customer.export", arguments={}, tainted=False))["status"] == "ok"
+
+
+# round 6 (Opus round 4, L1 and L2)
+class FlakyAudit(Audit):
+    """Accepts the `started` record, fails every later write."""
+    def write(self, rec):
+        if rec.get("status") != "started" and self.fail:
+            raise OSError("down")
+        self.records.append(rec)
+
+
+def test_audit_failure_after_effect_is_not_retryable_and_same_key_replays(tmp_path):
+    audit = FlakyAudit(fail=True)
+    eng = Engine()
+    svc = ToolCallService([tool()], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=audit)
+    a = svc.call(req())
+    assert code(a) == "audit_unavailable" and a["error"]["retryable"] is False
+    audit.fail = False
+    b = svc.call(req())
+    assert b["status"] == "ok" and b["replayed"] is True and len(eng.calls) == 1
+
+
+def test_audit_failure_after_unknown_outcome_is_not_retryable(tmp_path):
+    audit = FlakyAudit(fail=True)
+    eng = Engine(fail=TimeoutError())
+    svc = ToolCallService([tool()], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=audit)
+    a = svc.call(req())
+    assert code(a) == "audit_unavailable" and a["error"]["retryable"] is False
+    audit.fail = False
+    b = svc.call(req())
+    assert b["error"]["details"]["outcome"] == "unknown" and len(eng.calls) == 1
+
+
+def test_audit_failure_before_engine_stays_retryable(tmp_path):
+    eng = Engine()
+    svc = ToolCallService([tool()], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit(fail=True))
+    a = svc.call(req())
+    assert code(a) == "audit_unavailable" and a["error"]["retryable"] is True and eng.calls == []
+
+
+@pytest.mark.parametrize("t", [
+    {"requires": {"permission": {"action": "Export"}}},
+    {"requires": {"permission": {"action": " EXPORT "}}},
+    {"effects": {"ledger": False, "tax": False, "external_send": False, "export": "yes"}},
+    {"effects": {"ledger": False, "tax": False, "external_send": False, "export": 1}},
+    {"effects": {"ledger": False, "tax": False, "external_send": False, "export": None}},
+])
+def test_export_is_an_effect_case_insensitive_and_fail_closed(t):
+    from toolapi.calls import _is_export
+    assert _is_export({**tool("item.get", "read", "R0"), **t}) is True
+
+
+def test_export_false_or_absent_is_not_export():
+    from toolapi.calls import _is_export
+    assert _is_export(tool("item.get", "read", "R0")) is False
+    t = tool("item.get", "read", "R0")
+    t["effects"]["export"] = False
+    assert _is_export(t) is False

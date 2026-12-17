@@ -33,6 +33,9 @@ Design only for Q-895: ADR-0126 (Proposed) and contract `report-routes.md` 0.1.0
 - Department homes all-or-none; outage is new `DEP-003` (503, retryable); period rule stated; `visibleToRoles` over readable metrics only, roles via `MetricService.definition()`.
 - Limits are per process until Q-562; routes off when the server setting is missing or invalid. Gateway registration left to the partner (no row).
 
+## Delta batch
+- No-session calls: the gateway edge limiter is not built; added with header forwarding (`Sec-Fetch-Site`, `Origin`, `Retry-After`) to the switch-on conditions. One shared valid-definition check (builder `_shape` made public in OPR-046). `MET-004` answers 500 `other` with an alert. Refusals after the session step are still audited.
+
 ## Row count
 `python3 scripts/build_status.py` (the `all` total, the same IDs the coordinator's `newrows.py` regex reads, CE-SEC rows included): 618 on main, 619 with OPR-046. A regex without the CE-SEC prefix gives 597 and 598. The earlier 611 figure left out G5 and was wrong. By the full count, main was already above 616 before this PR; OPR-046 adds one row, approved by Eldon. Which count the cap means is for Eldon or the coordinator.
 

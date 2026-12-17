@@ -14,36 +14,45 @@ import os
 import sqlite3
 import threading
 from typing import Any, Callable, Mapping
+import urllib.parse
 import uuid
 
 from .constants import (
-    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, FORBIDDEN_FIELDS, IDENTITY_FIELDS,
-    LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS, OUTCOME_FIELDS,
-    PRAGMAS, RECORD_UNITS, ROUTE_FIELDS, SCHEMA_VERSION, SPOOL_FIELDS, STATE_CLOSED, STATE_CORRUPT,
+    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, KEY_ID_MAX_BYTES,
+    LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    PRAGMAS, RECORD_UNITS, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, USAGE_TOTAL,
 )
 
-# Widest `seq` for the TX1 bound on the recovery outcome (SQLite INTEGER maximum).
-RECOVERY_SEQ_BOUND = 2**63 - 1
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, chain_next, open_row_mac
 from .recovery import (
-    VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, verify_file,
+    VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
 )
 from . import rows
 from .errors import (
-    EpochFenced, RecordRefused, SpoolError, SpoolFailedClosed, SpoolLocked, SpoolNotServing, SpoolStartRefused,
-    check_sqlite_version,
+    EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolFailedClosed, SpoolLocked, SpoolNotServing,
+    SpoolStartRefused, check_sqlite_version, is_corrupt, is_io_error,
 )
-from .schema import SPOOL_DDL, SPOOL_TABLES
+from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
+
+# Widest `seq` for the TX1 bound on the recovery outcome (SQLite INTEGER maximum).
+RECOVERY_SEQ_BOUND = 2**63 - 1
 
 
 def _utc_ms() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _is_io_error(exc: BaseException) -> bool:
-    return str(getattr(exc, "sqlite_errorname", "")).startswith("SQLITE_IOERR")
+def _present(path: str) -> bool:
+    """Only `FileNotFoundError` means absent; a dangling link or an unreadable path counts as present (L2)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 class SpoolFile:
@@ -78,6 +87,8 @@ class SpoolFile:
     ) -> "SpoolFile":
         if test_hook is not None and environment not in TEST_ENVIRONMENTS:
             raise SpoolStartRefused("test hooks are refused outside dev and test (ADR-0041 pattern)")
+        if sqlite_version is not None and environment not in TEST_ENVIRONMENTS:
+            raise SpoolStartRefused("the SQLite version override is a test hook (review L9)")
         check_sqlite_version(sqlite_version)
         if stream not in STREAMS:
             raise SpoolStartRefused(f"unknown stream {stream!r}")
@@ -115,16 +126,16 @@ class SpoolFile:
 
     def _open(self) -> None:
         marker = self.path + FAILED_MARKER_SUFFIX
-        if os.path.exists(marker):
-            self._set_state(STATE_FAILED_CLOSED, "failed_marker_present")
+        if _present(marker):
+            self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
-        if self.stream == "tenant" and os.path.exists(os.path.join(self.directory, LATE_FILE_NAME)):
+        if self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME)):
             # The late file is slice 2; its presence means the last run failed closed (4.4 step 2, 7.4).
             self._fail_closed("late_file_present")
             return
         fresh = not os.path.exists(self.path)
         if fresh and (os.path.exists(self.path + "-wal") or os.path.exists(self.path + "-journal")):
-            self._set_state(STATE_CORRUPT, "journal_without_database")
+            self._stop_writer(STATE_CORRUPT, "journal_without_database")
             return
         if fresh:
             try:  # the first key must load before anything is created (F9)
@@ -133,21 +144,27 @@ class SpoolFile:
             except KeyUnavailable as exc:
                 raise SpoolStartRefused(f"first key of a fresh file does not load: {exc}") from exc
         try:
-            if fresh:
-                conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
-            else:
-                if os.path.getsize(self.path) == 0:
-                    self._set_state(STATE_CORRUPT, "empty_file")
-                    return
-                uri = "file:" + self.path.replace("?", "%3f").replace("#", "%23") + "?mode=rw"
-                conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+            if fresh:  # created owner-only; SQLite gives -wal and -shm the database file's mode (L5)
+                os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            elif os.path.getsize(self.path) == 0:
+                self._stop_writer(STATE_CORRUPT, "empty_file")
+                return
+            uri = "file:" + urllib.parse.quote(self.path) + "?mode=rw"
+            conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
             self._conn = conn
+            # Closing never checkpoints, so a corrupt or failed file keeps its bytes and its WAL (7.3, 7.4; M4).
+            if not hasattr(conn, "setconfig"):
+                raise SpoolStartRefused("Python 3.12 or later is needed (SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)")
+            conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            conn.text_factory = strict_text
             self._set_pragmas()
             if fresh:
                 self._create(active_key_id)
             self._check_opened()
         except sqlite3.DatabaseError as exc:
-            self._set_state(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
+            self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
+        except _Fail as exc:
+            self._stop_writer(STATE_CORRUPT, str(exc))
 
     def _set_pragmas(self) -> None:
         conn = self._conn
@@ -189,17 +206,16 @@ class SpoolFile:
         conn = self._conn
         result = conn.execute("PRAGMA quick_check").fetchall()
         if result != [("ok",)]:
-            self._set_state(STATE_CORRUPT, "quick_check")
+            self._stop_writer(STATE_CORRUPT, "quick_check")
             return
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not set(SPOOL_TABLES) <= tables:
-            self._set_state(STATE_CORRUPT, "schema_tables_missing")
+        if set(conn.execute(SCHEMA_SQL)) != expected_schema():  # no planted trigger, view or index (L7)
+            self._stop_writer(STATE_CORRUPT, "schema_objects")
             return
         owner = conn.execute("SELECT instance_id, stream, schema_version FROM owner WHERE one = 1").fetchone()
         if owner is None or owner[2] != SCHEMA_VERSION:
-            self._set_state(STATE_CORRUPT, "schema_version")
+            self._stop_writer(STATE_CORRUPT, "schema_version")
         elif owner[0] != self.instance_id or owner[1] != self.stream:
-            self._set_state(STATE_CORRUPT, "owner_instance_or_stream")
+            self._stop_writer(STATE_CORRUPT, "owner_instance_or_stream")
 
     def _tx0(self) -> None:
         conn = self._conn
@@ -213,12 +229,18 @@ class SpoolFile:
         except sqlite3.DatabaseError as exc:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-            self._set_state(STATE_CORRUPT, f"tx0:{getattr(exc, 'sqlite_errorname', '')}")
+            self._stop_writer(STATE_CORRUPT, f"tx0:{getattr(exc, 'sqlite_errorname', '')}")
             return
         self.epoch = epoch
 
     def _step4(self) -> None:
-        result = verify_file(self._conn, self._ring, self.instance_id, self.stream)
+        try:
+            result = verify_file(self._conn, self._ring, self.instance_id, self.stream)
+        except sqlite3.DatabaseError as exc:
+            if not is_corrupt(exc):
+                raise
+            self._stop_writer(STATE_CORRUPT, f"step4:{getattr(exc, 'sqlite_errorname', '')}")
+            return
         if result.status == VERIFY_FAILED:
             self._fail_closed(result.reason)
             return
@@ -242,7 +264,7 @@ class SpoolFile:
                     allow=STATE_STARTING,
                 )
             except SpoolError as exc:
-                if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED):
+                if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
         self._open_ids = ()
@@ -266,16 +288,17 @@ class SpoolFile:
             raise RecordRefused("audit_id is required")
         if not isinstance(tenant_id, str) or tenant_id in ("", USAGE_TOTAL):
             raise RecordRefused("a verified tenant_id is required")
-        extra = self._caller_fields(fields, forbid=SPOOL_FIELDS + FORBIDDEN_FIELDS + OUTCOME_FIELDS)
+        extra = rows.intent_fields(fields)
 
         def tx1(conn: sqlite3.Connection) -> int:
             head_seq, head_chain, key_id = self._head(conn)
             seq = head_seq + 1
             intent = dict(extra, **self._spool_fields(seq, key_id, "intent", audit_id, tenant_id))
             body = self._encode(intent)
-            # The TX6 outcome copies fields from this intent; refuse now an intent whose recovery outcome would
-            # exceed the ceiling, or it could never be closed and the next start would fail the file closed.
-            self._outcome_body(intent, audit_id, tenant_id, RECOVERY_SEQ_BOUND, key_id, self._recovery_outcome(intent))
+            # TX2 and TX6 copy fields from this intent; refuse now an intent whose outcome could exceed the ceiling
+            # with every outcome field at its bound, the widest `seq` and the longest key id (M5, L1).
+            self._outcome_body(intent, audit_id, tenant_id, RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES,
+                               rows.largest_outcome())
             k_chain, k_mac = self._ring.derived(key_id)
             chain = chain_next(k_chain, head_chain, body)
             self._insert_record(conn, seq, "intent", audit_id, tenant_id, key_id, chain, body)
@@ -304,9 +327,7 @@ class SpoolFile:
         """
         if not isinstance(audit_id, str) or not audit_id:
             raise RecordRefused("audit_id is required")
-        fields = self._caller_fields(outcome, allow=OUTCOME_FIELDS)
-        if fields.get("status") is None:
-            raise RecordRefused("an outcome needs a status")
+        fields = rows.outcome_fields(outcome)
         if fields.get("reason") == UNKNOWN_AFTER_RESTART:
             raise RecordRefused("unknown_after_restart is written by recovery only")
         return self._transaction(
@@ -331,8 +352,8 @@ class SpoolFile:
             raise _Fail(f"open_row_absent:{audit_id}")
         row = dict(zip(("audit_id", "seq", "tenant_id", "key_id", "chain", "intent_body", "reserved_units",
                         "row_mac"), row))
+        # Key-free checks first (N7, review M3), then the key load and the MAC.
         intent = check_open_row_binding(row, self.instance_id, self.stream)
-        check_open_row_mac(self._ring, row, self.instance_id, self.stream)
         retained = conn.execute("SELECT phase, body, chain FROM records WHERE seq = ?", (row["seq"],)).fetchone()
         if retained is not None and (retained[0] != "intent" or retained[1] != row["intent_body"]
                                      or retained[2] != row["chain"]):
@@ -341,6 +362,12 @@ class SpoolFile:
             "SELECT 1 FROM records WHERE audit_id = ? AND phase IN ('outcome', 'reconcile')", (audit_id,)
         ).fetchone():
             raise _Fail(f"open_row_has_outcome:{audit_id}")
+        try:
+            check_open_row_mac(self._ring, row, self.instance_id, self.stream)
+        except KeyUnavailable as exc:
+            # Step 4 loaded every open row's key into the ring, which never evicts one, and TX1 writes only under
+            # the active key; so on a running file an unloadable key here is tampering (M3). Revisit with eviction.
+            raise _Fail(f"open_row_key_unavailable:{audit_id}") from exc
 
         head_seq, head_chain, key_id = self._head(conn)
         seq = head_seq + 1
@@ -359,7 +386,6 @@ class SpoolFile:
     _insert_record = staticmethod(rows.insert_record)
     _usage_add = staticmethod(rows.usage_add)
     _rewrite_usage = staticmethod(rows.rewrite_usage)
-    _caller_fields = staticmethod(rows.caller_fields)
     _encode = staticmethod(rows.encode)
 
     def _transaction(self, name: str, fn: Callable[[sqlite3.Connection], Any], *, allow: str = STATE_SERVING) -> Any:
@@ -368,7 +394,7 @@ class SpoolFile:
             if self.state != allow or self._conn is None:
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
             conn = self._conn
-            fail_reason = None
+            fail_reason = corrupt_reason = None
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 epoch = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
@@ -385,6 +411,8 @@ class SpoolFile:
                     fail_reason = str(exc)
                 elif isinstance(exc, KeyUnavailable):
                     raise SpoolError(f"key unavailable: {exc}") from exc
+                elif isinstance(exc, sqlite3.Error) and is_corrupt(exc):
+                    corrupt_reason = f"{name}:{getattr(exc, 'sqlite_errorname', '')}"
                 elif isinstance(exc, sqlite3.Error):
                     raise SpoolError(f"{name}: {getattr(exc, 'sqlite_errorname', type(exc).__name__)}") from exc
                 else:
@@ -392,14 +420,19 @@ class SpoolFile:
             if fail_reason is not None:
                 self._fail_closed(fail_reason)
                 raise SpoolFailedClosed(fail_reason)
+            if corrupt_reason is not None:
+                self._stop_writer(STATE_CORRUPT, corrupt_reason)
+                raise SpoolCorrupt(corrupt_reason)
             try:
                 conn.execute("COMMIT")
             except sqlite3.Error as exc:
-                if _is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
-                    self._stop_writer(STATE_FAILED_CLOSED, f"{name}_commit_io_error")
-                    self._write_failed_marker(f"{name}_commit_io_error")
+                if is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
+                    self._fail_closed(f"{name}_commit_io_error")
                     raise SpoolFailedClosed(f"{name}: I/O error on COMMIT") from exc
                 self._rollback(conn)
+                if is_corrupt(exc):
+                    self._stop_writer(STATE_CORRUPT, f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
+                    raise SpoolCorrupt(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
                 raise SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
             self._call_hook(f"{name}.after_commit")
             return result
@@ -434,49 +467,62 @@ class SpoolFile:
             self._hook(point)
 
     def _page(self, event: str, detail: str) -> None:
+        """A pager error never stops a state change (review M1)."""
         self.pages.append((event, detail))
         if self._pager is not None:
-            self._pager(event, detail)
+            try:
+                self._pager(event, detail)
+            except Exception as exc:  # noqa: BLE001 - recorded, never raised
+                self.pages.append(("pager_failed", f"{event}: {type(exc).__name__}"))
 
     def _set_state(self, state: str, reason: str) -> None:
         self.state, self.reason = state, reason
         if state in (STATE_CORRUPT, STATE_FAILED_CLOSED, STATE_KEY_MISSING, STATE_FENCED):
             self._page(state, reason)
 
-    def _stop_writer(self, state: str, reason: str) -> None:
-        """The connection is closed and no further transaction runs on it."""
-        self._set_state(state, reason)
-        if self._conn is not None:
+    def _stop_writer(self, state: str, reason: str, *, marker: bool = False) -> None:
+        """Stop in this order (review M1): state set, connection closed, `.failed` marker written, then the page."""
+        self.state, self.reason = state, reason
+        conn, self._conn = self._conn, None
+        if conn is not None:
             try:
-                self._conn.close()
+                conn.close()
             except sqlite3.Error:
                 pass
-            self._conn = None
+        if marker:
+            self._write_failed_marker(reason)
+        self._page(state, reason)
 
     def _fail_closed(self, reason: str) -> None:
-        self._stop_writer(STATE_FAILED_CLOSED, reason)
-        self._write_failed_marker(reason)
+        self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
     def _write_failed_marker(self, reason: str) -> None:
-        """`<name>.failed`: created exclusively, file and directory fsynced, reason and time only (section 1)."""
+        """`<name>.failed`: created exclusively, file and directory fsynced, reason and time only (section 1).
+
+        Any OSError on the way means the marker may not be durable: it pages `failed_marker_unwritten` and never
+        escapes (9 accepts a marker that could not be written; the 5 s retry of 6.5 is slice 2).
+        """
         path = self.path + FAILED_MARKER_SUFFIX
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             return
         except OSError as exc:
-            self._page("failed_marker_unwritten", f"{reason}: {exc}")  # 5 s retry is slice 2 (6.5)
+            self._page("failed_marker_unwritten", f"{reason}: {exc}")
             return
         try:
-            os.write(fd, json.dumps({"reason": reason, "time": self._clock()}).encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        dfd = os.open(self.directory, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+            try:
+                os.write(fd, json.dumps({"reason": reason, "time": self._clock()}).encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            dfd = os.open(self.directory, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError as exc:
+            self._page("failed_marker_unwritten", f"{reason}: {exc}")
 
     @property
     def ready(self) -> bool:
@@ -487,22 +533,28 @@ class SpoolFile:
         from .compare import LocalSnapshot
 
         with self._writer_lock:
-            if self._conn is None:
+            if self.state != STATE_SERVING or self._conn is None:  # 4.7 assumes step 4 passed (L4)
                 raise SpoolNotServing(self.state)
             conn = self._conn
             conn.execute("BEGIN")
             try:
-                pt, pc, hs, hc = conn.execute(
-                    "SELECT pruned_through, pruned_chain, head_seq, head_chain FROM checkpoint WHERE one = 1"
+                pt, pc, hs, hc, prv = conn.execute(
+                    "SELECT pruned_through, pruned_chain, head_seq, head_chain, prune_receipt_version "
+                    "FROM checkpoint WHERE one = 1"
                 ).fetchone()
                 chains = dict(conn.execute("SELECT seq, chain FROM records WHERE seq > ? AND seq <= ?", (pt, hs)))
             finally:
                 conn.execute("ROLLBACK")
-        return LocalSnapshot(pt, pc, hs, hc, chains)
+        return LocalSnapshot(pt, pc, hs, hc, chains, prv)
 
     def close(self) -> None:
         with self._writer_lock:
             if self._conn is not None:
+                try:
+                    if self.state == STATE_SERVING:  # only a healthy file is checkpointed; others stay as found (M4)
+                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                except sqlite3.Error:
+                    pass
                 try:
                     self._conn.close()
                 except sqlite3.Error:

@@ -4,7 +4,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Mapping
 
-from .constants import BODY_MAX_BYTES, USAGE_TOTAL
+from .constants import (
+    BODY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX,
+    OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES, USAGE_TOTAL,
+)
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
 from .recovery import _Fail
@@ -59,6 +62,55 @@ def caller_fields(fields: Mapping[str, Any], *, forbid: tuple[str, ...] = (), al
     for name in out:
         if not isinstance(name, str) or name in forbid or (allow and name not in allow):
             raise RecordRefused(f"field {name!r} is not accepted here")
+    return out
+
+
+def _scalar(value: Any) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def intent_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """TX1: listed fields only; scalar values, `role_ids` a list of strings (review M6, Low 6)."""
+    out = caller_fields(fields, allow=INTENT_FIELDS)
+    for name, value in out.items():
+        if name in INTENT_LIST_FIELDS and isinstance(value, list):
+            if all(isinstance(item, str) for item in value):
+                continue
+        elif _scalar(value):
+            continue
+        raise RecordRefused(f"field {name!r} must be a scalar")
+    return out
+
+
+def _int_in(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """TX2: listed fields only, each within its bound (review M5)."""
+    out = caller_fields(fields, allow=OUTCOME_FIELDS)
+    if not _int_in(out.get("status"), *OUTCOME_STATUS_RANGE):
+        raise RecordRefused("status must be an integer HTTP status")
+    latency = out.get("latency_ms")
+    if latency is not None and not _int_in(latency, 0, OUTCOME_LATENCY_MS_MAX):
+        raise RecordRefused("latency_ms is out of range")
+    for name, cap in OUTCOME_STRING_MAX_BYTES.items():
+        value = out.get(name)
+        if value is None:
+            continue
+        try:
+            size = len(canonical_body([value])) - 2 if isinstance(value, str) else cap + 1
+        except ValueError:  # not encodable as UTF-8, a lone surrogate for example
+            size = cap + 1
+        if size > cap:
+            raise RecordRefused(f"{name} must be a string of at most {cap} encoded bytes")
+    return out
+
+
+def largest_outcome() -> dict[str, Any]:
+    """The outcome fields at their bounds, for the TX1 reservation."""
+    out: dict[str, Any] = {"status": OUTCOME_STATUS_RANGE[1], "latency_ms": OUTCOME_LATENCY_MS_MAX}
+    out.update({name: "x" * (cap - 2) for name, cap in OUTCOME_STRING_MAX_BYTES.items()})
     return out
 
 

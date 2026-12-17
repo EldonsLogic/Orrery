@@ -14,6 +14,7 @@ from typing import Any, Mapping, Protocol
 from .constants import (
     BODY_MAX_BYTES,
     K_CHAIN_LABEL,
+    KEY_ID_MAX_BYTES,
     K_MAC_LABEL,
     OPEN_ROW_MAC_TAG,
 )
@@ -42,6 +43,8 @@ class KeyRing:
         key_id = self._provider.current_key_id()
         if not isinstance(key_id, str) or not key_id:
             raise KeyUnavailable("secret store has no current key version")
+        if len(canonical_body([key_id])) - 4 > KEY_ID_MAX_BYTES:  # TX1 reserves this many encoded bytes (L1)
+            raise KeyUnavailable(f"current key id is longer than {KEY_ID_MAX_BYTES} encoded bytes")
         return key_id
 
     def derived(self, key_id: str) -> tuple[bytes, bytes]:

@@ -32,6 +32,10 @@ class SpoolFailedClosed(SpoolNotServing):
     pass
 
 
+class SpoolCorrupt(SpoolNotServing):
+    """SQLite reported SQLITE_CORRUPT or SQLITE_NOTADB (7.3); the file is preserved and not ready."""
+
+
 class EpochFenced(SpoolNotServing):
     """`owner.epoch` changed under this writer (TX0 fencing); the writer stops for good."""
 
@@ -48,3 +52,25 @@ def check_sqlite_version(version_info: tuple[int, ...] | None = None) -> None:
     found = tuple(sqlite3.sqlite_version_info if version_info is None else version_info)
     if found < MIN_SQLITE_VERSION:
         raise SqliteTooOld(f"SQLite {found} is older than {MIN_SQLITE_VERSION}")
+
+
+def sqlite_primary(exc: BaseException) -> int | None:
+    """The primary result code (extended code & 0xFF), so an extended code Python cannot name still counts (L3)."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xFF
+    name = str(getattr(exc, "sqlite_errorname", ""))
+    for primary, prefix in ((sqlite3.SQLITE_IOERR, "SQLITE_IOERR"), (sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT"),
+                            (sqlite3.SQLITE_NOTADB, "SQLITE_NOTADB")):
+        if name.startswith(prefix):
+            return primary
+    return None
+
+
+def is_io_error(exc: BaseException) -> bool:
+    return sqlite_primary(exc) == sqlite3.SQLITE_IOERR
+
+
+def is_corrupt(exc: BaseException) -> bool:
+    """7.3: SQLITE_CORRUPT or SQLITE_NOTADB makes the file `corrupt` (review M2)."""
+    return sqlite_primary(exc) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)

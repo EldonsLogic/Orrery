@@ -4,6 +4,8 @@ The `late` table (spool-late.db) is slice 2 (TX10) and is not created here.
 """
 from __future__ import annotations
 
+import sqlite3
+
 SPOOL_TABLES = ("owner", "checkpoint", "records", "open_intents", "usage")
 
 # One statement per entry: they run inside the creation transaction (executescript would commit first).
@@ -42,3 +44,21 @@ SPOOL_DDL = (
   audit_class TEXT NOT NULL CHECK (audit_class IN ('ordinary','write_through','security','band')),
   units INTEGER NOT NULL CHECK (units > 0), PRIMARY KEY (tenant_id, audit_class)) STRICT""",
 )
+
+
+SCHEMA_SQL = "SELECT type, name, tbl_name, sql FROM sqlite_schema"
+_EXPECTED: set | None = None
+
+
+def expected_schema() -> set:
+    """`sqlite_schema` of a file made from SPOOL_DDL alone, built once in memory (review L7)."""
+    global _EXPECTED
+    if _EXPECTED is None:
+        mem = sqlite3.connect(":memory:")
+        try:
+            for statement in SPOOL_DDL:
+                mem.execute(statement)
+            _EXPECTED = set(mem.execute(SCHEMA_SQL))
+        finally:
+            mem.close()
+    return _EXPECTED

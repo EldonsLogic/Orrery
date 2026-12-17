@@ -21,6 +21,7 @@ class LocalSnapshot:
     head_seq: int
     head_chain: bytes
     chain_at: Mapping[int, bytes] = field(default_factory=dict)
+    prune_receipt_version: int = 0
 
 
 @dataclass(frozen=True)

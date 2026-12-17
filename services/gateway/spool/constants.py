@@ -63,8 +63,19 @@ ROUTE_FIELDS = (
     "route", "method", "param_count", "path_normalisation", "role_ids", "role_store_version",
     "idempotency_key", "request_bytes",
 )
+# TX1 takes only these fields from the caller (an allow list, as TX2 has). Values are JSON scalars; only
+# `role_ids` may be a list, of strings. No mapping is accepted, so no nested subject or user id is written.
+INTENT_FIELDS = IDENTITY_FIELDS + ROUTE_FIELDS
+INTENT_LIST_FIELDS = ("role_ids",)
 # Provisional (D1): the fields a caller supplies for a write-through outcome (TX2).
 OUTCOME_FIELDS = ("status", "reason", "error_code", "latency_ms", "upstream_correlation")
+# Provisional (D1; SEC-008 owns the per-field maximums): outcome field bounds. String caps are on the encoded JSON
+# value (quotes and escapes included). TX1 reserves room for an outcome with every field at its bound, the widest
+# `seq` and the longest key id, so every accepted intent can be closed with its real outcome (review M5, L1).
+OUTCOME_STATUS_RANGE = (100, 599)
+OUTCOME_LATENCY_MS_MAX = 2**31 - 1
+OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlation": 256}
+KEY_ID_MAX_BYTES = 64
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.

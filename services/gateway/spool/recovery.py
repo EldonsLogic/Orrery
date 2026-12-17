@@ -42,6 +42,14 @@ class _Fail(Exception):
     pass
 
 
+def strict_text(value: bytes) -> str:
+    """`text_factory` of the writer connection: invalid UTF-8 in a TEXT column is tampering (review M3)."""
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _Fail("text_not_utf8") from None
+
+
 def recompute_usage(records: list[dict[str, Any]], open_rows: list[dict[str, Any]]) -> dict[tuple[str, str], int]:
     """`count(records)` per tenant and class plus `2 * count(open_intents)` (write_through), with `'*'` totals."""
     usage: Counter[tuple[str, str]] = Counter()

@@ -130,7 +130,7 @@ class SpoolTestCase(unittest.TestCase):
 class StartTests(SpoolTestCase):
     def test_sqlite_older_than_3_37_refused_before_any_file(self) -> None:
         with self.assertRaises(SqliteTooOld):
-            self.start(sqlite_version=(3, 36, 9))
+            self.start(sqlite_version=(3, 36, 9), environment="test")
         self.assertEqual(os.listdir(self.dir), [])
 
     def test_pragmas_read_back(self) -> None:
@@ -221,6 +221,8 @@ class StartTests(SpoolTestCase):
         self.assertEqual(s.state, "corrupt")
         self.assertFalse(s.ready)
         self.assertEqual(Path(self.db).read_bytes(), before)
+        s.close()
+        self.assertEqual(Path(self.db).read_bytes(), before)
 
     def test_empty_existing_file_is_corrupt_not_reinitialised(self) -> None:
         Path(self.db).touch()
@@ -270,17 +272,24 @@ class WriteTests(SpoolTestCase):
         self.assertNotIn("user_id", outcome)
 
     def test_record_over_ceiling_is_write_failure_not_truncated(self) -> None:
-        """GLB-T50: 4,096 bytes are accepted; 4,097 fail, nothing is written, the file keeps serving."""
+        """GLB-T50: 4,096 bytes are accepted; 4,097 fail, nothing is written, the file keeps serving.
+
+        Every field TX1 accepts is copied into the outcome (review M6 allow list), so no intent reaches 4,096 bytes
+        through TX1; the exact boundary is checked on the encoder, and TX1 one byte over its own limit is in
+        `test_intent_whose_recovery_outcome_exceeds_ceiling_refused`.
+        """
         s = self.start()
-        probe = s._encode(dict(INTENT_FIELDS, pad="", **s._spool_fields(1, "k1", "intent", "a1", "t1")))
+        probe = s._encode(dict(INTENT_FIELDS, route="", **s._spool_fields(1, "k1", "intent", "a1", "t1")))
         pad = "x" * (4096 - len(probe))
         with self.assertRaises(BodyTooLarge):
-            s.write_intent("a1", "t1", dict(INTENT_FIELDS, pad=pad + "x"))
+            s.write_intent("a1", "t1", dict(INTENT_FIELDS, route=pad + "x"))
         self.assertEqual((self.rows("SELECT * FROM records"), self.usage()), ([], {}))
         self.assertEqual(self.rows("SELECT head_seq FROM checkpoint")[0]["head_seq"], 0)
         self.assertTrue(s.ready)
-        s.write_intent("a1", "t1", dict(INTENT_FIELDS, pad=pad))
-        self.assertEqual(len(self.rows("SELECT body FROM records")[0]["body"]), 4096)
+        record = dict(INTENT_FIELDS, route=pad, **s._spool_fields(1, "k1", "intent", "a1", "t1"))
+        self.assertEqual(len(s._encode(record)), 4096)
+        with self.assertRaises(BodyTooLarge):
+            s._encode(dict(record, route=pad + "x"))
 
     def test_caller_cannot_set_spool_fields_or_subject(self) -> None:
         s = self.start()
@@ -472,10 +481,14 @@ class RecoveryTests(SpoolTestCase):
 
 class CoverageTests(SpoolTestCase):
     def test_intent_whose_recovery_outcome_exceeds_ceiling_refused(self) -> None:
-        """GLB-T50, copied fields: TX1 refuses an intent whose TX6 outcome could not fit, so recovery never bricks."""
-        probe = dict(INTENT_FIELDS, route="", status=None, error_code=None, latency_ms=None, upstream_correlation=None,
-                     reason="unknown_after_restart", instance_id=INSTANCE, stream="tenant", seq=2**63 - 1,
-                     key_id="k1", phase="outcome", audit_id="a1", tenant_id="t1", audit_class="write_through", ts=TS)
+        """GLB-T50, copied fields: TX1 refuses an intent whose outcome could not fit, so recovery never bricks.
+
+        The reservation is the outcome with every field at its bound, the widest seq and a 64-byte key id (M5, L1).
+        """
+        probe = dict(INTENT_FIELDS, route="", status=599, error_code="e" * 62, latency_ms=2**31 - 1,
+                     upstream_correlation="u" * 254, reason="r" * 254, instance_id=INSTANCE, stream="tenant",
+                     seq=2**63 - 1, key_id="k" * 64, phase="outcome", audit_id="a1", tenant_id="t1",
+                     audit_class="write_through", ts=TS)
         longest = 4096 - len(_canon(probe))
         s = self.start()
         with self.assertRaises(BodyTooLarge):

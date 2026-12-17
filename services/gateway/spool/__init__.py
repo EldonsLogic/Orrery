@@ -9,6 +9,7 @@ from .errors import (
     BodyTooLarge,
     EpochFenced,
     RecordRefused,
+    SpoolCorrupt,
     SpoolError,
     SpoolFailedClosed,
     SpoolLocked,
@@ -21,7 +22,7 @@ from .spool import SpoolFile
 
 __all__ = [
     "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot", "RecordRefused",
-    "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolLocked", "SpoolNotServing", "SpoolStartRefused",
-    "SqliteTooOld", "StoreCheckpoint", "VerifyResult", "canonical_body", "chain_next", "check_sqlite_version",
+    "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolLocked", "SpoolNotServing",
+    "SpoolStartRefused", "SqliteTooOld", "StoreCheckpoint", "VerifyResult", "canonical_body", "chain_next", "check_sqlite_version",
     "compare_snapshot", "lp", "open_row_mac", "recompute_usage", "verify_file",
 ]

@@ -25,22 +25,33 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 BODY_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e]")
 SECRET = re.compile(
     r"secret://|-----begin [a-z ]*private key|\bakia[0-9a-z]{16}\b|\bsk_(?:live|test)_[0-9a-z]{8,}|"
-    r"\bsg\.[\w-]{16,}\.[\w-]{16,}|\bkey-[0-9a-f]{32}\b|\bxox[abpr]-|\bgh[pousr]_[a-z0-9]{20,}|"
-    r"\beyj[\w-]{8,}\.[\w-]{8,}\.|\bbearer\s+[a-z0-9._~+/=-]{16,}|\basia[0-9a-z]{16}\b|\baiza[\w-]{35}|"
+    r"\bsg\.[\w-]{16,256}\.[\w-]{16,}|\bkey-[0-9a-f]{32}\b|\bxox[abpr]-|\bgh[pousr]_[a-z0-9]{20,}|"
+    r"\beyj[\w-]{8,256}\.[\w-]{8,}\.|\bbearer\s+[a-z0-9._~+/=-]{16,}|\basia[0-9a-z]{16}\b|\baiza[\w-]{35}|"
     r"\bsk-[\w-]{20,}")
 # A found id is allowed only if it is exactly the sending tenant's; a hyphen or an underscore does not
 # hide one (x-t_beta, ref_t_beta).
 TENANT_ID = re.compile(r"(?<![a-z0-9])t_[a-z0-9_]{1,63}(?![a-z0-9_])")
-URL = re.compile(r"([a-z][a-z0-9+.-]*)://([^/\s<>\"'?#]*)")
-BARE_HOST = re.compile(r"(?<![a-z0-9./-])(?:[a-z0-9-]{1,63}\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})(?![a-z0-9-])")
-IPV4 = re.compile(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])")
+# Links. A URL is found at its "://" by a loop (_urls), never by a regex; HOST_RUN and IPV6 each have one
+# quantifier over one character class, and SECRET bounds the runs that must be followed by a dot, so every
+# check is linear in the field length (the old URL regex was quadratic on a long run like "a.a.a.").
+SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
+AUTHORITY_END = frozenset("/?#\\<>\"'`")
+PATH_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-._~!$&*+;=:@%/?#")
+HOST_RUN = re.compile(r"[\w.-]+")  # letters and digits of any script, dot, hyphen
+IPV6 = re.compile(r"\[[0-9a-f:.%]{2,}\]")
+# Browsers read these as a dot in a host name (UTS 46); NFKC maps U+FF0E and U+FF61 but not U+3002.
+DOTS = {"\u3002": ".", "\uff0e": ".", "\uff61": "."}
+# Default-ignorable characters that are not Unicode format (Cf) characters: combining grapheme joiner, Hangul
+# fillers, Khmer inherent vowels, Mongolian variation selectors, variation selectors (tags and VS17-256 by range).
+IGNORABLE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180e\u180f\u3164\uffa0"
+                      + "".join(map(chr, range(0xFE00, 0xFE10))))
 BLOB = re.compile(r"[a-z0-9+/=_-]{100,}")
 # The same blob split by whitespace into pieces of 16 characters or more (prompt-injection-defence A30).
 SPLIT_BLOB = re.compile(r"(?:[a-z0-9+/=_-]{16,}\s+)+[a-z0-9+/=_-]{16,}")
 BLOB_SIZE = 100
 # The contract caps no body length, so this is a documented constant: no rendered field is longer than 64 KiB
 # of characters (a transactional or marketing email body is far shorter). It is checked before any scan, so
-# the host regexes never run on an oversized input (a long dotted run is quadratic in BARE_HOST).
+# no check runs on an oversized input; the checks themselves are linear.
 MAX_FIELD_CHARS = 64 * 1024
 PART_KINDS = ("text", "slot", "link", "unsubscribeLink")
 
@@ -66,20 +77,26 @@ def render(source, params, purpose, unsubscribe_url):
     subject, parts = source["subject"], source["body"]
     if not isinstance(subject, str) or not isinstance(parts, list) or CONTROL.search(subject):
         raise ContentRefused("EML-009")  # the subject is a header: no CR, LF or other control character
-    out, slots, has_unsubscribe = [], set(), False
+    out, slots, has_unsubscribe, in_link = [], set(), False, False
     for part in parts:
         if not isinstance(part, dict) or len(part) != 1 or next(iter(part)) not in PART_KINDS:
             raise ContentRefused("EML-009")
         kind, value = next(iter(part.items()))
         if kind == "text" and isinstance(value, str):
             out.append(value)
+            in_link = in_link and not any(ch.isspace() for ch in value)
         elif kind == "slot" and type(value) is int and 0 <= value < len(params):
+            # A link target runs until whitespace: a param there would extend it (round-2 review M1).
+            if in_link and params[value] and not params[value][0].isspace():
+                raise ContentRefused("EML-009")
+            in_link = in_link and not params[value]
             slots.add(value)
             out.append(params[value])
         elif kind == "link" and isinstance(value, str) and value.startswith("https://"):
+            in_link = True
             out.append(value)
         elif kind == "unsubscribeLink" and value is True and purpose == "marketing":
-            has_unsubscribe = True
+            has_unsubscribe = in_link = True
             out.append(unsubscribe_url)
         else:
             raise ContentRefused("EML-009")
@@ -90,17 +107,91 @@ def render(source, params, purpose, unsubscribe_url):
     return {"subject": subject, "body": "".join(out)}
 
 
-def _scan_form(text):
-    """NFKC, format characters (zero-width, bidi) removed, case-folded: look-alike forms match."""
-    text = unicodedata.normalize("NFKC", text)
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").casefold()
+def _ignorable(ch):
+    """Unicode default-ignorable: format characters (zero-width, bidi marks, soft hyphen, tags) and IGNORABLE."""
+    return unicodedata.category(ch) == "Cf" or ch in IGNORABLE or 0xE0000 <= ord(ch) <= 0xE0FFF
 
 
-def _marker_form(text):
-    """The scan form with accents dropped (NFKD, combining marks removed): ``Frappé`` reads as ``frappe``.
-    Used for engine markers only, so a link host is never compared in an accent-folded form."""
-    text = unicodedata.normalize("NFKD", text)
-    return _scan_form("".join(ch for ch in text if unicodedata.category(ch) != "Mn"))
+def _scan_form(raw):
+    """Returns (text, where): ``raw`` NFKC-normalised and case-folded character by character, ignorable characters
+    removed and dot look-alikes read as ".", and for each character of ``text`` the index of the raw character it
+    came from (None when ``raw`` is ASCII and ``text`` is just ``raw`` lower-cased)."""
+    if raw.isascii():
+        return raw.lower(), None
+    out, where = [], []
+    for i, ch in enumerate(raw):
+        for c in unicodedata.normalize("NFKC", ch).casefold():
+            if not _ignorable(c):
+                out.append(DOTS.get(c, c))
+                where.append(i)
+    return "".join(out), where
+
+
+def _marker_form(raw):
+    """Case-folded, NFKD, combining marks and ignorable characters dropped: ``Frappé`` and ``fra<U+3164>ppe``
+    read as ``frappe``. Used for engine markers only, so a link host is never compared in an accent-folded form."""
+    text = unicodedata.normalize("NFKD", raw.casefold())
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Mn" and not _ignorable(ch)).casefold()
+
+
+def _urls(text):
+    """(start, end, host) of each ``scheme://authority[path]`` in ``text``; host is None unless the scheme is
+    exactly https. The whole URL is the span, path included, so its dotted file names are not read as hosts;
+    the path stops at the first character outside PATH_CHARS (whitespace, a comma, a backslash, any non-ASCII
+    character) and at the next "://", so whatever follows is scanned as text."""
+    marks = [m.start() for m in re.finditer("://", text)]
+    found = []
+    for k, at in enumerate(marks):
+        limit = marks[k + 1] if k + 1 < len(marks) else len(text)
+        start = at
+        while start > 0 and text[start - 1] in SCHEME_CHARS and at - start <= 32:
+            start -= 1
+        https = text[start:at] == "https" and (start == 0 or text[start - 1] not in SCHEME_CHARS)
+        end = at + 3
+        while end < limit and not text[end].isspace() and text[end] not in AUTHORITY_END:
+            end += 1
+        host = text[at + 3:end]
+        if end < limit and text[end] in "/?#":
+            while end < limit and text[end] in PATH_CHARS:
+                end += 1
+        elif end == limit or text[end] != "\\":
+            host = host.rstrip(".,;:!)")  # sentence punctuation after a bare https://host
+            end = at + 3 + len(host)
+        found.append((start, end, host if https else None))
+    return found
+
+
+def _bare_hosts(text):
+    """(start, end, host) of each bare host in ``text``: a run of letters or digits of any script, dots and
+    hyphens (an underscore splits runs) with a label after a dot that starts with a letter, or four numeric
+    labels in a row (IPv4), and each bracketed IPv6 literal. Leading and trailing dots and hyphens are not part
+    of the host, and nothing before or after a run exempts it."""
+    found = []
+    for run in HOST_RUN.finditer(text):
+        pos = run.start()
+        for piece in run.group().split("_"):
+            core = piece.strip(".-")
+            labels = core.split(".")
+            numeric = 0
+            for label in labels:
+                numeric = numeric + 1 if label.isdigit() and label.isascii() else 0
+                if numeric == 4:
+                    break
+            if numeric == 4 or any(label[:1].isalpha() for label in labels[1:]):
+                start = pos + len(piece) - len(piece.lstrip(".-"))
+                found.append((start, start + len(core), core))
+            pos += len(piece) + 1
+    found.extend((m.start(), m.end(), m.group()) for m in IPV6.finditer(text) if ":" in m.group())
+    return found
+
+
+def _links(text):
+    """Every URL, then every bare host in what is left once each URL is blanked out whole."""
+    urls = _urls(text)
+    rest = list(text)
+    for start, end, _ in urls:
+        rest[start:end] = " " * (end - start)
+    return urls + _bare_hosts("".join(rest))
 
 
 def _has_blob(text):
@@ -111,11 +202,14 @@ def _has_blob(text):
 
 def outbound_filter(fields, tenant, link_hosts):
     """Raises ContentRefused("EML-009") on a control character (BODY_CONTROL for the body, CONTROL for every
-    other field), an engine marker, a secret pattern, another tenant's id, a field over MAX_FIELD_CHARS, an encoded blob of 100 characters
-    or more, or a link, bare host or IPv4 address whose host is not exactly in ``link_hosts`` over https.
+    other field), an engine marker, a secret pattern, another tenant's id, a field over MAX_FIELD_CHARS, an
+    encoded blob of 100 characters or more, a link or bare host (IPv4 and IPv6 included) whose host is not
+    exactly in ``link_hosts`` over https, or a link whose raw text differs from the checked copy (an invisible
+    character or a look-alike inside it).
 
-    ``fields`` maps a header or part name to its rendered text; the From address is scanned for markers
-    and secrets but not as a link (its domain is the verified sender domain, EML-003).
+    Checks run on the scan form (``_scan_form``). ``fields`` maps a header or part name to its rendered text;
+    the From address is scanned for markers and secrets but not as a link (its domain is the verified sender
+    domain, EML-003).
     """
     for raw in fields.values():
         if len(raw) > MAX_FIELD_CHARS:
@@ -123,17 +217,15 @@ def outbound_filter(fields, tenant, link_hosts):
     for name, raw in fields.items():
         if (BODY_CONTROL if name == "body" else CONTROL).search(raw):
             raise ContentRefused("EML-009")
-        text = _scan_form(raw)
+        text, where = _scan_form(raw)
         if ENGINE.search(_marker_form(raw)) or SECRET.search(text) or _has_blob(text):
             raise ContentRefused("EML-009")
         if any(found != tenant.casefold() for found in TENANT_ID.findall(text)):
             raise ContentRefused("EML-009")
         if name == "from":
             continue
-        for scheme, host in URL.findall(text):
-            if scheme != "https" or host not in link_hosts:
-                raise ContentRefused("EML-009")
-        bare = URL.sub(" ", text)
-        for host in BARE_HOST.findall(bare) + IPV4.findall(bare):
+        for start, end, host in _links(text):
             if host not in link_hosts:
                 raise ContentRefused("EML-009")
+            if where is not None and raw[where[start]:where[end - 1] + 1].casefold() != text[start:end]:
+                raise ContentRefused("EML-009")  # normalising changed the link: the raw text sent differs

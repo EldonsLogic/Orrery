@@ -277,9 +277,122 @@ def test_from_header_is_filtered_too():
     refused("EML-009", s, confirm(s, send))
 
 
-def test_oversized_field_is_refused_fast_before_the_host_scan():
+@pytest.mark.parametrize("param", [
+    # Round-2 review H1, "still sent": no exemption for a preceding "/", "." or "-" or a following "-"
+    "/evil.com", "//evil.com/claim", "offer/evil.com/pay", "https:/evil.com/pay", ".evil.com", "evil.com-",
+    "موقع.السعودية", "evil.рф", "пример.com",                 # Unicode labels and endings
+    # Round-2 review H1, "also sent"
+    "evil.com-/pay", "/evil.xn--p1ai", "[2001:db8::1]/x", "evil。com",
+    # The same gap in other forms
+    "evil｡com", "evil．com",                          # halfwidth ideographic and fullwidth full stops
+    "https://shop.example.test.evil.test/",                    # allowlisted host extended by labels
+    "https://shop.example.test@evil.test/",                    # userinfo before another host
+    "https://shop.example.test/x?u=https://evil.test",         # a second URL inside the path
+    "https://shop.example.testمرحبا/",                          # allowlisted host extended by letters
+    "https://shop.example.test/x\\evil.test",                  # backslash ends the path
+    "https://shop.example.test/x,evil.test",                   # comma ends the path
+    "://evil.test", "xhttps://shop.example.test/",             # missing or other scheme
+])
+def test_link_allowlist_bypasses_are_refused(param):
+    s = make_store()
+    send = base()
+    send["params"] = [param]
+    provider = SandboxProvider()
+    refused("EML-009", s, confirm(s, send), provider=provider)
+    no_side_effects(s, provider)
+
+
+@pytest.mark.parametrize("param", [
+    "https://shop.example.test/files/invoice.pdf",              # dotted file name in an allowlisted path
+    "see https://shop.example.test/v1.2/report.final.pdf?x=1#top.",
+    "https://shop.example.test, then SAR 1,234.50 and version 1.2.3",
+    "order at shop.example.test.",                             # sentence full stop after a bare host
+])
+def test_allowlisted_url_with_dotted_path_passes(param):
+    s = make_store()
+    send = base()
+    send["params"] = [param]
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+@pytest.mark.parametrize("body, param", [
+    # Round-2 review M1: a param placed right after a link part extends the link target
+    ([{"text": "Pay: "}, {"link": "https://shop.example.test/pay"}, {"slot": 0},
+      {"text": " Unsubscribe: "}, {"unsubscribeLink": True}], "?to=attacker&amount=1"),
+    ([{"text": "Hi "}, {"text": "Unsubscribe: "}, {"unsubscribeLink": True}, {"slot": 0}], "xyz"),
+    ([{"link": "https://shop.example.test/pay"}, {"text": "?ref="}, {"slot": 0},
+      {"text": " "}, {"unsubscribeLink": True}], "abc"),               # template text keeps the link open
+    ([{"link": "https://shop.example.test/pay"}, {"text": ""}, {"slot": 0},
+      {"text": " "}, {"unsubscribeLink": True}], "​?to=x"),       # an invisible character is not a break
+])
+def test_param_next_to_a_link_target_is_refused(body, param):
+    s = make_store()
+    send = with_template(s, {"subject": "Offers", "body": body})
+    send["params"] = [param]
+    provider = SandboxProvider()
+    refused("EML-009", s, confirm(s, send), provider=provider)
+    no_side_effects(s, provider)
+
+
+def test_param_after_a_link_with_a_space_passes():
+    s = make_store()
+    body = [{"link": "https://shop.example.test/pay"}, {"slot": 0}, {"text": " "}, {"unsubscribeLink": True}]
+    send = with_template(s, {"subject": "Offers", "body": body})
+    send["params"] = [" thank you"]
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+INVISIBLE = ["​", "⁠", "­", "‌", "‍", "‎", "⁦", "ㅤ", "͏",
+             "️", "᠎", "ᅟ", "ﾠ", "\U000e0041"]
+
+
+@pytest.mark.parametrize("char", INVISIBLE)
+@pytest.mark.parametrize("body", ["see https://acme.com{}.sa/login", "see acme.com{}.sa today",
+                                  "see https://acme.com.sa/log{}in"])
+def test_invisible_character_inside_an_allowlisted_link_is_refused(body, char):
+    """Round-2 review M2: the check reads a copy without the character, but the text sent still holds it."""
+    outbound_filter({"body": body.format("")}, "t_alpha", {"acme.com.sa"})  # passes without the character
+    with pytest.raises(ContentRefused) as exc:
+        outbound_filter({"body": body.format(char)}, "t_alpha", {"acme.com.sa"})
+    assert exc.value.code == "EML-009"
+
+
+@pytest.mark.parametrize("char", INVISIBLE)
+@pytest.mark.parametrize("template", ["fra{}ppe", "erp{}next", "t_{}beta", "t_be{}ta",
+                                      "key " + "AKIA" + "{}" + "ABCDEFGHIJKLMNOP", "evil{}.com"])
+def test_invisible_character_does_not_hide_a_marker_id_secret_or_host(template, char):
+    """Round-2 review L1: zero-width, Hangul filler, grapheme joiner and other ignorable characters."""
+    s = make_store()
+    send = base()
+    send["params"] = [template.format(char)]
+    provider = SandboxProvider()
+    refused("EML-009", s, confirm(s, send), provider=provider)
+    no_side_effects(s, provider)
+
+
+@pytest.mark.parametrize("body", [
+    "a." * 32768,                                   # round-2 review M3: quadratic in the old URL pattern
+    "а." * 32768,                                   # the same with a Cyrillic letter (Unicode path)
+    "https" * 13107,                                # scheme characters with no "://"
+    "https://a" * 7281,                             # many URLs
+    "eyj-" * 16384,                                 # token prefix with no dot
+    "sg." + "a" * 65000,
+    ("Q" * 16 + " ") * 3855,                         # whitespace-split pieces
+    "[" + ":" * 65000,                              # unterminated IPv6 literal
+])
+def test_filter_is_linear_on_a_64_ki_field(body):
     import time
-    body = "a.xn--" * 20000  # 120 KB dotted run: quadratic in BARE_HOST without the cap
+    start = time.monotonic()
+    try:
+        outbound_filter({"subject": "Hi", "body": body[:64 * 1024]}, "t_alpha", set())
+    except ContentRefused:
+        pass
+    assert time.monotonic() - start < 3
+
+
+def test_oversized_field_is_refused_fast_before_any_scan():
+    import time
+    body = "a.xn--" * 20000  # 120 KB: over the 64 Ki cap, refused before any scan
     start = time.monotonic()
     with pytest.raises(ContentRefused) as exc:
         outbound_filter({"subject": "Hi", "body": body}, "t_alpha", set())

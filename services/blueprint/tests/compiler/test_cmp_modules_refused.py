@@ -7,6 +7,7 @@ import sys
 
 import cmp_helpers as H
 from bpdiff import diff
+from compiler import rigid
 from compiler.incremental import steps_from_diff
 from compiler.steps import skeleton, steps_from_ops
 
@@ -58,6 +59,11 @@ def test_full_compile_with_modules_is_refused(monkeypatch):
     assert not H.compile_fixture(bp=_with_modules(H.blueprint())).ok
     validate_module = sys.modules["validator.validate"]
     monkeypatch.setattr(validate_module, "RULES", [r for r in validate_module.RULES if r[0] != "module_cross"])
+    # The golden mapping carries no CRM concepts, so the mapping gate refuses the binding first (CMP-MAP-010,
+    # BPL-062); leave that check out too to reach the step compiler's own refusal.
+    r = H.compile_fixture(bp=_with_modules(H.blueprint()))
+    assert {i.code for i in r.errors} == {"CMP-MAP-010"}
+    monkeypatch.setattr(rigid, "check_concepts", lambda mapping, blueprint: [])
     r = H.compile_fixture(bp=_with_modules(H.blueprint()))
     assert not r.ok and r.artifact is None
     assert [(i.code, i.path) for i in r.errors] == [("CMP-ART-001", "/modules")]

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { LoginForm } from '../auth/LoginForm';
 import { defaultLocale, directionOf, isLocale } from '../../i18n';
@@ -18,10 +18,12 @@ export type BrandedLoginProps = {
   tenantKey?: string;
   /** Starting branding, for tests and previews only. */
   initialBranding?: TenantBranding | null;
+  /** The platform lockup, shown on the untenanted host only; tenant hosts keep the neutral fallback meanwhile. */
+  platformBrand?: ReactNode;
 };
 
 /** Brand block: tenant logo and name, or the platform look when there is no usable branding. */
-export function BrandBlock({ branding }: { branding: TenantBranding | null }) {
+export function BrandBlock({ branding, platformBrand }: { branding: TenantBranding | null; platformBrand?: ReactNode }) {
   const t = useTranslations('auth');
   const raw = useLocale();
   const locale = isLocale(raw) ? raw : defaultLocale;
@@ -30,6 +32,7 @@ export function BrandBlock({ branding }: { branding: TenantBranding | null }) {
   const logo = branding?.showLogo !== false ? branding?.logo : undefined;
 
   if (!branding) {
+    if (platformBrand) return <>{platformBrand}</>;
     return (
       <div className={styles.brand}>
         <img className={styles.logo} src="/icons/app-icon.svg" alt="" width={40} height={40} />
@@ -65,11 +68,13 @@ export function BrandBlock({ branding }: { branding: TenantBranding | null }) {
   );
 }
 
-export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBranding }: BrandedLoginProps) {
+export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBranding, platformBrand }: BrandedLoginProps) {
   const [branding, setBranding] = useState<TenantBranding | null>(sanitiseBranding(initialBranding));
+  const [platformHost, setPlatformHost] = useState(false);
 
   useEffect(() => {
     const key = tenantKey ?? tenantFromLocation(window.location);
+    setPlatformHost(!isTenantKey(key));
     if (!isTenantKey(key)) {
       setBranding(null);
       return;
@@ -78,7 +83,7 @@ export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBrandi
     port
       .load(key)
       .then((b) => live && setBranding(b && b.slug === key ? sanitiseBranding(b) : null))
-      .catch(() => live && setBranding(null)); // any failure: platform look, never a broken page
+      .catch(() => live && setBranding(null)); // any failure: neutral look, never a broken page
     return () => {
       live = false;
     };
@@ -88,7 +93,7 @@ export function BrandedLogin({ port = fakeBrandingPort, tenantKey, initialBrandi
     <>
       {/* CSS built from sanitised tokens only (no `<`, quotes or braces can reach it); React would HTML-escape a text child. */}
       {branding ? <style dangerouslySetInnerHTML={{ __html: brandingCss(branding) }} /> : null}
-      <LoginForm brand={<BrandBlock branding={branding} />} tenant={branding?.slug} />
+      <LoginForm brand={<BrandBlock branding={branding} platformBrand={platformHost ? platformBrand : undefined} />} tenant={branding?.slug} />
     </>
   );
 }

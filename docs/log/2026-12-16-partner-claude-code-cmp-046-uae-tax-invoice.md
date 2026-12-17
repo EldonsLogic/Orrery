@@ -237,3 +237,4 @@ Scratch venv outside the repo, `hijridate==2.6.0`, `CHANGE_ENGINE_ENV=test`. Bef
 
 ### Advisor calls (fix round 3)
 2 calls: one before choosing the approach and one before done.
+- Eldon line-by-line item 24 condition: ADR-0125 Consequences now says the adapter must send AE (coordinator 175, Claude Opus 5.5, advisor Opus 5.5).

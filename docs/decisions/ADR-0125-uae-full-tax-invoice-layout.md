@@ -77,6 +77,7 @@ Approved by: pending (both founders accept it; an agent's approval never accepts
 ## Consequences
 - The UAE layout refuses a VAT total more than one fils away from the lines at their rates, any VAT on lines that carry none, a 0% line hiding an exempt supply, a malformed TRN, and a recipient registration not stated as a real true or false (`1`, `0` or `"yes"` are refused, so a buyer stated as registered never prints without its TRN).
 - Callers must send more facts: the case flags, the supply date, `vat_registered`, `vat_category` and the TRN pattern. The adapter does not send them yet; routing it is later CMP-046 work.
+- **The adapter must send the country as `AE`.** A free-text country such as 'Dubai, UAE' is now refused by both the UAE layout and the neutral layout, so no UAE invoice renders until the caller sends `AE` (Eldon's line-by-line item 24 at 134caa5d).
 - Still to do before any tenant uses the layout:
   - native Arabic review of the three labels (ADR-0033);
   - the lawyer's answer on (h), and confirmation of (c) (RULES 33);

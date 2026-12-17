@@ -50,7 +50,7 @@ GPL-3.0 s.0: to "convey" is propagation "that enables other parties to make or r
 ## Rules to lock (proposals only; this record changes no rule)
 1. Name the conveying events in one place: on-premises, customer-controlled cloud, reseller or white-label images, bundles with engine code, raw dumps or site backups, escrow, intra-group copies. Today they are spread over ADR-0074 rules 3, 5 and 13 and ADR-0080.
 2. A conveying-delivery ADR must include the compliance package: source offer, notices, GPL-3.0 for in-process apps, Installation Information check for consumer devices, and the direction-and-control clause for contractors and hosts.
-3. Keep the AGPL blocklist and add GPL s.13 as the reason: one AGPL app in the image makes the combination subject to the network source offer.
+3. Keep the AGPL blocklist and add GPL s.13 as the reason: one AGPL app in the image, when we modify the program, makes the combination subject to the network source offer.
 4. Superseding ADR to point ADR-0002 line 19, ADR-0029 and ADR-0074 decision 5 at this record instead of the closed LEG-017 row.
 
 ## Sources (accessed 2026-12-17)

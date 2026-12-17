@@ -27,3 +27,6 @@ Unknown.
 
 ## Next step
 Eldon merges this PR. A future conveying delivery needs a new ADR (ADR-0074 decision 5).
+
+## Review round 1 fixes
+Sam's round 1 Medium 1 and Low 2, 3 fixed: PLAN row says it does not satisfy ADR-0074 decision 5; PR body Tier 2; rule 3 restores the when-we-modify condition. Low 4 to 6 stay as stated.

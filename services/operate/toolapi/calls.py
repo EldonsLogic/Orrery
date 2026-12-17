@@ -115,7 +115,8 @@ def _gate(req, tool) -> bool:
     defence 4.5 rule 1). A missing or malformed approval or effects block, and any tool with transitions, count as gated.
     Taint (section 10, Q-900 option c): ignored for a human only on R0 and R1 tools with no effect."""
     appr, risk = tool.get("approval"), _risk(tool)
-    if risk >= 3 or tool.get("name") == "approval.decide":
+    name = tool.get("name")
+    if risk >= 3 or (isinstance(name, str) and name.strip().lower() == "approval.decide"):
         return True
     if not isinstance(appr, dict) or not isinstance(tool.get("effects"), dict) or "transitions" in tool:
         return True
@@ -141,10 +142,11 @@ class ToolCallService:
             key = key.lower()  # three spellings of one UUID are one key
         # exact booleans only: None, 0, "" or "no" is an agent and tainted (fail closed)
         req = dataclasses.replace(req, agent_class=req.agent_class is not False, tainted=req.tainted is not False,
-                                  idempotency_key=key, arguments=copy.deepcopy(req.arguments))
+                                  idempotency_key=key)
         tool = self._tools.get(req.tool) if isinstance(req.tool, str) else None
         ahash = None
         try:
+            req = dataclasses.replace(req, arguments=copy.deepcopy(req.arguments))  # guarded: an uncopyable value is a refusal, audited
             resp = self._run(req, tool, audit_id)
             ahash = self._hash(req.arguments)
         except Exception:  # any bug fails closed with no detail

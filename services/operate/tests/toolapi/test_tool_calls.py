@@ -779,3 +779,19 @@ def test_open_question_names_risk_class_option():
     text = (ROOT / "docs/open-questions.md").read_text(encoding="utf-8")
     row = [l for l in text.splitlines() if l.startswith("| Q-900")][0]
     assert "approval.decide" in row and "R3" in row and "payload" in row and "Recommended" in row
+
+
+def test_uncopyable_argument_is_audited_and_refused_not_raised(parts):
+    svc, eng, auth, audit, *_ = parts
+    r = svc.call(req(arguments={"item": "I", "qty": "1", "x": threading.Lock()}))
+    assert r["status"] == "error" and r["audit_id"]
+    assert eng.calls == [] and auth.seen == []
+    terminal = [x for x in audit.records if x["status"] != "started"]
+    assert len(terminal) == 1 and terminal[0]["audit_id"] == r["audit_id"]
+
+
+@pytest.mark.parametrize("name", ["Approval.Decide", "APPROVAL.DECIDE", "approval.decide"])
+def test_approval_decide_gate_is_case_insensitive(tmp_path, name):
+    svc = ToolCallService([tool(name, "write", "R1")], store=DedupStore(str(tmp_path / "d.sqlite")), engine=Engine(),
+                          authorizer=Auth(), audit=Audit())
+    assert code(svc.call(req(tool=name, arguments={"item": "I", "qty": "1"}))) == "approval_required"

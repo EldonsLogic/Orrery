@@ -46,3 +46,6 @@ F1: risk floor for every caller: R3, R4 and `approval.decide` refuse with `appro
 
 ## Review round 4 (guarded copy, case-insensitive gate)
 The argument deep copy now runs inside the guarded region: an uncopyable value (a lock) writes the terminal audit record and returns `internal_error` with no execution. The `approval.decide` gate compares the normalised (trimmed, lower-case) name. Tests first: 3 failed before the fix; 598 pass in test_tool_calls.py.
+
+## Review round 5 (Fable delta read of #767, N1, N2, N4 and Q-900)
+N1: an unknown outcome row now has its own state (`unknown`): it never expires, is counted by `stuck_pending`, answers the same key with the unknown outcome and never re-runs the engine; audit records carry `outcome` and `reason`. N2: `role_ids` that is not a list or tuple of text is refused before the engine, and a terminal audit record is attempted even if the full record cannot be built. N4: quantities use `fullmatch`, an object under a quantity key is refused. Q-900: `export` counts as an effect (code and answer text); (c) depends on the runtime confirm card for tainted R1, (a) alone holds. Tests first: 14 failed before the fix, 614 pass in test_tool_calls.py. Not done: N3 (a new key after an unknown outcome runs again, by design, belongs with Q-611).

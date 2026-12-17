@@ -98,9 +98,18 @@ def _risk(tool) -> int:
     return _RANK.get(tool.get("risk_class"), 4)  # unknown class rates as R4
 
 
+def _is_export(tool) -> bool:
+    """Bulk export is egress (contract section 11): it counts as an effect for the taint rule (Q-900)."""
+    perm = (tool.get("requires") or {}).get("permission") if isinstance(tool.get("requires"), dict) else None
+    name = tool.get("name")
+    return ((isinstance(perm, dict) and perm.get("action") == "export")
+            or (isinstance(name, str) and name.strip().lower().endswith(".export"))
+            or (isinstance(tool.get("effects"), dict) and tool["effects"].get("export") is True))
+
+
 def _has_effect(tool) -> bool:
     eff = tool.get("effects")
-    return not isinstance(eff, dict) or any(eff.get(k) is not False for k in _EFFECTS)
+    return not isinstance(eff, dict) or any(eff.get(k) is not False for k in _EFFECTS) or _is_export(tool)
 
 
 def _is_read(tool) -> bool:
@@ -145,9 +154,13 @@ class ToolCallService:
                                   idempotency_key=key)
         tool = self._tools.get(req.tool) if isinstance(req.tool, str) else None
         ahash = None
+        # role_ids is audit-only: anything but a list or tuple of text is refused before the engine, and the record gets none
+        roles_ok = isinstance(req.role_ids, (list, tuple)) and all(isinstance(x, str) for x in req.role_ids)
+        if not roles_ok:
+            req = dataclasses.replace(req, role_ids=())
         try:
             req = dataclasses.replace(req, arguments=copy.deepcopy(req.arguments))  # guarded: an uncopyable value is a refusal, audited
-            resp = self._run(req, tool, audit_id)
+            resp = self._run(req, tool, audit_id) if roles_ok else _err("permission_denied")
             ahash = self._hash(req.arguments)
         except Exception:  # any bug fails closed with no detail
             resp = _err("internal_error")
@@ -155,7 +168,20 @@ class ToolCallService:
             # the engine may have been reached: leave the pending key (never re-sent), write the terminal record
             self._record(req, tool, _unknown(), audit_id, self._hash(req.arguments), t0)
             raise
-        return self._record(req, tool, resp, audit_id, ahash, t0)
+        try:
+            return self._record(req, tool, resp, audit_id, ahash, t0)
+        except Exception:
+            # a terminal record is always attempted, even when the full record cannot be built (the effect may have happened)
+            try:
+                self._audit.write({"audit_id": audit_id, "record_id": f"{audit_id}:{resp.get('status')}", "ts": t0,
+                                   "tenant_id": _field(req.tenant_id), "user_id": _field(req.user_id), "tool": _field(req.tool),
+                                   "arguments_hash": ahash, "status": resp.get("status"),
+                                   "error_code": _field((resp.get("error") or {}).get("code")),
+                                   "outcome": _field(((resp.get("error") or {}).get("details") or {}).get("outcome")),
+                                   "reason": _field(((resp.get("error") or {}).get("details") or {}).get("reason"))})
+            except Exception:
+                pass
+            return {**_err("audit_unavailable"), "audit_id": audit_id}
 
     @staticmethod
     def _hash(arguments):
@@ -169,7 +195,9 @@ class ToolCallService:
                "role_ids": [_cap(x, 64) for x in list(req.role_ids or ())[:50]], "session_id": req.session_id, "tool": req.tool,
                "tool_version": (tool or {}).get("version"), "blueprint_revision": ((tool or {}).get("source") or {}).get("blueprint_revision"),
                "idempotency_key": req.idempotency_key, "arguments_hash": ahash, "agent_class": req.agent_class, "tainted": req.tainted, "status": resp["status"],
-               "error_code": (resp.get("error") or {}).get("code"), "approval_id": None,
+               "error_code": (resp.get("error") or {}).get("code"),
+               "outcome": ((resp.get("error") or {}).get("details") or {}).get("outcome"),
+               "reason": ((resp.get("error") or {}).get("details") or {}).get("reason"), "approval_id": None,
                "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed"))}
         rec = {k: (v if k == "role_ids" else _field(v)) for k, v in rec.items()}
         rec["record_id"] = f"{audit_id}:{resp['status']}"  # the sink is idempotent on record_id, so the retry below cannot duplicate
@@ -242,8 +270,12 @@ class ToolCallService:
                 ok = False
             return {**stored, "replayed": True} if ok else _err("permission_denied")
         out = self._execute(req, tool)
+        unknown = (out.get("error") or {}).get("details", {}).get("outcome") == "unknown"
         try:
-            self._store.finish(req.tenant_id, req.tool, req.idempotency_key, out)
+            if unknown:
+                self._store.mark_unknown(req.tenant_id, req.tool, req.idempotency_key)  # never expires, never re-sent, counted
+            else:
+                self._store.finish(req.tenant_id, req.tool, req.idempotency_key, out)
         except DedupError:
             pass  # the key stays pending: a retry reports in_progress and never re-sends
         return out

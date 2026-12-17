@@ -84,7 +84,24 @@ class DedupStore:
             return "conflict", None
         if state == "done":
             return "replay", json.loads(result)
+        if state == "unknown":
+            return "unknown", None  # a recorded unknown outcome: never expires, never re-sent
         return ("unknown", None) if now - created > self.stuck_after_s else ("in_progress", None)
+
+    def mark_unknown(self, tenant: str, tool: str, key: str) -> None:
+        """The engine may have posted and the outcome is not known: the row keeps its key for ever (only `done` rows expire)."""
+        try:
+            with self._lock:
+                c = self._conn()
+                try:
+                    cur = c.execute("UPDATE dedup SET state='unknown', result=NULL WHERE tenant=? AND tool=? AND key=? AND state='pending'",
+                                    (tenant, tool, key))
+                    if cur.rowcount != 1:
+                        raise DedupError("row_missing")
+                finally:
+                    c.close()
+        except sqlite3.Error as e:
+            raise DedupError(type(e).__name__) from None
 
     def finish(self, tenant: str, tool: str, key: str, result: dict) -> None:
         try:
@@ -101,11 +118,11 @@ class DedupStore:
             raise DedupError(type(e).__name__) from None
 
     def stuck_pending(self, tenant: str) -> int:
-        """Pending rows past `stuck_after_s`: unknown outcomes that need a human (ADR-0069 2.12)."""
+        """Recorded unknown outcomes plus pending rows past `stuck_after_s`: unknown outcomes that need a human (ADR-0069 2.12)."""
         try:
             c = self._conn()
             try:
-                return c.execute("SELECT COUNT(*) FROM dedup WHERE tenant=? AND state='pending' AND created <= ?",
+                return c.execute("SELECT COUNT(*) FROM dedup WHERE tenant=? AND (state='unknown' OR (state='pending' AND created <= ?))",
                                  (tenant, self._clock() - self.stuck_after_s)).fetchone()[0]
             finally:
                 c.close()

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 
 MAX_DECIMALS = 2
-_PLAIN = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,18})?$")
+_PLAIN = re.compile(r"-?[0-9]{1,18}(\.[0-9]{1,18})?")
 EXTRA_NAMES = frozenset({"reorder_level"})  # stock thresholds compared with 2-decimal ledger quantities (not a generator change)
 _TOKENS = re.compile(r"[^a-z0-9]+")
 
@@ -24,7 +24,7 @@ def _ok(value) -> bool:
         return False
     if isinstance(value, int):
         return True
-    if not isinstance(value, str) or not _PLAIN.match(value):
+    if not isinstance(value, str) or not _PLAIN.fullmatch(value):
         return False  # floats, exponents, junk: refused
     frac = value.partition(".")[2].rstrip("0")  # 5.250 is two decimals
     return len(frac) <= MAX_DECIMALS
@@ -40,7 +40,7 @@ def quantity_violations(tool: dict, arguments) -> list[str]:
             props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
             for k, v in value.items():
                 sub = props.get(k) if isinstance(props.get(k), dict) else {}
-                if is_quantity_name(k, sub) and not isinstance(v, dict):
+                if is_quantity_name(k, sub):  # an object under a quantity key is refused as a whole (fail closed)
                     for i, x in ([(None, v)] if not isinstance(v, list) else enumerate(v)):
                         if not _ok(x):
                             out.append(f"{ptr}/{k}" + ("" if i is None else f"/{i}"))

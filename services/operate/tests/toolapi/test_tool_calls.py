@@ -456,7 +456,7 @@ def test_unserialisable_result_after_effect_is_unknown_outcome_not_engine_error(
     b = svc.call(req(agent_class=False))
     assert a["status"] == "error" and a["error"]["details"].get("reason") == "upstream_timeout_unknown"
     assert a["error"]["retryable"] is False
-    assert b["replayed"] is True and len(eng.calls) == 1
+    assert b["error"]["details"]["outcome"] == "unknown" and len(eng.calls) == 1
 
 
 def test_expired_pending_row_is_never_resent(parts):
@@ -606,7 +606,7 @@ def expected_allow(t, agent, tainted):
     """Independent statement of the rule (not the code's _gate)."""
     risk = RANK.get(t.get("risk_class"), 4)
     appr, eff = t["approval"], t["effects"]
-    effect = any(v is not False for v in eff.values())
+    effect = any(v is not False for v in eff.values()) or t["name"].endswith(".export")  # export is egress (Q-900)
     if agent and t.get("agent_creatable") is not True:
         return False
     if "transitions" in t or risk >= 3 or t["name"] == "approval.decide":
@@ -795,3 +795,81 @@ def test_approval_decide_gate_is_case_insensitive(tmp_path, name):
     svc = ToolCallService([tool(name, "write", "R1")], store=DedupStore(str(tmp_path / "d.sqlite")), engine=Engine(),
                           authorizer=Auth(), audit=Audit())
     assert code(svc.call(req(tool=name, arguments={"item": "I", "qty": "1"}))) == "approval_required"
+
+
+# review round 5 (Fable N1, N2, N4 and the Q-900 export amendment)
+def test_unknown_outcome_never_expires_never_reruns_and_is_counted(parts):
+    svc, eng, auth, audit, store, clock, tmp = parts
+    eng.fail = RuntimeError("timeout")
+    assert code(svc.call(req())) == "engine_error"
+    assert svc.stuck_pending("t1") == 1
+    eng.fail = None
+    clock.t += 49 * 3600  # past the 48 hour retention
+    r = svc.call(req())
+    assert code(r) == "engine_error" and r["error"]["details"] == {"reason": "upstream_timeout_unknown", "outcome": "unknown"}
+    assert r["error"]["retryable"] is False and len(eng.calls) == 1
+    clock.t += 365 * 24 * 3600
+    assert code(svc.call(req())) == "engine_error" and len(eng.calls) == 1 and svc.stuck_pending("t1") == 1
+    store2 = DedupStore(str(tmp / "dedup.sqlite"), clock=clock)  # survives a restart
+    assert store2.stuck_pending("t1") == 1
+
+
+def test_audit_record_tells_unknown_from_refused(parts):
+    svc, eng, auth, audit, *_ = parts
+    eng.fail = RuntimeError("timeout")
+    svc.call(req())
+    last = [r for r in audit.records if r["status"] == "error"][-1]
+    assert last["outcome"] == "unknown" and last["reason"] == "upstream_timeout_unknown"
+    from toolapi.calls import EngineRefused
+    eng.fail = EngineRefused()
+    svc.call(req(idempotency_key=KEY2))
+    last = [r for r in audit.records if r["status"] == "error"][-1]
+    assert last["error_code"] == "engine_error" and last["outcome"] is None and last["reason"] is None
+
+
+@pytest.mark.parametrize("roles", [5, "admin", ("a", 5), None, {"a": 1}, object()])
+def test_bad_role_ids_refused_before_engine_with_terminal_record(parts, roles):
+    svc, eng, auth, audit, *_ = parts
+    r = svc.call(req(role_ids=roles))
+    assert code(r) == "permission_denied" and eng.calls == []
+    assert [x["status"] for x in audit.records if x["tool"] == "stock_entry.create"][-1] == "error"
+
+
+def test_terminal_record_survives_a_record_build_error(parts):
+    svc, eng, auth, audit, *_ = parts
+    orig, n = svc._record, []
+
+    def flaky(*a, **k):
+        n.append(1)
+        if len(n) == 1:
+            raise TypeError("boom")
+        return orig(*a, **k)
+    svc._record = flaky
+    r = svc.call(req())
+    assert len(eng.calls) == 1 and r["status"] in ("ok", "error")
+    assert any(x["status"] in ("ok", "error", "done") and x["record_id"].startswith("aud_") and not x["record_id"].endswith(":started")
+               for x in audit.records)
+
+
+@pytest.mark.parametrize("v", ["1.5\n", "1\n", "\n1", "1.5 "])
+def test_quantity_refuses_trailing_whitespace(v):
+    assert quantity_violations(tool(), {"item": "A", "qty": v}) == ["/qty"]
+
+
+def test_quantity_key_with_object_is_refused():
+    assert quantity_violations(tool(), {"qty": {"x": "1.2345"}}) == ["/qty"]
+    assert quantity_violations(tool(), {"qty": {}}) == ["/qty"]
+
+
+def test_export_counts_as_an_effect_for_tainted_human_calls(tmp_path):
+    for patch in ({"requires": {"permission": {"entity": "customer", "action": "export"}}}, {"name": "customer.export"}):
+        svc, eng = gated(tmp_path, **patch)
+        n = svc._tools[next(iter(svc._tools))]["name"]
+        assert code(svc.call(req(tool=n, tainted=True))) == "approval_required" and eng.calls == []
+        assert svc.call(req(tool=n, tainted=False))["status"] == "ok" and len(eng.calls) == 1
+
+
+def test_generated_export_tools_refuse_tainted_human(tmp_path):
+    svc, eng = _generated(tmp_path, "customer.export")
+    assert code(svc.call(req(tool="customer.export", arguments={}, tainted=True))) == "approval_required" and eng.calls == []
+    assert svc.call(req(tool="customer.export", arguments={}, tainted=False))["status"] == "ok"

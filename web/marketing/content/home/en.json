@@ -19,17 +19,11 @@
     "line1": "Bring sales, stock and accounts together.",
     "description": "Seshna is designed for owner-led companies with 10–100 employees. Explore how your team could manage daily work in one system, in Arabic or English.",
     "cta": "See how it works →",
-    "note": "An interactive look at the product. Sample data, real possibilities.",
+    "note": "Sample exchange, shown with sample data.",
     "ask": {
       "label": "Ask Seshna",
       "p1": "Set up a system for my trading company.",
-      "r1": "Blueprint drafted · ready for your review",
-      "p2": "What is waiting for my approval?",
-      "r2": "Approvals gathered · entries post only after you approve",
-      "p3": "Add a second branch in Jeddah.",
-      "r3": "Change drafted · you confirm before it goes live",
-      "p4": "كيف حال المبيعات هذا الشهر؟",
-      "r4": "Answered in Arabic"
+      "r1": "Blueprint drafted · ready for your review"
     }
   },
   "setup": {

@@ -150,3 +150,26 @@ describe('mobile header', () => {
     expect(css).not.toMatch(/\.h-hero-note\s*\{\s*display:\s*none/);
   });
 });
+
+describe('hero fits the first screen', () => {
+  it('opens on a finished sample exchange, not an empty input', () => {
+    expect(homeEn.hero.ask).toEqual({ label: 'Ask Seshna', p1: 'Set up a system for my trading company.', r1: 'Blueprint drafted · ready for your review' });
+    const ask = src('components/home/HeroAsk.tsx');
+    expect(ask).toContain("t('hero.ask.p1')");
+    expect(ask).not.toMatch(/setTimeout|useLoop|h-caret/);
+  });
+
+  it('sizes the hero headline without viewport-height tricks', () => {
+    const css = readFileSync(join(__dirname, '../styles/home-hero.css'), 'utf8');
+    expect(css).not.toContain('svh');
+    expect(css).toContain('clamp(2.1rem, 3.6vw, 3.25rem)');
+  });
+});
+
+describe('footer headings', () => {
+  it('are bolder and stronger than the muted colour, from tokens, without Arabic tracking', () => {
+    const css = readFileSync(join(__dirname, '../styles/site-pages.css'), 'utf8');
+    expect(css).toMatch(/\.s-footer-col \.s-eyebrow \{[^}]*font-weight: 600[^}]*var\(--site-muted-strong\)/);
+    expect(css).toMatch(/\[dir='rtl'\] \.s-footer-col \.s-eyebrow \{ letter-spacing: 0; \}/);
+  });
+});

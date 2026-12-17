@@ -68,7 +68,7 @@ describe('home copy (content/home)', () => {
     // Templated keys.
     for (const l of ['en', 'ar'] as const) {
       const c = homeCopy(l);
-      for (const n of [1, 2, 3, 4]) for (const k of [`hero.ask.p${n}`, `hero.ask.r${n}`, `pipe.s${n}`, `pipe.s${n}d`]) lookup(c, k);
+      for (const n of [1, 2, 3, 4]) for (const k of [`pipe.s${n}`, `pipe.s${n}d`]) lookup(c, k);
             for (const id of ['setup', 'daily', 'platform', 'trust', 'faq', 'cta']) lookup(c, `${id}.title`);
     }
   });

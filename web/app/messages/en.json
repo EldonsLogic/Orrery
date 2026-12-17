@@ -2679,6 +2679,8 @@
       "up": "Move up: {name}",
       "down": "Move down: {name}",
       "remove": "Remove: {name}",
+      "duplicate": "Duplicate: {name}",
+      "duplicated": "{name} duplicated at position {position} of {total}",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },

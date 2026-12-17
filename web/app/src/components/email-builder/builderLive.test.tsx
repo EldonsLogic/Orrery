@@ -70,4 +70,15 @@ describe('email builder behaviour', () => {
     click(remove);
     expect(document.activeElement?.getAttribute('data-control')).toBe('name');
   });
+  it('duplicates a block next to the original and keeps the keyboard on the copy', () => {
+    mount();
+    const rows = () => host!.querySelectorAll('li[data-row]').length;
+    const before = rows();
+    const dup = byLabel('Duplicate')[0]!;
+    dup.focus();
+    click(dup);
+    expect(rows()).toBe(before + 1);
+    expect(document.activeElement?.getAttribute('data-control')).toBe('name');
+    expect(host!.querySelector('[role="status"]')!.textContent).toContain('duplicated at position 2');
+  });
 });

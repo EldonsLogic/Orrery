@@ -10,9 +10,9 @@ import { Builder } from './Builder';
 import { EmailPreview } from './EmailPreview';
 import { EmailLibrary } from './EmailScreens';
 import {
-  blockTypes, controlChars, dateProblem, gapAt, headerOk, hiddenChars, httpsPattern, issuesOf, linkOk, moveItem, moveToGap, newBlock, saudiNow,
+  blockTypes, controlChars, dateProblem, gapAt, duplicateBlock, headerOk, hiddenChars, httpsPattern, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, saudiNow,
   resolveBlock, savedBlocks, sender, sendWindows, subjectTest, templates, textStyleList, timeInWindow, toneList, visibleChar,
-  type Variant,
+  type Block, type Variant,
 } from './fixture';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -160,5 +160,29 @@ describe.each(['en', 'ar'] as const)('email screens (%s)', (ui) => {
     // Nothing chosen yet, so the request is disabled and says why.
     expect(out).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="send-missing"/);
     expect(out).toContain(t.send.missing.segment);
+  });
+});
+
+describe('duplicateBlock', () => {
+  const list: Block[] = [
+    { id: 'text_1', type: 'text', text: 'Hello', textStyle: 'body', tone: 'text' },
+    { id: 'text_2', type: 'divider' },
+  ];
+  it('puts a copy with a fresh id right after the original', () => {
+    const out = duplicateBlock(list, 0);
+    expect(out.map((b) => b.id)).toEqual(['text_1', 'text_3', 'text_2']);
+    expect(out[1]).toMatchObject({ type: 'text', text: 'Hello' });
+    expect(out[0]).not.toBe(out[1]);
+  });
+  it('copies nested data instead of sharing it', () => {
+    const prod: Block[] = [{ id: 'product_1', type: 'product', entity: 'item', fields: ['item_name'] }];
+    const out = duplicateBlock(prod, 0);
+    (out[1] as { fields: string[] }).fields.push('x');
+    expect((out[0] as { fields: string[] }).fields).toEqual(['item_name']);
+  });
+  it('changes nothing at the limit or out of range', () => {
+    const full = Array.from({ length: MAX_BLOCKS }, (_, i): Block => ({ id: `divider_${i + 1}`, type: 'divider' }));
+    expect(duplicateBlock(full, 0)).toHaveLength(MAX_BLOCKS);
+    expect(duplicateBlock(list, 5)).toEqual(list);
   });
 });

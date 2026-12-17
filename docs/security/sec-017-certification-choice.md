@@ -2,9 +2,9 @@
 
 Status: accepted
 Owner: eldon
-Approved by: Eldon, 2026-12-17 ("get it over with"); partner review of the PR with a different model
+Approved by: Eldon, 2026-12-17 ("get it over with"); partner review pending
 
-Plan ID: SEC-017. Decision: recommended; accepted by Eldon 2026-12-17 ("get it over with"). No counsel or auditor was consulted; this is desk research of official sources. Building the controls below is separate work for plan rows that Eldon decides; this file adds none.
+Plan ID: SEC-017. Decision: recommended; accepted by Eldon 2026-12-17 ("get it over with"). No counsel or auditor was consulted; this is desk research of official sources. Building the controls below is separate work for plan rows that Eldon decides; rows in the partner's lane (infra, gateway, provisioning) need the partner's request (RULES 53). This file adds none.
 
 Labels: **READ** (page fetched and read 2026-12-17, or read earlier in the repo file cited), **UNVERIFIED** (search snippet, secondary source, or our inference). Every URL accessed 2026-12-17 unless the cited repo file says otherwise.
 
@@ -66,6 +66,8 @@ Technical and operational controls: already listed with their gaps in [cmp-018](
 - Log retention of at least 12 months.
 - Backup restore tests.
 - Vulnerability fix SLAs.
+
+Rows in the partner's lane (infra, gateway, provisioning) need the partner's request (RULES 53).
 
 Still open, outside the repo: auditor or certification-body engagement and evidence collection (tracked by the founder).
 

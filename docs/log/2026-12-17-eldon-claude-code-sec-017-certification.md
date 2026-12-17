@@ -28,3 +28,6 @@ Unknown.
 
 ## Next step
 Eldon: engage a certification body when he decides; control-building rows only by his decision.
+
+## Review round 1 fixes
+Sam's round 1 Low 1 to 3 fixed: approval line now says partner review pending; PLAN row says no counsel or auditor was consulted; partner-lane rows need the partner's request (RULES 53). Low 4 to 6 stay as stated.

@@ -9,7 +9,7 @@ This table is the single list of work. Order is by dependency and gates, not by 
 - Pick a `todo` row whose `Depends` are all `done`. Set it to `doing` with an owner in the same PR that starts the work.
 - A row is `done` only when its output is merged and linked from the session log.
 - Founder exception (2026-12-09, GOV-020): Eldon closed some of his own human-only rows by his word; their notes say the work is tracked by the founder outside the plan.
-- Founder exception (2026-12-17, GOV-020): Eldon closed more of his own human-only rows whose outcome cannot change code, contracts or compliance rules; same note on each row. LEG-008, LEG-009, LEG-010 and LEG-014 were closed the same way after he was told what each answer feeds ("Close those four").
+- Founder exception (2026-12-17, GOV-020): Eldon closed more of his own human-only rows whose outcome cannot change code, contracts or compliance rules; same note on each row. LEG-008, LEG-009, LEG-010 and LEG-014 were closed the same way after he was told what each answer feeds ("Close those four"). SEC-017 was closed by his word with its research record merged ("get it over with").
 - `scripts/check_docs.py` parses this table; keep the 7 columns and the ID format `PREFIX-NNN`.
 
 Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT data, CMP compliance, BPL Blueprint and library (Part 2), DSC discovery (Part 1), ERP runtime (Part 3), OPR operate (Part 4), PLT platform (Part 5), INF infrastructure, BRD brand and design system, WEB marketing site and app screens, QA quality, GTM go-to-market, FND fundraising. CE-SEC is the change-engine security series.
@@ -86,7 +86,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | SEC-014 | Red-team of agents: injection via uploaded documents and connectors | Security | G3 | QA-006 | eldon | done |
 | SEC-015 | Egress and credential controls for the isolated browser runner | Security | G3 | INF-009 | partner | todo |
 | SEC-016 | Independent penetration test | Security | G3 | SEC-012 | eldon | todo |
-| SEC-017 | Security certification readiness (ISO 27001 or SOC 2; pick one with counsel) | Security | G5 | SEC-016 | eldon | todo |
+| SEC-017 | Security certification readiness (ISO 27001 or SOC 2; pick one with counsel); closed 2026-12-17 by Eldon's word (GOV-020): choice recorded in docs/security/sec-017-certification-choice.md (ISO/IEC 27001:2022 first; no counsel or auditor was consulted; the choice rests on web research), auditor engagement and evidence collection are tracked by the founder outside the plan | Security | G5 | SEC-016 | eldon | done |
 | DAT-001 | Data classification and retention policy | Data | G1 | SEC-001 | eldon | done |
 | DAT-002 | Anonymised sample datasets for dev, demos and evals (no real customer data) | Data | G1 | - | eldon | done |
 | DAT-003 | Data residency map: what is stored where, which model region sees what | Data | G2 | DAT-001,INF-001 | eldon | done |

@@ -48,7 +48,8 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.root:disabled {
+.root:disabled,
+.root[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
 }

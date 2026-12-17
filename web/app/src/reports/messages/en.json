@@ -39,6 +39,7 @@
     "group": "Key figures"
   },
   "state": {
+    "refreshed": "Figures refreshed",
     "loading": "Loading the report",
     "retry": "Try again",
     "retryWait": "You can try again in {n, plural, one {# second} other {# seconds}}.",

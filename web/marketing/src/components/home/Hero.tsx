@@ -6,7 +6,7 @@ import { HeroAsk } from './HeroAsk';
 import { HeroField } from './HeroField';
 import { useHome, useT } from './HomeContext';
 import { AUTOPLAY_MS, autoplayRunning, nextIndex, SLIDE_COUNT, stepForKey, swipeStep } from './heroSlider';
-import { reducedMotion, useOnScreen } from './hooks';
+import { reducedMotion } from './hooks';
 
 /** Slide texts: the headline, one supporting line and the sample exchange shown in the Ask Seshna box. */
 const SLIDES = [
@@ -26,17 +26,21 @@ export function Hero() {
   const [active, setActive] = useState(0);
   const [reduced, setReduced] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [held, setHeld] = useState({ hover: false, focus: false });
+  const [onScreen, setOnScreen] = useState(true);
   const section = useRef<HTMLElement>(null);
-  const onScreen = useOnScreen(section);
   const swipe = useRef<{ x: number; y: number } | null>(null);
-  const running = autoplayRunning({ paused, reduced, hidden, onScreen });
+  const running = autoplayRunning({ paused, held: held.hover || held.focus, reduced, hidden, onScreen });
 
   useEffect(() => {
     setReduced(reducedMotion());
     const onVisibility = () => setHidden(document.hidden);
     onVisibility();
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    // Until the observer reports, the hero counts as on screen, so a page it cannot observe still plays.
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting), { threshold: 0.2 });
+    if (section.current) observer.observe(section.current);
+    return () => { document.removeEventListener('visibilitychange', onVisibility); observer.disconnect(); };
   }, []);
   useEffect(() => {
     if (!running) return;
@@ -62,8 +66,10 @@ export function Hero() {
 
   return (
     <section ref={section} id="hero" className="h-hero" aria-roledescription={t('ui.carousel')} aria-label={t('hero.line1')} onKeyDown={onKeyDown}
-      onPointerEnter={(event) => { if (event.pointerType === 'mouse') pause(); }}
-      onFocus={(event) => { if ((event.target as HTMLElement).matches(':focus-visible')) pause(); }}>
+      onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHeld((h) => ({ ...h, hover: true })); }}
+      onPointerLeave={() => setHeld((h) => ({ ...h, hover: false }))}
+      onFocus={(event) => { if ((event.target as HTMLElement).matches(':focus-visible')) setHeld((h) => ({ ...h, focus: true })); }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setHeld((h) => ({ ...h, focus: false })); }}>
       <div className="h-hero-card" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { swipe.current = null; }}>
         <HeroField active />
         <div className="h-hero-content">

@@ -7,7 +7,7 @@ import { AUTOPLAY_MS, autoplayRunning, nextIndex, SLIDE_COUNT, stepForKey, swipe
 import { homeCopy, lookup } from '../site/home';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
-const base = { paused: false, reduced: false, hidden: false, onScreen: true };
+const base = { paused: false, held: false, reduced: false, hidden: false, onScreen: true };
 
 describe('hero slider logic', () => {
   it('has three slides and advances about every six seconds', () => {
@@ -24,7 +24,8 @@ describe('hero slider logic', () => {
 
   it('autoplays only when nothing holds it', () => {
     expect(autoplayRunning(base)).toBe(true);
-    expect(autoplayRunning({ ...base, paused: true })).toBe(false); // pause, hover, focus and touch all set paused
+    expect(autoplayRunning({ ...base, paused: true })).toBe(false); // sticky: Pause button, arrows, dots, swipe, keys
+    expect(autoplayRunning({ ...base, held: true })).toBe(false); // pointer or focus inside; lifts on leave
     expect(autoplayRunning({ ...base, reduced: true })).toBe(false);
     expect(autoplayRunning({ ...base, hidden: true })).toBe(false);
     expect(autoplayRunning({ ...base, onScreen: false })).toBe(false);
@@ -55,6 +56,8 @@ describe('hero slider component', () => {
     expect(hero).toContain('AUTOPLAY_MS');
     expect(hero).toContain('autoplayRunning');
     expect(hero).toContain('onPointerEnter');
+    expect(hero).toContain('onPointerLeave');
+    expect(hero).toContain('onBlur');
     expect(hero).toContain('onFocus');
     expect(hero).toContain('onPointerDown');
     expect(hero).toContain('reducedMotion()');

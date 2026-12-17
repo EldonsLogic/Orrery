@@ -7,9 +7,12 @@ const SWIPE_MIN = 48;
 
 export const nextIndex = (index: number, step: number, count = SLIDE_COUNT) => (((index + step) % count) + count) % count;
 
-/** Autoplay runs only when nothing holds it. Hover, focus and touch set `paused`, which only Play clears. */
-export const autoplayRunning = (s: { paused: boolean; reduced: boolean; hidden: boolean; onScreen: boolean }) =>
-  !s.paused && !s.reduced && !s.hidden && s.onScreen;
+/**
+ * Autoplay runs only when nothing holds it. `paused` is sticky (the Pause button, arrows, dots, swipes, keys) and only Play
+ * clears it; `held` is the pointer or keyboard focus resting inside the hero and lifts when it leaves.
+ */
+export const autoplayRunning = (s: { paused: boolean; held: boolean; reduced: boolean; hidden: boolean; onScreen: boolean }) =>
+  !s.paused && !s.held && !s.reduced && !s.hidden && s.onScreen;
 
 /** Arrow keys follow reading direction: in Arabic the next slide is on the left. */
 export function stepForKey(key: string, rtl: boolean): -1 | 0 | 1 {

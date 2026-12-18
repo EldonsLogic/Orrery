@@ -6,7 +6,8 @@ import hashlib
 
 import pytest
 
-from rq_support import BP, ReviewError, World, checklist_ids, code  # noqa: F401
+from identity import IdentityError
+from rq_support import BP, ReviewError, World, checklist_ids, code, content_digest  # noqa: F401
 from reviewqueue.queue import DECIDE_ACTION, decision_digest
 
 CL = {i: "pass" for i in checklist_ids("blueprint_draft")}
@@ -71,14 +72,15 @@ def test_redeemer_that_raises_fails_closed():
 
 
 def test_ticket_is_single_use(w):
-    a, c = claimed(w, ref="x1")
-    b, _ = claimed(w, ref="x2")
-    c = w.claims("s-rev1")
+    a, c = claimed(w)
     t = w.ticket(c, a, "approved", CL, "ok")
+    digest = decision_digest("t-a", a, w.q._fold(a, "t-a").revision, content_digest(BP), "approved", CL, "ok")
     decide(w, c, a, t)
-    assert code(lambda: decide(w, c, a, t)) in ("RQ-003", "RQ-006")
-    assert code(lambda: decide(w, c, b, t)) == "RQ-003"
-    assert state(w, b) == "claimed"
+    # the successful decision consumed the ticket: the exact same binding is refused by the store
+    with pytest.raises(IdentityError) as e:
+        w.mfa.svc.redeem_step_up(c, t, DECIDE_ACTION, a, digest)
+    assert e.value.code == "IDN-065"
+    assert code(lambda: decide(w, c, a, t)) == "RQ-006"  # the item is decided: the state check refuses first
 
 
 def test_ticket_for_another_item_refused_and_burned(w):

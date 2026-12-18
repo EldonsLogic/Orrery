@@ -249,8 +249,9 @@ class InputBoundTests(unittest.TestCase):
         self.assertEqual(store.reserved, [(len(canonical) + 3 * 4 + 10, len(canonical) + 3 * 4 + 10)])
 
     def test_unmeasurable_or_oversized_input_is_refused_before_reserving(self) -> None:
-        # Fix round 2 (item 15): one level over the explicit cap, not a depth only the interpreter refuses.
-        deep = _nested(MAX_NESTING_DEPTH + 1)
+        # Fix round 2 (item 15): one level over the explicit cap, not a depth only the interpreter refuses. A literal,
+        # not the imported cap: a raised cap then fails here at once instead of building a deeper list (#818 Lows).
+        deep = _nested(101)
         cycle: dict = {}
         cycle["self"] = cycle
         for payload in ("x" * (MAX_REQUEST_BYTES + 1), b"x" * (MAX_REQUEST_BYTES + 1), "\ud800", {"k": object()},
@@ -263,9 +264,12 @@ class InputBoundTests(unittest.TestCase):
                 self.assertEqual((err.exception.code, err.exception.reason), ("invalid_request", "schema"))
                 self.assertEqual((seen, store.reserved), ([], []))
 
+    def test_the_nesting_cap_is_100_containers(self) -> None:
+        self.assertEqual(MAX_NESTING_DEPTH, 100)  # #818 Low 1: the tests below use the literals 100 and 101
+
     def test_a_payload_nested_exactly_to_the_cap_is_measured(self) -> None:
         store = RecordingStore()
-        payload = _nested(MAX_NESTING_DEPTH)
+        payload = _nested(100)
         size = len(json.dumps(payload, separators=(",", ":")).encode())
         _router(_meter(), store, _ok()).execute(_ctx(), _req(payload=payload, inp=1, out=10))
         self.assertEqual(store.reserved, [(size + 10, size + 10)])
@@ -762,7 +766,8 @@ class FallbackTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__):
                 events: list = []
                 seen: list = []
-                router = _router(_meter(events), RecordingStore(), self._chain_transport(
+                store = RecordingStore()
+                router = _router(_meter(events), store, self._chain_transport(
                     {"synthetic-mid-a": error, "synthetic-mid-b": ProviderResponse("ok", 1, 1)}, seen),
                     routes={"mid": (MID_A, MID_B)})
                 with self.assertRaises(ModelCallRefused) as err:
@@ -770,7 +775,11 @@ class FallbackTests(unittest.TestCase):
                 self.assertEqual((err.exception.code, err.exception.reason, err.exception.reservation_released),
                                  ("model_unavailable", "chain_exhausted", False))
                 self.assertIs(err.exception.__cause__, error)
-                self.assertFalse(getattr(err.exception, "retryable", False))
+                # #818 Low 2: `ModelCallRefused` has no `retryable` field (the wire flag is set where the refusal is
+                # mapped, outside this package). The guarantee is one hold, charged once, nothing left held or resent.
+                (cost, tokens), = store.reserved
+                committed = store.attribution("t_a").committed_by_agent.values()
+                self.assertEqual((sum(c.tokens for c in committed), store.held_tokens()), (tokens, 0))
                 self.assertEqual((seen, len(events)), (["synthetic-mid-a"], 1))
 
     def test_transport_failure_is_exported_for_adapters(self) -> None:

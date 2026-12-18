@@ -56,7 +56,8 @@ def _contract_native_fields() -> dict:
 CONTRACT_NATIVE = _contract_native_fields()
 BENCH_SITE = os.environ.get("BPL027_BENCH_SITE", "")
 SITES_PATH = os.path.expanduser(os.environ.get("BPL027_SITES_PATH", "~/frappe-bench/sites"))
-TENANT = "t_bpl027"
+# ERP-039: the real-bench runner passes the id the bench site was made from; the site_map key must be that id.
+TENANT = os.environ.get("BPL027_TENANT_ID") or "t_bpl027"
 # Blueprint permission action -> engine permission flag.
 ACTION_FLAG = {"read": "read", "create": "create", "update": "write", "submit": "submit", "cancel": "cancel", "delete": "delete"}
 # Engine permission flags on a rule (ADR-0039 section 2, ADR-0051).
@@ -113,7 +114,11 @@ def live_skip_reason(env) -> str | None:
 
 def live_config_problem(env) -> str | None:
     """The fail-closed rule: REQUIRE_BPL027_LIVE=1 without a usable bench is an error, never a skip."""
-    return bench_skip_reason() if env.get(REQUIRE_LIVE_ENV) == "1" else None
+    if env.get(REQUIRE_LIVE_ENV) != "1":
+        return None
+    # ERP-039: the runner passes the id the bench site was made from; without it the site_map key is no site's label
+    return bench_skip_reason() or (None if env.get("BPL027_TENANT_ID") else
+                                   "BPL027_TENANT_ID is not set: the real-bench runner passes the id the bench site was made from")
 
 
 def missing_prerequisite(env, state: dict, key: str) -> None:

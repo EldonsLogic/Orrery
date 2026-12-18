@@ -374,7 +374,7 @@ def _install_bpl027_dependencies(project: str, compose_file: Path, env: dict[str
         raise RuntimeError(f"Failed installing the BPL-027 test dependency (exit {res.returncode}).")
 
 
-def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
+def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], site: str, tenant_id: str) -> int:
     """Run the BPL-027 bench class inside the engine container against its own fresh site and judge it."""
     print(f"Running BPL-027 bench class against {site}...")
     res = _run_compose(
@@ -385,6 +385,8 @@ def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], sit
         "-T",
         "-e",
         f"BPL027_BENCH_SITE={site}",
+        "-e",
+        f"BPL027_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
         "-e",
         "REQUIRE_BPL027_LIVE=1",
         "-e",
@@ -450,7 +452,7 @@ class TestErp046ComponentLevelRefusal(RealBenchTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.tenant = "t_erp046_" + cls._run_tag
+        cls.tenant = cls._site_tenant_id("t_erp046_" + cls._run_tag)  # ERP-039: the id the site was provisioned with
         cls.adapter = ChangeEngineAdapter(
             environment="test",
             frappe_backend=FrappeRuntimeBackend(
@@ -562,7 +564,7 @@ def _kill_erp046_case(project: str, compose_file: Path, env: dict[str, str]) -> 
         print(f"Could not stop the ERP-046 case process in the engine container: {exc}", file=sys.stderr)
 
 
-def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
+def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str, tenant_id: str) -> int:
     """Run the ERP-046 component-level case inside the engine container against the CE-SEC-005 site and judge it."""
     print(f"Running ERP-046 component-level case against {site}...")
     try:
@@ -576,6 +578,8 @@ def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site
             "CE_SEC_005_REAL_BENCH=1",
             "-e",
             f"CE_SEC_005_SITE={site}",
+            "-e",
+            f"CE_SEC_005_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
             "-e",
             "ENGINE_PORT=8000",
             "-e",
@@ -731,6 +735,8 @@ def run_real_bench_ci(
             "-e",
             f"CE_SEC_005_SITE={site}",
             "-e",
+            f"CE_SEC_005_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
+            "-e",
             "ENGINE_PORT=8000",
             "-e",
             "PYTHONUNBUFFERED=1",
@@ -749,7 +755,7 @@ def run_real_bench_ci(
         )
         # ERP-046 slice 2: its own tenant (a production-class site record) on the same site; the case plans and refuses,
         # and applies nothing, so it needs no fresh site. Listed after the CE-SEC-005 run so that run is judged first.
-        results = [test_res.returncode, _run_erp046_case(project_name, compose_file, env, site)]
+        results = [test_res.returncode, _run_erp046_case(project_name, compose_file, env, site, tenant_id)]
 
         # ERP-031: the live valuation layers, each on a fresh site that carries tenant_id (the event stream needs it).
         for layer in VALUATION_LAYERS:
@@ -764,7 +770,7 @@ def run_real_bench_ci(
         print(f"Provisioning synthetic site {bpl027_site} for the BPL-027 bench class...")
         _provision_site(project_name, compose_file, env, bpl027_site, bpl027_tenant_id)
         provisioned_sites.append(bpl027_site)
-        results.append(_run_bpl027_class(project_name, compose_file, env, bpl027_site))
+        results.append(_run_bpl027_class(project_name, compose_file, env, bpl027_site, bpl027_tenant_id))
         succeeded = not any(results)
         return next((rc for rc in results if rc), 0)
     finally:

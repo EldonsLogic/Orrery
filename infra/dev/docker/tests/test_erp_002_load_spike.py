@@ -57,7 +57,9 @@ class TestLoadSpikeHelpers(unittest.TestCase):
     def test_nothing_maps_a_site_back_to_a_tenant_id(self):
         """Q-311 (offline pin on the source): the old parse-back is gone and nothing splits a site name."""
         self.assertFalse(hasattr(spike, "tenant_id_for_site"))
-        self.assertNotIn('split(".", 1)', Path(spike.__file__).read_text(encoding="utf-8"))
+        source = Path(spike.__file__).read_text(encoding="utf-8")
+        for parse_back in ('split(".", 1)', 'partition(".")', "rsplit("):  # ERP-039 round 1 (L3): the other spellings too
+            self.assertNotIn(parse_back, source)
 
     def test_template_and_clone_pass_the_given_tenant_id_to_the_bench(self):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")

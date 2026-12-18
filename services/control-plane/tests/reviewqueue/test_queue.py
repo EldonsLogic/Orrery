@@ -147,7 +147,8 @@ def test_needs_fresh_step_up_and_live_staff(w):
     assert code(lambda: w.q.claim(fresh, tenant_id="t-a", item_id=iid)) == "RQ-003"
     live = w.claims("s-rev2")
     from identity.repository import AUDITED
-    w.repo.put_staff_audited(type(w.repo.get_staff("s-rev2"))("s-rev2", "x", mfa_enrolled=True, active=False), AUDITED,
+    from dataclasses import replace
+    w.repo.put_staff_audited(replace(w.repo.get_staff("s-rev2"), active=False), AUDITED,
                              expected=w.repo.get_staff("s-rev2"))
     assert code(lambda: w.q.claim(live, tenant_id="t-a", item_id=iid)) == "RQ-003"
 

@@ -150,6 +150,7 @@ def test_h2_manifest_and_heads_move_with_every_append(w):
 
 # ---- M1 -------------------------------------------------------------------------------------------------------------
 def test_m1_newest_uses_sealed_submission_number_not_time(w):
+    w.clock.t += 600  # room to step back without reusing a spent TOTP step (SEC-026 tickets)
     a = w.submit(ref="bp-1")
     w.claim(a)
     w.decide(a)
@@ -184,10 +185,12 @@ def test_m3_one_step_up_cannot_decide_twice(w):
     w.q.claim(c, tenant_id="t-a", item_id=a)
     w.q.claim(c, tenant_id="t-a", item_id=b)
     cl = {i: "pass" for i in checklist_ids("blueprint_draft")}
-    w.q.decide(c, tenant_id="t-a", item_id=a, decision="approved", checklist=cl, note="", current_content=BP)
-    assert code(lambda: w.q.decide(c, tenant_id="t-a", item_id=b, decision="approved", checklist=cl, note="", current_content=BP)) == "RQ-003"
+    t = w.ticket(c, a, "approved", cl, "")  # SEC-026: the step-up is a single-use ticket
+    w.q.decide(c, tenant_id="t-a", item_id=a, decision="approved", checklist=cl, note="", current_content=BP, step_up_ticket=t)
+    assert code(lambda: w.q.decide(c, tenant_id="t-a", item_id=b, decision="approved", checklist=cl, note="", current_content=BP,
+                                   step_up_ticket=t)) == "RQ-003"
     assert get(w, b)["state"] == "claimed"
-    w.decide(b)  # a new MFA sign-in works
+    w.decide(b)  # a new ticket works
 
 
 def test_m3_refused_validation_does_not_spend_the_step_up(w):
@@ -195,8 +198,11 @@ def test_m3_refused_validation_does_not_spend_the_step_up(w):
     c = w.claims("s-rev1")
     w.q.claim(c, tenant_id="t-a", item_id=iid)
     cl = {i: "pass" for i in checklist_ids("blueprint_draft")}
-    assert code(lambda: w.q.decide(c, tenant_id="t-a", item_id=iid, decision="approved", checklist={}, note="", current_content=BP)) == "RQ-009"
-    assert w.q.decide(c, tenant_id="t-a", item_id=iid, decision="approved", checklist=cl, note="", current_content=BP)["state"] == "approved"
+    t = w.ticket(c, iid, "approved", cl, "")
+    assert code(lambda: w.q.decide(c, tenant_id="t-a", item_id=iid, decision="approved", checklist={}, note="", current_content=BP,
+                                   step_up_ticket=t)) == "RQ-009"
+    assert w.q.decide(c, tenant_id="t-a", item_id=iid, decision="approved", checklist=cl, note="", current_content=BP,
+                      step_up_ticket=t)["state"] == "approved"
 
 
 # ---- M4 -------------------------------------------------------------------------------------------------------------

@@ -16,8 +16,9 @@ How it stays honest.
   missing item or a rolled-back log is RQ-011 (no approval, no evidence). Rolling back logs, heads and manifest
   together needs an external anchor (Q-481). No key, no queue (RQ-012): there is no unsealed or sha256 fallback.
 - Reviewers are verified staff-realm claims from the identity service (live token, active staff identity, current
-  session version, MFA, a fresh MFA step-up to claim and decide) with the role `team_reviewer` from an injected
-  resolver. Anything unexpected denies. A step-up is consumed by one decision. The reviewer must not be the author or
+  session version, MFA, a fresh MFA step-up to claim) with the role `team_reviewer` from an injected
+  resolver. Anything unexpected denies. A decision spends a single-use step-up ticket bound to the session, the
+  item and what is decided (SEC-026, ADR-0047 F2); claim and clear_hold still need a fresh MFA sign-in. The reviewer must not be the author or
   anyone in `involved` (requester, attester, signer, and the staff accounts the host says are linked to the author),
   nor a staff member linked to a customer person in it. `involved` only grows (resubmission unions); component
   requests and sign-offs need it non-empty; `linked_staff` is a required host input. At claim, decide and clear_hold
@@ -71,6 +72,7 @@ READER_ROLES = frozenset({"team_reviewer", "evidence_reader"})   # evidence_read
 HOLD_ROLES = frozenset({"team_reviewer", "hold_issuer"})         # hold_issuer: proposed service role for scanners (Q-490)
 EARLIEST, LATEST = 1_577_836_800, 4_102_444_800  # 2020-01-01 .. 2100-01-01
 MIN_CLAIM, MAX_CLAIM, DEFAULT_CLAIM = 60, 86_400, 1_800
+DECIDE_ACTION = "review.decide"  # the step-up action a decision ticket is bound to (SEC-026, ADR-0047 F2)
 _HERE = Path(__file__).parent
 _CHECKLISTS = json.loads((_HERE / "checklists.json").read_text(encoding="utf-8"))
 _LABELS = json.loads((_HERE / "labels.json").read_text(encoding="utf-8"))
@@ -100,6 +102,16 @@ def label_keys() -> set:
                    "review.state.invalid", "review.note", "review.stale_notice", "review.hold_notice", "review.evidence_notice"}
 
 
+def decision_digest(tenant_id, item_id, revision, content_dg, decision, checklist, note) -> str:
+    """SHA-256 (hex) of what the reviewer agrees to. Exact encoding: the compact JSON array
+    `["review.decision/v1", tenant_id, item_id, revision, content_digest, decision, [[id, verdict]...], note]`
+    (separators `,` and `:`, raw UTF-8, checklist pairs sorted by id, `revision` a JSON integer, `note` with
+    surrounding whitespace stripped); the hash is over the UTF-8 bytes. Pinned in test_rq_sec026_stepup.py."""
+    body = ["review.decision/v1", tenant_id, item_id, revision, content_dg, decision,
+            [[k, checklist[k]] for k in sorted(checklist)], note]
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 @dataclass
 class _Item:
     id: str
@@ -122,7 +134,9 @@ class _Item:
 
 class ReviewQueue:
     def __init__(self, identity, roles, *, integrity_key: bytes | None = None, integrity_keys: dict | None = None,
-                 key_id: str | None = None, claim_ttl: int = DEFAULT_CLAIM):
+                 key_id: str | None = None, claim_ttl: int = DEFAULT_CLAIM, step_up=None):
+        """`step_up` is `MfaService.redeem_step_up` (claims, ticket, action, target, digest). Without it every
+        decision is refused (RQ-003, fail closed)."""
         keys = {**({"k1": integrity_key} if integrity_key is not None else {}), **(integrity_keys or {})}
         if not keys or any(type(k) is not bytes or len(k) < 32 for k in keys.values()):
             raise ReviewError("RQ-012")
@@ -130,9 +144,9 @@ class ReviewQueue:
         if self._active not in keys or type(claim_ttl) is not int or not MIN_CLAIM <= claim_ttl <= MAX_CLAIM:
             raise ReviewError("RQ-012")
         self._keys, self._idn, self._roles, self._ttl = keys, identity, roles, claim_ttl
+        self._step_up = step_up
         self._logs: dict[str, list] = {}
         self._heads: dict[str, dict] = {}   # sealed per-item head: (seq, head seal), outside the log
-        self._used_stepups: dict = {}       # (subject, auth_time) -> item id; a step-up decides once (volatile, Q-483)
         self._manifest = self._seal({"schema": "1", "n": 0, "items": []}, b"review-manifest-seal")
 
     # ----- sealing -------------------------------------------------------------------------------------------
@@ -539,12 +553,15 @@ class ReviewQueue:
             return self._view(self._fold(item_id, t), at), ""
         return self._run("release", tenant_id, item_id, claims, go)
 
-    def decide(self, claims, *, tenant_id, item_id, decision, checklist, note, current_content) -> dict:
-        """Record one decision on the claimed item. `current_content` is what the host loaded from its own store. The
-        reviewer's step-up is spent by this decision: the next one needs a new MFA sign-in."""
+    def decide(self, claims, *, tenant_id, item_id, decision, checklist, note, current_content,
+               step_up_ticket=None) -> dict:
+        """Record one decision on the claimed item. `current_content` is what the host loaded from its own store.
+        `step_up_ticket` comes from `MfaService.step_up_for(claims, code, DECIDE_ACTION, item_id,
+        decision_digest(...))` over the item as shown (revision, content digest) and what is decided; it is spent
+        once, after every other check. A missing, reused, expired or otherwise bound ticket is RQ-003."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
-            who, linked = self._reviewer(claims, step_up=True)
+            who, linked = self._reviewer(claims, step_up=False)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -568,16 +585,26 @@ class ReviewQueue:
                     raise ReviewError("RQ-009", "failed_check")
             elif not text:
                 raise ReviewError("RQ-014", "required")
-            spent = (who, claims.auth_time)
-            if spent in self._used_stepups:
-                raise ReviewError("RQ-003", "stepup_used")
+            self._spend(claims, step_up_ticket, item_id,
+                        decision_digest(t, item_id, it.revision, it.digest, decision, checklist, text))
             nh = hashlib.sha256(text.encode("utf-8")).hexdigest()
             self._append(item_id, t, "decided", at, who, {"revision": it.revision, "content_digest": it.digest, "decision": decision,
                                                            "checklist": {k: checklist[k] for k in sorted(checklist)}, "note": text,
                                                            "note_sha256": nh, "note_len": len(text)})
-            self._used_stepups[spent] = item_id
             return self._view(self._fold(item_id, t), at), f"{decision} rev={it.revision} note_sha256={nh[:16]} note_len={len(text)}"
         return self._run("decide", tenant_id, item_id, claims, go)
+
+    def _spend(self, claims, ticket, item_id, digest) -> None:
+        """Redeem a ticket bound to DECIDE_ACTION, the item and the decision digest. No redeemer, a refusal, an error,
+        or any return but None is RQ-003 (fail closed)."""
+        try:
+            ok = self._step_up is not None and self._step_up(claims, ticket, DECIDE_ACTION, item_id, digest) is None
+        except IdentityError as e:
+            raise ReviewError("RQ-003", e.code) from None
+        except Exception:
+            raise ReviewError("RQ-003", "stepup") from None
+        if not ok:
+            raise ReviewError("RQ-003", "stepup")
 
     # ----- reads (verified staff only; items hold ids, digests and reviewer notes, never content) ---------------
     def get(self, claims, *, tenant_id, item_id) -> dict:

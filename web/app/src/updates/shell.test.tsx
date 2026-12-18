@@ -197,6 +197,16 @@ describe('surface reload', () => {
     update(feed, 'c1.a', 'inbox');
     expect(mounts).toBe(1);
   });
+  it('does not remount between a press and its click (focus leaves on the press)', () => {
+    const { feed } = mount('/inbox/');
+    act(() => pageButton().focus()); // keyboard focus, untouched
+    update(feed, 'c1.a', 'inbox'); // held for focus
+    act(() => {
+      pageButton().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      pageButton().blur(); // Safari: the press blurs, relatedTarget null
+    });
+    expect(mounts).toBe(1);
+  });
   it('applies a skipped update once focus leaves an untouched page', () => {
     const { feed } = mount('/inbox/');
     act(() => pageButton().focus());

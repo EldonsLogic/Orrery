@@ -141,7 +141,7 @@ export const surfaceOf = (pathname: string): Surface | null =>
 
 /**
  * The shell's page content. When the revision of the surface on screen changes, the screen is mounted again so it
- * reads its data afresh. Never while the user has typed or clicked on this page or has focus in it: that would lose
+ * reads its data afresh. Never while the user has typed, pressed or clicked on this page or has focus in it: that would lose
  * their work. An update skipped for focus alone is applied when focus leaves; on a page the user has typed or
  * clicked on, the next navigation reads afresh.
  */
@@ -181,7 +181,7 @@ export function SurfaceContent({ pathname, className, children }: { pathname: st
   }, [pathname, revision]);
 
   return (
-    <div key={generation} ref={box} className={className} onInputCapture={onTouched} onChangeCapture={onTouched} onClickCapture={onTouched} onBlur={onBlur}>
+    <div key={generation} ref={box} className={className} onInputCapture={onTouched} onChangeCapture={onTouched} onPointerDownCapture={onTouched} onClickCapture={onTouched} onBlur={onBlur}>
       {children}
     </div>
   );

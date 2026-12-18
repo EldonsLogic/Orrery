@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from change_engine.adapter import ChangeEngineAdapter, ChangeEngineHarness, HooksDisabled, make_harness
+from change_engine.adapter import ChangeEngineAdapter, ChangeEngineHarness, HooksDisabled, make_frappe_adapter, make_harness
 from change_engine.adapter import contracts_support as cs
 from change_engine.adapter.mapping import (
     bounded_site_lock_key,
@@ -425,6 +427,146 @@ class TestBpl012EngineAdapter(unittest.TestCase):
 
     def test_reading_a_site_stored_as_change_engine_leaves_it_unchanged(self):
         self._assert_reads_report_change_engine_and_keep_the_stored_column("change_engine")
+
+    @mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # ERP-027: the offline engine simulator needs dev or test
+    def _assert_rebuilt_row_and_copy_keep_the_stored_id(self, stored_id: str) -> None:
+        """ERP-044 finding 1: the operation store has lost its row and the tenant-database copy says `stored_id`. Every read
+        and a recovery sweep answer `change_engine`, while the rebuilt row and the copy keep saying `stored_id`."""
+        copy_target = {"adapter": stored_id, "versionSet": "set-example"}
+        current = {"adapter": "change_engine", "versionSet": "set-example"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = str(Path(tmpdir) / "adapter_state.sqlite")
+            adapter = make_frappe_adapter(simulated=True, test_hooks=True, db_path=db_file)
+            backend = adapter.frappe_backend
+            prov = adapter.call(
+                "provision_site",
+                _ctx(),
+                {
+                    "idempotencyKey": "prov_rebuild_0001",
+                    "engineTarget": current,
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                },
+            )
+            self.assertTrue(prov["ok"], prov)
+            backend.persist_site_state("t_alpha", {**backend.load_site_state("t_alpha"), "engine_target": copy_target})
+            adapter.store.conn.execute("DELETE FROM adapter_sites")  # the row is gone; only the copy remains
+            self.assertIsNone(adapter.store.get_site("t_alpha"))
+
+            def stored_row() -> dict:
+                return json.loads(adapter.store.conn.execute("SELECT engine_target_json FROM adapter_sites").fetchone()[0])
+
+            for step, (operation, target_of) in enumerate(
+                [
+                    ("site_status", lambda r: r["engineTarget"]),
+                    ("export_config", lambda r: r["export"]["engineTarget"]),
+                    ("health", None),
+                ]
+            ):
+                with self.subTest(operation=operation):
+                    res = adapter.call(operation, _ctx(), {})
+                    self.assertTrue(res["ok"], res)
+                    self.assertNotIn('"frappe"', json.dumps(res))
+                    if target_of is not None:
+                        self.assertEqual(target_of(res["result"]), current)
+                    self.assertEqual(stored_row(), copy_target)
+                    self.assertEqual(backend.load_site_state("t_alpha")["engine_target"], copy_target)
+            for sweep in range(2):
+                with self.subTest(sweep=sweep):
+                    adapter.recover_interrupted()
+                    self.assertEqual(stored_row(), copy_target)
+                    self.assertEqual(backend.load_site_state("t_alpha")["engine_target"], copy_target)
+            adapter.store.conn.close()
+
+    def test_rebuilding_a_missing_row_from_a_frappe_copy_saves_frappe_and_reports_change_engine(self):
+        self._assert_rebuilt_row_and_copy_keep_the_stored_id("frappe")
+
+    def test_rebuilding_a_missing_row_from_a_change_engine_copy_is_unchanged(self):
+        self._assert_rebuilt_row_and_copy_keep_the_stored_id("change_engine")
+
+    def test_replaying_an_outcome_stored_before_the_rename_reports_change_engine_and_keeps_the_bytes(self):
+        """ERP-044 finding 2: provision_site, apply, rollback and sync_members replay a stored outcome. The two that carry
+        an engine target report `change_engine` even when the stored text says `frappe`; stored bytes never change."""
+        current = {"adapter": "change_engine", "versionSet": "set-example"}
+        system = {"kind": "system", "id": "assignments"}
+        artifact, add_field = _make_initial_build(), _load_example("compiled-artifact-add-field.json")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = str(Path(tmpdir) / "adapter_state.sqlite")
+            adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            calls = [
+                ("provision_site", {
+                    "idempotencyKey": "prov_replay_00001",
+                    "engineTarget": current,
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                }),
+                ("apply", {
+                    "idempotencyKey": "apply_replay_0001",
+                    "artifact": artifact,
+                    "approvals": {"changeApproved": "01J00000000000000000000002"},
+                }),
+                ("apply", {
+                    "idempotencyKey": "apply_replay_0002",
+                    "artifact": add_field,
+                    "approvals": {"changeApproved": "01J00000000000000000000003"},
+                }),
+                ("rollback", {
+                    "idempotencyKey": "rollback_replay_01",
+                    "forwardArtifact": add_field,
+                    "reason": "owner_request",
+                    "approvals": {"rollbackApproved": "01J00000000000000000000021"},
+                }),
+                ("sync_members", {
+                    "idempotencyKey": "sync_replay_00001",
+                    "mode": "delta",
+                    "syncVersion": 1,
+                    "members": [{"memberRef": "m_aaaaaaaa", "status": "active", "roleIds": []}],
+                }),
+            ]
+            for operation, inp in calls:
+                if operation == "apply":
+                    plan = adapter.call("plan", _ctx(), {"artifact": inp["artifact"]})
+                    self.assertTrue(plan["ok"], plan)
+                    inp["planToken"] = plan["result"]["planToken"]
+                first = adapter.call(operation, _ctx(who=system if operation == "sync_members" else None), inp)
+                self.assertTrue(first["ok"], first)
+                self.assertEqual(first["result"].get("status", "applied"), "applied", first)
+                self.assertFalse(first["replayed"], operation)
+                self.assertNotIn('"frappe"', json.dumps(first))
+
+            def stored() -> dict[str, str]:
+                rows = adapter.store.conn.execute("SELECT idempotency_key, outcome_json FROM adapter_idempotency").fetchall()
+                return {r[0]: r[1] for r in rows}
+
+            # Make the stored outcomes look as they did before the rename.
+            for key, text in stored().items():
+                outcome = json.loads(text)
+                if "engineTarget" in outcome:
+                    outcome["engineTarget"]["adapter"] = "frappe"
+                if "site" in outcome:
+                    outcome["site"]["engineTarget"]["adapter"] = "frappe"
+                adapter.store.conn.execute(
+                    "UPDATE adapter_idempotency SET outcome_json = ? WHERE idempotency_key = ?", (json.dumps(outcome), key)
+                )
+            before = stored()
+            self.assertEqual(sum('"frappe"' in text for text in before.values()), 4, "provision, two applies, rollback")
+            self.assertNotIn("frappe", before["sync_replay_00001"])
+
+            for operation, inp in calls:
+                with self.subTest(operation=operation, key=inp["idempotencyKey"]):
+                    again = adapter.call(operation, _ctx(who=system if operation == "sync_members" else None), inp)
+                    self.assertTrue(again["ok"], again)
+                    self.assertTrue(again["replayed"])
+                    self.assertNotIn('"frappe"', json.dumps(again))
+                    result = again["result"]
+                    if operation == "provision_site":
+                        self.assertEqual(result["engineTarget"], current)
+                    elif operation in ("apply", "rollback"):
+                        self.assertEqual(result["site"]["engineTarget"], current)
+                    self.assertEqual(stored(), before)
+            adapter.store.conn.close()
 
     def test_provision_site_refuses_an_unknown_adapter_id(self):
         _, prov = self._provision("other_engine")

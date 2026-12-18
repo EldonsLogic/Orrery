@@ -45,6 +45,9 @@ def test_contract_text_names_every_refusal_and_the_carve_out():
                  "action is `export`", "`.export`", "`effects.export`", "only on R0 and R1", "section 4.5"):
         assert term in human, term
     assert "any `tainted` agent-class call at R1 or above" in S41
+    assert "a tainted `approval.decide` is refused outright for every caller, and no recorded approval lifts that" in S41
+    assert "a tainted `approval.decide` is refused outright" in S10
+    assert "For an agent-class caller only the runtime's signed run context lowers it" in S41
     assert "section 4.1" in S10 and "every agent-class call at R1 or above" in S10 and "export" in S10
 
 

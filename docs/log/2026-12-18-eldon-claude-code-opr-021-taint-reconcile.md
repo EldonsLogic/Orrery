@@ -20,6 +20,7 @@ Reconciled Tool API section 4.1 with section 10 per the Q-900 answer (option c, 
 
 ## Delegated tasks
 - Advisor (Opus) before the approach: confirmed scope, the R0 and R2 readings, the default wording and the README pin; no subagents.
+- Advisor (Opus) before done: scoped the request-body rule back to agent-class callers, and stated that a tainted `approval.decide` is refused outright with no recorded-approval escape (4.1, section 10, ADR-0132 items 1 and 3, test asserts).
 
 ## Tokens or cost
 Unknown.

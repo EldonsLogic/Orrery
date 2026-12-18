@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -566,6 +567,108 @@ class TestBpl012EngineAdapter(unittest.TestCase):
                     elif operation in ("apply", "rollback"):
                         self.assertEqual(result["site"]["engineTarget"], current)
                     self.assertEqual(stored(), before)
+            adapter.store.conn.close()
+
+    def _seed_pre_rename_pending_apply(self, adapter, inp: dict, operation: str = "apply") -> dict:
+        """Reserve `inp`'s key as a worker that began before the rename would have: a pending outcome whose
+        `site.engineTarget` says `frappe`, a live lease, the site lock taken. Returns the pending outcome."""
+        site = adapter.call("site_status", _ctx(), {})["result"]
+        artifact = inp.get("artifact") or inp["forwardArtifact"]
+        pending = {
+            "operationId": "op_pre_rename_0001",
+            "operation": operation,
+            "artifactId": artifact["artifactId"],
+            "status": "in_progress",
+            "stages": [{"stage": "acquire", "status": "done"}, {"stage": "inspect", "status": "running"}],
+            "steps": [{"seq": st["seq"], "status": "not_run"} for st in artifact["steps"]],
+            "postConditions": [],
+            "site": {**site, "engineTarget": {**site["engineTarget"], "adapter": "frappe"}, "state": "applying", "lockedBy": "op_pre_rename_0001"},
+        }
+        verdict, _ = adapter.store.acquire_operation(
+            "t_alpha", operation, inp["idempotencyKey"], cs.sha(inp), "op_pre_rename_0001", pending, {"revision": 1},
+            lock=True, lease_seconds=3900,
+        )
+        self.assertEqual(verdict, "acquired")
+        return pending
+
+    def _provisioned_adapter_and_apply_input(self, db_file: str) -> tuple:
+        adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+        prov = adapter.call(
+            "provision_site",
+            _ctx(),
+            {
+                "idempotencyKey": "prov_pending_0001",
+                "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
+                "countryPack": "sa",
+                "siteClass": "production",
+                "blueprintId": "example-trading-001",
+            },
+        )
+        self.assertTrue(prov["ok"], prov)
+        artifact = _make_initial_build()
+        plan = adapter.call("plan", _ctx(), {"artifact": artifact})
+        self.assertTrue(plan["ok"], plan)
+        inp = {
+            "idempotencyKey": "apply_pending_0001",
+            "artifact": artifact,
+            "planToken": plan["result"]["planToken"],
+            "approvals": {"changeApproved": "01J00000000000000000000002"},
+        }
+        return adapter, inp
+
+    def test_a_pending_outcome_with_a_live_lease_reports_change_engine_and_keeps_the_bytes(self):
+        """ERP-044 round 1, M1: the same key asked while a worker (one that began before the rename) still holds it answers
+        in_progress with the stored pending outcome; that outcome reports `change_engine` too, and the stored text is unchanged."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            adapter, inp = self._provisioned_adapter_and_apply_input(str(Path(tmpdir) / "adapter_state.sqlite"))
+            self._seed_pre_rename_pending_apply(adapter, inp)
+
+            def stored() -> list:
+                return adapter.store.conn.execute(
+                    "SELECT idempotency_key, outcome_json FROM adapter_idempotency WHERE idempotency_key = ?",
+                    (inp["idempotencyKey"],),
+                ).fetchall()
+
+            before = [tuple(r) for r in stored()]
+            self.assertIn('"frappe"', before[0][1])
+            res = adapter.call("apply", _ctx(), inp)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["result"]["status"], "in_progress", res)
+            self.assertNotIn('"frappe"', json.dumps(res))
+            self.assertEqual(res["result"]["site"]["engineTarget"]["adapter"], "change_engine")
+            self.assertEqual([tuple(r) for r in stored()], before)
+            adapter.store.conn.close()
+
+    def test_an_outcome_recovery_closed_from_a_pre_rename_pending_record_reports_change_engine(self):
+        """ERP-044 round 1, L1 and L2: a pending record from before the rename whose lease ran out is closed by recovery,
+        which copies `pend["site"]` (still `frappe`) into the final outcome. Both the replay and the lost-lease answer
+        report `change_engine`; the stored final outcome keeps what recovery wrote."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            adapter, inp = self._provisioned_adapter_and_apply_input(str(Path(tmpdir) / "adapter_state.sqlite"))
+            self._seed_pre_rename_pending_apply(adapter, inp)
+            adapter.store.clock = lambda: time.time() + 10_000_000  # the lease has run out
+            self.assertEqual(adapter.recover_interrupted(), 1)
+            row = adapter.store.conn.execute(
+                "SELECT outcome_json FROM adapter_idempotency WHERE idempotency_key = ?", (inp["idempotencyKey"],)
+            ).fetchone()
+            recorded = row[0]
+            self.assertEqual(json.loads(recorded)["status"], "recovery_required")
+            self.assertIn('"frappe"', recorded)
+
+            again = adapter.call("apply", _ctx(), inp)  # L2: replay of the recovered outcome
+            self.assertTrue(again["ok"] and again["replayed"], again)
+            self.assertEqual(again["result"]["status"], "recovery_required")
+            self.assertNotIn('"frappe"', json.dumps(again))
+            self.assertEqual(again["result"]["site"]["engineTarget"]["adapter"], "change_engine")
+
+            outcome, ok = adapter._lost_lease_outcome("t_alpha", "apply", inp)  # L1: the lost-lease answer
+            self.assertTrue(ok)
+            self.assertNotIn('"frappe"', json.dumps(outcome))
+            self.assertEqual(outcome["site"]["engineTarget"]["adapter"], "change_engine")
+            after = adapter.store.conn.execute(
+                "SELECT outcome_json FROM adapter_idempotency WHERE idempotency_key = ?", (inp["idempotencyKey"],)
+            ).fetchone()[0]
+            self.assertEqual(after, recorded)
             adapter.store.conn.close()
 
     def test_provision_site_refuses_an_unknown_adapter_id(self):

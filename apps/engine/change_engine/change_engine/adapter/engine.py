@@ -988,7 +988,7 @@ class ChangeEngineAdapter:
         if status == "in_progress":
             if op not in ("apply", "rollback"):  # the contract defines the in_progress outcome for apply and rollback only
                 raise AdapterError("concurrent_change", stage="acquire", retry_after_ms=1000)
-            return "in_progress", copy.deepcopy(info["outcome"])
+            return "in_progress", self._canonical_outcome(copy.deepcopy(info["outcome"]))
         if status == "replay":
             return status, self._canonical_outcome(copy.deepcopy(info))
         return status, (copy.deepcopy(info) if info is not None else None)
@@ -1059,7 +1059,7 @@ class ChangeEngineAdapter:
         found = self.store.idem_status(tenant, operation, inp["idempotencyKey"])
         if found is None:
             raise AdapterError("concurrent_change", stage="execute", retry_after_ms=1000)
-        return copy.deepcopy(found[1]), True
+        return self._canonical_outcome(copy.deepcopy(found[1])), True
 
     # ------------------------------------------------------------------ simple operations
     def _op_capabilities(self, context, inp, site, audit):

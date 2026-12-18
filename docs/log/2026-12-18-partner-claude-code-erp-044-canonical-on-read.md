@@ -55,3 +55,14 @@ Unknown.
 
 ## Next step
 Coordinator reviews (Tier 2, different model than Sonnet 5.5) and merges; then sets ERP-044.
+
+## Fix round 1 (review by Claude Fable 5.2 on head 066aa807)
+Builder Claude Sonnet 5.5, advisor Opus 5.5. The text above stays as written; this section corrects it.
+- Correction (L3): the "Files touched" counts above were off by one line on each file. At head 066aa807 the diff against main was `engine.py` +18/-1 and the tests +143/-1. After this round the diff against main is `engine.py` +20/-3 and the tests +246/-1 (this log is new).
+- Correction (M1): the line "a pre-rename pending outcome can reach a caller only after its lease expires" is wrong. A worker that began before the rename (a rolling deploy) can still hold the key with a live lease; a second caller with the same key then gets `in_progress` with the stored pending outcome. That path returned the stored outcome without `_canonical_outcome`, so it could say `frappe`.
+- M1 fixed in `adapter/engine.py:991` (`_acquire`, the `in_progress` return): `self._canonical_outcome(copy.deepcopy(info["outcome"]))`. Test `test_a_pending_outcome_with_a_live_lease_reports_change_engine_and_keeps_the_bytes` reserves a key with a pending outcome whose `site.engineTarget.adapter` is `frappe` and a live lease, asks the same key, and checks `in_progress`, `change_engine` in the answer and the stored text unchanged. It fails with the fix line reverted (checked once, restored, `cmp` identical).
+- L1 fixed in `adapter/engine.py` (`_lost_lease_outcome`, line 1062): the returned stored outcome goes through `_canonical_outcome`, like every other stored-outcome read.
+- L2 added: `test_an_outcome_recovery_closed_from_a_pre_rename_pending_record_reports_change_engine` seeds the same legacy pending record with an expired lease, runs `recover_interrupted` (which copies `pend["site"]` into the final outcome), then checks the replay and the lost-lease answer both say `change_engine` and the stored final outcome is unchanged. It fails with the `_acquire` replay line or the `_lost_lease_outcome` line reverted (each checked once, restored).
+- Tests: engine adapter files `test_bpl_012_engine_adapter.py` + `test_erp_046_component_binding.py`: 295 passed, 47 subtests; `services/blueprint/tests/adapter`: 385 passed.
+- Not checked: a real MariaDB or real engine site; other engine test files.
+- Advisor calls this round: 1 (total 2).

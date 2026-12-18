@@ -53,5 +53,10 @@
     "ar": "يلزم دور مخوّل لاعتماد حدود الائتمان لتعديل حد الائتمان.",
     "en": "A credit-authorising role is required to change a customer credit limit.",
     "review": "unreviewed"
+  },
+  "TRD-CONFLICT": {
+    "ar": "يوجد سجل مطابق بقيم مختلفة أو أكثر من سجل مطابق، ولم يُحفظ أي تغيير.",
+    "en": "A matching record exists with different values, or more than one matches; nothing was saved.",
+    "review": "unreviewed"
   }
 }

@@ -2,7 +2,8 @@
 
 Internal library only: the trusted host supplies its request-bound engine module.
 No RPC registration, role selection, site switching, commits or financial arithmetic.
-Each operation writes one document using normal native permission and validation hooks.
+Each operation writes at most one document using normal native permission and validation hooks.
+ERP-028 S1: create calls are keyed; a repeat returns the existing record, a differing one is refused.
 """
 from decimal import Decimal
 import re
@@ -34,6 +35,18 @@ def _number(value, *, percent=False, zero=False):
     if number < 0 or (number == 0 and not zero) or (percent and number > 100):
         raise TradingError('TRD-NUMBER', reason='outside_allowed_range')
     return value
+
+
+def _same(stored, expected):
+    """Compare a stored native value with the intended one; equality only, no arithmetic."""
+    if expected is None:
+        return not stored  # unset native fields read back as None, '' or 0
+    if isinstance(expected, Decimal):
+        try:
+            return Decimal(str(stored)) == expected  # native floats: 12.5 equals '12.50'
+        except ArithmeticError:
+            return False
+    return stored == expected
 
 
 _CREDIT_ROLES = frozenset({'Credit Controller', 'Accounts Manager', 'System Manager'})
@@ -89,16 +102,42 @@ class TradingPack:
     def _save(self, doc, *, create=False):
         self._context()
         doc.check_permission('create' if create else 'write')
-        saved = doc.insert() if create else doc.save()
-        return saved.name
+        if not create:
+            return doc.save().name
+        try:
+            return doc.insert().name
+        except self.engine.DuplicateEntryError:
+            # The unique name is held by a record this caller cannot list: refuse, nothing written.
+            raise TradingError('TRD-CONFLICT') from None
 
-    def _create(self, doctype, values, *, children=()):
+    def _existing(self, doctype, filters, expected):
+        """Return the one readable record with this key and these values, or None if absent.
+
+        The lookup keeps caller permissions, so records the caller cannot read look absent
+        (README known limit). Two matches or a differing match refuse without a write; the
+        conflict rule is refuse, pending the ERP-028 S2 ADR.
+        """
+        self._context()
+        rows = self.engine.get_list(doctype, filters=filters, fields=['name'], limit_page_length=2)
+        if not rows:
+            return None
+        if len(rows) > 1:
+            raise TradingError('TRD-CONFLICT')
+        doc = self._doc(doctype, rows[0].get('name'))
+        self._fields(doc, expected, write=False)
+        if not all(_same(doc.get(field), value) for field, value in expected.items()):
+            raise TradingError('TRD-CONFLICT')
+        return doc.name
+
+    def _create(self, doctype, values, key, expected, *, children=()):
+        """Create keyed; a repeat needs the same create and field rights as the first call."""
         doc = self.engine.new_doc(doctype)
         self._fields(doc, values)
         for child_doctype, child_fields in children:
             self._fields(doc, child_fields, doctype=child_doctype)
         doc.update(values)
-        return self._save(doc, create=True)
+        doc.check_permission('create')
+        return self._existing(doctype, key, expected) or self._save(doc, create=True)
 
     def _price_list(self, name):
         settings = self._doc('Selling Settings', 'Selling Settings')
@@ -116,22 +155,28 @@ class TradingPack:
         return self._save(doc)
 
     def create_price_list(self, name, currency):
-        """Create a selling-only list; duplicate handling remains engine-owned."""
+        """Create a selling-only list keyed by its native name, or return the same one."""
         self._doc('Currency', currency)
         # Native creation can set the default list; require permission for that setting too.
         settings = self._doc('Selling Settings', 'Selling Settings', 'write')
         self._fields(settings, ['selling_price_list'])
-        return self._create('Price List', dict(price_list_name=_text(name), currency=currency,
-                                               selling=1, buying=0, enabled=1))
+        values = dict(price_list_name=_text(name), currency=currency, selling=1, buying=0, enabled=1)
+        return self._create('Price List', values, [['price_list_name', '=', name]], values)
 
     def create_item_price(self, price_list, item, uom, rate):
-        """Create one explicit list price; engine hooks validate UOM and duplicate ranges."""
+        """Create one explicit list price keyed by list, item and UOM, or return the same one."""
         rate = _number(rate)
         price = self._price_list(price_list)
         self._doc('Item', item)
         self._doc('UOM', uom)
-        return self._create('Item Price', dict(price_list=price_list, item_code=item, uom=uom,
-                                               currency=price.get('currency'), price_list_rate=rate))
+        # valid_from is not part of the key: it defaults to the insert date natively.
+        key = [['price_list', '=', price_list], ['item_code', '=', item], ['uom', '=', uom]] + [
+            [field, 'is', 'not set'] for field in ('customer', 'supplier', 'batch_no')]
+        return self._create('Item Price', dict(
+            price_list=price_list, item_code=item, uom=uom,
+            currency=price.get('currency'), price_list_rate=rate), key, dict(
+            currency=price.get('currency'), price_list_rate=Decimal(rate),
+            valid_upto=None, packing_unit=None))
 
     def create_volume_discount(self, title, company, price_list, item, min_qty, discount):
         """Create a company/item/list scoped quantity discount with no executable condition."""
@@ -143,11 +188,21 @@ class TradingPack:
         self._doc('Item', item)
         if price.get('currency') != company_doc.get('default_currency'):
             raise TradingError('TRD-CURRENCY')
+        # One enabled Item Code selling rule per company, list and item: overlap precedence is
+        # not certified. Rules for all lists or for item groups or brands are not looked up.
+        title = _text(title)
+        key = [['company', '=', company], ['for_price_list', '=', price_list],
+               ['apply_on', '=', 'Item Code'], ['selling', '=', 1], ['disable', '=', 0],
+               ['Pricing Rule Item Code', 'item_code', '=', item]]
         return self._create('Pricing Rule', dict(
-            title=_text(title), company=company, currency=price.get('currency'),
+            title=title, company=company, currency=price.get('currency'),
             for_price_list=price_list, apply_on='Item Code', items=[{'item_code': item}],
-            selling=1, buying=0, price_or_product_discount='Price',
+            selling=1, buying=0, disable=0, price_or_product_discount='Price',
             rate_or_discount='Discount Percentage', min_qty=min_qty, discount_percentage=discount),
+            key, dict(title=title, currency=price.get('currency'), buying=0,
+                      price_or_product_discount='Price', rate_or_discount='Discount Percentage',
+                      min_qty=Decimal(min_qty), discount_percentage=Decimal(discount),
+                      condition=None, valid_upto=None),
             children=(('Pricing Rule Item Code', ('item_code',)),))
 
     def set_credit_limit(self, customer, company, limit):

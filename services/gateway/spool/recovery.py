@@ -156,6 +156,10 @@ def _verify(conn: sqlite3.Connection, ring: KeyRing, instance_id: str, stream: s
     bodies = {row["seq"]: _check_record_binding(row, instance_id, stream) for row in records}
     if stream == "preauth" and open_rows:
         raise _Fail("preauth_has_open_rows")
+    if stream == "preauth":  # section 2 and 5.1: classes ordinary, security and band only
+        for row in records:
+            if row["audit_class"] == "write_through":
+                raise _Fail(f"preauth_has_write_through:{row['seq']}")
 
     # Contiguity and head: retained rows are exactly (pruned_through, head_seq].
     seqs = [row["seq"] for row in records]

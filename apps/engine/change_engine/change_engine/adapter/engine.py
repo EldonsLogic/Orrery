@@ -610,6 +610,19 @@ class ChangeEngineAdapter:
             site.engine_target = {**site.engine_target, "adapter": ADAPTER_ID}
         return site
 
+    @staticmethod
+    def _canonical_outcome(outcome: Any) -> Any:
+        """ADR-0086: an outcome stored before the rename may name the legacy id in `engineTarget` (a provision_site outcome)
+        or in `site.engineTarget` (an apply or rollback outcome). A replay reports the canonical id on a copy; the stored
+        bytes are never rewritten by a read. A sync_members outcome has no engine target and passes through."""
+        if not isinstance(outcome, dict):
+            return outcome
+        for holder in (outcome, outcome.get("site")):
+            target = holder.get("engineTarget") if isinstance(holder, dict) else None
+            if isinstance(target, dict) and target.get("adapter") in LEGACY_ADAPTER_IDS:
+                holder["engineTarget"] = {**target, "adapter": ADAPTER_ID}
+        return outcome
+
     def _get_or_hydrate_site(self, tenant_id: str) -> SiteRecord | None:
         site = self._canonical_site(self.store.get_site(tenant_id))
         if site is not None or self.frappe_backend is None or tenant_id == "platform":
@@ -634,7 +647,9 @@ class ChangeEngineAdapter:
         site.sync_version = int(snap["sync_version"])
         site.config = copy.deepcopy(snap["config"])
         site.retained = copy.deepcopy(snap["retained"])
-        return self.store.hydrate_site(self._canonical_site(site))
+        # ADR-0086 item 3: a read only normalises in memory. Save the row as the copy holds it, then report the canonical
+        # id; the copy and the row keep agreeing, so the next recovery sweep has nothing to rewrite.
+        return self._canonical_site(self.store.hydrate_site(site))
 
     def set_site_state(self, tenant_id: str, state: str) -> None:
         self._need_hooks()
@@ -973,7 +988,9 @@ class ChangeEngineAdapter:
         if status == "in_progress":
             if op not in ("apply", "rollback"):  # the contract defines the in_progress outcome for apply and rollback only
                 raise AdapterError("concurrent_change", stage="acquire", retry_after_ms=1000)
-            return "in_progress", copy.deepcopy(info["outcome"])
+            return "in_progress", self._canonical_outcome(copy.deepcopy(info["outcome"]))
+        if status == "replay":
+            return status, self._canonical_outcome(copy.deepcopy(info))
         return status, (copy.deepcopy(info) if info is not None else None)
 
     def recover_interrupted(self) -> int:
@@ -1042,7 +1059,7 @@ class ChangeEngineAdapter:
         found = self.store.idem_status(tenant, operation, inp["idempotencyKey"])
         if found is None:
             raise AdapterError("concurrent_change", stage="execute", retry_after_ms=1000)
-        return copy.deepcopy(found[1]), True
+        return self._canonical_outcome(copy.deepcopy(found[1])), True
 
     # ------------------------------------------------------------------ simple operations
     def _op_capabilities(self, context, inp, site, audit):

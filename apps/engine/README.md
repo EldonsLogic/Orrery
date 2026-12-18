@@ -14,8 +14,8 @@ Planned apps
 | `components` | Certified components that need engine code (see [components/](../../components/README.md)) |
 
 Version pin: one consistent Frappe / ERPNext / HRMS version set pinned under ERP-001:
-- Frappe Framework: `v15.126.0` in the pinned base image; the source commit in that image is UNVERIFIED.
-- ERPNext: `v15.124.5` (image metadata reports commit `e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce`).
+- Frappe Framework: `v15.131.0` in the pinned base image (commit `60bcacf2d515f87b31365c9c236740c1d9d938bb`; the source tree in the image matched it when the image was refreshed, see the [INF-006 log](../../docs/log/2026-12-17-partner-claude-code-inf-006-image-refresh.md); pins in `infra/dev/docker/engine-pins.json`).
+- ERPNext: `v15.129.2` (commit `733286eba02fb866efff3165cac9ebc001bb9a90`; the source tree in the image matched it at the same refresh).
 - Frappe HRMS: `v15.64.8` (the build checks commit `186900a6e3db4e6f927f1ee20df745bbb082638a`).
 - Dev environment: [infra/dev/docker/](../../infra/dev/docker/README.md) (MariaDB 11.4, Redis 7.2.7-alpine BSD-3-Clause).
 

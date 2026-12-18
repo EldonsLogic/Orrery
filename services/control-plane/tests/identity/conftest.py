@@ -99,7 +99,7 @@ class World:
 
     def enable_step_up(self, pids=("p-owner", "p-acct")):
         """SEC-026 F2: a real MfaService with a TOTP factor for each of `pids`, wired
-        into `self.support`. Enrolment ends earlier sessions: take claims after this."""
+        into `self.support` and `self.idn`. Enrolment ends earlier sessions: take claims after this."""
         from mfa_helpers import MfaWorld
         self.mfa = MfaWorld(self)
         self.factor = {}
@@ -110,6 +110,7 @@ class World:
                                                 self.mfa.code(start.factor_id), claims=claims)
             self.factor[pid] = start.factor_id
         self.support = SupportGrantService(self.idn, step_up=self.mfa.svc.redeem_step_up)
+        self.idn.step_up_redeemer = self.mfa.svc.redeem_step_up
 
     def ticket(self, claims, grant_id, action="support.approve", digest=None, repo=None):
         """Mint a ticket for `claims` the way a client would: a fresh code, bound

@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 
 from components.compliance.country_pack.bundle import PackBundle, read_bundle
+from components.compliance.country_pack.loader import validate_pack
 from components.compliance.country_pack.record_verifier import (
     CODES, INDEX_DOMAIN, RECORD_DOMAIN, PackStoreRefusal, bundle_files, canonical_json, check_key, content_digest,
     is_digest, sha256_digest, verify_record)
@@ -28,9 +29,12 @@ from components.compliance.country_pack.trust_files import deployment_key_env, l
 PK_ACTIVE, PK_RETIRED, PK_REVOKED, PK_PROD = (bytes([n]) * 32 for n in (1, 2, 3, 4))
 D1, D2, D3 = ("sha256:" + c * 64 for c in "123")
 PACK = {"packId": "sa", "countryCode": "SA", "componentId": "country.sa", "version": "0.2.0"}
+# Step 10 validates pack.json: the synthetic sample pack under PACK's identity, not marked testOnly.
+SAMPLE_PACK = {**json.loads((Path(__file__).resolve().parent / "sample_packs" / "sa" / "0.1.0" / "pack.json")
+                            .read_text(encoding="utf-8")), **PACK, "testOnly": False}
 CERT = {"accountant": {"name": "Fictional Accountant One", "market": "SA", "signOffRef": "cert:sa:0.2.0:acct"},
         "founder": "eldon"}
-BUNDLE = PackBundle(Path("synthetic"), {"pack.json": json.dumps(PACK).encode(), "manifest.json": b'{"m": 1}\n',
+BUNDLE = PackBundle(Path("synthetic"), {"pack.json": json.dumps(SAMPLE_PACK).encode(), "manifest.json": b'{"m": 1}\n',
                                         "evidence.json": json.dumps({"certification": CERT, "e": "\u0633"},
                                                                     ensure_ascii=False).encode() + b"\n"}, {})
 FOUNDERS = {"eldonslogic": "eldon", "sayegh9": "partner"}
@@ -120,7 +124,8 @@ class VerifierCase(unittest.TestCase):
         return load_signers(directory=Path(self.tmp.name), founders=FOUNDERS)
 
     def verify(self, record=None, token=None, pin=None, entry=None, bundle=BUNDLE, trust=None, verifier=None,
-               index=None, names=None, signers=None, founders=FOUNDERS, assertion=None, now=NOW):
+               index=None, names=None, signers=None, founders=FOUNDERS, assertion=None, now=NOW,
+               site_class="test"):
         record = _record() if record is None else record
         pin = {**{k: record[k] for k in ("countryCode", "packId", "version", "contentDigest", "publishId")},
                **(pin or {})}
@@ -131,7 +136,7 @@ class VerifierCase(unittest.TestCase):
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
                              signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,
                              index=index, bundle=bundle, directory_names=names, signers=signers or self.signers,
-                             founders=founders, assertion_verifier=assertion, now=now)
+                             founders=founders, assertion_verifier=assertion, now=now, site_class=site_class)
 
     def refuses(self, code: str, **kwargs) -> PackStoreRefusal:
         with self.assertRaises(PackStoreRefusal) as ctx:
@@ -145,6 +150,10 @@ class VerifierCase(unittest.TestCase):
 
 
 class RecordVerifierTests(VerifierCase):
+    @classmethod
+    def setUpClass(cls) -> None:  # the pack schema and tz list are deployed code data, read once per process
+        validate_pack(SAMPLE_PACK)
+
     def test_valid_record_passes_and_reads_no_file(self) -> None:  # baseline; verify reads no file (threat T10)
         with mock.patch("builtins.open", side_effect=AssertionError("file read")), \
                 mock.patch("io.open", side_effect=AssertionError("file read")), \

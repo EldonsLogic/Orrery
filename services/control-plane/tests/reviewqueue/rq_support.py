@@ -2,10 +2,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # services/control-plane
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "identity"))  # mfa_helpers
 
 from identity import (AuditLog, IdentityService, InMemoryRepository, Realm, RealmConfig,  # noqa: E402
                       StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
-from reviewqueue import ReviewError, ReviewQueue, content_digest  # noqa: E402
+from mfa_helpers import MfaWorld  # noqa: E402
+from reviewqueue import ReviewError, ReviewQueue, checklist_ids, content_digest  # noqa: E402
+from reviewqueue.queue import DECIDE_ACTION, decision_digest  # noqa: E402
 
 T0 = 1_900_000_000
 KEY = b"k" * 32
@@ -54,6 +57,13 @@ class World:
             self.roles.map[s] = ("team_reviewer",)
         self.roles.map["s-hold"] = ("hold_issuer",)      # a scanner service (proposed role)
         self.roles.map["s-svc"] = ("evidence_reader",)   # BPL-020 (proposed role)
+        # SEC-026 F2: a real MfaService and a TOTP factor per reviewer; a decision spends a ticket
+        self.mfa, self.factor = MfaWorld(self), {}
+        for s in ("s-rev1", "s-rev2", "s-author", "s-linked"):
+            start = self.mfa.svc.begin_staff_bootstrap(s, self.mfa.bootstrap.issue(s), source="gw-1")
+            self.mfa.svc.confirm_totp_enrolment(Realm.STAFF, s, start.factor_id, self.mfa.code(start.factor_id))
+            self.factor[s] = start.factor_id
+        kw.setdefault("step_up", self.mfa.svc.redeem_step_up)
         self.q = ReviewQueue(self.idn, self.roles, integrity_key=KEY, **kw)
 
     def claims(self, sid, auth_age=0):
@@ -76,11 +86,22 @@ class World:
     def claim(self, iid, sid="s-rev1", tenant="t-a"):
         return self.q.claim(self.claims(sid), tenant_id=tenant, item_id=iid)
 
+    def ticket(self, claims, iid, decision, checklist, note, tenant="t-a", action=DECIDE_ACTION, content=BP):
+        """Mint a decision ticket the way a client would: a fresh code, bound to the item as stored and what is decided."""
+        self.clock.t += 30  # a new TOTP step, so each mint has an unused code
+        it = self.q._fold(iid, tenant)
+        dg = decision_digest(tenant, iid, it.revision, content_digest(content), decision, checklist, note.strip())
+        return self.mfa.svc.step_up_for(claims, self.mfa.code(self.factor[claims.subject]), action, iid, dg)
+
     def decide(self, iid, sid="s-rev1", decision="approved", tenant="t-a", content=BP, kind="blueprint_draft", note="ok", checklist=None):
-        from reviewqueue import checklist_ids
         cl = checklist if checklist is not None else {i: "pass" for i in checklist_ids(kind)}
-        return self.q.decide(self.claims(sid), tenant_id=tenant, item_id=iid, decision=decision, checklist=cl, note=note,
-                             current_content=content)
+        c = self.claims(sid)
+        try:
+            t = self.ticket(c, iid, decision, cl, note, tenant, content=content)
+        except Exception:
+            t = None  # no ticket can be minted (no factor, unknown item): the queue refuses it
+        return self.q.decide(c, tenant_id=tenant, item_id=iid, decision=decision, checklist=cl, note=note,
+                             current_content=content, step_up_ticket=t)
 
 
 def code(fn):

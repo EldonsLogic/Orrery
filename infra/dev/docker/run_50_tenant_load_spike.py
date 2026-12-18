@@ -18,7 +18,8 @@ The real cross-tenant check is `verify_tag_isolation`, run once after all waves:
 site's ToDo rows back with that site's own token and asserts each tag written for a site exists
 in that site and in no other. The SEC-004 live suite remains the authoritative isolation proof.
 
-All data created is synthetic (`load-001.localhost` .. `load-050.localhost`).
+All data created is synthetic: tenant ids `t_load_001` .. `t_load_050`, whose sites are their ADR-0099 1.2 labels
+(`t-load-001.localhost` .. `t-load-050.localhost`); ERP-039: the id is chosen first and a site is never parsed into one.
 Never logs or writes DB passwords, admin passwords, or API secrets.
 """
 from __future__ import annotations
@@ -82,20 +83,35 @@ def parse_concurrency_levels(raw: str) -> List[int]:
     return levels
 
 
-def site_names_for_count(count: int, prefix: str = "load") -> List[str]:
+def tenant_ids_for_count(count: int, prefix: str = "load") -> List[str]:
+    """ERP-039: the tenant ids `t_load_001`, `t_load_002`, ... chosen first; each is checked by the one id rule."""
     if count < 2 or count > 200:
         raise ValueError(f"Tenant count must be in [2, 200], got {count}")
-    if not re.fullmatch(r"[a-z0-9-]+", prefix):
-        raise ValueError(f"Invalid site prefix: {prefix!r}")
-    return [validate_site_name(f"{prefix}-{idx:03d}.localhost") for idx in range(1, count + 1)]
+    ids = [f"t_{prefix}_{idx:03d}" for idx in range(1, count + 1)]
+    for tenant_id in ids:
+        if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
+            raise ValueError(f"Invalid tenant id {tenant_id!r}")
+    return ids
 
 
-def tenant_id_for_site(site_name: str) -> str:
-    """`load-001.localhost` -> `t_load_001`; refuses a site whose id the ERP-039 rule refuses."""
-    tenant_id = "t_" + site_name.split(".", 1)[0].replace("-", "_")
-    if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
-        raise ValueError(f"Site {site_name!r} gives the invalid tenant id {tenant_id!r}")
-    return tenant_id
+def site_for_tenant_id(tenant_id: str) -> str:
+    """ADR-0099 1.2: the site of a tenant id is its host label plus `.localhost`. There is no reverse function (Q-311)."""
+    return validate_site_name(f"{_TENANT_ID_RULE.site_label(tenant_id)}.localhost")
+
+
+def site_names_for_count(count: int, prefix: str = "load") -> List[str]:
+    return [site_for_tenant_id(tenant_id) for tenant_id in tenant_ids_for_count(count, prefix)]
+
+
+def tenant_id_map_for_count(count: int, prefix: str = "load") -> Dict[str, str]:
+    """site -> tenant id, built from the ids (never by parsing a site)."""
+    return {site_for_tenant_id(tenant_id): tenant_id for tenant_id in tenant_ids_for_count(count, prefix)}
+
+
+def _require_label_form(site_name: str, tenant_id: str) -> None:
+    """ERP-039: a site handed to the bench must be the label of the tenant id it is given."""
+    if site_name != site_for_tenant_id(tenant_id):
+        raise ValueError(f"Site {site_name!r} is not the ADR-0099 1.2 label form of tenant id {tenant_id!r}")
 
 
 def db_name_for_site(site_name: str) -> str:
@@ -233,10 +249,12 @@ def _provision_template_site(
     project: str,
     compose_file: Path,
     site_name: str,
+    tenant_id: str,
     db_name: str,
     db_root_password: str,
     admin_password: str,
 ) -> Dict[str, Any]:
+    _require_label_form(site_name, tenant_id)
     db_password = secrets.token_urlsafe(24)
     script = (
         'site="$1"; db_name="$2"; tenant_id="$3"; '
@@ -261,7 +279,7 @@ def _provision_template_site(
         compose_file,
         "engine",
         "sh", "-ec", script, "erp002_template",
-        site_name, db_name, tenant_id_for_site(site_name),
+        site_name, db_name, tenant_id,
         env_overrides={
             "DB_ROOT_PASSWORD": db_root_password,
             "ADMIN_PASSWORD": admin_password,
@@ -316,14 +334,15 @@ def _clone_single_site(
     project: str,
     compose_file: Path,
     site_name: str,
+    tenant_id: str,
     db_name: str,
     db_root_password: str,
     dump_path: str = "/tmp/erp002_template.sql",
     skip_existing_db: bool = False,
 ) -> float:
+    _require_label_form(site_name, tenant_id)
     t0 = time.perf_counter()
     db_password = secrets.token_urlsafe(24)
-    tenant_id = tenant_id_for_site(site_name)
 
     already_populated = False
     if skip_existing_db:
@@ -841,7 +860,8 @@ def run_spike(
     cleanup_sites: bool = False,
 ) -> Dict[str, Any]:
     validate_project_name(project)
-    sites = site_names_for_count(tenant_count)
+    tenant_of = tenant_id_map_for_count(tenant_count)  # ERP-039: site -> id, built from the ids
+    sites = list(tenant_of)
     end_idx = tenant_count if site_end is None else site_end
     if site_start < 1 or end_idx > tenant_count or site_start > end_idx:
         raise ValueError(f"Invalid site range {site_start}:{end_idx} for {tenant_count} tenants")
@@ -871,7 +891,7 @@ def run_spike(
         else:
             print(f"[ERP-002] Provisioning cold template site {template_site}...", file=sys.stderr, flush=True)
             tpl_info = _provision_template_site(
-                project, compose_file, template_site, template_db, db_root_password, admin_password
+                project, compose_file, template_site, tenant_of[template_site], template_db, db_root_password, admin_password
             )
             print(f"[ERP-002] Template {template_site} ready in {tpl_info['cold_provision_seconds']}s", file=sys.stderr, flush=True)
 
@@ -891,6 +911,7 @@ def run_spike(
                         project,
                         compose_file,
                         s,
+                        tenant_of[s],
                         db_name_for_site(s),
                         db_root_password,
                         dump_info["dump_path"],

@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useSession } from '../components/shell/SessionProvider';
@@ -59,6 +59,8 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
   const backoff = useRef({ cursor: null as string | null, quick: 0 });
 
   useEffect(() => {
+    // Read marks belong to one identity: keep no objects of the previous one.
+    setRead((r) => (r.size ? new Set() : r));
     if (!identity) return;
     backoff.current = { cursor: null, quick: 0 };
     client.connect();
@@ -121,7 +123,7 @@ export function UnreadLink() {
   const n = formatNumber(locale, count, 'latn');
   const text = t('unread', { count, n });
   return (
-    <Link href="/home/" className={styles.shellLink} aria-label={`${t('title')} ${text}`} data-testid="shell-unread">
+    <Link href="/home/" className={styles.shellLink} aria-label={t('unreadLink', { title: t('title'), text, n })} data-testid="shell-unread">
       <Badge tone="warning">
         <span className={styles.shellText}>{text}</span>
         <span className={styles.shellNumber}>{n}</span>
@@ -139,32 +141,47 @@ export const surfaceOf = (pathname: string): Surface | null =>
 
 /**
  * The shell's page content. When the revision of the surface on screen changes, the screen is mounted again so it
- * reads its data afresh. Never while the user has typed on this page or has focus in it: that would lose their work.
+ * reads its data afresh. Never while the user has typed or clicked on this page or has focus in it: that would lose
+ * their work. An update skipped for focus alone is applied when focus leaves; on a page the user has typed or
+ * clicked on, the next navigation reads afresh.
  */
 export function SurfaceContent({ pathname, className, children }: { pathname: string; className?: string; children: ReactNode }) {
   const feed = useContext(UpdatesContext);
   const surface = surfaceOf(pathname);
   const revision = surface && feed ? feed.state.revisions[surface] : 0;
   const box = useRef<HTMLDivElement>(null);
-  const typed = useRef(false);
+  const touched = useRef(false);
+  const pending = useRef(false);
   const seen = useRef({ pathname, revision });
   const [generation, setGeneration] = useState(0);
-  const onTyped = () => void (typed.current = true);
+  const onTouched = () => void (touched.current = true);
+  // Focus moving within the page, or the window losing focus, is not leaving it.
+  const onBlur = (e: FocusEvent) => {
+    if (!pending.current || touched.current || box.current?.contains(e.relatedTarget) || document.activeElement === e.target) return;
+    pending.current = false;
+    setGeneration((g) => g + 1);
+  };
 
   useEffect(() => {
     const last = seen.current;
     seen.current = { pathname, revision };
     if (last.pathname !== pathname) {
-      typed.current = false; // a new page loads its own data
+      touched.current = false; // a new page loads its own data
+      pending.current = false;
       return;
     }
     // A lower number is a new client starting again, not news: the screen already has what it read.
-    if (revision <= last.revision || typed.current || box.current?.contains(document.activeElement)) return;
+    if (revision <= last.revision) return;
+    if (touched.current || box.current?.contains(document.activeElement)) {
+      pending.current = true;
+      return;
+    }
+    pending.current = false;
     setGeneration((g) => g + 1);
   }, [pathname, revision]);
 
   return (
-    <div key={generation} ref={box} className={className} onInputCapture={onTyped} onChangeCapture={onTyped}>
+    <div key={generation} ref={box} className={className} onInputCapture={onTouched} onChangeCapture={onTouched} onClickCapture={onTouched} onBlur={onBlur}>
       {children}
     </div>
   );

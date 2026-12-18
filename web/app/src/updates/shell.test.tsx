@@ -6,7 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { messages } from '../i18n';
 import { Providers } from '../components/Providers';
 import { AppShell } from '../components/shell/AppShell';
-import { SessionProvider } from '../components/shell/SessionProvider';
+import { SessionProvider, useSession } from '../components/shell/SessionProvider';
+import { fixtureSession, type SessionState } from '../lib/session';
 import { createFakeFeed, live, note, started } from './fake';
 import { LiveUpdates, surfaceOf } from './LiveUpdates';
 import type { Surface } from './wire';
@@ -26,7 +27,9 @@ afterEach(() => {
 });
 
 let mounts = 0;
+let switchWorkspace: (tenantId: string) => Promise<void>;
 function Page() {
+  switchWorkspace = useSession().switchWorkspace;
   useEffect(() => void (mounts += 1), []);
   return (
     <>
@@ -36,7 +39,7 @@ function Page() {
   );
 }
 
-const mount = (path: string, list = false, fixture = false) => {
+const mount = (path: string, list = false, fixture = false, session?: SessionState) => {
   route.path = path;
   mounts = 0;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
@@ -49,7 +52,7 @@ const mount = (path: string, list = false, fixture = false) => {
     act(() =>
       root!.render(
         <Providers>
-          <SessionProvider>
+          <SessionProvider initial={session}>
             <AppShell updatesPort={port}>
               <Page />
               {list ? <LiveUpdates /> : null}
@@ -83,7 +86,7 @@ describe('shell unread badge', () => {
       feed.emit(note('n1', 'c1.a'));
       feed.emit(note('n2', 'c1.b'));
     });
-    expect(badge()!.getAttribute('aria-label')).toBe(`${messages.ar.notifications.title} إشعاران غير مقروءين`);
+    expect(badge()!.getAttribute('aria-label')).toBe(`${messages.ar.notifications.title}: إشعاران غير مقروءين (2)`);
     expect(badge()!.getAttribute('href')).toMatch(/^\/home\/?$/);
   });
   it('shares one stream with the list, and mark all as read clears it', () => {
@@ -93,6 +96,26 @@ describe('shell unread badge', () => {
     expect(badge()).not.toBeNull();
     const markRead = [...host!.querySelectorAll('button')].find((b) => b.textContent === messages.ar.notifications.markRead)!;
     act(() => markRead.click());
+    expect(badge()).toBeNull();
+  });
+  it('is cleared when the workspace changes', async () => {
+    const { feed } = mount('/home/');
+    act(() => feed.emit(note('n1', 'c1.a')));
+    expect(badge()).not.toBeNull();
+    await act(() => switchWorkspace('tenant-fixture-b'));
+    expect(feed.requests).toHaveLength(2);
+    expect(badge()).toBeNull();
+  });
+  it('is cleared when access ends', () => {
+    const { feed } = mount('/home/');
+    act(() => feed.emit(note('n1', 'c1.a')));
+    expect(badge()).not.toBeNull();
+    act(() => feed.end('denied'));
+    expect(badge()).toBeNull();
+  });
+  it('opens no stream without a workspace', () => {
+    const { feed } = mount('/home/', false, false, { ...fixtureSession, memberships: [] } as SessionState);
+    expect(feed.requests).toHaveLength(0);
     expect(badge()).toBeNull();
   });
   it('keeps the stream and the count across navigation', () => {
@@ -166,5 +189,42 @@ describe('surface reload', () => {
     update(feed, 'c1.a', 'inbox');
     expect(mounts).toBe(1);
     expect(document.activeElement).toBe(button);
+  });
+  const pageButton = () => [...host!.querySelectorAll('button')].find((b) => b.textContent === 'page')!;
+  it('keeps what the user set by clicking, though focus has left (Safari does not focus a clicked button)', () => {
+    const { feed } = mount('/inbox/');
+    act(() => pageButton().click());
+    update(feed, 'c1.a', 'inbox');
+    expect(mounts).toBe(1);
+  });
+  it('applies a skipped update once focus leaves an untouched page', () => {
+    const { feed } = mount('/inbox/');
+    act(() => pageButton().focus());
+    update(feed, 'c1.a', 'inbox');
+    act(() => host!.querySelector('input')!.focus());
+    expect(mounts).toBe(1); // focus is still in the page
+    act(() => host!.querySelector('input')!.blur());
+    expect(mounts).toBe(2);
+  });
+  it('does not apply it on blur to a page the user has touched', () => {
+    const { feed } = mount('/inbox/');
+    act(() => {
+      pageButton().focus();
+      pageButton().click();
+    });
+    update(feed, 'c1.a', 'inbox');
+    act(() => pageButton().blur());
+    expect(mounts).toBe(1);
+  });
+  it('drops a skipped update when the user navigates', () => {
+    const { feed, go } = mount('/inbox/');
+    act(() => pageButton().focus());
+    update(feed, 'c1.a', 'inbox');
+    go('/projects/');
+    act(() => {
+      pageButton().focus();
+      pageButton().blur();
+    });
+    expect(mounts).toBe(1);
   });
 });

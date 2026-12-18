@@ -84,6 +84,7 @@ def test_contract_text_names_every_refusal_and_the_carve_out():
 def test_human_false_comes_only_from_server_side_thread_state():
     assert "only from the authenticated runtime's server-side taint state for the session thread" in S41
     assert "never from a browser, client or request-body field" in S41
+    assert ("The gateway honours `tainted: false` on a human call only when the request carries the chat runtime's authenticated service identity (mutual TLS or a signed service token) together with the forwarded user session; a human call without that identity, or whose service identity fails to verify, is treated as `tainted: true`.") in S41
     assert "Thread taint does not clear on a later turn" in S41 and "PI-009" in S41
 
 

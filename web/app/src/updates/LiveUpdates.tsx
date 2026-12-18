@@ -158,7 +158,8 @@ export function SurfaceContent({ pathname, className, children }: { pathname: st
       typed.current = false; // a new page loads its own data
       return;
     }
-    if (last.revision === revision || typed.current || box.current?.contains(document.activeElement)) return;
+    // A lower number is a new client starting again, not news: the screen already has what it read.
+    if (revision <= last.revision || typed.current || box.current?.contains(document.activeElement)) return;
     setGeneration((g) => g + 1);
   }, [pathname, revision]);
 

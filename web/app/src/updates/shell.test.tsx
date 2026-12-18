@@ -36,7 +36,7 @@ function Page() {
   );
 }
 
-const mount = (path: string, list = false) => {
+const mount = (path: string, list = false, fixture = false) => {
   route.path = path;
   mounts = 0;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
@@ -44,12 +44,13 @@ const mount = (path: string, list = false) => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  let port: typeof feed | undefined = fixture ? undefined : feed;
   const render = () =>
     act(() =>
       root!.render(
         <Providers>
           <SessionProvider>
-            <AppShell updatesPort={feed}>
+            <AppShell updatesPort={port}>
               <Page />
               {list ? <LiveUpdates /> : null}
             </AppShell>
@@ -63,7 +64,13 @@ const mount = (path: string, list = false) => {
     route.path = next;
     render();
   };
-  return { feed, go };
+  const replace = () => {
+    port = createFakeFeed();
+    render();
+    act(() => port!.emit(started()));
+    return port;
+  };
+  return { feed, go, replace };
 };
 const badge = () => host!.querySelector<HTMLAnchorElement>('header [data-testid="shell-unread"]');
 const update = (feed: ReturnType<typeof createFakeFeed>, cursor: string, surface: Surface) => act(() => feed.emit(live(cursor, surface)));
@@ -112,6 +119,21 @@ describe('surface reload', () => {
     expect(mounts).toBe(2);
     update(feed, 'c1.b', surface);
     expect(mounts).toBe(3);
+  });
+  it('does not mount again when a new client starts from nothing', () => {
+    const { feed, replace } = mount('/projects/');
+    update(feed, 'c1.a', 'board');
+    expect(mounts).toBe(2);
+    const next = replace();
+    expect(mounts).toBe(2);
+    update(next, 'c1.b', 'board');
+    expect(mounts).toBe(3);
+  });
+  it('leaves the fixture default alone: no screen is mounted again', async () => {
+    mount('/projects/', false, true);
+    await act(async () => {});
+    expect(badge()).not.toBeNull();
+    expect(mounts).toBe(1);
   });
   it('leaves the screen alone for another surface or an unmapped route', () => {
     const { feed, go } = mount('/inbox/');

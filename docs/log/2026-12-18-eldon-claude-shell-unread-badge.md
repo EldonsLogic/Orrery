@@ -18,11 +18,12 @@ Every shell screen shows the unread badge from one stream per tab, and the inbox
 - Reload is a remount of the screen, skipped while the user has typed on the page or has focus in it. A skipped update is not replayed; the screen reads afresh on the next revision or navigation.
 - Only /inbox (inbox) and /projects (board) are mapped. There is no HR screen. The screens still read fixtures, so a remount shows the same data until they read a port.
 - On phones the badge shows the number only; the accessible name carries the full existing string.
+- A revision that goes down (new client) is not news; the default fixture port replays no live.update, so flag off mounts nothing again.
 - No new strings.
 
 ## Checks
-- vitest 89 files, 1445 tests pass; node --test scripts/*.test.mjs 253 pass; typecheck, lint and app build pass.
-- Screenshots viewed: inbox Arabic dark, inbox Arabic light at 375px, home English light.
+- vitest 89 files, 1447 tests pass; node --test scripts/*.test.mjs 253 pass; typecheck, lint and app build pass.
+- Screenshots viewed: inbox Arabic dark, inbox Arabic light at 375px, home English light, inbox English and Arabic light at 800px.
 
 ## Tokens or cost
 Unknown.

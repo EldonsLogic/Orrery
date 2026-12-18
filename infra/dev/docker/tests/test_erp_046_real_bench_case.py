@@ -46,6 +46,7 @@ def _stub_helpers() -> dict:
 
     class Case(unittest.TestCase):
         _run_tag, _site, _sites_path = "abcd1234", "bench.localhost", "."
+        _site_tenant_id = classmethod(bench.RealBenchTestCase._site_tenant_id.__func__)  # ERP-039: the real helper
 
     return {
         "module": bench,
@@ -97,11 +98,12 @@ class TestRunnerWiring(unittest.TestCase):
 
         with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=fake_compose), \
              mock.patch("sys.stdout", new_callable=io.StringIO):
-            rc = run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "ce005-x.localhost")
+            rc = run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "t-ce005-x.localhost", "t_ce005_x")
         self.assertEqual(rc, 0)
         (args, kwargs), = calls
         self.assertIn("CE_SEC_005_REAL_BENCH=1", args)
-        self.assertIn("CE_SEC_005_SITE=ce005-x.localhost", args)
+        self.assertIn("CE_SEC_005_SITE=t-ce005-x.localhost", args)
+        self.assertIn("CE_SEC_005_TENANT_ID=t_ce005_x", args)  # ERP-039: the site_map key is the site's own id
         self.assertIn(run_real_bench_ci.ERP046_CASE_PY, args)
         self.assertEqual(kwargs["timeout"], run_real_bench_ci.ERP046_TEST_TIMEOUT)
 
@@ -111,13 +113,13 @@ class TestRunnerWiring(unittest.TestCase):
                  mock.patch.object(run_real_bench_ci, "_run_compose",
                                    return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=stderr)), \
                  mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", new_callable=io.StringIO):
-                self.assertNotEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 0)
+                self.assertNotEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "t-s-aaa.localhost", "t_s_aaa"), 0)
 
     def test_a_timeout_fails_the_case_and_does_not_stop_the_run(self) -> None:
         boom = subprocess.TimeoutExpired("docker", 1)
         with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=boom), \
              mock.patch("sys.stderr", new_callable=io.StringIO) as err, mock.patch("sys.stdout", new_callable=io.StringIO):
-            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 1)
+            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "t-s-aaa.localhost", "t_s_aaa"), 1)
         self.assertIn("timed out", err.getvalue())
 
     def test_a_timeout_also_stops_the_case_process_inside_the_container(self) -> None:
@@ -131,7 +133,7 @@ class TestRunnerWiring(unittest.TestCase):
 
         with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=fake_compose), \
              mock.patch("sys.stderr", new_callable=io.StringIO), mock.patch("sys.stdout", new_callable=io.StringIO):
-            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 1)
+            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "t-s-aaa.localhost", "t_s_aaa"), 1)
         self.assertEqual(len(calls), 2)
         self.assertIn(run_real_bench_ci.ERP046_KILL_PY, calls[1])
 
@@ -178,7 +180,7 @@ class TestRunnerWiring(unittest.TestCase):
         with mock.patch.object(run_real_bench_ci, "_run_compose",
                                return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Ran 6 tests\nFAILED")), \
              mock.patch("sys.stderr", new_callable=io.StringIO), mock.patch("sys.stdout", new_callable=io.StringIO):
-            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "s.localhost"), 1)
+            self.assertEqual(run_real_bench_ci._run_erp046_case("p", Path("c.yml"), {}, "t-s-aaa.localhost", "t_s_aaa"), 1)
 
     def test_the_case_has_its_own_phase_limit(self) -> None:
         self.assertEqual(dict(run_real_bench_ci.PHASES)["erp-046 component-level case"], run_real_bench_ci.ERP046_TEST_TIMEOUT)

@@ -202,3 +202,14 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(render(locale, <Thread allowed id="nope" />)).toContain(t.notFound);
   });
 });
+
+describe('inbox list layout (WEB-029)', () => {
+  it.each(['en', 'ar'] as const)('keeps both notices in the page header and one heading (%s)', (locale) => {
+    const html = render(locale, <ConversationList allowed rows={conversations} />);
+    const header = html.match(/<header[^>]*>(.*?)<\/header>/s)?.[1] ?? '';
+    const t = (locale === 'ar' ? ar : en).inbox;
+    expect(header).toContain(t.sampleNotice);
+    expect(header).toContain(t.instagram);
+    expect(header.match(/<h1/g)).toHaveLength(1);
+  });
+});

@@ -12,9 +12,9 @@ without a usable `SEC004_CONTEXT`, setUpClass fails closed instead of skipping.
 Known leaks are `unittest.expectedFailure` tracked by plan rows and `docs/risks.md`; once a
 leak is fixed, unittest reports `unexpected success` as a loud failure so the marker must be
 removed. The Redis auth leak (INF-015 / R-033) and the RQ Job prefix-matching leak (SEC-021 /
-R-032, exact `<site>::` override in the change_engine app) are fixed and now plain checks. One
-known leak is open and has no test here yet: the pinned RQ Worker view also matches the site name
-without `::` (upstream `rq_worker.py:90`); its fix and its marker are the next SEC-021 slice.
+R-032, exact `<site>::` override in the change_engine app) are fixed and now plain checks. So is the
+RQ Worker running-job leak (SEC-021 slice 2a): the pinned RQ Worker view matched the site name without
+`::` (upstream `rq_worker.py:90`); `rq_worker_controller.py` re-checks it exactly (`PrefixTwinWorkerLeak`).
 Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
 
 The bench serves HTTP through `infra/dev/docker/isolation/raw_engine_wsgi.py`, which drops the
@@ -1299,6 +1299,75 @@ class PrefixTwinJobLeak(LiveBench):
                     self.assertEqual(json.loads(read[1])["message"][name], f"sec021-ok-{todo}")
 
                 with_field(actor, sid, "'sec021-ok-' + doc.name", answered)
+
+
+class PrefixTwinWorkerLeak(LiveBench):
+    """SEC-021 slice 2a (R-032): site `x` must not read the running job id of site `x.sa` on an RQ Worker row.
+
+    Workers are shared by the bench, so both sites list the same workers; only `current_job_id` is per site. The
+    pinned upstream kept it when it started with the site name without `::`. T runs a sleeping job; while T reads
+    it on a worker (positive control, before and after A's reads, so a job that ended early is inconclusive, never
+    a pass), A's list and single read of that worker must not carry its id."""
+
+    SLEEP = 30
+    FIELDS = json.dumps(["name", "current_job_id"])
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        name = f"sec021-worker-{uuid.uuid4().hex[:10]}"
+        kwargs = {"method": "frappe.utils.background_jobs.test_job", "queue": "short", "job_id": name,
+                  "enqueue_after_commit": True, "s": cls.SLEEP}
+        res = cls.bench(cls.T["site"], "execute", "frappe.enqueue", "--kwargs", repr(kwargs))
+        if res.returncode != 0:
+            raise RuntimeError(f"enqueue on {cls.T['site']} failed: {res.stderr[-2000:]}")
+        cls.job_t = f"{cls.T['site']}::{name}"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            cls.busy = cls.workers_running(cls.T, cls.sid_t, cls.job_t)
+            if cls.busy:
+                return
+            time.sleep(0.5)
+        raise RuntimeError(f"positive control failed: no worker ran {cls.job_t} as seen by its own site")
+
+    @classmethod
+    def tearDownClass(cls):
+        # One worker serves every queue: wait for the sleeping job, so later job waits do not starve.
+        deadline = time.time() + cls.SLEEP + 60
+        while time.time() < deadline and cls.workers_running(cls.T, cls.sid_t, cls.job_t):
+            time.sleep(1)
+        super().tearDownClass()
+
+    @classmethod
+    def worker_rows(cls, tenant, sid):
+        path = "/api/resource/RQ%20Worker?" + urlencode({"fields": cls.FIELDS, "limit_page_length": 1000})
+        status, body, _ = cls.http("GET", path, tenant["site"], sid=sid)
+        if status != 200:
+            raise RuntimeError(f"RQ Worker list on {tenant['site']} answered HTTP {status}")
+        return json.loads(body)["data"], body
+
+    @classmethod
+    def workers_running(cls, tenant, sid, job_id):
+        return [row["name"] for row in cls.worker_rows(tenant, sid)[0] if row.get("current_job_id") == job_id]
+
+    def worker_path(self, name):
+        return f"/api/resource/RQ%20Worker/{quote(name, safe='')}"
+
+    def test_prefix_twin_running_job_invisible_to_a(self):
+        self.assertTrue(self.T["site"].startswith(self.A["site"]))  # upstream's check matched T's ids from A
+        rows, body = self.worker_rows(self.A, self.sid_a)
+        self.assertLessEqual(set(self.busy), {row["name"] for row in rows}, "A lists the shared workers")
+        self.assertNotIn(self.job_t.encode(), body, "twin-site running job id in A's RQ Worker list")
+        for name in self.busy:
+            with self.subTest(worker=name):
+                status, one, _ = self.http("GET", self.worker_path(name), self.A["site"], sid=self.sid_a)
+                self.assertEqual(status, 200)
+                self.assertIsNone(json.loads(one)["data"].get("current_job_id"))
+                self.assertNotIn(self.job_t.encode(), one, "twin-site running job id in A's RQ Worker read")
+                mine = self.http("GET", self.worker_path(name), self.T["site"], sid=self.sid_t)
+                self.assertEqual(json.loads(mine[1])["data"].get("current_job_id"), self.job_t)  # T's own read
+        self.assertTrue(self.workers_running(self.T, self.sid_t, self.job_t),
+                        "inconclusive: T's job ended before A's reads were checked")
 
 
 if __name__ == "__main__":

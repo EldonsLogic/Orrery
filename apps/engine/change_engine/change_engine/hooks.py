@@ -64,9 +64,11 @@ after_request = ["change_engine.rq_job_controller.end_unanswered_request"]
 # SEC-021 / R-032: the background job list, count, single read and failed-job cleanup match only this
 # site's exact `<site>::` job ids (upstream matched any id starting with the site name).
 # Round 7: a Scheduled Job Type runs only a method registered in `scheduler_events` (any importable function before).
+# Slice 2a: an RQ Worker row shows its running job only when that job id is this site's exact `<site>::` id.
 override_doctype_class = {
     "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
     "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
+    "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",
 }
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",

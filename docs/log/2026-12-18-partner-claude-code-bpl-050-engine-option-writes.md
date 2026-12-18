@@ -74,3 +74,43 @@ BPL-050 slice 2b:
 - in engine.py: plan-time inspection of option steps, adding `ENGINE_OPTION_KINDS` to the adapter's production lock, and the stale comment;
 - contract and artifact 0.2.0 (Eldon);
 - lifting the dev-and-test gate after the bench proof.
+
+## Fix round (Eldon review 2026-12-18)
+Eldon's review on head `3955dba` asked for changes: H1, M1, L1 to L3. Coordinator Claude Opus 5.5, advisor Opus 5.5. This round ran on Claude Opus 5.5.
+
+- **H1, fixed with Eldon's option (b), engine only.** The problem: removing one option applied on the engine, but the rollback failed. On the engine adapter, `_evaluate` in engine.py now reads the forward's inverse. A forward is refused at plan, preview and apply (`blocked`, `definition_conflict`) when its inverse holds an `option.add` with no later `option.reorder` of the same list. That is the shape the compiler gives for a single removal.
+  - The refusal names the forward option step on that list. If no forward step is on that list, it names the first step. It fails closed: an inverse whose steps cannot be read also blocks.
+  - The rule lives in a new helper, `option_lists_without_reorder` in frappe_backend.py. `_check_option_reorders` now uses it and stays as the second line at prepare.
+  - The in-memory adapter is not affected.
+  - The compiler shape was checked read-only with a scratch script outside the repo (`customer.customer_type`, removing the first, middle and last value). It gave forward `[option.quarantine]` and inverse `[option.add]`, matching the review.
+  - Follow-up: option (a), the compiler fix in `services/blueprint/` (Eldon's lane). It derives `option.reorder` in both directions for every option membership change; contract 9.3 may need new wording. That fix lifts this refusal. Until then, an option removal cannot be applied on the engine in dev or test.
+  - Known limit 3 earlier in this log ("Rollback is covered by the derived reorder") is wrong for a single removal. This section replaces it.
+- **M1, fixed.** In engine.py, the adapter's own production lock (`no_write`) now covers `ENGINE_NO_WRITE_KINDS | ENGINE_OPTION_KINDS`. This closes known limit 2.
+- **L2, fixed.** `_write_options` calls `_refuse_protected_entity(segs[1])` before it reads the engine.
+- **L1, follow-up for slice 2b.** An add of a value the engine already holds, or a quarantine of a value it does not hold, still succeeds silently. The fix needs an engine drift check first.
+- **L3, follow-up for slice 2b.** Plan still answers `auto_approved` for an option step on a native field, and apply then refuses it (known limit 1).
+
+### Tests (this round)
+- New tests in test_bpl_050_value_keys.py:
+  - H1: refused at plan, preview and apply for the first, middle and last value, with no effect on the adapter or the engine;
+  - H1: the refusal lifts when the inverse carries the reorder, and the in-memory adapter is not refused;
+  - H1: the first-step fallback, plus unit checks of the helper;
+  - M1: a production adapter over a backend built in test, with a durable stand-in store and no monkeypatch of `_production`;
+  - L2: `gl_entry` and `account` give `protected_subject`, not `subject_missing`.
+- Changed test: the rollback case of `..._an_add_with_no_later_reorder_of_its_list_is_refused_before_any_step`. It now forces the plan check open with a monkeypatch to apply the forward, then checks the prepare refusal on rollback (`failed_clean`).
+- Mutation check: each fix was disabled by hand in turn, and its tests failed each time:
+  - H1 off: 4 tests failed;
+  - fallback off: 1 failed;
+  - M1 off: 1 failed;
+  - L2 off: 1 failed.
+  - Files restored, checked with `diff`.
+- Results:
+  - `change_engine/tests` (local Python 3.12, `-n 8`): 2763 passed, 70 skipped, 40 errors. Before this round: 2756 passed and the same 40 errors (real-bench files that cannot be collected locally), with identical ERROR lines.
+  - test_bpl_050_value_keys.py and test_erp_046_component_binding.py: 352 passed.
+  - `services/blueprint/tests/adapter`: 385 passed on the in-memory harness, and 385 passed on `make_frappe_harness` with `CHANGE_ENGINE_ENV=test`.
+  - ADP-C-075 run 2, the refusing harness (`-k adp_c_075`): 29 passed.
+  - `check_repo_hygiene.py`: OK.
+- Addendum to this fix round:
+  - The docstring of `test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_through_the_derived_reorder` is corrected. Its add + reorder inverse is the shape once option (a) lands, not what the compiler emits today. The add-without-reorder test now names the compiler's current shape. Its forced-open plan check is scoped with `monkeypatch.context()`, so `CHANGE_ENGINE_ENV` stays set.
+  - Eldon asked for "a test that rolls back a compiler-emitted artifact". Under option (b) that artifact never applies on the engine, so there is nothing to roll back. `test_h1_on_the_engine_a_single_option_removal_...` pins the compiler's current shape, hand-built to match the read-only probe. A real rollback test of a compiler-emitted artifact belongs with option (a).
+  - New tests this round: 5 functions, 7 cases.

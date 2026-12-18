@@ -130,6 +130,22 @@ ENGINE_OPTION_KINDS = frozenset({"option.add", "option.quarantine", "option.reor
 _OPTION_VALUE_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")  # contracts/blueprint.schema.json `$defs/id`, used in full
 
 
+def option_lists_without_reorder(steps: Any) -> set[str] | None:
+    """BPL-050 slice 2a: the option lists (field pointers) holding an `option.add` that no later `option.reorder` of the
+    same list follows. The engine cannot put a restored option back at its former index, so such an add is refused on
+    the engine. None when the steps cannot be read (callers fail closed)."""
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        return None
+    lists: set[str] = set()
+    for i, step in enumerate(steps):
+        if step.get("kind") != "option.add":
+            continue
+        listed = str(step.get("pointer") or "").rsplit("/", 1)[0]
+        if not any(s.get("kind") == "option.reorder" and s.get("pointer") == listed for s in steps[i + 1:]):
+            lists.add(listed)
+    return lists
+
+
 def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
     """Whether the engine backend runs `kind`; the no-write and option kinds only outside production (Eldon's lock)."""
     if not isinstance(kind, str):
@@ -875,9 +891,12 @@ class FrappeRuntimeBackend:
         never by position or an engine id) and writes the whole list back as one property setter. Only a select field
         this adapter added is changed, never a native one. Every refusal comes before the write. The engine has no
         quarantine: a quarantined value leaves the list (the adapter keeps the retained copy) and a restore lands last,
-        and the derived reorder `check_ready` requires puts it back in place."""
+        and the reorder `check_ready` requires puts it back in place. The compiler derives that reorder for a forward
+        add only, not for the restore in the inverse of a single removal, so the engine adapter refuses such a forward
+        at plan (Eldon H1 on #837) until the compiler derives it both ways."""
         if len(segs) != (5 if kind == "option.reorder" else 6) or segs[0::2][:3] != ["entities", "fields", "options"]:
             raise self._refuse("definition_conflict")
+        self._refuse_protected_entity(segs[1])  # second line behind plan's `_judge`, as on the field.add path (L2, #837)
         doctype = entity_to_doctype(segs[1])
         fieldname = _sanitize_custom_fieldname(segs[3])
         meta = f.get_meta(doctype)
@@ -916,14 +935,11 @@ class FrappeRuntimeBackend:
     def _check_option_reorders(steps: list[dict[str, Any]]) -> None:
         """BPL-050 slice 2a: the engine cannot put a restored option back at its former index (the retained copy and its
         index live in the adapter), so every `option.add` must be followed in the same artifact by an `option.reorder`
-        of its list, as the compiler emits since artifact schema 0.2.0 (contract 9.3, derived reorder). Else refused
-        before the first step."""
-        for i, step in enumerate(steps):
-            if step.get("kind") != "option.add":
-                continue
-            listed = str(step.get("pointer") or "").rsplit("/", 1)[0]
-            if not any(s.get("kind") == "option.reorder" and s.get("pointer") == listed for s in steps[i + 1:]):
-                raise FrappeRuntimeBackend._refuse("definition_conflict")
+        of its list. The compiler emits that reorder for a forward add since artifact schema 0.2.0 (contract 9.3,
+        derived reorder), but not for the restore in the inverse of a single removal: the engine adapter refuses such
+        a forward at plan (Eldon H1 on #837), and this check stays the second line. Else refused before the first step."""
+        if option_lists_without_reorder(steps) != set():
+            raise FrappeRuntimeBackend._refuse("definition_conflict")
 
     @staticmethod
     def _location_kind(kind: Any) -> str:

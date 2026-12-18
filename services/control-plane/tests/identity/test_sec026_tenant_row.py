@@ -37,12 +37,9 @@ def racing(w):
 def arm_after_step_up(w, hook):
     """Arm the hook only once the caller checks have passed, so it fires on the
     writer's own read of the tenant row, not on an authorisation read."""
-    real = w.idn.require_step_up
-
-    def step_up(caller):
-        real(caller)
+    def step_up(*binding):  # stands in for a clean ticket redeem (SEC-026 F2)
         w.repo.tenant_hook = hook
-    w.idn.require_step_up = step_up
+    w.idn.step_up_redeemer = step_up
 
 
 def test_tenant_mfa_change_keeps_a_concurrent_suspension(w):
@@ -73,7 +70,7 @@ def test_tenant_suspension_still_ends_every_session(w):
 
 def test_tenant_mfa_change_for_a_missing_tenant_is_refused(w):
     owner = w.claims("p-owner")
-    w.idn.require_step_up = lambda caller: None
+    w.idn.step_up_redeemer = lambda *binding: None
     w.idn.caller_roles = lambda caller, tenant_id: w.resolver.roles[("t-a", "p-owner")]
     del w.repo._tenants["t-a"]
     assert code(lambda: w.idn.set_tenant_mfa_for_all(owner, "t-a", True)) == "IDN-011"

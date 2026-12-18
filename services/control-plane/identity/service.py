@@ -5,6 +5,7 @@ the authenticator (the identity provider chosen in the spike), never by the
 end user's request. Every decision is audited; every failure denies."""
 
 import hashlib
+import json
 import secrets
 import threading
 from contextlib import contextmanager
@@ -30,6 +31,16 @@ STAFF_CHANGE_LEASE = 60  # an `applying` claim older than this may be reclaimed 
 STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
 RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
+MFA_FOR_ALL_ACTION = "tenant.mfa_for_all"  # the step-up action an MFA-for-all ticket is bound to
+
+
+def tenant_mfa_digest(tenant_id, enabled) -> str:
+    """SHA-256 (hex) of the setting the owner agrees to: the compact UTF-8 JSON
+    `["tenant.mfa_for_all/v1", tenant_id, enabled]` (separators `,` and `:`, raw
+    UTF-8). The client mints the ticket with it; the service recomputes it."""
+    raw = json.dumps(["tenant.mfa_for_all/v1", tenant_id, enabled], ensure_ascii=False,
+                     separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def secret_hash(secret: str) -> str:
@@ -60,6 +71,9 @@ class IdentityService:
         # Called with a dict on each staff change request and apply, so the founders
         # hear about it; a failure is audited and never blocks the change.
         self.notifier = notifier
+        # `MfaService.redeem_step_up`, set once the MFA service exists (it is built
+        # from this one). None means every ticket-gated change is refused (IDN-064).
+        self.step_up_redeemer = None
         self._apply_lock = threading.Lock()  # serialises staff change applies (one process)
 
     # -- shared helpers -------------------------------------------------
@@ -298,14 +312,23 @@ class IdentityService:
                 if not self._bump(m, mfa_required=True):
                     raise IdentityError("IDN-009")  # the membership went meanwhile
 
-    def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool) -> None:
+    def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool,
+                               step_up_ticket=None) -> None:
+        """Owner only. `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
+        MFA_FOR_ALL_ACTION, tenant_id, tenant_mfa_digest(tenant_id, enabled))` and is
+        spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
+        expired or otherwise bound ticket is IDN-065 and changes nothing."""
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
                            getattr(caller, "subject", None), tenant_id):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
-            self.require_step_up(caller)
+            if (self.step_up_redeemer is None
+                    or self.step_up_redeemer(caller, step_up_ticket, MFA_FOR_ALL_ACTION,
+                                             tenant_id, tenant_mfa_digest(tenant_id, enabled))
+                    is not None):
+                raise IdentityError("IDN-064")  # no redeemer, or not a clean pass: fail closed
             if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
                 raise IdentityError("IDN-011")
             if enabled:

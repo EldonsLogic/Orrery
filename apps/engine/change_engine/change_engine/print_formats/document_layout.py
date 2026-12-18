@@ -352,6 +352,18 @@ DOCUMENT_KINDS: dict[str, _Spec] = {
             "terms": _ar("terms"),
         },
     ),
+    # ERP-025: the delivery note prints quantities only (no prices, tax, totals or QR).
+    "delivery_note": _Spec(
+        ("header", "seller", "buyer", "delivery", "lines", "terms", "footer"),
+        {
+            "header": _ar("delivery_note_number", "issue_date"),
+            "seller": _ar("seller"),
+            "buyer": _ar("customer"),
+            "delivery": _ar("delivery_address"),
+            "lines": _ar("item_code", "description", "quantity"),
+            "terms": _ar("terms"),
+        },
+    ),
 }
 
 _VOID_TAGS = frozenset({"meta", "link", "img", "br", "hr", "input", "base", "col", "area",

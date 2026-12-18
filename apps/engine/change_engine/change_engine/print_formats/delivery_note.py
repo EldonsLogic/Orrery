@@ -5,9 +5,9 @@ stylesheet, header, party cards, terms and footer. It records goods handed over,
 quantities only: no prices, tax, totals or QR, and it is not a tax invoice. Price fields in the
 payload are never read.
 
-The locked layout spec lives here and is checked by the ``document_layout`` verifier. The kind is
-not in ``document_layout.DOCUMENT_KINDS`` yet, so check a delivery note with
-``verify_delivery_note_layout``, not ``verify_locked_layout``.
+The locked layout spec lives in ``document_layout.DOCUMENT_KINDS`` with every other locked kind, so
+``verify_locked_layout(html, "delivery_note")`` and ``assert_locked_layout`` cover it.
+``verify_delivery_note_layout`` stays as a thin delegate.
 
 The title and number labels are UNREVIEWED Arabic (ADR-0033; see ``document_labels``), so outside
 dev and test every delivery note is refused.
@@ -36,34 +36,18 @@ from .branded_documents import (
 )
 from .document_layout import (
     LockedLayoutViolation,
-    _ar,
-    _Spec,
-    _verify,
     render_document_shell,
     render_token_block,
+    verify_locked_layout,
 )
 from .document_reconciliation import _number, in_print_context, snapshot_document
 
 _KIND = "delivery_note"
-_SPEC = _Spec(
-    ("header", "seller", "buyer", "delivery", "lines", "terms", "footer"),
-    {
-        "header": _ar("delivery_note_number", "issue_date"),
-        "seller": _ar("seller"),
-        "buyer": _ar("customer"),
-        "delivery": _ar("delivery_address"),
-        "lines": _ar("item_code", "description", "quantity"),
-        "terms": _ar("terms"),
-    },
-)
 
 
 def verify_delivery_note_layout(document_html: str) -> list[str]:
     """Every deviation from the locked delivery note layout (empty means compliant)."""
-    try:
-        return _verify(document_html, _KIND, _SPEC)
-    except RecursionError:  # hostile nesting depth: fail closed
-        return ["document is nested too deeply to verify"]
+    return verify_locked_layout(document_html, _KIND)
 
 
 def _quantities(lines: Any, errors: list[str]) -> list[Decimal]:

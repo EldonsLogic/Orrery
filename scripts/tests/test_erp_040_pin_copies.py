@@ -1,9 +1,15 @@
 """ERP-040: the doc copies of the engine pins equal infra/dev/docker/engine-pins.json.
 
 Each check reads one named row of one doc (an anchor that starts the line) and compares only what
-that row says about frappe, erpnext, hrms and the base image. History sentences elsewhere in the
-same files (older versions named as dated reads) are never looked at. A missing anchor fails
-closed, so deleting a row cannot make the guard pass.
+that row says about the pin it names. In the policy table that is the base image, Frappe, ERPNext,
+HRMS, change engine, MariaDB, Redis and the Python and Node runtimes. History sentences elsewhere
+in the same files (older versions named as dated reads) are never looked at. A missing anchor
+fails closed, so deleting a row cannot make the guard pass.
+
+Not covered on purpose: dated URL citations (the licence register's rule 4 links, the `setup_db.py`
+link and the bench-state paragraph in the policy). They record what was read on a date, and a bump
+needs a fresh read, not a changed link. Rows in other files for MariaDB, Redis, Python, Node and
+change engine are not read either (only the policy table copies them).
 """
 import json
 import re
@@ -13,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PINS = json.loads((ROOT / "infra/dev/docker/engine-pins.json").read_text(encoding="utf-8"))["x-pins"]
 APPS = PINS["apps"]
+RUNTIMES = PINS["runtimes"]
+SERVICES = json.loads((ROOT / "infra/dev/docker/engine-pins.json").read_text(encoding="utf-8"))["services"]
 
 NOTICE = "NOTICE.md"
 REGISTER = "docs/legal/licence-register.md"
@@ -76,13 +84,22 @@ def check_policy(text):
     expect(set(re.findall(r"frappe/erpnext@(sha256:[0-9a-f]{64})", cell(base, 1))), PINS["base_image"].split("@", 1)[1], "base image row", w)
     frappe = cell(row(text, "| Frappe Framework |", w), 1)
     expect(versions(frappe), APPS["frappe"]["version"], "Frappe row", w)
-    expect(set(SHA40.findall(frappe)) or {APPS["frappe"]["commit"]}, APPS["frappe"]["commit"], "Frappe row commit", w)
+    expect(set(SHA40.findall(frappe)), APPS["frappe"]["commit"], "Frappe row commit", w)
     erpnext = cell(row(text, "| ERPNext |", w), 1)
     expect(versions(erpnext), APPS["erpnext"]["version"], "ERPNext row", w)
-    expect(set(SHA40.findall(erpnext)) or {APPS["erpnext"]["commit"]}, APPS["erpnext"]["commit"], "ERPNext row commit", w)
+    expect(set(SHA40.findall(erpnext)), APPS["erpnext"]["commit"], "ERPNext row commit", w)
     hrms = cell(row(text, "| Frappe HRMS |", w), 1)
     expect(versions(hrms), APPS["hrms"]["version"], "HRMS row", w)
     expect(set(SHA40.findall(hrms)), APPS["hrms"]["commit"], "HRMS row commit", w)
+    expect(versions(cell(row(text, "| Change engine |", w), 1)), APPS["change_engine"]["version"], "change engine row", w)
+    maria = cell(row(text, "| MariaDB |", w), 1)
+    expect(set(re.findall(r"`(mariadb:[^`\s]+)`", maria)), SERVICES["mariadb"]["image"], "MariaDB row", w)
+    redis = cell(row(text, "| Redis (", w), 1)
+    expect(set(re.findall(r"`(redis:[^`\s]+)`", redis)), SERVICES["redis"]["image"], "Redis row", w)
+    runtimes = row(text, "| Python and Node runtimes |", w)
+    wanted = {RUNTIMES["python"], RUNTIMES["node"]}
+    if versions(cell(runtimes, 1)) != wanted:
+        raise AssertionError(f"{w}: runtimes row names {sorted(versions(cell(runtimes, 1)))}, engine-pins.json has {sorted(wanted)}")
     bands = row(text, "- **What the pinned engine supports:**", w)
     expect(set(re.findall(r"Frappe `(\d+\.\d+\.\d+)`", bands)), APPS["frappe"]["version"], "install-check bullet", w)
     if "Proposed (`Q-26`)" in text:
@@ -94,10 +111,7 @@ def check_readme(text):
     for anchor, key in (("- Frappe Framework:", "frappe"), ("- ERPNext:", "erpnext"), ("- Frappe HRMS:", "hrms")):
         line = row(text, anchor, w)
         expect(versions(line), APPS[key]["version"], f"{key} line", w)
-        if key != "hrms":  # a commit named on the frappe or erpnext line must be the pinned one
-            expect(set(SHA40.findall(line)) or {APPS[key]["commit"]}, APPS[key]["commit"], f"{key} line commit", w)
-        else:
-            expect(set(SHA40.findall(line)), APPS[key]["commit"], "hrms line commit", w)
+        expect(set(SHA40.findall(line)), APPS[key]["commit"], f"{key} line commit", w)
 
 
 CHECKS = ((NOTICE, check_notice), (REGISTER, check_register), (CHECKLIST, check_checklist), (POLICY, check_policy), (README, check_readme))
@@ -158,6 +172,41 @@ class GuardFailsClosed(unittest.TestCase):
         digest = PINS["base_image"].split("@sha256:", 1)[1]
         with self.assertRaises(AssertionError):
             check_policy(self.read(POLICY).replace(digest, "0" * 64))
+
+    def test_policy_rows_beyond_frappe_are_guarded(self):
+        """Changing the value in one of these table rows alone fails the check."""
+        text = self.read(POLICY)
+        cases = (
+            ("| Python and Node runtimes |", PINS["runtimes"]["python"], "3.11.19"),
+            ("| Python and Node runtimes |", PINS["runtimes"]["node"], "22.24.1"),
+            ("| Change engine |", APPS["change_engine"]["version"], "0.1.1"),
+            ("| MariaDB |", SERVICES["mariadb"]["image"], "mariadb:11.4@sha256:" + "0" * 64),
+            ("| Redis (", SERVICES["redis"]["image"], "redis:7.2.7-alpine@sha256:" + "0" * 64),
+        )
+        for anchor, value, stale in cases:
+            line = row(text, anchor, POLICY)
+            self.assertIn(value, line)
+            with self.subTest(anchor, value=value), self.assertRaises(AssertionError):
+                check_policy(text.replace(line, line.replace(value, stale, 1)))
+
+    def test_stale_commit_is_flagged_or_dropped(self):
+        text = self.read(POLICY)
+        for key in ("frappe", "erpnext"):
+            commit = APPS[key]["commit"]
+            with self.subTest(key, how="short"), self.assertRaises(AssertionError):
+                check_policy(text.replace(commit, commit[:7]))
+            with self.subTest(key, how="dropped"), self.assertRaises(AssertionError):
+                check_policy(text.replace(f", commit `{commit}`", ""))
+
+    def test_readme_stale_commit_is_flagged_or_dropped(self):
+        text = self.read(README)
+        for key in ("frappe", "erpnext"):
+            commit = APPS[key]["commit"]
+            self.assertIn(commit, text)
+            with self.subTest(key, how="short"), self.assertRaises(AssertionError):
+                check_readme(text.replace(commit, commit[:7]))
+            with self.subTest(key, how="dropped"), self.assertRaises(AssertionError):
+                check_readme(text.replace(f" (commit `{commit}`", " (", 1) if f" (commit `{commit}`" in text else text.replace(commit, ""))
 
     def test_stale_hrms_commit_is_flagged(self):
         with self.assertRaises(AssertionError):

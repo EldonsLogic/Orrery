@@ -61,3 +61,13 @@ Unknown.
 - Eldon (owner of checklist row 10): update row 10's status text; `contracts/engine-rigid-fields.json`; whoever holds tests.yml after #838 merges: the MariaDB copy.
 - Whoever edits tests.yml after #838: the `scripts` filter paths above.
 - ERP-040 stays open (Dockerfile `FROM` copy needs the licence gate to read the manifest).
+
+## Fix round 1 (review of Claude Fable 5.2 on head fa1fa08fd, and red CI)
+- Red CI (`python-tests`): `contracts/tests/test_blueprint_modules.py::test_rigid_field_list_is_internal_unverified_and_pinned` needs the tags of `contracts/engine-rigid-fields.json` (`v15.124.5`, `v15.126.0`) in backticks in the policy. Fixed in the policy only (contracts untouched): the "Single source of truth" bullet now says the rigid-field list was read from those older tags and must be re-read at the next rigid-list refresh. Test green.
+- M1 fixed by guarding: the policy-table rows for change engine, MariaDB, Redis and Python and Node are now read by `scripts/tests/test_erp_040_pin_copies.py` (new test changes each value alone and expects failure); the policy sentence names the guarded rows.
+- L1 fixed: Frappe and ERPNext commits are strict (a dropped or 7-character commit now fails) in the policy and the README.
+- L2 fixed: "on `linux/amd64`" removed (the INF-006 log names no architecture); the smoke test is stated as run on the image built from the base.
+- L3 fixed: section 3 header says "unless a bullet gives its own date"; the `requires-python` read now notes `v15.131.0` says `>=3.11,<3.15` (pyproject line 7, accessed 2026-12-18).
+- L4 fixed: the test docstring says dated URL citations and the bench-state paragraph are outside the guard on purpose.
+- M2 (CI path filter) and L5 (checklist row 10, Eldon's) not changed: `.github/workflows/tests.yml` is held by open PR #838 and row 10 is Eldon's; the follow-up stays in "Known gap" above.
+- Tests: contracts and ERP-040 guard 357 passed; licence tests 50 passed.

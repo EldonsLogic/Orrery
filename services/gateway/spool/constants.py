@@ -90,6 +90,9 @@ SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "region_p
 # Provisional (D1): a TX12 body holds the code as `error_code`, an optional `reason` and the other tenant a token,
 # payload or target names, in the body only (section 2). Identity fields only in `tenant` (verified there).
 SECURITY_FIELDS = ("reason", "named_tenant_id")
+# #825 item 9: in `preauth` nothing is verified, so neither identity nor role fields are taken there.
+UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_ids", "role_store_version")) \
+    + SECURITY_FIELDS
 # #825 M2 (provisional, D1; SEC-008 owns the bounds): TX12 caps `reason` as TX2 does (refused over it) and writes
 # `named_tenant_id` and `idempotency_key`, which the requester picks, as a fixed placeholder when not well formed,
 # so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot

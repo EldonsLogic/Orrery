@@ -11,7 +11,7 @@ from typing import Any, Mapping
 from . import rows
 from .constants import (
     AGGREGATE_COUNTS_FIELD, AGGREGATE_WINDOW_FIELDS, KEY_ROTATION_NEW_KEY_FIELD, RECORD_UNITS, SECURITY_REFUSALS,
-    UNKNOWN_AFTER_RESTART, USAGE_TOTAL,
+    UNKNOWN_AFTER_RESTART,
 )
 from .crypto import KeyUnavailable, chain_next, key_id_ok
 from .errors import RecordRefused, SpoolError, SpoolNotServing
@@ -38,8 +38,7 @@ class SliceTwoWrites:
 
     def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
         """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
-        if not isinstance(tenant_id, str) or tenant_id == USAGE_TOTAL:
-            raise RecordRefused("tenant_id must be a tenant or '' for the platform")
+        rows.check_tenant_id(tenant_id, allow_empty=True)  # #825 item 16: a tenant, or '' for the platform
         if not all(isinstance(w, str) and w for w in (window_start, window_end)):
             raise RecordRefused("the window start and end are required")
         record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)))
@@ -145,8 +144,8 @@ class SliceTwoWrites:
 
     def _check_ids(self, audit_id: Any, tenant_id: Any) -> None:
         self._check_audit_id(audit_id)
-        if not isinstance(tenant_id, str) or tenant_id == USAGE_TOTAL or (self.stream == "tenant" and not tenant_id):
-            raise RecordRefused("a verified tenant_id is required (preauth: the provisioned host tenant or '')")
+        # #825 item 20: a verified tenant id (preauth: the provisioned host tenant or ''); also guards TX1.
+        rows.check_tenant_id(tenant_id, allow_empty=self.stream == "preauth")
 
     def _append(self, conn: sqlite3.Connection, phase: str, audit_id: str | None, tenant_id: str, audit_class: str,
                 fields: Mapping[str, Any]) -> int:

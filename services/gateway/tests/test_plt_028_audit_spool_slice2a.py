@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import sqlite3
@@ -23,6 +24,7 @@ from gateway.spool import (  # noqa: E402
     BodyTooLarge, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, rotate_keys,
 )
 from gateway.metering import TENANT_ID_RE  # noqa: E402
+from gateway.spool import rows  # noqa: E402
 from gateway.spool.constants import TENANT_ID_PATTERN  # noqa: E402
 from gateway.spool.crypto import KeyUnavailable  # noqa: E402
 from gateway.spool.recovery import _Fail  # noqa: E402
@@ -658,6 +660,65 @@ class RotationCrashTests(Case):
             s = self.start()
             self.assertEqual((s.ready, s.active_key_id()), (True, active), s.reason)
             s.close()
+
+
+class EldonLineByLineRound2Tests(Case):
+    """#825 Eldon's line-by-line change items 6, 9, 16 and 20, and model review N3."""
+
+    PREAUTH_DB = "spool-preauth.db"
+
+    def preauth_count(self) -> int:
+        conn = sqlite3.connect(os.path.join(self.dir, self.PREAUTH_DB))
+        self.addCleanup(conn.close)
+        return conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+
+    def test_item6_audit_id_lookup_searches_the_index(self) -> None:
+        s = self.start()
+        s.write_intent("a1", "t1", INTENT_FIELDS)
+        plan = [row[-1] for row in s._conn.execute("EXPLAIN QUERY PLAN " + rows.AUDIT_ID_USED_SQL, ("a1", "a1"))]
+        self.assertTrue(any("records_audit_phase" in detail for detail in plan), plan)
+        self.assertFalse(any(re.search(r"\bSCAN( TABLE)? records\b", detail) for detail in plan), plan)
+
+    def test_item9_preauth_refuses_role_fields(self) -> None:
+        p = self.preauth()
+        for fields in ({"role_ids": ["r1"]}, {"role_store_version": 3}, dict(ROUTE, role_ids=[])):
+            with self.assertRaises(RecordRefused, msg=repr(fields)):
+                p.write_security_refusal("x1", "", "caller_mismatch", fields)
+        self.assertEqual(self.preauth_count(), 0)
+        s = self.start()  # verified: the tenant file still takes them
+        s.write_security_refusal("x1", "t1", "caller_mismatch", {"role_ids": ["r1"], "role_store_version": 3})
+        self.assertEqual((self.body(1)["role_ids"], self.body(1)["role_store_version"]), (["r1"], 3))
+
+    BAD_TENANTS = ("t-1", "t1\n", "t" * 65, "\u00e9", "*", " t1", "t\ud800", None, 7)
+
+    def test_item16_aggregate_tenant_id_full_match_or_empty(self) -> None:
+        s = self.start()
+        for tenant in self.BAD_TENANTS:
+            with self.assertRaises(RecordRefused, msg=repr(tenant)):
+                s.write_aggregate(tenant, TS, TS, {})
+        self.assertEqual(self.rows("SELECT * FROM records"), [])
+        self.assertEqual(s.write_aggregate("t" * 64, TS, TS, {}), 1)
+        self.assertEqual(s.write_aggregate("", TS, TS, {}), 2)
+
+    def test_item20_check_ids_tenant_id_full_match_empty_only_in_preauth(self) -> None:
+        s, p = self.start(), self.preauth()
+        for tenant in self.BAD_TENANTS + ("",):
+            for write, *rest in ((s.write_intent, INTENT_FIELDS), (s.write_read_outcome, ROUTE, {"status": 200}),
+                                 (s.write_security_refusal, "caller_mismatch", {})):
+                with self.assertRaises(RecordRefused, msg=f"{write.__name__} {tenant!r}"):
+                    write("x1", tenant, *rest)
+        for tenant in self.BAD_TENANTS:
+            with self.assertRaises(RecordRefused, msg=f"preauth {tenant!r}"):
+                p.write_security_refusal("x1", tenant, "caller_mismatch", {})
+        self.assertEqual((self.rows("SELECT * FROM records"), self.preauth_count()), ([], 0))
+        self.assertEqual(s.write_security_refusal("x1", "t" * 64, "caller_mismatch", {}), 1)
+        self.assertEqual(p.write_security_refusal("x1", "", "caller_mismatch", {}), 1)
+        self.assertEqual(p.write_security_refusal("x2", "t" * 64, "caller_mismatch", {}), 2)
+
+    def test_n3_null_reason_is_written(self) -> None:
+        s = self.start()
+        self.assertEqual(s.write_security_refusal("x1", "t1", "caller_mismatch", {"reason": None}), 1)
+        self.assertIsNone(self.body(1)["reason"])
 
 
 if __name__ == "__main__":

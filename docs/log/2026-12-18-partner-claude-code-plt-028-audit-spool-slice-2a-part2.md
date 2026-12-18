@@ -110,3 +110,25 @@ Findings from Claude Fable 5.2's round-1 RULES 42 review of #825 at `2512bcb9`: 
 - the M2 and L2 conflict on a nested `named_tenant_id`.
 
 Model: Claude Opus 5.5.
+
+## Fix round 2: Eldon's line-by-line change items (head 15f9ff0d)
+
+Eldon's ADR-0031 record at 15f9ff0d asked for five changes (items 6, 9, 16, 17, 20); all other items accepted. His model review (Sonnet 5.5, APPROVE) gave Lows N1 to N4; N1 is item 6, N3 is folded in, N2 is left for slice 2b, N4 is an open-question item for the coordinator.
+
+- **Item 6 (and N1), done.** `rows.AUDIT_ID_USED_SQL` (`rows.py:37`) adds `AND phase IN ('intent','outcome')` to the `records` half, so it searches the partial index `records_audit_phase` instead of scanning `records` under the writer lock. The docstring (`rows.py:41`) says TX11 (which writes `reconcile`) and pruning must revisit it. Nothing is lost today: only `reconcile` rows drop out and no code writes one. Test `test_item6_audit_id_lookup_searches_the_index` runs `EXPLAIN QUERY PLAN` on the same constant: the index is named and no `SCAN records` appears. The TX2 lookup (`spool.py:372`) was not asked for and is unchanged.
+- **Item 9, done.** `constants.UNVERIFIED_SECURITY_FIELDS` (`constants.py:94`) is the route fields without `role_ids` and `role_store_version`, plus the security fields; `security_fields` uses it when `verified` is false (`rows.py:163`). Test `test_item9_preauth_refuses_role_fields`: `preauth` refuses each, nothing written; the tenant file still writes both.
+- **Items 16 and 20, done, one helper.** `rows.check_tenant_id(tenant_id, allow_empty=...)` (`rows.py:52`): text and a `re.fullmatch` of `TENANT_ID_PATTERN`, or `''` where allowed. `write_aggregate` calls it with `''` allowed (`writes.py:41`); `_check_ids` with `''` allowed only in `preauth` (`writes.py:148`). `_check_ids` also guards TX1, so TX1 is now stricter too (a tenant id outside the pattern is refused). Tests `test_item16_aggregate_tenant_id_full_match_or_empty` and `test_item20_check_ids_tenant_id_full_match_empty_only_in_preauth`: `t-1`, `t1\n`, 65 characters, `é`, `*`, a leading space, a lone surrogate, `None`, `7` refused with nothing written; 64 characters accepted; `''` accepted in `preauth` and TX4, refused in the tenant file (TX1, TX3, TX12).
+- **Item 17, drafted, not filed.** This task may not edit `docs/open-questions.md`; the exact entry text (with N4's cross-tenant code) is in the coordinator's result file for the coordinator to file.
+- **N3, done.** The `reason` cap applies only when `reason` is not None (`rows.py:165`), as TX2 already accepts. This is the one acceptance change of the round. Test `test_n3_null_reason_is_written`.
+
+**Tests.** `PYTHONPATH=services:services/blueprint/events python3 -m unittest discover -s services/gateway/tests`: 327 run, OK (5 skipped, 1 expected failure). PLT-028 files 125 OK; `test_plt_011_slice2` 54 OK. The CI form (`REQUIRE_EVSTREAM_TESTS=1` under `uvx --with jsonschema --python 3.12`): 327 run, OK (1 expected failure).
+
+**Mutation checks** (each fix removed in place, the new tests run, the file restored and `cmp` checked): all killed. The `phase` condition dropped; the role fields put back in the unverified list; the TX4 check removed; `''` allowed in the tenant file; `fullmatch` replaced by `match` with `$` (killed by `t1\n`); the N3 `is not None` reverted.
+
+**Checks.** `check_docs.py` 0 errors (1 old warning in an Eldon log), `scan_secrets.py` 0 hits, `check_repo_hygiene.py` OK. `uvx ruff check`: the one new F401 (an unused import after item 9) was removed; one new RUF100 on the added test import keeps the file's `# noqa: E402` style.
+
+**Size:** this round 106 changed lines in code and tests; the whole PR against the merge base, excluding the log, 636 (598 + / 38 -).
+
+**Advisor calls:** 2 (Opus 5.5), one before the approach and one before done.
+
+Model: Claude Opus 5.5.

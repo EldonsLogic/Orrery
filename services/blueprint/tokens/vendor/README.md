@@ -2,6 +2,8 @@
 
 The token resolver runs on this copy so nothing under `docs/` is read at runtime. These files are byte-identical copies of their sources; do not edit them here:
 
+The three files are first-party, under the same licence as the repository (`LICENSE`), with nothing removed or changed.
+
 | Pinned copy | Source |
 |---|---|
 | `tools/themelib.py` | `docs/brand/tools/themelib.py` |

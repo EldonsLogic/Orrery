@@ -35,13 +35,27 @@ const stripUrls = (text) => text.replace(/url\([^)]*\)/gi, (m) => m.replace(/[^\
 // The next line starts a new key (`label: ...`), a comment, or is blank.
 const NEXT_STOP = /^[ \t]*(?:["']?[A-Za-z_$-][\w$-]*["']?[ \t]*:|\/\/|\/\*|\*|$)/;
 
-// A value ends at ; { or }. It continues onto the next line only while the value so far is empty or ends in : , or (
-// (multi-line box-shadow, gradients, a JS value on the next line), and never into a line that starts a key or comment.
-function valueEnd(text, start) {
+// A value ends at ; { or }. A `${` interpolation, or a `{` that opens the value (a nested JS object), is read through
+// to its closing brace. In .css files nothing else ends it, and comments are stepped over. Elsewhere it continues onto
+// the next line only while the value so far is empty or ends in : , or ( (multi-line box-shadow, gradients, a JS value
+// on the next line), and never into a line that starts a key or comment.
+function valueEnd(text, start, css) {
+  const open = []; // one entry per unclosed brace: true when it is a nested object
   for (let i = start; i < text.length; i++) {
     const c = text[i];
-    if (c === ';' || c === '{' || c === '}') return i;
-    if (c === '\n') {
+    if (css && c === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2);
+      i = close < 0 ? text.length : close + 1;
+    } else if (c === '{') {
+      const interpolation = text[i - 1] === '$';
+      if (!interpolation && !open.length && text.slice(start, i).trim()) return i;
+      open.push(!interpolation);
+    } else if (c === '}') {
+      if (!open.length) return i;
+      if (open.pop() && !open.length) return i;
+    } else if (open.length) continue;
+    else if (c === ';') return i;
+    else if (c === '\n' && !css) {
       const sofar = text.slice(start, i).trimEnd();
       if (sofar && !/[:,(]$/.test(sofar)) return i;
       const next = text.slice(i + 1, (text.indexOf('\n', i + 1) + 1 || text.length + 1) - 1);
@@ -51,10 +65,13 @@ function valueEnd(text, start) {
   return text.length;
 }
 
+// A comment that reads like a declaration keeps the line-based rule, so its prose is not read on as a CSS value.
+const inComment = (text, i) => text.lastIndexOf('/*', i) > text.lastIndexOf('*/', i);
+
 // Named colours, scanned over the whole text so values that span lines are caught. Reports the line where each
 // colour word appears (not the declaration start), once per line. Comments and string literals are scanned like code
 // (fail closed): a comment that reads like a declaration with a named colour is flagged; rephrase it.
-function scanNamed(text) {
+function scanNamed(text, css) {
   const src = stripUrls(text);
   const starts = [0];
   for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
@@ -62,7 +79,7 @@ function scanNamed(text) {
   const lines = new Set();
   for (const d of src.matchAll(DECL_RE)) {
     const from = d.index + d[0].length;
-    const value = src.slice(from, valueEnd(src, from));
+    const value = src.slice(from, valueEnd(src, from, css && !inComment(src, from)));
     for (const w of value.matchAll(WORD_RE)) lines.add(lineOf(from + w.index));
   }
   for (const a of src.matchAll(ATTR_RE)) lines.add(lineOf(a.indices[2][0]));
@@ -85,7 +102,7 @@ const RULES = [
 export function scanText(text, file = '<memory>') {
   const out = [];
   if (EXEMPT.test(file.replaceAll('\\', '/'))) return out;
-  for (const line of scanNamed(text)) out.push({ file, line, rule: 'colour-named', msg: NAMED_MSG });
+  for (const line of scanNamed(text, file.endsWith('.css'))) out.push({ file, line, rule: 'colour-named', msg: NAMED_MSG });
   text.split('\n').forEach((line, i) => {
     for (const r of RULES) if (!(r.id === 'font-family' && FACE_FILE.test(file.replaceAll('\\', '/'))) && r.re.test(line)) out.push({ file, line: i + 1, rule: r.id, msg: r.msg });
   });

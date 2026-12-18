@@ -156,3 +156,46 @@ test('M4: the CLI reads NEXT_PUBLIC_ASSET_ORIGIN from the environment', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const BOOT_ONLY = "default-src 'self'; script-src 'self'";
+const problemsOf = (body) => checkPage(body, BOOT_ONLY);
+
+test('L1: inline handlers in any case, after a quote or a slash, and on script tags fail', () => {
+  for (const body of [
+    '<button onClick="x()">',
+    '<img src="x"onerror="x()">',
+    '<svg/onload=x()>',
+    "<img alt='a>b' onload=x()>",
+    '<script src="/a.js" onerror="x()"></script>',
+  ])
+    assert.match(problemsOf(body).join('\n'), /inline event handler/, body);
+  for (const body of ['<a href="/x/onboarding=1">', '<meta content="turn onload=x off">', '<p>online = yes</p>'])
+    assert.deepEqual(problemsOf(body), [], body);
+});
+
+test('L2: the first duplicate attribute wins, and a src that resolves to another host fails', () => {
+  assert.equal(parseAttrs('src="/a.js" SRC="/b.js"').get('src'), '/a.js');
+  for (const body of [
+    '<script src="https://evil.example/x.js" src="/a.js"></script>',
+    '<script src="/\\evil.example/x.js"></script>',
+    '<script src="/\t/evil.example/x.js"></script>',
+  ])
+    assert.match(problemsOf(body).join('\n'), /not same-origin/, body);
+});
+
+test('L3: a conditional rule that sets the CSP is refused', () => {
+  for (const key of ['has', 'missing']) {
+    const rule = { source: '/(.*)', [key]: [{ type: 'header', key: 'x' }], headers: [{ key: 'Content-Security-Policy', value: 'a' }] };
+    assert.throws(() => policyFor({ headers: [rule] }, '/'), /has or missing/);
+    const other = { ...rule, headers: [{ key: 'X-Robots-Tag', value: 'noindex' }] };
+    assert.equal(policyFor({ headers: [other] }, '/'), undefined);
+  }
+});
+
+test('L5: an empty script needs no hash; a script inside <svg> is inline whatever its src', () => {
+  assert.deepEqual(problemsOf('<script></script>'), []);
+  assert.match(problemsOf('<svg><script>a()</script></svg>').join('\n'), /inline script/);
+  assert.match(problemsOf('<svg><script src="/a.js">a()</script></svg>').join('\n'), /inline script/);
+  assert.deepEqual(problemsOf('<svg/><script src="/a.js"></script>'), []);
+  assert.deepEqual(problemsOf('<svg></svg><script src="/a.js"></script>'), []);
+});

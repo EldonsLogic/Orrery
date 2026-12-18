@@ -1,5 +1,6 @@
 // WEB-019: host the generated design-system preview pages (docs/brand/preview*.html) with the app.
-// Runs after `next build`; copies them unchanged into out/design-system/. Never edit the copies or the sources by hand.
+// Runs after `next build`; copies them into out/design-system/. The app build then runs externalize-inline-scripts.mjs,
+// which rewrites the inline scripts in the copies. Never edit the copies or the sources by hand.
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -11,9 +11,14 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cspHash, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
+import { ATTR_RE, cspHash, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
 
 export const INLINE_DIR = '_next/static/inline';
+
+// async/defer would change when the moved script runs (inline scripts ignore them); integrity is ignored inline but
+// enforced on an external script.
+const DROP = new Set(['async', 'defer', 'integrity']);
+const SPACED_ATTR_RE = new RegExp(`\\s*${ATTR_RE.source}`, 'g');
 
 /** Rewrites one page. Returns the new html and the files to write ({ name, text }). Pure. */
 export function externalizePage(html, keepHashes) {
@@ -21,11 +26,11 @@ export function externalizePage(html, keepHashes) {
   let out = '';
   let last = 0;
   for (const s of inlineScripts(html)) {
-    if (!isClassicType(s.attrs) || keepHashes.has(cspHash(s.text))) continue;
+    // SVG ignores `src`, so an <svg> script stays inline and check-export-csp.mjs fails the build on it.
+    if (s.svg || !isClassicType(s.attrs) || keepHashes.has(cspHash(s.text))) continue;
     const name = `${createHash('sha256').update(s.text, 'utf8').digest('hex').slice(0, 32)}.js`;
     files.set(name, s.text);
-    // async/defer would change when it runs; inline scripts ignore them, so drop them to keep inline semantics.
-    const attrs = s.rawAttrs.replace(/\s(?:async|defer)(?:=(?:""|''|"[^"]*"|'[^']*'))?(?=\s|$)/gi, '');
+    const attrs = s.rawAttrs.replace(SPACED_ATTR_RE, (m, name) => (DROP.has(name.toLowerCase()) ? '' : m));
     out += `${html.slice(last, s.index)}<script src="/${INLINE_DIR}/${name}"${attrs}></script>`;
     last = s.index + s.length;
   }

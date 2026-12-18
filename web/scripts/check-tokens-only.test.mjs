@@ -110,3 +110,21 @@ test('multi-line scanning does not run into following code', () => {
   assert.deepEqual(named('.a {\n  background:\n    url(red.png),\n    var(--color-bg);\n}'), []);
   assert.deepEqual(named('const pick = (fill: string) => (ratio(WHITE, fill) >= 4.5 ? WHITE : DARK);'), []);
 });
+
+test('L6: named colours inside ${...} and nested objects are caught', () => {
+  assert.deepEqual(named('const s = `color: ${on ? "red" : "blue"};`;'), [1]);
+  assert.deepEqual(named('const s = `border: 1px solid ${on ? "red" : x};`;'), [1]);
+  assert.deepEqual(named('const s = { color: {light: "white"} };'), [1]);
+  assert.deepEqual(named('const s = {\n  color: {\n    light: { a: "var(--color-a)" },\n    dark: "navy",\n  },\n};'), [4]);
+  assert.deepEqual(named('const s = `color: ${theme.red};`;'), []);
+  assert.deepEqual(named('const s = { color: {light: theme.text} };\nconst label = "red";'), []);
+});
+
+test('L7: in .css files a value ends only at ; { or }', () => {
+  const lines = (css) => scanText(css, 'a.css').filter((f) => f.rule === 'colour-named').map((f) => f.line);
+  assert.deepEqual(lines('.a {\n  box-shadow: 0 0 0 1px\n    red;\n}'), [3]);
+  assert.deepEqual(lines('.a {\n  box-shadow:\n    /* ring; soft */\n    0 0 0 1px red;\n}'), [4]);
+  assert.deepEqual(lines('.a {\n  color: var(--color-text)\n}\n/* red */'), []);
+  assert.deepEqual(lines('/* Border: 1px.\n * checked against white backdrops */'), []);
+  assert.deepEqual(lines('.a {\n  background:\n    url(red.png),\n    var(--color-bg);\n}'), []);
+});

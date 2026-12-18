@@ -213,23 +213,211 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
         failed = subprocess.CompletedProcess([], 1, stdout=env["ADMIN_PASSWORD"], stderr=env["DB_ROOT_PASSWORD"])
         with mock.patch.object(run_real_bench_ci, "_run_compose", return_value=failed) as compose:
             with self.assertRaises(RuntimeError) as error:
-                run_real_bench_ci._provision_site("ce005", Path("compose.yml"), env, "ce005.localhost")
+                run_real_bench_ci._provision_site("ce005", Path("compose.yml"), env, "t-ce005.localhost", "t_ce005")
         for secret in env.values():
             self.assertNotIn(secret, str(error.exception))
             self.assertFalse(any(secret in str(arg) for arg in compose.call_args.args[3:]))
         self.assertTrue(any("set-config tenant_id" in str(arg) for arg in compose.call_args.args[3:]))
         self.assertIn("t_ce005", compose.call_args.args[3:])
 
-    def test_site_giving_an_invalid_tenant_id_is_refused_before_any_work(self) -> None:
-        """ERP-039: a --site whose tenant id the rule refuses stops the run before compose is called."""
-        for name in ("a.localhost", "ab.localhost", "abc-.localhost", f"{'a' * 62}.localhost", "my-frappe.localhost"):
-            with self.subTest(site=name), mock.patch.object(run_real_bench_ci, "_run_compose") as compose:
-                with self.assertRaisesRegex(ValueError, "invalid tenant id"):
-                    run_real_bench_ci.run_real_bench_ci(project="valid-proj", site_name=name)
+    @staticmethod
+    def _full_run(compose_calls: list | None = None, **kwargs) -> tuple[int, list[tuple[str, str]]]:
+        """Run the orchestrator on fakes; return (exit code, [(site, tenant id)] of every site it provisions).
+
+        `compose_calls`, when given, collects the argument tuple of every compose call."""
+        provisioned: list[tuple[str, str]] = []
+
+        def fake_compose(project, compose_file, env, *args, **kw):
+            if compose_calls is not None:
+                compose_calls.append(args)
+            if run_real_bench_ci.BPL027_LIVE_CLASS in args or run_real_bench_ci.ERP046_CASE_PY in args:
+                return subprocess.CompletedProcess([], 0, stdout="", stderr="Ran 99 tests in 1.0s\n\nOK\n")
+            if args[:2] == ("ps", "--status"):
+                return subprocess.CompletedProcess([], 0, stdout="engine\nmariadb\nredis-cache\nredis-queue\n", stderr="")
+            return subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+
+        def fake_run(cmd, **kw):
+            out = "Ran 99 tests in 1.0s\n\nOK\n" if "unittest" in cmd else "Verified"
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr=out if "unittest" in cmd else "")
+
+        with mock.patch.object(run_real_bench_ci, "_run_compose", side_effect=fake_compose), \
+             mock.patch.object(run_real_bench_ci, "_verify_http_ready"), \
+             mock.patch.object(run_real_bench_ci, "_install_bpl027_dependencies"), \
+             mock.patch.object(run_real_bench_ci, "_provision_site",
+                               side_effect=lambda _p, _c, _e, site, tid: provisioned.append((site, tid))), \
+             mock.patch.object(run_real_bench_ci.subprocess, "run", side_effect=fake_run), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = run_real_bench_ci.run_real_bench_ci(project="ce-sec-005-unit", engine_port=18999, **kwargs)
+        return rc, provisioned
+
+    def test_every_site_the_run_makes_is_the_adr_0099_label_of_an_id_chosen_first(self) -> None:
+        """ERP-039, ADR-0099 1.2: `t_ce005_<run>` gives `t-ce005-<run>.localhost`; the same for each other layer's site."""
+        rc, provisioned = self._full_run()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(provisioned), 4)
+        self.assertEqual([tid.split("_")[1] for _, tid in provisioned], ["ce005", "erp014", "erp015", "bpl027"])
+        self.assertEqual(len({tid.split("_", 2)[2] for _, tid in provisioned}), 1, "one run id")
+        for site, tenant_id in provisioned:
+            self.assertTrue(run_real_bench_ci._TENANT_ID_RULE.is_valid_tenant_id(tenant_id), tenant_id)
+            self.assertEqual(site, tenant_id.replace("_", "-") + ".localhost")
+        self.assertRegex(provisioned[0][0], r"^t-ce005-[0-9a-f]{8}\.localhost$")
+
+    @staticmethod
+    def _env_of(args: tuple) -> dict[str, str]:
+        """The `-e KEY=VALUE` pairs of one compose exec call."""
+        return dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-e" and "=" in a)
+
+    def test_each_live_phase_gets_the_tenant_id_its_site_was_provisioned_with(self) -> None:
+        """ERP-039 round 1 (B1): the live classes map their `site_map` key to the bench site, and the resolver refuses a
+        site that is the default label of any other tenant id (CE-SEC-011). So every live phase must be handed the id
+        its own site was made from, next to the site itself. Without it each class invents its own id and errors with
+        `invalid_request /site_map` on the real bench."""
+        calls: list[tuple] = []
+        rc, provisioned = self._full_run(compose_calls=calls)
+        self.assertEqual(rc, 0)
+        id_of_site = dict(provisioned)
+        phases = {
+            "ce005 suite": ("CE_SEC_005_SITE", "CE_SEC_005_TENANT_ID",
+                            lambda a: "change_engine.tests.test_ce_sec_005_real_bench" in a),
+            "erp046 case": ("CE_SEC_005_SITE", "CE_SEC_005_TENANT_ID", lambda a: run_real_bench_ci.ERP046_CASE_PY in a),
+            "bpl027 class": ("BPL027_BENCH_SITE", "BPL027_TENANT_ID", lambda a: run_real_bench_ci.BPL027_LIVE_CLASS in a),
+        }
+        for name, (site_var, id_var, is_phase) in phases.items():
+            with self.subTest(phase=name):
+                (args,) = [a for a in calls if is_phase(a)]
+                env = self._env_of(args)
+                self.assertIn(id_var, env, f"{name} gets no tenant id for its site_map")
+                self.assertEqual(env[id_var], id_of_site[env[site_var]], f"{name}: not the id its site was made from")
+                self.assertEqual(env[site_var], run_real_bench_ci._site_for_tenant_id(env[id_var]))
+        # the CE-SEC-005 suite (with the BPL-068 and other live classes) and the ERP-046 case share the first site
+        self.assertEqual(self._env_of([a for a in calls if phases["ce005 suite"][2](a)][0])["CE_SEC_005_TENANT_ID"],
+                         provisioned[0][1])
+
+    def test_the_live_classes_use_the_runner_tenant_id_as_their_site_map_key(self) -> None:
+        """ERP-039 round 1 (M1): the other half of B1. The four live classes take the id from the runner (env), never
+        their own `t_ce005_<tag>`, `t_bpl068_<tag>`, `t_erp046_<tag>` or `t_bpl027`, which are no site's label."""
+        base = ENGINE_TEST_DIR / "test_ce_sec_005_real_bench.py"
+        text = base.read_text(encoding="utf-8")
+        self.assertIn('os.environ.get("CE_SEC_005_TENANT_ID"', text)
+        self.assertIn('site_map={tenant: self._site}', text)
+        self.assertIn('tenant = self._site_tenant_id(f"t_ce005_{self._run_tag}")', text)
+        self.assertIn('cls._site_tenant_id("t_erp046_" + cls._run_tag)', run_real_bench_ci.ERP046_CASE_PY)
+        self.assertIn('cls.tenant = cls._site_tenant_id(f"t_bpl068_{tag}")',
+                      (ENGINE_TEST_DIR / "test_bpl_068_real_bench.py").read_text(encoding="utf-8"))
+        bpl027 = (ENGINE_TEST_DIR / "test_bpl_027_fixture_real_adapter.py").read_text(encoding="utf-8")
+        self.assertIn('TENANT = os.environ.get("BPL027_TENANT_ID") or "t_bpl027"', bpl027)
+        self.assertNotIn('cls.tenant = "t_erp046_"', run_real_bench_ci.ERP046_CASE_PY)
+
+    def test_the_live_tenant_id_helper_takes_the_runner_id_and_refuses_a_site_that_is_not_its_label(self) -> None:
+        """The helper itself, offline: the env id is used when its label is the site; any other site is refused."""
+        live = self._live_module()
+
+        class Case(live.RealBenchTestCase):
+            _site = "t-ce005-abc.localhost"
+
+        with mock.patch.dict(os.environ, {"CE_SEC_005_TENANT_ID": "t_ce005_abc"}):
+            self.assertEqual(Case._site_tenant_id("t_other_xyz"), "t_ce005_abc")
+            Case._site = "t-ce005-abd.localhost"
+            with self.assertRaisesRegex(AssertionError, "label form"):
+                Case._site_tenant_id("t_other_xyz")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CE_SEC_005_TENANT_ID", None)
+            with mock.patch.object(live, "REQUIRE_REAL_BENCH", True), self.assertRaisesRegex(AssertionError, "requires"):
+                Case._site_tenant_id("t_other_xyz")
+            with mock.patch.object(live, "REQUIRE_REAL_BENCH", False):
+                self.assertEqual(Case._site_tenant_id("t_other_xyz"), "t_other_xyz")
+
+    @staticmethod
+    def _live_module():
+        sys.path.insert(0, str(ENGINE_TEST_DIR.parents[1]))
+        try:
+            from change_engine.tests import test_ce_sec_005_real_bench as live
+        finally:
+            sys.path.pop(0)
+        return live
+
+    def test_one_class_does_not_leave_its_site_state_for_the_next_on_the_shared_site(self) -> None:
+        """ERP-039 round 1: CE-SEC-005 test_04 and the ERP-046 case now provision the same tenant id on one site. The
+        adapter reads a stored copy of the site state back, so a copy left by test_04 (another blueprint, applied
+        history) would make the ERP-046 provision fail with `site_exists_different_target`. test_04 drops its copy."""
+        live = self._live_module()
+        self.assertIn("self.addCleanup(self._drop_site_state, tenant)",
+                      (ENGINE_TEST_DIR / "test_ce_sec_005_real_bench.py").read_text(encoding="utf-8"))
+        db = mock.Mock()
+        db.table_exists.return_value = True
+        with mock.patch.object(live, "frappe", mock.Mock(db=db), create=True):
+            live.RealBenchTestCase._drop_site_state("t_ce005_abc")
+        db.table_exists.assert_called_once_with("Change Engine Blueprint State")
+        sql, params = db.sql.call_args.args
+        self.assertEqual(params, ("t_ce005_abc",))
+        self.assertRegex(sql, r"^DELETE FROM `tabChange Engine Blueprint State` WHERE tenant_id = %s$")
+        db.commit.assert_called_once_with()
+        db = mock.Mock()
+        db.table_exists.return_value = False  # nothing was provisioned: nothing to drop, and no error
+        with mock.patch.object(live, "frappe", mock.Mock(db=db), create=True):
+            live.RealBenchTestCase._drop_site_state("t_ce005_abc")
+        db.sql.assert_not_called()
+
+    def test_the_bpl027_class_fails_closed_without_the_runner_tenant_id(self) -> None:
+        sys.path.insert(0, str(ENGINE_TEST_DIR.parents[1]))
+        try:
+            from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
+        finally:
+            sys.path.pop(0)
+        env = {bpl027.REQUIRE_LIVE_ENV: "1"}
+        with mock.patch.object(bpl027, "bench_skip_reason", return_value=None):
+            self.assertIn("BPL027_TENANT_ID", bpl027.live_config_problem(env) or "")
+            self.assertIsNone(bpl027.live_config_problem({**env, "BPL027_TENANT_ID": "t_bpl027_abc"}))
+            self.assertIsNone(bpl027.live_config_problem({}))  # without the flag a by-hand run is not held to it
+
+    def test_a_given_tenant_id_and_its_label_site_are_used_as_given(self) -> None:
+        rc, provisioned = self._full_run(tenant_id="t_ce005_fixed", site_name="t-ce005-fixed.localhost")
+        self.assertEqual(rc, 0)
+        self.assertEqual(provisioned[0], ("t-ce005-fixed.localhost", "t_ce005_fixed"))
+
+    def test_a_bad_tenant_id_or_a_site_that_is_not_its_label_is_refused_before_any_stack_work(self) -> None:
+        """ERP-039: the id is checked by the one rule and the site only against that id; nothing is parsed back."""
+        too_long = "t_" + "a" * 62  # 64 characters: its label would pass 63 octets
+        bad_ids = ("a", "t_ab", "T_abc", "t_my_frappe", "t_x_", "t_a-b-c", too_long, "")
+        for tenant_id in bad_ids:
+            with self.subTest(tenant_id=tenant_id), mock.patch.object(run_real_bench_ci, "_run_compose") as compose:
+                with self.assertRaisesRegex(ValueError, "Unusable tenant id"):
+                    run_real_bench_ci.run_real_bench_ci(project="valid-proj", tenant_id=tenant_id)
                 compose.assert_not_called()
-        for name in ("abc.localhost", f"{'a' * 61}.localhost", "ce005-1a2b3c4d.localhost"):
-            tenant_id = run_real_bench_ci._tenant_id_for_site(name)
-            self.assertTrue(run_real_bench_ci._TENANT_ID_RULE.is_valid_tenant_id(tenant_id), name)
+        mismatched = (
+            ("t_ce005_abc", "ce005-abc.localhost"),          # the old form of the same name
+            ("t_ce005_abc", "t-ce005-abd.localhost"),        # another tenant's label
+            ("t_ce005_abc", "t-ce005-abc.example.com"),      # not a bench site name
+            (None, "t-ce005-aaaaaaaa.localhost"),            # --site alone cannot choose the id
+        )
+        for tenant_id, site in mismatched:
+            with self.subTest(site=site), mock.patch.object(run_real_bench_ci, "_run_compose") as compose:
+                with self.assertRaises(ValueError):
+                    run_real_bench_ci.run_real_bench_ci(project="valid-proj", tenant_id=tenant_id, site_name=site)
+                compose.assert_not_called()
+
+    def test_provisioning_refuses_a_site_that_is_not_the_label_of_its_id(self) -> None:
+        with mock.patch.object(run_real_bench_ci, "_run_compose") as compose:
+            for site, tenant_id in (("ce005-abc.localhost", "t_ce005_abc"), ("t-ce005-abc.localhost", "t_ce005_abd")):
+                with self.subTest(site=site), self.assertRaisesRegex(ValueError, "label form"):
+                    run_real_bench_ci._provision_site("p", Path("c.yml"), {}, site, tenant_id)
+            compose.assert_not_called()
+
+    def test_the_label_is_at_most_63_octets_and_never_ends_in_a_dash(self) -> None:
+        longest = "t_" + "a" * 61
+        label = run_real_bench_ci._site_for_tenant_id(longest).removesuffix(".localhost")
+        self.assertEqual(len(label), 63)
+        for tenant_id in (longest, "t_ce005_abc", "t_a1b", "t_0_0"):
+            label = run_real_bench_ci._site_for_tenant_id(tenant_id).removesuffix(".localhost")
+            self.assertLessEqual(len(label), 63)
+            self.assertFalse(label.endswith("-"), tenant_id)
+
+    def test_nothing_maps_a_site_back_to_a_tenant_id(self) -> None:
+        """Q-311 (offline pin on the source): the old parse-back is gone and the runner never splits a site name."""
+        self.assertFalse(hasattr(run_real_bench_ci, "_tenant_id_for_site"))
+        source = Path(run_real_bench_ci.__file__).read_text(encoding="utf-8")
+        for parse_back in ('split(".", 1)', 'partition(".")', "rsplit("):  # ERP-039 round 1 (L3): the other spellings too
+            self.assertNotIn(parse_back, source)
 
     def test_drop_failure_is_reported(self) -> None:
         """A reused stack must expose site cleanup failures."""

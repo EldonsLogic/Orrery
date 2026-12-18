@@ -1,17 +1,24 @@
-"""Signed pack record verifier (CMP-042; ADR-0071 1.2 to 1.5, 1.7, 1.8 and item 2 steps 5 to 9).
+"""Signed pack record verifier (CMP-042; ADR-0071 1.2 to 1.5, 1.7, 1.8 and item 2 steps 5 to 10).
 
-Pure functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
-the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads a file,
-the store or a clock. Every refusal is a `PackStoreRefusal` with a stable code from the ADR-0071 item 2 table;
-its message is fixed text, never payload content or a staff id (item 5). Not built yet: step 10 (`validate_pack`
-and the existing go-live gate on the in-memory bundle, `go_live_refused`; CMP-042 stays open until it is built), a
-real ed25519 `SignatureVerifier` (no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and
-challenge checks (CMP-045), and wiring into the loader (CMP-043, CMP-044).
+Functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
+the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads the store
+or a pack file. Deployed code data is read (ADR-0071 1.9): in every site class the pack schema and the tz list,
+once per process (cached in the loader); in a production site class, on every call, the existing go-live gate's
+`scripts/lanes.json` (founders map), `contracts/component.manifest.schema.json`,
+`components/compliance/country_pack/product_choice_paths.json` and, when the manifest's `requires` is not empty,
+the registered components' `manifest.json` files, as the directory loader reads them. In a production site class
+that gate also reads the wall clock (UTC in `certification.py`, the host's local date in `evidence.py`) and does
+not use the `now` given to `verify_record`; steps 5 to 9 use only `now`. Every refusal is a `PackStoreRefusal`
+with a stable code from the ADR-0071 item 2 table; its message is fixed text, never payload content or a staff id
+(item 5); step 10's existing reasons travel in `.errors` only. Not built yet: a real ed25519 `SignatureVerifier`
+(no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge checks (CMP-045),
+step 1's site class against key environment check (CMP-044) and wiring into the loader (CMP-043, CMP-044).
 """
 
 from __future__ import annotations
 
 import base64
+import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import hashlib
@@ -21,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Protocol
 import unicodedata
 
 from .bundle import BUNDLE_FILES, MAX_FILE_BYTES, PackBundle
-from .loader import CountryPackError
+from .loader import ENVIRONMENTS, CountryPackError, PackValidationError, _check_go_live, validate_pack_or_raise
 from .strict_json import loads_strict
 
 if TYPE_CHECKING:
@@ -70,10 +77,10 @@ _IDENTITY = ("packId", "countryCode", "componentId", "version")
 class PackStoreRefusal(CountryPackError):
     """A store-path refusal with a stable `code` (ADR-0071 item 2); `security` marks the S codes."""
 
-    def __init__(self, code: str, reason: str):
+    def __init__(self, code: str, reason: str, errors: list[str] | None = None):
         if code not in CODES:
             raise ValueError(f"unknown refusal code {code!r}")
-        super().__init__(f"{code}: {reason}")
+        super().__init__(f"{code}: {reason}", errors)
         self.code = code
         self.security = CODES[code]
 
@@ -384,13 +391,38 @@ def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[
         refuse("signoff_role", "a sign-off is not the contract shape of its role")
 
 
+def check_go_live(pack: dict[str, Any], bundle: PackBundle, site_class: str) -> None:
+    """Step 10 after step 8 matched `pack.json`'s identity to the record: the directory loader's checks in its
+    order (`validate_pack`, `testOnly`, the go-live gate, then the deep copy that refuses a pack nested too deeply
+    to copy; a `RecursionError` anywhere gives the loader's "nested too deeply" sentence), with its messages in
+    `.errors` of `go_live_refused` (CMP39-T25). A `testOnly` pack refuses in every site class, as the directory
+    loader refuses it without `allow_test_packs`, which step 1 refuses on the store path."""
+    label = f"{pack['countryCode']}@{pack['version']}"
+    try:
+        validate_pack_or_raise(pack)
+        if pack.get("testOnly") is True:
+            raise PackValidationError(
+                f"Country pack {label} is marked testOnly=true and cannot be used in production")
+        _check_go_live(pack, bundle, label, site_class)
+        copy.deepcopy(pack)  # the loader's last check: schema-valid free-form objects can nest too deeply to copy
+        return
+    except CountryPackError as exc:
+        reasons = list(exc.errors)
+    except RecursionError:  # the loader's message for a pack too deeply nested to validate
+        reasons = [f"Country pack {label} is nested too deeply"]
+    except Exception as exc:  # anything else the gate raises (e.g. a bundle outside a store layout) fails closed
+        reasons = [f"the go-live gate could not run ({type(exc).__name__})"]  # class name only, never its text
+    # raised outside the except blocks, so no pack text rides along as the exception's context
+    raise PackStoreRefusal("go_live_refused", "the pack fails validation or the go-live gate", errors=reasons)
+
+
 def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: SignatureVerifier,
                   pin: Mapping[str, Any], index_entry: Mapping[str, Any], index: Mapping[str, Any],
                   bundle: PackBundle, directory_names: Iterable[str], signers: Mapping[str, Signer],
                   founders: Mapping[str, str], assertion_verifier: AssertionVerifier | None,
-                  now: datetime) -> dict[str, Any]:
-    """ADR-0071 item 2 steps 5 to 9 for one record (step 5 without the floor; step 10 not built); returns the
-    verified record payload.
+                  now: datetime, site_class: str) -> dict[str, Any]:
+    """ADR-0071 item 2 steps 5 to 10 for one record (step 5 without the floor); returns the verified record
+    payload.
 
     `pin` and `index_entry` use the contract's field names. Precondition: the caller (CMP-043) took `index_entry`
     and `index` (its `published` and `withdrawn` lists) from an index it verified under an active key;
@@ -399,9 +431,13 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
     checked on the parsed body before the contract schema, so unsigned store bytes never reach the schema, whose
     cost can grow with the payload (ADR-0071 treats the store as hostile); `check_key` reads only `kid`, `keyEnv`
     and `supersedes` and copes with any type. Schema errors under `signOffs` are held back for step 9's codes.
+    `site_class` (`sandbox`, `test` or `production`, ADR-0071 item 0) is the tenant's site class from `PinSource`
+    (step 1, CMP-044), never a key environment; step 10 runs the go-live gate for it, so it has no default.
     """
     if type(now) is not datetime or now.utcoffset() is None:
         raise TypeError("now must be an aware datetime")
+    if type(site_class) is not str or site_class not in ENVIRONMENTS:  # exact type: no str subclass, no code
+        raise TypeError("site_class must be sandbox, test or production")
     if trust.key_env == "production" and assertion_verifier is None:
         raise PackStoreRefusal("store_path_not_live", "no assertion verifier in production")
     if any(index_entry.get(f) != pin.get(f) for f in ("version", "contentDigest", "publishId")):
@@ -437,4 +473,5 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
     check_signoffs(record, key_env=trust.key_env, signers=signers, founders=founders,
                    evidence=parsed["evidence.json"], assertion_verifier=assertion_verifier, now=now,
                    schema_faults=schema_faults)
+    check_go_live(pack, bundle, site_class)
     return record

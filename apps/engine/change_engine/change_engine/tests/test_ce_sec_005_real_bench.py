@@ -28,6 +28,8 @@ try:
 except ImportError:
     frappe = None
 
+from change_engine.tenant_id import site_label  # standard library only; no engine import (ERP-039)
+
 if frappe is not None:
     from change_engine.adapter import (
         ADAPTER_ID,
@@ -296,6 +298,37 @@ class RealBenchTestCase(unittest.TestCase):
     _site: str = ""
     _sites_path: str = ""
     _run_tag: str = ""
+
+    @classmethod
+    def _site_tenant_id(cls, fallback: str) -> str:
+        """ERP-039: the tenant id the bench site was provisioned with, the only id the site's name may be mapped from.
+
+        The runner chooses the id first and derives the site from it (ADR-0099 1.2), then passes the id as
+        ``CE_SEC_005_TENANT_ID``. A live class must use it as its ``site_map`` key: any other id would map to a site
+        that is the default name of this one, which the resolver refuses (CE-SEC-011). ``fallback`` is used only
+        when a person runs a class by hand on a site of their own, never under ``CE_SEC_005_REAL_BENCH=1``.
+        """
+        tenant_id = os.environ.get("CE_SEC_005_TENANT_ID", "")
+        if not tenant_id:
+            if REQUIRE_REAL_BENCH:
+                raise AssertionError("CE_SEC_005_REAL_BENCH=1 requires CE_SEC_005_TENANT_ID (the id the site was made from).")
+            return fallback
+        if f"{site_label(tenant_id)}.localhost" != cls._site:
+            raise AssertionError(f"Site {cls._site} is not the label form of tenant id {tenant_id}.")
+        return tenant_id
+
+    @classmethod
+    def _drop_site_state(cls, tenant_id: str) -> None:
+        """ERP-039: remove this tenant's copy of the site state when its test ends.
+
+        The runner now gives every class on this site the same tenant id (the site is that id's label). The adapter
+        reads the stored copy back into any later adapter for that id, so a copy left by one class would make the next
+        provision a different target (`site_exists_different_target`) and start the next case from this one's history.
+        Before this change each class used an id of its own, so each started without a copy; this restores that.
+        """
+        if frappe.db.table_exists("Change Engine Blueprint State"):
+            frappe.db.sql("DELETE FROM `tabChange Engine Blueprint State` WHERE tenant_id = %s", (tenant_id,))
+            frappe.db.commit()
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -634,7 +667,8 @@ class TestCeSec005RealBench(RealBenchTestCase):
 
     # ------------------------------------------------------------------ 4. Adapter FrappeRuntimeBackend
     def test_04_change_engine_adapter_with_real_frappe_backend(self) -> None:
-        tenant = f"t_ce005_{self._run_tag}"
+        tenant = self._site_tenant_id(f"t_ce005_{self._run_tag}")  # ERP-039: the id the site was provisioned with
+        self.addCleanup(self._drop_site_state, tenant)  # the next class on this site starts without this one's record
         backend = FrappeRuntimeBackend(
             site_resolver=FrappeSiteResolver(site_map={tenant: self._site}),
             sites_path=self._sites_path,

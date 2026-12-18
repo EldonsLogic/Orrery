@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { Alert } from '../../ui/Alert';
-import { Button } from '../../ui/Button';
 import { BoardView } from './BoardView';
 import { CalendarView } from './CalendarView';
 import { TimelineView } from './TimelineView';
@@ -28,7 +27,9 @@ export function ProjectsScreen({ t, locale, data, views }: ProjectsScreenProps) 
   if (!view) {
     return (
       <div className={styles.page}>
-        <h1>{t('title')}</h1>
+        <header className={styles.header}>
+          <h1 className={styles.heading}>{t('title')}</h1>
+        </header>
         {/* No view allowed is a permission matter; an allowed view of a kind not drawn here is not. */}
         <Alert tone="warning">{t(views.length ? 'noViews' : 'denied')}</Alert>
       </div>
@@ -39,14 +40,14 @@ export function ProjectsScreen({ t, locale, data, views }: ProjectsScreenProps) 
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1>{t('title')}</h1>
+        <h1 className={styles.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('sampleNotice')}</p>
       </header>
-      <div className={styles.switcher} role="group" aria-label={t('viewsLabel')}>
+      <div className={styles.views} role="group" aria-label={t('viewsLabel')}>
         {known.map((v) => (
-          <Button key={v.id} variant={v.id === view.id ? 'primary' : 'secondary'} aria-pressed={v.id === view.id} onClick={() => setChosen(v.id)}>
+          <button key={v.id} type="button" className={styles.view} aria-pressed={v.id === view.id} onClick={() => setChosen(v.id)}>
             <bdi>{pick(v.labels, locale)}</bdi>
-          </Button>
+          </button>
         ))}
       </div>
       {data.tasks.length ? <Body key={view.id} t={t} locale={locale} data={data} view={view} /> : <p>{t('empty')}</p>}

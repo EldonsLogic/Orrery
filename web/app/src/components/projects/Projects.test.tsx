@@ -237,6 +237,23 @@ describe.each(['en', 'ar'] as const)('projects review findings (%s)', (locale) =
   });
 });
 
+describe.each(['en', 'ar'] as const)('projects design pass (%s)', (locale) => {
+  const t = translator(locale);
+  const screen = (views: typeof data.views) => renderToStaticMarkup(<ProjectsScreen t={t} locale={locale} data={data} views={views} />);
+
+  it('uses one title block, with the sample notice, and the same heading when denied', () => {
+    const heading = /<h1 class="[^"]*heading[^"]*">/;
+    expect(screen(data.views)).toMatch(heading);
+    expect(screen(data.views)).toMatch(new RegExp(`<header[^>]*>.*${t('sampleNotice')}.*</header>`));
+    expect(screen([])).toMatch(heading);
+  });
+  it('switches views with a segmented control, one pressed', () => {
+    const out = screen(data.views);
+    expect(out.match(/<button type="button" class="[^"]*view[^"]*" aria-pressed=/g)).toHaveLength(data.views.length);
+    expect(out.match(/aria-pressed="true"/g)).toHaveLength(1);
+  });
+});
+
 describe('projects page role check', () => {
   const page = (roles: string[]) => {
     if (fixtureSession.status !== 'ready') throw new Error('fixture session');

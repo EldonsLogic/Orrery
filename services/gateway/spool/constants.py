@@ -78,6 +78,30 @@ OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlati
 KEY_ID_MAX_BYTES = 64
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 
+# Slice 2a. Q-634 (open): `aggregate` body fields (5.2 step 5, 4.6); counts per 5.1 path and reason. SEC-008 owns the
+# shape (D1). Security (S) counts go only into the platform aggregate, `tenant_id = ''` (6.8).
+AGGREGATE_WINDOW_FIELDS = ("window_start", "window_end")
+AGGREGATE_COUNTS_FIELD = "counts"
+ADMISSION_PATHS = ("W", "T", "X", "S", "R", "G", "K")
+PLATFORM_ONLY_PATHS = ("S",)
+# Section 3 (N5, A11, Q-673): the closed set `SECURITY_REFUSALS`, changed only with the spec. The spec also lists a
+# cross-tenant refusal but names no code for it (spec 10, UNVERIFIED), so it is not in the set yet.
+SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "region_policy_refused"})
+# Provisional (D1): a TX12 body holds the code as `error_code`, an optional `reason` and the other tenant a token,
+# payload or target names, in the body only (section 2). Identity fields only in `tenant` (verified there).
+SECURITY_FIELDS = ("reason", "named_tenant_id")
+# #825 item 9: in `preauth` nothing is verified, so neither identity nor role fields are taken there.
+UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_ids", "role_store_version")) \
+    + SECURITY_FIELDS
+# #825 M2 (provisional, D1; SEC-008 owns the bounds): TX12 caps `reason` as TX2 does (refused over it) and writes
+# `named_tenant_id` and `idempotency_key`, which the requester picks, as a fixed placeholder when not well formed,
+# so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
+# match it.
+TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
+SECURITY_REASON_MAX_BYTES = 256
+IDEMPOTENCY_KEY_MAX_BYTES = 256
+MALFORMED_PLACEHOLDER = "-malformed-"
+
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.
 TEST_ENVIRONMENTS = frozenset({"dev", "development", "test"})
 

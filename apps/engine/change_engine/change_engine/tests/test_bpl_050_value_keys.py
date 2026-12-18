@@ -2,7 +2,8 @@
 elements by `value`, never by an `id` or an `order` they do not have, in `_walk`, the reorder, the quarantine and the
 add or restore (which keeps the former index), the `order_equals` post-condition and the active-key check; the engine
 backend refuses a kind it does not run in its final `else`. Offline: the in-memory adapter and the simulated runtime.
-The engine writes for `option.*` and `*.reorder`, the 0.2 contract and the real bench are slice 2.
+Slice 2a (below, "the engine writes the option kinds"): the engine backend writes `option.*` in dev and test, on the
+fake engine; `field.reorder` stays refused. The 0.2 contract and the real bench are slice 2b.
 """
 from __future__ import annotations
 
@@ -15,10 +16,11 @@ from change_engine.adapter import frappe_backend as engine_backend
 from change_engine.adapter.engine import _MISSING, ChangeEngineAdapter, _element_key, _segs, _walk
 from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend, FrappeSiteResolver
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
-from change_engine.tests.test_bpl_012_engine_adapter import _seal
+from change_engine.adapter.harness import make_frappe_adapter
+from change_engine.tests.test_bpl_012_engine_adapter import _make_initial_build, _seal
 from change_engine.tests.test_erp_046_component_binding import (
-    _OPTS, _at_rev1_with_options, _option_add, _option_reorder, _option_values, _option_variant, apply, call, ctx,
-    snapshot,
+    _OPTS, _at_rev1_with_options, _option_add, _option_reorder, _option_values, _option_variant, apply, at_rev1, call,
+    ctx, snapshot,
 )
 
 # Each option carries a decoy `id` and `order` that must never be used as its key (9.3: options are keyed by `value`).
@@ -296,7 +298,7 @@ def _backend():
                                 frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True), sim
 
 
-@pytest.mark.parametrize("kind", ["made.up", "option.add", "option.reorder", "option.quarantine", "field.reorder", 7, None])
+@pytest.mark.parametrize("kind", ["made.up", "field.reorder", 7, None])
 def test_the_final_else_refuses_a_kind_the_branches_do_not_run_even_if_the_first_check_is_bypassed(kind, engine_env, monkeypatch):
     """The first line (`accepts_step_kind`, before a session) is forced open here, so only the closing `else` of
     `execute_step` stands between the step and a silent success: it must raise, never return."""
@@ -310,18 +312,258 @@ def test_the_final_else_refuses_a_kind_the_branches_do_not_run_even_if_the_first
         "plan_rejected", {"reasonCode": "unsupported_step_kind"}, True)
 
 
-def test_an_option_or_reorder_step_never_reports_applied_on_the_engine_adapter(engine_env):
-    """Slice 2 owns the engine writes (see the module docstring): until then the engine adapter refuses the kinds at plan
-    and at apply, with the in-memory adapter now running them (so the refusal here is the backend's, not a bug's)."""
-    from change_engine.adapter.harness import make_frappe_adapter
+# ------------------------------------------------------------------ slice 2a: the engine writes the option kinds
+_TIER = "/entities/customer/fields/tier/options"
+_FIELD = [{"kind": "entity", "id": "customer"}, {"kind": "field", "id": "tier"}]
 
-    for steps in ((_option_add(),), (_option_reorder(["company", "individual", "government"]),)):
-        a = make_frappe_adapter(simulated=True, test_hooks=True)
-        _at_rev1_with_options(a)
-        art = _option_variant(*steps)
+
+def _engine_site(values=("gold", "silver", "bronze")):
+    """The engine adapter on the fake engine, with `tier`: a select field this adapter added to Customer."""
+    a = make_frappe_adapter(simulated=True, test_hooks=True)
+    init = copy.deepcopy(_make_initial_build())
+    init["steps"][0]["params"]["definition"]["fields"].append({"id": "tier", "type": "select", "labels": {"ar": "t", "en": "Tier"},
+                                                               "options": [{"value": v, "labels": {"ar": v, "en": v}} for v in values]})
+    at_rev1(a, site_class="sandbox", initial=_seal(init))
+    return a
+
+
+def _engine_values(a):
+    """What the engine itself holds (never the adapter's document): the field's options, newline-joined."""
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        raw = f.get_meta("Customer").get_field("custom_tier").options
+    return raw.split("\n") if raw else []
+
+
+def _tier_values(a):
+    export = a.call("export_config", ctx(), {})["result"]["export"]["sections"]
+    customer = next(e for e in export["entities"] if e["id"] == "customer")
+    return [o["value"] for o in next(f for f in customer["fields"] if f["id"] == "tier")["options"]]
+
+
+def _t_add(value, kind="option.add", phase=5):
+    return {"seq": 1, "phase": phase, "kind": kind, "subject": {"kind": "option", "id": value, "parents": _FIELD},
+            "pointer": f"{_TIER}/{value}", "impact": "config", "ddlImpact": "none", "reversible": True,
+            "params": {"definition": {"value": value, "labels": {"ar": value, "en": value}}}, "sourceOps": [f"{_TIER}/{value}"]}
+
+
+def _t_quarantine(value):
+    return _t_add(value, "option.quarantine", 15)
+
+
+def _t_reorder(order, derived_from=()):
+    step = {"seq": 1, "phase": 6, "kind": "option.reorder", "subject": {"kind": "field", "id": "tier", "parents": _FIELD[:1]},
+            "pointer": _TIER, "impact": "config", "ddlImpact": "none", "reversible": True,
+            "params": {"order": list(order), "previousOrder": list(order)}, "sourceOps": [] if derived_from else [_TIER]}
+    if derived_from:
+        step["derivedFrom"] = [f"{_TIER}/{v}" for v in derived_from]
+    return step
+
+
+def _t_art(steps, inverse=None):
+    art = copy.deepcopy(_option_variant(*steps))
+    if inverse is not None:
+        art["inverse"]["steps"] = [dict(s, seq=i) for i, s in enumerate(copy.deepcopy(inverse), 1)]
+        art["inverse"]["postConditions"] = []
+    return _seal(art)
+
+
+@pytest.mark.parametrize("steps,expected", [
+    ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
+     ["platinum", "gold", "silver", "bronze"]),
+    ((_t_reorder(["bronze", "silver", "gold"]),), ["bronze", "silver", "gold"]),
+    ((_t_quarantine("silver"),), ["gold", "bronze"]),
+], ids=["add_and_derived_reorder", "reorder", "quarantine"])
+def test_on_the_engine_each_option_kind_writes_the_field_options_by_value(steps, expected, engine_env):
+    a = _engine_site()
+    assert _engine_values(a) == ["gold", "silver", "bronze"]
+    out = apply(a, _t_art(steps))
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _tier_values(a) == _engine_values(a) == expected
+
+
+def test_on_the_engine_an_added_option_rolls_back_to_the_prior_order_and_re_applies(engine_env):
+    a = _engine_site()
+    fwd = _t_art([_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])],
+                 inverse=[_t_reorder(["gold", "silver", "bronze", "platinum"], ["platinum"]), _t_quarantine("platinum")])
+    assert apply(a, fwd)["result"]["status"] == "applied"
+    assert _engine_values(a) == ["platinum", "gold", "silver", "bronze"]
+    out = call(a, "rollback", fwd)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _tier_values(a) == _engine_values(a) == ["gold", "silver", "bronze"]
+    assert a.call("export_config", ctx(), {})["result"]["retained"] == [{"pointer": _TIER + "/platinum", "state": "quarantined"}]
+    again = apply(a, fwd)
+    assert again["ok"] and again["result"]["status"] == "applied", again
+    assert _tier_values(a) == _engine_values(a) == ["platinum", "gold", "silver", "bronze"]
+    assert a.call("export_config", ctx(), {})["result"]["retained"] == []
+
+
+def test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_through_the_derived_reorder(engine_env):
+    """The adapter keeps the retained copy; the engine drops the value, appends it on restore, and the derived reorder
+    the compiler emits for every add (contract 9.3) puts it back at index 1 on both sides."""
+    a = _engine_site()
+    fwd = _t_art([_t_quarantine("silver")],
+                 inverse=[_t_add("silver"), _t_reorder(["gold", "silver", "bronze"], ["silver"])])
+    assert apply(a, fwd)["result"]["status"] == "applied"
+    assert _tier_values(a) == _engine_values(a) == ["gold", "bronze"]
+    held = a.call("export_config", ctx(), {})["result"]["retained"]
+    assert held == [{"pointer": _TIER + "/silver", "state": "quarantined"}]
+    out = call(a, "rollback", fwd)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _tier_values(a) == _engine_values(a) == ["gold", "silver", "bronze"]
+
+
+@pytest.mark.parametrize("op", ["apply", "rollback"])
+def test_on_the_engine_an_add_with_no_later_reorder_of_its_list_is_refused_before_any_step(op, engine_env):
+    """The engine cannot place a restore at its former index, so an add without its list's reorder (the slice 1 shape of
+    a restore) fails clean at prepare, with no effect on either side."""
+    a = _engine_site()
+    if op == "apply":
+        art = _t_art([_t_add("platinum")])
+    else:
+        art = _t_art([_t_quarantine("silver")], inverse=[_t_add("silver")])
+        assert apply(a, art)["result"]["status"] == "applied"
+    before, engine_before = snapshot(a), _engine_values(a)
+    out = apply(a, art) if op == "apply" else call(a, "rollback", art)
+    assert out["ok"] and out["result"]["status"] == "failed_clean", out
+    assert (out["result"]["error"]["stage"], out["result"]["error"]["details"]) == ("prepare", {"reasonCode": "definition_conflict"})
+    assert snapshot(a) == before and _engine_values(a) == engine_before
+
+
+def test_the_reorder_check_wants_the_same_list_after_the_add():
+    check = FrappeRuntimeBackend._check_option_reorders
+    add, reorder = _t_add("platinum"), _t_reorder(["platinum", "gold"])
+    check([add, reorder])
+    check([_t_quarantine("silver"), reorder])  # only an add needs one
+    for steps in ([reorder, add], [add, dict(reorder, pointer=_OPTS)], [add, dict(reorder, kind="field.reorder")]):
+        with pytest.raises(FrappeBackendError) as err:
+            check(steps)
+        assert (err.value.code, err.value.details, err.value.side_effect_free) == (
+            "plan_rejected", {"reasonCode": "definition_conflict"}, True)
+
+
+def _direct(a, step):
+    with pytest.raises(FrappeBackendError) as err:
+        a.frappe_backend.execute_step("t_alpha", step)
+    return err.value
+
+
+@pytest.mark.parametrize("order", [["gold", "silver"], ["gold", "silver", "bronze", "ghost"], ["gold", "silver", "silver"],
+                                   ["gold", "silver", "bronze", "gold"], [1, 2, 3], "gold", None])
+def test_on_the_engine_a_reorder_that_is_not_exactly_the_engine_values_is_refused_with_no_write(order, engine_env):
+    """The engine's own check (9.4 item 6 against what the engine holds): it catches an engine that drifted from the
+    adapter's document, which the plan's check on the document cannot see."""
+    a = _engine_site()
+    step = _t_reorder([])
+    step["params"]["order"] = order
+    err = _direct(a, step)
+    assert (err.code, err.details, err.side_effect_free) == ("plan_rejected", {"reasonCode": "definition_conflict"}, True)
+    assert _engine_values(a) == ["gold", "silver", "bronze"]
+
+
+@pytest.mark.parametrize("step", [
+    _t_add("evil\nadmin"),  # pointer and definition agree; a newline would add a second engine option
+    _t_add("Gold"),
+    _t_add("x"),  # `$defs/id` wants two characters at least
+    dict(_t_add("platinum"), params={"definition": {"value": "silver"}}),
+    dict(_t_add("platinum"), params={"definition": "platinum"}),
+    dict(_t_add("platinum"), pointer="/entities/customer/fields/tier/platinum"),
+    dict(_t_add("platinum"), pointer="/entities/customer/fields/tier/choices/platinum"),
+    dict(_t_add("platinum"), pointer="/entities/customer/columns/tier/options/platinum"),
+    dict(_t_reorder(["gold", "silver", "bronze"]), pointer=_TIER + "/gold"),
+], ids=["newline", "upper_case", "too_short", "value_differs", "no_definition", "short_pointer", "not_options",
+        "not_fields", "reorder_of_one_option"])
+def test_on_the_engine_an_option_step_that_is_not_one_blueprint_value_is_refused_before_any_write(step, engine_env):
+    a = _engine_site()
+    err = _direct(a, step)
+    assert (err.code, err.details, err.side_effect_free) == ("plan_rejected", {"reasonCode": "definition_conflict"}, True)
+    assert _engine_values(a) == ["gold", "silver", "bronze"]
+
+
+def test_on_the_engine_a_list_this_adapter_did_not_write_is_never_rewritten(engine_env):
+    """A leading blank line (the engine's own empty choice) is not a Blueprint value: refused, nothing written."""
+    a = _engine_site()
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        row = next(r for r in f.current_site_db().rows["tabCustom Field"].values() if r.get("fieldname") == "custom_tier")
+        row["options"] = "\ngold\nsilver\nbronze"
+    err = _direct(a, _t_quarantine("silver"))
+    assert (err.code, err.details) == ("plan_rejected", {"reasonCode": "definition_conflict"})
+    assert _engine_values(a) == ["", "gold", "silver", "bronze"]
+
+
+def test_on_the_engine_a_missing_or_non_select_field_is_refused(engine_env):
+    a = _engine_site()
+    gone = dict(_t_quarantine("silver"), pointer="/entities/customer/fields/ghost/options/silver")
+    assert _direct(a, gone).details == {"reasonCode": "subject_missing"}
+    not_select = dict(_t_quarantine("silver"), pointer="/entities/customer/fields/vat_number/options/silver")
+    assert _direct(a, not_select).details == {"reasonCode": "protected_subject"}
+    assert _engine_values(a) == ["gold", "silver", "bronze"]
+
+
+def test_on_the_engine_a_select_field_of_the_type_itself_is_never_rewritten_even_under_our_custom_name(engine_env):
+    """A field the engine type declares itself (not a custom field this adapter added, on a type it did not make) is
+    refused even when its name looks like ours."""
+    a = _engine_site()
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.current_site_db().doctype_meta["Customer"]["fields"].append(
+            {"fieldname": "custom_grade", "fieldtype": "Select", "options": "aa\nbb", "permlevel": 0})
+    step = dict(_t_reorder(["bb", "aa"]), pointer="/entities/customer/fields/grade/options")
+    assert _direct(a, step).details == {"reasonCode": "protected_subject"}
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        assert f.get_meta("Customer").get_field("custom_grade").options == "aa\nbb"
+
+
+def test_on_the_engine_a_select_field_of_a_type_this_adapter_made_is_written(engine_env):
+    """The other owned case: an entity with no engine mapping becomes a type this adapter makes; its fields are not
+    custom fields, and their options are written all the same."""
+    backend = _engine_site().frappe_backend
+    backend.execute_step("t_alpha", {"seq": 1, "kind": "entity.add", "pointer": "/entities/gadget", "params": {"definition": {
+        "id": "gadget", "fields": [{"id": "size", "type": "select", "options": [{"value": "small"}, {"value": "large"}]}]}},
+        "subject": {"kind": "entity", "id": "gadget", "parents": []}})
+    backend.execute_step("t_alpha", dict(_t_reorder(["large", "small"]), pointer="/entities/gadget/fields/size/options"))
+    with backend._site_session("t_alpha") as (f, _):
+        assert f.get_meta(engine_backend.entity_to_doctype("gadget")).get_field("custom_size").options == "large\nsmall"
+
+
+@pytest.mark.parametrize("kind", ["option.add", "option.reorder", "option.quarantine"])
+@pytest.mark.parametrize("value", [None, "", "production", "staging"])
+def test_outside_dev_and_test_the_engine_backend_refuses_the_option_kinds_before_any_session(kind, value, monkeypatch):
+    """Until slice 2b's bench proof the option writes run only in dev and test: no production site changes behaviour."""
+    if value is None:
+        monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, value)
+    backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={"t_alpha": "alpha.localhost"}),
+                                   frappe_factory=SimulatedFrappeRuntime, auto_create_sites=True)
+
+    def no_session(*_a, **_k):
+        raise AssertionError("a session was opened for a kind the backend may not run here")
+
+    monkeypatch.setattr(backend, "_site_session", no_session)
+    assert not backend.accepts_step_kind(kind) and not engine_backend.engine_accepts_step_kind(kind)
+    with pytest.raises(FrappeBackendError) as err:
+        backend.execute_step("t_alpha", _t_add("platinum", kind))
+    assert (err.value.code, err.value.details) == ("plan_rejected", {"reasonCode": "unsupported_step_kind"})
+
+
+@pytest.mark.parametrize("kind", ["option.add", "option.reorder", "option.quarantine"])
+def test_the_second_line_in_execute_step_refuses_an_option_kind_in_production(kind, engine_env, monkeypatch):
+    backend, _sim = _backend()
+    monkeypatch.setattr(backend, "_production", True)
+    monkeypatch.setattr(backend, "accepts_step_kind", lambda _kind: True)
+    with pytest.raises(FrappeBackendError) as err:
+        backend.execute_step("t_alpha", _t_add("platinum", kind))
+    assert (err.value.code, err.value.details) == ("plan_rejected", {"reasonCode": "unsupported_step_kind"})
+
+
+def test_when_the_engine_backend_is_production_an_option_step_never_plans_or_applies(engine_env, monkeypatch):
+    for steps in ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
+                  (_t_reorder(["bronze", "silver", "gold"]),), (_t_quarantine("silver"),)):
+        a = _engine_site()
+        monkeypatch.setattr(a.frappe_backend, "_production", True)
+        art = _t_art(steps)
         first = call(a, "plan", art)["result"]
         assert first["verdict"] == "rejected" and first["steps"][0]["reasonCode"] == "unsupported_step_kind", first
-        before = a.call("export_config", ctx(), {})["result"]["exportHash"]
+        before = snapshot(a)
         out = call(a, "apply", art, token=first["planToken"])
         assert out["ok"] and out["result"]["status"] == "rejected", out
-        assert a.call("export_config", ctx(), {})["result"]["exportHash"] == before
+        assert snapshot(a) == before and _engine_values(a) == ["gold", "silver", "bronze"]

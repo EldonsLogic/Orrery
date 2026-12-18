@@ -81,3 +81,17 @@ Each was run on a scratch copy; the worktree was untouched.
 - **CMP-043:** the bundle it builds must name the real store version directory. The gate's provider lookup uses `bundle.directory.parents[1]`; a path without that layout now refuses `go_live_refused` ("the go-live gate could not run") instead of crashing.
 - **CMP-042:** stays open for ed25519 (T07).
 - **Reviews owed:** a different-model security review (RULES 42) and Eldon's ADR-0031 line-by-line review (Tier 3).
+
+## Fix round 1 (review of #841 by Claude Fable 5.2, also the RULES 42 security review)
+Builder: Claude Opus 5.5. Owned paths only: `record_verifier.py`, `tests/test_record_verifier_step10.py`, this log.
+
+- **M1 fixed.** `check_go_live` now runs `copy.deepcopy(pack)` after the gate, inside the same `try`, as the directory loader's last check. A schema-valid pack with a free-form `localeDefaults.holidays.announcedDates` entry nested 600 deep now refuses `go_live_refused` with `.errors == ["Country pack SA@0.2.0 is nested too deeply"]`, equal to `load_country_pack`'s, in sandbox, test and production. New test `test_pack_too_deep_to_copy_refuses_as_the_loader_does` uses real nesting (no patch) and asserts `validate_pack` returns no errors first.
+- **M2 fixed.** Corrections to the earlier sections of this log, which stay as written:
+  - Production reads also include `components/compliance/country_pack/product_choice_paths.json`. "Founders map" means `scripts/lanes.json`. Provider manifests are read only when `requires` is not empty.
+  - "Nothing here reads a clock" was wrong. In a production site class the gate reads `datetime.now(timezone.utc)` (`certification.py`) and `date.today()` (`evidence.py`, the host's local date) and ignores `now`. The module docstring now says so. Follow-up, needs its own row: pass `now` into the gate.
+- **L3 fixed.** An unknown site class now raises `TypeError("site_class must be sandbox, test or production")`, fixed text, not a `CountryPackError`. `TypeError` was chosen over `ValueError` because `CountryPackError` (and so `PackStoreRefusal`) subclasses `ValueError`, so a caller's `except ValueError` would mix caller bugs with store refusals. `verify_record` no longer imports `_check_environment`.
+- **L5 fixed.** The catch-all reason is now "the go-live gate could not run (<class name>)". The test patches `_check_go_live` with `KeyError` and keeps the `Path("x")` case (now `IndexError`).
+- **Not changed:** L1 (making `check_go_live` check its own site class) is outside this round's brief; L2 (bounded `.errors`) belongs in the CMP-044 row and tests; L4 (schema cache) touches `loader.py`, not owned here; L6 (open-questions entry) is forbidden by the brief, which leaves `docs/open-questions.md` to the coordinator.
+- **Tests:** country_pack suite 262 OK (252 existing + 10 in the step 10 module). Mutations on the worktree file, restored byte-identical (sha256 checked): deep copy removed (3 subtests fail), site class check removed (2 errors), loosened to membership (2 errors), class name dropped (1 fails), catch-all raise moved inside `except` (1 fails).
+- **Checks:** see the result file; `check_docs`, `scan_secrets`, `check_repo_hygiene` run after this section was written.
+- **Advisor calls:** 2 (one before the approach, one before done).

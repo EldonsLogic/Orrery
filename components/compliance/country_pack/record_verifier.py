@@ -1,20 +1,24 @@
 """Signed pack record verifier (CMP-042; ADR-0071 1.2 to 1.5, 1.7, 1.8 and item 2 steps 5 to 10).
 
-Pure functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
-the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads the store,
-a pack file or a clock. Only deployed code data is read (ADR-0071 1.9): the pack schema and the tz list once per
-process (cached in the loader), and, in a production site class, the existing gate's founders map, component
-manifest contract and registered providers, as the directory loader reads them. Every refusal is a
-`PackStoreRefusal` with a stable code from the ADR-0071 item 2 table; its message is fixed text, never payload
-content or a staff id (item 5); step 10's existing reasons travel in `.errors` only. Not built yet: a real ed25519
-`SignatureVerifier` (no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge
-checks (CMP-045), step 1's site class against key environment check (CMP-044) and wiring into the loader
-(CMP-043, CMP-044).
+Functions over data already in memory: the `cpr1.` token, the bundle of exact bytes (CMP-041 `PackBundle`),
+the trust loaded beforehand (`trust_files.py`) and the expected pin and index entry. Nothing here reads the store
+or a pack file. Deployed code data is read (ADR-0071 1.9): in every site class the pack schema and the tz list,
+once per process (cached in the loader); in a production site class, on every call, the existing go-live gate's
+`scripts/lanes.json` (founders map), `contracts/component.manifest.schema.json`,
+`components/compliance/country_pack/product_choice_paths.json` and, when the manifest's `requires` is not empty,
+the registered components' `manifest.json` files, as the directory loader reads them. In a production site class
+that gate also reads the wall clock (UTC in `certification.py`, the host's local date in `evidence.py`) and does
+not use the `now` given to `verify_record`; steps 5 to 9 use only `now`. Every refusal is a `PackStoreRefusal`
+with a stable code from the ADR-0071 item 2 table; its message is fixed text, never payload content or a staff id
+(item 5); step 10's existing reasons travel in `.errors` only. Not built yet: a real ed25519 `SignatureVerifier`
+(no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge checks (CMP-045),
+step 1's site class against key environment check (CMP-044) and wiring into the loader (CMP-043, CMP-044).
 """
 
 from __future__ import annotations
 
 import base64
+import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import hashlib
@@ -24,8 +28,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Protocol
 import unicodedata
 
 from .bundle import BUNDLE_FILES, MAX_FILE_BYTES, PackBundle
-from .loader import (CountryPackError, PackValidationError, _check_environment, _check_go_live,
-                     validate_pack_or_raise)
+from .loader import ENVIRONMENTS, CountryPackError, PackValidationError, _check_go_live, validate_pack_or_raise
 from .strict_json import loads_strict
 
 if TYPE_CHECKING:
@@ -390,7 +393,8 @@ def check_signoffs(record: Mapping[str, Any], *, key_env: str, signers: Mapping[
 
 def check_go_live(pack: dict[str, Any], bundle: PackBundle, site_class: str) -> None:
     """Step 10 after step 8 matched `pack.json`'s identity to the record: the directory loader's checks in its
-    order (`validate_pack`, too-deep nesting, `testOnly`, the go-live gate), with its messages carried in
+    order (`validate_pack`, `testOnly`, the go-live gate, then the deep copy that refuses a pack nested too deeply
+    to copy; a `RecursionError` anywhere gives the loader's "nested too deeply" sentence), with its messages in
     `.errors` of `go_live_refused` (CMP39-T25). A `testOnly` pack refuses in every site class, as the directory
     loader refuses it without `allow_test_packs`, which step 1 refuses on the store path."""
     label = f"{pack['countryCode']}@{pack['version']}"
@@ -400,13 +404,14 @@ def check_go_live(pack: dict[str, Any], bundle: PackBundle, site_class: str) -> 
             raise PackValidationError(
                 f"Country pack {label} is marked testOnly=true and cannot be used in production")
         _check_go_live(pack, bundle, label, site_class)
+        copy.deepcopy(pack)  # the loader's last check: schema-valid free-form objects can nest too deeply to copy
         return
     except CountryPackError as exc:
         reasons = list(exc.errors)
     except RecursionError:  # the loader's message for a pack too deeply nested to validate
         reasons = [f"Country pack {label} is nested too deeply"]
-    except Exception:  # anything else the gate raises (e.g. a bundle directory outside a store layout) fails closed
-        reasons = ["the go-live gate could not run"]
+    except Exception as exc:  # anything else the gate raises (e.g. a bundle outside a store layout) fails closed
+        reasons = [f"the go-live gate could not run ({type(exc).__name__})"]  # class name only, never its text
     # raised outside the except blocks, so no pack text rides along as the exception's context
     raise PackStoreRefusal("go_live_refused", "the pack fails validation or the go-live gate", errors=reasons)
 
@@ -431,7 +436,8 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
     """
     if type(now) is not datetime or now.utcoffset() is None:
         raise TypeError("now must be an aware datetime")
-    _check_environment(site_class)
+    if type(site_class) is not str or site_class not in ENVIRONMENTS:  # exact type: no str subclass, no code
+        raise TypeError("site_class must be sandbox, test or production")
     if trust.key_env == "production" and assertion_verifier is None:
         raise PackStoreRefusal("store_path_not_live", "no assertion verifier in production")
     if any(index_entry.get(f) != pin.get(f) for f in ("version", "contentDigest", "publishId")):

@@ -136,9 +136,10 @@ class Step10Tests(VerifierCase):
 
         bundle = self.bundle()
         for bad in ("staging", "dev", "Production", None, _PermissiveStr("production")):
-            with self.subTest(site_class=bad), self.assertRaises(CountryPackError) as ctx:
+            with self.subTest(site_class=bad), self.assertRaises(TypeError) as ctx:
                 self.verify(bundle=bundle, verifier=Spy(), site_class=bad)
-            self.assertNotIsInstance(ctx.exception, PackStoreRefusal)
+            self.assertNotIsInstance(ctx.exception, CountryPackError)  # a caller bug, never a store refusal
+            self.assertEqual(str(ctx.exception), "site_class must be sandbox, test or production")
         self.assertEqual(Spy.calls, 0)
         with self.assertRaises(TypeError):  # no default: a caller can never skip the gate by leaving it out
             verify_record(_token(_record()), trust=self.trust, signature_verifier=Spy(), pin={}, index_entry={},
@@ -173,11 +174,27 @@ class Step10Tests(VerifierCase):
         self.assertFalse([path for path in opened if bundle.directory.resolve() in (path, *path.parents)])
         self.assertIn(SCHEMA_PATH.resolve(), opened)
 
-    def test_any_other_gate_error_refuses(self) -> None:  # fail closed, never a crash
+    def test_any_other_gate_error_refuses(self) -> None:  # fail closed, never a crash; the class name is the hint
+        bundle = self.bundle()
+        with mock.patch.object(record_verifier, "_check_go_live", side_effect=KeyError("pack text")):
+            self.assertEqual(self.refused(bundle).errors, ["the go-live gate could not run (KeyError)"])
         manifest = {**MANIFEST, "requires": [{"component": "synthetic.provider", "versionRange": ">=0.1.0"}]}
         bundle = dataclasses.replace(self.bundle(manifest=manifest), directory=Path("x"))  # no parents[1]
-        self.assertEqual(self.refused(bundle).errors, ["the go-live gate could not run"])
+        self.assertEqual(self.refused(bundle).errors, ["the go-live gate could not run (IndexError)"])
 
+    def test_pack_too_deep_to_copy_refuses_as_the_loader_does(self) -> None:  # review M1, real nesting, no patch
+        deep: object = "leaf"
+        for _ in range(600):
+            deep = {"n": deep}
+        locale = copy.deepcopy(SAMPLE_PACK["localeDefaults"])
+        locale["holidays"]["announcedDates"] = [{"synthetic": deep}]  # free-form objects in the schema
+        bundle = self.bundle({"localeDefaults": locale})
+        self.assertEqual(validate_pack(json.loads(bundle.contents["pack.json"])), [])  # the copy refuses, not schema
+        sentence = ["Country pack SA@0.2.0 is nested too deeply"]
+        for site_class in SITE_CLASSES:
+            with self.subTest(site_class=site_class):
+                self.assertEqual(self.refused(bundle, site_class).errors, sentence)
+                self.assertEqual(self.loader_errors(site_class), sentence)
 
 if __name__ == "__main__":
     unittest.main()

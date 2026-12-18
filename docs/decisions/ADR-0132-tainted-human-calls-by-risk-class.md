@@ -25,7 +25,7 @@ Plan ID: OPR-021 (Tier 3).
 - **A rule keyed on effects alone:** would let `approval.decide` and `customer.update_contact_details`, which carry no effect flag, through under taint.
 
 ## Consequences
-- No code change: `toolapi/calls.py` already enforces this rule; the contract now matches it and a contract test pins the two together.
+- No code change: `toolapi/calls.py` enforces the taint rule; the contract now matches it and a contract test pins the two together. The service-identity check of item 1 is not enforced in code yet: the route row that binds the HTTP path must add it.
 - A runtime must pass `tainted=False` for any human call to run on a tool the carve-out does not cover; with taint set, those calls stop at `approval_required` until the approval store exists (OPR-004).
 - No route binds before this ADR and the security review are accepted (Q-900 condition).
 

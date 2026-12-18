@@ -11,6 +11,8 @@ import { LanguageSwitch } from './LanguageSwitch';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { useSession } from './SessionProvider';
 import { InlineAskContext } from './inlineAsk';
+import { SurfaceContent, UnreadLink, UpdatesProvider } from '../../updates/LiveUpdates';
+import type { UpdatesPort } from '../../updates/client';
 import { usesDrawer, usesRail } from '../../lib/viewport';
 import { dockShown, keyboardOpen } from '../../lib/dock';
 import { usePathname } from 'next/navigation';
@@ -21,7 +23,7 @@ import styles from './Shell.module.css';
  * Top bar, side navigation (a drawer on narrow screens), skip link and the single main landmark. Pages inside render no <main>.
  * The top bar, navigation and the phone "Ask Seshna" dock are glass chrome (styles/foundation.css); content stays solid.
  */
-export function AppShell({ children, brand }: { children: ReactNode; brand?: ReactNode }) {
+export function AppShell({ children, brand, updatesPort }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort }) {
   const t = useTranslations('shell');
   const pathname = usePathname() ?? '';
   const { session, switchFailed, dismissError, retry } = useSession();
@@ -146,85 +148,90 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
   const { claims, memberships, displayName } = session;
   const noWorkspace = !memberships.some((m) => m.status === 'active');
   return (
-    <div className={styles.root}>
-      {skip}
-      <header className={styles.topBar}>
-        <button
-          ref={toggle}
-          type="button"
-          className={styles.menuButton}
-          aria-expanded={drawer}
-          aria-controls="app-nav"
-          onClick={() => setDrawer((v) => !v)}
-        >
-          <Icon name="menu" size="md" />
-          <span className={styles.switcherLabel}>{t('nav.toggle')}</span>
-        </button>
-        {brand ? (
-          <Link href="/home/" className={styles.brand} aria-label={t('nav.home')}>
-            {brand}
-          </Link>
-        ) : null}
-        <WorkspaceSwitcher claims={claims} memberships={memberships} />
-        <LanguageSwitch />
-        <UserMenu displayName={displayName} claims={claims} />
-      </header>
-      <div className={styles.body}>
-        <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
-          <div className={styles.navInner}>
-            <button
-              ref={railToggle}
-              type="button"
-              className={styles.railToggle}
-              aria-expanded={rail}
-              aria-controls="app-nav"
-              onClick={() => setRail((v) => !v)}
-            >
-              <Icon name={rail ? 'railCollapse' : 'railExpand'} size="md" />
-              <span className={styles.switcherLabel}>{t(rail ? 'nav.collapse' : 'nav.expand')}</span>
-            </button>
-            <SideNav
-              claims={claims}
-              buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
-              onNavigate={() => {
-                setDrawer(false);
-                setRail(false);
-              }}
-            />
-          </div>
-        </div>
-        <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} inert={drawer}>
-          {switchFailed ? (
-            <Alert tone="danger" title={t('workspace.failedTitle')}>
-              <p>{t('workspace.failedBody')}</p>
-              <Button variant="secondary" onClick={dismissError}>
-                {t('workspace.dismiss')}
-              </Button>
-            </Alert>
+    <UpdatesProvider port={updatesPort} enabled={!noWorkspace}>
+      <div className={styles.root}>
+        {skip}
+        <header className={styles.topBar}>
+          <button
+            ref={toggle}
+            type="button"
+            className={styles.menuButton}
+            aria-expanded={drawer}
+            aria-controls="app-nav"
+            onClick={() => setDrawer((v) => !v)}
+          >
+            <Icon name="menu" size="md" />
+            <span className={styles.switcherLabel}>{t('nav.toggle')}</span>
+          </button>
+          {brand ? (
+            <Link href="/home/" className={styles.brand} aria-label={t('nav.home')}>
+              {brand}
+            </Link>
           ) : null}
-          {noWorkspace ? (
-            <Alert tone="warning" title={t('state.noWorkspace.title')}>
-              {t('state.noWorkspace.body')}
-            </Alert>
-          ) : (
-            <InlineAskContext.Provider value={reportInlineAsk}>
-              <div className={styles.content}>{children}</div>
-            </InlineAskContext.Provider>
-          )}
-        </main>
+          <WorkspaceSwitcher claims={claims} memberships={memberships} />
+          <UnreadLink />
+          <LanguageSwitch />
+          <UserMenu displayName={displayName} claims={claims} />
+        </header>
+        <div className={styles.body}>
+          <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
+            <div className={styles.navInner}>
+              <button
+                ref={railToggle}
+                type="button"
+                className={styles.railToggle}
+                aria-expanded={rail}
+                aria-controls="app-nav"
+                onClick={() => setRail((v) => !v)}
+              >
+                <Icon name={rail ? 'railCollapse' : 'railExpand'} size="md" />
+                <span className={styles.switcherLabel}>{t(rail ? 'nav.collapse' : 'nav.expand')}</span>
+              </button>
+              <SideNav
+                claims={claims}
+                buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
+                onNavigate={() => {
+                  setDrawer(false);
+                  setRail(false);
+                }}
+              />
+            </div>
+          </div>
+          <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} inert={drawer}>
+            {switchFailed ? (
+              <Alert tone="danger" title={t('workspace.failedTitle')}>
+                <p>{t('workspace.failedBody')}</p>
+                <Button variant="secondary" onClick={dismissError}>
+                  {t('workspace.dismiss')}
+                </Button>
+              </Alert>
+            ) : null}
+            {noWorkspace ? (
+              <Alert tone="warning" title={t('state.noWorkspace.title')}>
+                {t('state.noWorkspace.body')}
+              </Alert>
+            ) : (
+              <InlineAskContext.Provider value={reportInlineAsk}>
+                <SurfaceContent pathname={pathname} className={styles.content}>
+                  {children}
+                </SurfaceContent>
+              </InlineAskContext.Provider>
+            )}
+          </main>
+        </div>
+        {onChat ? null : (
+          <nav
+            aria-label={t('dock.label')}
+            className={styles.dock}
+            data-hidden={dockShown({ onChat, keyboard, inlineAskInView: inlineAsk }) ? undefined : 'true'}
+            inert={drawer || keyboard || inlineAsk}
+          >
+            <Link href="/chat/" className={styles.dockLink}>
+              <span>{t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
+            </Link>
+          </nav>
+        )}
       </div>
-      {onChat ? null : (
-        <nav
-          aria-label={t('dock.label')}
-          className={styles.dock}
-          data-hidden={dockShown({ onChat, keyboard, inlineAskInView: inlineAsk }) ? undefined : 'true'}
-          inert={drawer || keyboard || inlineAsk}
-        >
-          <Link href="/chat/" className={styles.dockLink}>
-            <span>{t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
-          </Link>
-        </nav>
-      )}
-    </div>
+    </UpdatesProvider>
   );
 }

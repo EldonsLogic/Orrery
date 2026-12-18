@@ -2415,6 +2415,7 @@
     "denied": "You no longer have access to these notifications.",
     "announce": "New notification: {title}",
     "unread": "{count, plural, one {{n} unread} other {{n} unread}}",
+    "unreadLink": "{title}: {text} ({n})",
     "markRead": "Mark all as read",
     "allRead": "All notifications marked as read",
     "severity": {

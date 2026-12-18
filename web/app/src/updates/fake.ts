@@ -57,7 +57,10 @@ export function createFakeFeed() {
 
 /** The port the mounted view uses until the gateway cookie session exists (Q-270 item 5): replays `fixtureFrames`
  * and stays open. Synthetic data only, no network. */
-export function createFixturePort(frames: unknown[] = fixtureFrames): UpdatesPort {
+export function createFixturePort(
+  // Nothing changes in the fixture data, so the default replays no `live.update`: no screen is mounted again for it.
+  frames: unknown[] = fixtureFrames.filter((f) => (f as { name?: string }).name !== 'live.update'),
+): UpdatesPort {
   return {
     open(_request, on) {
       let open = true;

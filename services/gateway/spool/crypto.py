@@ -70,6 +70,10 @@ class KeyRing:
         """Cache a pair from `fresh`; TX7 calls this only after proving no row of the file is under `key_id`."""
         self._derived[key_id] = pair
 
+    def discard(self, key_id: str) -> None:
+        """Drop a pair TX7 installed when its transaction did not commit (#814 Info I2)."""
+        self._derived.pop(key_id, None)
+
     def loads(self, key_id: str) -> bool:
         try:
             self.derived(key_id)

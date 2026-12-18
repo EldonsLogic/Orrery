@@ -240,7 +240,7 @@ class TestBpl068FixBOnBench(_ProbeCase):
     def setUpClass(cls) -> None:
         super().setUpClass()
         tag = cls._run_tag
-        cls.tenant = f"t_bpl068_{tag}"
+        cls.tenant = cls._site_tenant_id(f"t_bpl068_{tag}")  # ERP-039: the id the site was provisioned with
         cls.backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={cls.tenant: cls._site}),
                                            sites_path=cls._sites_path)
         cls.ids = {k: f"bpl068_{k}_{tag}" for k in ("reader", "hider", "clerk", "wide")}

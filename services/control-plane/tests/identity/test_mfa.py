@@ -1,6 +1,7 @@
 import pytest
 
 from identity import IdentityError, RoleInfo
+from identity.service import MFA_FOR_ALL_ACTION, tenant_mfa_digest
 
 ADMIN = RoleInfo("it_admin", is_admin=True)
 ACCOUNTING = RoleInfo("accounting", functions=frozenset({"accounting"}))
@@ -56,9 +57,11 @@ def test_role_grant_kills_non_mfa_sessions(w):
 
 
 def test_owner_may_require_mfa_for_all(w):
+    w.enable_step_up()
     clerk = w.login("p-clerk", mfa=False).access_token
     owner = w.claims("p-owner")
-    w.idn.set_tenant_mfa_for_all(owner, "t-a", True)
+    t = w.ticket(owner, "t-a", action=MFA_FOR_ALL_ACTION, digest=tenant_mfa_digest("t-a", True))
+    w.idn.set_tenant_mfa_for_all(owner, "t-a", True, t)
     assert code(lambda: w.idn.verify_customer_token(clerk, "t-a")) == "IDN-009"
     assert code(lambda: w.login("p-clerk", mfa=False)) == "IDN-013"
 

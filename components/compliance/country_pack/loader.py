@@ -82,6 +82,7 @@ def _is_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool)
 
 
+@cache  # read once per process (deployed code data, ADR-0071 1.9); callers must not mutate the result
 def _load_schema(schema_path: Path | None = None) -> dict[str, Any]:
     path = schema_path or SCHEMA_PATH
     return json.loads(path.read_text(encoding="utf-8"))

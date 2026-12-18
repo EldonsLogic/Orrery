@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
@@ -200,5 +202,34 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(closed).toContain(t.reply.noWindow);
     expect(closed).not.toContain(allowedUntil);
     expect(render(locale, <Thread allowed id="nope" />)).toContain(t.notFound);
+  });
+});
+
+describe('inbox list layout (WEB-029)', () => {
+  const css = readFileSync(join(__dirname, 'Inbox.module.css'), 'utf8');
+  it.each(['en', 'ar'] as const)('keeps both notices in the page header and one heading (%s)', (locale) => {
+    const html = render(locale, <ConversationList allowed rows={conversations} />);
+    const header = html.match(/<header[^>]*>(.*?)<\/header>/s)?.[1] ?? '';
+    const t = (locale === 'ar' ? ar : en).inbox;
+    expect(header).toContain(t.sampleNotice);
+    expect(header).toContain(t.instagram);
+    expect(header.match(/<h1/g)).toHaveLength(1);
+  });
+  it.each(['en', 'ar'] as const)('gives the denied list the same page header (%s)', (locale) => {
+    const html = render(locale, <ConversationList allowed={false} rows={[]} />);
+    const inbox = (locale === 'ar' ? ar : en).inbox;
+    expect(html.match(/<header[^>]*>(.*?)<\/header>/s)?.[1]).toContain(`>${inbox.title}</h1>`);
+    expect(html).toContain(inbox.denied);
+  });
+  it('gives the search field its own class, whatever its position', () => {
+    const html = render('en', <ConversationList allowed rows={conversations} />);
+    expect(html).toMatch(/<div class="[^"]*search[^"]*"><label/);
+    expect(css).toMatch(/\.search \{\s*grid-column: 1 \/ -1;/);
+    expect(css).not.toContain(':first-child');
+  });
+  it('keeps the sheet free of shadows, with the wide layout on the container and hover for pointers only', () => {
+    expect(css).not.toContain('box-shadow');
+    expect(css).toContain('@container (min-width: 48rem)');
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.row:hover/);
   });
 });

@@ -1,12 +1,15 @@
-"""PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX7)."""
+"""PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX3, TX4, TX7, TX12)."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any, Mapping
 
 from .constants import (
-    BODY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX,
-    OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES, USAGE_TOTAL,
+    ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
+    MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
+    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, TENANT_ID_PATTERN, UNVERIFIED_SECURITY_FIELDS,
+    USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -27,6 +30,31 @@ def insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, au
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body),
     )
+
+
+# #825 item 6: the `phase` condition makes the `records` half a search of the partial index `records_audit_phase`,
+# not a scan of `records` under the writer lock.
+AUDIT_ID_USED_SQL = ("SELECT 1 FROM records WHERE audit_id = ? AND phase IN ('intent','outcome') "
+                     "UNION ALL SELECT 1 FROM open_intents WHERE audit_id = ?")
+
+
+def audit_id_unused(conn: sqlite3.Connection, audit_id: str) -> None:
+    """TX1, TX3 and TX12: an `audit_id` already in `records` or `open_intents` would make step 4 (or a later TX2) fail
+    the file closed (#825 M1).
+
+    Only `intent` and `outcome` rows are searched (the index's phases); no code writes a `reconcile` row yet. TX11
+    (which writes `reconcile`) and pruning (which removes rows from both tables) must revisit this check (#825 item 6).
+    """
+    if conn.execute(AUDIT_ID_USED_SQL, (audit_id, audit_id)).fetchone():
+        raise RecordRefused(f"audit_id {audit_id!r} is already in this file")
+
+
+def check_tenant_id(tenant_id: Any, *, allow_empty: bool) -> None:
+    """#825 items 16 and 20: a full match of `TENANT_ID_PATTERN`, or '' where the platform or an unprovisioned host
+    may stand (`preauth`, TX4)."""
+    if not isinstance(tenant_id, str) or not (
+            (allow_empty and tenant_id == "") or re.fullmatch(TENANT_ID_PATTERN, tenant_id)):
+        raise RecordRefused("tenant_id must match the tenant id pattern" + (" or be ''" if allow_empty else ""))
 
 
 def usage_add(conn: sqlite3.Connection, tenant_id: str, audit_class: str, delta: int) -> None:
@@ -95,15 +123,53 @@ def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     if latency is not None and not _int_in(latency, 0, OUTCOME_LATENCY_MS_MAX):
         raise RecordRefused("latency_ms is out of range")
     for name, cap in OUTCOME_STRING_MAX_BYTES.items():
-        value = out.get(name)
-        if value is None:
-            continue
-        try:
-            size = len(canonical_body([value])) - 2 if isinstance(value, str) else cap + 1
-        except ValueError:  # not encodable as UTF-8, a lone surrogate for example
-            size = cap + 1
-        if size > cap:
+        if out.get(name) is not None and not _string_within(out[name], cap):
             raise RecordRefused(f"{name} must be a string of at most {cap} encoded bytes")
+    return out
+
+
+def _string_within(value: Any, cap: int) -> bool:
+    """A string whose encoded JSON value (quotes and escapes included) is at most `cap` bytes."""
+    try:
+        return isinstance(value, str) and len(canonical_body([value])) - 2 <= cap
+    except ValueError:  # not encodable as UTF-8, a lone surrogate for example
+        return False
+
+
+def aggregate_counts(counts: Any, tenant_id: str) -> dict[str, dict[str, int]]:
+    """TX4: `{path: {reason: count}}`, 5.1 paths, string reasons, integer counts >= 0; S counts platform only."""
+    if not isinstance(counts, Mapping):
+        raise RecordRefused("counts must be a mapping")
+    out: dict[str, dict[str, int]] = {}
+    for path, reasons in counts.items():
+        if path not in ADMISSION_PATHS or (tenant_id and path in PLATFORM_ONLY_PATHS):
+            raise RecordRefused(f"path {path!r} is not accepted here")
+        if not isinstance(reasons, Mapping):
+            raise RecordRefused("reasons must be a mapping")
+        for reason, n in reasons.items():
+            if not isinstance(reason, str) or not _int_in(n, 0, 2**63 - 1):
+                raise RecordRefused("each count is a non-negative integer under a string reason")
+        out[path] = dict(reasons)
+    return out
+
+
+def security_fields(fields: Mapping[str, Any], *, verified: bool) -> dict[str, Any]:
+    """TX12: identity and role fields (verified callers only, #825 item 9), route and security fields; scalars as for
+    TX1. A null `reason` is accepted, as in TX2 (#825 N3).
+
+    #825 M2: `reason` is the gateway's and is refused over its cap; `named_tenant_id` and `idempotency_key` are the
+    requester's, so a malformed or oversized one becomes a fixed placeholder and the record is still written.
+    """
+    allowed = INTENT_FIELDS + SECURITY_FIELDS if verified else UNVERIFIED_SECURITY_FIELDS
+    out = caller_fields(fields, allow=allowed)
+    if out.get("reason") is not None and not _string_within(out["reason"], SECURITY_REASON_MAX_BYTES):
+        raise RecordRefused(f"reason must be a string of at most {SECURITY_REASON_MAX_BYTES} encoded bytes")
+    named, key = out.get("named_tenant_id"), out.get("idempotency_key")
+    if named is not None and not (isinstance(named, str) and re.fullmatch(TENANT_ID_PATTERN, named)):
+        out["named_tenant_id"] = MALFORMED_PLACEHOLDER
+    if key is not None and not _string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
+        out["idempotency_key"] = MALFORMED_PLACEHOLDER
+    intent_fields({k: v for k, v in out.items() if k in INTENT_FIELDS})
     return out
 
 

@@ -3,6 +3,7 @@
 Tests may read docs/brand to check the pinned copy has not drifted from its source."""
 import builtins
 import filecmp
+import io
 from pathlib import Path
 
 import pytest
@@ -30,24 +31,48 @@ def test_tools_dir_is_the_vendored_copy():
     assert B.TOOLS_DIR.resolve() == (VENDOR / "tools").resolve()
 
 
+def spy_on_reads(monkeypatch):
+    """Records the path of every file opened through open, io.open or the Path read methods."""
+    opened = []
+
+    def wrap(owner, name):
+        real = getattr(owner, name)
+
+        def spy(file, *a, **kw):
+            if isinstance(file, (str, Path)):
+                opened.append(Path(file).resolve())
+            return real(file, *a, **kw)
+
+        monkeypatch.setattr(owner, name, spy)
+
+    for owner, name in [(builtins, "open"), (io, "open"), (Path, "open"), (Path, "read_text"), (Path, "read_bytes")]:
+        wrap(owner, name)
+    return opened
+
+
+def _read(how, path):
+    if how == "Path.read_text":
+        path.read_text(encoding="utf-8")
+    elif how == "Path.read_bytes":
+        path.read_bytes()
+    else:
+        opener = {"open": lambda: open(path, "rb"), "io.open": lambda: io.open(path, "rb"), "Path.open": lambda: path.open("rb")}
+        opener[how]().close()
+
+
+@pytest.mark.parametrize("how", ["open", "io.open", "Path.open", "Path.read_text", "Path.read_bytes"])
+def test_read_spy_sees_every_read_path(monkeypatch, how):
+    target = VENDOR / "tokens" / "tokens.json"
+    opened = spy_on_reads(monkeypatch)
+    _read(how, target)
+    monkeypatch.undo()
+    assert target.resolve() in opened
+
+
 def test_resolver_reads_nothing_under_docs(monkeypatch):
     docs = (REPO / "docs").resolve()
-    opened = []
-    real_open = builtins.open
-    real_read_text = Path.read_text
-
-    def spy_open(file, *a, **kw):
-        if isinstance(file, (str, Path)):
-            opened.append(Path(file).resolve())
-        return real_open(file, *a, **kw)
-
-    def spy_read_text(self, *a, **kw):
-        opened.append(self.resolve())
-        return real_read_text(self, *a, **kw)
-
+    opened = spy_on_reads(monkeypatch)
     monkeypatch.setattr(B, "_loaded", None)
-    monkeypatch.setattr(builtins, "open", spy_open)
-    monkeypatch.setattr(Path, "read_text", spy_read_text)
     T, D = B.load()
     B.v1_base()
     d = B.derive_colours("#0F766E", "#E07A5F")

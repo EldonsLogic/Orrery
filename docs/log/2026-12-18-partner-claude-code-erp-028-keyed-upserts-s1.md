@@ -68,7 +68,7 @@ Two calls, to Opus-class.
 
 ## Files touched
 - components/sales/trading/trading.py: keyed lookup, value comparison, duplicate-name mapping.
-- components/sales/trading/tests/test_trading.py: fake `get_list`/`get_all`, 13 new tests.
+- components/sales/trading/tests/test_trading.py: fake `get_list`/`get_all`, 17 new test functions (38 cases).
 - components/sales/trading/strings.json: `TRD-CONFLICT`.
 - components/sales/trading/README.md: S1 bullet, known limit, stale sentence corrected, version.
 - components/sales/trading/manifest.json: version 0.2.0.
@@ -83,3 +83,42 @@ Unknown.
 - ERP-028 S2: the ADR, covering the conflict rule, Q9 and the activation identity.
 - ERP-028 S8: settle the UNVERIFIED bench points above.
 - Tier 3 review of this slice: Eldon's ADR-0031 line-by-line record, and a RULES 42 review by a different model.
+
+## Fix round 1
+Findings from the round-1 RULES 42 review by Claude Fable 5.2 (APPROVE; 2 Medium, 7 Low, 1 Nit). Model: Claude Opus 5.5. Fields and defaults were read from the pinned image `bpl027-fixture-engine` (`pricing_rule.json`, `pricing_rule_item_code.json`, `item_price.py`, `frappe/utils/data.py`), offline.
+- **M1, fixed.** "Same record" now fails closed on every narrowing field.
+  - `trading.py:57-62`: `_RULE_EMPTY` lists the Pricing Rule fields the pack leaves empty: the party scope (`applicable_for` and its 7 links), `max_qty`, `min_amt`, `max_amt`, `warehouse`, `condition`, `valid_upto`, the other-item rule fields, `margin_rate_or_amount`, `apply_multiple_pricing_rules`, `mixed_conditions`, `is_cumulative`, `coupon_code_based` (coupon only), `validate_applied_rule` (check only) and the promotional-scheme fields. `trading.py:225` expects all of them empty. Only fields whose native default is empty or 0 are listed. The two Select fields in the list (`applicable_for`, `apply_rule_on_other`) have no `default`, and their first option is empty; `frappe/model/create_new.py:117-118` uses the first option of a Select field as its new-record default. `warehouse` is not reset by native `cleanup_fields_value`: a user-default warehouse set by `new_doc` would make the pack's own rule refuse on repeat. That fails closed; it is UNVERIFIED until S8. `margin_type`, `apply_discount_on` and `naming_series` have non-empty defaults and are left out, so the pack's own rule still matches. `priority` and `has_priority` are not compared: they set precedence, not scope, the review does not name them, and native validate sets `has_priority` itself (`pricing_rule.py:205`).
+  - `trading.py:230-232`: exactly one item row, with the same item and no UOM (the child has `uom`). Both child fields are permlevel 0, so reading them needs nothing beyond the `items` read check.
+  - `trading.py:153-161`, `:201`, `:230`: `_started` refuses a `valid_from` after the engine's today, for both Item Price and Pricing Rule. It uses `engine.utils.getdate` and `today()`, the site clock that sets the native "Today" default. `frappe.utils` re-exports both from `utils/data.py` (source read; the real call is UNVERIFIED until S8). An empty or past date matches; an unreadable stored date refuses.
+  - `trading.py:44-45`: `_same` accepts a check function and requires it to return exactly `True`.
+  - Tests: `test_item_price_rate_conflict_refused_no_write` gains 2 cases and `test_volume_discount_overlapping_rule_refused` gains 30. `test_volume_discount_repeat_returns_existing_without_write` now runs with a start in the past, today, today as a date, and empty.
+- **M2, fixed.** `disable` left the key (`trading.py:217-219`) and is compared as `disable=0` (`:226`). A disabled match refuses with `TRD-CONFLICT`: no write and no re-enable. A disabled and an enabled rule with the same key refuse as two matches (README). Test: the `disable` case of `test_volume_discount_overlapping_rule_refused`.
+- **L1, fixed.** `test_volume_discount_repeat_returns_existing_without_write` asserts the full filter list. The new `test_volume_discount_rule_outside_the_key_is_not_matched` (4 cases: another company, another price list, `apply_on` Item Group, `selling=0`) must create a new rule. The `disable` part of L1 is superseded by M2.
+- **L2, fixed (test only).** `test_only_the_duplicate_name_error_becomes_a_conflict`: another insert error propagates unchanged.
+- **L3, fixed.** The key fields are compared again, exactly, on the loaded record: Item Price at `trading.py:199-200`, Pricing Rule at `:225-226`. Test: `test_key_fields_are_rechecked_on_the_loaded_record` (10 cases). It changes the record between the list and the load, including a case-only difference.
+- **L4, fixed.** `trading.py:150-151` uses `is not None`. Test: `test_found_record_is_decided_by_presence_not_truthiness`.
+- **L5, no code change.** In the pinned source, `DuplicateEntryError` is raised only by the parent's primary-key insert (`model/document.py:2352`). No hook of the three doctypes inserts another record, so nothing is written when it fires. The README already gives the host transaction rollback. A later engine version is re-checked at S8.
+- **L6, no code change.** A documented limit: the hidden-name confirmation equals the native error and needs create rights. Clearing the host's message log becomes an activation precondition in the S2 ADR.
+- **L7, no code change.** It fails closed: a value with more significant digits than a float holds is refused on repeat, never matched wrongly. Stored precision is settled on the bench (S8).
+- **Nit, fixed.** "Files touched" now says 17 new test functions (38 cases), not 13.
+
+### Fix round 1: tests and checks
+- Tests: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=components/sales/trading python -m pytest components/sales/trading/tests -q` (scratch venv with `services/blueprint/requirements.txt`): **185 passed** (134 before). That is 4 new test functions and 51 new cases.
+- Coverage (branch): **186 statements, 0 missed; 58 branches, 0 partial; 100 %**.
+- `factory check components/sales/trading --run-tests --trusted-source` (caches removed first): ok, `sales.trading_distribution@0.2.0`, level `tested`, 185 passed.
+- Mutation checks ran on a scratch copy of the component folder, which was restored and confirmed byte-identical with `cmp`. **18 of 18 were killed**:
+  - Dropping `_RULE_EMPTY`.
+  - Dropping either `valid_from` check.
+  - Checking only the first item row.
+  - Ignoring the item UOM.
+  - `<=` changed to `<`.
+  - Not catching a bad date.
+  - Removing the check-function branch.
+  - `disable` back in the key, and `disable` not compared.
+  - Each of the four Pricing Rule key terms.
+  - `except Exception`.
+  - The Item Price key not re-checked, and the Pricing Rule key not re-checked.
+  - The truthiness test.
+- Advisor calls in this round: 2, to Opus-class.
+  - Call 1, before editing: keep identity in the key and every narrowing field in `expected`, never as a key filter. List only fields whose native default is empty. Use the engine clock for "today". Require the item row to have no UOM. Keep customer, supplier and batch in the Item Price key, since native `check_duplicates` filters on them.
+  - Call 2, before done, with the result saved: check that no Select field in `_RULE_EMPTY` defaults to its first option (none does; both start with an empty option), and that the child `uom` is permlevel 0 (it is). No code change followed.

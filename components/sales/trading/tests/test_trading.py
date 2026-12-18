@@ -1,5 +1,6 @@
 """Native document boundary tests; the engine double enforces document permissions."""
 from copy import deepcopy
+from datetime import date
 import json
 from pathlib import Path
 
@@ -68,6 +69,11 @@ class Engine:
 
     class DuplicateEntryError(Exception):
         """Native-style duplicate-name error, exported on the engine module."""
+
+    class utils:  # noqa: N801 - native module name
+        """Date helpers as the engine exposes them, with a fixed site today."""
+        today = staticmethod(lambda: '2026-12-18')
+        getdate = staticmethod(lambda value: value if isinstance(value, date) else date.fromisoformat(value))
 
     def __init__(self):
         self.local = Context()
@@ -548,6 +554,7 @@ def test_item_price_repeat_returns_existing_without_write():
 @pytest.mark.parametrize('field,value', [
     ('price_list_rate', 13.0), ('price_list_rate', None), ('price_list_rate', 12.500001),
     ('currency', 'USD'), ('valid_upto', '2027-01-01'), ('packing_unit', 6),
+    ('valid_from', '2026-12-19'), ('valid_from', 'not-a-date'),  # review M1: a future start narrows
 ])
 def test_item_price_rate_conflict_refused_no_write(field, value):
     e = Engine()
@@ -573,24 +580,86 @@ def test_item_price_for_one_customer_is_outside_the_key():
     assert len(e.saved) == 1
 
 
-def test_volume_discount_repeat_returns_existing_without_write():
+@pytest.mark.parametrize('start', ['2026-01-01', '2026-12-18', date(2026, 12, 18), None])  # today counts
+def test_volume_discount_repeat_returns_existing_without_write(start):
     e = Engine()
-    seed(e, 'Pricing Rule', 'PRLE-0001', RULE)
+    seed(e, 'Pricing Rule', 'PRLE-0001', RULE, valid_from=start)
     assert pack(e).create_volume_discount(*VOLUME) == 'PRLE-0001'
     assert not e.saved
-    assert ['Pricing Rule Item Code', 'item_code', '=', 'demo-item'] in e.lists[-1][1]
+    assert e.lists[-1][1] == [['company', '=', 'demo-company'], ['for_price_list', '=', 'Wholesale'],
+                              ['apply_on', '=', 'Item Code'], ['selling', '=', 1],
+                              ['Pricing Rule Item Code', 'item_code', '=', 'demo-item']]
 
 
 @pytest.mark.parametrize('field,value', [
     ('min_qty', 20.0), ('discount_percentage', 7.5), ('title', 'Other'), ('currency', 'USD'),
     ('buying', 1), ('rate_or_discount', 'Rate'), ('price_or_product_discount', 'Product'),
     ('condition', 'doc.qty > 1'), ('valid_upto', '2027-01-01'),
-])
+    ('disable', 1),  # review M2: a disabled rule refuses; it is never re-enabled or bypassed
+    ('valid_from', '2099-01-01'), ('valid_from', date(2026, 12, 19)), ('valid_from', 'not-a-date'),
+    ('items', [{'item_code': 'demo-item'}, {'item_code': 'other-item'}]),
+    ('items', [{'item_code': 'demo-item', 'uom': 'Box'}]), ('applicable_for', 'Customer'),
+    ('max_qty', 50.0), ('min_amt', 100.0), ('max_amt', 100.0), ('margin_rate_or_amount', 2.0),
+] + [(field, 'x') for field in (  # review M1: every field the pack leaves empty
+    'customer', 'customer_group', 'territory', 'sales_partner', 'campaign', 'supplier',
+    'supplier_group', 'warehouse', 'apply_rule_on_other', 'other_item_code', 'other_item_group',
+    'other_brand', 'apply_multiple_pricing_rules', 'mixed_conditions', 'is_cumulative',
+    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id')])
 def test_volume_discount_overlapping_rule_refused(field, value):
     e = Engine()
     seed(e, 'Pricing Rule', 'PRLE-0001', RULE, **{field: value})
     with pytest.raises(TradingError, match='^TRD-CONFLICT$'):
         pack(e).create_volume_discount(*VOLUME)
+    assert not e.saved
+
+
+@pytest.mark.parametrize('field,value', [  # review L1: outside the key, so not the same rule
+    ('company', 'other-company'), ('for_price_list', 'Retail'), ('apply_on', 'Item Group'), ('selling', 0)])
+def test_volume_discount_rule_outside_the_key_is_not_matched(field, value):
+    e = Engine()
+    seed(e, 'Pricing Rule', 'PRLE-0001', RULE, **{field: value})
+    assert pack(e).create_volume_discount(*VOLUME) == 'new-record'
+    assert len(e.saved) == 1
+
+
+@pytest.mark.parametrize('doctype,name,field,value', [  # review L3: the loaded record, not the list
+    ('Item Price', 'ip-1', 'price_list', 'wholesale'), ('Item Price', 'ip-1', 'item_code', 'Demo-Item'),
+    ('Item Price', 'ip-1', 'uom', 'unit'), ('Item Price', 'ip-1', 'customer', 'demo-customer'),
+    ('Item Price', 'ip-1', 'supplier', 'x'), ('Item Price', 'ip-1', 'batch_no', 'x'),
+    ('Pricing Rule', 'PRLE-0001', 'company', 'Demo-Company'),
+    ('Pricing Rule', 'PRLE-0001', 'for_price_list', 'wholesale'),
+    ('Pricing Rule', 'PRLE-0001', 'apply_on', 'Item Group'), ('Pricing Rule', 'PRLE-0001', 'selling', 0),
+])
+def test_key_fields_are_rechecked_on_the_loaded_record(doctype, name, field, value):
+    e = Engine()
+    seed(e, 'Item Price', 'ip-1', ITEM_PRICE)
+    seed(e, 'Pricing Rule', 'PRLE-0001', RULE)
+    listed = e.get_list
+    e.get_list = lambda *a, **k: (listed(*a, **k), e.rows[doctype, name].update({field: value}))[0]
+    method, args = ((TradingPack.create_item_price, ('Wholesale', 'demo-item', 'Unit', '12.50'))
+                    if doctype == 'Item Price' else (TradingPack.create_volume_discount, VOLUME))
+    with pytest.raises(TradingError, match='^TRD-CONFLICT$'):
+        method(pack(e), *args)
+    assert not e.saved
+
+
+def test_only_the_duplicate_name_error_becomes_a_conflict(monkeypatch):
+    """Review L2: any other native insert error propagates unchanged."""
+    def invalid(doc):
+        raise RuntimeError('native validation')
+
+    monkeypatch.setattr(Doc, 'insert', invalid)
+    e = Engine()
+    with pytest.raises(RuntimeError, match='^native validation$'):
+        pack(e).create_price_list('Wholesale AR', 'QAR')
+    assert not e.saved
+
+
+def test_found_record_is_decided_by_presence_not_truthiness(monkeypatch):
+    """Review L4: a found record whose ID is falsy is returned, never inserted again."""
+    monkeypatch.setattr(TradingPack, '_existing', lambda self, *args: '')
+    e = Engine()
+    assert pack(e).create_price_list('Wholesale AR', 'QAR') == ''
     assert not e.saved
 
 

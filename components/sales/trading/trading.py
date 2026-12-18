@@ -41,6 +41,8 @@ def _same(stored, expected):
     """Compare a stored native value with the intended one; equality only, no arithmetic."""
     if expected is None:
         return not stored  # unset native fields read back as None, '' or 0
+    if callable(expected):
+        return expected(stored) is True  # a check on the stored value; anything else refuses
     if isinstance(expected, Decimal):
         try:
             return Decimal(str(stored)) == expected  # native floats: 12.5 equals '12.50'
@@ -50,6 +52,14 @@ def _same(stored, expected):
 
 
 _CREDIT_ROLES = frozenset({'Credit Controller', 'Accounts Manager', 'System Manager'})
+# Pricing Rule fields that narrow or change a rule; the pack leaves all of them empty (native
+# default empty or 0), so a match with any of them set is not the pack's rule and is refused.
+_RULE_EMPTY = (
+    'applicable_for', 'customer', 'customer_group', 'territory', 'sales_partner', 'campaign',
+    'supplier', 'supplier_group', 'max_qty', 'min_amt', 'max_amt', 'warehouse', 'condition',
+    'valid_upto', 'apply_rule_on_other', 'other_item_code', 'other_item_group', 'other_brand',
+    'margin_rate_or_amount', 'apply_multiple_pricing_rules', 'mixed_conditions', 'is_cumulative',
+    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id')
 
 
 class TradingPack:
@@ -137,7 +147,18 @@ class TradingPack:
             self._fields(doc, child_fields, doctype=child_doctype)
         doc.update(values)
         doc.check_permission('create')
-        return self._existing(doctype, key, expected) or self._save(doc, create=True)
+        existing = self._existing(doctype, key, expected)
+        return existing if existing is not None else self._save(doc, create=True)
+
+    def _started(self, stored):
+        """A start date matches only if empty or not after the engine's today (site timezone)."""
+        if not stored:
+            return True
+        utils = self.engine.utils
+        try:
+            return utils.getdate(stored) <= utils.getdate(utils.today())
+        except Exception:
+            return False  # an unreadable stored date refuses (fail closed)
 
     def _price_list(self, name):
         settings = self._doc('Selling Settings', 'Selling Settings')
@@ -175,8 +196,9 @@ class TradingPack:
         return self._create('Item Price', dict(
             price_list=price_list, item_code=item, uom=uom,
             currency=price.get('currency'), price_list_rate=rate), key, dict(
-            currency=price.get('currency'), price_list_rate=Decimal(rate),
-            valid_upto=None, packing_unit=None))
+            price_list=price_list, item_code=item, uom=uom, customer=None, supplier=None,
+            batch_no=None, currency=price.get('currency'), price_list_rate=Decimal(rate),
+            valid_from=self._started, valid_upto=None, packing_unit=None))
 
     def create_volume_discount(self, title, company, price_list, item, min_qty, discount):
         """Create a company/item/list scoped quantity discount with no executable condition."""
@@ -188,21 +210,26 @@ class TradingPack:
         self._doc('Item', item)
         if price.get('currency') != company_doc.get('default_currency'):
             raise TradingError('TRD-CURRENCY')
-        # One enabled Item Code selling rule per company, list and item: overlap precedence is
-        # not certified. Rules for all lists or for item groups or brands are not looked up.
+        # One Item Code selling rule per company, list and item, enabled or not (a disabled match
+        # refuses, never re-enables): overlap precedence is not certified. Rules for all lists
+        # or for item groups or brands are not looked up.
         title = _text(title)
         key = [['company', '=', company], ['for_price_list', '=', price_list],
-               ['apply_on', '=', 'Item Code'], ['selling', '=', 1], ['disable', '=', 0],
+               ['apply_on', '=', 'Item Code'], ['selling', '=', 1],
                ['Pricing Rule Item Code', 'item_code', '=', item]]
         return self._create('Pricing Rule', dict(
             title=title, company=company, currency=price.get('currency'),
             for_price_list=price_list, apply_on='Item Code', items=[{'item_code': item}],
             selling=1, buying=0, disable=0, price_or_product_discount='Price',
             rate_or_discount='Discount Percentage', min_qty=min_qty, discount_percentage=discount),
-            key, dict(title=title, currency=price.get('currency'), buying=0,
+            key, dict(dict.fromkeys(_RULE_EMPTY), title=title, company=company,
+                      for_price_list=price_list, apply_on='Item Code', selling=1, disable=0,
+                      currency=price.get('currency'), buying=0,
                       price_or_product_discount='Price', rate_or_discount='Discount Percentage',
                       min_qty=Decimal(min_qty), discount_percentage=Decimal(discount),
-                      condition=None, valid_upto=None),
+                      valid_from=self._started, items=lambda rows: [
+                          (row.get('item_code'), row.get('uom') or None) for row in rows or []
+                      ] == [(item, None)]),
             children=(('Pricing Rule Item Code', ('item_code',)),))
 
     def set_credit_limit(self, customer, company, limit):

@@ -35,6 +35,9 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     "quote_title": ("عرض سعر", "Quotation"),
     "quote_number": ("رقم العرض", "Quote Number"),
     "valid_until": ("صالح حتى", "Valid Until"),
+    # ERP-019 slice 2: the label of the Hijri date under valid_until / required_by. The Arabic
+    # appends "(هجري)" to the Gregorian label's wording; a native reader must confirm both.
+    "valid_until_hijri": ("صالح حتى (هجري)", "Valid Until (Hijri)"),
     "customer_reference": ("مرجع العميل", "Customer Reference"),
     "terms": ("الشروط والأحكام", "Terms & Conditions"),
     "no_terms": ("لا توجد شروط إضافية", "No additional terms"),
@@ -43,6 +46,7 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     "supplier": ("المورّد", "Supplier"),
     "buyer": ("المشتري", "Buyer"),
     "required_by": ("تاريخ التسليم المطلوب", "Required Delivery Date"),
+    "required_by_hijri": ("تاريخ التسليم المطلوب (هجري)", "Required Delivery Date (Hijri)"),
     "delivery_address": ("عنوان التسليم", "Delivery Address"),
     "delivery_unspecified": ("غير محدد", "Not specified"),
     "payment_terms": ("شروط الدفع", "Payment Terms"),

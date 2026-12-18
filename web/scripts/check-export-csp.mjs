@@ -9,8 +9,14 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+// HTML's whitespace only (CR before newline normalisation). JavaScript's \s also matches U+00A0, U+000B and others,
+// which a browser reads as ordinary characters.
+export const HTML_WS = '\\t\\n\\f\\r ';
 // Attribute as HTML tokenises it: name, then an optional double-quoted, single-quoted or unquoted value.
-export const ATTR_RE = /([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+export const ATTR_RE = new RegExp(
+  `([^${HTML_WS}/>][^${HTML_WS}/>=]*)(?:[${HTML_WS}]*=[${HTML_WS}]*(?:"([^"]*)"|'([^']*)'|([^${HTML_WS}>]+)))?`,
+  'g',
+);
 
 export function parseAttrs(raw) {
   const out = new Map();
@@ -23,9 +29,9 @@ export function parseAttrs(raw) {
 
 /** Attribute names of every start tag. Each `<name` is read on its own, so no earlier quote or comment can hide one. */
 function attrNames(html) {
-  const sticky = new RegExp(`[\\s/]*${ATTR_RE.source}`, 'y');
+  const sticky = new RegExp(`[${HTML_WS}/]*${ATTR_RE.source}`, 'y');
   const out = [];
-  for (const tag of html.matchAll(/<[a-zA-Z][^\s/>]*/g)) {
+  for (const tag of html.matchAll(new RegExp(`<[a-zA-Z][^${HTML_WS}/>]*`, 'g'))) {
     sticky.lastIndex = tag.index + tag[0].length;
     for (let m = sticky.exec(html); m; m = sticky.exec(html)) out.push(m[1]);
   }
@@ -159,12 +165,16 @@ export function checkPage(html, policy, where = 'page', imgOrigins = []) {
   for (const s of inlineScripts(html)) {
     if (!isExecutableType(s.attrs)) continue;
     const h = cspHash(s.text);
-    if (!allowed.has(h)) problems.push(`${where}: inline script ${h} not in script-src (starts ${JSON.stringify(s.text.slice(0, 60))})`);
+    if (!allowed.has(h)) problems.push(`${where}: inline script ${h}${s.svg ? ' inside <svg>' : ''} not in script-src (starts ${JSON.stringify(s.text.slice(0, 60))})`);
   }
   for (const m of html.matchAll(SCRIPT_RE)) {
-    const src = parseAttrs(m[1]).get('src');
-    // URL parsing drops tab and newlines and reads a backslash as a slash.
-    if (src !== undefined && !/^\/(?![\\/])/.test(src.replace(/[\t\n\r]/g, ''))) problems.push(`${where}: script src is not same-origin: ${src}`);
+    const attrs = parseAttrs(m[1]);
+    // An SVG script loads by href or xlink:href.
+    for (const name of insideSvg(html.slice(0, m.index)) ? ['src', 'href', 'xlink:href'] : ['src']) {
+      const url = attrs.get(name);
+      // URL parsing drops tab and newlines and reads a backslash as a slash.
+      if (url !== undefined && !/^\/(?![\\/])/.test(url.replace(/[\t\n\r]/g, ''))) problems.push(`${where}: script ${name} is not same-origin: ${url}`);
+    }
   }
   // Inline handlers and javascript: URLs need 'unsafe-inline' or 'unsafe-hashes', which we never allow.
   const outside = html.replace(SCRIPT_RE, '<script$1></script>'); // keeps the script tag's own attributes

@@ -11,14 +11,14 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATTR_RE, cspHash, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
+import { ATTR_RE, cspHash, HTML_WS, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
 
 export const INLINE_DIR = '_next/static/inline';
 
 // async/defer would change when the moved script runs (inline scripts ignore them); integrity is ignored inline but
 // enforced on an external script.
 const DROP = new Set(['async', 'defer', 'integrity']);
-const SPACED_ATTR_RE = new RegExp(`\\s*${ATTR_RE.source}`, 'g');
+const SPACED_ATTR_RE = new RegExp(`[${HTML_WS}]*${ATTR_RE.source}`, 'g');
 
 /** Rewrites one page. Returns the new html and the files to write ({ name, text }). Pure. */
 export function externalizePage(html, keepHashes) {

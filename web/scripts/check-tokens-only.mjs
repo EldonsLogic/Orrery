@@ -35,8 +35,8 @@ const stripUrls = (text) => text.replace(/url\([^)]*\)/gi, (m) => m.replace(/[^\
 // The next line starts a new key (`label: ...`), a comment, or is blank.
 const NEXT_STOP = /^[ \t]*(?:["']?[A-Za-z_$-][\w$-]*["']?[ \t]*:|\/\/|\/\*|\*|$)/;
 
-// A value ends at ; { or }. A `${` interpolation, or a `{` that opens the value (a nested JS object), is read through
-// to its closing brace. In .css files nothing else ends it, and comments are stepped over. Elsewhere it continues onto
+// A value ends at ; { or }. A `${` interpolation is read through to its closing brace, and so is a nested JS object:
+// a `{` that opens the value or follows ( ? : , [ & | in it (call argument, ternary branch). In .css files nothing else ends it, and comments are stepped over. Elsewhere it continues onto
 // the next line only while the value so far is empty or ends in : , or ( (multi-line box-shadow, gradients, a JS value
 // on the next line), and never into a line that starts a key or comment.
 function valueEnd(text, start, css) {
@@ -48,7 +48,8 @@ function valueEnd(text, start, css) {
       i = close < 0 ? text.length : close + 1;
     } else if (c === '{') {
       const interpolation = text[i - 1] === '$';
-      if (!interpolation && !open.length && text.slice(start, i).trim()) return i;
+      const before = text.slice(start, i).trimEnd();
+      if (!interpolation && !open.length && before && (css || !/[(?:,[&|]$/.test(before))) return i;
       open.push(!interpolation);
     } else if (c === '}') {
       if (!open.length) return i;

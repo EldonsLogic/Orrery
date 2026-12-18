@@ -128,3 +128,10 @@ test('L7: in .css files a value ends only at ; { or }', () => {
   assert.deepEqual(lines('/* Border: 1px.\n * checked against white backdrops */'), []);
   assert.deepEqual(lines('.a {\n  background:\n    url(red.png),\n    var(--color-bg);\n}'), []);
 });
+
+test('L2: a nested object after a call or a ternary is read', () => {
+  assert.deepEqual(named('const s = { color: fn({ a: "red" }) };'), [1]);
+  assert.deepEqual(named('const s = { color: on ? { a: "red" } : x };'), [1]);
+  assert.deepEqual(named('const s = { color: on ? x : { a: "red" } };'), [1]);
+  assert.deepEqual(named('function f(color: string) {\n  return "red";\n}'), []);
+});

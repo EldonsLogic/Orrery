@@ -199,3 +199,21 @@ test('L5: an empty script needs no hash; a script inside <svg> is inline whateve
   assert.deepEqual(problemsOf('<svg/><script src="/a.js"></script>'), []);
   assert.deepEqual(problemsOf('<svg></svg><script src="/a.js"></script>'), []);
 });
+
+test('L4: only HTML whitespace separates attributes, so odd whitespace cannot hide a handler', () => {
+  for (const body of ['<img x=\u00a0 onclick=alert(1)>', '<img x=\u000b onclick=alert(1)>', '<img\fonclick=x()>', '<img\ta\r\nonload = x()>'])
+    assert.match(problemsOf(body).join('\n'), /inline event handler/, JSON.stringify(body));
+  assert.deepEqual(problemsOf('<p x=a\u00a0onclick=x()>'), []);
+});
+
+test('L1: a script inside <svg> that loads by href or xlink:href must be same-origin', () => {
+  for (const a of ['href', 'xlink:href']) {
+    assert.match(problemsOf(`<svg><script ${a}="https://evil.example/x.js"></script></svg>`).join('\n'), /not same-origin/, a);
+    assert.deepEqual(problemsOf(`<svg><script ${a}="/x.js"></script></svg>`), [], a);
+  }
+  assert.deepEqual(problemsOf('<script href="https://evil.example/x.js" src="/a.js"></script>'), []);
+});
+
+test('L3: the inline-script problem names <svg> when that is why src was ignored', () => {
+  assert.match(problemsOf('<svg><script src="/a.js">a()</script></svg>').join('\n'), /inside <svg>/);
+});

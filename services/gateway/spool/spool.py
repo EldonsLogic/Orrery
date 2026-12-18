@@ -1,9 +1,9 @@
-"""PLT-028 slice 1: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1 and 2a: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
-TX0, TX1, TX2 and TX6. Not built (slice 2): admission and limits (5), the buffer and TX9, TX3 to TX5, TX7,
-TX10 to TX12, the late file, recovery steps 5 and 7, the 4.8 markers and the store. This module is not wired into
-the edge gateway; the PLT-024 in-memory audit sink is unchanged.
+TX0, TX1, TX2 and TX6; slice 2a adds TX7 (`writes.py`). Not built (slice 2b or later): admission and limits (5),
+the buffer and TX9, TX3 to TX5, TX10 to TX12, the late file, recovery steps 5 and 7, the 4.8 markers and the store.
+This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -32,9 +32,10 @@ from .recovery import (
 from . import rows
 from .errors import (
     EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolFailedClosed, SpoolLocked, SpoolNotServing,
-    SpoolStartRefused, check_sqlite_version, is_corrupt, is_io_error,
+    SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error,
 )
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
+from .writes import SliceTwoWrites
 
 # Widest `seq` for the TX1 bound on the recovery outcome (SQLite INTEGER maximum).
 RECOVERY_SEQ_BOUND = 2**63 - 1
@@ -55,7 +56,7 @@ def _present(path: str) -> bool:
     return True
 
 
-class SpoolFile:
+class SpoolFile(SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -236,10 +237,15 @@ class SpoolFile:
     def _step4(self) -> None:
         try:
             result = verify_file(self._conn, self._ring, self.instance_id, self.stream)
-        except sqlite3.DatabaseError as exc:
-            if not is_corrupt(exc):
-                raise
-            self._stop_writer(STATE_CORRUPT, f"step4:{getattr(exc, 'sqlite_errorname', '')}")
+        except sqlite3.Error as exc:  # 7.3: CORRUPT or NOTADB; anything else is a local-volume failure (#789 L17)
+            name = getattr(exc, "sqlite_errorname", "") or type(exc).__name__
+            if is_corrupt(exc):
+                self._stop_writer(STATE_CORRUPT, f"step4:{name}")
+            else:
+                self._fail_closed(f"step4:{name}")
+            return
+        except Exception as exc:  # noqa: BLE001 - any other error in step 4 is a local-volume failure (#789 L17)
+            self._fail_closed(f"step4:{type(exc).__name__}")
             return
         if result.status == VERIFY_FAILED:
             self._fail_closed(result.reason)
@@ -249,9 +255,15 @@ class SpoolFile:
             self._set_state(STATE_KEY_MISSING, "key_missing:" + ",".join(result.missing_keys))
             return
         if not result.usage_ok:
-            self._transaction(
-                "usage_rewrite", lambda conn: self._rewrite_usage(conn, result.usage), allow=STATE_STARTING
-            )
+            try:
+                self._transaction(
+                    "usage_rewrite", lambda conn: self._rewrite_usage(conn, result.usage), allow=STATE_STARTING
+                )
+            except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17, #814 item 1); a fenced or
+                # corrupt file keeps its state
+                if self.state == STATE_STARTING:
+                    self._fail_closed(f"step4_usage_rewrite:{type(exc).__name__}")
+                return
             self._page("usage_mismatch_rewritten", self.stream)
         self._open_ids = result.open_audit_ids
 
@@ -263,7 +275,7 @@ class SpoolFile:
                     lambda conn, a=audit_id: self._close_open_row(conn, a, self._recovery_outcome, recovery=True),
                     allow=STATE_STARTING,
                 )
-            except SpoolError as exc:
+            except Exception as exc:  # noqa: BLE001 - never escapes start() (#814 item 1, review L4)
                 if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
@@ -407,12 +419,16 @@ class SpoolFile:
                 if isinstance(exc, EpochFenced):
                     self._stop_writer(STATE_FENCED, str(exc))
                     raise
-                if isinstance(exc, _Fail):
+                if conn.in_transaction:  # the ROLLBACK did not take: a writer stuck in a transaction fails closed
+                    fail_reason = f"{name}_rollback_failed"  # checked before every other branch (#814 item 2)
+                elif isinstance(exc, _Fail):
                     fail_reason = str(exc)
                 elif isinstance(exc, KeyUnavailable):
                     raise SpoolError(f"key unavailable: {exc}") from exc
                 elif isinstance(exc, sqlite3.Error) and is_corrupt(exc):
                     corrupt_reason = f"{name}:{getattr(exc, 'sqlite_errorname', '')}"
+                elif isinstance(exc, sqlite3.Error) and is_full(exc):  # 7.2: rolled back, keep serving
+                    raise SpoolFull(f"{name}: SQLITE_FULL") from exc
                 elif isinstance(exc, sqlite3.Error):
                     raise SpoolError(f"{name}: {getattr(exc, 'sqlite_errorname', type(exc).__name__)}") from exc
                 else:
@@ -433,6 +449,11 @@ class SpoolFile:
                 if is_corrupt(exc):
                     self._stop_writer(STATE_CORRUPT, f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
                     raise SpoolCorrupt(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
+                if conn.in_transaction:  # the rollback did not take, so whether COMMIT took is unknown: fail closed
+                    self._fail_closed(f"{name}_commit_unresolved")
+                    raise SpoolFailedClosed(f"{name}: COMMIT failed and ROLLBACK did not end the transaction") from exc
+                if is_full(exc):  # #789 L22: 7.2 says rolled back, 503, keep serving; 7.4 has no FULL trigger
+                    raise SpoolFull(f"{name}: COMMIT SQLITE_FULL") from exc
                 raise SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
             self._call_hook(f"{name}.after_commit")
             return result
@@ -455,10 +476,11 @@ class SpoolFile:
         record.update(self._spool_fields(seq, key_id, "outcome", audit_id, tenant_id))
         return self._encode(record)
 
-    def _spool_fields(self, seq: int, key_id: str, phase: str, audit_id: str, tenant_id: str) -> dict[str, Any]:
+    def _spool_fields(self, seq: int, key_id: str, phase: str, audit_id: str | None, tenant_id: str,
+                      audit_class: str = "write_through") -> dict[str, Any]:
         return {
             "instance_id": self.instance_id, "stream": self.stream, "seq": seq, "key_id": key_id, "phase": phase,
-            "audit_id": audit_id, "tenant_id": tenant_id, "audit_class": "write_through", "ts": self._clock(),
+            "audit_id": audit_id, "tenant_id": tenant_id, "audit_class": audit_class, "ts": self._clock(),
         }
 
     # ------------------------------------------------------------------ state

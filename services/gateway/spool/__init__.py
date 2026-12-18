@@ -1,4 +1,4 @@
-"""PLT-028 slice 1: the gateway local audit spool (docs/specs/gateway-audit-spool.md, revision 2.3).
+"""PLT-028 slices 1 and 2a: the gateway local audit spool (docs/specs/gateway-audit-spool.md, revision 2.3).
 
 Standalone: not wired into `gateway.edge`; the PLT-024 audit sink and its refusals are unchanged.
 """
@@ -12,6 +12,7 @@ from .errors import (
     SpoolCorrupt,
     SpoolError,
     SpoolFailedClosed,
+    SpoolFull,
     SpoolLocked,
     SpoolNotServing,
     SpoolStartRefused,
@@ -19,10 +20,11 @@ from .errors import (
     check_sqlite_version,
 )
 from .spool import SpoolFile
+from .writes import rotate_keys
 
 __all__ = [
     "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot", "RecordRefused",
-    "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolLocked", "SpoolNotServing",
+    "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolFull", "SpoolLocked", "SpoolNotServing",
     "SpoolStartRefused", "SqliteTooOld", "StoreCheckpoint", "VerifyResult", "canonical_body", "chain_next", "check_sqlite_version",
-    "compare_snapshot", "lp", "open_row_mac", "recompute_usage", "verify_file",
+    "compare_snapshot", "lp", "open_row_mac", "recompute_usage", "rotate_keys", "verify_file",
 ]

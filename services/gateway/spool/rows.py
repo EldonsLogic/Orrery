@@ -1,4 +1,4 @@
-"""PLT-028 slice 1: row helpers shared by TX1, TX2 and TX6 (sections 1 to 3)."""
+"""PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX7)."""
 from __future__ import annotations
 
 import sqlite3
@@ -21,11 +21,11 @@ def set_head(conn: sqlite3.Connection, seq: int, chain: bytes) -> None:
     conn.execute("UPDATE checkpoint SET head_seq = ?, head_chain = ? WHERE one = 1", (seq, chain))
 
 
-def insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body) -> None:
+def insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, audit_class="write_through") -> None:
     conn.execute(
         "INSERT INTO records (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body) "
-        "VALUES (?, ?, ?, ?, ?, 'write_through', ?, ?)",
-        (seq, phase, audit_id, tenant_id, key_id, chain, body),
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body),
     )
 
 

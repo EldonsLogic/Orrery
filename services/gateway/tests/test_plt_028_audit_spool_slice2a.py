@@ -1,6 +1,6 @@
-"""PLT-028 slice 2a: Eldon's #789 Lows 17 and 22, and TX7 key rotation (4.5; GLB-T59, T84; DP7).
+"""PLT-028 slice 2a: Eldon's #789 Lows 17 and 22, TX7 rotation, TX4 aggregate, TX3 read outcome, TX12 security refusal.
 
-Spec: docs/specs/gateway-audit-spool.md revision 2.3. No 5.1 admission yet (K is slice 2b), as for TX1 in slice 1.
+Spec: docs/specs/gateway-audit-spool.md revision 2.3. No 5.1 admission yet (slice 2b), as for TX1 in slice 1.
 Helpers, fake keys and the independent section 1 formulas come from `test_plt_028_audit_spool`.
 """
 from __future__ import annotations
@@ -20,13 +20,16 @@ import test_plt_028_audit_spool as base  # noqa: E402
 from test_plt_028_audit_spool_checks import _FailingConn, _sqlite_error  # noqa: E402
 
 from gateway.spool import (  # noqa: E402
-    RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, rotate_keys,
+    BodyTooLarge, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, rotate_keys,
 )
 from gateway.spool.crypto import KeyUnavailable  # noqa: E402
+from gateway.spool.recovery import _Fail  # noqa: E402
 
 FakeKeys, INTENT_FIELDS, INSTANCE, TS = base.FakeKeys, base.INTENT_FIELDS, base.INSTANCE, base.TS
 FULL = _sqlite_error(sqlite3.OperationalError, sqlite3.SQLITE_FULL, "SQLITE_FULL")
 IOERR = _sqlite_error(sqlite3.OperationalError, sqlite3.SQLITE_IOERR_WRITE, "SQLITE_IOERR_WRITE")
+CORRUPT = _sqlite_error(sqlite3.DatabaseError, sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT")
+ROUTE = {"route": "/api/v1/invoices", "method": "GET", "param_count": 1}
 
 
 class Case(base.SpoolTestCase):
@@ -93,6 +96,7 @@ class EldonLowTests(Case):
         with self.assertRaises(SpoolFailedClosed):
             s.write_intent("a1", "t1", INTENT_FIELDS)
         self.assert_failed_closed(s, "tx1_rollback_failed")
+        self.assertEqual(s.reason, "tx1_rollback_failed:SQLITE_FULL")  # #814 Info I1: what failed first is kept
 
     def test_item22_full_before_commit_rolls_back_and_keeps_serving(self) -> None:
         """7.2: a full disk refuses this write (503) and the file keeps serving; 7.4 lists no FULL trigger."""
@@ -247,6 +251,7 @@ class FixRoundOneTests(Case):
         with self.assertRaises(SpoolFailedClosed):
             s.rotate_key("k2")
         self.assert_failed_closed(s, "tx7_rollback_failed")
+        self.assertEqual(s.reason, "tx7_rollback_failed:KeyUnavailable")
 
     # Item 4 (review L5, L6): no return to a key the file used; fresh load before the writer lock.
     def test_item4_rotation_back_to_a_used_key_refused(self) -> None:
@@ -342,6 +347,201 @@ class FixRoundOneTests(Case):
         self.raw().execute("INSERT INTO open_intents VALUES ('z', -1, 't1', 'k9', zeroblob(32), ?, 1, zeroblob(32))",
                            (body,))
         self.assert_failed_closed(self.start(FakeKeys(unloadable=("k9",))), "open_row_seq:z")
+
+
+class AggregateTests(Case):
+    """TX4 (5.2 step 5, 4.6)."""
+
+    def test_aggregate_record_band_class_and_usage(self) -> None:
+        s = self.start()
+        self.assertEqual(s.write_aggregate("t1", TS, TS, {"R": {"over_share": 3}, "W": {"over_limit": 1}}), 1)
+        self.assertEqual(s.write_aggregate("", TS, TS, {"S": {"caller_mismatch": 2}}), 2)
+        body = self.body(1)
+        self.assertEqual((body["phase"], body["audit_class"], body["audit_id"], body["tenant_id"], body["counts"]),
+                         ("aggregate", "band", None, "t1", {"R": {"over_share": 3}, "W": {"over_limit": 1}}))
+        self.assertEqual(self.usage(), {("t1", "band"): 1, ("", "band"): 1, ("*", "band"): 2})
+        self.assertTrue(self.restart(s).ready)
+
+    def test_aggregate_bad_counts_refused(self) -> None:
+        s = self.start()
+        for counts in ({"Q": {"x": 1}}, {"R": {"x": -1}}, {"R": {"x": True}}, {"R": {"x": 1.0}}, {"R": {1: 1}},
+                       {"R": []}, [], {"S": {"caller_mismatch": 1}}):
+            with self.assertRaises(RecordRefused, msg=repr(counts)):
+                s.write_aggregate("t1", TS, TS, counts)
+        for tenant in ("*", None):
+            with self.assertRaises(RecordRefused):
+                s.write_aggregate(tenant, TS, TS, {})
+        with self.assertRaises(BodyTooLarge):
+            s.write_aggregate("t1", TS, TS, {"R": {f"r{i:04}": i for i in range(400)}})
+        self.assertEqual(self.rows("SELECT * FROM records"), [])
+
+
+class ReadOutcomeTests(Case):
+    """TX3 (3, N6): a read bound to a read-only client; tenant file only."""
+
+    def test_read_outcome_record_and_usage(self) -> None:
+        s = self.start()
+        fields = dict(INTENT_FIELDS, **ROUTE)
+        self.assertEqual(s.write_read_outcome("r1", "t1", fields, {"status": 200, "latency_ms": 5}), 1)
+        body = self.body(1)
+        self.assertEqual((body["phase"], body["audit_class"], body["memberRef"], body["status"]),
+                         ("outcome", "write_through", "m-17", 200))
+        self.assertEqual(self.usage(), {("t1", "write_through"): 1, ("*", "write_through"): 1})
+        self.assertTrue(self.restart(s).ready)
+
+    def test_read_outcome_refusals(self) -> None:
+        s = self.start()
+        s.write_intent("a1", "t1", INTENT_FIELDS)
+        refused = (
+            ("a1", "t1", ROUTE, {"status": 200}),  # an open intent with this id: start would fail closed
+            ("r1", "t1", ROUTE, {"status": None}),
+            ("r1", "t1", ROUTE, {"status": 200, "reason": "unknown_after_restart"}),
+            ("r1", "t1", {"user_id": "u"}, {"status": 200}),
+            ("r1", "", ROUTE, {"status": 200}),
+            ("", "t1", ROUTE, {"status": 200}),
+        )
+        for args in refused:
+            with self.assertRaises(RecordRefused, msg=repr(args)):
+                s.write_read_outcome(*args)
+        self.assertEqual(len(self.rows("SELECT * FROM records")), 1)
+        with self.assertRaises(RecordRefused):
+            self.preauth().write_read_outcome("r2", "t1", ROUTE, {"status": 200})
+
+    def test_an_id_already_in_records_is_refused_for_tx3_and_tx12(self) -> None:
+        """Only the `records` half of the check is reachable: TX1 also writes the intent record and nothing is pruned
+        yet, so an id in `open_intents` is always in `records` too (the other half guards pruning, a later slice)."""
+        s = self.start()
+        s.write_read_outcome("r1", "t1", ROUTE, {"status": 200})
+        s.write_intent("a1", "t1", INTENT_FIELDS)
+        s.write_outcome("a1", {"status": 201})
+        for audit_id in ("r1", "a1"):
+            with self.assertRaises(RecordRefused, msg=audit_id):
+                s.write_read_outcome(audit_id, "t1", ROUTE, {"status": 200})
+            with self.assertRaises(RecordRefused, msg=audit_id):
+                s.write_security_refusal(audit_id, "t1", "caller_mismatch", {})
+        self.assertEqual((s.ready, len(self.rows("SELECT * FROM records"))), (True, 3))
+        self.assertTrue(self.restart(s).ready)
+
+
+class SecurityRefusalTests(Case):
+    """TX12 (3, N5, A11) without its buckets and R_s (5.1 S is slice 2b)."""
+
+    def test_security_refusal_in_tenant_file_other_tenant_in_body_only(self) -> None:
+        s = self.start()
+        seq = s.write_security_refusal("x1", "t1", "tenant_in_payload", dict(INTENT_FIELDS, named_tenant_id="t2"))
+        row, = self.rows("SELECT * FROM records WHERE seq = ?", (seq,))
+        body = self.body(seq)
+        self.assertEqual((row["phase"], row["audit_class"], row["tenant_id"]), ("outcome", "security", "t1"))
+        self.assertEqual((body["error_code"], body["named_tenant_id"]), ("tenant_in_payload", "t2"))
+        self.assertEqual(self.usage(), {("t1", "security"): 1, ("*", "security"): 1})
+        self.assertTrue(self.restart(s).ready)
+
+    def test_security_refusal_in_preauth_file(self) -> None:
+        p = self.preauth()
+        self.assertEqual(p.write_security_refusal("x1", "", "caller_mismatch", ROUTE), 1)
+        self.assertEqual(p.write_security_refusal("x2", "t1", "region_policy_refused", {}), 2)
+        with self.assertRaises(RecordRefused):  # identity is unverified in preauth
+            p.write_security_refusal("x3", "", "caller_mismatch", {"memberRef": "m-1"})
+        p.close()
+        self.assertTrue(self.preauth().ready)
+
+    def test_security_refusal_refusals(self) -> None:
+        s = self.start()
+        s.write_intent("a1", "t1", INTENT_FIELDS)
+        for args in (("x1", "t1", "not_a_security_code", {}), ("x1", "", "caller_mismatch", {}),
+                     ("x1", "*", "caller_mismatch", {}), ("a1", "t1", "caller_mismatch", {}),
+                     ("x1", "t1", "caller_mismatch", {"status": 200}), ("x1", "t1", "caller_mismatch", {"sub": "u"})):
+            with self.assertRaises(RecordRefused, msg=repr(args)):
+                s.write_security_refusal(*args)
+        self.assertEqual(len(self.rows("SELECT * FROM records")), 1)
+
+    def test_preauth_write_through_row_fails_closed_at_start(self) -> None:
+        """Section 2 and 5.1: `preauth` holds classes ordinary, security and band only."""
+        self.db = os.path.join(self.dir, "spool-preauth.db")
+        p = self.preauth()
+        p.write_security_refusal("x1", "", "caller_mismatch", {})
+        p.close()
+        body = self.body(1)
+        body.update(audit_class="write_through", phase="outcome")
+        raw = base._canon(body)
+        self.raw().execute("UPDATE records SET audit_class = 'write_through', body = ?, chain = ?",
+                           (raw, base._chain("k1", base.ZERO, raw)))
+        self.raw().execute("UPDATE checkpoint SET head_chain = (SELECT chain FROM records WHERE seq = 1)")
+        p = self.preauth()
+        self.assertEqual((p.state, p.reason), ("failed_closed", "preauth_has_write_through:1"))
+
+
+class ReviewInfoTests(Case):
+    """#814 Info I1 (a failed ROLLBACK keeps what failed first) and I2 (no pair cached for an uncommitted key)."""
+
+    def _rollback_fails(self, s: SpoolFile, exc: sqlite3.Error = FULL, prefix=("INSERT", "ROLLBACK")) -> None:
+        s._conn = _FailingConn(s._conn, prefix, exc)
+
+    def test_i1_corrupt_error_name_kept(self) -> None:
+        s = self.start()
+        self._rollback_fails(s, CORRUPT)
+        with self.assertRaises(SpoolFailedClosed):
+            s.write_intent("a1", "t1", INTENT_FIELDS)
+        self.assertEqual(s.reason, "tx1_rollback_failed:SQLITE_CORRUPT")
+
+    def test_i1_tamper_reason_kept(self) -> None:
+        s = self.start()
+        self._rollback_fails(s, prefix="ROLLBACK")
+
+        def tamper(conn: sqlite3.Connection) -> None:
+            raise _Fail("open_row_absent:a1")
+
+        with self.assertRaises(SpoolFailedClosed):
+            s._transaction("tx2", tamper)
+        self.assertEqual(s.reason, "tx2_rollback_failed:open_row_absent:a1")
+
+    def test_i1_other_errors_keep_their_type_only(self) -> None:
+        """A refusal message can name ids; the marker and the page get the type name only."""
+        s = self.start()
+        s.write_read_outcome("secret-id", "t1", ROUTE, {"status": 200})
+        self._rollback_fails(s, prefix="ROLLBACK")
+        with self.assertRaises(SpoolFailedClosed):
+            s.write_read_outcome("secret-id", "t1", ROUTE, {"status": 200})
+        self.assertEqual(s.reason, "tx3_rollback_failed:RecordRefused")
+        with open(self.db + ".failed", encoding="utf-8") as marker:
+            self.assertNotIn("secret-id", marker.read())
+
+    def test_i2_full_on_commit_leaves_no_pair_for_the_new_key(self) -> None:
+        s = self.start()
+        real = s._conn
+        s._conn = _FailingConn(real, "COMMIT", FULL)
+        with self.assertRaises(SpoolFull):
+            s.rotate_key("k2")
+        s._conn = real
+        self.assertEqual((s.state, s.active_key_id()), ("serving", "k1"))
+        self.assertNotIn("k2", s._ring._derived)
+        with self.assertRaises(RecordRefused):  # refused before the install: the active key stays cached
+            s.rotate_key("k1")
+        self.assertIn("k1", s._ring._derived)
+        s.rotate_key("k2")
+        self.assertEqual(s.active_key_id(), "k2")
+        self.assertTrue(self.restart(s).ready)
+
+    def test_i2_refused_reuse_keeps_the_used_key(self) -> None:
+        """A key refused as used before still has rows under it: its pair stays cached."""
+        s = self.start()
+        s.rotate_key("k2")
+        s.write_intent("a1", "t1", INTENT_FIELDS)  # an open row under k2
+        s.rotate_key("k3")
+        with self.assertRaises(RecordRefused):
+            s.rotate_key("k2")
+        self.assertIn("k2", s._ring._derived)
+
+    def test_i2_error_after_commit_keeps_the_new_key(self) -> None:
+        def hook(point: str) -> None:
+            if point == "tx7.after_commit":
+                raise RuntimeError("after commit")
+
+        s = self.start(environment="test", test_hook=hook)
+        with self.assertRaises(RuntimeError):
+            s.rotate_key("k2")
+        self.assertEqual((s.state, s.active_key_id()), ("serving", "k2"))
+        self.assertIn("k2", s._ring._derived)
 
 
 def _child_main(directory: str, point: str) -> None:

@@ -1,20 +1,70 @@
-"""PLT-028 slice 2a: TX7 key rotation (docs/specs/gateway-audit-spool.md revision 2.3, TX7 and 4.5).
+"""PLT-028 slice 2a: TX3, TX4, TX7 and TX12 (docs/specs/gateway-audit-spool.md revision 2.3, section 3 and 4.5).
 
-No 5.1 admission yet (K is slice 2b), as for TX1 in slice 1; nothing here is wired into the edge gateway.
-TX7 runs through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
+No 5.1 admission yet (W, T, G, K and S are slice 2b), as for TX1 in slice 1; nothing here is wired into the edge
+gateway. Each transaction runs through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
 """
 from __future__ import annotations
 
 import sqlite3
 from typing import Any, Mapping
 
-from .constants import KEY_ROTATION_NEW_KEY_FIELD, RECORD_UNITS
+from . import rows
+from .constants import (
+    AGGREGATE_COUNTS_FIELD, AGGREGATE_WINDOW_FIELDS, KEY_ROTATION_NEW_KEY_FIELD, RECORD_UNITS, SECURITY_REFUSALS,
+    UNKNOWN_AFTER_RESTART, USAGE_TOTAL,
+)
 from .crypto import KeyUnavailable, chain_next, key_id_ok
 from .errors import RecordRefused, SpoolError, SpoolNotServing
 
 
 class SliceTwoWrites:
-    """Mixed into `SpoolFile`; `_append` is shared with the later slice 2 transactions (TX3, TX4, TX12)."""
+    """Mixed into `SpoolFile`."""
+
+    def write_read_outcome(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any],
+                           outcome: Mapping[str, Any]) -> int:
+        """TX3: a read on a `write_through` route bound to a read-only upstream client (3, N6). Returns its `seq`."""
+        if self.stream != "tenant":
+            raise RecordRefused("preauth has no write_through rows")
+        self._check_ids(audit_id, tenant_id)
+        record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
+        if record.get("reason") == UNKNOWN_AFTER_RESTART:
+            raise RecordRefused("unknown_after_restart is written by recovery only")
+
+        def tx3(conn: sqlite3.Connection) -> int:
+            rows.audit_id_unused(conn, audit_id)
+            return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
+
+        return self._transaction("tx3", tx3)
+
+    def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
+        """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
+        if not isinstance(tenant_id, str) or tenant_id == USAGE_TOTAL:
+            raise RecordRefused("tenant_id must be a tenant or '' for the platform")
+        if not all(isinstance(w, str) and w for w in (window_start, window_end)):
+            raise RecordRefused("the window start and end are required")
+        record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)))
+        record[AGGREGATE_COUNTS_FIELD] = rows.aggregate_counts(counts, tenant_id)
+        return self._transaction(
+            "tx4", lambda conn: self._append(conn, "aggregate", None, tenant_id, "band", record)
+        )
+
+    def write_security_refusal(self, audit_id: str, tenant_id: str, code: str, fields: Mapping[str, Any]) -> int:
+        """TX12: commit one `security` record before the refusal is sent (3, N5, A11). Returns its `seq`.
+
+        `tenant`: the verified tenant. `preauth`: the host tenant if provisioned, else '' (section 2). The other tenant
+        a token, payload or target names goes in `named_tenant_id`, in the body only. Buckets and `R_s` are slice 2b.
+        """
+        if code not in SECURITY_REFUSALS:
+            raise RecordRefused(f"{code!r} is not in SECURITY_REFUSALS")
+        self._check_ids(audit_id, tenant_id)
+        record = rows.security_fields(fields, verified=self.stream == "tenant")
+        record["error_code"] = code
+
+        def tx12(conn: sqlite3.Connection) -> int:
+            rows.audit_id_unused(conn, audit_id)
+            return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
+
+        return self._transaction("tx12", tx12)
 
     def rotate_key(self, new_key_id: str) -> int:
         """TX7 (4.5): a `key_rotation` record under the old key naming the new one, then `active_key_id = new`.
@@ -22,7 +72,7 @@ class SliceTwoWrites:
         Refused with nothing written, the file still serving, if the new key id is invalid, is already active, was
         used before in this file (4.5 "a new key_id"; #814 item 4) or does not load. The new key is loaded fresh from
         the provider, not the ring cache, before the writer lock is taken, so a slow secret store never holds up
-        writes (#814 L6). Rows under the old key keep verifying: the ring keeps every key it has loaded.
+        writes (#814 L6). Rows under the old key keep verifying: the ring drops only a key with no committed row.
         """
         if not key_id_ok(new_key_id):
             raise RecordRefused("the new key id is empty, not text or too long")
@@ -31,17 +81,26 @@ class SliceTwoWrites:
         except KeyUnavailable as exc:
             raise SpoolError(f"new key does not load: {exc}") from exc
 
+        installed = False
+
         def tx7(conn: sqlite3.Connection) -> int:
+            nonlocal installed
             if new_key_id == self._head(conn)[2]:
                 raise RecordRefused("the new key is already active")
             if self._key_used(conn, new_key_id):
                 raise RecordRefused("the new key was used before in this file")
             self._ring.install(new_key_id, pair)  # safe: no row of this file is under new_key_id
+            installed = True
             seq = self._append(conn, "key_rotation", None, "", "band", {KEY_ROTATION_NEW_KEY_FIELD: new_key_id})
             conn.execute("UPDATE checkpoint SET active_key_id = ? WHERE one = 1", (new_key_id,))
             return seq
 
-        return self._transaction("tx7", tx7)
+        try:
+            return self._transaction("tx7", tx7)
+        except BaseException:
+            if installed:
+                self._drop_uncommitted_key(new_key_id)
+            raise
 
     def key_id_used(self, key_id: str) -> bool:
         """True if `key_id` is the active key or any retained row of this file is under it."""
@@ -66,6 +125,23 @@ class SliceTwoWrites:
             return self._conn.execute("SELECT active_key_id FROM checkpoint WHERE one = 1").fetchone()[0]
 
     # ------------------------------------------------------------------ helpers
+    def _drop_uncommitted_key(self, key_id: str) -> None:
+        """#814 Info I2: a TX7 that did not commit leaves no pair cached for its new key. A file on `key_id` (the
+        error came after COMMIT) keeps it; a file not serving is never read again. Never raises over the TX7 error."""
+        with self._writer_lock:
+            try:
+                if self.ready and self._conn is not None and self._conn.execute(
+                        "SELECT active_key_id FROM checkpoint WHERE one = 1").fetchone()[0] != key_id:
+                    self._ring.discard(key_id)
+            except Exception:  # noqa: BLE001 - the TX7 error is the one raised
+                pass
+
+    def _check_ids(self, audit_id: Any, tenant_id: Any) -> None:
+        if not isinstance(audit_id, str) or not audit_id:
+            raise RecordRefused("audit_id is required")
+        if not isinstance(tenant_id, str) or tenant_id == USAGE_TOTAL or (self.stream == "tenant" and not tenant_id):
+            raise RecordRefused("a verified tenant_id is required (preauth: the provisioned host tenant or '')")
+
     def _append(self, conn: sqlite3.Connection, phase: str, audit_id: str | None, tenant_id: str, audit_class: str,
                 fields: Mapping[str, Any]) -> int:
         """Append one record at `head_seq + 1`, chained under `active_key_id`; usage +1 for its class."""

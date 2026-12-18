@@ -1,8 +1,9 @@
 """PLT-028 slices 1 and 2a: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
-TX0, TX1, TX2 and TX6; slice 2a adds TX7 (`writes.py`). Not built (slice 2b or later): admission and limits (5),
-the buffer and TX9, TX3 to TX5, TX10 to TX12, the late file, recovery steps 5 and 7, the 4.8 markers and the store.
+TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`). Not built (slice 2b or later): admission
+and limits (5), the buffer and TX9, TX5, TX10, TX11, the late file, recovery steps 5 and 7, the 4.8 markers and the
+store.
 This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
@@ -377,7 +378,8 @@ class SpoolFile(SliceTwoWrites):
         try:
             check_open_row_mac(self._ring, row, self.instance_id, self.stream)
         except KeyUnavailable as exc:
-            # Step 4 loaded every open row's key into the ring, which never evicts one, and TX1 writes only under
+            # Step 4 loaded every open row's key into the ring, which evicts only a key with no committed row (TX7
+            # rolled back, #814 Info I2), and TX1 writes only under
             # the active key; so on a running file an unloadable key here is tampering (M3). Revisit with eviction.
             raise _Fail(f"open_row_key_unavailable:{audit_id}") from exc
 
@@ -420,7 +422,8 @@ class SpoolFile(SliceTwoWrites):
                     self._stop_writer(STATE_FENCED, str(exc))
                     raise
                 if conn.in_transaction:  # the ROLLBACK did not take: a writer stuck in a transaction fails closed
-                    fail_reason = f"{name}_rollback_failed"  # checked before every other branch (#814 item 2)
+                    # Checked before every other branch (#814 item 2); keeps what failed first (#814 Info I1).
+                    fail_reason = f"{name}_rollback_failed:{_classify(exc)}"
                 elif isinstance(exc, _Fail):
                     fail_reason = str(exc)
                 elif isinstance(exc, KeyUnavailable):
@@ -587,3 +590,12 @@ class SpoolFile(SliceTwoWrites):
                 self._lock_fd = None
             if self.state in (STATE_SERVING, STATE_STARTING):
                 self.state = STATE_CLOSED
+
+
+def _classify(exc: BaseException) -> str:
+    """What failed, for a marker or page: a tamper reason, a SQLite error name or a type name, never other text."""
+    if isinstance(exc, _Fail):
+        return str(exc)
+    if isinstance(exc, sqlite3.Error):
+        return getattr(exc, "sqlite_errorname", "") or type(exc).__name__
+    return type(exc).__name__

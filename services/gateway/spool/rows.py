@@ -1,12 +1,12 @@
-"""PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX7)."""
+"""PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX3, TX4, TX7, TX12)."""
 from __future__ import annotations
 
 import sqlite3
 from typing import Any, Mapping
 
 from .constants import (
-    BODY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX,
-    OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES, USAGE_TOTAL,
+    ADMISSION_PATHS, BODY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX,
+    OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES, PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -27,6 +27,13 @@ def insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, au
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body),
     )
+
+
+def audit_id_unused(conn: sqlite3.Connection, audit_id: str) -> None:
+    """TX3 and TX12: an `audit_id` already in `records` or `open_intents` would make step 4 fail the file closed."""
+    if conn.execute("SELECT 1 FROM records WHERE audit_id = ? UNION ALL SELECT 1 FROM open_intents "
+                    "WHERE audit_id = ?", (audit_id, audit_id)).fetchone():
+        raise RecordRefused(f"audit_id {audit_id!r} is already in this file")
 
 
 def usage_add(conn: sqlite3.Connection, tenant_id: str, audit_class: str, delta: int) -> None:
@@ -104,6 +111,34 @@ def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
             size = cap + 1
         if size > cap:
             raise RecordRefused(f"{name} must be a string of at most {cap} encoded bytes")
+    return out
+
+
+def aggregate_counts(counts: Any, tenant_id: str) -> dict[str, dict[str, int]]:
+    """TX4: `{path: {reason: count}}`, 5.1 paths, string reasons, integer counts >= 0; S counts platform only."""
+    if not isinstance(counts, Mapping):
+        raise RecordRefused("counts must be a mapping")
+    out: dict[str, dict[str, int]] = {}
+    for path, reasons in counts.items():
+        if path not in ADMISSION_PATHS or (tenant_id and path in PLATFORM_ONLY_PATHS):
+            raise RecordRefused(f"path {path!r} is not accepted here")
+        if not isinstance(reasons, Mapping):
+            raise RecordRefused("reasons must be a mapping")
+        for reason, n in reasons.items():
+            if not isinstance(reason, str) or not _int_in(n, 0, 2**63 - 1):
+                raise RecordRefused("each count is a non-negative integer under a string reason")
+        out[path] = dict(reasons)
+    return out
+
+
+def security_fields(fields: Mapping[str, Any], *, verified: bool) -> dict[str, Any]:
+    """TX12: identity (verified callers only), route and security fields; scalars as for TX1."""
+    allowed = (INTENT_FIELDS if verified else ROUTE_FIELDS) + SECURITY_FIELDS
+    out = caller_fields(fields, allow=allowed)
+    for name in SECURITY_FIELDS:
+        if name in out and not isinstance(out[name], str):
+            raise RecordRefused(f"field {name!r} must be a string")
+    intent_fields({k: v for k, v in out.items() if k in INTENT_FIELDS})
     return out
 
 

@@ -1,13 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { useLocale } from 'next-intl';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
 import { useSession } from '../components/shell/SessionProvider';
-import { createUpdatesClient, type UpdatesPort } from './client';
+import type { Locale } from '../i18n';
+import { formatNumber } from '../lib/format';
+import { Badge } from '../ui';
+import { createUpdatesClient, type UpdatesPort, type UpdatesState } from './client';
 import { createFixturePort } from './fake';
 import { createSsePort } from './ssePort';
-import { UpdatesView } from './UpdatesView';
-import { SURFACES } from './wire';
+import { unreadCount, UpdatesView } from './UpdatesView';
+import { SURFACES, type Notification, type Surface } from './wire';
+import styles from './UpdatesView.module.css';
 
 /** A stream the server ended normally (its deadline) is reopened after this long, resuming from the cursor. */
 export const RESUME_MS = 3000;
@@ -21,15 +26,26 @@ export const MAX_RESUME_MS = 60_000;
  */
 export const liveUpdatesEnabled = () => process.env.NEXT_PUBLIC_LIVE_UPDATES === '1';
 
+type Feed = {
+  /** False until there is a session to read for. */
+  ready: boolean;
+  state: UpdatesState;
+  retry: () => void;
+  read: ReadonlySet<Notification>;
+  markAllRead: () => void;
+};
+const UpdatesContext = createContext<Feed | null>(null);
+
 /**
- * Mounts the notification list (OPR-027). The server decides which surfaces the caller may see; asking for all
- * three is safe. A new client per tenant, roles and session version: a workspace switch or a role change drops
- * everything shown and its cursor. Fixture port by default; `liveUpdatesEnabled` switches to the stream port.
+ * The one stream of a tab (OPR-027), shared by the shell badge, the list and the surface reload. The server decides
+ * which surfaces the caller may see; asking for all three is safe. A new client per tenant, roles and session version:
+ * a workspace switch or a role change drops everything shown and its cursor. Fixture port by default;
+ * `liveUpdatesEnabled` switches to the stream port. `enabled={false}` opens nothing.
  */
-export function LiveUpdates({ port }: { port?: UpdatesPort }) {
+export function UpdatesProvider({ port, enabled = true, children }: { port?: UpdatesPort; enabled?: boolean; children: ReactNode }) {
   const { session } = useSession();
   const locale = useLocale();
-  const claims = session.status === 'ready' ? session.claims : null;
+  const claims = enabled && session.status === 'ready' ? session.claims : null;
   const identity = claims ? JSON.stringify([claims.tenantId, [...claims.roles].sort(), claims.sessionVersion]) : null;
   const client = useMemo(
     () => createUpdatesClient(port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : createFixturePort()), [...SURFACES]),
@@ -38,6 +54,8 @@ export function LiveUpdates({ port }: { port?: UpdatesPort }) {
     [port, identity, locale],
   );
   const state = useSyncExternalStore(client.subscribe, client.getState, client.getState);
+  // Kept by object, not id: a repeated id is a new object and counts as unread again.
+  const [read, setRead] = useState<ReadonlySet<Notification>>(new Set());
   const backoff = useRef({ cursor: null as string | null, quick: 0 });
 
   useEffect(() => {
@@ -70,6 +88,83 @@ export function LiveUpdates({ port }: { port?: UpdatesPort }) {
     };
   }, [client, state.status, state.cursor]);
 
-  if (!claims) return null;
-  return <UpdatesView state={state} onRetry={client.connect} />;
+  const feed = useMemo<Feed>(
+    () => ({ ready: identity !== null, state, retry: client.connect, read, markAllRead: () => setRead(new Set(client.getState().items)) }),
+    [identity, state, client, read],
+  );
+  return <UpdatesContext.Provider value={feed}>{children}</UpdatesContext.Provider>;
+}
+
+function List() {
+  const feed = useContext(UpdatesContext)!;
+  if (!feed.ready) return null;
+  return <UpdatesView state={feed.state} onRetry={feed.retry} read={feed.read} onMarkRead={feed.markAllRead} />;
+}
+
+/** The notification list. Inside the shell it reads the shared stream (`port` is then unused); alone it opens its own. */
+export function LiveUpdates({ port }: { port?: UpdatesPort }) {
+  if (useContext(UpdatesContext)) return <List />;
+  return (
+    <UpdatesProvider port={port}>
+      <List />
+    </UpdatesProvider>
+  );
+}
+
+/** The top bar's unread count, linking to the list on home. Nothing while all is read. */
+export function UnreadLink() {
+  const t = useTranslations('notifications');
+  const locale = useLocale() as Locale;
+  const feed = useContext(UpdatesContext);
+  const count = feed ? unreadCount(feed.state.items, feed.read) : 0;
+  if (count === 0) return null;
+  const n = formatNumber(locale, count, 'latn');
+  const text = t('unread', { count, n });
+  return (
+    <Link href="/home/" className={styles.shellLink} aria-label={`${t('title')} ${text}`} data-testid="shell-unread">
+      <Badge tone="warning">
+        <span className={styles.shellText}>{text}</span>
+        <span className={styles.shellNumber}>{n}</span>
+      </Badge>
+    </Link>
+  );
+}
+
+/**
+ * The surface a shell route shows. Only routes whose screen is that surface: there is no HR screen yet.
+ * A new surface screen is added here.
+ */
+export const surfaceOf = (pathname: string): Surface | null =>
+  pathname.startsWith('/inbox') ? 'inbox' : pathname.startsWith('/projects') ? 'board' : null;
+
+/**
+ * The shell's page content. When the revision of the surface on screen changes, the screen is mounted again so it
+ * reads its data afresh. Never while the user has typed on this page or has focus in it: that would lose their work.
+ */
+export function SurfaceContent({ pathname, className, children }: { pathname: string; className?: string; children: ReactNode }) {
+  const feed = useContext(UpdatesContext);
+  const surface = surfaceOf(pathname);
+  const revision = surface && feed ? feed.state.revisions[surface] : 0;
+  const box = useRef<HTMLDivElement>(null);
+  const typed = useRef(false);
+  const seen = useRef({ pathname, revision });
+  const [generation, setGeneration] = useState(0);
+  const onTyped = () => void (typed.current = true);
+
+  useEffect(() => {
+    const last = seen.current;
+    seen.current = { pathname, revision };
+    if (last.pathname !== pathname) {
+      typed.current = false; // a new page loads its own data
+      return;
+    }
+    if (last.revision === revision || typed.current || box.current?.contains(document.activeElement)) return;
+    setGeneration((g) => g + 1);
+  }, [pathname, revision]);
+
+  return (
+    <div key={generation} ref={box} className={className} onInputCapture={onTyped} onChangeCapture={onTyped}>
+      {children}
+    </div>
+  );
 }

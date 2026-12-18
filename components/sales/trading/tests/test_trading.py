@@ -16,6 +16,10 @@ class Doc:
         self.engine = engine
         self.values = values
 
+    @property
+    def doctype(self):
+        return self.values.get('doctype')
+
     def get(self, key):
         return self.values.get(key)
 
@@ -55,6 +59,9 @@ class Doc:
             self.values['name'] = name
             self.engine.rows[dt, name] = deepcopy(self.values)
         return self
+
+
+ORIGINAL_INSERT = Doc.insert
 
 
 class Context:
@@ -604,7 +611,8 @@ def test_volume_discount_repeat_returns_existing_without_write(start):
     'customer', 'customer_group', 'territory', 'sales_partner', 'campaign', 'supplier',
     'supplier_group', 'warehouse', 'apply_rule_on_other', 'other_item_code', 'other_item_group',
     'other_brand', 'apply_multiple_pricing_rules', 'mixed_conditions', 'is_cumulative',
-    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id')])
+    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id',
+    'has_priority')] + [('priority', '2')])  # review item 29
 def test_volume_discount_overlapping_rule_refused(field, value):
     e = Engine()
     seed(e, 'Pricing Rule', 'PRLE-0001', RULE, **{field: value})
@@ -751,3 +759,38 @@ def test_conflict_error_key_is_in_strings_json_both_locales():
     strings = json.loads((Path(__file__).parent.parent / 'strings.json').read_text(encoding='utf-8'))
     entry = strings['TRD-CONFLICT']
     assert entry['ar'] and entry['en'] and entry['review'] == 'unreviewed'
+
+
+@pytest.mark.parametrize('value', ['1234567890.123456', '0.1234567890', '123456789012.1234', '1.0000000001'])
+def test_keyed_creates_refuse_too_many_digits_before_any_write(value):  # review item 28
+    for call in (lambda p: p.create_item_price('Wholesale', 'demo-item', 'Unit', value),
+                 lambda p: p.create_volume_discount('Bulk', 'demo-company', 'Wholesale', 'demo-item', value, '5'),
+                 lambda p: p.create_volume_discount('Bulk', 'demo-company', 'Wholesale', 'demo-item', '10', value)):
+        e = Engine()
+        with pytest.raises(TradingError, match='^TRD-NUMBER$') as error:
+            call(pack(e))
+        assert error.value.reason == 'outside_allowed_range'
+        assert not e.saved and not e.lists
+
+
+def test_keyed_creates_accept_fifteen_significant_digits():
+    e = Engine()
+    assert pack(e).create_item_price('Wholesale', 'demo-item', 'Unit', '123456.123456789') == 'new-record'
+
+
+@pytest.mark.parametrize('doctype,call', [
+    ('Item Price', lambda p: p.create_item_price('Wholesale', 'demo-item', 'Unit', '12.50')),
+    ('Pricing Rule', lambda p: p.create_volume_discount(*VOLUME)),
+])
+def test_duplicate_error_on_other_doctypes_propagates_unchanged(doctype, call):  # review item 30
+    e = Engine()
+    boom = Engine.DuplicateEntryError(doctype)
+    def insert(self):
+        raise boom
+    Doc.insert = insert
+    try:
+        with pytest.raises(Engine.DuplicateEntryError) as error:
+            call(pack(e))
+    finally:
+        Doc.insert = ORIGINAL_INSERT
+    assert error.value is boom

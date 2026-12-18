@@ -27,10 +27,31 @@ def _text(value):
     return value
 
 
-def _number(value, *, percent=False, zero=False):
-    """Validate an explicit decimal without float conversion, rounding or money maths."""
-    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,12}(\.[0-9]{1,9})?', value):
+# Keyed create limits (ERP-028 S1, review item 28). 15 significant digits is what a native float
+# holds exactly. The stored decimal places of each field are UNVERIFIED, set in S8: the doctype
+# JSON is not in this repo, and the engine's schema "precision" helpers describe change-engine
+# columns, not these native fields. Until S8 each bound equals the old input limit (9), so it
+# adds no refusal beyond the 15-digit rule; S8 only edits these numbers.
+_MAX_SIGNIFICANT = 15
+_RATE_DECIMALS = 9      # Item Price.price_list_rate, UNVERIFIED (S8)
+_QTY_DECIMALS = 9       # Pricing Rule.min_qty, UNVERIFIED (S8)
+_DISCOUNT_DECIMALS = 9  # Pricing Rule.discount_percentage, UNVERIFIED (S8)
+
+
+def _number(value, *, percent=False, zero=False, decimals=None):
+    """Validate an explicit decimal without float conversion, rounding or money maths.
+
+    decimals (keyed creates) also refuses, as outside_allowed_range, more than 15 significant
+    digits or more decimal places than the field's stored precision, so a native store cannot
+    round the value.
+    """
+    pattern = r'[0-9]{1,12}(\.[0-9]+)?' if decimals is not None else r'[0-9]{1,12}(\.[0-9]{1,9})?'
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
         raise TradingError('TRD-NUMBER', reason='expected_decimal_string')
+    if decimals is not None:
+        whole, _, fraction = value.partition('.')
+        if len((whole + fraction).lstrip('0')) > _MAX_SIGNIFICANT or len(fraction) > decimals:
+            raise TradingError('TRD-NUMBER', reason='outside_allowed_range')
     number = Decimal(value)
     if number < 0 or (number == 0 and not zero) or (percent and number > 100):
         raise TradingError('TRD-NUMBER', reason='outside_allowed_range')
@@ -59,7 +80,8 @@ _RULE_EMPTY = (
     'supplier', 'supplier_group', 'max_qty', 'min_amt', 'max_amt', 'warehouse', 'condition',
     'valid_upto', 'apply_rule_on_other', 'other_item_code', 'other_item_group', 'other_brand',
     'margin_rate_or_amount', 'apply_multiple_pricing_rules', 'mixed_conditions', 'is_cumulative',
-    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id')
+    'coupon_code_based', 'validate_applied_rule', 'promotional_scheme', 'promotional_scheme_id',
+    'priority', 'has_priority')
 
 
 class TradingPack:
@@ -117,6 +139,8 @@ class TradingPack:
         try:
             return doc.insert().name
         except self.engine.DuplicateEntryError:
+            if doc.doctype != 'Price List':
+                raise  # only the Price List name is a key this pack holds; others pass unchanged
             # The unique name is held by a record this caller cannot list: refuse, nothing written.
             raise TradingError('TRD-CONFLICT') from None
 
@@ -186,7 +210,7 @@ class TradingPack:
 
     def create_item_price(self, price_list, item, uom, rate):
         """Create one explicit list price keyed by list, item and UOM, or return the same one."""
-        rate = _number(rate)
+        rate = _number(rate, decimals=_RATE_DECIMALS)
         price = self._price_list(price_list)
         self._doc('Item', item)
         self._doc('UOM', uom)
@@ -202,7 +226,8 @@ class TradingPack:
 
     def create_volume_discount(self, title, company, price_list, item, min_qty, discount):
         """Create a company/item/list scoped quantity discount with no executable condition."""
-        min_qty, discount = _number(min_qty), _number(discount, percent=True)
+        min_qty, discount = _number(min_qty, decimals=_QTY_DECIMALS), _number(
+            discount, percent=True, decimals=_DISCOUNT_DECIMALS)
         if Decimal(discount) >= 100:
             raise TradingError('TRD-NUMBER', reason='outside_allowed_range')
         company_doc = self._doc('Company', company)

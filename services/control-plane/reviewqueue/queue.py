@@ -106,7 +106,8 @@ def decision_digest(tenant_id, item_id, revision, content_dg, decision, checklis
     """SHA-256 (hex) of what the reviewer agrees to. Exact encoding: the compact JSON array
     `["review.decision/v1", tenant_id, item_id, revision, content_digest, decision, [[id, verdict]...], note]`
     (separators `,` and `:`, raw UTF-8, checklist pairs sorted by id, `revision` a JSON integer, `note` with
-    surrounding whitespace stripped); the hash is over the UTF-8 bytes. Pinned in test_rq_sec026_stepup.py."""
+    Python `str.strip()` applied, which removes every leading and trailing character whose `str.isspace()` is true,
+    including U+001C to U+001F and U+0085 but not U+FEFF; a client must trim the same way); the hash is over the UTF-8 bytes. Pinned in test_rq_sec026_stepup.py."""
     body = ["review.decision/v1", tenant_id, item_id, revision, content_dg, decision,
             [[k, checklist[k]] for k in sorted(checklist)], note]
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()

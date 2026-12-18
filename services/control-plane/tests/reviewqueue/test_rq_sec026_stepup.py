@@ -146,3 +146,27 @@ def test_digest_fixed_vector():
     got = decision_digest("t-a", "i-1", 2, "a" * 64, "approved", {"b": "pass", "a": "pass"}, "تم")
     assert got == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert got == "426a62a7248f0a8a420f0b7b25a3de693faaf1fd02d91d78322cbbd5489f773d"
+
+
+@pytest.mark.parametrize("wait, ok", [(119, True), (120, False)])
+def test_ticket_expires_at_120_seconds(w, wait, ok):
+    iid, c = claimed(w)
+    t = w.ticket(c, iid, "approved", CL, "ok")
+    w.clock.t += wait
+    if ok:
+        assert decide(w, c, iid, t)["state"] == "approved"
+    else:
+        with pytest.raises(ReviewError) as e:
+            decide(w, c, iid, t)
+        assert (e.value.code, e.value.detail) == ("RQ-003", "IDN-065")
+        assert state(w, iid) == "claimed"
+
+
+def test_ticket_minted_by_another_reviewer_refused(w):
+    iid, c = claimed(w)
+    other = w.claims("s-rev2")
+    t = w.ticket(other, iid, "approved", CL, "ok")
+    with pytest.raises(ReviewError) as e:
+        decide(w, c, iid, t)
+    assert (e.value.code, e.value.detail) == ("RQ-003", "IDN-065")
+    assert state(w, iid) == "claimed"

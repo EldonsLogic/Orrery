@@ -134,3 +134,38 @@ def test_digest_fixed_vector():
     assert tenant_mfa_digest("t-a", True) == (
         "9d7fe743b71b1e9ebc33c534b120a3214c511627637656de74da2fd833fb5d08")
     assert tenant_mfa_digest("t-a", True) != tenant_mfa_digest("t-a", False)
+
+
+@pytest.mark.parametrize("wait, ok", [(119, True), (120, False)])
+def test_ticket_expires_at_120_seconds(s, wait, ok):
+    owner = s.claims("p-owner")
+    t = mfa_ticket(s, owner, True)
+    s.clock.advance(wait)
+    if ok:
+        s.idn.set_tenant_mfa_for_all(owner, "t-a", True, t)
+    else:
+        assert code(lambda: s.idn.set_tenant_mfa_for_all(owner, "t-a", True, t)) == "IDN-065"
+    assert flag(s) is ok
+
+
+def test_ticket_minted_by_another_member_refused(s):
+    acct = s.claims("p-acct")  # another member of the same tenant
+    t = mfa_ticket(s, acct, True)
+    owner = s.claims("p-owner")
+    assert code(lambda: s.idn.set_tenant_mfa_for_all(owner, "t-a", True, t)) == "IDN-065"
+    assert flag(s) is False
+
+
+def test_non_human_caller_refused_before_the_ticket(s):
+    """Defence in depth (PR #832 review): the gate itself refuses a service token,
+    whatever redeemer is wired, and never reaches the redeemer."""
+    from identity import PrincipalKind, StaffIdentity, VerifiedWorkload
+    s.idn.workload_issuers = frozenset({"https://workload.example.test"})
+    s.repo.put_staff(StaffIdentity("svc-1", "svc-1", kind=PrincipalKind.SERVICE, workload_id="wl-1"))
+    wl = VerifiedWorkload("wl-1", "https://workload.example.test", s.clock() + 300)
+    svc = s.idn.verify_service_token(
+        s.idn.issue_service_token("svc-1", workload=wl, auth_time=s.clock()).access_token)
+    calls = []
+    s.idn.step_up_redeemer = lambda *a: calls.append(a)
+    assert code(lambda: s.idn.set_tenant_mfa_for_all(svc, "t-a", True, "t")) == "IDN-070"
+    assert calls == [] and flag(s) is False

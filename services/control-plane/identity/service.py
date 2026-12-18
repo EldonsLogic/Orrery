@@ -73,6 +73,8 @@ class IdentityService:
         self.notifier = notifier
         # `MfaService.redeem_step_up`, set once the MFA service exists (it is built
         # from this one). None means every ticket-gated change is refused (IDN-064).
+        # A plain attribute like `repo`, `roles` and `audit`: in-process code can swap
+        # any of them, so a set-once guard here would protect nothing (PR #832 L3).
         self.step_up_redeemer = None
         self._apply_lock = threading.Lock()  # serialises staff change applies (one process)
 
@@ -322,6 +324,8 @@ class IdentityService:
                            getattr(caller, "subject", None), tenant_id):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
+            if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:
+                raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
             if (self.step_up_redeemer is None

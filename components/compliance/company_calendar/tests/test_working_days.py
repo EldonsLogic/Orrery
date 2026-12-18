@@ -32,8 +32,23 @@ def calendar(country: str, overrides=None, announced=None):
     return holiday_calendar_from_pack(p)
 
 
-def settings(country: str):
-    return resolve_calendar_settings(country, PACKS_DIR, None, version="0.1.0", environment="test")
+# The company's own week, set explicitly (the pack's week is UNVERIFIED, so working days refuse without it): the
+# pack default of each test country, written as a company override.
+WEEKS = {"AE": (["sat", "sun"], ["mon", "tue", "wed", "thu", "fri"]),
+         "SA": (["fri", "sat"], ["sun", "mon", "tue", "wed", "thu"]),
+         "EG": (["fri", "sat"], ["sun", "mon", "tue", "wed", "thu"]),
+         "QA": (["fri", "sat"], ["sun", "mon", "tue", "wed", "thu"])}
+
+
+def company_week(country: str) -> dict:
+    weekend, work = WEEKS[country]
+    return {"week": {"weekendDays": weekend}, "workingTime": {"workDays": work}}
+
+
+def settings(country: str, company_locale=None):
+    """The country's settings with the company week set explicitly; pass `company_locale` to replace that."""
+    return resolve_calendar_settings(country, PACKS_DIR, company_week(country) if company_locale is None
+                                     else company_locale, version="0.1.0", environment="test")
 
 
 def working(country: str, **kw) -> WorkingDayCalendar:
@@ -89,6 +104,16 @@ class Refusals(unittest.TestCase):
         eg = WorkingDayCalendar(settings("EG"), dataclasses.replace(calendar("EG"), rules=()))  # no source floor
         self.code("calendar_range", eg.previous_working_day, D("1945-12-05"))
         self.assertEqual(eg.previous_working_day(D("1945-12-07")).value, D("1945-12-06"))  # Friday back to Thursday
+
+    def test_unconfirmed_week_refuses(self):
+        cal = calendar("AE")
+        for locale in (None, {}, {"week": {"weekendDays": ["sat", "sun"]}},  # no week, or only half of it
+                       {"workingTime": {"workDays": ["mon", "tue", "wed", "thu", "fri"]}},
+                       {"week": {"startDay": "mon"}, "workingTime": {"hours": {"from": "08:00", "to": "16:00"}}}):
+            unset = resolve_calendar_settings("AE", PACKS_DIR, locale, version="0.1.0", environment="test")
+            self.code("unconfirmed_week", WorkingDayCalendar, unset, cal)
+        WorkingDayCalendar(settings("AE"), cal)  # both paths set by the company: accepted
+        self.assertEqual(settings("AE").applied_overrides, ("week.weekendDays", "workingTime.workDays"))
 
     def test_mismatch_and_unclassified_week(self):
         self.code("calendar_mismatch", WorkingDayCalendar, settings("AE"), calendar("EG"))
@@ -257,6 +282,13 @@ class Provisional(unittest.TestCase):
         self.assertEqual((nxt.value, nxt.provisional), (D("2025-11-24"), False))
         prev = ae.previous_working_day(D("2025-12-15"))  # Mon: walks back Sun 12-14 to Fri 12-12
         self.assertEqual((prev.value, prev.provisional), (D("2025-12-12"), False))
+
+    def test_backward_walk_is_provisional(self):
+        ae = working("AE")  # Mon 12-15 back five working days: Fri 12-12 down to Mon 12-08
+        back = ae.add_working_days(D("2025-12-15"), -5)
+        self.assertEqual(back.value, D("2025-12-08"))  # within 7 days of National Day 2025 (computed 12-02, 12-03)
+        self.assertTrue(back.provisional)
+        self.assertEqual(self.ids(back), {("national_day", 2025)})
 
     def test_announced_occurrence_is_settled(self):
         national = synthetic_announcement("national_day", 2025, ["2025-12-01", "2025-12-02"], "2025-11-17")

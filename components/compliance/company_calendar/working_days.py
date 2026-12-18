@@ -20,6 +20,8 @@ Fails closed (`CalendarSettingsError`):
 - `calendar_mismatch`, `unclassified_weekday`: settings and calendar from different packs, or a weekday in neither
   `work_days` nor `weekend_days` or in both. Q-608 was resolved on 2026-11-24: a half day becomes a per-weekday
   hours setting in a later schema PR; until then such a day is refused here, not guessed.
+- `unconfirmed_week`: the working week is UNVERIFIED in every pack, so the company must have set it: the settings'
+  applied overrides must contain both `week.weekendDays` and `workingTime.workDays` (#815 review, item 3).
 These functions re-derive holidays from the pack version they are given: a closed period must keep the days it used
 (spec section 7 open point), not call them again after a pack upgrade.
 """
@@ -42,6 +44,9 @@ ANNOUNCEMENT_MARGIN_DAYS = 7
 # National Day falls on the weekly rest day (same source as the Saudi Eid rules; not computed, spec section 7).
 _INCOMPLETE = {"sa.holidays"}  # every version, until the compensation day is computed
 # A company override that a fetch touched but the answer may not need (review L3): retry that fetch day by day.
+# The week is UNVERIFIED in every pack and is not a locked path, so it can change without an effective date: a
+# company must set both of these (applied company overrides) before its working days are answered (review item 3).
+_WEEK_PATHS = frozenset({"week.weekendDays", "workingTime.workDays"})
 _OVERRIDE_CODES = {"holiday_override_target_missing", "holiday_override_conflict", "ambiguous_holiday_override"}
 
 
@@ -90,6 +95,8 @@ class WorkingDayCalendar:
         if not s.work_days or set(s.work_days) & set(s.weekend_days) \
                 or set(s.work_days) | set(s.weekend_days) != set(WEEKDAYS):
             raise CalendarSettingsError("unclassified_weekday")
+        if not _WEEK_PATHS <= set(s.applied_overrides):
+            raise CalendarSettingsError("unconfirmed_week")
         if h.calendar_id in _INCOMPLETE:
             raise CalendarSettingsError("incomplete_holiday_rules")
         if any(r.source == "UNVERIFIED" for r in h.rules):

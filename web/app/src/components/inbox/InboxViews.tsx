@@ -51,11 +51,12 @@ function useText() {
 const STATE_TONE = { open: 'success', closed: 'neutral', blocked: 'danger' } as const;
 
 /** Denied and not-found keep a page heading; it never names a contact. */
-function Blocked({ message }: { message: 'denied' | 'notFound' }) {
+function Blocked({ message, list }: { message: 'denied' | 'notFound'; list?: boolean }) {
   const { t } = useText();
+  const title = <h1 className={list ? own.heading : styles.title}>{t('title')}</h1>;
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>{t('title')}</h1>
+    <div className={list ? own.page : styles.page}>
+      {list ? <header className={own.header}>{title}</header> : title}
       <Alert tone="warning">{t(message)}</Alert>
     </div>
   );
@@ -75,7 +76,7 @@ const STATES: readonly Conversation['state'][] = ['open', 'closed', 'blocked'];
 export function ConversationList({ allowed, rows, initial }: { allowed: boolean; rows: readonly Conversation[]; initial?: Filter }) {
   const { t, when, nameOf } = useText();
   const [filter, setFilter] = useState<Filter>(initial ?? { channel: 'all', state: 'all', query: '' });
-  if (!allowed) return <Blocked message="denied" />;
+  if (!allowed) return <Blocked message="denied" list />;
   const latest = (c: Conversation) => threadOf(c.conversationId).at(-1);
   const sorted = filterConversations(rows, filter.channel, filter.state).filter((c) => nameMatches(filter.query ?? '', nameOf(c))).sort((a, b) => byTime(latest(b), latest(a)));
   return (
@@ -86,7 +87,7 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
         <p className={styles.muted}>{t('instagram')}</p>
       </header>
       <div className={own.filters}>
-        <TextField type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
+        <TextField className={own.search} type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
         <Select label={t('filter.channel')} value={filter.channel} onChange={(e) => setFilter({ ...filter, channel: e.target.value as Filter['channel'] })}>
           <option value="all">{t('filter.all')}</option>
           {CHANNELS.map((c) => <option key={c} value={c}>{t(`channel.${c}`)}</option>)}

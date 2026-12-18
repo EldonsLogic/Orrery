@@ -33,7 +33,7 @@
   gap: var(--space-2);
 }
 
-.filters > :first-child {
+.search {
   grid-column: 1 / -1;
 }
 
@@ -42,7 +42,7 @@
     grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
   }
 
-  .filters > :first-child {
+  .search {
     grid-column: auto;
   }
 }
@@ -78,8 +78,10 @@
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 
-.row:hover {
-  background: var(--state-hover);
+@media (hover: hover) {
+  .row:hover {
+    background: var(--state-hover);
+  }
 }
 
 /* Inset, so the panel's clipping keeps the ring whole. */

@@ -8,18 +8,18 @@ This document defines how the platform pins its ERP engine stack (Frappe, ERPNex
 
 ## 1. Current pinned set
 
-Values below are copied from [Dockerfile](../../infra/dev/docker/Dockerfile), [docker-compose.dev.yml](../../infra/dev/docker/docker-compose.dev.yml), [verify_dev_bench.py](../../infra/dev/docker/verify_dev_bench.py), [apps/engine/README.md](../../apps/engine/README.md), [licence-register.md](../legal/licence-register.md), and [NOTICE.md](../../NOTICE.md):
+The pins live in [engine-pins.json](../../infra/dev/docker/engine-pins.json) (ERP-040). Values below are copied from it and kept equal by `scripts/tests/test_erp_040_pin_copies.py`; the same copies sit in [apps/engine/README.md](../../apps/engine/README.md), [licence-register.md](../legal/licence-register.md) and [NOTICE.md](../../NOTICE.md). Last refreshed by `INF-006` (2026-12-17):
 
 | Component | Exact pin in repo | Licence | Verification status |
 |---|---|---|---|
-| Engine base OCI image | `frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8` | Mixed (MIT + GPL v3.0) | Clean `--no-cache` build on `linux/amd64`; other architectures `UNVERIFIED` |
-| Frappe Framework | `15.126.0` (`v15.126.0`) | MIT | Version verified on synthetic site; packaged git commit inside base image `UNVERIFIED` |
-| ERPNext | `15.124.5` (`v15.124.5`), metadata commit `e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce` | GNU GPL v3.0 | Version verified on synthetic site |
+| Engine base OCI image | `frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883` | Mixed (MIT + GPL v3.0) | Headless live smoke test passed on `linux/amd64` after the `INF-006` refresh ([log](../log/2026-12-17-partner-claude-code-inf-006-image-refresh.md)); other architectures `UNVERIFIED` |
+| Frappe Framework | `15.131.0` (`v15.131.0`, commit `60bcacf2d515f87b31365c9c236740c1d9d938bb`) | MIT | Source tree in the image matches the tag's tree, computed as `verify_dev_bench.py` does (`INF-006` log, 2026-12-17) |
+| ERPNext | `15.129.2` (`v15.129.2`, commit `733286eba02fb866efff3165cac9ebc001bb9a90`) | GNU GPL v3.0 | Source tree in the image matches the tag's tree, computed as `verify_dev_bench.py` does (`INF-006` log, 2026-12-17) |
 | Frappe HRMS | `v15.64.8` (`15.64.8`), `HRMS_COMMIT=186900a6e3db4e6f927f1ee20df745bbb082638a` | GNU GPL v3.0 | Commit verified at build and runtime |
 | Change engine | `0.1.0` (`apps/engine/change_engine/`, adapted from `f0ce226dd8d050fbc947caf50657e651e01792b8`) | Proprietary / Founder contribution | Mounted read-write; version verified on synthetic site |
 | MariaDB | `mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6` | GNU GPL v2.0 | Verified on synthetic bench (`11.4.13-MariaDB-ubu2404`); `verify_dev_bench.py`, bench tests, and `ERP-021` Phase 0 suite all passed on `2026-11-17`. `bench new-site` emits non-blocking `not yet tested with Frappe Framework` warning (`setup_db.py`) |
 | Redis (`redis-cache`, `redis-queue`) | `redis:7.2.7-alpine@sha256:ddd16a9b1575a774c7e62956be8daa1de5b32cfb5c25b7a216aefed8e0919f9b` | BSD-3-Clause source; counsel review pending (`Q-15`) | `PING` verified; container contents/licence reading `UNVERIFIED` |
-| Python and Node runtimes | Inherited from base image | PSF / MIT | Not explicitly pinned or checked in repo (`UNVERIFIED`) |
+| Python and Node runtimes | `3.11.18` and `22.24.0` (what the base image ships; recorded in `engine-pins.json`, not chosen) | PSF / MIT | Checked by `verify_dev_bench.py` against the manifest |
 | ERPGulf ZATCA | `Planned` (`CMP-002`) | MIT | Not yet pinned or built |
 
 Additional `UNVERIFIED` bench state: on `2026-11-17` (`ERP-024`), an isolated bench booted cleanly on `mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6` (`11.4.13-MariaDB-ubu2404`), provisioned two synthetic `.localhost` sites via `bench new-site`, and passed `verify_dev_bench.py`, the `infra/dev/docker/tests` suite (16 passed, 1 networked build test skipped), and the `ERP-021` Phase 0 suite (`E0-1`..`E0-6` `"all_passed": true`). Running real-tenant production workloads and `bench build --no-cache` from scratch against remote registries on every commit remain `UNVERIFIED`.
@@ -27,8 +27,8 @@ Additional `UNVERIFIED` bench state: on `2026-11-17` (`ERP-024`), an isolated be
 ## 2. Pin rules
 
 - **Immutability:** Every OCI base and service image must resolve by `@sha256:` digest (human-readable tag retained alongside for clarity). Every upstream app cloned outside the base image must pin a release tag and verify its exact 40-character commit SHA at build time (`HRMS_COMMIT`). Local apps (`change_engine` and future `core`, `compliance`, `components`) track repo HEAD and declare `__version__`.
-- **Single source of truth:** Today, pins are duplicated across [Dockerfile](../../infra/dev/docker/Dockerfile), [docker-compose.dev.yml](../../infra/dev/docker/docker-compose.dev.yml), [verify_dev_bench.py](../../infra/dev/docker/verify_dev_bench.py), [licence-register.md](../legal/licence-register.md), and [NOTICE.md](../../NOTICE.md). **Proposed (`Q-26`):** consolidate all runtime pins into one machine-readable manifest read by Docker builds, Compose/IaC, tests, and verifiers so values cannot drift.
-- **Automated build and verifier checks:** [test_dev_bench_pins.py](../../infra/dev/docker/tests/test_dev_bench_pins.py) enforces `@sha256:` resolution for `engine`, `mariadb`, `redis-cache`, and `redis-queue`. [test_hrms_build_pin.py](../../infra/dev/docker/tests/test_hrms_build_pin.py) verifies build failure on commit mismatch. [verify_dev_bench.py](../../infra/dev/docker/verify_dev_bench.py) checks live app versions, HRMS commit, MariaDB `11.4.` series via `SELECT VERSION()`, and Redis `PONG` (gap: it does not yet assert Python/Node versions or `frappe`/`erpnext` commits).
+- **Single source of truth:** **Done (`Q-26`, `ERP-040`):** [engine-pins.json](../../infra/dev/docker/engine-pins.json) is the one machine-readable manifest read by the Docker build, Compose, and `verify_dev_bench.py`. Still copied by hand: the Dockerfile `FROM` line (a test compares it), `.github/workflows/tests.yml` (MariaDB image), `contracts/engine-rigid-fields.json`, and component manifests; the doc copies above are held equal by `scripts/tests/test_erp_040_pin_copies.py`.
+- **Automated build and verifier checks:** [test_dev_bench_pins.py](../../infra/dev/docker/tests/test_dev_bench_pins.py) enforces `@sha256:` resolution for `engine`, `mariadb`, `redis-cache`, and `redis-queue`. [test_hrms_build_pin.py](../../infra/dev/docker/tests/test_hrms_build_pin.py) verifies build failure on commit mismatch. [verify_dev_bench.py](../../infra/dev/docker/verify_dev_bench.py) checks live app versions, HRMS commit, MariaDB `11.4.` series via `SELECT VERSION()`, Redis `PONG`, and, since `ERP-040`, the Python and Node versions and the `frappe` and `erpnext` source trees against the manifest.
 - **Change authority:** Pins live in `partner`-owned `infra/` and `apps/engine/` paths ([ADR-0020](../decisions/ADR-0020-lane-guard.md)). Any pin change requires a PR reviewed by the other founder or a different model; changes touching auth, tenancy, contracts, or compliance require security review ([RULES](../RULES.md) rule 42).
 
 ## 3. Upstream facts with sources
@@ -44,11 +44,11 @@ All external facts below were checked on `2026-11-14`:
   - `11.4`: `2029-05-29`.
 
   Sources: [endoflife.ai](https://endoflife.ai/article-mariadb-eol.html) and [isitpatched.com](https://isitpatched.com/eol/mariadb), both accessed `2026-11-14`. If those dates hold, `11.8` outlasts `10.11` by only about four months, and `11.4` lasts longest.
-- **What the pinned engine supports:** Frappe `15.126.0`'s own install check, read from the pinned image's source, has three bands:
+- **What the pinned engine supports:** Frappe `15.131.0`'s own install check has three bands (unchanged from `15.126.0`):
   - Below `10.6`: warns "not supported".
   - `10.9` and later: warns "not yet tested with Frappe Framework".
 
-  Source: `frappe/database/mariadb/setup_db.py`, lines 102 to 109, read from the bench on `2026-11-14`.
+  Source: [`frappe/database/mariadb/setup_db.py` at `v15.131.0`](https://raw.githubusercontent.com/frappe/frappe/v15.131.0/frappe/database/mariadb/setup_db.py), lines 102 to 111, accessed `2026-12-18`; the file is byte-identical to `v15.126.0`, where it was first read from the bench on `2026-11-14`. Not re-read from the running image.
   - `10.6` to `10.8` is the only band the engine calls tested. `10.7` and `10.8` were short-term releases that are long out of support.
   - Frappe's `bench` boilerplate CI also uses `mariadb:10.6` (`frappe/utils/boilerplate.py`).
   - So every maintained MariaDB branch (`10.11`, `11.4`, `11.8`, `12.3`) is one the pinned engine labels untested. Community reports that `10.11` runs `v15` without problems are anecdotal (UNVERIFIED: [discuss.frappe.io thread](https://discuss.frappe.io/t/mariadb-version-compatibility-issue-with-erpnext-15-on-ubuntu-24-04-lts/143511), accessed `2026-11-14`).
@@ -70,7 +70,7 @@ All external facts below were checked on `2026-11-14`:
 No release advances to the next gate until the current gate passes and is logged ([GATES.md](../GATES.md)):
 
 1. **Branch:** Open a dedicated branch naming the plan or security ID; never push to `main`.
-2. **Pin and licence update:** Update image digests, `HRMS_COMMIT`, `verify_dev_bench.py` (or unified manifest), [licence-register.md](../legal/licence-register.md), and [NOTICE.md](../../NOTICE.md). Run `LEG-006` counsel review if a licence or boundary changed.
+2. **Pin and licence update:** Update image digests, `HRMS_COMMIT`, `engine-pins.json` (read by `verify_dev_bench.py`), [licence-register.md](../legal/licence-register.md), and [NOTICE.md](../../NOTICE.md). Run `LEG-006` counsel review if a licence or boundary changed.
 3. **Clean build and static checks:** Run `docker compose build --no-cache engine` and `test_dev_bench_pins.py`. Once `INF-006` and `SEC-007` exist, container image and Python/Node vulnerability scans must pass.
 4. **Bench verifier:** Boot synthetic stack and pass `verify_dev_bench.py` (extended to assert MariaDB, Python, Node, and app git commits).
 5. **Engine, adapter, and gateway conformance:** Pass real-bench change-engine CI (`CE-SEC-005`), adapter conformance (`BPL-025`/`BPL-027`), Phase-0 proof suite (`ERP-021`), cross-tenant isolation (`SEC-004`), gateway error/path parity (`PLT-024`), and invisibility crawl (`QA-016`).

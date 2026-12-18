@@ -1,12 +1,14 @@
 """PLT-028: row helpers for the section 3 transactions (slice 1: TX1, TX2, TX6; slice 2a: TX3, TX4, TX7, TX12)."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any, Mapping
 
 from .constants import (
-    ADMISSION_PATHS, BODY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX,
-    OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES, PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, USAGE_TOTAL,
+    ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
+    MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
+    PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, TENANT_ID_PATTERN, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -30,7 +32,8 @@ def insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, au
 
 
 def audit_id_unused(conn: sqlite3.Connection, audit_id: str) -> None:
-    """TX3 and TX12: an `audit_id` already in `records` or `open_intents` would make step 4 fail the file closed."""
+    """TX1, TX3 and TX12: an `audit_id` already in `records` or `open_intents` would make step 4 (or a later TX2) fail
+    the file closed (#825 M1)."""
     if conn.execute("SELECT 1 FROM records WHERE audit_id = ? UNION ALL SELECT 1 FROM open_intents "
                     "WHERE audit_id = ?", (audit_id, audit_id)).fetchone():
         raise RecordRefused(f"audit_id {audit_id!r} is already in this file")
@@ -102,16 +105,17 @@ def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     if latency is not None and not _int_in(latency, 0, OUTCOME_LATENCY_MS_MAX):
         raise RecordRefused("latency_ms is out of range")
     for name, cap in OUTCOME_STRING_MAX_BYTES.items():
-        value = out.get(name)
-        if value is None:
-            continue
-        try:
-            size = len(canonical_body([value])) - 2 if isinstance(value, str) else cap + 1
-        except ValueError:  # not encodable as UTF-8, a lone surrogate for example
-            size = cap + 1
-        if size > cap:
+        if out.get(name) is not None and not _string_within(out[name], cap):
             raise RecordRefused(f"{name} must be a string of at most {cap} encoded bytes")
     return out
+
+
+def _string_within(value: Any, cap: int) -> bool:
+    """A string whose encoded JSON value (quotes and escapes included) is at most `cap` bytes."""
+    try:
+        return isinstance(value, str) and len(canonical_body([value])) - 2 <= cap
+    except ValueError:  # not encodable as UTF-8, a lone surrogate for example
+        return False
 
 
 def aggregate_counts(counts: Any, tenant_id: str) -> dict[str, dict[str, int]]:
@@ -132,12 +136,20 @@ def aggregate_counts(counts: Any, tenant_id: str) -> dict[str, dict[str, int]]:
 
 
 def security_fields(fields: Mapping[str, Any], *, verified: bool) -> dict[str, Any]:
-    """TX12: identity (verified callers only), route and security fields; scalars as for TX1."""
+    """TX12: identity (verified callers only), route and security fields; scalars as for TX1.
+
+    #825 M2: `reason` is the gateway's and is refused over its cap; `named_tenant_id` and `idempotency_key` are the
+    requester's, so a malformed or oversized one becomes a fixed placeholder and the record is still written.
+    """
     allowed = (INTENT_FIELDS if verified else ROUTE_FIELDS) + SECURITY_FIELDS
     out = caller_fields(fields, allow=allowed)
-    for name in SECURITY_FIELDS:
-        if name in out and not isinstance(out[name], str):
-            raise RecordRefused(f"field {name!r} must be a string")
+    if "reason" in out and not _string_within(out["reason"], SECURITY_REASON_MAX_BYTES):
+        raise RecordRefused(f"reason must be a string of at most {SECURITY_REASON_MAX_BYTES} encoded bytes")
+    named, key = out.get("named_tenant_id"), out.get("idempotency_key")
+    if named is not None and not (isinstance(named, str) and re.fullmatch(TENANT_ID_PATTERN, named)):
+        out["named_tenant_id"] = MALFORMED_PLACEHOLDER
+    if key is not None and not _string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
+        out["idempotency_key"] = MALFORMED_PLACEHOLDER
     intent_fields({k: v for k, v in out.items() if k in INTENT_FIELDS})
     return out
 

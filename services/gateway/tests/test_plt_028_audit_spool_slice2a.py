@@ -22,6 +22,8 @@ from test_plt_028_audit_spool_checks import _FailingConn, _sqlite_error  # noqa:
 from gateway.spool import (  # noqa: E402
     BodyTooLarge, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, rotate_keys,
 )
+from gateway.metering import TENANT_ID_RE  # noqa: E402
+from gateway.spool.constants import TENANT_ID_PATTERN  # noqa: E402
 from gateway.spool.crypto import KeyUnavailable  # noqa: E402
 from gateway.spool.recovery import _Fail  # noqa: E402
 
@@ -542,6 +544,97 @@ class ReviewInfoTests(Case):
             s.rotate_key("k2")
         self.assertEqual((s.state, s.active_key_id()), ("serving", "k2"))
         self.assertIn("k2", s._ring._derived)
+
+
+class Review825Tests(Case):
+    """#825 round 1: M1, M2, L1, L2 and L4."""
+
+    def test_m1_tx1_refuses_an_id_tx3_or_tx12_already_wrote(self) -> None:
+        s = self.start()
+        s.write_security_refusal("x1", "t1", "caller_mismatch", {})
+        s.write_read_outcome("r1", "t1", ROUTE, {"status": 200})
+        for audit_id in ("x1", "r1"):
+            with self.assertRaises(RecordRefused, msg=audit_id):
+                s.write_intent(audit_id, "t1", INTENT_FIELDS)
+        self.assertEqual((s.ready, len(self.rows("SELECT * FROM records")), self.rows("SELECT * FROM open_intents")),
+                         (True, 2, []))
+        self.assertTrue(self.restart(s).ready)
+
+    def test_m2_requester_fields_become_a_placeholder_and_the_record_is_written(self) -> None:
+        placeholder = "-malformed-"
+        self.assertEqual(TENANT_ID_RE.pattern, f"^{TENANT_ID_PATTERN}$")  # spool keeps its own copy of metering's
+        self.assertIsNone(TENANT_ID_RE.fullmatch(placeholder))
+        files = {"tenant": (self.start(), dict(INTENT_FIELDS, **ROUTE)), "preauth": (self.preauth(), ROUTE)}
+        for stream, (spool, base_fields) in files.items():
+            bad_named = ("x" * 5000, "t-2", "", "t\ud800", "t" * 65, {"sub": "u"}, ["u"], 7)
+            bad_key = ("k" * 5000, "k" * 255, "k\ud800", {"sub": "u"}, ["u"], 7, "k", "k")
+            for i, (named, key) in enumerate(zip(bad_named, bad_key)):
+                fields = dict(base_fields, named_tenant_id=named, idempotency_key=key)
+                seq = spool.write_security_refusal(f"x{i}", "t1", "tenant_in_payload", fields)
+                body = self.body(seq, self.db if stream == "tenant" else os.path.join(self.dir, "spool-preauth.db"))
+                expected = (placeholder, placeholder if key != "k" else "k")
+                self.assertEqual((body["named_tenant_id"], body["idempotency_key"]), expected, f"{stream} {i}")
+                self.assertNotIn("sub", json.dumps(body))
+            seq = spool.write_security_refusal("ok", "t1", "tenant_in_payload",
+                                               dict(base_fields, named_tenant_id="t_2", idempotency_key="idem-1"))
+            body = self.body(seq, self.db if stream == "tenant" else os.path.join(self.dir, "spool-preauth.db"))
+            self.assertEqual((body["named_tenant_id"], body["idempotency_key"]), ("t_2", "idem-1"))
+            for reason in ("r" * 255, {"sub": "u"}, 5):  # the gateway's own text: refused over its cap, as TX2
+                with self.assertRaises(RecordRefused, msg=f"{stream} {reason!r}"):
+                    spool.write_security_refusal("y1", "t1", "caller_mismatch", {"reason": reason})
+            spool.write_security_refusal("y1", "t1", "caller_mismatch", {"reason": "r" * 254})
+
+    def test_l1_a_late_discard_keeps_a_key_another_rotation_used(self) -> None:
+        """Forced interleaving: rotation A to k2 fails on COMMIT; before A's discard runs, B rotates to k2, an intent
+        is written under k2 and C rotates to k3. A's discard must keep k2."""
+        keys = FakeKeys()
+        s = self.start(keys)
+        real, drop = s._conn, s._drop_uncommitted_key
+
+        def interleaved(key_id: str) -> None:
+            s._conn = real
+            s.rotate_key("k2")
+            s.write_intent("a1", "t1", INTENT_FIELDS)
+            s.rotate_key("k3")
+            drop(key_id)
+
+        s._conn = _FailingConn(real, "COMMIT", FULL)
+        with mock.patch.object(s, "_drop_uncommitted_key", interleaved), self.assertRaises(SpoolFull):
+            s.rotate_key("k2")
+        self.assertIn("k2", s._ring._derived)
+        keys.unloadable.add("k2")  # the secret store can no longer load k2: the cached pair closes the open row
+        s.write_outcome("a1", {"status": 201})
+        self.assertEqual((s.state, s.active_key_id()), ("serving", "k3"))
+
+    def test_l2_nested_values_and_bad_windows_refused(self) -> None:
+        s, p = self.start(), self.preauth()
+        for spool in (s, p):
+            for fields in ({"route": {"sub": "u"}}, {"reason": {"sub": "u"}},
+                           {"idempotency_key": "k", "method": ["u"]}):
+                with self.assertRaises(RecordRefused, msg=repr(fields)):
+                    spool.write_security_refusal("x1", "t1", "caller_mismatch", fields)
+        with self.assertRaises(RecordRefused):
+            s.write_security_refusal("x1", "t1", "caller_mismatch", {"memberRef": {"sub": "u"}})
+        for window in (("", TS), (TS, ""), (TS, 5), (None, TS)):
+            with self.assertRaises(RecordRefused, msg=repr(window)):
+                s.write_aggregate("t1", *window, {})
+        self.assertEqual(self.rows("SELECT * FROM records"), [])
+
+    def test_l4_bad_code_and_ids_are_spool_refusals(self) -> None:
+        s, p = self.start(), self.preauth()
+        for code in (["caller_mismatch"], {}, None):
+            with self.assertRaises(RecordRefused, msg=repr(code)):
+                s.write_security_refusal("x1", "t1", code, {})
+        for audit_id, tenant in (("x\ud800", "t1"), ("x1", "t\ud800")):
+            calls = ((s.write_security_refusal, "caller_mismatch", {}),
+                     (p.write_security_refusal, "caller_mismatch", {}), (s.write_read_outcome, ROUTE, {"status": 200}),
+                     (s.write_intent, INTENT_FIELDS))
+            for write, *rest in calls:
+                with self.assertRaises(RecordRefused, msg=f"{write.__name__} {audit_id!r} {tenant!r}"):
+                    write(audit_id, tenant, *rest)
+        with self.assertRaises(RecordRefused):
+            s.write_outcome("x\ud800", {"status": 200})
+        self.assertEqual((s.ready, p.ready, self.rows("SELECT * FROM records")), (True, True, []))
 
 
 def _child_main(directory: str, point: str) -> None:

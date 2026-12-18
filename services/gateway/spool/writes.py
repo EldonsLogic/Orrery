@@ -53,8 +53,9 @@ class SliceTwoWrites:
 
         `tenant`: the verified tenant. `preauth`: the host tenant if provisioned, else '' (section 2). The other tenant
         a token, payload or target names goes in `named_tenant_id`, in the body only. Buckets and `R_s` are slice 2b.
+        An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
         """
-        if code not in SECURITY_REFUSALS:
+        if not isinstance(code, str) or code not in SECURITY_REFUSALS:
             raise RecordRefused(f"{code!r} is not in SECURITY_REFUSALS")
         self._check_ids(audit_id, tenant_id)
         record = rows.security_fields(fields, verified=self.stream == "tenant")
@@ -131,14 +132,19 @@ class SliceTwoWrites:
         with self._writer_lock:
             try:
                 if self.ready and self._conn is not None and self._conn.execute(
-                        "SELECT active_key_id FROM checkpoint WHERE one = 1").fetchone()[0] != key_id:
+                        "SELECT active_key_id FROM checkpoint WHERE one = 1").fetchone()[0] != key_id \
+                        and not self._key_used(self._conn, key_id):  # #825 L1: another rotation may have used it
                     self._ring.discard(key_id)
             except Exception:  # noqa: BLE001 - the TX7 error is the one raised
                 pass
 
-    def _check_ids(self, audit_id: Any, tenant_id: Any) -> None:
-        if not isinstance(audit_id, str) or not audit_id:
+    @staticmethod
+    def _check_audit_id(audit_id: Any) -> None:
+        if not isinstance(audit_id, str) or not audit_id or not _utf8(audit_id):  # #825 L4: no raw SQL bind error
             raise RecordRefused("audit_id is required")
+
+    def _check_ids(self, audit_id: Any, tenant_id: Any) -> None:
+        self._check_audit_id(audit_id)
         if not isinstance(tenant_id, str) or tenant_id == USAGE_TOTAL or (self.stream == "tenant" and not tenant_id):
             raise RecordRefused("a verified tenant_id is required (preauth: the provisioned host tenant or '')")
 
@@ -153,6 +159,14 @@ class SliceTwoWrites:
         self._set_head(conn, seq, chain)
         self._usage_add(conn, tenant_id, audit_class, RECORD_UNITS)
         return seq
+
+
+def _utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate
+        return False
+    return True
 
 
 def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:

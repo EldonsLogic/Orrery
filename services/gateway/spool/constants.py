@@ -90,6 +90,14 @@ SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "region_p
 # Provisional (D1): a TX12 body holds the code as `error_code`, an optional `reason` and the other tenant a token,
 # payload or target names, in the body only (section 2). Identity fields only in `tenant` (verified there).
 SECURITY_FIELDS = ("reason", "named_tenant_id")
+# #825 M2 (provisional, D1; SEC-008 owns the bounds): TX12 caps `reason` as TX2 does (refused over it) and writes
+# `named_tenant_id` and `idempotency_key`, which the requester picks, as a fixed placeholder when not well formed,
+# so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
+# match it.
+TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
+SECURITY_REASON_MAX_BYTES = 256
+IDEMPOTENCY_KEY_MAX_BYTES = 256
+MALFORMED_PLACEHOLDER = "-malformed-"
 
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.
 TEST_ENVIRONMENTS = frozenset({"dev", "development", "test"})

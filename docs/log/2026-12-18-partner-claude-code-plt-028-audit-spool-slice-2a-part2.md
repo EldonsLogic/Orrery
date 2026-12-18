@@ -65,3 +65,48 @@ Unknown.
 
 ## Next step
 PLT-028 slice 2b: 5.1 admission (W, T, G, K, S), the 5.3 guard, the buffer and TX9, TX12 buckets and `R_s`. Do not wire the spool into `edge/gateway.py` until recovery step 5 exists.
+
+## Fix round 1
+Findings from Claude Fable 5.2's round-1 RULES 42 review of #825 at `2512bcb9`: 0 Blocker, 0 High, 2 Medium, 4 Low, 4 Info. Fixed in this PR (RULES 53).
+
+- **M1, fixed.** TX1 now calls `rows.audit_id_unused` first, under the writer lock: `services/gateway/spool/spool.py:304`. TX1 also uses the shared `_check_ids` (`spool.py:300`), so a lone-surrogate id cannot reach the new SQL bind. Test `test_m1_tx1_refuses_an_id_tx3_or_tx12_already_wrote` (`test_plt_028_audit_spool_slice2a.py:552`): TX12 then TX1, and TX3 then TX1, on one id are refused; the file keeps serving and a restart is ready.
+- **M2, fixed.** TX12 per-field bounds (`rows.py:138`, constants at `constants.py:93-100`, provisional D1, SEC-008 owns them):
+  - `reason` is the gateway's own text, so it is refused over 256 encoded bytes, as in TX2.
+  - `named_tenant_id` and `idempotency_key` are the requester's. A value that is not a well-formed tenant id (the `metering.TENANT_ID_RE` pattern) or an `idempotency_key` over 256 encoded bytes, not text, or not UTF-8 is written as the fixed placeholder `-malformed-`. The placeholder cannot match the tenant pattern. The security record is still written.
+  - Test `test_m2_requester_fields_become_a_placeholder_and_the_record_is_written` (`:563`) covers both files. It also checks that the spool's pattern equals metering's.
+- **L1, fixed.** The I2 discard also requires that no retained row is under the key (`writes.py:136`). Test `test_l1_a_late_discard_keeps_a_key_another_rotation_used` (`:587`) forces the review's interleaving: A's failed rotation discard is deferred while B rotates to k2, an intent is written and C rotates to k3. After that, k2 is made unloadable and TX2 still closes the row from the cached pair.
+- **L2, fixed.** Test `test_l2_nested_values_and_bad_windows_refused` (`:609`): a nested `route`, `reason`, list `method` or nested `memberRef` is refused, and an empty or non-text TX4 window is refused.
+  - **Change from the review's suggestion:** a nested `named_tenant_id` is now written as the placeholder (M2), not refused. The M2 test asserts that `sub` is absent from the body, which still kills the mutation.
+- **L3, docstring.** `writes.py:56` says the gap. Open question for slice 2b (not filed: `docs/open-questions.md` is outside this task's paths): a security refusal found after TX1 on the same request is closed by TX2 as `write_through`, so it never reaches the platform security stream (6.8). The options are TX2 carrying the code, or a second id for TX12.
+- **L4, fixed.** A non-text `code` is refused (`writes.py:58`). An `audit_id` that does not encode as UTF-8 is refused in `_check_audit_id` (`writes.py:142`), which TX1, TX2, TX3 and TX12 all call. Test `test_l4_bad_code_and_ids_are_spool_refusals` (`:622`).
+- **Info:**
+  - I3: `_classify` docstring softened (`spool.py:592`).
+  - I4: comment reflowed (`spool.py:378`).
+  - Slice 2b, not done here:
+    - I1: `role_ids` and `role_store_version` stay in the `preauth` allow list (SEC-008 owns the shape).
+    - I2: TX4 window format, start before end, empty `counts`; the 16-pair platform aggregate shape (Q-634).
+    - Route and identity fields in TX12 are still unbounded, so a TX12 can still exceed 4,096 bytes and give `BodyTooLarge`. A full fit guarantee comes with the SEC-008 field maximums.
+
+**Tests.**
+- `python3 -m unittest discover -s services/gateway/tests -t .` with `PYTHONPATH=services:services/blueprint/events`: 322 run, OK (5 skipped, 1 expected failure).
+- The CI form, `REQUIRE_EVSTREAM_TESTS=1` under `uvx --with jsonschema --python 3.12`: 322 run, OK (1 expected failure).
+
+**Mutation checks.** Each fix was removed on the file in place, its test run, and the file restored from a scratch copy outside the repo; `cmp` confirmed each restore.
+- **Killed:**
+  - M1 (the `audit_id_unused` call in TX1).
+  - M2 (the `named_tenant_id` placeholder, the `idempotency_key` placeholder, the `reason` cap).
+  - L1 (the `_key_used` guard).
+  - L2 (the scalar check in `security_fields`, the window check).
+  - L4 (the `str` check on `code`, the UTF-8 check on `audit_id`).
+- **Survived, and removed as redundant:** a UTF-8 check on `tenant_id`. The body encode already refuses a lone-surrogate tenant before any SQL bind, so that check was dropped; the test still covers the case.
+
+**Lint:** `uvx ruff check` on the five touched files: the 8 new B023 hits (lambdas in a loop in the new L4 test) were rewritten. Two new RUF100 hits remain, on the two added test imports, which keep the file's `# noqa: E402` style. Every other hit is pre-existing (import order, `UP035`, `S110`).
+
+**Size:** this round 183 changed lines in code and tests; the whole PR against the merge base, excluding the log, 554 (516 + / 38 -).
+
+**Advisor calls:** 2 (Opus 5.5), one before the approach and one before done. The first pointed out three things:
+- the M1 and L4 interaction, so TX1 now uses the shared id check;
+- placeholder, not refusal, for the requester's fields;
+- the M2 and L2 conflict on a nested `named_tenant_id`.
+
+Model: Claude Opus 5.5.

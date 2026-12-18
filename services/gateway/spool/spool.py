@@ -23,7 +23,7 @@ from .constants import (
     LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
     PRAGMAS, RECORD_UNITS, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
-    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, USAGE_TOTAL,
+    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
 )
 
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, chain_next, open_row_mac
@@ -297,13 +297,11 @@ class SpoolFile(SliceTwoWrites):
 
         Admission W (5.1) is slice 2. Any exception means 503 `audit_unavailable` and the handler is never called.
         """
-        if not isinstance(audit_id, str) or not audit_id:
-            raise RecordRefused("audit_id is required")
-        if not isinstance(tenant_id, str) or tenant_id in ("", USAGE_TOTAL):
-            raise RecordRefused("a verified tenant_id is required")
+        self._check_ids(audit_id, tenant_id)  # preauth is refused below, after these checks
         extra = rows.intent_fields(fields)
 
         def tx1(conn: sqlite3.Connection) -> int:
+            rows.audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
             head_seq, head_chain, key_id = self._head(conn)
             seq = head_seq + 1
             intent = dict(extra, **self._spool_fields(seq, key_id, "intent", audit_id, tenant_id))
@@ -338,8 +336,7 @@ class SpoolFile(SliceTwoWrites):
         Identity, tenant and route fields come from the verified open row, never from the caller. An absent row,
         a bad `row_mac` or a broken binding fails the file closed (F4; the late path TX10 is slice 2).
         """
-        if not isinstance(audit_id, str) or not audit_id:
-            raise RecordRefused("audit_id is required")
+        self._check_audit_id(audit_id)
         fields = rows.outcome_fields(outcome)
         if fields.get("reason") == UNKNOWN_AFTER_RESTART:
             raise RecordRefused("unknown_after_restart is written by recovery only")
@@ -379,8 +376,8 @@ class SpoolFile(SliceTwoWrites):
             check_open_row_mac(self._ring, row, self.instance_id, self.stream)
         except KeyUnavailable as exc:
             # Step 4 loaded every open row's key into the ring, which evicts only a key with no committed row (TX7
-            # rolled back, #814 Info I2), and TX1 writes only under
-            # the active key; so on a running file an unloadable key here is tampering (M3). Revisit with eviction.
+            # rolled back, #814 Info I2; #825 L1), and TX1 writes only under the active key; so on a running file an
+            # unloadable key here is tampering (M3). Revisit with eviction.
             raise _Fail(f"open_row_key_unavailable:{audit_id}") from exc
 
         head_seq, head_chain, key_id = self._head(conn)
@@ -593,7 +590,8 @@ class SpoolFile(SliceTwoWrites):
 
 
 def _classify(exc: BaseException) -> str:
-    """What failed, for a marker or page: a tamper reason, a SQLite error name or a type name, never other text."""
+    """What failed, for a marker or page: a tamper reason (it may name an audit or tenant id, #825 I3), a SQLite error
+    name or a type name; never a refusal's text."""
     if isinstance(exc, _Fail):
         return str(exc)
     if isinstance(exc, sqlite3.Error):

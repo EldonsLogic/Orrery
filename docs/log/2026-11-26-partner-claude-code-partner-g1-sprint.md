@@ -1307,3 +1307,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #883 (ERP-028 design): round 2 by Claude Sonnet 5.5 posted at e242bf29, APPROVE, RULES 42 PASS, three Lows open; Eldon asked for approval, line-by-line and Q-920.
 - #885 (ERP-017 slice 1): round 1 by Claude Opus 5.5 posted at 35735a5c, RULES 42 PASS, no Blocker or High, 3 Medium, 8 Low; fix round 1 delegated to Claude Sonnet 5.5.
 - #886 (CMP-046 slice 1, UAE invoice routing) opened at a3c2e21b; round 1 and RULES 42 review delegated to Claude Sonnet 5.5. ERP-017 slice 2 (payment reminder, Claude Sonnet 5.5) built, commit running; its review follows once the #885 fixes are merged into it.
+- #886 (CMP-046 slice 1): round 1 by Claude Sonnet 5.5 posted at a3c2e21b, RULES 42 PASS, no Blocker or High, 3 Medium, 7 Low; fix round 1 delegated to Claude Opus 5.5. Its ADR point waits for the partner's answer on the UAE invoice facts.
+- #885: fix round 1 (Claude Sonnet 5.5) pushed at a39a8e8c; round 2 of 2 by Claude Opus 5.5 posted, no open Blocker, High or Medium, RULES 42 PASS; Eldon asked for approval and line-by-line.
+- #887 (ERP-017 slice 2, payment reminder) opened, stacked on #885; merged head a1f78694; round 1 by Claude Opus 5.5 runs.

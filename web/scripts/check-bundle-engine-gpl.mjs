@@ -37,7 +37,7 @@ export function findApps(root, dir = root) {
     let marker = APP_FILE.test(e.name) ? e.name : undefined;
     if (e.name === 'package.json') {
       const pkg = JSON.parse(readFileSync(p, 'utf8'));
-      marker = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).find((n) => APP_DEP.test(n));
+      marker = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }).find((n) => APP_DEP.test(n));
     }
     if (marker) {
       out.push({ file: relative(root, p).replaceAll('\\', '/'), rule: 'unscanned-app', msg: `mobile or desktop app (${marker}) whose bundle is not scanned` });

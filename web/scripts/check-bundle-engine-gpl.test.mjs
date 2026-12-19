@@ -126,6 +126,8 @@ test('a mobile or desktop app anywhere in the repo fails until its bundle is sca
     ['../apps/mobile/package.json', '{"dependencies":{"react-native":"1"}}'],
     ['../apps/mobile/package.json', '{"devDependencies":{"expo":"1"}}'],
     ['../apps/desktop/package.json', '{"devDependencies":{"electron":"1"}}'],
+    ['../apps/mobile/package.json', '{"peerDependencies":{"react-native":"1"}}'],
+    ['../apps/desktop/package.json', '{"optionalDependencies":{"@tauri-apps/api":"1"}}'],
     ['../mobile/pubspec.yaml', 'name: x'],
     ['../desktop/src-tauri/tauri.conf.json', '{}'],
     ['app/capacitor.config.ts', ''],

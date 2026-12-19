@@ -852,7 +852,40 @@ def _deploy_bench(name):
     return bench, adapter, run
 
 
+def _fail_final_commit(bench, *, applied, times=1, lose_connection=False):
+    """The first ``times`` commits after the finalizer's UPDATE raise: ``applied`` says whether the server made the
+    commit durable before the error. Returns the main-row statuses that were durable after each commit from then on."""
+    sent = _tamper_after_hold_update(bench, is_update=_is_final_update)
+    real_commit, left, durable = bench.db.commit, [times], []
+
+    def commit():
+        failing = bool(sent) and left[0] > 0
+        if failing:
+            left[0] -= 1
+        if applied or not failing:
+            real_commit()
+        if sent:
+            durable.extend(r["status"] for r in bench.db.committed.values() if not r["status"].startswith("EVIDENCE_"))
+        if failing:
+            if lose_connection:
+                bench.db.rollback_error = _DbDown(SECRET)
+            raise _DbDown(SECRET)
+
+    bench.db.commit = commit
+    return durable
+
+
 class TestLDeployOutcomeIsReadBack(unittest.TestCase):
+    def _assert_finalization_failed(self, out):
+        self.assertEqual((out["status"], out["success"], out["disposition"], out["reason_code"]),
+                         ("RECOVERY_REQUIRED", False, "FINALIZATION_FAILED", "finalization_failed"), out)
+        self.assertIn("could not be confirmed", out["reason"])
+        self.assertNotIn("held", out["reason"], "a lost connection can leave no hold, so none is promised")
+        answer = json.dumps(out, default=str)
+        self.assertNotIn("SECRET", answer)
+        for engine_name in ("frappe", "erpnext"):
+            self.assertNotIn(engine_name, out["reason"].lower())
+
     def _assert_held(self, name, **tamper):
         bench, adapter, run = _deploy_bench(name)
         events = _tamper_after_hold_update(bench, is_update=_is_final_update, **tamper)
@@ -867,7 +900,7 @@ class TestLDeployOutcomeIsReadBack(unittest.TestCase):
         out = run()
         self.assertEqual((out["status"], out["success"], out["finalization_error"], out["disposition"]),
                          ("RECOVERY_REQUIRED", False, "finalization_failed", "FINALIZATION_FAILED"), out)
-        self.assertNotIn("SECRET", json.dumps(out, default=str))
+        self._assert_finalization_failed(out)
         self.assertEqual(events[:2], ["update", "read"], "read back on the open transaction, before any commit")
         self.assertTrue(pending_at_release)
         self.assertEqual(set(pending_at_release), {0}, "the unverified UPDATE is rolled back before the release")
@@ -928,6 +961,77 @@ class TestLDeployOutcomeIsReadBack(unittest.TestCase):
                 self.assertTrue(bench.db.closed, "the connection that still holds the UPDATE is dropped")
                 self.assertEqual(bench.db.commits, bench.db.commits_at_close, "nothing was committed on it")
                 self.assertEqual(bench.db.committed[DEPLOYS[name]]["status"], "PREPARED")
+
+    def test_a_commit_that_applied_but_raised_leaves_the_target_held(self):
+        for name, dep in DEPLOYS.items():
+            with self.subTest(engine=name):
+                bench, adapter, run = _deploy_bench(name)
+                durable = _fail_final_commit(bench, applied=True)
+                out = run()
+                self._assert_finalization_failed(out)
+                self.assertEqual(durable[0], "APPLIED", "the commit did apply on the server")
+                row = bench.db.committed[dep]
+                self.assertEqual(row["status"], "RECOVERY_REQUIRED", "the caller's answer is what is on record")
+                self.assertEqual(json.loads(row["outcome_json"])["status"], "RECOVERY_REQUIRED")
+                self.assertTrue(adapter.is_target_in_recovery_required(row["site_id"], TARGETS[name]))
+                self.assertEqual(bench.db.transaction_writes, 0)
+                self.assertEqual(bench.db.locks, set())
+                again = run()  # the same request again: never told it was applied
+                self.assertEqual(again["status"], "RECOVERY_REQUIRED", again)
+
+    def test_the_hold_keeps_the_baseline_a_recovery_needs(self):
+        """The outcome is the only durable copy of a non-DDL baseline, so the hold must not drop it."""
+        for name, key in (("property_setter", "baseline_value"), ("workflow", "baseline_snapshot"),
+                          ("report", "baseline_snapshot")):
+            with self.subTest(engine=name):
+                clean, _adapter, run = _deploy_bench(name)
+                run()
+                expected = json.loads(clean.db.committed[DEPLOYS[name]]["outcome_json"])
+                bench, _adapter, run = _deploy_bench(name)
+                _fail_final_commit(bench, applied=True)
+                run()
+                stored = json.loads(bench.db.committed[DEPLOYS[name]]["outcome_json"])
+                self.assertEqual(stored["status"], "RECOVERY_REQUIRED")
+                self.assertIn(key, stored)
+                self.assertEqual(stored[key], expected[key])
+
+    def test_a_commit_that_did_not_apply_is_held_and_never_published_as_applied(self):
+        for name, dep in DEPLOYS.items():
+            for times in (1, 1_000_000):  # 1_000_000: the hold's own commit fails too
+                with self.subTest(engine=name, failing_commits=times):
+                    bench, adapter, run = _deploy_bench(name)
+                    durable = _fail_final_commit(bench, applied=False, times=times)
+                    self._assert_finalization_failed(run())
+                    self.assertNotIn("APPLIED", durable)
+                    row = bench.db.committed[dep]
+                    self.assertEqual(row["status"], "RECOVERY_REQUIRED" if times == 1 else "PREPARED")
+                    self.assertTrue(adapter.is_target_in_recovery_required(row["site_id"], TARGETS[name]))
+
+    def test_a_failed_commit_rolls_the_outcome_back(self):
+        """Adapter level, so that no later hold write can hide an UPDATE left pending (#853 review, Low 2)."""
+        outcome = {"outcome": {"status": "ROLLED_BACK"}}
+        for name, call in (("deploy", lambda a: a.persist_final_outcome_and_audit("dep_1", outcome)),
+                           ("revert", lambda a: a.persist_guarded_outcome("dep_1", outcome)),
+                           ("status", lambda a: a.update_deployment_status("dep_1", "ROLLED_BACK"))):
+            with self.subTest(call=name):
+                bench, adapter = _applied()
+                before = dict(bench.db.committed["dep_1"])
+                _fail_final_commit(bench, applied=False)
+                with self.assertRaises(_DbDown):
+                    call(adapter)
+                self.assertEqual(bench.db.transaction_writes, 0, "nothing is left for a later commit to publish")
+                bench.db.commit()  # what the framework does when the request ends
+                self.assertEqual(bench.db.committed["dep_1"], before)
+
+    def test_a_commit_that_raises_with_the_connection_lost_is_never_reported_as_applied(self):
+        """Known limit: the hold cannot be written here, so only the answer and the dropped session are checked."""
+        for name in DEPLOYS:
+            with self.subTest(engine=name):
+                bench, _adapter, run = _deploy_bench(name)
+                _fail_final_commit(bench, applied=True, lose_connection=True)
+                self._assert_finalization_failed(run())
+                self.assertTrue(bench.db.closed)
+                self.assertEqual(bench.db.commits, bench.db.commits_at_close, "nothing more is committed on it")
 
     def test_an_unknown_deployment_is_refused_not_inserted_in_memory(self):
         adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)

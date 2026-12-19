@@ -20,8 +20,8 @@ more defects in the same failure path:
   Any failure rolls the UPDATE back and raises. The lock re-check stays on the revert path only.
 - In memory an unknown deployment id is refused, not inserted.
 - When finalization fails, the four engines answer `RECOVERY_REQUIRED` with disposition `FINALIZATION_FAILED`, and the
-  three non-DDL engines now say `success: false` (the single-field engine returns no `success` key; its RPC sets it). The row stays `PREPARED` (non-DDL) or is marked `RECOVERY_REQUIRED`
-  (single field); both block the target. `update_deployment_status` raises and leaves the stored row as it was.
+  three non-DDL engines now say `success: false` (the single-field engine returns no `success` key; its RPC sets it). The row is marked
+  `RECOVERY_REQUIRED`, or stays `PREPARED` when that write does not go through either; both block the target. `update_deployment_status` raises and leaves the stored row as it was.
 
 **CE-SEC-016 set to done.** PR #541 merged on 2026-12-07. Eldon's approval (2026-12-07, head `93c33cd4`) says "No Blocker,
 High or Medium is open" and asks, RULES 53: "set CE-SEC-016 to `done` and drop "awaiting Eldon Tier 3 security review"
@@ -48,11 +48,17 @@ it out of this PR, but add it to CE-SEC-021 or a new row so it is not lost." Bot
 - `sec004_isolation_probe.py` was not run (it needs `frappe`).
 
 ## Limits
-- A commit that raises after the server applied it stays ambiguous on all four engines: the caller is told
-  `RECOVERY_REQUIRED`, while the row can say `APPLIED` and the target is then not held. On the single-field engine this
-  needs the connection to be lost too, so that the recovery mark cannot run. A retry with the same key then replays
-  `APPLIED`. The change did take effect in this case; nothing unsaved is reported as applied.
-- `mark_recovery_required` stays best effort, without a read-back. The `PREPARED` row is the hold only when the commit did not apply.
+- A commit that raises after the server applied it: when the connection survives, all four engines now put the hold on
+  record. When the connection is lost, or the hold's own write fails too, no hold can be written: the row can still say
+  `APPLIED`, the target is then not held, and a retry with the same key replays `APPLIED`. The caller is told
+  `RECOVERY_REQUIRED`. The change did take effect in this case; nothing unsaved is reported as applied.
+- Writing the hold stays best effort. The single-field mark has no read-back; the other three engines read theirs back. The `PREPARED` row is the hold only when the commit did not apply.
+- When the apply itself also failed, `finalization_failed` now replaces its code (`apply_failed` or `partial_apply`) in the
+  answer and the stored hold. This is deliberate: the open question is then the record. The cause is in the server log.
+- A `FAILED_CLEAN` outcome whose commit applied but raised now holds the target too. That is stricter than before, and
+  nothing clears a hold until the rest of CE-SEC-021.
+- Unchanged on the single-field engine: its mark has no read-back, and a retry with the same key replays that mark, which
+  has no `reason_code` and only the code as `reason`.
 - If the deployment row itself is gone there is nothing to hold; the caller is still told `RECOVERY_REQUIRED`.
 
 ## Files touched
@@ -76,3 +82,22 @@ The count in `test_every_audit_statement_is_restricted_to_main_rows` is changed 
 
 ## Coordinator note 2 (coordinator 191, Claude Opus 5.5)
 Round 1 and the RULES 42 review (Claude Sonnet 5.5) passed at `9562e4ab` with 1 Low and 1 Nit, both about wording. The limits and the `success` line above are corrected; no code or test changed.
+
+## Fix round 1 after Eldon's approval (Claude Opus 5.5)
+Eldon approved at `efe4090b4` and asked for three things in this PR (RULES 53). All three are fixed.
+- **Low 1, a commit that applies but raises.** The property setter, workflow and report engines told the caller
+  `RECOVERY_REQUIRED` while the row said `APPLIED` with no hold; the single-field engine already marked its row. The
+  three now write the same held answer to the row, through the normal read-back write (`hold_failed_finalization`).
+  `mark_recovery_required` was not reused there: it replaces the stored outcome with a bare one, and that outcome is the
+  only durable copy of the baseline a recovery needs. The part with a lost connection stays open, see Limits.
+- **Low 2, no test for a failed commit.** New adapter-level test for the deploy, revert and status writes: a commit that
+  raises leaves nothing pending and the stored row unchanged. With the commit moved outside the `try` it fails.
+- **Nit.** Every `FINALIZATION_FAILED` answer carries `reason_code: finalization_failed` and a fixed `reason`. The text
+  promises no hold, names no engine and carries no database error.
+
+Tests: five new tests in class L. Each of 8 mutations in scratch copies (the hold per engine, a bare mark, the
+single-field mark, `reason_code`, `reason`, the commit outside the `try`) fails them. All 27 offline change-engine steps
+of `tests.yml` pass locally on Python 3.12, on this change and on `efe4090b4`. Not checked: a real database (only the
+double was used here) and the live bench, which CI runs. CI has not run on this change yet.
+
+Also touched: `hold_failed_finalization` and the shared answer are in `guarded_apply/schema_reconciler.py`.

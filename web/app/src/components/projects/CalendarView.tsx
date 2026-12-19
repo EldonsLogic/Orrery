@@ -47,10 +47,10 @@ export function CalendarView({ t, locale, data, view }: ViewProps) {
             {weeks.map((week, i) => (
               <tr key={i}>
                 {week.map((iso, j) => (
-                  <td key={iso ?? j}>
+                  <td key={iso ?? j} className={iso ? undefined : styles.outside}>
                     {iso ? (
                       <>
-                        <span aria-hidden="true" className={styles.muted}>{Number(iso.slice(8))}</span>
+                        <span aria-hidden="true" className={styles.dayNumber}>{Number(iso.slice(8))}</span>
                         <VisuallyHidden>{formatDate(iso, locale, { weekday: 'long', day: 'numeric', month: 'long' })}</VisuallyHidden>
                         <ul className={styles.dayTasks}>
                           {dated.filter((d) => d.start <= iso && iso <= d.end).map((d) => (

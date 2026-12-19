@@ -52,6 +52,27 @@ OPEN_ROW_UNITS = 2
 OPEN_ROW_RESERVED_UNITS = 1
 USAGE_TOTAL = "*"
 
+# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, G, K, S). Per stream, or
+# `tenant` only for W and T, which `preauth` never has.
+UNIT_BYTES = 8 * 1024
+FILE_CAP_BYTES = {"tenant": 512 * 1024**2, "preauth": 64 * 1024**2}  # 5.3 per-file cap; the units derive from it
+CAPACITY_UNITS = {stream: cap // UNIT_BYTES for stream, cap in FILE_CAP_BYTES.items()}  # U = 65,536; U_p = 8,192
+BAND_UNITS = {"tenant": CAPACITY_UNITS["tenant"] // 100, "preauth": 256}  # B = 655; path K may use all of it
+ROTATION_SLOT_UNITS = 16  # P: the last band units, for key rotation only
+AGGREGATE_BAND_UNITS = {stream: band - ROTATION_SLOT_UNITS for stream, band in BAND_UNITS.items()}  # G: 639, 240
+AGGREGATE_CAP = {"tenant": 8, "preauth": 64}  # A: unforwarded aggregates per tenant (or the platform)
+SECURITY_RESERVE_UNITS = {"tenant": 1024, "preauth": 512}  # R_s, used only by path S (TX12)
+TENANT_SHARE_UNITS = CAPACITY_UNITS["tenant"] // 5  # S_w = 13,107
+WRITE_HEADROOM_UNITS = 4096  # H_w: never used by path T
+INTENT_COST_UNITS = RECORD_UNITS + OPEN_ROW_UNITS  # W costs 3
+WRITE_FILE_UNITS = CAPACITY_UNITS["tenant"] - BAND_UNITS["tenant"] - SECURITY_RESERVE_UNITS["tenant"]  # W: 63,857
+WRITE_TENANT_UNITS = TENANT_SHARE_UNITS
+READ_FILE_UNITS = WRITE_FILE_UNITS - WRITE_HEADROOM_UNITS  # T: 59,761
+READ_TENANT_UNITS = TENANT_SHARE_UNITS - WRITE_HEADROOM_UNITS  # T: 9,011
+# Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
+VOLUME_FLOOR_BYTES = {"W": 64 * 1024**2, "T": 64 * 1024**2, "G": 16 * 1024**2, "K": 16 * 1024**2, "S": 16 * 1024**2}
+GUARD_REFRESH_SECONDS = 1.0
+
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
 # Section 1 and D2: never written. `chain` is kept out of `body` (Q-634).
@@ -77,6 +98,30 @@ OUTCOME_LATENCY_MS_MAX = 2**31 - 1
 OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlation": 256}
 KEY_ID_MAX_BYTES = 64
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
+
+# Slice 2a. Q-634 (open): `aggregate` body fields (5.2 step 5, 4.6); counts per 5.1 path and reason. SEC-008 owns the
+# shape (D1). Security (S) counts go only into the platform aggregate, `tenant_id = ''` (6.8).
+AGGREGATE_WINDOW_FIELDS = ("window_start", "window_end")
+AGGREGATE_COUNTS_FIELD = "counts"
+ADMISSION_PATHS = ("W", "T", "X", "S", "R", "G", "K")
+PLATFORM_ONLY_PATHS = ("S",)
+# Section 3 (N5, A11, Q-673): the closed set `SECURITY_REFUSALS`, changed only with the spec. The spec also lists a
+# cross-tenant refusal but names no code for it (spec 10, UNVERIFIED), so it is not in the set yet.
+SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "region_policy_refused"})
+# Provisional (D1): a TX12 body holds the code as `error_code`, an optional `reason` and the other tenant a token,
+# payload or target names, in the body only (section 2). Identity fields only in `tenant` (verified there).
+SECURITY_FIELDS = ("reason", "named_tenant_id")
+# #825 item 9: in `preauth` nothing is verified, so neither identity nor role fields are taken there.
+UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_ids", "role_store_version")) \
+    + SECURITY_FIELDS
+# #825 M2 (provisional, D1; SEC-008 owns the bounds): TX12 caps `reason` as TX2 does (refused over it) and writes
+# `named_tenant_id` and `idempotency_key`, which the requester picks, as a fixed placeholder when not well formed,
+# so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
+# match it.
+TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
+SECURITY_REASON_MAX_BYTES = 256
+IDEMPOTENCY_KEY_MAX_BYTES = 256
+MALFORMED_PLACEHOLDER = "-malformed-"
 
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.
 TEST_ENVIRONMENTS = frozenset({"dev", "development", "test"})

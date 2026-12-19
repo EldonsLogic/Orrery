@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { plainText, textLang } from '../chat/text';
 import type { Locale } from '../i18n';
@@ -16,26 +16,60 @@ const TONE: Record<Notification['severity'], BadgeTone> = { info: 'neutral', att
 const MARKS = /[\u061c\u200e\u200f\u2028\u2029]/g;
 const WHOLE_NUMBER = /^\d{1,15}$/;
 
-type Props = { state: UpdatesState; onRetry: () => void; numberingSystem?: NumberingSystem };
+type Props = {
+  state: UpdatesState;
+  onRetry: () => void;
+  read?: ReadonlySet<Notification>;
+  onMarkRead?: () => void;
+  numberingSystem?: NumberingSystem;
+};
+
+const NONE: ReadonlySet<Notification> = new Set();
+export const unreadCount = (items: Notification[], read: ReadonlySet<Notification>) => items.filter((i) => !read.has(i)).length;
 
 /** The notification list. Params come from tools and customers: each is an isolated text child, never HTML. */
-export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props) {
+export function UpdatesView({ state, onRetry, read = NONE, onMarkRead, numberingSystem = 'latn' }: Props) {
   const t = useTranslations('notifications');
   const locale = useLocale() as Locale;
   const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const newest = state.items[0];
+  const [announced, setAnnounced] = useState(false);
+  const unread = unreadCount(state.items, read);
+  const markAllRead = () => {
+    onMarkRead?.();
+    setAnnounced(true);
+    // The button unmounts with the count, so keep focus on the list heading (WCAG 2.4.3).
+    titleRef.current?.focus();
+  };
   const display = (key: (typeof PARAMS)[number], raw: string) => {
     const text = plainText(raw).replace(MARKS, '');
     return key === 'count' && WHOLE_NUMBER.test(text) ? formatNumber(locale, Number(text), numberingSystem) : text;
   };
   return (
     <section className={styles.root} aria-labelledby={titleId}>
-      <h2 id={titleId} className={styles.title}>
-        {t('title')}
-      </h2>
-      {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. */}
+      <div className={styles.titleRow}>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
+          {t('title')}
+        </h2>
+        {unread > 0 ? (
+          <>
+            <Badge tone="neutral" data-testid="unread-count">
+              {t('unread', { count: unread, n: formatNumber(locale, unread, numberingSystem) })}
+            </Badge>
+            <Button variant="secondary" size="sm" onClick={markAllRead}>
+              {t('markRead')}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. After mark all as read it says so. */}
       <VisuallyHidden role="status">
-        {newest ? <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span> : null}
+        {announced && unread === 0 ? (
+          <span key="all-read">{t('allRead')}</span>
+        ) : newest ? (
+          <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span>
+        ) : null}
       </VisuallyHidden>
       {state.status === 'denied' ? <Alert tone="warning">{t('denied')}</Alert> : null}
       {state.status === 'error' || state.status === 'closed' ? (

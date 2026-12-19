@@ -3011,8 +3011,16 @@ class TestCommercialHijriDate(unittest.TestCase):
         return doc
 
     @staticmethod
+    def _labels():
+        from change_engine.print_formats.document_labels import ALL_LABELS
+
+        return ALL_LABELS
+
+    @staticmethod
     def _row(key, value):
-        ar, en = BILINGUAL_LABELS[key]
+        from change_engine.print_formats.document_labels import ALL_LABELS
+
+        ar, en = ALL_LABELS[key]
         return (f'<tr><th class="meta-label-ar">{ar}</th><td class="meta-value">'
                 f'<bdi dir="ltr">{value}</bdi></td><th class="meta-label-en">{en}</th></tr>')
 
@@ -3023,7 +3031,102 @@ class TestCommercialHijriDate(unittest.TestCase):
                 plain = self._doc(kind)
                 doc = self._doc(kind, **self.ON)
                 self.assertIn(self._row("issue_date", "2026-11-17") + hijri, doc)
-                self.assertEqual(doc.replace(hijri, ""), plain)
+                # The due-date Hijri row (ERP-019 slice 2) is the only other change.
+                due = self._row(self.HIJRI_DUE[kind][0], self.HIJRI_DUE[kind][1])
+                self.assertEqual(doc.replace(hijri, "").replace(due, ""), plain)
+
+    # kind -> (Hijri label of the due date, its Hijri value for the default fixture dates)
+    HIJRI_DUE = {"quote": ("valid_until_hijri", "1448-07-08"),
+                 "purchase_order": ("required_by_hijri", "1448-06-21")}
+
+    def test_hijri_due_date_row_sits_right_under_the_due_date(self):
+        for kind, (label, value) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                gregorian = self.DOCS[kind][0]()[self.DOCS[kind][2]]
+                doc = self._doc(kind, **self.ON)
+                self.assertIn(self._row(self.DOCS[kind][2], gregorian)
+                              + self._row(label, value), doc)
+                # one Hijri row per date: the issue date's row is still there, once
+                self.assertEqual(doc.count(self._row("hijri_date", "1448-06-07")), 1)
+
+    def test_hijri_due_date_row_is_off_with_the_issue_date_row(self):
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                for settings in ({}, {"compliance_profile": {"hijriDisplay": {"enabled": False}}}):
+                    doc = self._doc(kind, **settings)
+                    self.assertNotIn("(Hijri)", doc)
+                    self.assertNotIn("(هجري)", doc)
+                by_locale = {"locale": {"calendar": {"secondaryDisplay": "hijri_umm_al_qura"}}}
+                self.assertIn(self._row(label, self.HIJRI_DUE[kind][1]),
+                              self._doc(kind, **by_locale))
+
+    def test_hijri_due_date_follows_the_due_date_not_the_issue_date(self):
+        # Issue 2026-11-17 (1448-06-07); a due date a year later has its own Hijri date.
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                key = self.DOCS[kind][2]
+                doc = self._doc(kind, extra={key: "2027-11-17"}, **self.ON)
+                self.assertIn(self._row(label, "1449-06-18"), doc)
+                self.assertIn(self._row("hijri_date", "1448-06-07"), doc)
+
+    def test_hijri_due_date_outside_the_range_omits_only_its_own_row(self):
+        logger = "change_engine.print_formats.branded_documents"
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                key = self.DOCS[kind][2]
+                with self.assertLogs(logger, level="WARNING") as logs:
+                    doc = self._doc(kind, extra={key: "2077-11-17"}, **self.ON)
+                self.assertIn("calendar_range", logs.output[0])
+                self.assertNotIn(self._labels()[label][1], doc)
+                self.assertIn(self._row("hijri_date", "1448-06-07"), doc)
+                self.assertIn(self._row(key, "2077-11-17"), doc)
+
+    def test_hijri_due_date_before_the_floor_year_is_omitted(self):
+        # Q-145: no Hijri date before 1365 AH; the due date cannot precede the issue date.
+        logger = "change_engine.print_formats.branded_documents"
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                with self.assertLogs(logger, level="WARNING") as logs:
+                    doc = self._doc(kind, issue="1945-12-04", **self.ON)
+                self.assertEqual(len(logs.output), 2)
+                self.assertNotIn(self._labels()[label][1], doc)
+
+    def test_hijri_due_date_without_a_converter_is_omitted_and_logged(self):
+        logger = "change_engine.print_formats.branded_documents"
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                with mock.patch.dict("sys.modules", {"hijridate": None}), \
+                        self.assertLogs(logger, level="WARNING") as logs:
+                    doc = self._doc(kind, **self.ON)
+                self.assertEqual(len(logs.output), 2)  # the issue row and the due-date row
+                self.assertNotIn(self._labels()[label][1], doc)
+
+    def test_hijri_due_date_digits_keep_year_month_day_order(self):
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                doc = self._doc(kind, locale={"numberSystem": "eastern_arabic"}, **self.ON)
+                parts = {"quote": ("١٤٤٨", "٠٧", "٠٨"), "purchase_order": ("١٤٤٨", "٠٦", "٢١")}
+                self.assertIn(self._row(label, "\u200e-\u200e".join(parts[kind])), doc)
+
+    def test_new_hijri_due_labels_are_unreviewed_and_refused_in_production(self):
+        from change_engine.print_formats import document_labels
+        from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+
+        for kind, (label, _) in self.HIJRI_DUE.items():
+            with self.subTest(kind):
+                self.assertIn(label, UNREVIEWED_ARABIC_LABELS)
+                self.assertIn(label, document_labels.DOCUMENT_LABELS)
+                self.assertNotIn(label, BILINGUAL_LABELS)
+                # Isolate the new label: let every other one count as reviewed.
+                env = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(document_labels, "UNREVIEWED_ARABIC_LABELS",
+                                          frozenset({label})):
+                    factory, render, _ = self.DOCS[kind]
+                    self.assertTrue(render(factory()))  # Hijri off: the label is never read
+                    with self.assertRaises(UnreviewedArabicLabelError) as caught:
+                        render(factory(), **self.ON)
+                    self.assertEqual(caught.exception.key, label)
 
     def test_off_unless_the_settings_enable_it(self):
         label = BILINGUAL_LABELS["hijri_date"][1]
@@ -3128,6 +3231,17 @@ def _delivery_note_data() -> dict:
     }
 
 
+def _delivery_note_data_with_units() -> dict:
+    data = _delivery_note_data()
+    data["lines"][0].update({"unit": "Piece", "unit_ar": "قطعة"})
+    data["lines"][1]["unit"] = "kg"
+    return data
+
+
+def _unit_cells(doc: str) -> list[str]:
+    return re.findall(r'<td class="cat-col">(.*?)</td>', doc, flags=re.S)
+
+
 class TestBrandedDeliveryNote(unittest.TestCase):
     def _doc(self, data=None, **kwargs):
         doc = render_branded_delivery_note_html(data or _delivery_note_data(), **kwargs)
@@ -3137,7 +3251,8 @@ class TestBrandedDeliveryNote(unittest.TestCase):
     def test_bilingual_rtl_branded_page_with_quantities(self):
         doc = self._doc(branding=TENANT_BRANDING)
         self.assertEqual(
-            _regions(doc), ["header", "seller", "buyer", "delivery", "lines", "terms", "footer"])
+            _regions(doc), ["header", "seller", "buyer", "delivery", "lines", "terms",
+                            "received_by", "footer"])
         self.assertIn('<html lang="ar" dir="rtl">', doc)
         self.assertIn('data-document-kind="delivery_note"', doc)
         for text in ("إذن تسليم", "Delivery Note", "رقم إذن التسليم", "عنوان التسليم",
@@ -3146,6 +3261,58 @@ class TestBrandedDeliveryNote(unittest.TestCase):
             self.assertIn(text, doc)
         for value in ("DN-2026-0011", "SO-7781", "2026-11-17", "2", "12.5"):
             self.assertIn(f'<bdi dir="ltr">{value}</bdi>', doc)
+
+    def test_each_line_prints_its_unit_in_both_languages_or_a_dash(self):
+        doc = self._doc(_delivery_note_data_with_units())
+        self.assertIn('<div class="th-ar">الوحدة</div><div class="th-en">Unit</div>', doc)
+        self.assertEqual(_unit_cells(doc), [
+            '<span class="cat-ar">قطعة</span><span class="cat-en"><bdi dir="ltr">Piece</bdi>'
+            "</span>",
+            '<span class="cat-en"><bdi dir="ltr">kg</bdi></span>',
+        ])
+        dash = '<bdi dir="ltr">-</bdi>'
+        self.assertEqual(_unit_cells(self._doc()), [dash, dash])  # no unit in the payload
+        data = _delivery_note_data()
+        data["lines"][0].update({"unit": " ", "unit_ar": "قطعة"})
+        data["lines"][1].update({"unit": "Nos", "unit_ar": "Nos"})
+        self.assertEqual(_unit_cells(self._doc(data)), [
+            '<span class="cat-ar">قطعة</span>',
+            '<span class="cat-en"><bdi dir="ltr">Nos</bdi></span>',
+        ])
+
+    def test_the_received_by_block_is_blank_and_reads_no_payload_field(self):
+        doc = self._doc()
+        block = doc[doc.index('data-locked-region="received_by"'):
+                    doc.index('data-locked-region="footer"')]
+        for ar, en in (("المستلم", "Received by"), ("الاسم", "Name"), ("التوقيع", "Signature"),
+                       ("التاريخ", "Date")):
+            self.assertIn(ar, block)
+            self.assertIn(en, block)
+        values = re.findall(r'<td class="meta-value">(.*?)</td>', block)
+        line = f'<bdi dir="ltr">{"_" * 30}</bdi>'
+        self.assertEqual(
+            values, ["<br/>" + line, "<br/><br/>" + line, "<br/>" + line])
+        data = _delivery_note_data()
+        data["received_by"] = {"name": "Someone", "signature": "x", "date": "2026-11-18"}
+        data.update({"received_by_name": "Someone", "received_by_date": "2026-11-18"})
+        self.assertEqual(self._doc(data), doc)
+
+    def test_the_unit_and_received_by_labels_are_each_refused_until_reviewed(self):
+        from change_engine.print_formats import document_labels
+        from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+
+        env = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
+        for label in ("unit", "received_by", "received_by_name", "received_by_signature",
+                      "received_by_date"):
+            with self.subTest(label):
+                self.assertIn(label, UNREVIEWED_ARABIC_LABELS)
+                # Isolate the new label: every other one counts as reviewed.
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(document_labels, "UNREVIEWED_ARABIC_LABELS",
+                                          frozenset({label})), \
+                        self.assertRaises(UnreviewedArabicLabelError) as caught:
+                    render_branded_delivery_note_html(_delivery_note_data())
+                self.assertEqual(caught.exception.key, label)
 
     def test_prices_totals_and_qr_are_never_printed(self):
         plain = self._doc()
@@ -3217,8 +3384,14 @@ class TestBrandedDeliveryNote(unittest.TestCase):
         for party in ("seller", "buyer", "delivery"):
             data[party] = {"name": payload, "name_ar": payload}
         data["lines"] = [{"item_code": payload, "description": payload,
-                          "description_ar": payload + "x", "quantity": "1"}]
-        self.assertNotIn("<script", self._doc(data).lower())
+                          "description_ar": payload + "x", "quantity": "1",
+                          "unit": payload, "unit_ar": payload + "y"}]
+        doc = self._doc(data)
+        self.assertNotIn("<script", doc.lower())
+        escaped = "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+        self.assertEqual(_unit_cells(doc), [
+            f'<span class="cat-ar">{escaped}y</span>'
+            f'<span class="cat-en"><bdi dir="ltr">{escaped}</bdi></span>'])
 
     def test_invalid_data_is_refused(self):
         def line(**changes):
@@ -3255,6 +3428,15 @@ class TestBrandedDeliveryNote(unittest.TestCase):
             "restyled": doc.replace("</style>", "table{display:none}</style>"),
             "other kind": doc.replace('data-document-kind="delivery_note"',
                                       'data-document-kind="quote"'),
+            "received-by removed": re.sub(
+                r'<div class="summary-section" data-locked-region="received_by">.*?</table></div>',
+                "", doc, flags=re.S),
+            "received-by marker removed": doc.replace(' data-locked-region="received_by"', ""),
+            "unit column removed": re.sub(
+                r'<th><div class="th-ar">الوحدة</div>.*?</th>|<td class="cat-col">.*?</td>',
+                "", doc, flags=re.S),
+            **{f"{ar} removed": doc.replace(f">{ar}<", "><")
+               for ar in ("المستلم", "الاسم", "التوقيع", "التاريخ")},
         }
         for name, bad in tampered.items():
             with self.subTest(name):

@@ -134,6 +134,14 @@ class World:
         self.support.approve(owner, gid, ticket)
         return gid
 
+    def revoke_grant(self, gid, tenant=TENANT):
+        """The owner revokes with a step-up ticket bound to `support.revoke` (SEC-026 F2)."""
+        owner = self.owner(tenant)
+        assert self.recovery, "out of recovery codes: mint fewer support grants per test"
+        ticket = self.mfa.svc.step_up_for(owner, self.recovery.pop(), "support.revoke", gid,
+                                          support_grant_digest(self.repo.get_grant(gid)))
+        self.support.revoke(owner, gid, ticket)
+
     def frozen(self, state="owner_approved"):
         d = json.loads(FIXTURE.read_text(encoding="utf-8"))
         d["meta"]["buildState"] = state

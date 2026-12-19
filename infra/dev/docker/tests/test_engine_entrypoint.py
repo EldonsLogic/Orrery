@@ -9,7 +9,7 @@ import unittest
 
 
 PIN_MANIFEST = Path(__file__).resolve().parents[1] / "engine-pins.json"
-BASE_IMAGE = json.loads(PIN_MANIFEST.read_text(encoding="utf-8"))["x-pins"]["base_image"]
+BASE_IMAGE = json.loads(PIN_MANIFEST.read_text(encoding="utf-8"))["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]
 CONTAINER_BENCH = PurePosixPath("/", "home", "frappe", "frappe-bench")
 # INF-015: the entrypoint refuses to start without a URL-safe Redis password.
 REDIS_ENV = ["-e", "REDIS_PASSWORD=" + "p" * 32]

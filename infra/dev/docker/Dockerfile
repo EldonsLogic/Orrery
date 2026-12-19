@@ -1,19 +1,41 @@
+# check=skip=InvalidDefaultArgInFrom
 # Development engine image for the platform (ERP-001)
 # Extends official Frappe ERPNext v15 with pinned Frappe HRMS and change_engine
-# ERP-040: the pins live in engine-pins.json. The FROM digest is the one copy of a pin here,
-# because the licence gate (QA-028) refuses a FROM built from a variable;
-# tests/test_erp_040_pin_manifest.py fails when it differs from the manifest.
+# ERP-040: the pins live in engine-pins.json, the base image digest included. Compose passes it from there;
+# a plain `docker build` must pass --build-arg ENGINE_BASE_IMAGE. Never give this ARG a default: without a
+# value the build stops, and the licence gate (QA-028) refuses one. The gate resolves the FROM from the manifest.
+ARG ENGINE_BASE_IMAGE
+FROM ${ENGINE_BASE_IMAGE} AS bench
 
-FROM frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8 AS bench
+# First step on the base: refuse a build argument that is not the manifest's digest-pinned value.
+ARG ENGINE_BASE_IMAGE
+COPY --chown=1000:0 engine-pins.json /home/frappe/engine-pins.json
+RUN python -c 'import json, os, re, sys; pin = json.load(open("/home/frappe/engine-pins.json"))["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]; sys.exit(None if os.environ.get("ENGINE_BASE_IMAGE") == pin and re.fullmatch("[^@]+@sha256:[0-9a-f]{64}", pin) else "ENGINE_BASE_IMAGE is not the digest pinned in engine-pins.json")'
+
+# INF-006: take the Debian security fixes released after the base image was built, so the image scan
+# (.github/workflows/engine-image-vulnerabilities.yml) sees no OS finding that already has a fix. This makes
+# the OS packages depend on the build day; the pinned engine apps and runtimes do not change.
+# restic is removed: nothing in the engine or the platform uses it, and its Go runtime carries fixed findings
+# that Debian has not rebuilt.
+USER root
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
+    DEBIAN_FRONTEND=noninteractive apt-get -y purge restic && \
+    apt-get -y autoremove && \
+    rm -rf /var/lib/apt/lists/*
 
 USER frappe
+
+# INF-006: the npm bundled with the base image's Node carries fixed findings in its own dependencies;
+# a pinned newer npm clears most of them. npm, esbuild and node_modules are build tooling: the headless
+# stage below removes them; the development image keeps them.
+RUN npm install -g --no-fund --no-audit npm@11.21.3 && npm --version
 
 # Ensure bench virtual environment is primary in PATH
 ENV PATH="/home/frappe/frappe-bench/env/bin:${PATH}"
 
 # Clone Frappe HRMS at the tag pinned in the manifest, check the pinned commit and
 # install into the bench virtualenv in editable mode. A missing pin stops the build.
-COPY --chown=1000:0 engine-pins.json /home/frappe/engine-pins.json
 RUN hrms_pin="$(python -c 'import json; pin = json.load(open("/home/frappe/engine-pins.json"))["x-pins"]["apps"]["hrms"]; print(pin["version"], pin["commit"])')" && \
     git clone --depth 1 --branch "v${hrms_pin% *}" https://github.com/frappe/hrms.git /home/frappe/frappe-bench/apps/hrms && \
     actual_commit="$(git -C /home/frappe/frappe-bench/apps/hrms rev-parse HEAD)" && \
@@ -50,6 +72,33 @@ FROM bench AS headless
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/f2/65/b6ba90634c984a4fcc02c7e3afe523fef500c4980fec67cc27536ee50acf/flit_core-3.12.0-py3-none-any.whl#sha256=e7a0304069ea895172e3c7bb703292e992c5d1555dd1233ab7b5621b5b69e62c'
 ENV ENGINE_OFFLINE_INSTALL=1
+
+# INF-006 (Eldon review item 5): the headless runtime ships no JavaScript build tooling. The base image's assets
+# are prebuilt and no headless path we serve builds them or runs Node (no socket.io service). Engine features
+# that call Node, such as compiling a custom Website Theme (needs sass), fail here; the route guard blocks them.
+# Removed: npm, corepack and yarn with their command shims, the npm cache, erpnext's node_modules and frappe's
+# node_modules (esbuild and its Go binaries included) except five packages (ace-builds, frappe-gantt, html5-qrcode,
+# js-sha256, qz-tray). These five are kept only as a precaution (Eldon review item 5/L1): the Desk serves them from
+# /assets/frappe/node_modules, but the headless route guard blocks /app and /assets (HEADLESS.md), so nothing here
+# serves them, and they carry no scan findings. The removed files stay in the pinned base image's lower layers;
+# a fresh stage copying only runtime files would drop the FROM digest pin and the licence gate's layer check, so
+# they are removed here instead.
+RUN set -eu; \
+    apps=/home/frappe/frappe-bench/apps; \
+    keep="ace-builds frappe-gantt html5-qrcode js-sha256 qz-tray"; \
+    mkdir "${apps}/frappe/node_modules.keep"; \
+    for pkg in ${keep}; do mv "${apps}/frappe/node_modules/${pkg}" "${apps}/frappe/node_modules.keep/"; done; \
+    rm -rf "${apps}/frappe/node_modules" "${apps}/erpnext/node_modules" "${apps}/erpnext/erpnext/public/node_modules"; \
+    mv "${apps}/frappe/node_modules.keep" "${apps}/frappe/node_modules"; \
+    for node_dir in /home/frappe/.nvm/versions/node/*; do \
+      rm -rf "${node_dir}/lib/node_modules"; \
+      rm -f "${node_dir}/bin/npm" "${node_dir}/bin/npx" "${node_dir}/bin/corepack" "${node_dir}/bin/yarn" \
+        "${node_dir}/bin/yarnpkg" "${node_dir}/bin/pnpm" "${node_dir}/bin/pnpx"; \
+    done; \
+    rm -rf /home/frappe/.npm; \
+    for pkg in ${keep}; do test -d "${apps}/frappe/node_modules/${pkg}"; done; \
+    test ! -e "${apps}/frappe/node_modules/esbuild"; \
+    ! command -v npm
 
 # Preserve the existing developer image as the default build target.
 FROM bench AS development

@@ -186,7 +186,8 @@ def test_revoke_racing_approve_stays_revoked(w):
     gid = support.request(w.staff_claims(), "t-a", "x", SCOPE, 3600)
     owner = w.claims("p-owner")
     t = w.ticket(owner, gid, repo=repo)
-    repo.hook = lambda: support.revoke(owner, gid)  # revoke lands between get and write
+    rt = w.ticket(owner, gid, action="support.revoke", repo=repo)
+    repo.hook = lambda: support.revoke(owner, gid, rt)  # revoke lands between get and write
     assert code(lambda: support.approve(owner, gid, t)) == "IDN-042"
     assert repo.get_grant(gid).status is GrantStatus.REVOKED
 
@@ -215,8 +216,9 @@ def test_revoke_racing_approve_that_commits_first_still_wins(w):
     approved = {}
     t = w.ticket(owner, gid, repo=repo)
     # revoke reads PENDING, then a rival approve commits before the revoke writes
+    rt = w.ticket(owner, gid, action="support.revoke", repo=repo)
     repo.hook = lambda: approved.setdefault("g", support.approve(owner, gid, t))
-    support.revoke(owner, gid)
+    support.revoke(owner, gid, rt)
     g = repo.get_grant(gid)
     assert approved["g"].status is GrantStatus.APPROVED
     assert g.status is GrantStatus.REVOKED
@@ -231,8 +233,9 @@ def test_revoke_racing_revoke_second_refused(w):
     owner = w.claims("p-owner")
     support.approve(owner, gid, w.ticket(owner, gid, repo=repo))
     # revoke reads APPROVED, a rival revoke lands first: second revoke is refused
-    repo.hook = lambda: support.revoke(owner, gid)
-    assert code(lambda: support.revoke(owner, gid)) == "IDN-042"
+    rival, mine = (w.ticket(owner, gid, action="support.revoke", repo=repo) for _ in range(2))
+    repo.hook = lambda: support.revoke(owner, gid, rival)
+    assert code(lambda: support.revoke(owner, gid, mine)) == "IDN-042"
     assert repo.get_grant(gid).status is GrantStatus.REVOKED
 
 
@@ -309,13 +312,16 @@ def test_pending_requests_capped_per_staff_and_tenant(w):
 
 # -- Q-155 ---------------------------------------------------------------
 def test_revoke_with_old_auth_time_denied(w):
+    """Superseded by SEC-026 F2: without a ticket a refreshed session revokes nothing."""
+    w.enable_step_up()
     gid = request(w)
     owner_pair = w.idn.issue_customer_token("p-owner", "t-a", mfa_satisfied=True,
                                             auth_time=w.clock())
     w.clock.advance(301)
     refreshed = w.idn.refresh(owner_pair.refresh_token, "t-a")  # keeps the old auth_time
     owner = w.idn.verify_customer_token(refreshed.access_token, "t-a")
-    assert code(lambda: w.support.revoke(owner, gid)) == "IDN-013"
+    assert code(lambda: w.support.revoke(owner, gid)) == "IDN-065"
+    assert w.repo.get_grant(gid).status is GrantStatus.PENDING
 
 
 def test_audit_detail_is_bounded(w):

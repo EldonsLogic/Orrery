@@ -9,12 +9,41 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-const ATTR_RE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+// HTML's whitespace only (CR before newline normalisation). JavaScript's \s also matches U+00A0, U+000B and others,
+// which a browser reads as ordinary characters.
+export const HTML_WS = '\\t\\n\\f\\r ';
+// Attribute as HTML tokenises it: name, then an optional double-quoted, single-quoted or unquoted value.
+export const ATTR_RE = new RegExp(
+  `([^${HTML_WS}/>][^${HTML_WS}/>=]*)(?:[${HTML_WS}]*=[${HTML_WS}]*(?:"([^"]*)"|'([^']*)'|([^${HTML_WS}>]+)))?`,
+  'g',
+);
 
 export function parseAttrs(raw) {
   const out = new Map();
-  for (const m of raw.matchAll(ATTR_RE)) out.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '');
+  for (const m of raw.matchAll(ATTR_RE)) {
+    const name = m[1].toLowerCase();
+    if (!out.has(name)) out.set(name, m[2] ?? m[3] ?? m[4] ?? ''); // HTML keeps the first duplicate
+  }
   return out;
+}
+
+/** Attribute names of every start tag. Each `<name` is read on its own, so no earlier quote or comment can hide one. */
+function attrNames(html) {
+  const sticky = new RegExp(`[${HTML_WS}/]*${ATTR_RE.source}`, 'y');
+  const out = [];
+  for (const tag of html.matchAll(new RegExp(`<[a-zA-Z][^${HTML_WS}/>]*`, 'g'))) {
+    sticky.lastIndex = tag.index + tag[0].length;
+    for (let m = sticky.exec(html); m; m = sticky.exec(html)) out.push(m[1]);
+  }
+  return out;
+}
+
+/** True when the text before a script leaves an <svg> element open. There SVG rules apply: `src` is ignored and the
+ * element's own text runs. A script under <foreignObject> counts too, which fails closed. */
+function insideSvg(before) {
+  const markup = before.replace(SCRIPT_RE, '').replace(/<!--[\s\S]*?-->/g, '');
+  const opens = (markup.match(/<svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^'">])*(?<!\/)>/gi) ?? []).length;
+  return opens > (markup.match(/<\/svg\s*>/gi) ?? []).length;
 }
 
 /** Inline scripts the browser checks against CSP: classic and module scripts, import maps, speculation rules.
@@ -43,8 +72,10 @@ export function inlineScripts(html) {
   const out = [];
   for (const m of html.matchAll(SCRIPT_RE)) {
     const attrs = parseAttrs(m[1]);
-    if (attrs.has('src')) continue;
-    out.push({ index: m.index, length: m[0].length, rawAttrs: m[1], attrs, text: m[2] });
+    const svg = insideSvg(html.slice(0, m.index));
+    // An empty script is neither run nor checked against CSP.
+    if (!m[2] || (attrs.has('src') && !svg)) continue;
+    out.push({ index: m.index, length: m[0].length, rawAttrs: m[1], attrs, text: m[2], svg });
   }
   return out;
 }
@@ -70,8 +101,10 @@ export function sourceMatches(source, urlPath) {
 export function policyFor(vercel, urlPath) {
   const found = [];
   for (const rule of vercel.headers ?? []) {
-    if (!sourceMatches(rule.source, urlPath)) continue;
-    for (const h of rule.headers) if (h.key.toLowerCase() === 'content-security-policy') found.push(h.value);
+    const csp = rule.headers.filter((h) => h.key.toLowerCase() === 'content-security-policy');
+    // A conditional rule applies to some requests only, which a static check cannot decide.
+    if (csp.length && (rule.has || rule.missing)) throw new Error(`${rule.source}: a Content-Security-Policy rule has has or missing`);
+    if (sourceMatches(rule.source, urlPath)) found.push(...csp.map((h) => h.value));
   }
   if (found.length > 1) throw new Error(`${urlPath}: ${found.length} Content-Security-Policy rules match; keep sources disjoint`);
   return found[0];
@@ -132,15 +165,20 @@ export function checkPage(html, policy, where = 'page', imgOrigins = []) {
   for (const s of inlineScripts(html)) {
     if (!isExecutableType(s.attrs)) continue;
     const h = cspHash(s.text);
-    if (!allowed.has(h)) problems.push(`${where}: inline script ${h} not in script-src (starts ${JSON.stringify(s.text.slice(0, 60))})`);
+    if (!allowed.has(h)) problems.push(`${where}: inline script ${h}${s.svg ? ' inside <svg>' : ''} not in script-src (starts ${JSON.stringify(s.text.slice(0, 60))})`);
   }
   for (const m of html.matchAll(SCRIPT_RE)) {
-    const src = parseAttrs(m[1]).get('src');
-    if (src !== undefined && !(src.startsWith('/') && !src.startsWith('//'))) problems.push(`${where}: script src is not same-origin: ${src}`);
+    const attrs = parseAttrs(m[1]);
+    // An SVG script loads by href or xlink:href.
+    for (const name of insideSvg(html.slice(0, m.index)) ? ['src', 'href', 'xlink:href'] : ['src']) {
+      const url = attrs.get(name);
+      // URL parsing drops tab and newlines and reads a backslash as a slash.
+      if (url !== undefined && !/^\/(?![\\/])/.test(url.replace(/[\t\n\r]/g, ''))) problems.push(`${where}: script ${name} is not same-origin: ${url}`);
+    }
   }
   // Inline handlers and javascript: URLs need 'unsafe-inline' or 'unsafe-hashes', which we never allow.
-  const outside = html.replace(SCRIPT_RE, '');
-  for (const m of outside.matchAll(/<[a-zA-Z][^>]*?\s(on[a-z]+)\s*=/g)) problems.push(`${where}: inline event handler ${m[1]}`);
+  const outside = html.replace(SCRIPT_RE, '<script$1></script>'); // keeps the script tag's own attributes
+  for (const n of attrNames(outside)) if (/^on[a-z]/i.test(n)) problems.push(`${where}: inline event handler ${n}`);
   if (/(?:href|src|action|formaction)\s*=\s*["']?\s*javascript:/i.test(outside)) problems.push(`${where}: javascript: URL`);
   return problems;
 }

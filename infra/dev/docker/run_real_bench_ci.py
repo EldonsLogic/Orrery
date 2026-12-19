@@ -11,7 +11,8 @@ ERP-031 adds the ERP-014 and ERP-015 live valuation layers: each gets its own fr
 skip, or that ran fewer than its expected live tests (a vacuous run), fails the run. BPL-046 judges the BPL-027
 bench class by the same rules: it runs inside the engine container, which gets the read-only mounts of
 ``docker-compose.bpl027-test.yml`` and the compiler's pinned dependencies, on its own fresh site with
-``REQUIRE_BPL027_LIVE=1``. ``PHASES`` lists every sequential
+``REQUIRE_BPL027_LIVE=1``. ERP-039: every site the run provisions is the ADR-0099 1.2 label of a tenant id chosen first
+(``t_ce005_<run>`` gives ``t-ce005-<run>.localhost``); a site is never parsed back into an id. ``PHASES`` lists every sequential
 phase's limit; ``TOTAL_PHASE_LIMIT_SECONDS`` is their sum, and the CI job limit must cover it plus setup and cleanup headroom.
 """
 from __future__ import annotations
@@ -203,15 +204,17 @@ def _wait_for_engine_ready(
     raise RuntimeError(f"Engine container did not become ready within {timeout_seconds}s: {last_err}")
 
 
-def _tenant_id_for_site(site_name: str) -> str:
-    """The tenant id a bench site is provisioned with; refuses a name whose id the ERP-039 rule refuses."""
-    tenant_id = "t_" + re.sub(r"[^A-Za-z0-9_]", "_", site_name.split(".", 1)[0])
-    if not _TENANT_ID_RULE.is_valid_tenant_id(tenant_id):
+def _site_for_tenant_id(tenant_id: str) -> str:
+    """ERP-039, ADR-0099 1.2: the bench site of a tenant id is its host label plus `.localhost`.
+
+    The id is chosen first and the site derived from it. No function here maps a site back to an id (Q-311).
+    """
+    try:
+        return f"{_TENANT_ID_RULE.site_label(tenant_id)}.localhost"
+    except ValueError:
         raise ValueError(
-            f"Unusable site name {site_name}: it gives the invalid tenant id {tenant_id!r}. The first label must be "
-            "3 to 61 characters, not end in '-', and not name the engine."
-        )
-    return tenant_id
+            f"Unusable tenant id {tenant_id!r}: it must match the ADR-0099 1.1 grammar and not name the engine."
+        ) from None
 
 
 def _provision_site(
@@ -219,11 +222,13 @@ def _provision_site(
     compose_file: Path,
     env: dict[str, str],
     site_name: str,
+    tenant_id: str,
 ) -> None:
     if not SAFE_SITE_RE.fullmatch(site_name):
         raise ValueError(f"Unsafe site name: {site_name}")
+    if site_name != _site_for_tenant_id(tenant_id):  # ERP-039: the site is the label of its id, never the reverse
+        raise ValueError(f"Site {site_name} is not the ADR-0099 1.2 label form of tenant id {tenant_id}")
     db_name = f"_ce005_{uuid.uuid4().hex[:10]}"
-    tenant_id = _tenant_id_for_site(site_name)
     script = (
         'index_sync="$1"; site="$2"; db_name="$3"; tenant_id="$4"; '
         'bench new-site "$site" '
@@ -369,7 +374,7 @@ def _install_bpl027_dependencies(project: str, compose_file: Path, env: dict[str
         raise RuntimeError(f"Failed installing the BPL-027 test dependency (exit {res.returncode}).")
 
 
-def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
+def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], site: str, tenant_id: str) -> int:
     """Run the BPL-027 bench class inside the engine container against its own fresh site and judge it."""
     print(f"Running BPL-027 bench class against {site}...")
     res = _run_compose(
@@ -380,6 +385,8 @@ def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], sit
         "-T",
         "-e",
         f"BPL027_BENCH_SITE={site}",
+        "-e",
+        f"BPL027_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
         "-e",
         "REQUIRE_BPL027_LIVE=1",
         "-e",
@@ -445,7 +452,7 @@ class TestErp046ComponentLevelRefusal(RealBenchTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.tenant = "t_erp046_" + cls._run_tag
+        cls.tenant = cls._site_tenant_id("t_erp046_" + cls._run_tag)  # ERP-039: the id the site was provisioned with
         cls.adapter = ChangeEngineAdapter(
             environment="test",
             frappe_backend=FrappeRuntimeBackend(
@@ -557,7 +564,7 @@ def _kill_erp046_case(project: str, compose_file: Path, env: dict[str, str]) -> 
         print(f"Could not stop the ERP-046 case process in the engine container: {exc}", file=sys.stderr)
 
 
-def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str) -> int:
+def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site: str, tenant_id: str) -> int:
     """Run the ERP-046 component-level case inside the engine container against the CE-SEC-005 site and judge it."""
     print(f"Running ERP-046 component-level case against {site}...")
     try:
@@ -571,6 +578,8 @@ def _run_erp046_case(project: str, compose_file: Path, env: dict[str, str], site
             "CE_SEC_005_REAL_BENCH=1",
             "-e",
             f"CE_SEC_005_SITE={site}",
+            "-e",
+            f"CE_SEC_005_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
             "-e",
             "ENGINE_PORT=8000",
             "-e",
@@ -614,6 +623,7 @@ def run_real_bench_ci(
     project: str | None = None,
     compose_file: Path = DEFAULT_COMPOSE_FILE,
     site_name: str | None = None,
+    tenant_id: str | None = None,
     engine_port: int | None = None,
     build: bool = True,
     reuse_project: bool = False,
@@ -624,10 +634,18 @@ def run_real_bench_ci(
     if not SAFE_PROJECT_RE.fullmatch(project_name):
         raise ValueError(f"Unsafe Compose project name: {project_name}")
 
-    site = site_name or f"ce005-{run_id}.localhost"
-    if not SAFE_SITE_RE.fullmatch(site):
-        raise ValueError(f"Unsafe synthetic site name: {site}")
-    _tenant_id_for_site(site)  # ERP-039: refuse an unusable --site before any stack work
+    # ERP-039 (ADR-0099 1.2, 1.5): pick the tenant id first and derive the site from it; a --site is only checked
+    # against that id, never parsed into one (Q-311). All of this is refused before any stack work.
+    tenant_id = f"t_ce005_{run_id}" if tenant_id is None else tenant_id  # "" is refused, not defaulted
+    site = _site_for_tenant_id(tenant_id)
+    if site_name is not None:
+        if not SAFE_SITE_RE.fullmatch(site_name):
+            raise ValueError(f"Unsafe synthetic site name: {site_name}")
+        if site_name != site:
+            raise ValueError(
+                f"Site {site_name} is not the label form of tenant id {tenant_id} (expected {site}). "
+                "Pass --tenant-id and the site is derived from it."
+            )
 
     port = engine_port if engine_port is not None else _pick_free_port()
     db_root_password = os.environ.get("DB_ROOT_PASSWORD") or secrets.token_urlsafe(24)
@@ -651,8 +669,12 @@ def run_real_bench_ci(
     )
 
     provisioned_sites: list[str] = []
-    valuation_sites = {layer[0]: f"{layer[0]}-{run_id}.localhost" for layer in VALUATION_LAYERS}
-    bpl027_site = f"bpl027-{run_id}.localhost"
+    # Every other site the run provisions is also chosen as an id first: (tenant id, site).
+    valuation_sites = {
+        layer[0]: (f"t_{layer[0]}_{run_id}", _site_for_tenant_id(f"t_{layer[0]}_{run_id}")) for layer in VALUATION_LAYERS
+    }
+    bpl027_tenant_id = f"t_bpl027_{run_id}"
+    bpl027_site = _site_for_tenant_id(bpl027_tenant_id)
     succeeded = False
     try:
         if not reuse_project:
@@ -677,7 +699,7 @@ def run_real_bench_ci(
 
         _wait_for_engine_ready(project_name, compose_file, env)
         print(f"Provisioning synthetic site {site} (erpnext, hrms, change_engine)...")
-        _provision_site(project_name, compose_file, env, site)
+        _provision_site(project_name, compose_file, env, site, tenant_id)
         provisioned_sites.append(site)
         _verify_http_ready(site, port)
 
@@ -713,6 +735,8 @@ def run_real_bench_ci(
             "-e",
             f"CE_SEC_005_SITE={site}",
             "-e",
+            f"CE_SEC_005_TENANT_ID={tenant_id}",  # ERP-039: the site_map key; the site is this id's label
+            "-e",
             "ENGINE_PORT=8000",
             "-e",
             "PYTHONUNBUFFERED=1",
@@ -731,22 +755,22 @@ def run_real_bench_ci(
         )
         # ERP-046 slice 2: its own tenant (a production-class site record) on the same site; the case plans and refuses,
         # and applies nothing, so it needs no fresh site. Listed after the CE-SEC-005 run so that run is judged first.
-        results = [test_res.returncode, _run_erp046_case(project_name, compose_file, env, site)]
+        results = [test_res.returncode, _run_erp046_case(project_name, compose_file, env, site, tenant_id)]
 
         # ERP-031: the live valuation layers, each on a fresh site that carries tenant_id (the event stream needs it).
         for layer in VALUATION_LAYERS:
-            layer_site = valuation_sites[layer[0]]
+            layer_tenant_id, layer_site = valuation_sites[layer[0]]
             print(f"Provisioning synthetic site {layer_site} for the {layer[0].upper()} live layer...")
-            _provision_site(project_name, compose_file, env, layer_site)
+            _provision_site(project_name, compose_file, env, layer_site, layer_tenant_id)
             provisioned_sites.append(layer_site)
             results.append(_run_valuation_layer(env, project_name, layer_site, layer))
 
         # BPL-046: last, so a failure to set it up cannot stop the layers above from running.
         _install_bpl027_dependencies(project_name, compose_file, env)
         print(f"Provisioning synthetic site {bpl027_site} for the BPL-027 bench class...")
-        _provision_site(project_name, compose_file, env, bpl027_site)
+        _provision_site(project_name, compose_file, env, bpl027_site, bpl027_tenant_id)
         provisioned_sites.append(bpl027_site)
-        results.append(_run_bpl027_class(project_name, compose_file, env, bpl027_site))
+        results.append(_run_bpl027_class(project_name, compose_file, env, bpl027_site, bpl027_tenant_id))
         succeeded = not any(results)
         return next((rc for rc in results if rc), 0)
     finally:
@@ -784,7 +808,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--compose-project", default=None, help="Explicit Compose project name.")
     ap.add_argument("--compose-file", default=str(DEFAULT_COMPOSE_FILE), help="Path to docker-compose.dev.yml.")
-    ap.add_argument("--site", default=None, help="Synthetic .localhost site name to provision and test.")
+    ap.add_argument("--tenant-id", default=None, help="Synthetic tenant id (default t_ce005_<run>); the site is its label.")
+    ap.add_argument(
+        "--site", default=None,
+        help="Optional: must be the label form of the tenant id (ADR-0099 1.2); it is checked, never parsed into an id.",
+    )
     ap.add_argument("--engine-port", type=int, default=None, help="Host port mapped to engine HTTP (default: ephemeral).")
     ap.add_argument("--no-build", action="store_true", help="Skip docker compose build and reuse existing image.")
     ap.add_argument(
@@ -800,6 +828,7 @@ def main(argv: list[str] | None = None) -> int:
         project=args.compose_project,
         compose_file=Path(args.compose_file),
         site_name=args.site,
+        tenant_id=args.tenant_id,
         engine_port=args.engine_port,
         build=not args.no_build,
         reuse_project=args.reuse_project,

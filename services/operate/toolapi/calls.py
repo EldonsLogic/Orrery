@@ -135,7 +135,8 @@ def _gate(req, tool) -> bool:
     refused. `req.agent_class` and `req.tainted` are already exact booleans (anything else was made True).
     Floor for every caller: R3 and above and `approval.decide` (R4 always needs a second approver, prompt-injection-
     defence 4.5 rule 1). A missing or malformed approval or effects block, and any tool with transitions, count as gated.
-    Taint (section 10, Q-900 option c): ignored for a human only on R0 and R1 tools with no effect."""
+    Taint (contract section 4.1 since 0.6.0, ADR-0132, Q-900 option c): ignored for a human only on R0 and R1 tools
+    with no effect or export."""
     appr, risk = tool.get("approval"), _risk(tool)
     name = tool.get("name")
     if risk >= 3 or (isinstance(name, str) and name.strip().lower() == "approval.decide"):

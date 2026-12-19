@@ -3,8 +3,12 @@
 
 Checks three kinds of input against docs/legal/licence-register.md and scripts/licence_policy.json (read only):
  1. Static, always run: every Dockerfile under infra/ and apps/engine/ (or --dockerfile FILE, repeatable).
-    * image layers: each FROM image (a later stage's own alias is skipped; ARG-built names fail closed) must
-      have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB.
+    * image layers: each FROM image (a later stage's own alias is skipped) must be pinned as name@sha256:digest
+      and have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB. The one variable accepted is
+      a whole `${ENGINE_BASE_IMAGE}` (ERP-040): it is read from the engine-pins.json beside the Dockerfile,
+      and only when nothing but comments, blank lines and the exact line `ARG ENGINE_BASE_IMAGE` stands before
+      the first FROM. Any other variable or line there, or a manifest without a pinned value, fails closed.
+    * a line that Docker could split or join differently from this script fails closed (unreadable_lines).
     * installed apps: `git clone`, `bench get-app`, `bench install-app` and `pip install ... /apps/<name>`
       name an app; each needs a register row. An apps.txt under those folders is read the same way.
  2. Runtime, when given (scripts/engine_image_inventory.py takes all three from a built image, and
@@ -36,7 +40,7 @@ Not covered: compose or base images outside a Dockerfile FROM, apt packages, fil
 and apps added by a script the Dockerfile only calls. A Dockerfile `pip install` line is read only for an
 `/apps/<name>` path: a named package or a git+ or other URL there passes the static scan (founder decision:
 static gate only; the image's real package inventory is the --pip input, QA-043). Lines are checked as
-written; build ARGs are not expanded.
+written; no other build ARG is expanded.
 Prints one line per problem and exits 1, or prints OK.
 Usage: check_engine_image_licences.py [--root DIR] [--dockerfile FILE]... [--apps FILE] [--pip FILE] [--layers FILE]
 """
@@ -279,8 +283,39 @@ def check_pip(inventory, rows, policy, where):
     return problems
 
 
+# Characters str.splitlines() or strip() treats as a line end or space and Docker does not (or the reverse).
+ODD_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]|\r(?!\n)")
+
+
+def read_dockerfile(path):
+    """The text with its line ends as written: Path.read_text() turns a lone CR into a newline, Docker does not."""
+    return Path(path).read_bytes().decode("utf-8")
+
+
+def unreadable_lines(text):
+    """[(line number, reason)] for each line Docker could split or join differently from logical_lines()."""
+    bad, continued = [], False
+    for n, raw in enumerate(text.split("\n"), 1):
+        odd = ODD_CHAR.search(raw + "\n")
+        raw = raw.removesuffix("\r")
+        if odd:
+            bad.append((n, f"control or line-separator character U+{ord(odd.group()):04X}"))
+        if re.match(r"\s*#\s*escape\s*=", raw, re.I):
+            bad.append((n, "an `# escape=` directive changes how Docker joins lines"))
+        if raw.lstrip().startswith("#"):
+            continue
+        if continued and not raw.strip():
+            bad.append((n, "blank line inside a continued instruction"))
+        continued = raw.rstrip().endswith("\\")
+        if continued and not re.search(r"(?:^|[^\\])\\[ \t]*$", raw):
+            bad.append((n, "the backslash at the end of this line does not continue it in Docker"))
+    return bad
+
+
 def logical_lines(text):
-    """(line number, text) of Dockerfile instructions with continuations joined and comments dropped."""
+    """(line number, text) of Dockerfile instructions with continuations joined and comments dropped.
+
+    Joined as Docker does, with nothing in between: `FRO\\` and `M x` is `FROM x`."""
     out, buf, start = [], "", 0
     for n, raw in enumerate(text.splitlines(), 1):
         if raw.lstrip().startswith("#"):
@@ -288,7 +323,7 @@ def logical_lines(text):
         if not buf:
             start = n
         if raw.rstrip().endswith("\\"):
-            buf += raw.rstrip()[:-1] + " "
+            buf += raw.rstrip()[:-1]
             continue
         out.append((start, buf + raw))
         buf = ""
@@ -322,9 +357,52 @@ def source_of(arg):
     return arg if re.search(r"[/:@]", arg) else None
 
 
-def dockerfile_items(text):
-    """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile."""
-    images, apps, bad, stages = [], [], [], set()
+BASE_ARG = "ENGINE_BASE_IMAGE"
+ENGINE_PINS = Path(__file__).resolve().parent.parent / "infra" / "dev" / "docker" / "engine-pins.json"
+PINNED = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")
+
+
+def manifest_base(pins):
+    """The digest-pinned ENGINE_BASE_IMAGE of one engine-pins.json, or None when it has no such value."""
+    try:
+        ref = json.loads(Path(pins).read_text(encoding="utf-8"))["services"]["engine"]["build"]["args"][BASE_ARG]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return ref if isinstance(ref, str) and PINNED.fullmatch(ref) else None
+
+
+def base_arg_problem(text):
+    """Why a FROM ${ENGINE_BASE_IMAGE} in this Dockerfile cannot be trusted to be the manifest's value, or None.
+
+    Before the first FROM, Docker reads the default from any ARG, however it is spelled. So the physical lines
+    there are compared with an exact list instead of being parsed. A later ARG may not name the argument either."""
+    declared = False
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw.removesuffix("\r")
+        if re.match(r"[ \t]*FROM[ \t]", line, re.I):
+            break
+        if line == f"ARG {BASE_ARG}":
+            declared = True
+        elif line.strip(" \t") and not line.lstrip(" \t").startswith("#"):
+            return f"line {n}: only comments, blank lines and exactly `ARG {BASE_ARG}` may stand before the first FROM"
+    if not declared:
+        return f"no `ARG {BASE_ARG}` line before the first FROM"
+    for n, line in logical_lines(text):
+        word, rest = (line.strip().split(None, 1) + ["", ""])[:2]
+        if word.upper() != "ARG" or rest == BASE_ARG:
+            continue
+        if BASE_ARG in re.sub(r"[\"'\\]", "", rest):
+            return f"line {n}: an ARG gives {BASE_ARG} a value"
+        if "$" in rest:
+            return f"line {n}: an ARG line that uses a variable is not analysed; write its value without `$`"
+    return None
+
+
+def dockerfile_items(text, pins=ENGINE_PINS):
+    """([(line, image)], [(line, app, source or None)], [(line, why it cannot be verified)]) found in one Dockerfile.
+
+    pins: the manifest a FROM ${ENGINE_BASE_IMAGE} is read from; a FROM that cannot be resolved keeps its `$`."""
+    images, apps, bad, stages = [], [], unreadable_lines(text), set()
     for n, line in logical_lines(text):
         head = line.strip().split(None, 1)
         if not head:
@@ -333,10 +411,16 @@ def dockerfile_items(text):
             try:
                 toks = [t for t in shlex.split(head[1]) if not t.startswith("--")]
             except ValueError:
-                bad.append((n, line.strip()[:60]))
+                bad.append((n, f"FROM line cannot be parsed: {line.strip()[:60]}"))
                 continue
             if toks and toks[0] not in stages and toks[0].lower() != "scratch":
-                images.append((n, toks[0]))
+                ref = toks[0]
+                is_base = ref in (f"${BASE_ARG}", f"${{{BASE_ARG}}}")
+                why = base_arg_problem(text) if is_base else None
+                if why:
+                    bad.append((n, f"FROM {ref} is not accepted: {why}"))
+                else:
+                    images.append((n, (manifest_base(pins) or ref) if is_base else ref))
             if len(toks) >= 3 and toks[1].upper() == "AS":
                 stages.add(toks[2])
             continue
@@ -382,7 +466,8 @@ def image_identity(ref):
 
 def check_image(ref, where, rows, policy):
     if "$" in ref:
-        return [f"{where}: image {ref} is built from a variable and cannot be checked; fail closed"]
+        return [f"{where}: image {ref} is built from a variable that does not resolve to a pinned "
+                "digest in engine-pins.json and cannot be checked; fail closed"]
     name, ident = image_name(ref), image_identity(ref)
     forbidden, _ = find(rows, name)  # a forbidden basename fails under any registry or namespace
     if forbidden:
@@ -446,14 +531,16 @@ def main():
 
     for path in sorted(dockerfiles):
         try:
-            text = path.read_text(encoding="utf-8")
+            text = read_dockerfile(path)
         except (OSError, UnicodeDecodeError) as err:
             problems.append(f"{rel(path)}: unreadable ({err.__class__.__name__}); fail closed")
             continue
-        images, apps, bad = dockerfile_items(text)
-        problems += [f"{rel(path)}:{n}: FROM line cannot be parsed: {t}; fail closed" for n, t in bad]
+        images, apps, bad = dockerfile_items(text, path.parent / ENGINE_PINS.name)
+        problems += [f"{rel(path)}:{n}: {t}; fail closed" for n, t in bad]
         for n, ref in images:
             problems += check_image(ref, f"{rel(path)}:{n}", rows, policy)
+            if "$" not in ref and not PINNED.fullmatch(ref):
+                problems.append(f"{rel(path)}:{n}: FROM {ref} is not pinned as name@sha256:digest; fail closed")
         for n, name, source in sorted(set(apps), key=lambda a: (a[0], a[1], a[2] or "")):
             problems += check_named("app", name, f"{rel(path)}:{n}", rows, policy, source)
     for path in sorted(appfiles) + ([Path(args.apps)] if args.apps else []):

@@ -171,6 +171,7 @@ class RqJobSiteScopeTests(unittest.TestCase):
                     pass
         self.assertEqual(hooks["override_doctype_class"], {
             "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
+            "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",  # SEC-021 slice 2a
             "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",  # round 7
         })
         self.assertEqual(

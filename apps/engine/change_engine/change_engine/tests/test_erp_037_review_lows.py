@@ -339,5 +339,64 @@ class TestBlankPrimaryColourIsRefused(unittest.TestCase):
             render_branded_quote_html(erp016._quote_data(), branding={"primary_color": ""})
 
 
+# ------------------------------------------------------------------ ERP-025 slice 2
+class TestDeliveryNoteInTheSharedRegistry(unittest.TestCase):
+    """ERP-025 slice 2: the delivery note is a locked kind in ``DOCUMENT_KINDS``, so the shared
+    verifier and ``assert_locked_layout`` cover it; ``verify_delivery_note_layout`` delegates."""
+
+    def _doc(self, **kwargs):
+        from change_engine.print_formats.delivery_note import render_branded_delivery_note_html
+
+        return render_branded_delivery_note_html(erp016._delivery_note_data(), **kwargs)
+
+    def _tampered(self):
+        doc = self._doc()
+        price = erp016.BILINGUAL_LABELS["unit_price"][1]
+        return {
+            "missing region": doc.replace('data-locked-region="delivery"',
+                                          'data-locked-region="x"'),
+            "forbidden tag": doc.replace("</body>", "<script>1</script></body>"),
+            "price label": doc.replace("</tbody>", f"<tr><td>{price}</td></tr></tbody>"),
+            "missing label": doc.replace(erp016.BILINGUAL_LABELS["quantity"][0], "كمية"),
+        }
+
+    def test_the_kind_is_registered(self):
+        from change_engine.print_formats.document_layout import DOCUMENT_KINDS
+
+        self.assertIn("delivery_note", DOCUMENT_KINDS)
+
+    def test_the_shared_verifier_accepts_the_slice_1_notes(self):
+        hijri = erp016.TestCommercialHijriDate.ON
+        for name, kwargs in (("plain", {}), ("hijri row", hijri)):
+            with self.subTest(name), _env("test"):
+                doc = self._doc(**kwargs)
+                self.assertEqual(verify_locked_layout(doc, "delivery_note"), [])
+                self.assertEqual(erp016.BILINGUAL_LABELS["hijri_date"][1] in doc, bool(kwargs))
+
+    def test_the_thin_delegate_reports_what_the_shared_verifier_reports(self):
+        from change_engine.print_formats.delivery_note import verify_delivery_note_layout
+
+        for name, tampered in self._tampered().items():
+            with self.subTest(name):
+                problems = verify_locked_layout(tampered, "delivery_note")
+                self.assertEqual(verify_delivery_note_layout(tampered), problems)
+        for name in ("missing region", "forbidden tag", "missing label"):
+            with self.subTest(name):
+                self.assertTrue(verify_locked_layout(self._tampered()[name], "delivery_note"))
+
+    def test_assert_locked_layout_raises_on_a_tampered_note(self):
+        from change_engine.print_formats import LockedLayoutViolation, assert_locked_layout
+
+        for name in ("missing region", "forbidden tag", "missing label"):
+            with self.subTest(name), self.assertRaises(LockedLayoutViolation):
+                assert_locked_layout(self._tampered()[name], "delivery_note")
+
+    def test_the_renderer_is_exported_from_the_package(self):
+        import change_engine.print_formats as print_formats
+
+        self.assertIn("render_branded_delivery_note_html", print_formats.__all__)
+        self.assertTrue(callable(print_formats.render_branded_delivery_note_html))
+
+
 if __name__ == "__main__":
     unittest.main()

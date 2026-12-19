@@ -1,7 +1,7 @@
 {
   "$schema": "../../../contracts/component.manifest.schema.json",
   "id": "sales.trading_distribution",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "configurable",
   "name": {
     "ar": "حزمة التجارة والتوزيع",

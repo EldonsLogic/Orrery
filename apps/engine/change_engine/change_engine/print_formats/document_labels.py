@@ -35,6 +35,9 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     "quote_title": ("عرض سعر", "Quotation"),
     "quote_number": ("رقم العرض", "Quote Number"),
     "valid_until": ("صالح حتى", "Valid Until"),
+    # ERP-019 slice 2: the label of the Hijri date under valid_until / required_by. The Arabic
+    # appends "(هجري)" to the Gregorian label's wording; a native reader must confirm both.
+    "valid_until_hijri": ("صالح حتى (هجري)", "Valid Until (Hijri)"),
     "customer_reference": ("مرجع العميل", "Customer Reference"),
     "terms": ("الشروط والأحكام", "Terms & Conditions"),
     "no_terms": ("لا توجد شروط إضافية", "No additional terms"),
@@ -43,6 +46,7 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     "supplier": ("المورّد", "Supplier"),
     "buyer": ("المشتري", "Buyer"),
     "required_by": ("تاريخ التسليم المطلوب", "Required Delivery Date"),
+    "required_by_hijri": ("تاريخ التسليم المطلوب (هجري)", "Required Delivery Date (Hijri)"),
     "delivery_address": ("عنوان التسليم", "Delivery Address"),
     "delivery_unspecified": ("غير محدد", "Not specified"),
     "payment_terms": ("شروط الدفع", "Payment Terms"),
@@ -58,6 +62,25 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     # ERP-025: the Arabic follows the trading Blueprint fixture's name for the record.
     "delivery_note_title": ("إذن تسليم", "Delivery Note"),
     "delivery_note_number": ("رقم إذن التسليم", "Delivery Note Number"),
+    # ERP-025 slice 3: the line's unit of measure (the trading Blueprint fixture's word) and the
+    # blank received-by block filled in by hand.
+    "unit": ("الوحدة", "Unit"),
+    "received_by": ("المستلم", "Received by"),
+    "received_by_name": ("الاسم", "Name"),
+    "received_by_signature": ("التوقيع", "Signature"),
+    "received_by_date": ("التاريخ", "Date"),
+    # CMP-046, UAE tax invoice. The Arabic title, TRN and supply-date terms are the words of the
+    # Arabic Cabinet Decision 52/2017 Art. 59 (MoF consolidated text, accessed 2026-12-16); they
+    # still wait for the native review like every label here.
+    "uae_tax_invoice_title": ("فاتورة ضريبية", "Tax Invoice"),
+    "trn": ("رقم التسجيل الضريبي", "TRN"),
+    "supply_date": ("تاريخ التوريد", "Date of Supply"),
+    # PR 759, Eldon's line-by-line item 7: the installed print's error for a Company with no
+    # country. The English is his wording; the Arabic is a draft for the native review.
+    "company_country_missing": ("لم يتم تحديد دولة الشركة. حدد الدولة في إعدادات الشركة، ثم اطبع "
+                                "الفاتورة مرة أخرى.",
+                                "The company has no country set. Set the country in the company "
+                                "settings, then print the invoice again."),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

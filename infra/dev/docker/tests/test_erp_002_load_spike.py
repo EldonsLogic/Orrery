@@ -22,27 +22,61 @@ class TestLoadSpikeHelpers(unittest.TestCase):
     def test_site_names_and_deterministic_db_names(self):
         sites = spike.site_names_for_count(50)
         self.assertEqual(len(sites), 50)
-        self.assertEqual(sites[0], "load-001.localhost")
-        self.assertEqual(sites[-1], "load-050.localhost")
+        self.assertEqual(sites[0], "t-load-001.localhost")
+        self.assertEqual(sites[-1], "t-load-050.localhost")
         dbs = {spike.db_name_for_site(s) for s in sites}
         self.assertEqual(len(dbs), 50)
         for db in dbs:
             self.assertRegex(db, r"^_l50_[a-f0-9]{10}$")
 
-    def test_tenant_ids_pass_the_tenant_id_rule(self):
-        for site in spike.site_names_for_count(200):
-            self.assertTrue(spike._TENANT_ID_RULE.is_valid_tenant_id(spike.tenant_id_for_site(site)), site)
-        self.assertEqual(spike.tenant_id_for_site("load-001.localhost"), "t_load_001")
+    def test_tenant_ids_are_chosen_first_and_pass_the_rule(self):
+        ids = spike.tenant_ids_for_count(50)
+        self.assertEqual((ids[0], ids[-1]), ("t_load_001", "t_load_050"))
+        for tenant_id in spike.tenant_ids_for_count(200):
+            self.assertTrue(spike._TENANT_ID_RULE.is_valid_tenant_id(tenant_id), tenant_id)
         with self.assertRaises(ValueError):
-            spike.tenant_id_for_site("a.localhost")
+            spike.tenant_ids_for_count(3, "a-b")  # `-` is not in the id grammar
+        with self.assertRaises(ValueError):
+            spike.tenant_ids_for_count(3, "frappe")  # an id naming the engine is refused
 
-    def test_template_and_clone_pass_valid_tenant_ids_to_the_bench(self):
+    def test_site_is_the_adr_0099_label_of_its_id(self):
+        """ADR-0099 1.2: `_` -> `-`, at most 63 octets, never ends in `-`; the map is built from the ids."""
+        mapping = spike.tenant_id_map_for_count(200)
+        self.assertEqual(list(mapping), spike.site_names_for_count(200))
+        for site, tenant_id in mapping.items():
+            label = site.removesuffix(".localhost")
+            self.assertEqual(label, tenant_id.replace("_", "-"))
+            self.assertLessEqual(len(label), 63)
+            self.assertFalse(label.endswith("-"))
+        longest = "t_" + "a" * 61  # the longest id the grammar allows (63 characters)
+        self.assertEqual(len(spike.site_for_tenant_id(longest).removesuffix(".localhost")), 63)
+        for bad in ("load-001", "t_load_", "T_load_001", "t_frappe_001", "t_" + "a" * 62, "", None):
+            with self.subTest(tenant_id=bad), self.assertRaises(ValueError):
+                spike.site_for_tenant_id(bad)
+
+    def test_nothing_maps_a_site_back_to_a_tenant_id(self):
+        """Q-311 (offline pin on the source): the old parse-back is gone and nothing splits a site name."""
+        self.assertFalse(hasattr(spike, "tenant_id_for_site"))
+        source = Path(spike.__file__).read_text(encoding="utf-8")
+        for parse_back in ('split(".", 1)', 'partition(".")', "rsplit("):  # ERP-039 round 1 (L3): the other spellings too
+            self.assertNotIn(parse_back, source)
+
+    def test_template_and_clone_pass_the_given_tenant_id_to_the_bench(self):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with mock.patch.object(spike, "compose_exec", return_value=done) as ex:
-            spike._provision_template_site("p", Path("c"), "load-001.localhost", "_l50_0123456789", "r", "a")
+            spike._provision_template_site("p", Path("c"), "t-load-001.localhost", "t_load_001", "_l50_0123456789", "r", "a")
             self.assertEqual(ex.call_args.args[-1], "t_load_001")
-            spike._clone_single_site("p", Path("c"), "load-002.localhost", "_l50_0123456789", "r")
+            spike._clone_single_site("p", Path("c"), "t-load-002.localhost", "t_load_002", "_l50_0123456789", "r")
             self.assertEqual(ex.call_args.args[-1], "t_load_002")
+
+    def test_a_site_that_is_not_the_label_of_its_id_is_refused_before_any_bench_call(self):
+        with mock.patch.object(spike, "compose_exec") as ex:
+            for site, tenant_id in (("load-001.localhost", "t_load_001"), ("t-load-002.localhost", "t_load_001")):
+                with self.subTest(site=site), self.assertRaises(ValueError):
+                    spike._provision_template_site("p", Path("c"), site, tenant_id, "_l50_0123456789", "r", "a")
+                with self.subTest(site=site), self.assertRaises(ValueError):
+                    spike._clone_single_site("p", Path("c"), site, tenant_id, "_l50_0123456789", "r")
+            ex.assert_not_called()
 
     def test_rejects_unsafe_identifiers(self):
         with self.assertRaises(ValueError):
@@ -131,13 +165,14 @@ class TestLoadSpikeCliAndFlow(unittest.TestCase):
             return 200, '{"message":"pong"}', 2.0
 
         fake_snap = {"containers": {}, "mariadb": {"load_db_count": 3}, "redis_cache": {"dbsize": 12}}
-        fake_tokens = {f"load-{i:03d}.localhost": f"key{i}:sec{i}" for i in range(1, 4)}
+        fake_sites = spike.site_names_for_count(3)
+        fake_tokens = {site: f"key{i}:sec{i}" for i, site in enumerate(fake_sites, 1)}
 
         with mock.patch.object(spike, "_collect_snapshots", return_value=fake_snap), \
              mock.patch.object(spike, "_collect_host_info", return_value={"host_cpu_count": 4}), \
-             mock.patch.object(spike, "_provision_template_site", return_value={"site_name": "load-001.localhost", "db_name": "_l50_x", "cold_provision_seconds": 120.0}), \
+             mock.patch.object(spike, "_provision_template_site", return_value={"site_name": fake_sites[0], "db_name": "_l50_x", "cold_provision_seconds": 120.0}), \
              mock.patch.object(spike, "_dump_template_db", return_value={"dump_seconds": 1.2, "dump_bytes": 1024, "dump_path": "/tmp/t.sql"}), \
-             mock.patch.object(spike, "_clone_single_site", return_value=1.5), \
+             mock.patch.object(spike, "_clone_single_site", return_value=1.5) as clone, \
              mock.patch.object(spike, "compose_exec", return_value=subprocess.CompletedProcess([], 0, "", "")), \
              mock.patch.object(spike, "_generate_per_site_api_tokens", return_value=fake_tokens), \
              mock.patch.object(spike, "_verify_cross_tenant_db_isolation", return_value={"isolated": True, "errno": 1142}), \
@@ -154,6 +189,9 @@ class TestLoadSpikeCliAndFlow(unittest.TestCase):
                 admin_password="mock-admin-password",
             )
 
+        # ERP-039: each clone gets the id its site was derived from (t-load-002.localhost <- t_load_002)
+        self.assertEqual(sorted(c.args[2:4] for c in clone.call_args_list),
+                         [("t-load-002.localhost", "t_load_002"), ("t-load-003.localhost", "t_load_003")])
         self.assertEqual(report["tenant_count"], 3)
         self.assertTrue(report["cross_tenant_db_check"]["isolated"])
         self.assertEqual(report["cold_cache_warming"]["sites_verified_200"], 3)

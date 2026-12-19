@@ -12,12 +12,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from email_connector.gate import (SendRefused, address_hash, execute_send, payload_hash,  # noqa: E402
                                   recipient_set_hash, sha256_of)
 from email_connector.memory_store import MemoryStore  # noqa: E402
+from email_connector.render import template_hash  # noqa: E402
 from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  # noqa: E402
 
 T, OTHER = "t_alpha", "t_beta"
 CONFIG = {"unsubscribe_host": "unsub.example.test",
           "clock": lambda: datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)}  # fixed send time for tests
 KEY = b"synthetic-test-key-not-a-secret"
+# Template revisions (EML-009, EML-017): typed parts, params fill labelled body slots only.
+PROMO = {"subject": "December offers", "body": [
+    {"text": "Hello "}, {"slot": 0}, {"text": ", see "}, {"link": "https://shop.example.test/offers"},
+    {"text": " Unsubscribe: "}, {"unsubscribeLink": True}]}
+INVOICE = {"subject": "فاتورة جديدة", "body": [{"text": "مرحبا "}, {"slot": 0}]}
 
 
 def make_store():
@@ -35,9 +41,11 @@ def make_store():
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
         for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
             s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "SA"}
-        s.templates[(t, "tpl_promo", 1, "en")] = {"hash": sha256_of("promo"), "category": "marketing"}
-        s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": sha256_of("inv"), "category": "transactional",
-                                                 "noticeType": "invoice"}
+        s.templates[(t, "tpl_promo", 1, "en")] = {"hash": template_hash(PROMO), "category": "marketing",
+                                                   "source": copy.deepcopy(PROMO)}
+        s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": template_hash(INVOICE), "category": "transactional",
+                                                 "noticeType": "invoice", "source": copy.deepcopy(INVOICE)}
+        s.link_allowlists[t] = {"shop.example.test"}
         s.documents[(t, "SINV-1")] = {"noticeType": "invoice", "party": "ct_a"}
         s.segments[(t, "seg_all")] = ["ct_a", "ct_b", "ct_c", "ct_x"]
     for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
@@ -69,12 +77,12 @@ def base(purpose="marketing", mode="single", tenant=T):
             "riskClass": "R3", "tracking": {"opens": False, "clicks": False}, "sandbox": True,
             "testAllowlistRef": "tal_test", "params": ["Synthetic Co"]}
     if purpose == "marketing":
-        send.update({"templateId": "tpl_promo", "templateVersion": 1, "templateHash": sha256_of("promo"),
+        send.update({"templateId": "tpl_promo", "templateVersion": 1, "templateHash": template_hash(PROMO),
                      "approvalId": "apr_1", "bodyUnsubscribeLink": True,
                      "headers": {"listUnsubscribePost": "List-Unsubscribe=One-Click",
                                  "dkimSignsUnsubscribeHeaders": True}})
     else:
-        send.update({"templateId": "tpl_inv", "templateVersion": 1, "templateHash": sha256_of("inv"),
+        send.update({"templateId": "tpl_inv", "templateVersion": 1, "templateHash": template_hash(INVOICE),
                      "language": "ar", "documentRef": {"noticeType": "invoice", "id": "SINV-1"}})
     if mode == "single":
         send["contactRef"] = "ct_a"

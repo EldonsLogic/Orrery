@@ -3,8 +3,8 @@
 ``execute_send`` runs the runtime checks of the schema's ``x-validator-rules`` that
 apply at send execution, then hands each allowed recipient to the provider.
 Any check that cannot run (store down, unknown ref, unexpected error) refuses
-the send: fail closed. Content rendering, the output filter, webhooks and
-connect are later slices (connectors/email/README.md).
+the send: fail closed. The message is rendered from the pinned template revision and
+passes the outbound filter before the provider sees it (render.py, EML-009).
 """
 
 import hashlib
@@ -14,6 +14,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 
+from .render import ContentRefused, outbound_filter, render, template_hash
 from .sandbox_provider import ProviderRefused
 from .suppression import active_matches
 
@@ -214,7 +215,8 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
         raise SendRefused("permission_denied", "sender or drafter id")
     purpose = send["purpose"]
     template = store.get("templates", (tenant, send["templateId"], send["templateVersion"], send["language"]))
-    if template is None or template["hash"] != send["templateHash"]:
+    if (template is None or template["hash"] != send["templateHash"]
+            or template_hash(template["source"]) != template["hash"]):  # render exactly the pinned revision
         _void(store, "confirmations", tenant, send["confirmationId"], claimed)
         _void(store, "approvals", tenant, send.get("approvalId"), claimed)
         raise SendRefused("EML-017")
@@ -256,6 +258,10 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
                 _void(store, "approvals", tenant, send["approvalId"], claimed)
                 raise SendRefused("stale_approval_state", "recipient set changed")
 
+    # EML-009 before any claim: the rendered content (only the unsubscribe token differs per recipient)
+    link_hosts = _link_hosts(store, tenant, config)
+    _rendered(send, template, link_hosts, "https://%s/u/%s" % (config["unsubscribe_host"], "0" * 32))
+
     allowlist = None
     if cap["environment"] == "sandbox":
         allowlist = store.get("allowlists", (tenant, send["testAllowlistRef"]))
@@ -267,7 +273,7 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
     if not store.claim("sends", key, record, lambda r: r["state"] == "failed" and r["payloadHash"] == claimed):
         raise SendRefused("request_in_progress")
     try:
-        result = _send_all(store, provider, send, cap, recipients, allowlist, record, config)
+        result = _send_all(store, provider, send, cap, recipients, allowlist, record, config, (template, link_hosts))
     except BaseException:
         try:
             store.put("sends", key, dict(record, state="failed"))
@@ -276,6 +282,25 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
         raise
     store.put("sends", key, dict(record, state="done", result=result))
     return result
+
+
+def _link_hosts(store, tenant, config):
+    """Hosts a link may point at: the tenant's allowlist, the deployment's, and the unsubscribe host."""
+    hosts = set(store.get("link_allowlists", tenant) or ()) | set(config.get("platform_link_hosts", ()))
+    return {h.casefold() for h in hosts | {config["unsubscribe_host"]}}
+
+
+def _rendered(send, template, link_hosts, unsubscribe_url):
+    """Render and filter the full message; raises SendRefused with the code only (no content in it)."""
+    try:
+        content = render(template["source"], list(send.get("params", [])), send["purpose"], unsubscribe_url)
+        fields = dict(content, **{"from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"])})
+        if send["purpose"] == "marketing":
+            fields["list-unsubscribe"] = "<%s>" % unsubscribe_url
+        outbound_filter(fields, send["tenantId"], link_hosts)
+    except ContentRefused as exc:
+        raise SendRefused(exc.code) from None
+    return content
 
 
 def _valid_approval(store, tenant, send):
@@ -288,7 +313,7 @@ def _valid_approval(store, tenant, send):
     return approval
 
 
-def _send_all(store, provider, send, cap, recipients, allowlist, record, config):
+def _send_all(store, provider, send, cap, recipients, allowlist, record, config, content_inputs):
     """Check each recipient just before its own send (review L5) and claim it before the provider call.
 
     At most once per recipient: a provider call that ends other than in a clear refusal (crash, timeout)
@@ -311,19 +336,24 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config)
         if code:
             skipped[code] = skipped.get(code, 0) + 1
             continue
+        # 128 random bits in hex (no "_" a filter could read as an id), stored hashed only, bound to the recipient
+        token = secrets.token_hex(16) if purpose == "marketing" else None
+        url = "https://%s/u/%s" % (config["unsubscribe_host"], token) if token else None
+        try:
+            content = _rendered(send, content_inputs[0], content_inputs[1], url)
+        except SendRefused:
+            store.release("recipient_claims", claim_key)  # refused before the provider call: certainly not sent
+            raise
         message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
                    "to": address,
                    "from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"]),
                    "templateId": send["templateId"], "templateVersion": send["templateVersion"],
-                   "language": send["language"], "params": list(send.get("params", []))}
-        if purpose == "marketing":
-            token = secrets.token_urlsafe(16)  # 128 random bits, stored hashed only, bound to the recipient (M4)
+                   "language": send["language"], "subject": content["subject"], "body": content["body"]}
+        if token:
             store.append("unsubscribe_tokens", {
                 "tokenHash": sha256_of(token), "tenantId": tenant, "connectionRef": send["connectionRef"],
                 "idempotencyKey": send["idempotencyKey"], "contactRef": contact_ref, "purpose": purpose})
-            message["headers"] = {
-                "List-Unsubscribe": "<https://%s/u/%s>" % (config["unsubscribe_host"], token),
-                "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+            message["headers"] = {"List-Unsubscribe": "<%s>" % url, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
         try:
             provider_message_id = provider.send(message)
         except ProviderRefused:

@@ -166,3 +166,60 @@ def test_a_new_thread_resumes_without_consuming_the_message(host):
 
 def test_arabic_reader_gets_arabic(host):
     assert any("؀" <= ch <= "ۿ" for ch in say(host, "مرحبا", locale="ar"))
+
+
+# Read-only owner review of the draft
+
+def review(srv, token=TOKEN):
+    status, _, raw = call(srv, "GET", "/v1/discovery/review", token=token)
+    return status, json.loads(raw)
+
+
+def finish(srv, country="Saudi Arabia", locale="en"):
+    say(srv, "hello", locale=locale)
+    say(srv, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
+    say(srv, country, locale=locale)
+    for _ in range(150):
+        if draft(srv)[1]["status"] == "draft":
+            return
+        say(srv, "I don't know", locale=locale)
+    pytest.fail("the interview did not finish over HTTP")
+
+
+@pytest.mark.parametrize("country", ["Saudi Arabia", "UAE", "Egypt", "Qatar"])
+def test_the_finished_interview_shows_on_the_owner_review_without_decisions(host, country):
+    assert review(host) == (200, {"status": "incomplete"})
+    finish(host, country)
+    status, body = review(host)
+    assert status == 200 and body["status"] == "review"
+    view = body["view"]
+    assert view["blueprintId"] == draft(host)[1]["blueprint"]["meta"]["id"]
+    assert [s["id"] for s in view["sections"]] == ["summary", "cost", "gaps", "simulation"]
+    assert view["canDecide"] is False and not any(d["allowed"] for d in view["decisions"])
+    assert view["blockers"] == [] and view["history"] == []
+    assert view["state"]["value"] == "awaiting" and view["sections"][1]["placeholderPrices"] is True
+
+
+@pytest.mark.parametrize("token", [None, "wrong" * 8])
+def test_review_fails_closed_without_the_token(host, token):
+    finish(host)
+    assert review(host, token) == (401, {"error": {"code": "permission_denied"}})
+
+
+def test_review_is_for_the_owner_role_only(host, monkeypatch):
+    finish(host)
+    other = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("accountant",))
+    monkeypatch.setattr(host.deps.verifier, "verify", lambda token, tenant: other)
+    assert review(host) == (403, {"error": {"code": "permission_denied"}})
+
+
+def test_no_route_records_a_decision(host):
+    finish(host)
+    for path in ("/v1/discovery/review", "/v1/discovery/decide"):
+        assert call(host, "POST", path)[0] == 404  # no body: the 404 does not read one
+
+
+def test_a_review_that_cannot_be_built_is_a_500_with_no_detail(host, monkeypatch):
+    finish(host)
+    monkeypatch.setattr(apphost, "owner_view", lambda blueprint, principal: 1 / 0)
+    assert review(host) == (500, {"error": {"code": "internal_error"}})

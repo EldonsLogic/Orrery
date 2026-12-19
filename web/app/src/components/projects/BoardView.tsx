@@ -25,12 +25,14 @@ export function BoardView({ t, locale, data, view }: ViewProps) {
     return (
       <li key={task.id} className={styles.card}>
         <span className={styles.cardTitle}><bdi>{pick(task.subject, locale)}</bdi></span>
-        {status ? <Badge><bdi>{pick(status.labels, locale)}</bdi></Badge> : null}
-        {due ? (
-          <span className={styles.muted}>
-            {t.rich('board.due', { date: formatDate(due, locale, { day: 'numeric', month: 'short' }), d: (c) => <bdi>{c}</bdi> })}
-          </span>
-        ) : null}
+        <span className={styles.meta}>
+          {status ? <Badge><bdi>{pick(status.labels, locale)}</bdi></Badge> : null}
+          {due ? (
+            <span className={styles.muted}>
+              {t.rich('board.due', { date: formatDate(due, locale, { day: 'numeric', month: 'short' }), d: (c) => <bdi>{c}</bdi> })}
+            </span>
+          ) : null}
+        </span>
       </li>
     );
   };

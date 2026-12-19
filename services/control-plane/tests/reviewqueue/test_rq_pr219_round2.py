@@ -32,7 +32,7 @@ def test_n1_resubmit_has_no_hold_parameter_and_keeps_the_hold(w):
 def test_n1_forged_resubmit_that_lifts_the_hold_is_refused_on_read(w):
     iid = held_item(w)
     w.q._append(iid, "t-a", "resubmitted", w.clock.t, "agent-1",
-                {"revision": 2, "content_digest": content_digest({**BP, "n": 9}), "hold": False, "involved": []})
+                {"revision": 2, "content_digest": content_digest({**BP, "n": 9}), "hold": False, "involved": []}, expect_seq=len(w.q._logs[iid]))
     assert code(lambda: w.q.get(w.claims("s-rev1"), tenant_id="t-a", item_id=iid)) == "RQ-011"
 
 

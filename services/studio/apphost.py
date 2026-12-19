@@ -413,7 +413,7 @@ def main(argv=None) -> int:
         return 1
     print(f"Demo host on http://127.0.0.1:{srv.server_address[1]} (synthetic data only).")
     print(f"Start the app with:\n  NEXT_PUBLIC_SERVICES_URL=http://127.0.0.1:{srv.server_address[1]} "
-          f"NEXT_PUBLIC_DEMO_TOKEN={token} NEXT_PUBLIC_LIVE_DATA=1 pnpm dev")
+          f"NEXT_PUBLIC_DEMO_TOKEN={token} pnpm dev")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

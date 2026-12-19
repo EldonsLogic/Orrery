@@ -12,15 +12,31 @@ import sys
 
 from . import _paths as P
 
-# First on the path: services/blueprint has a `metrics` package too, and the report service needs the operate one.
-sys.path.insert(0, str(P.REPO / "services" / "operate"))
 sys.path.append(str(P.REPO / "services" / "blueprint" / "events"))
 
 from evstream import MemoryStore  # noqa: E402
-from metrics import MetricService, default_registry  # noqa: E402
-from readroutes import Dependencies, SecurityCounter, Session, SlotPool, default_limiter, handle_request  # noqa: E402
-from readroutes.core import COOKIE  # noqa: E402
 from services.datasets.loader import load_market  # noqa: E402
+
+
+def _metrics_modules() -> list:
+    return [name for name in sys.modules if name == "metrics" or name.startswith("metrics.")]
+
+
+# services/blueprint has a `metrics` package too. The report service needs the operate one, so it is first on the path and
+# in the module table for these imports only; both are put back afterwards.
+_OPERATE = str(P.REPO / "services" / "operate")
+_saved = {name: sys.modules.pop(name) for name in _metrics_modules()}
+sys.path.insert(0, _OPERATE)
+try:
+    from metrics import MetricService, default_registry  # noqa: E402
+    from readroutes import Dependencies, SecurityCounter, Session, SlotPool, default_limiter, handle_request  # noqa: E402
+    from readroutes.core import COOKIE  # noqa: E402
+finally:
+    sys.path.remove(_OPERATE)
+    sys.path.append(_OPERATE)
+    for _name in _metrics_modules():
+        del sys.modules[_name]
+    sys.modules.update(_saved)
 
 INNER_HOST = "demo.localhost"  # the tenant host the service sees; nothing listens on it
 _METRICS = ("sales.revenue", "sales.order_count", "finance.receivables_outstanding")

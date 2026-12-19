@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 from decimal import Decimal
 
@@ -54,8 +56,8 @@ def test_report_routes_fail_closed_without_the_token(host, token):
 
 def test_report_routes_keep_the_origin_check(host):
     assert call(host, "GET", "/v1/reports", headers={"Origin": "https://evil.example"})[0] == 403
-    assert run(host, headers={"Origin": "https://evil.example"})[0] == 403
-    assert run(host, headers={"Origin": ""})[0] == 403
+    for origin in ("https://evil.example", ""):  # no body: refused unread, which can reset a client still holding one
+        assert call(host, "POST", "/v1/reports/run", headers={"Origin": origin})[0] == 403
 
 
 def test_the_service_refusals_pass_through(host):
@@ -71,3 +73,10 @@ def test_a_rate_limit_tells_the_app_how_long_to_wait(host):
                                 headers={"Content-Type": "application/json"})
     assert (status, json.loads(raw)) == (429, {"code": "rate_limited"})
     assert int(headers["Retry-After"]) >= 1 and headers["Access-Control-Expose-Headers"] == "Retry-After"
+
+
+def test_the_report_service_leaves_the_blueprint_metrics_package_in_place():
+    """Both services have a `metrics` package: the demo host must not change which one later imports get."""
+    code = "from services.studio import apphost\nimport metrics\nprint(metrics.__file__)"
+    out = subprocess.run([sys.executable, "-c", code], cwd=apphost.P.REPO, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == str(apphost.P.BLUEPRINT_DIR / "metrics" / "__init__.py")

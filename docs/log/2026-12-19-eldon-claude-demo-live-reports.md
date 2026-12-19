@@ -25,5 +25,9 @@ WEB-006/WEB-025: department pages show an error in the demo when NEXT_PUBLIC_LIV
 ## Merge with main
 - Merged origin/main (#850 and later). Conflicts in services/studio/README.md, web/app/README.md and the app reports page: both sides kept. Fixed two lint errors in lib/liveDataPages.test.tsx (unused mock parameters).
 - Checks: studio pytest 184 passed, 3 skipped; web vitest 1605 passed; typecheck, lint, check_docs, scan_secrets, check_repo_hygiene pass.
-- Open: with the printed `NEXT_PUBLIC_LIVE_DATA=1`, `/reports/` uses the live page, so WEB-062's draft-orders line and demo note do not show there, and its figures (DAT-002) differ from the home screen's sample figures. Department screens show an error.
 - Not checked: browser view, Arabic RTL, light and dark themes.
+
+## Review fixes (PR #863)
+- The printed demo command sets `NEXT_PUBLIC_SERVICES_URL` without `NEXT_PUBLIC_LIVE_DATA`. That address alone selects the demo-host reports page, which keeps the draft-orders line; department screens stay on sample data.
+- That page has its own note (`records.demo.liveReportsNote`) naming the synthetic Saudi dataset; `reportsNote` stays for the fixture-only demo store. Arabic unreviewed (ADR-0033).
+- `demo_reports.py` puts the `metrics` module table and path order back after importing the operate services.

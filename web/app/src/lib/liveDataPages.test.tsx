@@ -11,6 +11,8 @@ import { fixtureHomes } from '../departments/fixture';
 import { createHttpDepartmentsPort } from '../departments/httpPort';
 import { departmentMessages } from '../departments/messages';
 import { messages } from '../i18n';
+import { fixtureData } from '../records/fixture/rows';
+import { demoSave } from '../records/demoStore';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
 import { createHttpReportsPort } from '../reports/httpPort';
 import { reportMessages } from '../reports/messages';
@@ -92,8 +94,8 @@ describe('a refused list', () => {
 });
 
 describe('reports in the local demo', () => {
+  // The address alone, as the demo host's printed command sets it.
   const demo = (token: string) => {
-    vi.stubEnv('NEXT_PUBLIC_LIVE_DATA', '1');
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');
     vi.stubEnv('NEXT_PUBLIC_DEMO_TOKEN', token);
   };
@@ -106,7 +108,34 @@ describe('reports in the local demo', () => {
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('http://127.0.0.1:8766/v1/reports');
     expect(init).toMatchObject({ credentials: 'omit', headers: { authorization: 'Bearer demo-token' } });
-    expect(host!.textContent).toContain(reportMessages.en.sampleNotice);
+    expect(host!.textContent).toContain(messages.en.records.demo.liveReportsNote);
+  });
+
+  it('keeps the draft orders line beside the host figures, and names their source', async () => {
+    demo('demo-token');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-30T10:00:00Z'));
+    const scope = fixtureSession.status === 'ready' ? fixtureSession.claims.tenantId : '';
+    const customer = fixtureData.rows.customer![0]!.id;
+    const item = fixtureData.rows.item![0]!.id;
+    expect(demoSave(scope, 'sales_order', undefined, { customer, order_date: '2026-11-15', demo_item: item, demo_qty: '2' })).not.toBeNull();
+    const result = await goodResult();
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => json(url.endsWith('/run') ? result : { reports: fixtureDefinitions }));
+    vi.stubGlobal('fetch', fetch);
+    await mount(<ReportsPage />);
+    expect(fetch.mock.calls.map((c) => c[0])).toContain('http://127.0.0.1:8766/v1/reports/run');
+    expect(host!.querySelector('[data-testid="draft-orders"]')?.textContent).toContain('Draft orders dated');
+    expect(host!.textContent).toContain(messages.en.records.demo.liveReportsNote);
+    sessionStorage.clear();
+  });
+
+  it('leaves department screens on sample data', async () => {
+    demo('demo-token');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await mount(<DepartmentPage dept="sales" />);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(host!.textContent).toContain(departmentMessages.en.sampleNotice);
   });
 
   it('shows an error, never sample data, when the host fails', async () => {

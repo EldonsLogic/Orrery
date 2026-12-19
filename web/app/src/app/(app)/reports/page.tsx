@@ -1,22 +1,23 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { demoStoreEnabled } from '../../../records/demoStore';
 import { fakePort } from '../../../reports/fixture';
 import { createDemoReportsPort } from '../../../reports/demoPort';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
-import { liveServices } from '../../../lib/live';
+import { liveServices, type LiveServices } from '../../../lib/live';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
 import styles from '../../../components/reports/Reports.module.css';
-import type { PeriodOption } from '../../../reports/types';
+import type { PeriodOption, ReportResult, ReportsPort } from '../../../reports/types';
 import { Alert } from '../../../ui';
 
-// WEB-006: sample data unless the live flag is set; with the demo host's address too, the figures come from that host. The view is rebuilt for every tenant, role set and session.
+// WEB-006: sample data by default. With the demo host's address the figures come from that host; the live flag is for the
+// gateway. The view is rebuilt for every tenant, role set and session.
 export default function ReportsPage() {
   const { session } = useSession();
   if (session.status !== 'ready') return null;
@@ -28,7 +29,20 @@ export default function ReportsPage() {
 }
 
 function Page({ claims }: { claims: SessionClaims }) {
-  return liveDataEnabled() ? <LivePage /> : <SamplePage claims={claims} />;
+  const live = liveServices();
+  if (live) return <DemoLivePage claims={claims} live={live} />;
+  return liveDataEnabled() ? <LivePage create={createHttpReportsPort} /> : <SamplePage claims={claims} />;
+}
+
+/** This tab's draft orders for the month of the sales figure on screen (WEB-062). */
+const draftLine = (scope: string) => (result: ReportResult) => {
+  const period = result.rows.find((r) => r.metric_id === 'sales.revenue')?.params.period;
+  return period ? <DraftOrdersLine scope={scope} period={period} /> : null;
+};
+
+function DemoLivePage({ claims, live }: { claims: SessionClaims; live: LiveServices }) {
+  const t = useTranslations();
+  return <LivePage create={() => createDemoReportsPort(live)} notice={t('records.demo.liveReportsNote')} after={draftLine(claims.tenantId)} />;
 }
 
 function SamplePage({ claims }: { claims: SessionClaims }) {
@@ -37,22 +51,12 @@ function SamplePage({ claims }: { claims: SessionClaims }) {
   const td = useTranslations();
   const port = useMemo(() => fakePort(claims.roles), [claims]);
   if (!demo) return <ReportsView port={port} notice={t('sampleNotice')} />;
-  return (
-    <ReportsView
-      port={port}
-      notice={td('records.demo.reportsNote')}
-      after={(result) => {
-        const period = result.rows.find((r) => r.metric_id === 'sales.revenue')?.params.period;
-        return period ? <DraftOrdersLine scope={claims.tenantId} period={period} /> : null;
-      }}
-    />
-  );
+  return <ReportsView port={port} notice={td('records.demo.reportsNote')} after={draftLine(claims.tenantId)} />;
 }
 
-function LivePage() {
+function LivePage({ create, notice, after }: { create: () => ReportsPort; notice?: string; after?: (result: ReportResult) => ReactNode }) {
   const t = useTranslations('reports');
-  const live = liveServices();
-  const { port, denied } = useListDenied(() => (live ? createDemoReportsPort(live) : createHttpReportsPort()));
+  const { port, denied } = useListDenied(create);
   // After mount: the page is prerendered, and the month list must be the browser's, not the build's.
   const [periods, setPeriods] = useState<ReadonlyArray<PeriodOption>>();
   useEffect(() => setPeriods(recentPeriods(new Date())), []);
@@ -66,5 +70,5 @@ function LivePage() {
       </section>
     );
   }
-  return periods ? <ReportsView port={port} periods={periods} notice={live ? t('sampleNotice') : undefined} /> : null;
+  return periods ? <ReportsView port={port} periods={periods} notice={notice} after={after} /> : null;
 }

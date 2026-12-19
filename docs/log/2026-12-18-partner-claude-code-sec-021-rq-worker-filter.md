@@ -76,3 +76,7 @@ Eldon's review of head `b72394cb` (CHANGES_REQUESTED, review by Claude Sonnet 5.
 - Live isolation suite, local throwaway stack (`run_isolation_suite.py --project sec004-c188fix3 --port 18463`), on the final code of this round: 35 tests, OK, no skip or expected failure, stack torn down. Two earlier runs this round: the first was cut by a server restart and gave no result; the second completed with 35 OK, before the `reportview.get_list` route was added.
 - `check_repo_hygiene.py`: OK. `check_docs.py`: 0 errors, 1 old warning in an Eldon log from 2026-12-07.
 - Advisor calls this round: 2 (one before the approach, one before done). The frappe version in the live stack was not read from it, so it is UNVERIFIED (the pin manifest says 15.131.0).
+
+## Fix round 2 (2026-12-19, coordinator 190, Claude Opus 5.5)
+- Item 2 of Eldon's line-by-line at 5c97a22f (review 2026-12-19 11:53Z): the comment above `override_doctype_class` in `hooks.py` now carries his wording: RQ Worker data is withheld from tenants. Comment and log only; no code or test changed. He accepted the other 12 items.
+- The live isolation workflow is dispatched again on the new head; its result is recorded on the PR.

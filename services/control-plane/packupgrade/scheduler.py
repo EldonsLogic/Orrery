@@ -44,6 +44,7 @@ MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 DONE = ("moved", "current")
 # rolled back: every tenant whose pin may be on the target because of this schedule
 ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
@@ -110,6 +111,17 @@ def _secs(s) -> int:
 
 def _ref(x) -> bool:
     return isinstance(x, str) and bool(REF_RE.match(x))
+
+
+def _refusal(r) -> tuple:
+    """(permanent, code) of a mover answer (ADR-0093 section 6, Refusals). Permanent only for a `refused` answer whose
+    `permanent` is exactly True; a missing or non-bool flag, or any other answer, is transient (retried after a
+    release, as before CMP-047). The code is kept only when it is a plain code, else None."""
+    if not isinstance(r, dict):
+        return False, None
+    code = r.get("code")
+    return (r.get("status") == "refused" and r.get("permanent") is True,
+            code if isinstance(code, str) and REFUSAL_CODE_RE.match(code) else None)
 
 
 def _who(a: Actor) -> dict:
@@ -348,7 +360,8 @@ class UpgradeScheduler:
     @_closed
     def release(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
         """One founder with a fresh step-up; the schedule goes back to the state it was held from (a held roll-back
-        stays a roll-back) and failed tenants are tried again on the next advance."""
+        stays a roll-back) and tenants refused transiently are tried again on the next advance (a permanent refusal
+        is not)."""
         s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "release", {"reasonRef": reason_ref},
                                    ("held",), lambda s: self._founder(actor))
         if s is None:
@@ -392,7 +405,7 @@ class UpgradeScheduler:
         Before each forward pin move the tenant's intent ("moving", with the version it is on) is written with a
         compare-and-set, so a hold or roll-back that lands meanwhile stops the move, and a tenant whose move
         outcome is unknown is still tracked and rolled back. Mover request ids are stable per tenant and attempt
-        (a new attempt only after a known refusal), so a retry replays the registry's earlier result."""
+        (a new attempt only after a known transient refusal), so a retry replays the registry's earlier result."""
         self._request(request_id, actor)
         _check((actor.kind == "service" and actor.subject in self.services) or actor.kind == "staff", "PU-001")
         fp = digest(canonical({"op": "advance", "schedule": schedule_id, "actor": _who(actor)}))
@@ -468,7 +481,9 @@ class UpgradeScheduler:
                     return None
                 failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved, end)
                 if failed:
-                    return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
+                    rec = s["moves"].get(tenant) or {}
+                    flag = {"permanent": rec["permanent"]} if failed == "move_failed" and "permanent" in rec else {}
+                    return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant, **flag)
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
@@ -557,6 +572,8 @@ class UpgradeScheduler:
         the pin read and again after the intent is saved, just before the mover is called: a slow read, audit or
         save never lets a move start after the window ended (ADR-0093 section 2.1, Sam #527 High)."""
         m = s["moves"].get(tenant)
+        if m is not None and m["status"] == "failed" and m.get("permanent") is True:
+            return "move_failed"  # a permanent refusal never clears by retrying: no new attempt, the market holds
         before = copy.deepcopy(m)
         if m is None or m["status"] == "failed":  # new attempt: only after a known refusal (no move)
             cur = _port("PU-031", self.mover.current_version, tenant, s["countryCode"])
@@ -614,7 +631,11 @@ class UpgradeScheduler:
                     entry["confirmed"] = True
                     moved.append(tenant)
             return None
-        entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back
+        if r is None:
+            entry["status"] = "unknown"  # may have moved, so it is rolled back
+        else:
+            permanent, refusal_code = _refusal(r)
+            entry.update(status="failed", permanent=permanent, refusalCode=refusal_code)
         return "move_failed"
 
     def _abort_move(self, s, request_id, actor, tenant, m, before, ids, cohort):
@@ -655,8 +676,9 @@ class UpgradeScheduler:
 
     def _roll_back_step(self, s, request_id, actor, ids, moved):
         """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
-        something else moved it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost
-        answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
+        something else moved it) or rollback_blocked (the earlier version is no longer allowed, or the mover refused
+        permanently). A transient refusal or a lost answer holds the schedule, so a roll-back never retries without a
+        person (a founder's release resumes it).
         The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
         A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
         target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6).
@@ -732,6 +754,13 @@ class UpgradeScheduler:
             if status in DONE:  # current: the pin is already on the earlier version (the move never landed)
                 m.update(status="rolled_back", rollbackAuditId=audit_id)
                 moved.append(tenant)
+            elif _refusal(r)[0]:  # never clears by retrying: the tenant ends blocked (audited, pin stays, final)
+                refusal_code = _refusal(r)[1]
+                blocked_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
+                                                fromVersion=s["targetVersion"], toVersion=back_to,
+                                                reasonCode="rollback_refused_permanent", refusalCode=refusal_code)
+                ids.append(blocked_id)
+                m.update(status="rollback_blocked", rollbackAuditId=blocked_id, refusalCode=refusal_code)
             else:
                 m.update(status="rollback_unknown" if r is None else "rollback_failed", rollbackAuditId=audit_id)
                 failed = True

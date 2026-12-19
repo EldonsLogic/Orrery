@@ -1,0 +1,220 @@
+"""PLT-028 slice 2b-2: path R, the in-memory buffer, TX9 and the in-flight cap of reads (gateway-audit-spool.md 2.3,
+sections 3, 4.1, 5.1, 5.2 and 5.4).
+
+Not built: TX10, so the buffer of a failed `tenant` file stays in memory and pages; the sign-in window of 4.6; the 60 s
+aggregate loop that writes the counts (5.2 step 5). README.md lists every condition.
+"""
+from __future__ import annotations
+
+from itertools import islice
+import sqlite3
+import threading
+import time
+from typing import Any, Mapping
+
+from . import rows
+from .admission import ordinary_refusal
+from .constants import (
+    FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
+    RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
+)
+from .errors import AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing
+from .ledger import Buffered
+
+_monotonic, _sleep = time.monotonic, time.sleep
+
+
+class BufferWrites:
+    """Mixed into `SpoolFile`."""
+
+    # ------------------------------------------------------------------ path R
+    def buffer_record(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any],
+                      outcome: Mapping[str, Any]) -> bool:
+        """Path R (5.1): buffer one `ordinary` record: a read outcome on an `ordinary` route, or a denial or validation
+        failure on any route. The response does not wait for the flush, and a crash loses the record (D4).
+
+        True: buffered. False: over a limit, or the file cannot append or is stopping; the record exists only as a
+        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`, except for
+        sign-in (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the instance is not ready and refuses
+        everything (4.8). Raises `BodyTooLarge` for a body over 4,096 bytes (1) and `RecordRefused` for fields that are
+        not acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11).
+
+        Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
+        never reaches a tenant's aggregate (5.2 step 5).
+        """
+        self._check_ids(audit_id, tenant_id)
+        ledger = self._ledger
+        try:
+            record = rows.ordinary_fields(fields, outcome, verified=self.stream == "tenant")
+            # Encoded now with the widest `seq` and key id: one record TX9 cannot write would hold back all the others.
+            spool_fields = self._spool_fields(
+                RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "ordinary")
+            self._encode(dict(record, **spool_fields))
+        except Exception as exc:  # a write failure (1), but never a silent one
+            path = "S" if rows.names_security_refusal(outcome) else "R"
+            reason = "body_too_large" if isinstance(exc, BodyTooLarge) else "record_refused"
+            with ledger.mutex:
+                ledger.refused[(tenant_id, path, reason)] += 1
+            raise
+        with ledger.mutex:
+            state = self.state
+            if state == STATE_SERVING:
+                if audit_id in ledger.buffer_ids or ledger.in_flight.get(audit_id, ("", ""))[1] == "W":
+                    ledger.refused[(tenant_id, "R", "record_refused")] += 1
+                    raise RecordRefused(f"audit_id {audit_id!r} is already in use")
+                if self._stopping:  # set under this mutex before the last flush, so nothing is enqueued after it
+                    reason = "stopping"
+                else:
+                    reason = ordinary_refusal(self.stream, tenant_id, self._guard, ledger)
+            else:
+                reason = "key_missing" if state == STATE_KEY_MISSING else "not_serving"
+            if reason is None:
+                ledger.enqueue(Buffered(audit_id, tenant_id, spool_fields["ts"], record))
+                if len(ledger.buffer) >= FLUSH_BATCH_RECORDS:
+                    ledger.mutex.notify_all()
+                return True
+            ledger.refused[(tenant_id, "R", reason)] += 1
+        if reason == "not_serving" and self.stream == "tenant":
+            raise SpoolNotServing(f"tenant spool is {state}")
+        return False
+
+    def buffered_units(self) -> dict[str, int]:
+        """6.6: buffered records per tenant."""
+        with self._ledger.mutex:
+            return dict(self._ledger.buffered)
+
+    # ------------------------------------------------------------------ TX9
+    def flush_batch(self) -> int:
+        """TX9: commit at most 256 buffered records in arrival order; returns how many left the buffer.
+
+        The batch is copied under the buffer mutex, which is free again during the inserts and the `COMMIT`, and leaves
+        the buffer only after `COMMIT`; on any failure it stays where it was (5.4 L2). The 5.3 guard applies as a full
+        disk does (7.2). With nothing to flush, only the guard's reading is refreshed: path R never measures.
+        """
+        ledger = self._ledger
+        duplicates: list[str] = []
+
+        def tx9(conn: sqlite3.Connection) -> int:
+            with ledger.mutex:
+                batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
+            reason = self._guard.refusal(conn, "R")
+            if reason is not None and batch:
+                raise SpoolFull(f"tx9: {reason}")
+            written = []
+            for record in batch:
+                try:
+                    rows.audit_id_unused(conn, record.audit_id)
+                except RecordRefused:  # would break the unique index and hold back every later record
+                    duplicates.append(record.audit_id)
+                    continue
+                self._append(conn, "outcome", record.audit_id, record.tenant_id, "ordinary", record.fields,
+                             ts=record.ts)
+                written.append(record.tenant_id)
+
+            def settle() -> None:
+                ledger.dequeue(len(batch))
+                for tenant_id in written:
+                    ledger.add_units(tenant_id, "ordinary", 1)
+                self.audit_drop_count += len(duplicates)
+
+            ledger.on_commit(settle)
+            return len(batch)
+
+        flushed = self._transaction("tx9", tx9)
+        for audit_id in duplicates:
+            self._page("buffered_record_dropped", f"{self.stream}: audit_id {audit_id!r} is already in this file")
+        return flushed
+
+    def start_flusher(self) -> None:
+        """Start the thread that flushes every 200 ms, or at once with 256 records waiting (4.1). `close()` stops it.
+
+        It first takes the guard's reading. Until this or a W, T, G, K or S transaction takes one, path R counts every
+        record (`guard_unreadable`); after that it buffers, and without this thread the records wait for
+        `close()` or a direct `flush_batch()`.
+        """
+        if self._flusher is not None:
+            raise RuntimeError("the flusher is already running")
+        try:
+            self.flush_batch()
+        except SpoolError:  # the thread retries, or ends at once if the file is not serving
+            pass
+        self._flusher = threading.Thread(target=self._run_flusher, name=f"spool-flush-{self.stream}", daemon=True)
+        self._flusher.start()
+
+    def _run_flusher(self) -> None:
+        delay, failing = FLUSH_INTERVAL_SECONDS, False
+        while self._flusher_wait(delay, failing):
+            try:
+                self.flush_batch()
+            except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer
+                return
+            except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
+                if not failing:
+                    self._page("buffer_flush_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
+                delay = _next_delay(delay) if failing else FLUSH_RETRY_MIN_SECONDS
+                failing = True
+            else:
+                delay, failing = FLUSH_INTERVAL_SECONDS, False
+
+    def _flusher_wait(self, delay: float, failing: bool) -> bool:
+        """False: stop. A full batch ends the wait early, except during the backoff."""
+        ledger = self._ledger
+        with ledger.mutex:
+            ledger.mutex.wait_for(
+                lambda: self._stopping or (not failing and len(ledger.buffer) >= FLUSH_BATCH_RECORDS), delay)
+            return not self._stopping
+
+    def _stop_flusher_and_drain(self) -> None:
+        """Graceful shutdown (4.1, 7.2): stop the thread, then flush for at most 30 s."""
+        with self._ledger.mutex:
+            self._stopping = True
+            self._ledger.mutex.notify_all()
+        if self._flusher is not None:
+            self._flusher.join()
+        deadline, delay = _monotonic() + SHUTDOWN_FLUSH_SECONDS, FLUSH_RETRY_MIN_SECONDS
+        while self._ledger.buffer and self.state == STATE_SERVING and _monotonic() < deadline:
+            try:
+                self.flush_batch()
+            except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
+                _sleep(min(delay, max(0.0, deadline - _monotonic())))
+                delay = _next_delay(delay)
+
+    def _settle_buffer_of_stopped_file(self) -> tuple[str, str] | None:
+        """4.1, with the buffer mutex held, as the file stops: `preauth` folds its buffer into the counters; `tenant`
+        keeps it in memory, because TX10 is not built. Returns the page to send."""
+        ledger, count = self._ledger, len(self._ledger.buffer)
+        if not count:
+            return None
+        if self.stream == "tenant":
+            return "buffered_records_held", f"tenant: {count} records in memory only"
+        for tenant_id, units in ledger.buffered.items():
+            ledger.refused[(tenant_id, "R", "preauth_unrecorded")] += units
+        ledger.dequeue(count)
+        return "preauth_unrecorded", f"preauth: {count} buffered records kept as counts"
+
+    # ------------------------------------------------------------------ 5.4
+    def begin_read(self, audit_id: str, tenant_id: str) -> None:
+        """5.4: count a `write_through` read (TX3) from request start. A ninth request in flight is refused here with
+        503 `audit_unavailable`. `write_read_outcome` frees the place, written or not; a request that ends any other
+        way (a denial, a security refusal, a client gone) must call `end_read`.
+        """
+        if self.stream != "tenant":
+            raise RecordRefused("preauth has no write_through rows")
+        self._check_ids(audit_id, tenant_id)
+        with self._ledger.mutex:
+            if self.state != STATE_SERVING:
+                raise SpoolNotServing(f"tenant spool is {self.state}")
+            reason = self._ledger.claim(audit_id, tenant_id, "T")
+            if reason is not None:
+                self._ledger.refused[(tenant_id, "T", reason)] += 1
+                raise AdmissionRefused("T", reason)
+
+    def end_read(self, audit_id: str, tenant_id: str) -> None:
+        """Free the place of this read; nothing happens if it has none, and a write's place is never freed here."""
+        with self._ledger.mutex:
+            if self._ledger.in_flight.get(audit_id) == (tenant_id, "T"):
+                del self._ledger.in_flight[audit_id]
+
+
+def _next_delay(delay: float) -> float:
+    return min(delay * 2, FLUSH_RETRY_MAX_SECONDS)

@@ -108,12 +108,12 @@ class EldonLowTests(Case):
         (pages,) = s._conn.execute("PRAGMA page_count").fetchone()
         s._conn.execute(f"PRAGMA max_page_count = {pages}").fetchall()
         with self.assertRaises(SpoolFull):
-            for i in range(500):  # until the page cap bites
-                s.write_intent(f"a{i}", "t1", INTENT_FIELDS)
+            for i in range(500):  # until the page cap bites; 8 open writes per tenant (5.4)
+                s.write_intent(f"a{i}", f"t{i // 8}", INTENT_FIELDS)
         kept = len(self.rows("SELECT * FROM records"))
         self.assertEqual((s.state, s._conn.in_transaction, kept), ("serving", False, i))
         s._conn.execute("PRAGMA max_page_count = 1073741823").fetchall()
-        s.write_intent(f"a{i}", "t1", INTENT_FIELDS)
+        s.write_intent(f"a{i}", f"t{i // 8}", INTENT_FIELDS)
         self.assertTrue(self.restart(s).ready)
 
     def test_item22_full_on_commit_rolls_back_and_keeps_serving(self) -> None:

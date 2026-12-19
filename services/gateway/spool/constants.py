@@ -52,8 +52,8 @@ OPEN_ROW_UNITS = 2
 OPEN_ROW_RESERVED_UNITS = 1
 USAGE_TOTAL = "*"
 
-# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, G, K, S). Per stream, or
-# `tenant` only for W and T, which `preauth` never has.
+# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, R, G, K, S). Per stream,
+# or `tenant` only for W and T, which `preauth` never has.
 UNIT_BYTES = 8 * 1024
 FILE_CAP_BYTES = {"tenant": 512 * 1024**2, "preauth": 64 * 1024**2}  # 5.3 per-file cap; the units derive from it
 CAPACITY_UNITS = {stream: cap // UNIT_BYTES for stream, cap in FILE_CAP_BYTES.items()}  # U = 65,536; U_p = 8,192
@@ -69,9 +69,21 @@ WRITE_FILE_UNITS = CAPACITY_UNITS["tenant"] - BAND_UNITS["tenant"] - SECURITY_RE
 WRITE_TENANT_UNITS = TENANT_SHARE_UNITS
 READ_FILE_UNITS = WRITE_FILE_UNITS - WRITE_HEADROOM_UNITS  # T: 59,761
 READ_TENANT_UNITS = TENANT_SHARE_UNITS - WRITE_HEADROOM_UNITS  # T: 9,011
+WRITE_RESERVE_UNITS = CAPACITY_UNITS["tenant"] // 4  # R_wt = 16,384: never used by path R
+ORDINARY_FILE_UNITS = {  # R: 47,473; 7,424. The per-tenant share S_o equals S_w
+    "tenant": WRITE_FILE_UNITS - WRITE_RESERVE_UNITS,
+    "preauth": CAPACITY_UNITS["preauth"] - BAND_UNITS["preauth"] - SECURITY_RESERVE_UNITS["preauth"],
+}
+BUFFER_RECORDS = 1024  # R: unflushed records per file, all tenants
+IN_FLIGHT_CAP = 8  # 5.4 (A8): write-through requests in flight per tenant, W and T together
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
-VOLUME_FLOOR_BYTES = {"W": 64 * 1024**2, "T": 64 * 1024**2, "G": 16 * 1024**2, "K": 16 * 1024**2, "S": 16 * 1024**2}
+VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | {path: 16 * 1024**2 for path in "GKS"}
 GUARD_REFRESH_SECONDS = 1.0
+# Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
+FLUSH_INTERVAL_SECONDS = 0.2
+FLUSH_BATCH_RECORDS = 256
+FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
+SHUTDOWN_FLUSH_SECONDS = 30.0
 
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
@@ -98,6 +110,8 @@ OUTCOME_LATENCY_MS_MAX = 2**31 - 1
 OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlation": 256}
 KEY_ID_MAX_BYTES = 64
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
+# Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
+RECOVERY_SEQ_BOUND = 2**63 - 1
 
 # Slice 2a. Q-634 (open): `aggregate` body fields (5.2 step 5, 4.6); counts per 5.1 path and reason. SEC-008 owns the
 # shape (D1). Security (S) counts go only into the platform aggregate, `tenant_id = ''` (6.8).

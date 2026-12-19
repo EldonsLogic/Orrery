@@ -1,47 +1,77 @@
-"""PLT-028 slice 2b-1: 5.1 limits for W, T, G, K and S and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
+"""PLT-028: 5.1 limits for W, T, R, G, K and S and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
 
-Every check runs inside the path's transaction (writer lock held, epoch checked) and reads `usage` there, so a
-`ROLLBACK` or a restart (4.4 step 4) leaves nothing to undo. Path O (TX2, TX6) never comes here.
+W, T, G, K and S are checked inside their transaction (writer lock held, epoch checked) and read `usage` there, so the
+number is exact. W and T add the buffered records to `ord` and take an in-flight place (5.4). The check and the raise of
+the in-memory mirror are one step under the buffer mutex, so path R, which reads only the mirror and takes no writer
+lock, cannot pass a limit together with them. Path O (TX2, TX6) never comes here.
 
-Not built, and needed before the spool is wired (README.md lists every condition): the in-memory mirror of 5.2 step 1,
-with which S is also checked before the writer lock, and the S buckets (3); R with the `buffered` part of `ord`; X; the
-5.4 in-flight cap (a TX3 read counts from request start, which nothing reports yet); `writes_ready` (4.8).
+Not built, and needed before the spool is wired (README.md lists every condition): the S check before the writer lock
+and the S buckets (3); X; `writes_ready` (4.8).
 """
 from __future__ import annotations
 
-from collections import Counter
 import os
 import sqlite3
 import time
 from typing import Any
 
 from .constants import (
-    AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, FILE_CAP_BYTES, GUARD_REFRESH_SECONDS, INTENT_COST_UNITS,
-    READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS, SECURITY_RESERVE_UNITS, UNIT_BYTES, USAGE_TOTAL,
-    VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS, WRITE_TENANT_UNITS,
+    AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, BUFFER_RECORDS, FILE_CAP_BYTES, GUARD_REFRESH_SECONDS,
+    INTENT_COST_UNITS, ORDINARY_FILE_UNITS, READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS, SECURITY_RESERVE_UNITS,
+    TENANT_SHARE_UNITS, UNIT_BYTES, USAGE_TOTAL, VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS, WRITE_TENANT_UNITS,
 )
-from .errors import AdmissionRefused, SpoolFull
+from .errors import AdmissionRefused, RecordRefused, SpoolFull
+from .ledger import Ledger
+
+# The `usage` class each path adds to.
+PATH_CLASS = {"W": "write_through", "T": "write_through", "S": "security", "G": "band", "K": "band"}
 
 
 def admit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str, guard: "PhysicalGuard",
-          refused: Counter) -> None:
-    """5.2 steps 2 and 3: the floor, then the 5.1 row. A refusal adds 1 to `refused[(tenant, path, reason)]`."""
-    reason = guard.refusal(conn, path)
-    if reason is not None:
-        refused[(tenant_id, path, reason)] += 1
+          ledger: Ledger, audit_id: str | None = None) -> None:
+    """5.2 steps 2 to 4: the floor, the 5.1 row, the 5.4 cap, then the raise of the mirror (undone on `ROLLBACK`).
+    A refusal adds 1 to `ledger.refused[(tenant, path, reason)]`."""
+    full = guard.refusal(conn, path)
+    with ledger.mutex:
+        reason = full or _over_limit(conn, path, stream, tenant_id, len(ledger.buffer))
+        if reason is None and path in ("W", "T"):
+            reason = ledger.claim_in_transaction(audit_id, tenant_id, path)
+        if reason is None:
+            if audit_id in ledger.buffer_ids:  # S: the id of a record that TX9 has not written yet
+                raise RecordRefused(f"audit_id {audit_id!r} is already in use")
+            ledger.raise_units(tenant_id, PATH_CLASS[path], INTENT_COST_UNITS if path == "W" else RECORD_UNITS)
+            return
+        ledger.refused[(tenant_id, path, reason)] += 1
+    if full:
         raise SpoolFull(f"{path}: {reason}")  # 7.2: the guard behaves as SQLITE_FULL
-    reason = _over_limit(conn, path, stream, tenant_id)
+    raise AdmissionRefused(path, reason)
+
+
+def ordinary_refusal(stream: str, tenant_id: str, guard: "PhysicalGuard", ledger: Ledger) -> str | None:
+    """Path R, with the buffer mutex held: the cached guard reading, then the 5.1 row on the mirror."""
+    reason = guard.cached_refusal(ledger.held(), "R")
     if reason is not None:
-        refused[(tenant_id, path, reason)] += 1
-        raise AdmissionRefused(path, reason)
+        return reason
+    units, waiting = ledger.units, len(ledger.buffer)
+    if waiting >= BUFFER_RECORDS:
+        return "buffer_full"
+    ordinary = units[(USAGE_TOTAL, "ordinary")] + waiting + RECORD_UNITS
+    if ordinary > ORDINARY_FILE_UNITS[stream]:
+        return "file_limit"
+    if stream == "tenant":
+        if ordinary + units[(USAGE_TOTAL, "write_through")] > WRITE_FILE_UNITS:
+            return "file_limit"
+        if units[(tenant_id, "ordinary")] + ledger.buffered[tenant_id] + RECORD_UNITS > TENANT_SHARE_UNITS:
+            return "tenant_limit"
+    return None
 
 
-def _over_limit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str) -> str | None:
+def _over_limit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str, buffered: int) -> str | None:
     if path in ("W", "T"):
         cost, file_limit, tenant_limit = (
             (INTENT_COST_UNITS, WRITE_FILE_UNITS, WRITE_TENANT_UNITS) if path == "W"
             else (RECORD_UNITS, READ_FILE_UNITS, READ_TENANT_UNITS))
-        used = _units(conn, USAGE_TOTAL, "ordinary") + _units(conn, USAGE_TOTAL, "write_through")
+        used = buffered + _units(conn, USAGE_TOTAL, "ordinary") + _units(conn, USAGE_TOTAL, "write_through")
         if used + cost > file_limit:
             return "file_limit"
         if _units(conn, tenant_id, "write_through") + cost > tenant_limit:
@@ -84,10 +114,14 @@ class PhysicalGuard:
         now = _monotonic()
         if self._read_at is None or now - self._read_at >= GUARD_REFRESH_SECONDS:
             self._read_at, self._reading = now, _measure(self._path)
+        (held,) = conn.execute("SELECT count(*) FROM open_intents").fetchone()
+        return self.cached_refusal(held, path)
+
+    def cached_refusal(self, held: int, path: str) -> str | None:
+        """Never measures: path R holds no writer lock, so it uses the last reading (TX9 keeps it fresh)."""
         if self._reading is None:  # unknown is refused; 7.4 does not list it as a reason to fail the file closed
             return "guard_unreadable"
         size, free = self._reading
-        (held,) = conn.execute("SELECT count(*) FROM open_intents").fetchone()
         if size + UNIT_BYTES * held > self._cap:
             return "file_cap"
         if free < UNIT_BYTES * held + VOLUME_FLOOR_BYTES[path]:

@@ -23,20 +23,27 @@ class SliceTwoWrites:
 
     def write_read_outcome(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any],
                            outcome: Mapping[str, Any]) -> int:
-        """TX3: a read on a `write_through` route bound to a read-only upstream client (3, N6). Returns its `seq`."""
+        """TX3: a read on a `write_through` route bound to a read-only upstream client (3, N6). Returns its `seq`.
+
+        The caller takes the 5.4 place with `begin_read` at request start. Without it the place is taken only here, so
+        the cap then bounds the commits but not the handlers.
+        """
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
-        record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
-        if record.get("reason") == UNKNOWN_AFTER_RESTART:
-            raise RecordRefused("unknown_after_restart is written by recovery only")
 
         def tx3(conn: sqlite3.Connection) -> int:
-            self._admit(conn, "T", tenant_id)
+            self._admit(conn, "T", tenant_id, audit_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
-        return self._transaction("tx3", tx3)
+        try:
+            record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
+            if record.get("reason") == UNKNOWN_AFTER_RESTART:
+                raise RecordRefused("unknown_after_restart is written by recovery only")
+            return self._transaction("tx3", tx3)
+        finally:  # written or 503 with no data: the read is over, so its 5.4 place is free
+            self.end_read(audit_id, tenant_id)
 
     def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
         """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
@@ -72,7 +79,7 @@ class SliceTwoWrites:
         record["error_code"] = code
 
         def tx12(conn: sqlite3.Connection) -> int:
-            self._admit(conn, "S", tenant_id)
+            self._admit(conn, "S", tenant_id, audit_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
 
@@ -162,11 +169,14 @@ class SliceTwoWrites:
         rows.check_tenant_id(tenant_id, allow_empty=self.stream == "preauth")
 
     def _append(self, conn: sqlite3.Connection, phase: str, audit_id: str | None, tenant_id: str, audit_class: str,
-                fields: Mapping[str, Any]) -> int:
+                fields: Mapping[str, Any], *, ts: str | None = None) -> int:
         """Append one record at `head_seq + 1`, chained under `active_key_id`; usage +1 for its class."""
         head_seq, head_chain, key_id = self._head(conn)
         seq = head_seq + 1
-        body = self._encode(dict(fields, **self._spool_fields(seq, key_id, phase, audit_id, tenant_id, audit_class)))
+        record = dict(fields, **self._spool_fields(seq, key_id, phase, audit_id, tenant_id, audit_class))
+        if ts is not None:
+            record["ts"] = ts  # a buffered record keeps the time of its request
+        body = self._encode(record)
         chain = chain_next(self._ring.derived(key_id)[0], head_chain, body)
         self._insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, audit_class)
         self._set_head(conn, seq, chain)

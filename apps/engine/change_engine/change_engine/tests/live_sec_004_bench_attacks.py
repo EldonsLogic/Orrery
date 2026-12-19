@@ -16,11 +16,12 @@ R-032, exact `<site>::` override in the change_engine app) are fixed and now pla
 RQ Worker leak (SEC-021 slice 2a, ADR-0099 section 4): the pinned RQ Worker view gave every site bench-wide
 worker data and matched running job ids without `::` (upstream `rq_worker.py:90`); `rq_worker_controller.py`
 withholds it on list, count and by id (`PrefixTwinWorkerLeak`, both directions of the prefix-twin pair).
-Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
 
 The bench serves HTTP through `infra/dev/docker/isolation/raw_engine_wsgi.py`, which drops the
 ERP-020 `before_request` hook: with it on, login, session cookies and every route this suite
 attacks answer a blanket 404. This suite certifies the engine's own isolation without that guard.
+`GuardOnIsolation` (SEC-021) is the exception: it reads the same three sites through a second server with the
+headless guard on and fails if that guard is off.
 """
 
 from __future__ import annotations
@@ -136,7 +137,8 @@ def sec021_count_routes(filters: list) -> list:
 
 # SEC-021 slice 2a (ADR-0099 section 4): every RQ Worker read route. A tenant gets no rows, a count of 0, and for a
 # real worker's name the same answer as for a missing one. Kept apart from the RQ Job tables, whose labels
-# test_sec_004_live_helpers.py pins. Guard-on pair: GuardOnTests in test_sec_021_rq_worker_scope.py (offline).
+# test_sec_004_live_helpers.py pins. Guard-on pair: GuardOnIsolation below (served), and GuardOnTests in
+# test_sec_021_rq_worker_scope.py (the request hook, offline).
 _WORKER_FIELDS = json.dumps(["name", "current_job_id", "status", "pid", "queue_type", "failed_job_count"])
 
 
@@ -376,8 +378,8 @@ class LiveBench(unittest.TestCase):
         return json.loads(lines[-1]) if lines else None
 
     @classmethod
-    def http(cls, method, path, host, headers=None, body=None, sid=None, token=None):
-        conn = http.client.HTTPConnection("127.0.0.1", int(cls.ctx["engine_port"]), timeout=60)
+    def http(cls, method, path, host, headers=None, body=None, sid=None, token=None, port=None):
+        conn = http.client.HTTPConnection("127.0.0.1", int(port or cls.ctx["engine_port"]), timeout=60)
         hdrs = {"Host": host, "Accept": "application/json"}
         if sid:
             hdrs["Cookie"] = f"sid={sid}"
@@ -1446,6 +1448,103 @@ class PrefixTwinWorkerLeak(LiveBench):
 
     def test_twin_reads_no_worker_data_while_a_runs_a_job(self):
         self.check_direction(runner=self.A, reader=self.T)
+
+
+class GuardOnIsolation(LiveBench):
+    """SEC-021 combined run: the three sites served with the ERP-020 headless guard on (`change_engine.wsgi`).
+
+    The guarded server shares the bench (sites, sessions, queues) with the unguarded one, so a session or API token
+    that works there is a valid caller here. A refusal therefore comes from the guard, not from a missing login. The
+    WSGI guard answers before the engine runs; its second layer, the request hook, is tested offline in
+    test_sec_021_rq_worker_scope.py `GuardOnTests`."""
+
+    POLICIES = "/api/method/change_engine.api.endpoints.get_runtime_policies"
+    # The System Health Report also counts pending jobs for the whole bench (open under SEC-021): not served either.
+    HEALTH_REPORT = (
+        ("health report v1 read", "/api/resource/System%20Health%20Report/System%20Health%20Report"),
+        ("health report form.load.getdoc", "/api/method/frappe.desk.form.load.getdoc?" + urlencode(
+            {"doctype": "System Health Report", "name": "System Health Report"})),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        missing = [key for key in ("guarded_port", "internal_token") if not cls.ctx.get(key)]
+        if missing or cls.ctx["guarded_port"] == cls.ctx["engine_port"]:
+            raise RuntimeError(f"context has no separate guarded server (missing: {missing}); start the bench again")
+        cls.token_t = cls.probe(cls.T, "make_api_token")
+
+    @classmethod
+    def guarded(cls, method, path, host, internal=True, headers=None, **kwargs):
+        headers = dict(headers or {}, **({"X-Internal-Token": cls.ctx["internal_token"]} if internal else {}))
+        return cls.http(method, path, host, headers=headers, port=cls.ctx["guarded_port"], **kwargs)
+
+    def check_worker_routes(self, site, sid, worker):
+        """Every RQ Worker route: the guard's plain 404 on the guarded server, the engine's own answer without it."""
+        routes = sec021_worker_list_routes() + sec021_worker_count_routes() + sec021_worker_by_id_routes(worker)
+        for label, path in routes:
+            with self.subTest(site=site, route=label, guard="off"):  # control: the next assertion can tell them apart
+                self.assertNotEqual(self.http("GET", path, site, sid=sid)[:2], SEC021_NEUTRAL_REFUSAL)
+        for label, path in [*routes, *self.HEALTH_REPORT]:
+            for internal in (True, False):
+                with self.subTest(site=site, route=label, guard="on", internal_token=internal):
+                    self.assertEqual(self.guarded("GET", path, site, internal, sid=sid)[:2], SEC021_NEUTRAL_REFUSAL)
+
+    def test_no_worker_route_is_served_on_any_site(self):
+        # The operator's read of the shared workers (upstream class, bench CLI), so the by-id routes name a real one.
+        res = self.bench(self.A["site"], "execute", PrefixTwinWorkerLeak.UPSTREAM_LIST, "--kwargs", repr({"args": {}}))
+        rows = [json.loads(line) for line in res.stdout.splitlines() if line.startswith("[")]
+        self.assertTrue(rows and rows[-1], f"positive control failed: no worker on the bench: {res.stderr[-2000:]}")
+        for tenant, sid in ((self.A, self.sid_a), (self.B, self.sid_b), (self.T, self.sid_t)):
+            self.check_worker_routes(tenant["site"], sid, rows[-1][0]["name"])
+
+    def test_no_background_job_route_is_served_on_any_site(self):
+        """The RQ Job tables of the guard-off tests above, as test_10 sends them on the single-site bench. Nothing is
+        sent to the unguarded server: some of these delete or stop jobs. The worker test holds the guard-off control."""
+        failed = [["RQ Job", "status", "=", "failed"]]
+        reads = [*sec021_list_routes(failed), *sec021_more_list_routes(failed), *sec021_count_routes(failed)]
+        for tenant, sid in ((self.A, self.sid_a), (self.B, self.sid_b), (self.T, self.sid_t)):
+            job_id = f"{self.T['site']}::sec021-guard-on"
+            routes = [("GET", path, None) for _, path in reads]
+            routes += [(verb, path, form) for _, verb, path, form in
+                       [*sec021_by_id_routes(job_id), *sec021_more_by_id_routes(job_id)]]
+            routes += [("POST", path, form) for path, form in SEC021_CLEANUP_REFUSED + SEC021_CLEANUP_SUPPORTED]
+            for verb, path, form in routes:
+                for internal in (True, False):
+                    with self.subTest(site=tenant["site"], verb=verb, path=path, internal_token=internal):
+                        resp = self.guarded(
+                            verb, path, tenant["site"], internal, sid=sid, body=None if form is None else urlencode(form),
+                            headers={} if form is None else {"Content-Type": "application/x-www-form-urlencoded"})
+                        self.assertEqual(resp[:2], SEC021_NEUTRAL_REFUSAL)
+
+    def test_the_guard_serves_each_site_its_own_data_only(self):
+        """Positive control (an allowed route answers on all three sites) and tenant isolation behind the guard."""
+        json_type = {"Content-Type": "application/json"}
+
+        def policies(host, token, internal=True):
+            return self.guarded("POST", self.POLICIES, host, internal, headers=json_type, body="{}", token=token)
+
+        tokens = {self.A["site"]: self.token_a, self.B["site"]: self.token_b, self.T["site"]: self.token_t}
+        for host, token in tokens.items():
+            with self.subTest(host=host, caller="own"):
+                own = policies(host, token)
+                self.assertEqual(own[0], 200, own[1][:300])
+                self.assertEqual(self.mark_b.encode() in own[1], host == self.B["site"], "B's canary policy")
+                self.assertEqual(policies(host, token, internal=False)[:2], SEC021_NEUTRAL_REFUSAL)
+            for caller, foreign in tokens.items():
+                if caller != host:
+                    with self.subTest(host=host, caller=caller):
+                        resp = policies(host, foreign)
+                        self.assert_refused(resp, f"token of {caller} on {host}")
+                        self.assert_no_leak(resp, self.mark_b, f"token of {caller} on {host}")
+
+    def test_login_is_not_served(self):
+        for tenant in (self.A, self.B, self.T):
+            with self.subTest(site=tenant["site"]):
+                body = urlencode({"usr": "Administrator", "pwd": tenant["admin_password"]})
+                resp = self.guarded("POST", "/api/method/login", tenant["site"], body=body,
+                                    headers={"Content-Type": "application/x-www-form-urlencoded"})
+                self.assertEqual(resp[:2], SEC021_NEUTRAL_REFUSAL)
 
 
 if __name__ == "__main__":

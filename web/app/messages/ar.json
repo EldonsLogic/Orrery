@@ -1373,11 +1373,12 @@
         "deny": "مرفوض"
       },
       "actions": {
-        "support.request": "طلب وصول",
-        "support.approve": "محاولة اعتماد",
-        "support.granted": "تم منح الوصول",
-        "support.revoke": "تم إلغاء الوصول",
-        "support.access": "فحص الوصول إلى المستأجر"
+        "support_request": "طلب وصول",
+        "support_approve": "محاولة اعتماد",
+        "support_granted": "تم منح الوصول",
+        "support_revoke": "تم إلغاء الوصول",
+        "support_access": "فحص الوصول إلى المستأجر",
+        "unknown": "إجراء آخر ({code})"
       }
     },
     "viewAudit": {

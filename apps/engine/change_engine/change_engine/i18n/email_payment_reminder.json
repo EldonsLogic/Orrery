@@ -13,8 +13,8 @@
       "reviewed": false
     },
     "intro": {
-      "en": "This is a reminder that an amount is still open on the invoice below.",
-      "ar": "نود تذكيركم بوجود مبلغ متبقٍ على الفاتورة المبينة أدناه.",
+      "en": "Our records show an open amount on the invoice below.",
+      "ar": "تُظهر سجلاتنا وجود مبلغ متبقٍ على الفاتورة المبينة أدناه.",
       "reviewed": false
     },
     "invoice_number": {

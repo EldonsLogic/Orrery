@@ -1,5 +1,5 @@
-"""The quote, payment-receipt and payment-reminder emails (ERP-017). Layouts only: input checks, escaping, branding,
-pinning and the engine-name scan are those of ``branded_emails.py``.
+"""The quote, payment-receipt and payment-reminder emails (ERP-017). Layouts only: input checks,
+escaping, branding, pinning and the engine-name scan are those of ``branded_emails.py``.
 
 Renders only; nothing sends these. Each value is passed in as the document states it, and nothing
 is computed. A quote is not an invoice or a tax document, and its copy says so. A receipt states
@@ -9,11 +9,13 @@ a zero open amount is refused.
 
 The renderer cannot see the document and has no clock, so the caller must:
 - pass an issued quotation, or a submitted and not cancelled incoming payment;
-- pass as ``amount`` the document's grand total including tax (for a receipt, the amount of the
-  payment), in the document's ``currency``;
+- for a quote, pass as ``amount`` the grand total including tax, in the quote's ``currency``;
+- for a receipt, pass as ``amount`` the amount of the payment, in the payment's ``currency``;
 - for a reminder, pass the posted ledger's open amount of a submitted, not cancelled invoice,
-  never the invoice total;
-- pass as ``quote_number`` or ``receipt_number`` that document's own number, never other text;
+  never the invoice total, with ``currency`` taken from that same open balance (it may not be the
+  invoice's currency);
+- pass as ``quote_number``, ``receipt_number`` or ``invoice_number`` that document's own number,
+  never other text;
 - refuse a ``payment_date`` in the future.
 """
 

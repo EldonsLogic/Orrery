@@ -37,3 +37,15 @@ Unknown.
 
 ## Next step
 ERP-017 slice 3: sending, after ADR-0081 and the contract change.
+
+## Fix round 1
+Claude Sonnet 5.5 (implementation sub-agent, no sub-agents of its own), after the Claude Opus 5.5 round-1 review of #887 at a1f78694: APPROVE, 5 new Low and 1 known Low. All six fixed.
+- Caller rules (docstring, ERP-017 plan row): the reminder's `currency` comes from the same balance as its open amount; the grand-total rule is now for the quote only; `invoice_number` must be the invoice's own number.
+- Copy: the intro now reads "Our records show an open amount on the invoice below." in both languages (Arabic `reviewed: false`); version 1 hashes of the reminder re-pinned (unmerged). The other templates' copy and hashes are unchanged.
+- Tests: the reminder's own review flags, unsafe copy, engine scan with SVG logo, slot named in a refusal and 64-character number; "still" and "unpaid" (and the Arabic equivalents) refused in the copy; the hash-recheck test covers all four templates.
+- Docstring first line wrapped.
+- Also touched: tests/test_erp_017_branded_emails.py (hash-recheck test only) and docs/PLAN.md (ERP-017 row only).
+
+For the sending slice: `amount` and `currency` of a reminder must come from the same posted-ledger open balance. Its currency may not be the invoice's.
+
+Results: the two ERP-017 test files, 67 tests, OK. In a scratch copy, 12 broken guards were each caught by the new or widened tests; the unchanged control passed. Not run: the other files on the CI line, the full suite.

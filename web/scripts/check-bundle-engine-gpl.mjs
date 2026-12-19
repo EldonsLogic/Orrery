@@ -7,6 +7,8 @@
 // It also checks the package names in pnpm-lock.yaml, since minifying can drop a package's name from a bundle.
 // Usage: node scripts/check-bundle-engine-gpl.mjs [bundleDir ...]
 // With no arguments it fails if a required bundle dir is missing; mobile and desktop are scanned once they exist.
+// No mobile or desktop app exists yet, so with no arguments it also fails if one appears anywhere in the repo
+// (ADR-0074 decision 3c). Whoever adds one builds its bundle in CI, scans it here and replaces that assertion.
 // In a source-shipped package, test files and node_modules are not the bundle, and declared npm dependencies
 // fail the check because nothing here scans them.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,6 +24,27 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const SOURCE_DIRS = ['public', 'storefront'];
 export const REQUIRED_DIRS = ['app/out', 'marketing/out', ...SOURCE_DIRS];
 const OPTIONAL_DIRS = ['../mobile/dist', '../desktop/dist'];
+
+const APP_FILE = /^(capacitor\.config\.(ts|js|json)|tauri\.conf\.json5?|pubspec\.yaml|AndroidManifest\.xml|electron-builder\.(ya?ml|json5?)|.*\.xcodeproj)$/;
+const APP_DEP = /^(react-native|expo|electron|cordova(-.*)?|nativescript|@nativescript\/.*|@capacitor\/.*|@tauri-apps\/.*)$/;
+const NOT_OURS = /^(node_modules|\.git|\.claude|\.next|\.venv|out|dist)$/;
+
+export function findApps(root, dir = root) {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (NOT_OURS.test(e.name)) continue;
+    const p = join(dir, e.name);
+    let marker = APP_FILE.test(e.name) ? e.name : undefined;
+    if (e.name === 'package.json') {
+      const pkg = JSON.parse(readFileSync(p, 'utf8'));
+      marker = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).find((n) => APP_DEP.test(n));
+    }
+    if (marker) {
+      out.push({ file: relative(root, p).replaceAll('\\', '/'), rule: 'unscanned-app', msg: `mobile or desktop app (${marker}) whose bundle is not scanned` });
+    } else if (e.isDirectory()) out.push(...findApps(root, p));
+  }
+  return out;
+}
 
 export function scanName(rel) {
   return ENGINE.test(rel) ? [{ file: rel, rule: 'engine-name', msg: 'engine package or file name in a shipped bundle' }] : [];
@@ -98,6 +121,10 @@ export function main(argv, cwd = resolve(dirname(fileURLToPath(import.meta.url))
     for (const h of hits) console.error(`${lock}:${h.line} [${h.rule}] engine package in the lockfile`);
     bad += hits.length;
     console.log(`checked ${lock}: ${hits.length} violation(s)`);
+    const apps = findApps(resolve(cwd, '..'));
+    for (const h of apps) console.error(`${h.file} [${h.rule}] ${h.msg}`);
+    bad += apps.length;
+    console.log(`checked for mobile and desktop apps: ${apps.length} violation(s)`);
   }
   for (const d of dirs) {
     const hits = scanDir(d, { source: sources.includes(d) });

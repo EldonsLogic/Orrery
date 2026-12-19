@@ -129,13 +129,13 @@ class TestGregorian(unittest.TestCase):
         self.assertEqual(fiscal_year_containing(s, date(2028, 3, 1)).start, date(2028, 3, 1))
 
     def test_29_february_start_refused(self) -> None:
-        with self.assertRaises(CalendarSettingsError) as ctx:
+        with self.assertRaises(OverrideRejectedError) as ctx:
             resolve("QA", {"fiscalYear": {"startMonth": 2, "startDay": 29}})
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
     def test_dates_that_never_exist_refused(self) -> None:
         for month, day in ((2, 30), (2, 31), (4, 31), (6, 31), (9, 31), (11, 31)):
-            with self.subTest(month=month, day=day), self.assertRaises(CalendarSettingsError) as ctx:
+            with self.subTest(month=month, day=day), self.assertRaises(OverrideRejectedError) as ctx:
                 resolve("SA", {"fiscalYear": {"startMonth": month, "startDay": day}})
             self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
@@ -182,7 +182,7 @@ class TestHijri(unittest.TestCase):
     def test_day_30_start_refused_when_settings_are_built(self) -> None:
         # Partner decision 2026-12-10 ("refuse at save"): Rabi al-Awwal (month 3) has 30 days in 1446 and 1447 but 29
         # in 1448 (pinned table), so a 30 Rabi al-Awwal start is refused up front, not at the first 29-day year.
-        with self.assertRaises(CalendarSettingsError) as ctx:
+        with self.assertRaises(OverrideRejectedError) as ctx:
             resolve("SA", hijri_fy(3, 30))
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
@@ -200,8 +200,8 @@ class TestHijri(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
     def test_day_31_refused_when_settings_are_built(self) -> None:
-        # The framework accepts any day 1..31; no Umm al-Qura month has 31 days, so it is refused up front.
-        with self.assertRaises(CalendarSettingsError) as ctx:
+        # No Umm al-Qura month has 31 days, so it is refused up front.
+        with self.assertRaises(OverrideRejectedError) as ctx:
             resolve("SA", hijri_fy(1, 31))
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
@@ -222,11 +222,12 @@ class TestHijriDay30(unittest.TestCase):
     def test_day_30_refused_for_every_month_through_every_entry_point(self) -> None:
         for m in range(1, 13):
             with self.subTest(month=m, entry="resolve_fiscal_year_settings"), \
-                    self.assertRaises(CalendarSettingsError) as ctx:
+                    self.assertRaises(OverrideRejectedError) as ctx:
                 resolve("SA", hijri_fy(m, 30))
             self.assertEqual(ctx.exception.code, "start_date_not_exist")
-            # The framework itself accepts day 30; the refusal is this module's.
-            pack = resolve_country_pack("SA", PACKS_DIR, hijri_fy(m, 30), version="0.1.0", environment="test")
+            # The framework refuses day 30 first; a resolved pack changed afterwards is still refused here.
+            pack = resolve_country_pack("SA", PACKS_DIR, hijri_fy(m, 29), version="0.1.0", environment="test")
+            pack["locale"]["fiscalYear"]["startDay"] = 30
             with self.subTest(month=m, entry="fiscal_year_settings_from_pack"), \
                     self.assertRaises(CalendarSettingsError) as ctx:
                 fiscal_year_settings_from_pack(pack, hijri_fy(m, 30))
@@ -254,15 +255,44 @@ class TestHijriDay30(unittest.TestCase):
         settings(start_month=4, start_day=30)  # direct construction too
 
 
+class TestFrameworkAndModuleAgree(unittest.TestCase):
+    """The two settings checks live in the framework; this module keeps its own for hand-built input."""
+
+    def test_same_starts_accepted_by_both(self) -> None:
+        pack = resolve_country_pack("SA", PACKS_DIR, None, version="0.1.0", environment="test")
+        for year_type in ("gregorian", "hijri"):
+            for month in range(1, 13):
+                for day in range(1, 32):
+                    company = {"fiscalYear": {"type": year_type, "startMonth": month, "startDay": day}}
+                    codes = []
+                    for call in (lambda: resolve("SA", company),
+                                 lambda: fiscal_year_settings_from_pack(
+                                     {**pack, "locale": {**pack["locale"], **company}}, company)):
+                        try:
+                            call()
+                            codes.append(None)
+                        except (OverrideRejectedError, CalendarSettingsError) as exc:
+                            codes.append(exc.code)
+                    with self.subTest(company=company):
+                        self.assertEqual(codes[0], codes[1])
+
+    def test_module_refuses_a_hijri_start_the_company_did_not_choose(self) -> None:
+        pack = resolve_country_pack("SA", PACKS_DIR, hijri_fy(1, 1), version="0.1.0", environment="test")
+        for partial in ({}, {"startMonth": 1}, {"startDay": 1}):
+            with self.subTest(partial=partial), self.assertRaises(CalendarSettingsError) as ctx:
+                fiscal_year_settings_from_pack(pack, {"fiscalYear": {"type": "hijri", **partial}})
+            self.assertEqual(ctx.exception.code, "hijri_start_not_explicit")
+
+
 class TestHijriRefusals(unittest.TestCase):
     def test_type_only_inherits_the_pack_start_and_is_refused(self) -> None:
-        with self.assertRaises(CalendarSettingsError) as ctx:
+        with self.assertRaises(OverrideRejectedError) as ctx:
             resolve("SA", {"fiscalYear": {"type": "hijri"}})
         self.assertEqual(ctx.exception.code, "hijri_start_not_explicit")
 
     def test_month_or_day_only_is_refused(self) -> None:
         for partial in ({"startMonth": 9}, {"startDay": 1}):
-            with self.subTest(partial=partial), self.assertRaises(CalendarSettingsError) as ctx:
+            with self.subTest(partial=partial), self.assertRaises(OverrideRejectedError) as ctx:
                 resolve("SA", {"fiscalYear": {"type": "hijri", **partial}})
             self.assertEqual(ctx.exception.code, "hijri_start_not_explicit")
 
@@ -308,7 +338,7 @@ class TestOverrideShapes(unittest.TestCase):
             ("SA", {"fiscalYear": {"startMonth": 7, "startDay": 1}, "fiscalYear.type": "hijri"}),
         )
         for cc, overrides in cases:
-            with self.subTest(overrides=overrides), self.assertRaises(CalendarSettingsError) as ctx:
+            with self.subTest(overrides=overrides), self.assertRaises(OverrideRejectedError) as ctx:
                 resolve(cc, overrides)
             self.assertEqual(ctx.exception.code, "invalid_locale_keys")
 
@@ -436,9 +466,9 @@ class TestSource(unittest.TestCase):
 
     def test_no_lunar_or_calendar_arithmetic_constants(self) -> None:
         # The CMP-023 scan (test_company_calendar.py, TestSource) reads only settings.py, so this file is scanned
-        # here. Month lengths, year lengths and leap rules come from the library; the extra literals are the Q-145
-        # floor and the largest Hijri start day, 29 (checked against the table in TestHijri).
-        allowed = {0, 1, MIN_HIJRI_YEAR, HIJRI_START_MAX_DAY}
+        # here. Month lengths, year lengths and leap rules come from the library; the extra literal is the Q-145
+        # floor. The largest Hijri start day comes from the country pack loader (checked against the table in TestHijri).
+        allowed = {0, 1, MIN_HIJRI_YEAR}
         self.assertEqual(literal_numbers(self.SOURCE.read_text(encoding="utf-8")) - allowed, set())
         self.assertEqual(literal_numbers("a = 29\nb = 354.37\nc = True\nd = 1"), {29, 354.37, 1})  # the scan works
 

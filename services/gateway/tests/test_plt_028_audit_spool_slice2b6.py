@@ -120,6 +120,40 @@ class AlertTests(Case):
         self.waiting7.release()
         self.assert_alerts(s, 1400.0)
 
+    def test_a_start_call_that_was_given_up_is_not_named_when_it_fails_later(self) -> None:
+        """PR #890 L1: the start call of step 5 hangs; the deferred one passes, and step 7 has no answer. Then the old
+        call raises: the alerts of step 7 name their own failure, not that one."""
+        class LateStep5Error(Exception):
+            pass
+
+        fake, release, returned = FakeAuditStore(list_down=True), threading.Event(), threading.Event()
+        entered = threading.Event()
+        self.addCleanup(release.set)
+
+        def hang() -> None:
+            fake.on_call = lambda: None  # only the first call
+            entered.set()
+            release.wait(step7.WAIT)
+            raise LateStep5Error
+
+        def give_up(done: threading.Event, seconds: float) -> bool:
+            real_set = done.set
+            done.set = lambda: (real_set(), returned.set())
+            return False
+
+        fake.on_call = hang
+        with mock.patch.object(store_module, "_wait", give_up):
+            s = self.start(store=fake)
+        self.assertTrue(entered.wait(step7.WAIT))
+        self.retry(ends=True)
+        self.get(self.waiting7)
+        self.waiting7.release()
+        self.assertFalse(returned.is_set())
+        release.set()
+        self.assertTrue(returned.wait(step7.WAIT))
+        self.assert_undecided(s)
+        self.assert_alerts(s, 1000.0)
+
     def test_a_rerun_after_tx11_without_an_answer_is_not_silent(self) -> None:
         """Eldon's Low 1: write-through stays stopped until the rerun has an answer, so each rerun has its alerts, also
         while the store hangs; and nothing is sent once there is an answer, or when nothing is left to decide."""

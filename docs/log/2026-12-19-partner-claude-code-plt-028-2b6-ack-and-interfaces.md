@@ -26,3 +26,13 @@ Unknown.
 
 ## Next step
 PLT-028 slice 2b-6b: the read calls of section 6, public `fail_closed`, and the WAL truncation. Then 2b-6c: TX5 with the memory of used ids and keys, after the answer.
+
+## Round 1 of PR #890 (2026-12-20)
+Review: Claude Sonnet 5.5 at c183e7c2, no Blocker or High, one Medium, four Low. Fixes: Claude Opus 5.5.
+- M1: README 17 and Q-614 now state, as a requirement on the store that is not built, that it closes an open intent only on the outcome of a write or a `reconcile` record.
+- L1 (spool/store.py): a start call that was given up after 2 s records no failure any more, so an alert of step 7 cannot name an old failure of step 5. New test in slice2b6.
+- L2: README 17 says what path R does with an id that is already in the file. No code: a check for `reconcile` ids only would replace a page with a count.
+- L3: Q-925, how a used id or key id stays refused after pruning and a restart. The partner was asked and has not answered; Eldon must agree.
+- L4 (slice2b5_tx11): each refused call must give exactly one platform event.
+- README 1: a missing id that the file knows as a read or under another tenant is announced `accepted` and then `failed`.
+- Tests: the ten `test_plt_028_*` suites, one at a time: 284 passed.

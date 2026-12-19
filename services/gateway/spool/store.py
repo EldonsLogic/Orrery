@@ -103,18 +103,23 @@ class StoreComparison:
                     self._start_failed("step5", exc)
 
     def _ask_at_start(self, call: Callable[[], Any]) -> list[Any]:
-        """The answer, or nothing if the store raised or took over 2 s."""
-        done, answers = threading.Event(), []
+        """The answer, or nothing if the store raised or took over 2 s. Only this thread records why, and only in time: a
+        call that was given up may fail much later, when the alerts are about another question."""
+        done, answers, failures = threading.Event(), [], []
 
         def ask() -> None:
             try:
                 answers.append(call())
             except BaseException as exc:  # noqa: BLE001 - whatever the adapter raises, the store did not answer
-                self._store_failure = type(exc).__name__
+                failures.append(type(exc).__name__)
             done.set()
 
         threading.Thread(target=ask, name=f"spool-store-start-{self.stream}", daemon=True).start()
-        return list(answers) if _wait(done, STORE_START_TIMEOUT_SECONDS) else []
+        if not _wait(done, STORE_START_TIMEOUT_SECONDS):
+            return []
+        if failures:
+            self._store_failure = failures[0]
+        return answers
 
     def _run_step5(self) -> None:
         """A thread of its own: a store that hangs must not hold up the flusher."""

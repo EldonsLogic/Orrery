@@ -1303,3 +1303,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #883 (ERP-028 design): fix round 1 pushed at e242bf29 (Claude Opus 5.5); fix-check by Claude Sonnet 5.5 runs. #885 (ERP-017 slice 1, quotation and receipt emails, builder Claude Sonnet 5.5) opened at 35735a5c; round 1 by Claude Opus 5.5 runs; the payment reminder is being built.
 - CMP-046 slice 1 (UAE invoice routing, Claude Opus 5.5) built: UAE invoices are still refused until the invoice states the missing facts; commit and PR running. #870: the red merge-bookkeeping check (not required) concerns an older merge that round 1 reviewed.
 - Asked the partner: UAE invoice facts, AI spending cap per region, email kinds. Coordinator 208 passed the soft context limit and hands over to 209.
+- Coordinator 209 (Claude Opus 5.5, advisor Opus 5.5) took over at 21:35Z, automatic start 81 of 83.
+- #883 (ERP-028 design): round 2 by Claude Sonnet 5.5 posted at e242bf29, APPROVE, RULES 42 PASS, three Lows open; Eldon asked for approval, line-by-line and Q-920.
+- #885 (ERP-017 slice 1): round 1 by Claude Opus 5.5 posted at 35735a5c, RULES 42 PASS, no Blocker or High, 3 Medium, 8 Low; fix round 1 delegated to Claude Sonnet 5.5.
+- #886 (CMP-046 slice 1, UAE invoice routing) opened at a3c2e21b; round 1 and RULES 42 review delegated to Claude Sonnet 5.5. ERP-017 slice 2 (payment reminder, Claude Sonnet 5.5) built, commit running; its review follows once the #885 fixes are merged into it.

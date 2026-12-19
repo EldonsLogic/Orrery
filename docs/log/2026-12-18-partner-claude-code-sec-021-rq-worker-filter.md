@@ -73,5 +73,6 @@ Eldon's review of head `b72394cb` (CHANGES_REQUESTED, review by Claude Sonnet 5.
 - `test_sec_021_rq_worker_scope.py` and `test_sec_004_live_helpers.py` with pytest: 55 passed, 134 subtests passed.
 - The tests.yml "deploy-path durability" step that includes the new file, with its pinned dependencies: 337 passed.
 - Mutation checks, each caught: the old controller, no `get_count` override, by-id calling upstream, list without the site check, and the route guard allowing RQ Worker.
-@@LIVE@@
+- Live isolation suite, local throwaway stack (`run_isolation_suite.py --project sec004-c188fix3 --port 18463`), on the final code of this round: 35 tests, OK, no skip or expected failure, stack torn down. Two earlier runs this round: the first was cut by a server restart and gave no result; the second completed with 35 OK, before the `reportview.get_list` route was added.
 - `check_repo_hygiene.py`: OK. `check_docs.py`: 0 errors, 1 old warning in an Eldon log from 2026-12-07.
+- Advisor calls this round: 2 (one before the approach, one before done). The frappe version in the live stack was not read from it, so it is UNVERIFIED (the pin manifest says 15.131.0).

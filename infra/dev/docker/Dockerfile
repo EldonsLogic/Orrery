@@ -1,10 +1,16 @@
+# check=skip=InvalidDefaultArgInFrom
 # Development engine image for the platform (ERP-001)
 # Extends official Frappe ERPNext v15 with pinned Frappe HRMS and change_engine
-# ERP-040: the pins live in engine-pins.json. The FROM digest is the one copy of a pin here,
-# because the licence gate (QA-028) refuses a FROM built from a variable;
-# tests/test_erp_040_pin_manifest.py fails when it differs from the manifest.
+# ERP-040: the pins live in engine-pins.json, the base image digest included. Compose passes it from there;
+# a plain `docker build` must pass --build-arg ENGINE_BASE_IMAGE. Never give this ARG a default: without a
+# value the build stops, and the licence gate (QA-028) refuses one. The gate resolves the FROM from the manifest.
+ARG ENGINE_BASE_IMAGE
+FROM ${ENGINE_BASE_IMAGE} AS bench
 
-FROM frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883 AS bench
+# First step on the base: refuse a build argument that is not the manifest's digest-pinned value.
+ARG ENGINE_BASE_IMAGE
+COPY --chown=1000:0 engine-pins.json /home/frappe/engine-pins.json
+RUN python -c 'import json, os, re, sys; pin = json.load(open("/home/frappe/engine-pins.json"))["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]; sys.exit(None if os.environ.get("ENGINE_BASE_IMAGE") == pin and re.fullmatch("[^@]+@sha256:[0-9a-f]{64}", pin) else "ENGINE_BASE_IMAGE is not the digest pinned in engine-pins.json")'
 
 # INF-006: take the Debian security fixes released after the base image was built, so the image scan
 # (.github/workflows/engine-image-vulnerabilities.yml) sees no OS finding that already has a fix. This makes
@@ -30,7 +36,6 @@ ENV PATH="/home/frappe/frappe-bench/env/bin:${PATH}"
 
 # Clone Frappe HRMS at the tag pinned in the manifest, check the pinned commit and
 # install into the bench virtualenv in editable mode. A missing pin stops the build.
-COPY --chown=1000:0 engine-pins.json /home/frappe/engine-pins.json
 RUN hrms_pin="$(python -c 'import json; pin = json.load(open("/home/frappe/engine-pins.json"))["x-pins"]["apps"]["hrms"]; print(pin["version"], pin["commit"])')" && \
     git clone --depth 1 --branch "v${hrms_pin% *}" https://github.com/frappe/hrms.git /home/frappe/frappe-bench/apps/hrms && \
     actual_commit="$(git -C /home/frappe/frappe-bench/apps/hrms rev-parse HEAD)" && \

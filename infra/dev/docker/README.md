@@ -41,15 +41,18 @@ Every site the runner provisions gets the index sync of `scripts/provision_tenan
 
 ## 2. Pinned Version Set
 
-[engine-pins.json](engine-pins.json) is the one place the versions, commits and image digests are written (ERP-040). Compose takes the database and cache images from it, the Dockerfile reads the HRMS tag and commit from it, and `verify_dev_bench.py` checks the running bench against it. The one copy outside it is the base image digest on the Dockerfile's `FROM` line, because the licence gate needs a literal there; `tests/test_erp_040_pin_manifest.py` fails when the two differ.
+[engine-pins.json](engine-pins.json) is the one place the versions, commits and image digests are written (ERP-040). Compose takes the database and cache images and the engine's base image (build argument `ENGINE_BASE_IMAGE`) from it, the Dockerfile reads the HRMS tag and commit from it, and `verify_dev_bench.py` checks the running bench against it. The `FROM` line has no default: a build without the argument stops, and the first build step refuses a value that differs from the manifest. The licence gate resolves the `FROM` from the manifest too. A build without Compose passes the value itself:
+```bash
+docker build --build-arg "ENGINE_BASE_IMAGE=$(jq -er .services.engine.build.args.ENGINE_BASE_IMAGE infra/dev/docker/engine-pins.json)" infra/dev/docker
+```
 
 | Component | Pinned in the manifest as | What the verifier checks | Licence | Role |
 |---|---|---|---|---|
-| **Frappe Framework** | version, commit, source tree; inside `base_image` | version and source tree of that commit | MIT | Framework and document metadata |
-| **ERPNext** | version, commit, source tree; inside `base_image` | version and source tree of that commit | GNU GPL v3.0 | Core trading and accounting modules |
+| **Frappe Framework** | version, commit, source tree; inside the base image | version and source tree of that commit | MIT | Framework and document metadata |
+| **ERPNext** | version, commit, source tree; inside the base image | version and source tree of that commit | GNU GPL v3.0 | Core trading and accounting modules |
 | **Frappe HRMS** | version, commit (the build checks it too) | version and commit | GNU GPL v3.0 | HR skeleton |
 | **Change Engine** | version; source is `apps/engine/change_engine/` | version | Founder contribution | DDL plan gate, audited apply, runtime policies |
-| **Python, Node** | the versions `base_image` ships | exact version | PSF, MIT | Runtimes |
+| **Python, Node** | the versions the base image ships | exact version | PSF, MIT | Runtimes |
 | **MariaDB** | image tag and digest | server series of the image tag | GNU GPL v2.0 | Relational persistence |
 | **Redis** | image tag and digest | password required (not the version) | BSD-3-Clause source; counsel review pending | Cache and queue |
 

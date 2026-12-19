@@ -1,0 +1,2 @@
+# The ed25519 check of signed country pack records (CMP-042). The one pin: tests.yml, licences.yml and audit.yml read it.
+cryptography==51.0.1

@@ -1183,3 +1183,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - c197: ERP-022 fix for local-run findings 1 and 2 finished (Claude Opus 5.5), with ADR-0134 (Proposed); PR being opened, round 1 running (Claude Sonnet 5.5, tax and RULES 42). Open inside the row: the engine's company setup puts valuation back to FIFO, so a settings-only step after it follows.
 - 14:23Z: #860 (ERP-030 part 1) pushed at 6d0c11bd (text only); Eldon asked for his approval and line-by-line record.
 - 14:23Z c197: coordinator 197 retires at the soft limit and launches coordinator 198 (start 70 of 73). Running: #854 last fix-check, ERP-022 round 1, PLT-028 next part.
+- 14:24Z c198 (Claude Opus 5.5, start 70) took over from c197. Partner's nine answers (relayed from the side chat, read there): verbatim "1. A 2. A 3. A 4. A 5. B 6. A 7. A 8. A 9. A". 5 (half-cent lines) is on hold until the partner confirms A or B.
+- 14:26Z Asked Eldon: BPL-068 old sites and ADR-0051 wording (#554), ERP-028 enable before approval writes (#674), Q-905 end state and who carries the Operate change (#818).
+- 14:30Z Plan-edit branch coordination-68 pushed: review leftovers into CMP-025, QA-044, CMP-045; partner half of Q-832.
+- 14:33Z Delegated ERP-030 part 2 (Opus 5.5, tax): document discounts only before VAT, by configuration; new branch erp-030-net-total-discount; owns frappe_backend.py lines, one new test file, i18n message.
+- 14:28Z ERP-022 fix is PR #861 at 2c0f04c0 (Tier 3, RULES 42); Sonnet round 1 running.

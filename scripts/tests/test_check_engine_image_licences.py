@@ -53,7 +53,8 @@ REGISTER = """# Register
 | **Unidecode** | Latin letters | GPL v2 or later | Engine image only. |
 """
 
-GOOD_DOCKERFILE = """FROM frappe/erpnext@sha256:abc AS bench
+DIGEST = "@sha256:" + "a" * 64
+GOOD_DOCKERFILE = f"""FROM frappe/erpnext{DIGEST} AS bench
 RUN git clone --depth 1 --branch v15 https://github.com/frappe/hrms.git /bench/apps/hrms && \\
     pip install --no-cache-dir -e /bench/apps/hrms
 FROM bench AS development
@@ -102,7 +103,7 @@ class StaticDockerfileTests(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "OK"))
 
     def test_gpl_2_mariadb_layer_allowed(self):
-        code, out = run_check(dockerfile("FROM mariadb:11.4\n"))
+        code, out = run_check(dockerfile(f"FROM mariadb:11.4{DIGEST}\n"))
         self.assertEqual((code, out.strip()), (0, "OK"))
 
     def test_forbidden_app_by_clone_flagged(self):
@@ -157,7 +158,7 @@ class StaticDockerfileTests(unittest.TestCase):
         self.assertIn("names no known licence", out)
 
     def test_proprietary_allowed_only_for_own_change_engine(self):
-        code, out = run_check(dockerfile("FROM frappe/erpnext:v15\nRUN pip install -e /bench/apps/change_engine\n"))
+        code, out = run_check(dockerfile(f"FROM frappe/erpnext{DIGEST}\nRUN pip install -e /bench/apps/change_engine\n"))
         self.assertEqual((code, out.strip()), (0, "OK"))
 
     def test_apps_txt_next_to_the_build_is_read(self):
@@ -447,7 +448,7 @@ class ReviewRoundOneTests(unittest.TestCase):
                 self.assertIn("not a source recorded", out)
 
     def test_bare_app_name_still_needs_only_its_row(self):
-        code, out = run_check(dockerfile("FROM frappe/erpnext:v15\nRUN bench get-app hrms && bench install-app hrms\n"))
+        code, out = run_check(dockerfile(f"FROM frappe/erpnext{DIGEST}\nRUN bench get-app hrms && bench install-app hrms\n"))
         self.assertEqual((code, out.strip()), (0, "OK"))
 
     def test_free_text_gpl_with_a_permissive_word_fails(self):
@@ -466,10 +467,87 @@ class ReviewRoundOneTests(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "OK"))  # read as LGPL-3.0-or-later, which the row names
 
     def test_get_app_and_ssh_clone_of_the_recorded_source_pass(self):
-        src = ("FROM frappe/erpnext:v15\nRUN bench get-app --branch v15 https://github.com/frappe/hrms \\\n"
+        src = (f"FROM frappe/erpnext{DIGEST}\nRUN bench get-app --branch v15 https://github.com/frappe/hrms \\\n"
                " && git clone git@github.com:frappe/hrms.git /bench/apps/hrms\n")
         code, out = run_check(dockerfile(src))
         self.assertEqual((code, out.strip()), (0, "OK"))
+
+
+class BaseImageFromManifestTests(unittest.TestCase):
+    """ERP-040: the one variable FROM the gate accepts, and only with a digest from the manifest beside it."""
+
+    FROM = "ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE} AS bench\n"
+
+    def check(self, source, base=f"frappe/erpnext{DIGEST}", manifest=None, where="infra/dev/docker"):
+        files = dockerfile(source)
+        pins = {"services": {"engine": {"build": {"args": {"ENGINE_BASE_IMAGE": base}}}}}
+        files[f"{where}/engine-pins.json"] = json.dumps(pins) if manifest is None else manifest
+        return run_check(files)
+
+    def refused(self, *args, **kwargs):
+        code, out = self.check(*args, **kwargs)
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not resolve to a pinned digest", out)
+
+    def test_manifest_digest_resolves(self):
+        for source in (self.FROM, self.FROM.replace("${ENGINE_BASE_IMAGE}", "$ENGINE_BASE_IMAGE"),
+                       self.FROM + "ARG ENGINE_BASE_IMAGE\nFROM bench AS development\n"):
+            with self.subTest(source=source):
+                code, out = self.check(source)
+                self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_resolved_image_still_needs_its_register_row(self):
+        code, out = self.check(self.FROM, base=f"ubuntu{DIGEST}")
+        self.assertEqual(code, 1)
+        self.assertIn("image layer ubuntu has no row", out)
+
+    def test_manifest_value_that_is_not_a_pinned_digest_is_refused(self):
+        for base in ("frappe/erpnext:v15", "frappe/erpnext@sha256:abc", f"frappe/erpnext{DIGEST}0", DIGEST,
+                     f"frappe/erpnext{DIGEST}\n", f"${{X}}{DIGEST}", "", None, ["x"]):
+            with self.subTest(base=base):
+                self.refused(self.FROM, base=base)
+
+    def test_missing_or_broken_manifest_is_refused(self):
+        for manifest in ("{", "[]", "{}", '{"services": {"engine": {"build": {"args": {}}}}}'):
+            with self.subTest(manifest=manifest):
+                self.refused(self.FROM, manifest=manifest)
+        self.refused(self.FROM, where="infra/other")  # only the manifest beside the Dockerfile counts
+
+    def test_an_arg_that_could_set_the_value_is_refused(self):
+        for arg in ("ARG ENGINE_BASE_IMAGE=frappe/erpnext:v15", "ARG ENGINE_BASE_IMAGE=", 'ARG "ENGINE_BASE_IMAGE"=x',
+                    'ARG ENGINE_"BASE"_IMAGE=x', "ARG A=1 ENGINE_BASE_IMAGE=x", "arg\tENGINE_BASE_IMAGE=x",
+                    "ARG A=1 \\\n  ENGINE_BASE_IMAGE=x", "ARG A=ENGINE_BASE_IMAGE\nARG ${A}=x"):
+            with self.subTest(arg=arg):
+                self.refused(f"{arg}\n{self.FROM}")
+        self.refused(f"{self.FROM}ARG ENGINE_BASE_IMAGE=x\n")
+
+    def test_undeclared_partial_or_other_variables_are_refused(self):
+        for source in ("FROM ${ENGINE_BASE_IMAGE}\n",
+                       "FROM scratch\nARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}\n",
+                       "ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE:-frappe/erpnext:v15}\n",
+                       "ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}-slim\n",
+                       "ARG BASE\nFROM ${BASE}\n",
+                       "ARG DIGEST\nFROM frappe/erpnext@${DIGEST}\n"):
+            with self.subTest(source=source):
+                self.refused(source)
+
+    def test_literal_from_without_a_full_digest_is_refused(self):
+        for ref in ("frappe/erpnext", "frappe/erpnext:v15", "frappe/erpnext@sha256:abc"):
+            with self.subTest(ref=ref):
+                code, out = run_check(dockerfile(f"FROM {ref}\n"))
+                self.assertEqual(code, 1)
+                self.assertIn(f"FROM {ref} is not pinned as name@sha256:digest", out)
+
+    def test_inventory_reads_the_base_of_the_repo_dockerfile(self):
+        """The weekly licence job's inventory step takes its base image from the same resolver."""
+        from unittest import mock
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import engine_image_inventory as inventory
+        docker = ROOT / "infra/dev/docker"
+        pins = json.loads((docker / "engine-pins.json").read_text(encoding="utf-8"))
+        with mock.patch.object(inventory, "rootfs", return_value=["sha:1"]):
+            refs = inventory.layer_inventory("engine:t", docker / "Dockerfile")
+        self.assertEqual(refs, [pins["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]])
 
 
 class PreCommitTests(unittest.TestCase):

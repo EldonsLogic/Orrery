@@ -3,8 +3,11 @@
 
 Checks three kinds of input against docs/legal/licence-register.md and scripts/licence_policy.json (read only):
  1. Static, always run: every Dockerfile under infra/ and apps/engine/ (or --dockerfile FILE, repeatable).
-    * image layers: each FROM image (a later stage's own alias is skipped; ARG-built names fail closed) must
-      have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB.
+    * image layers: each FROM image (a later stage's own alias is skipped) must be pinned as name@sha256:digest
+      and have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB. The one variable accepted is
+      a whole `${ENGINE_BASE_IMAGE}` declared by a global ARG with no default (ERP-040): it is read from the
+      engine-pins.json beside the Dockerfile. Any other variable, a default, or a manifest without a pinned
+      value fails closed.
     * installed apps: `git clone`, `bench get-app`, `bench install-app` and `pip install ... /apps/<name>`
       name an app; each needs a register row. An apps.txt under those folders is read the same way.
  2. Runtime, when given (scripts/engine_image_inventory.py takes all three from a built image, and
@@ -36,7 +39,7 @@ Not covered: compose or base images outside a Dockerfile FROM, apt packages, fil
 and apps added by a script the Dockerfile only calls. A Dockerfile `pip install` line is read only for an
 `/apps/<name>` path: a named package or a git+ or other URL there passes the static scan (founder decision:
 static gate only; the image's real package inventory is the --pip input, QA-043). Lines are checked as
-written; build ARGs are not expanded.
+written; no other build ARG is expanded.
 Prints one line per problem and exits 1, or prints OK.
 Usage: check_engine_image_licences.py [--root DIR] [--dockerfile FILE]... [--apps FILE] [--pip FILE] [--layers FILE]
 """
@@ -322,10 +325,43 @@ def source_of(arg):
     return arg if re.search(r"[/:@]", arg) else None
 
 
-def dockerfile_items(text):
-    """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile."""
+BASE_ARG = "ENGINE_BASE_IMAGE"
+ENGINE_PINS = Path(__file__).resolve().parent.parent / "infra" / "dev" / "docker" / "engine-pins.json"
+PINNED = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")
+
+
+def manifest_base(pins):
+    """The digest-pinned ENGINE_BASE_IMAGE of one engine-pins.json, or None when it has no such value."""
+    try:
+        ref = json.loads(Path(pins).read_text(encoding="utf-8"))["services"]["engine"]["build"]["args"][BASE_ARG]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return ref if isinstance(ref, str) and PINNED.fullmatch(ref) else None
+
+
+def base_arg_is_required(lines):
+    """True when a global `ARG ENGINE_BASE_IMAGE` (before the first FROM) exists and no ARG line could set it:
+    each ARG that names it, quoted or not, must be that bare line, and none may use another variable."""
+    declared, seen_from = False, False
+    for _, line in lines:
+        word, rest = (line.strip().split(None, 1) + ["", ""])[:2]
+        seen_from = seen_from or word.upper() == "FROM"
+        if word.upper() != "ARG":
+            continue
+        if rest == BASE_ARG:
+            declared = declared or not seen_from
+        elif "$" in rest or BASE_ARG in re.sub(r"[\"'\\]", "", rest):
+            return False
+    return declared
+
+
+def dockerfile_items(text, pins=ENGINE_PINS):
+    """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile.
+
+    pins: the manifest a FROM ${ENGINE_BASE_IMAGE} is read from; a FROM that cannot be resolved keeps its `$`."""
     images, apps, bad, stages = [], [], [], set()
-    for n, line in logical_lines(text):
+    lines = logical_lines(text)
+    for n, line in lines:
         head = line.strip().split(None, 1)
         if not head:
             continue
@@ -336,7 +372,10 @@ def dockerfile_items(text):
                 bad.append((n, line.strip()[:60]))
                 continue
             if toks and toks[0] not in stages and toks[0].lower() != "scratch":
-                images.append((n, toks[0]))
+                ref = toks[0]
+                if ref in (f"${BASE_ARG}", f"${{{BASE_ARG}}}") and base_arg_is_required(lines):
+                    ref = manifest_base(pins) or ref
+                images.append((n, ref))
             if len(toks) >= 3 and toks[1].upper() == "AS":
                 stages.add(toks[2])
             continue
@@ -382,7 +421,8 @@ def image_identity(ref):
 
 def check_image(ref, where, rows, policy):
     if "$" in ref:
-        return [f"{where}: image {ref} is built from a variable and cannot be checked; fail closed"]
+        return [f"{where}: image {ref} is built from a variable that does not resolve to a pinned "
+                "digest in engine-pins.json and cannot be checked; fail closed"]
     name, ident = image_name(ref), image_identity(ref)
     forbidden, _ = find(rows, name)  # a forbidden basename fails under any registry or namespace
     if forbidden:
@@ -450,10 +490,12 @@ def main():
         except (OSError, UnicodeDecodeError) as err:
             problems.append(f"{rel(path)}: unreadable ({err.__class__.__name__}); fail closed")
             continue
-        images, apps, bad = dockerfile_items(text)
+        images, apps, bad = dockerfile_items(text, path.parent / ENGINE_PINS.name)
         problems += [f"{rel(path)}:{n}: FROM line cannot be parsed: {t}; fail closed" for n, t in bad]
         for n, ref in images:
             problems += check_image(ref, f"{rel(path)}:{n}", rows, policy)
+            if "$" not in ref and not PINNED.fullmatch(ref):
+                problems.append(f"{rel(path)}:{n}: FROM {ref} is not pinned as name@sha256:digest; fail closed")
         for n, name, source in sorted(set(apps), key=lambda a: (a[0], a[1], a[2] or "")):
             problems += check_named("app", name, f"{rel(path)}:{n}", rows, policy, source)
     for path in sorted(appfiles) + ([Path(args.apps)] if args.apps else []):

@@ -1,0 +1,28 @@
+# Session log: plt-028-2b6-ack-and-interfaces
+
+Date: 2026-12-19
+Author: partner
+Tool and model: claude-code, Claude Opus 5.5
+Plan IDs: PLT-028
+
+## Summary
+Audit spool slice 2b-6a, the first of three parts of slice 2b-6: the review points of PR #878 (bounds on what a page and the platform stream may hold, and alerts for every unanswered step 7), one test fix from the review of #874, and the rule that the outcome of a read never closes a write. Not wired into the gateway.
+
+## Files touched
+- services/gateway/spool/reconcile.py: bounded page of missing ids; an unusable list pages at once and says why; the reference is checked before a call is accepted; only known ids go to the platform stream; a read outcome closes no write
+- services/gateway/spool/store.py, spool.py: the clock of step 7 starts when step 5 passes, and again for each rerun after `reconcile_missing`
+- services/gateway/spool/stops.py: the end of a stop is paged after the writer lock is free
+- services/gateway/spool/writes.py, constants.py, rows.py: the `read_only` mark of a TX3 record and the two page limits (both provisional)
+- services/gateway/spool/README.md, __init__.py: conditions 1, 16 and 17 (new)
+- services/gateway/tests/test_plt_028_audit_spool_slice2b6.py: new; the other test_plt_028 suites: the killed process waits after SIGKILL, and three assertions made stricter
+- docs/open-questions.md: Q-921
+
+## Decisions
+- No ADR. Slice 2b-6 is split in three, because it is far over 400 changed lines.
+- TX5 (pruning) waits for the spec owner: the schema has no place to remember a used id or key after its row is pruned.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+PLT-028 slice 2b-6b: the read calls of section 6, public `fail_closed`, and the WAL truncation. Then 2b-6c: TX5 with the memory of used ids and keys, after the answer.

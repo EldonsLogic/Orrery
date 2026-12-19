@@ -141,7 +141,7 @@ class ReconcileMissingTests(Tx11Case):
             self.nothing_written(s, reference=reference)
         self.nothing_written(s, reference="x" * 4_096, error=BodyTooLarge)  # 1: refused, not cut
         self.nothing_written(s, reference="\ud800")
-        self.assertEqual(self.results()[-2:], [("accepted", ""), ("failed", "RecordRefused")])
+        self.assertEqual([r for r, _ in self.results()], ["refused"] * len(self.events))  # before it is accepted
         with self.assertRaises(RecordRefused):  # a later step 7 took it off the list after the call was accepted
             s._transaction("tx11", lambda conn: s._tx11(conn, ["gone"], "x"))
         s.close()
@@ -347,6 +347,7 @@ def _child(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     with base.roomy_volume():
         SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=base.FakeKeys(), environment="test",

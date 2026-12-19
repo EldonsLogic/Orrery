@@ -141,14 +141,22 @@ class StoreComparison:
     def _nothing_to_decide(self) -> bool:
         return self._stopping or self.state != STATE_SERVING or MISMATCH in self._ledger.stop_reasons
 
+    def _open_question(self) -> None:
+        """With the mutex held: step 7 is wanted from now on, with alerts of its own."""
+        self._undecided_since, self._store_failure = _monotonic(), "no answer"
+        self._undecided_sent.clear()
+
     def _alert_undecided(self) -> None:
         """4.4 step 5: alert after 60 s, page after 300 s, each once. Called by the flusher thread, which a hanging
         store does not hold up. Without a store the question stays open too. Step 7 has its own two, under the same
-        limits: until it is done nothing is forwarded either."""
-        if not self.waiting_store:
-            return
-        step = "reconcile" if self._compared else "store"
-        waited = _monotonic() - self._undecided_since
+        limits, counted from the pass of step 5; and again for each rerun after TX11, though `waiting_store` is over by
+        then, because `intents_missing` holds until that rerun has an answer."""
+        with self._ledger.mutex:
+            since = self._undecided_since
+            if since is None or self._nothing_to_decide():
+                return
+            step = "reconcile" if self._compared else "store"
+        waited = _monotonic() - since
         for after, event in ((STORE_ALERT_SECONDS, f"{step}_undecided_alert"),
                              (STORE_PAGE_SECONDS, f"{step}_undecided")):
             if waited >= after and event not in self._undecided_sent:
@@ -165,7 +173,11 @@ class StoreComparison:
             nonlocal why
             why = self._mismatch(conn, answer)
             if why is None:
-                self._ledger.on_commit(lambda: setattr(self, "_compared", True))
+                def settle() -> None:
+                    self._compared = True
+                    self._open_question()
+
+                self._ledger.on_commit(settle)
                 return
             self._call_hook("step5.before_marker")
             self._hold_stop(MISMATCH)

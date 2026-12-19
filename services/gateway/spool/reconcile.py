@@ -1,4 +1,4 @@
-"""PLT-028 slice 2b-5: recovery step 7 and TX11 (gateway-audit-spool.md 2.3, sections 3, 4.4, 4.8, 5.1 X and 6.8).
+"""PLT-028 slices 2b-5 and 2b-6a: recovery step 7 and TX11 (gateway-audit-spool.md 2.3: 3, 4.4, 4.8, 5.1 X, 6.8).
 
 Step 7 asks the store which write-through intents it still holds open, and looks for the outcome of each in this file.
 One without an outcome is missing: `intents_missing` stops write-through until an operator's `reconcile` record (TX11)
@@ -13,8 +13,11 @@ from typing import Any, Iterable, Mapping, Sequence
 import urllib.parse
 
 from . import rows
-from .constants import MISSING_AT_RECONCILE, STATE_SERVING, STATE_STARTING, STORE_RETRY_SECONDS
-from .errors import RecordRefused, SpoolError, SpoolNotServing, SpoolStartRefused, is_corrupt
+from .constants import (
+    BODY_MAX_BYTES, KEY_ID_MAX_BYTES, MALFORMED_PLACEHOLDER, MISSING_AT_RECONCILE, MISSING_PAGE_ID_CHARS,
+    MISSING_PAGE_IDS, READ_OUTCOME_FIELD, RECOVERY_SEQ_BOUND, STATE_SERVING, STATE_STARTING, STORE_RETRY_SECONDS,
+)
+from .errors import BodyTooLarge, RecordRefused, SpoolError, SpoolNotServing, SpoolStartRefused, is_corrupt
 from .recovery import _Fail, strict_text
 from .store import INTENTS_MISSING, MISMATCH, StoreOpenIntent
 
@@ -31,7 +34,12 @@ class PlatformOperator:
 
 
 class MalformedList(Exception):
-    """The store's list cannot be used: as no answer, so step 7 stays open and is asked again."""
+    """The store's list cannot be used: as no answer, so step 7 stays open and is asked again. The text is the check
+    that failed, never the store's own."""
+
+
+# In a canonical body these bytes are the field itself: inside a string value each quote has a backslash before it.
+_READ_OUTCOME = f'"{READ_OUTCOME_FIELD}":true'.encode()
 
 
 def missing_intents(listed: Iterable[Intent], local: Iterable[Intent], above_h0: Iterable[Intent],
@@ -42,13 +50,14 @@ def missing_intents(listed: Iterable[Intent], local: Iterable[Intent], above_h0:
 
 
 def read_local(conn: sqlite3.Connection, h0: int) -> tuple[set[Intent], set[Intent], set[Intent]]:
-    """The last three arguments of `missing_intents`, in one read transaction."""
+    """The last three arguments of `missing_intents`, in one read transaction. The outcome of a read (TX3) closes no
+    write: under an id that was used twice it would hide a write which the store holds open."""
     conn.execute("BEGIN")
     try:
         intents = conn.execute("SELECT audit_id, tenant_id, seq FROM records WHERE phase = 'intent' "
                                "UNION ALL SELECT audit_id, tenant_id, seq FROM open_intents").fetchall()
         closed = conn.execute("SELECT audit_id, tenant_id FROM records WHERE phase IN ('outcome', 'reconcile') "
-                              "AND audit_class = 'write_through'").fetchall()
+                              "AND audit_class = 'write_through' AND instr(body, ?) = 0", (_READ_OUTCOME,)).fetchall()
     finally:
         conn.execute("ROLLBACK")
     return ({(a, t) for a, t, seq in intents if seq <= h0}, {(a, t) for a, t, seq in intents if seq > h0}, set(closed))
@@ -81,6 +90,8 @@ class Reconcile:
         """Run it again, after TX11. Never in the operator's thread: the store may hang."""
         with self._ledger.mutex:
             self._step7_wanted += 1
+            if self._undecided_since is None:
+                self._open_question()
             if self._deferred_running:
                 return
             self._deferred_running = True
@@ -92,7 +103,7 @@ class Reconcile:
             failed = not self._step7(STATE_SERVING)
             with self._ledger.mutex:
                 if not failed and wanted == self._step7_wanted:  # else TX11 committed after this run read the file
-                    self._deferred_running = False
+                    self._deferred_running, self._undecided_since = False, None
                     return
 
     def _step7_wait(self, seconds: float) -> bool:
@@ -110,6 +121,9 @@ class Reconcile:
                 listed = self._ask_open_intents(allow)
             except BaseException as exc:  # noqa: BLE001 - whatever the adapter raises, the store did not answer
                 self._store_failure = type(exc).__name__
+                if isinstance(exc, MalformedList) and str(exc) not in self._undecided_sent:
+                    self._undecided_sent.add(str(exc))  # at once: unlike an outage it may never end by itself
+                    self._page("reconcile_list_unusable", f"{self.stream}: {exc}")
                 return False
             if listed is None:
                 return False
@@ -145,19 +159,23 @@ class Reconcile:
 
     def _checked_list(self, answer: Any) -> set[Intent]:
         if not isinstance(answer, (list, tuple)):
-            raise MalformedList
+            raise MalformedList("not_a_list")
         tenants: dict[str, str] = {}
         for item in answer:
-            if not isinstance(item, StoreOpenIntent) or item.instance_id != self.instance_id \
-                    or item.audit_class != "write_through":
-                raise MalformedList
+            if not isinstance(item, StoreOpenIntent):
+                raise MalformedList("entry_type")
+            if item.instance_id != self.instance_id or item.audit_class != "write_through":
+                raise MalformedList("entry_of_another_instance_or_class")
             try:
                 self._check_audit_id(item.audit_id)
                 rows.check_tenant_id(item.tenant_id, allow_empty=False)
+                self._reconcile_body(item.audit_id, item.tenant_id, "x")
+            except BodyTooLarge:  # no intent of this spool has such an id, and TX11 could never account for it
+                raise MalformedList("audit_id_too_long") from None
             except RecordRefused:
-                raise MalformedList from None
+                raise MalformedList("audit_id_or_tenant_id") from None
             if tenants.setdefault(item.audit_id, item.tenant_id) != item.tenant_id:
-                raise MalformedList
+                raise MalformedList("audit_id_under_two_tenants")
         return set(tenants.items())
 
     def _read_step7(self) -> tuple[set[Intent], set[Intent], set[Intent]]:
@@ -172,6 +190,7 @@ class Reconcile:
             conn.close()
 
     def _settle_step7(self, missing: Mapping[str, str], allow: str) -> None:
+        ended = None
         with self._writer_lock:
             if not self._step7_allowed(allow):
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
@@ -182,12 +201,14 @@ class Reconcile:
                 self._hold_stop(INTENTS_MISSING)
                 self._call_hook("step7.after_marker")
             elif INTENTS_MISSING in self._ledger.stop_reasons:
-                self._release_stop(INTENTS_MISSING)
+                ended = self._release_stop(INTENTS_MISSING)
             with self._ledger.mutex:  # last: `may_forward` must never see the result before the stop
                 self._reconciled = True
+        if ended is not None:
+            self._page(*ended)
         if missing:
-            ids = ", ".join(map(repr, missing))  # quoted: the store's text
-            self._page("write_through_stopped", f"{self.stream}: {INTENTS_MISSING}: {len(missing)}: {ids}")
+            self._page("write_through_stopped",
+                       f"{self.stream}: {INTENTS_MISSING}: {len(missing)}: {_page_ids(list(missing))}")
 
     # ------------------------------------------------------------------ TX11
     def reconcile_missing(self, audit_ids: Any, *, operator: PlatformOperator, reference: str) -> list[int]:
@@ -197,12 +218,20 @@ class Reconcile:
         Refused without a verified operator who has the spool-admin permission and a step-up sign-in. Every call,
         refused or not, goes to the platform security stream with its operator (6.8); if it cannot, it is refused.
         One transaction for the whole call (3): all its records are written, or none.
+
+        The platform hears only of ids on the missing list, with the number of all others, and of a reference of at
+        most 4,096 encoded bytes: the rest is the caller's own text, of any size, and perhaps of nobody verified.
         """
-        told = {"operator": getattr(operator, "operator_id", None), "audit_ids": audit_ids, "reference": reference}
-        refusal = self._reconcile_refusal(audit_ids, operator, reference)
+        missing = self.missing_intents()
+        given = audit_ids if isinstance(audit_ids, (list, tuple)) else ()
+        known = tuple(dict.fromkeys(a for a in given if isinstance(a, str) and a in missing))
+        told = {"operator": getattr(operator, "operator_id", None), "audit_ids": known, "reference": (
+            reference if rows.string_within(reference, BODY_MAX_BYTES) else MALFORMED_PLACEHOLDER)}
+        refusal = self._reconcile_refusal(audit_ids, operator, reference, missing)
         if refusal is not None:
-            self._tell_platform(told, "refused", refusal)
-            raise RecordRefused(refusal)
+            others = len(given) - len(known)
+            self._tell_platform(told, "refused", f"{refusal}" + (f"; {others} other ids" if others else ""))
+            raise refusal
         ids = tuple(audit_ids)
         if not self._tell_platform(told, "accepted", ""):
             raise SpoolError("the platform security stream did not take the call, so nothing is written")
@@ -215,7 +244,25 @@ class Reconcile:
         self._tell_platform(told, "done", f"{len(written)} written")
         return written
 
-    def _reconcile_refusal(self, audit_ids: Any, operator: Any, reference: Any) -> str | None:
+    def _reconcile_refusal(self, audit_ids: Any, operator: Any, reference: Any,
+                           missing: Mapping[str, str]) -> SpoolError | None:
+        why = self._why_not_reconcile(audit_ids, operator, reference, missing)
+        if why is not None:
+            return RecordRefused(why)
+        try:
+            for audit_id in audit_ids:
+                self._reconcile_body(audit_id, missing[audit_id], reference)
+        except (BodyTooLarge, RecordRefused) as exc:
+            return type(exc)("the operator's reference does not fit in the record")
+        return None
+
+    def _reconcile_body(self, audit_id: str, tenant_id: str, reference: str) -> None:
+        """Raises unless the record of TX11 fits, with the widest `seq` and key id (1: refused, never cut)."""
+        self._encode({"reason": MISSING_AT_RECONCILE, "operator_reference": reference, **self._spool_fields(
+            RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "reconcile", audit_id, tenant_id)})
+
+    @staticmethod
+    def _why_not_reconcile(audit_ids: Any, operator: Any, reference: Any, missing: Mapping[str, str]) -> str | None:
         if not isinstance(operator, PlatformOperator) or not isinstance(operator.operator_id, str) \
                 or not operator.operator_id:
             return "no verified platform operator"
@@ -228,7 +275,6 @@ class Reconcile:
         if not isinstance(audit_ids, (list, tuple)) or not audit_ids \
                 or not all(isinstance(a, str) for a in audit_ids) or len(set(audit_ids)) != len(audit_ids):
             return "audit_ids must be a list of different ids"
-        missing = self.missing_intents()
         if any(a not in missing for a in audit_ids):
             return "not every audit_id is on the missing list"
         return None
@@ -265,3 +311,11 @@ class Reconcile:
         except Exception as exc:  # noqa: BLE001 - whatever the sink raises
             self._page("platform_event_lost", f"{self.stream}: reconcile_missing {result}: {type(exc).__name__}")
             return False
+
+
+def _page_ids(ids: Sequence[str]) -> str:
+    """Quoted, because it is the store's text, and bounded: a page that the pager refuses would be the one for the stop.
+    `missing_intents()` has the whole list."""
+    shown = [repr(a[:MISSING_PAGE_ID_CHARS]) + ("..." if len(a) > MISSING_PAGE_ID_CHARS else "")
+             for a in ids[:MISSING_PAGE_IDS]]
+    return ", ".join(shown) + (f" and {len(ids) - len(shown)} more" if len(ids) > len(shown) else "")

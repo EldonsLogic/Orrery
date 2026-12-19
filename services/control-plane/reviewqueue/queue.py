@@ -73,6 +73,7 @@ READER_ROLES = frozenset({"team_reviewer", "evidence_reader"})   # evidence_read
 HOLD_ROLES = frozenset({"team_reviewer", "hold_issuer"})         # hold_issuer: proposed service role for scanners (Q-490)
 EARLIEST, LATEST = 1_577_836_800, 4_102_444_800  # 2020-01-01 .. 2100-01-01
 MIN_CLAIM, MAX_CLAIM, DEFAULT_CLAIM = 60, 86_400, 1_800
+HOLD_ATTEMPTS = 3  # hold_item retries a `moved` append this many times in all (SEC-026)
 DECIDE_ACTION = "review.decide"  # the step-up action a decision ticket is bound to (SEC-026, ADR-0047 F2)
 CLEAR_HOLD_ACTION = "review.clear_hold"  # the step-up action a clear_hold ticket is bound to (SEC-026, #832 L3)
 _HERE = Path(__file__).parent
@@ -496,19 +497,28 @@ class ReviewQueue:
     def hold_item(self, claims, *, tenant_id, item_id, reason) -> None:
         """Quarantine at any time (an injection or scan finding after submit or approval). The actor is a verified staff
         principal (role `team_reviewer` or the proposed `hold_issuer`), recorded and audited. Bars approval and makes
-        evidence ineligible until `clear_hold`."""
+        evidence ineligible until `clear_hold`. A hold is a safety act, so when another event lands between its fold and
+        its append (RQ-005 `moved`) it re-folds, re-checks and retries, up to HOLD_ATTEMPTS times; a hold needs no
+        ticket and is valid in any state, so a retry is safe. If the item got held meanwhile the answer is RQ-005 (it is
+        held). After the last attempt `moved` reaches the caller, who must retry: a lost hold is never silent."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
             who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
-            it = self._fold(item_id, t)
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
-            if it.hold:
-                raise ReviewError("RQ-005")
-            if at < it.last_at:
-                raise ReviewError("RQ-002", "regression")
-            self._append(item_id, t, "held", at, who, {"reason": reason}, expect_seq=it.head_seq)
-            return None, f"reason={reason}"
+            for attempt in range(1, HOLD_ATTEMPTS + 1):
+                it = self._fold(item_id, t)
+                if it.hold:
+                    raise ReviewError("RQ-005")
+                if at < it.last_at:
+                    raise ReviewError("RQ-002", "regression")
+                try:
+                    self._append(item_id, t, "held", at, who, {"reason": reason}, expect_seq=it.head_seq)
+                except ReviewError as e:
+                    if e.detail != "moved" or attempt == HOLD_ATTEMPTS:
+                        raise
+                    continue
+                return None, f"reason={reason} attempts={attempt}"
         return self._run("hold", tenant_id, item_id, claims, go)
 
     def clear_hold(self, claims, *, tenant_id, item_id, step_up_ticket=None) -> dict:

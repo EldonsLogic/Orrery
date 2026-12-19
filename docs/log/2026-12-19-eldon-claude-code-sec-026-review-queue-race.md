@@ -24,3 +24,10 @@ Unknown.
 ## Next step
 - SEC-026: the real store's atomic write with the `expect_seq` compare-and-set stays open (Q-441, Q-483).
 - Docs outside this slice's paths still say `clear_hold` uses the time window: `services/control-plane/README.md` (line 22, 25) and ADR-0047 F2 "as built" (supersede or add a note in a later slice). `claim` still uses the 300 s window.
+
+## Review round 1 (#845, approved, no High or Medium)
+- `hold_item` re-folds and retries a `moved` append up to `HOLD_ATTEMPTS` (3), then returns `moved` for the caller to retry; tests for retry, racing hold, give-up.
+- Ticket-reuse tests now check the grant is gone from the store and retry with the same binding, so they fail if tickets are never consumed (checked by making the store non-consuming).
+- Interleaving tests for the resubmit, claim, release and clear_hold `expect_seq` sites.
+- `services/control-plane/README.md`: `clear_hold` ticket, `expect_seq`, hold retry. `rq_support.clear_hold` catches only KeyError, ReviewError, IdentityError.
+- Tests: reviewqueue and identity 837 passed.

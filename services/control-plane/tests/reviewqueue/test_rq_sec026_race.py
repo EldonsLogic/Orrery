@@ -13,7 +13,8 @@ import json
 import pytest
 
 from rq_support import BP, ReviewError, World, checklist_ids, code, content_digest  # noqa: F401
-from reviewqueue.queue import CLEAR_HOLD_ACTION, DECIDE_ACTION, clear_hold_digest
+from identity.mfa.stepup import ticket_hash
+from reviewqueue.queue import CLEAR_HOLD_ACTION, DECIDE_ACTION, HOLD_ATTEMPTS, clear_hold_digest
 
 CL = {i: "pass" for i in checklist_ids("blueprint_draft")}
 BP2 = {**BP, "n": 4}
@@ -98,14 +99,16 @@ def test_a_refused_decision_still_spent_its_ticket(w):
     iid = w.submit()
     c = w.claims("s-rev1")
     w.q.claim(c, tenant_id="t-a", item_id=iid)
-    t = w.ticket(c, iid, "approved", CL, "ok")
+    t = w.ticket(c, iid, "rejected", CL, "no")  # a rejection stays valid on a held item, so the retry binds the same
     reenter(w, lambda: w.hold(iid))
-    assert code(lambda: w.q.decide(c, tenant_id="t-a", item_id=iid, decision="approved", checklist=CL, note="ok",
-                                   current_content=BP, step_up_ticket=t)) == "RQ-005"
+    again = lambda: w.q.decide(c, tenant_id="t-a", item_id=iid, decision="rejected", checklist=CL, note="no",  # noqa: E731
+                               current_content=BP, step_up_ticket=t)
+    assert code(again) == "RQ-005"
+    assert w.mfa.factors.take_step_up(ticket_hash(t)) is None  # gone from the store
     with pytest.raises(ReviewError) as e:
-        w.q.decide(c, tenant_id="t-a", item_id=iid, decision="changes_requested", checklist=CL, note="x",
-                   current_content=BP, step_up_ticket=t)
+        again()  # the same call would now succeed if the ticket had not been consumed
     assert (e.value.code, e.value.detail) == ("RQ-003", "IDN-065")
+    assert w.q._fold(iid, "t-a").status == "claimed"
 
 
 # ----- (c) clear_hold spends a bound ticket ---------------------------------------------------------------------
@@ -164,8 +167,105 @@ def test_ticket_is_single_use_and_bound_to_the_session(w):
     assert code(lambda: w.q.clear_hold(other, tenant_id="t-a", item_id=iid, step_up_ticket=t)) == "RQ-003"
     t = clear_ticket(w, c, iid)
     w.q.clear_hold(c, tenant_id="t-a", item_id=iid, step_up_ticket=t)
+    assert w.mfa.factors.take_step_up(ticket_hash(t)) is None  # consumed, not merely mismatched later
     w.hold(iid)
     assert code(lambda: w.q.clear_hold(c, tenant_id="t-a", item_id=iid, step_up_ticket=t)) == "RQ-003"
+
+
+def test_clear_hold_ticket_is_consumed_even_when_the_append_is_refused(w):
+    """The interleaved claim changes the seq, so a retry with `t` could not match anyway: check the store directly."""
+    iid, c = held(w)
+    t = clear_ticket(w, c, iid)
+    reenter(w, lambda: w.claim(iid))
+    assert code(lambda: w.q.clear_hold(c, tenant_id="t-a", item_id=iid, step_up_ticket=t)) == "RQ-005"
+    assert w.mfa.factors.take_step_up(ticket_hash(t)) is None
+    v = w.q.get(w.claims("s-rev2"), tenant_id="t-a", item_id=iid)
+    assert (v["hold"], v["state"], v["seq"]) == (True, "claimed", 2) and w.q.invalid() == []
+
+
+# ----- (a) every other expect_seq site, interleaved between its fold and its append -----------------------------
+def stale_fold(w, acts):
+    """The next len(acts) top-level folds each return the item as read, then run one act: the caller holds a stale fold."""
+    real, left, busy = w.q._fold, list(acts), []
+
+    def fold(*a, **k):
+        it = real(*a, **k)
+        if left and not busy:
+            busy.append(1)
+            try:
+                left.pop(0)()
+            finally:
+                busy.clear()
+        return it
+    w.q._fold = fold
+
+
+def view(w, iid):
+    return w.q.get(w.claims("s-rev2"), tenant_id="t-a", item_id=iid)
+
+
+def moved(fn):
+    with pytest.raises(ReviewError) as e:
+        fn()
+    return (e.value.code, e.value.detail) == ("RQ-005", "moved")
+
+
+def test_resubmit_with_a_stale_fold_is_refused(w):
+    iid = w.submit(hold=True)
+    stale_fold(w, [lambda: w.claim(iid)])
+    assert moved(lambda: w.q.resubmit(tenant_id="t-a", item_id=iid, content=BP2, author="agent-1", involved=(), linked_staff=()))
+    v = view(w, iid)
+    assert (v["state"], v["revision"], v["seq"]) == ("claimed", 1, 2) and w.q.invalid() == []
+
+
+def test_claim_with_a_stale_fold_is_refused(w):
+    iid = w.submit()
+    stale_fold(w, [lambda: w.claim(iid, "s-rev2")])
+    assert moved(lambda: w.claim(iid, "s-rev1"))
+    v = view(w, iid)
+    assert (v["claim"]["by"], v["seq"]) == ("s-rev2", 2) and w.q.invalid() == []
+
+
+def test_release_with_a_stale_fold_is_refused(w):
+    iid = w.submit()
+    w.claim(iid)
+    stale_fold(w, [lambda: w.hold(iid)])
+    assert moved(lambda: w.q.release(w.claims("s-rev1"), tenant_id="t-a", item_id=iid))
+    v = view(w, iid)
+    assert (v["state"], v["hold"], v["seq"]) == ("claimed", True, 3) and w.q.invalid() == []
+
+
+def test_clear_hold_with_a_stale_fold_is_refused(w):
+    iid, c = held(w)
+    t = clear_ticket(w, c, iid)
+    stale_fold(w, [lambda: w.claim(iid)])
+    assert moved(lambda: w.q.clear_hold(c, tenant_id="t-a", item_id=iid, step_up_ticket=t))
+    assert view(w, iid)["hold"] is True and w.q.invalid() == []
+
+
+def test_hold_retries_when_another_event_lands_first(w):
+    iid = w.submit()
+    stale_fold(w, [lambda: w.claim(iid)])
+    w.hold(iid)
+    v = view(w, iid)
+    assert (v["state"], v["hold"], v["seq"]) == ("claimed", True, 3) and w.q.invalid() == []
+    assert [e.detail for e in w.audit.events() if e.action == "review.hold"][-1].endswith("attempts=2")
+
+
+def test_hold_sees_a_racing_hold_and_does_not_add_a_second(w):
+    iid = w.submit()
+    stale_fold(w, [lambda: w.hold(iid, reason="scan")])
+    assert code(lambda: w.hold(iid)) == "RQ-005"
+    assert view(w, iid)["seq"] == 2 and w.q.invalid() == []
+
+
+def test_hold_gives_up_after_the_last_attempt_and_says_moved(w):
+    iid = w.submit()
+    rel = lambda: w.q.release(w.claims("s-rev1"), tenant_id="t-a", item_id=iid)  # noqa: E731
+    stale_fold(w, [lambda: w.claim(iid), rel, lambda: w.claim(iid)][:HOLD_ATTEMPTS])
+    assert moved(lambda: w.hold(iid))
+    v = view(w, iid)
+    assert (v["hold"], v["seq"]) == (False, 1 + HOLD_ATTEMPTS) and w.q.invalid() == []
 
 
 def test_old_sign_in_with_a_ticket_clears(w):

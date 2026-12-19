@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # services/control-plane
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "identity"))  # mfa_helpers
 
-from identity import (AuditLog, IdentityService, InMemoryRepository, Realm, RealmConfig,  # noqa: E402
+from identity import (AuditLog, IdentityError, IdentityService, InMemoryRepository, Realm, RealmConfig,  # noqa: E402
                       StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
 from mfa_helpers import MfaWorld  # noqa: E402
 from reviewqueue import ReviewError, ReviewQueue, checklist_ids, content_digest  # noqa: E402
@@ -87,8 +87,8 @@ class World:
             it = self.q._fold(iid, tenant)
             t = self.mfa.svc.step_up_for(c, self.mfa.code(self.factor[sid]), CLEAR_HOLD_ACTION, iid,
                                          clear_hold_digest(tenant, iid, it.revision, it.digest, it.head_seq))
-        except Exception:
-            t = None  # no ticket can be minted (no factor, unknown item): the queue refuses it
+        except (KeyError, ReviewError, IdentityError):
+            t = None  # no factor (KeyError), unknown item (ReviewError) or a refused mint: the queue refuses it
         return self.q.clear_hold(c, tenant_id=tenant, item_id=iid, step_up_ticket=t)
 
     def claim(self, iid, sid="s-rev1", tenant="t-a"):
@@ -107,7 +107,7 @@ class World:
         try:
             t = self.ticket(c, iid, decision, cl, note, tenant, content=content)
         except Exception:
-            t = None  # no ticket can be minted (no factor, unknown item): the queue refuses it
+            t = None  # malformed decision inputs (a bad note or checklist) must reach the queue, which codes them itself
         return self.q.decide(c, tenant_id=tenant, item_id=iid, decision=decision, checklist=cl, note=note,
                              current_content=content, step_up_ticket=t)
 

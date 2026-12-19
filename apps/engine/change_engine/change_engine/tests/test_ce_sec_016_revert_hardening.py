@@ -29,7 +29,11 @@ if PROJECT_ROOT not in sys.path:
 from change_engine.api import endpoints  # noqa: E402
 from change_engine.api.endpoints import FrappeDeploymentAdapter  # noqa: E402
 from change_engine.guarded_apply.rollback_engine import execute_rollback  # noqa: E402
-from change_engine.guarded_apply.schema_reconciler import SessionDiscardedError, make_bounded_lock_key  # noqa: E402
+from change_engine.guarded_apply.schema_reconciler import (  # noqa: E402
+    SessionDiscardedError,
+    hold_failed_finalization,
+    make_bounded_lock_key,
+)
 from change_engine.tests.test_ce_sec_008_deploy_path_durability import _Bench, _DbDown  # noqa: E402
 from change_engine.tests.test_ce_sec_008_review_fixes import ADMIN, SECRET, XYZ, XYZ_STMT, _entry_points  # noqa: E402
 
@@ -994,6 +998,35 @@ class TestLDeployOutcomeIsReadBack(unittest.TestCase):
                 self.assertEqual(stored["status"], "RECOVERY_REQUIRED")
                 self.assertIn(key, stored)
                 self.assertEqual(stored[key], expected[key])
+
+    def _assert_prior(self, held, disposition, reason_code):
+        self.assertEqual((held["disposition"], held["reason_code"]), ("FINALIZATION_FAILED", "finalization_failed"))
+        self.assertEqual((held["prior_disposition"], held["prior_reason_code"]), (disposition, reason_code))
+
+    def test_the_hold_keeps_what_the_apply_did_also_when_held_again(self):
+        """Eldon's line-by-line review of #853, item 3: the recovery step sees the codes the hold replaces."""
+        applied = {"property_setter": "PROPERTY_SETTER_APPLIED", "workflow": "WORKFLOW_STATE_MACHINE_ACTIVATED",
+                   "report": "REPORT_BUILDER_DEPLOYED"}
+        failed = {"property_setter": "PROPERTY_SETTER_APPLY_FAILED", "workflow": "WORKFLOW_APPLY_FAILED",
+                  "report": "REPORT_APPLY_FAILED"}
+        writers = {"property_setter": "apply_property_setter", "workflow": "apply_workflow", "report": "apply_report"}
+        for name, writer in writers.items():
+            for expected, code in ((applied[name], None), (failed[name], "apply_failed")):
+                with self.subTest(engine=name, prior=expected):
+                    bench, adapter, run = _deploy_bench(name)
+                    if code:
+                        self.assertTrue(callable(getattr(adapter, writer)))
+                        setattr(adapter, writer, lambda *a, **k: _raise(_DbDown(SECRET)))
+                    _fail_final_commit(bench, applied=True)
+                    answer = run()
+                    self._assert_prior(answer, expected, code)
+                    self.assertNotIn("SECRET", json.dumps(answer, default=str))
+                    row = bench.db.committed[DEPLOYS[name]]
+                    first = json.loads(row["outcome_json"])
+                    self._assert_prior(first, expected, code)
+                    again = hold_failed_finalization(adapter, DEPLOYS[name], row["payload_hash"], first)
+                    self._assert_prior(again, expected, code)
+                    self._assert_prior(json.loads(bench.db.committed[DEPLOYS[name]]["outcome_json"]), expected, code)
 
     def test_a_commit_that_did_not_apply_is_held_and_never_published_as_applied(self):
         for name, dep in DEPLOYS.items():

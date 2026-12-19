@@ -304,8 +304,12 @@ def hold_failed_finalization(db: Any, deployment_id: str, payload_hash: str, out
     """The answer of a non-DDL deployment whose final outcome could not be recorded, after trying to put the same
     answer on record: a commit that raised may still have applied, and the row then says APPLIED with no hold.
     It goes through the normal read-back write and keeps the rest of the outcome, the only durable copy of the
-    baseline a recovery needs. Best effort: when it fails too, the row stays as the server has it. Never raises."""
-    held = {**outcome, **FINALIZATION_FAILED, "success": False}
+    baseline a recovery needs. ``prior_disposition`` and ``prior_reason_code`` (``None`` when there was none) keep the
+    codes this answer replaces, so a recovery sees what the apply did; holding a held outcome again keeps the first.
+    Best effort: when it fails too, the row stays as the server has it. Never raises."""
+    prior = {} if "prior_disposition" in outcome else {
+        "prior_disposition": outcome.get("disposition"), "prior_reason_code": outcome.get("reason_code")}
+    held = {**outcome, **prior, **FINALIZATION_FAILED, "success": False}
     try:
         db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": held})
     except Exception:

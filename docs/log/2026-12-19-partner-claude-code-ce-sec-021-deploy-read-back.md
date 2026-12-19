@@ -101,3 +101,22 @@ of `tests.yml` pass locally on Python 3.12, on this change and on `efe4090b4`. N
 double was used here) and the live bench, which CI runs. CI has not run on this change yet.
 
 Also touched: `hold_failed_finalization` and the shared answer are in `guarded_apply/schema_reconciler.py`.
+
+## Fix round 2 after Eldon's line-by-line review of `d8ab272c` (Claude Opus 5.5)
+Item 3 asked: "In `hold_failed_finalization`, keep the prior values inside `held` under `prior_disposition` and
+`prior_reason_code`, so the recovery step can see what the apply actually did." Done; all his other items were accepted.
+- Both keys are always there; `prior_reason_code` is null when the apply gave no code, as after a success. A hold written
+  over an already held outcome keeps the first values. The function's docstring describes this; no other document
+  describes the shape of this record.
+- Readers checked by reading the code: replay, the record read, the read-back, the revert (it refuses a held row before
+  it copies anything) and the adapter backend. None restricts the keys.
+- The values are fixed codes written in the three engines: no customer data, no error text, no engine name.
+- The limit above, that `finalization_failed` replaces the apply's own code, now holds only for `reason_code` and
+  `disposition` themselves: for these three engines the replaced codes stay in the `prior_` keys.
+
+Tests: one new test in class L: three engines, each after a success and after a failed apply, each held twice. Four
+mutations in scratch copies (no keys, no first-value rule, no reason code, no disposition) each fail it. The change-engine
+suites that use this code pass on Python 3.12 (382 tests). Not checked: a real database and the live bench, which CI runs.
+The single-field engine does not use this function and is unchanged: its answer and its mark carry no `prior_` keys.
+Known limit: the two keys do not say whether a failed apply was clean. `FAILED_CLEAN` and `RECOVERY_REQUIRED` give the same
+two codes, and the hold replaces the status. A third key was not asked for, so none was added.

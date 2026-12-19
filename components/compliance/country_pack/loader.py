@@ -21,10 +21,11 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "pack.schema.json"
 COUNTRY_CODE_RE = re.compile(r"^[A-Za-z]{2}$")
 SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 WEEKDAYS = frozenset({"mon", "tue", "wed", "thu", "fri", "sat", "sun"})
-TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-SNAKE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
-LOCALE_TAG_RE = re.compile(r"^[a-z]{2,3}(-[A-Z]{2})?$")
-ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# `\Z`, not `$`, which also matches before a final newline; `[0-9]`, not `\d`, which also matches other digit scripts.
+TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]\Z")
+SNAKE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")
+LOCALE_TAG_RE = re.compile(r"^[a-z]{2,3}(-[A-Z]{2})?\Z")
+ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 # Go-live gate (CMP-034): mirrors ADR-0034's production boundary for components.
 ENVIRONMENTS = ("sandbox", "test", "production")
 PRODUCTION_STATUSES = frozenset({"certified", "regulated"})
@@ -36,14 +37,22 @@ _NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
 # A fiscal-year start must exist in every year. Every Umm al-Qura month has 29 days in some year, so a Hijri start
 # day above 29 is refused (partner decision 2026-12-10). A company_calendar test checks this against the pinned table.
 HIJRI_START_MAX_DAY = 29
+_PACK_START_ERROR = "localeDefaults.fiscalYear: the start must be a whole month and day that exist in every year"
+# The deepest setting, a holiday label, sits inside 5 objects and lists. The limit also stops a RecursionError.
+_MAX_OVERRIDE_DEPTH = 8
+_MAX_SHOWN = 300  # longest error text shown for a refused override
 
 
 class CountryPackError(ValueError):
-    """Base error for country pack loading, validation, and override resolution."""
+    """Base error for country pack loading, validation, and override resolution.
 
-    def __init__(self, message: str, errors: list[str] | None = None):
+    `code` is a stable name for the refusals a caller may need to tell apart, else None.
+    """
+
+    def __init__(self, message: str, errors: list[str] | None = None, code: str | None = None):
         super().__init__(message)
         self.errors = errors or [message]
+        self.code = code
 
 
 class UnknownCountryError(CountryPackError):
@@ -55,19 +64,29 @@ class PackNotFoundError(CountryPackError):
 
 
 class PackValidationError(CountryPackError):
-    """Raised when a country pack manifest fails schema or invariant validation."""
+    """Raised when a country pack manifest fails schema or invariant validation.
+
+    `code` is `start_date_not_exist` when the pack's own default fiscal-year start does not exist in every year.
+    """
 
 
 class OverrideRejectedError(CountryPackError):
     """Raised when company overrides target a locked/unknown path or violate constraints.
 
-    `code` is a stable name for the refusals a caller may need to tell apart, else None: `invalid_locale_keys`,
-    `hijri_start_not_explicit`, `start_date_not_exist` (the names `company_calendar.fiscal_year` uses, CMP-025).
+    `code` is `invalid_locale_keys`, `invalid_company_locale` (a value that is null, of the wrong type, nested too
+    deeply or not valid for the setting), `hijri_start_not_explicit` or `start_date_not_exist`, the names
+    `company_calendar.fiscal_year` uses (CMP-025). It is None for a locked path and one the pack does not open.
+    The text can quote the company's input, so it is made safe to log here, whichever check wrote it.
     """
 
     def __init__(self, message: str, errors: list[str] | None = None, code: str | None = None):
-        super().__init__(message, errors)
-        self.code = code
+        super().__init__(_shown(message), [_shown(e) for e in errors or [message]], code)
+
+
+def _shown(text: str) -> str:
+    """`text` with control, line-break and direction characters escaped, and the middle of a long text left out."""
+    safe = "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+    return safe if len(safe) <= _MAX_SHOWN else f"{safe[:200]}...{safe[-90:]}"
 
 
 @cache
@@ -99,6 +118,39 @@ def _load_schema(schema_path: Path | None = None) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _one_of(val: Any, allowed: frozenset[str] | set[str]) -> bool:
+    return isinstance(val, str) and val in allowed  # a list or object cannot be looked up in a set
+
+
+def _weekday_list(val: Any) -> bool:
+    return isinstance(val, list) and all(_one_of(d, WEEKDAYS) for d in val) and len(set(val)) == len(val)
+
+
+def _is_iso_date(val: Any) -> bool:
+    if not isinstance(val, str) or not ISO_DATE_RE.match(val):
+        return False
+    try:
+        date.fromisoformat(val)
+    except ValueError:
+        return False
+    return True
+
+
+def _text_or_type(val: Any) -> str:
+    return val if isinstance(val, str) else type(val).__name__  # printing a huge number or deep object can fail
+
+
+def _start_exists(year_type: str, month: int, day: int) -> bool:
+    """Whether a fiscal-year start exists in every year (CMP-025); month and day are already 1..12 and 1..31."""
+    if year_type == "hijri":
+        return day <= HIJRI_START_MAX_DAY
+    try:
+        date(1, month, day)  # year 1 is not a leap year, so 29 February is refused too
+    except ValueError:
+        return False
+    return True
+
+
 def _path_overlaps(a: str, b: str) -> bool:
     return a == b or a.startswith(f"{b}.") or b.startswith(f"{a}.")
 
@@ -118,12 +170,11 @@ def _check_localized_text(val: Any, prefix: str, errors: list[str]) -> None:
 
 
 def _check_working_time(locale: dict[str, Any], errors: list[str], prefix: str) -> None:
-    weekend_raw = locale.get("week", {}).get("weekendDays", [])
-    weekend = set(weekend_raw) if isinstance(weekend_raw, list) else set()
+    weekend = locale.get("week", {}).get("weekendDays", [])
     wt = locale.get("workingTime", {})
     work_days = wt.get("workDays", [])
-    if isinstance(work_days, list):
-        overlap = sorted(set(work_days) & weekend)
+    if _weekday_list(work_days) and _weekday_list(weekend):  # anything else is refused by the schema or the merge check
+        overlap = sorted(set(work_days) & set(weekend))
         if overlap:
             errors.append(f"{prefix}.workingTime.workDays overlaps weekendDays: {', '.join(overlap)}")
     hours = wt.get("hours", {})
@@ -131,14 +182,14 @@ def _check_working_time(locale: dict[str, Any], errors: list[str], prefix: str) 
         h_from, h_to = hours.get("from", ""), hours.get("to", "")
         if isinstance(h_from, str) and isinstance(h_to, str) and not h_from < h_to:
             errors.append(f"{prefix}.workingTime.hours: from ({h_from}) must be before to ({h_to})")
-    reduced = wt.get("reducedPeriods")
-    if reduced is not None and not isinstance(reduced, list):
+    reduced = wt.get("reducedPeriods", [])
+    if not isinstance(reduced, list):
         errors.append(f"{prefix}.workingTime.reducedPeriods: must be a list")
         return
     allowed_rp_keys = {"id", "labels", "rule", "gregorianFrom", "gregorianTo", "hours"}
     fixed_spans: list[tuple[date, date, int]] = []
     seen_ids: set[str] = set()
-    for idx, rp in enumerate(reduced or []):
+    for idx, rp in enumerate(reduced):
         rp_prefix = f"{prefix}.workingTime.reducedPeriods[{idx}]"
         if not isinstance(rp, dict):
             errors.append(f"{rp_prefix}: entry must be an object")
@@ -159,7 +210,7 @@ def _check_working_time(locale: dict[str, Any], errors: list[str], prefix: str) 
             _check_localized_text(rp["labels"], f"{rp_prefix}.labels", errors)
 
         rule = rp.get("rule", "ramadan")
-        if rule not in {"ramadan", "fixed_dates"}:
+        if not _one_of(rule, {"ramadan", "fixed_dates"}):
             errors.append(f"{rp_prefix}.rule: must be 'ramadan' or 'fixed_dates'")
 
         hrs = rp.get("hours")
@@ -231,6 +282,11 @@ def validate_pack(pack: Any, schema_path: Path | None = None) -> list[str]:
         errors.append(f"localeDefaults.timezone '{loc['timezone']}' is not a valid IANA zone")
 
     _check_working_time(loc, errors, "localeDefaults")
+    fy = loc["fiscalYear"]
+    # The schema's "integer" also accepts 1.0, which is refused here as it is for a company.
+    if not (_is_int(fy["startMonth"]) and _is_int(fy["startDay"])
+            and _start_exists(fy["type"], fy["startMonth"], fy["startDay"])):
+        errors.append(_PACK_START_ERROR)
 
     for pat_key in ("vatNumberPattern", "crNumberPattern"):
         try:
@@ -253,7 +309,10 @@ def validate_pack(pack: Any, schema_path: Path | None = None) -> list[str]:
 def validate_pack_or_raise(pack: Any, schema_path: Path | None = None) -> None:
     errors = validate_pack(pack, schema_path=schema_path)
     if errors:
-        raise PackValidationError(f"Invalid country pack ({len(errors)} error(s)): {errors[0]}", errors=errors)
+        code = "start_date_not_exist" if _PACK_START_ERROR in errors else None
+        raise PackValidationError(
+            f"Invalid country pack ({len(errors)} error(s)): {errors[0]}", errors=errors, code=code
+        )
 
 
 def _check_environment(environment: Any) -> None:
@@ -387,20 +446,44 @@ def load_country_pack(
         raise PackValidationError(f"Country pack {code_upper}@{chosen_version} is nested too deeply") from exc
 
 
+def _checked_copy(val: Any, depth: int = 0) -> Any:
+    """A plain copy of the override, refusing any key, at any depth, that no setting can have, and any non-JSON value.
+
+    Every later check and the merge read this copy, so they all see the same keys and none can meet runaway nesting.
+    """
+    if isinstance(val, (dict, list)) and depth >= _MAX_OVERRIDE_DEPTH:
+        raise OverrideRejectedError("Override rejected: nested too deeply", code="invalid_company_locale")
+    if isinstance(val, dict):
+        out: dict[str, Any] = {}
+        for key, item in val.items():
+            if type(key) is not str or not key:  # exact type: a str subclass could override the checks on it
+                raise OverrideRejectedError("Override keys must be non-empty strings", code="invalid_locale_keys")
+            if "." in key:
+                # It would pass the path checks as if nested, then merge as a key nothing reads (CMP-025).
+                raise OverrideRejectedError(
+                    f"Override rejected: key '{key}' contains a dot; nest the setting instead",
+                    code="invalid_locale_keys",
+                )
+            out[key] = _checked_copy(item, depth + 1)
+        return out
+    if isinstance(val, list):
+        return [_checked_copy(item, depth + 1) for item in val]
+    if val is not None and not isinstance(val, (str, int, float)):
+        raise OverrideRejectedError(
+            f"Override rejected: {type(val).__name__} is not a JSON value", code="invalid_company_locale"
+        )
+    return val
+
+
 def _flatten_override_paths(obj: dict[str, Any], prefix: str = "") -> list[str]:
     paths: list[str] = []
     for key, val in obj.items():
-        if type(key) is not str or not key:  # exact type: a str subclass could override the checks on it
-            raise OverrideRejectedError("Override keys must be non-empty strings", code="invalid_locale_keys")
         full = f"{prefix}.{key}" if prefix else key
-        if "." in key:
-            # It would pass the path checks as if nested, then merge as a key nothing reads (CMP-025).
-            raise OverrideRejectedError(
-                f"Override rejected: key '{key}' contains a dot; nest the setting instead", code="invalid_locale_keys"
-            )
         if isinstance(val, dict):
             if not val:
-                raise OverrideRejectedError(f"Empty override object at '{full}' is not allowed")
+                raise OverrideRejectedError(
+                    f"Empty override object at '{full}' is not allowed", code="invalid_company_locale"
+                )
             paths.extend(_flatten_override_paths(val, full))
         else:
             paths.append(full)
@@ -426,20 +509,17 @@ def _validate_holiday_overrides(entries: Any, errors: list[str]) -> None:
         if not isinstance(item, dict) or set(item) - allowed_keys:
             errors.append(f"holidays.overrides[{idx}]: invalid override entry")
             continue
-        action = item.get("action")
-        if action not in {"add", "remove", "move"}:
-            errors.append(f"holidays.overrides[{idx}].action: must be add, remove, or move")
-        try:
-            date.fromisoformat(str(item.get("date", "")))
-        except ValueError:
-            errors.append(f"holidays.overrides[{idx}].date: invalid ISO date")
-        if action == "move":
-            try:
-                date.fromisoformat(str(item.get("movedTo", "")))
-            except ValueError:
-                errors.append(f"holidays.overrides[{idx}].movedTo: required ISO date for move")
-        if action == "add" and not isinstance(item.get("labels"), dict):
-            errors.append(f"holidays.overrides[{idx}].labels: required for add")
+        prefix, action = f"holidays.overrides[{idx}]", item.get("action")
+        if not _one_of(action, {"add", "remove", "move"}):
+            errors.append(f"{prefix}.action: must be add, remove, or move")
+        if not _is_iso_date(item.get("date")):
+            errors.append(f"{prefix}.date: invalid ISO date")
+        if (action == "move" or "movedTo" in item) and not _is_iso_date(item.get("movedTo")):
+            errors.append(f"{prefix}.movedTo: required ISO date for move")
+        if action == "add" or "labels" in item:
+            _check_localized_text(item.get("labels"), f"{prefix}.labels", errors)
+        if "reason" in item and not isinstance(item["reason"], str):
+            errors.append(f"{prefix}.reason: must be text")
 
 
 def _validate_merged_locale(
@@ -448,27 +528,27 @@ def _validate_merged_locale(
     constraints = pack["overridesPolicy"].get("constraints", {})
     tz = merged.get("timezone", "")
     if not is_company_zone(tz):
-        errors.append(f"timezone '{tz}' is not a valid IANA zone")
+        errors.append(f"timezone '{_text_or_type(tz)}' is not a valid IANA zone")
     if "allowedTimezones" in constraints and tz not in constraints["allowedTimezones"]:
-        errors.append(f"timezone '{tz}' is not permitted by pack constraints")
+        errors.append(f"timezone '{_text_or_type(tz)}' is not permitted by pack constraints")
 
     cal = merged.get("calendar", {})
     if not isinstance(cal, dict) or set(cal) - {"primary", "secondaryDisplay"}:
         errors.append("calendar: invalid keys")
     else:
-        if cal.get("primary") not in {"gregorian", "hijri_umm_al_qura"}:
+        if not _one_of(cal.get("primary"), {"gregorian", "hijri_umm_al_qura"}):
             errors.append("calendar.primary: must be gregorian or hijri_umm_al_qura")
-        if cal.get("secondaryDisplay") not in {"none", "gregorian", "hijri_umm_al_qura"}:
+        if not _one_of(cal.get("secondaryDisplay"), {"none", "gregorian", "hijri_umm_al_qura"}):
             errors.append("calendar.secondaryDisplay: must be none, gregorian, or hijri_umm_al_qura")
 
     week = merged.get("week", {})
     if not isinstance(week, dict) or set(week) - {"startDay", "weekendDays"}:
         errors.append("week: invalid keys")
     else:
-        if week.get("startDay") not in WEEKDAYS:
+        if not _one_of(week.get("startDay"), WEEKDAYS):
             errors.append("week.startDay: invalid weekday")
         wd = week.get("weekendDays")
-        if not isinstance(wd, list) or not (1 <= len(wd) <= 3) or len(set(wd)) != len(wd) or not set(wd) <= WEEKDAYS:
+        if not _weekday_list(wd) or not 1 <= len(wd) <= 3:
             errors.append("week.weekendDays: must be 1..3 unique valid weekdays")
 
     wt = merged.get("workingTime", {})
@@ -476,7 +556,7 @@ def _validate_merged_locale(
         errors.append("workingTime: invalid keys")
     else:
         w_days = wt.get("workDays")
-        if not isinstance(w_days, list) or not w_days or len(set(w_days)) != len(w_days) or not set(w_days) <= WEEKDAYS:
+        if not _weekday_list(w_days) or not w_days:
             errors.append("workingTime.workDays: must be non-empty unique valid weekdays")
         hrs = wt.get("hours")
         if not isinstance(hrs, dict) or set(hrs) != {"from", "to"} or not (
@@ -495,7 +575,7 @@ def _validate_merged_locale(
         fy_type = fy.get("type")
         allowed_fy = constraints.get("allowedFiscalYearTypes") or ["gregorian", "hijri"]
         if fy_type not in allowed_fy:
-            errors.append(f"fiscalYear.type '{fy_type}' not in allowed types {allowed_fy}")
+            errors.append(f"fiscalYear.type '{_text_or_type(fy_type)}' not in allowed types {allowed_fy}")
         if not (_is_int(fy.get("startMonth")) and 1 <= fy["startMonth"] <= 12):
             errors.append("fiscalYear.startMonth: must be integer 1..12")
         if not (_is_int(fy.get("startDay")) and 1 <= fy["startDay"] <= 31):
@@ -507,14 +587,14 @@ def _validate_merged_locale(
     elif "overrides" in hol:
         _validate_holiday_overrides(hol["overrides"], errors)
 
-    if merged.get("numberSystem") not in {"western", "eastern_arabic"}:
+    if not _one_of(merged.get("numberSystem"), {"western", "eastern_arabic"}):
         errors.append("numberSystem: must be western or eastern_arabic")
     allowed_cur = constraints.get("allowedCurrencies")
     if allowed_cur is not None and merged.get("currency") not in allowed_cur:
-        errors.append(f"currency '{merged.get('currency')}' not in allowedCurrencies {allowed_cur}")
+        errors.append(f"currency '{_text_or_type(merged.get('currency'))}' not in allowedCurrencies {allowed_cur}")
 
 
-def _check_fiscal_year_start(fiscal_year: dict[str, Any], overrides: dict[str, Any]) -> None:
+def _check_fiscal_year_start(fiscal_year: dict[str, Any], override_paths: list[str]) -> None:
     """Refuse a Hijri year whose start the company did not choose, and a start that some year does not have (CMP-025).
 
     `fiscal_year` is the merged setting, already checked by `_validate_merged_locale`.
@@ -523,19 +603,12 @@ def _check_fiscal_year_start(fiscal_year: dict[str, Any], overrides: dict[str, A
     if fiscal_year["type"] == "hijri":
         # Q-888: no default start for any purpose, so the pack's start never counts as the company's choice. The
         # type must be set with it: a month and day kept from a Gregorian year are not a Hijri start.
-        if not {"type", "startMonth", "startDay"} <= set(overrides.get("fiscalYear", {})):
+        if not {"fiscalYear.type", "fiscalYear.startMonth", "fiscalYear.startDay"} <= set(override_paths):
             raise OverrideRejectedError(
                 "fiscalYear: a hijri year needs the company's own type, startMonth and startDay",
                 code="hijri_start_not_explicit",
             )
-        exists = day <= HIJRI_START_MAX_DAY
-    else:
-        try:
-            date(1, month, day)  # year 1 is not a leap year, so 29 February is refused too
-            exists = True
-        except ValueError:
-            exists = False
-    if not exists:
+    if not _start_exists(fiscal_year["type"], month, day):
         raise OverrideRejectedError(
             f"fiscalYear: start month {month}, day {day} does not exist in every year", code="start_date_not_exist"
         )
@@ -547,10 +620,11 @@ def _apply_company_overrides(pack: dict[str, Any], company_overrides: dict[str, 
     Private (CMP-034): it runs no go-live gate. `resolve_country_pack` is the only production entry.
     """
     validate_pack_or_raise(pack)
-    overrides = {} if company_overrides is None else company_overrides
-    if not isinstance(overrides, dict):
-        raise OverrideRejectedError("company_overrides must be a JSON object")
+    if company_overrides is not None and not isinstance(company_overrides, dict):
+        raise OverrideRejectedError("company_overrides must be a JSON object", code="invalid_company_locale")
+    overrides = _checked_copy({} if company_overrides is None else company_overrides)
 
+    defaults = pack["localeDefaults"]
     policy = pack["overridesPolicy"]
     locked = policy["lockedPaths"]
     overridable = policy["overridablePaths"]
@@ -559,9 +633,12 @@ def _apply_company_overrides(pack: dict[str, Any], company_overrides: dict[str, 
     rejected: list[str] = []
     code: str | None = None
     for p in leaf_paths:
-        if any(_path_overlaps(p, lk) for lk in locked):
+        if isinstance(defaults.get(p), dict):  # a whole section, such as `week`, given as null, a list or a plain value
+            rejected.append(f"Override rejected: '{p}' must be an object")
+            code = code or "invalid_company_locale"
+        elif any(_path_overlaps(p, lk) for lk in locked):
             rejected.append(f"Override rejected: '{p}' is a locked setting")
-        elif p.split(".")[0] not in pack["localeDefaults"]:  # the schema's key list; a pack policy cannot widen it
+        elif p.split(".")[0] not in defaults:  # the schema's key list; a pack policy cannot widen it
             rejected.append(f"Override rejected: '{p}' is not a locale setting")
             code = "invalid_locale_keys"
         elif not any(p == ov or p.startswith(f"{ov}.") for ov in overridable):
@@ -569,12 +646,12 @@ def _apply_company_overrides(pack: dict[str, Any], company_overrides: dict[str, 
     if rejected:
         raise OverrideRejectedError(rejected[0], errors=rejected, code=code)
 
-    merged_locale = _deep_merge(pack["localeDefaults"], overrides)
+    merged_locale = _deep_merge(defaults, overrides)
     post_errors: list[str] = []
     _validate_merged_locale(merged_locale, pack, leaf_paths, post_errors)
     if post_errors:
-        raise OverrideRejectedError(post_errors[0], errors=post_errors)
-    _check_fiscal_year_start(merged_locale["fiscalYear"], overrides)
+        raise OverrideRejectedError(post_errors[0], errors=post_errors, code="invalid_company_locale")
+    _check_fiscal_year_start(merged_locale["fiscalYear"], leaf_paths)
 
     return {
         "packId": pack["packId"],

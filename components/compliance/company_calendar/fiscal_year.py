@@ -5,7 +5,8 @@ Spec: docs/specs/company-fiscal-year.md. The pack and its override merger are re
 never from hand-computed lunar arithmetic. Boundaries are stored and returned in Gregorian (RULES 31); the Hijri
 start is a rule mapped to Gregorian dates per year. Pure and deterministic: no model calls, no network, no clock.
 
-Every refusal raises `CalendarSettingsError` with a stable code; nothing is guessed or rolled over.
+This module's own refusals raise `CalendarSettingsError` with a stable code. `resolve_fiscal_year_settings` also passes
+through the pack framework's errors, such as `OverrideRejectedError` with its `code`. Nothing is guessed or rolled over.
 """
 
 from __future__ import annotations
@@ -185,8 +186,8 @@ def resolve_fiscal_year_settings(
     """Pack defaults plus `company.locale` overrides, then this module's fail-closed checks.
 
     Pack and override errors (`CountryPackError` subclasses) propagate unchanged. The framework checks the keys, the
-    explicit Hijri start and that the start exists first, so those arrive as an `OverrideRejectedError` with the same
-    `code` this module uses.
+    values, the explicit Hijri start and that the start exists first, so those arrive as an `OverrideRejectedError`
+    with the same `code` this module uses.
     """
     pack = resolve_country_pack(
         country_code, packs_dir, company_locale, version=version, pack_id=pack_id,

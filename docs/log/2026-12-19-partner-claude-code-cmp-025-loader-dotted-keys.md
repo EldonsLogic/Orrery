@@ -56,3 +56,27 @@ Unknown.
 
 ## Next step
 RULES 42 review on a different model, then Eldon's Tier 3 line-by-line record. After #815 and #854 land, a small follow-up closes the row.
+
+## 2026-12-19: review round 1 fixes
+Round 1 (Claude Sonnet 5.5, at 9e0796777): APPROVE, security review PASS, 8 Low. Author of the fixes: Claude Opus 5.5. This section corrects the one above where they differ ("Every other refusal has `code` `None`", and the `TypeError` line under Limits).
+
+ADR: [ADR-0015](../decisions/ADR-0015-country-packs-calendars-locale.md) applies (decision 3: a company may override only what the pack marks as overridable; decision 5: the per-company settings). No new decision is taken.
+
+1. Fixed. Keys inside list entries follow the same rule as any other key. Nothing needs a dotted key there: the pack schema and the Blueprint allow only fixed names, and language codes inside `labels`. The labels of a company holiday now get the check the labels of a reduced period already had.
+2. Fixed. `reducedPeriods: null` is refused, and so is null for every other setting.
+3. Fixed. The loader works on a plain copy of the override, at most 8 levels deep, and checks types before comparing. Code: `invalid_company_locale`, a name the fiscal module already had. Every refused value now carries it, including ones that had no code (a Hijri year outside Saudi Arabia, for example). Only a locked path and a path the pack does not open still have no code.
+4. Fixed for keys and values, in `OverrideRejectedError` itself: control, line-break and direction characters are escaped, and each text is at most 300 characters.
+5. Fixed. The empty-key test now covers nested objects and list entries; removing the guard fails it.
+6. Fixed for the pack. A default start that some year lacks is refused at load with `start_date_not_exist`. A Hijri default with a valid start still loads (Q-888 unchanged). The Blueprint schema part is a contract change and stays open until something calls it.
+7. Fixed: the `fiscal_year.py` docstring, and ADR-0015 cited here and in the PR.
+8. Fixed as a result of 3: the explicit Hijri start is read from the copy's own paths.
+
+Found while fixing: a time such as `"17:00\n"`, or one with Arabic digits, passed the loader and then raised a plain `ValueError` when the calendar settings were built. Four patterns now match the exact text; pack validation uses them too.
+
+Behaviour change to review: a holiday label whose key is not a language code (`{"ar": ..., "en": ..., "reason": ...}`) worked before and is now refused. The Blueprint schema already refuses it. Some holiday entries that `holidays.py` refused with `invalid_holiday_override` are now refused earlier, as `OverrideRejectedError` with `invalid_company_locale`. A fiscal year locked by the pack's `fiscalYearLocked` constraint, and a call that mixes a section given as null with a locked path, also carry that code now. One test from the first push changed its expected code from `None` to `invalid_company_locale` and was renamed (`test_type_the_pack_does_not_allow_is_refused_first`).
+
+Checks: country pack suite 292 OK (276 before), company calendar suite 160 OK. 13 of the 16 new tests fail on 9e0796777; the other three guard behaviour that must not change. 31 one-line mutations: 30 caught; the survivor (checking the copy but then using the caller's object) makes no difference for JSON input. 6,000 random overrides on the old and new code: none newly accepted, accepted results identical, 358 plain Python errors before and 0 after. Docs check 0 errors and 1 old warning, secret scan 0 hits, hygiene and engine imports OK.
+
+Not checked: the full repository suite.
+
+Advisor calls: two (before the approach, before done).

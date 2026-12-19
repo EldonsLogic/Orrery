@@ -4,8 +4,8 @@
 Steps (each fails closed):
 1. `docker compose up` the dev bench plus a worker under a project name that must
    be `sec004` or start with `sec004-` (never a shared or load-test project) on a non-default port.
-2. Provision tenant A, tenant B and a prefix-twin site (`<A's site>.sa`, change_engine
-   only) with infra/dev/docker/provision_tenant.sh, each with its own random admin
+2. Provision tenant A, tenant B and a prefix-twin site (`<A's site>.sa`, erpnext and
+   change_engine, no hrms) with infra/dev/docker/provision_tenant.sh, each with its own random admin
    password; credentials go to 0600 files in a private temp directory.
 3. Write the context file and run
    apps/engine/change_engine/change_engine/tests/live_sec_004_bench_attacks.py.
@@ -44,8 +44,9 @@ TENANTS = {
     "a": {"tenant_id": "t_sec004_tenant_a", "country": "SA", "site": None, "apps": None},
     "b": {"tenant_id": "t_sec004_tenant_b", "country": "AE", "site": None, "apps": None},
     # Same name as A's site plus ".sa" (think acme.com vs acme.com.sa): probes prefix-matching bugs.
+    # change_engine refuses to install without erpnext before it (ERP-030); hrms is left out to save time.
     "twin": {"tenant_id": "t_sec004_tenant_t", "country": "SA", "site": "t-sec004-tenant-a.localhost.sa",
-             "apps": "change_engine"},
+             "apps": "erpnext,change_engine"},
 }
 
 

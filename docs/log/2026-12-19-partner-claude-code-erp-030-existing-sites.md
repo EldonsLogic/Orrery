@@ -54,3 +54,32 @@ Unknown.
 
 ## Next step
 ERP-030: review by a different model, the RULES 42 security review and Eldon's line-by-line review. Open for the founders: the credit note from a goods return of an old delivery.
+
+## Fix round 1 on PR #889 (2026-12-20, claude-code / claude-opus-5-5; review by Claude Sonnet 5.5 at c0aff45b)
+Corrections to the text above:
+- "No product path or test makes a site without the accounting app" was wrong. The tenant isolation suite (SEC-004) made its prefix-twin site with our app only, so it could not build its sites at c0aff45b.
+- Auto Repeat is off as shipped for invoices only. It is on for quotations, sales orders and delivery notes. A run undone by the failing e-mail also stops the other repeats that were due in it (M2 below).
+
+| Finding | Answer |
+|---|---|
+| H1 isolation suite cannot build the twin site | Fixed: the twin gets `erpnext,change_engine`. Its purpose is the name (`<A's site>.sa`) with our hooks on both sides, and that is unchanged. Not `required_apps`: the provisioning script chooses the ledger settings from the list of apps it was asked for, so "our app alone" would install the accounting app silently and leave its stock valuation and ledger settings unset. An offline test checks the app list of every suite site. |
+| M1 a failed install marks the patch done | The error names the repair, and the note in ADR-0135 describes the case. |
+| M2 Auto Repeat effect | ADR note corrected, with the step for the operator before a migration. |
+| L1 goods return | The ADR note says the question is open. |
+| L2 a run over all sites | Stated in `hooks.py` and the ADR note. |
+| L3 merge order | PR text corrected. PR #860 at 9f5f18da4 switches the rule off and on itself. |
+| L4 cleanup | Both live cases that commit now register a cleanup that puts the rule and its patch record back. The injected failure now hits the last rule, not the first. |
+
+Searched for other ways to install our app without the accounting app, in all tracked files except `docs/log/`: `install-app`, `install_app(`, `install_apps`, `new-site`, `new_site`, `reinstall`, `bench restore`, `--apps`, `"apps"`, `apps=[`, `after_install`, `required_apps`, `provision_tenant`. Every other caller (both bench READMEs, the phase 0, load, real-bench and headless runners, the provisioning script's default) installs the accounting app first.
+
+Seen on a bench (frappe 15.131.0, erpnext 15.129.2, local image, own project):
+- Site without the accounting app: installing our app stops with our error (exit 1). Installing again says "already installed" (exit 0) and a migration passes (exit 0), both without the rule. After installing the accounting app, the two commands in the error give 4 rules and 4 defaults; a later migration changes nothing.
+- A site that failed while being created cannot be created again under its name until it is deleted.
+- Auto Repeat through the engine's job runner, no mail account, three sales orders due today, the second with an old discount on the total: the run fails and nothing is made. The next day all three are picked up, none makes a document, all stay active. Saving one again gives it a new date.
+- Live ERP-030 class: 14 OK. Each committing case made to fail midway: with the cleanup the site has 4 rules and 4 defaults, without it 0 and 0.
+
+Tests on the final code:
+- Tenant isolation suite (SEC-004), locally, all three sites made by the suite itself: 35 tests OK, none skipped. Only difference from CI: the local engine image was used instead of a new build (same pins).
+- Offline: ERP-030 module 10 OK, isolation and Redis harness tests 40 OK, SEC-004 helper tests 45 OK, the whole `infra/dev/docker/tests` folder 177 tests OK (11 skipped: they need a bench or an image build), the QA-016 crawler tests 14 OK. Dry run of the twin's provisioning: accounting app first, then ours, with all three ledger settings.
+- New guards broken one at a time in scratch copies: 6 of 6 caught offline (twin with our app only, wrong order, wrong twin name, repair text without `--force`, with a wrong patch name, without the migration). The cleanup was proven on the bench, as above.
+- Not run: the SEC-004 workflow on GitHub and the full real-bench runner on this code.

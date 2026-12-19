@@ -21,6 +21,8 @@ if str(DOCKER_DIR) not in sys.path:
     sys.path.insert(0, str(DOCKER_DIR))
 
 import verify_tenant_isolation as iso  # noqa: E402
+from isolation import run_isolation_suite as suite  # noqa: E402
+from provision_tenant_site import DEFAULT_IN_SCOPE_APPS  # noqa: E402  (importable once the suite is)
 
 
 class TestTenantIsolationVerifier(unittest.TestCase):
@@ -169,6 +171,15 @@ class TestTenantIsolationVerifier(unittest.TestCase):
         self.assertFalse(bad["passed"])
         self.assertFalse(bad["http_host_and_token"]["checks"]["token_a_rejected_on_host_b"])
         self.assertFalse(bad["http_host_and_token"]["checks"]["low_role_a_rejected_on_host_b"])
+
+    def test_every_suite_site_gets_the_accounting_app_before_ours(self) -> None:
+        """ERP-030: change_engine refuses to install without erpnext, so the suite could not build such a site."""
+        for key, spec in suite.TENANTS.items():
+            with self.subTest(key):
+                apps = spec["apps"].split(",") if spec["apps"] else DEFAULT_IN_SCOPE_APPS
+                self.assertIn("erpnext", apps)
+                self.assertLess(apps.index("erpnext"), apps.index("change_engine"))
+        self.assertEqual(suite.TENANTS["twin"]["site"], "t-sec004-tenant-a.localhost.sa", "A's site plus .sa")
 
 
 if __name__ == "__main__":

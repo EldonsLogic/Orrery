@@ -3,8 +3,8 @@
 Two classes. The offline one (tests.yml) provisions the simulated engine and reads what is stored, and sends the
 engine's refusal through the gateway mapping. The live one (real-bench.yml) proves on real documents what is refused
 and, as important, what is not: credit notes, and every older document that carries the engine's former default.
-Live documents are made inside one transaction that is rolled back; only the provisioning case commits, and it leaves
-the site with the rule, as any provisioned site. Synthetic data only.
+Live documents are made inside one transaction that is rolled back; only the provisioning and the migration case commit,
+and a cleanup puts the rule back on the site, also when they fail midway. Synthetic data only.
 """
 from __future__ import annotations
 
@@ -156,6 +156,10 @@ class TestSalesDiscountRuleOffline(unittest.TestCase):
             patch_module.execute()
         self.assertIn(f"{PATCH_FAILED}t-erp030.localhost.", str(ctx.exception))
         self.assertIn("no table for Quotation", str(ctx.exception))
+        # A second install says "already installed" and a migration skips the patch: the text must name what works.
+        self.assertEqual(patch_module.PATCH, PATCH)
+        self.assertIn(f"'bench --site t-erp030.localhost run-patch --force {PATCH}' and then "
+                      "'bench --site t-erp030.localhost migrate'", str(ctx.exception))
 
     def test_the_condition_refuses_a_real_discount_on_any_basis_but_net_total(self) -> None:
         none_given = ({}, {"discount_amount": 0.0}, {"discount_amount": None, "additional_discount_percentage": None},
@@ -246,6 +250,17 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
         for doctype in RULE_IDS:
             frappe.clear_cache(doctype=doctype)
         frappe.local.new_doc_templates = {}  # kept per request by the engine; a new request starts without it
+
+    def _put_the_rule_back(self) -> None:
+        """Cleanup of the cases that commit: whatever failed midway, the site keeps the rule and its patch record."""
+        from frappe.modules import patch_handler
+
+        frappe.db.rollback()
+        self._forget_cached_fields()
+        self._apply_rule()
+        if not patch_handler.executed(PATCH):
+            patch_handler.update_patch_log(PATCH)
+        frappe.db.commit()
 
     def _apply_rule(self) -> None:
         backend_module.apply_sales_discount_rule(frappe, frappe.local.site)
@@ -473,7 +488,7 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
                           frappe.db.get_value("Auto Repeat", auto_repeat.name, "disabled")), (count, 1))
 
     def test_the_migration_patch_stops_on_a_failure_then_sets_the_rule_once(self) -> None:
-        """The engine's own patch runner on a site without the rule. It commits; the site ends with the rule."""
+        """The engine's own patch runner on a site without the rule. It commits."""
         from frappe.modules import patch_handler
 
         def run() -> None:
@@ -488,10 +503,19 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
                     frappe.db.sql("select policy_id, revision, active, updated_at from `tabChange Engine Policy` "
                                   "where policy_id in %s order by policy_id", (tuple(RULE_IDS.values()),)))
 
+        save_policy = backend_module.PolicyStore.save_policy
+
+        def fail_at_the_last_rule(store, policy, **kwargs):
+            if policy.policy_id == last_rule:
+                raise RuntimeError("store down")
+            return save_policy(store, policy, **kwargs)
+
+        last_rule = list(RULE_IDS.values())[-1]
         self.addCleanup(setattr, frappe.flags, "in_patch", frappe.flags.in_patch)
+        self.addCleanup(self._put_the_rule_back)
         frappe.db.delete("Patch Log", {"patch": PATCH})
         frappe.db.commit()
-        with mock.patch.object(backend_module.PolicyStore, "save_policy", side_effect=RuntimeError("store down")):
+        with mock.patch.object(backend_module.PolicyStore, "save_policy", fail_at_the_last_rule):
             with self.assertRaises(RuntimeError) as ctx:  # although told to skip patches that fail
                 run()
         self.assertIn(f"{PATCH_FAILED}{frappe.local.site}.", str(ctx.exception))
@@ -528,6 +552,7 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
                                        sites_path=self._sites_path)
         audit = "select count(*) from `tabChange Engine Policy Audit` where policy_id in %s"
         ids = (tuple(RULE_IDS.values()),)
+        self.addCleanup(self._put_the_rule_back)
         frappe.db.commit()  # setUp's deletes: provisioning starts with a table statement, which ends a transaction
         try:
             backend.provision_tenant_site(tenant, {"countryPack": "sa"}, SITE_STATE)  # commits

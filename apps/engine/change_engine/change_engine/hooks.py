@@ -52,6 +52,7 @@ after_install = [
 ]
 
 # ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. This one always stops it.
+# Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.
 never_skip_patches = ["change_engine.patches.erp_030_net_total_discount"]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal

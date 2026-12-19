@@ -293,3 +293,21 @@ def test_hold_retry_reads_the_clock_again_after_a_later_racing_event(w):
     w.hold(iid)
     v = view(w, iid)
     assert (v["state"], v["hold"], v["seq"]) == ("claimed", True, 3) and w.q.invalid() == []
+
+
+def test_hold_survives_an_event_stamped_later_between_clock_and_fold(w):
+    iid = w.submit()
+    real, calls, busy = w.q._now, [], []
+
+    def now():
+        v = real()
+        calls.append(v)
+        if len(calls) == 2 and not busy:  # the in-loop reading of the first attempt
+            busy.append(1)
+            w.clock.t += 5
+            w.claim(iid)
+        return v
+    w.q._now = now
+    w.hold(iid)
+    v = view(w, iid)
+    assert (v["state"], v["hold"], v["seq"]) == ("claimed", True, 3) and w.q.invalid() == []

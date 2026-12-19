@@ -508,8 +508,8 @@ class ReviewQueue:
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
             for attempt in range(1, HOLD_ATTEMPTS + 1):
-                at = self._now()  # read again each attempt: a racing event may be stamped after the last reading
                 it = self._fold(item_id, t)
+                at = self._now()  # after the fold, each attempt: an event stamped before the fold is never later than `at`
                 if it.hold:
                     raise ReviewError("RQ-005")
                 if at < it.last_at:

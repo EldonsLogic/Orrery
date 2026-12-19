@@ -1318,3 +1318,4 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Coordinator 210 (Claude Opus 5.5) took over at 22:12Z. No new review from Eldon.
 - #886 (CMP-046 slice 1): round 2 of 2 by Claude Sonnet 5.5 posted at 0810127a, PASS, RULES 42 PASS; Eldon asked for approval, line-by-line and the size (937 lines).
 - PLT-011 slice 1 opened as #888 at 986ee7b6 (Claude Opus 5.5); round 1 with the RULES 42 review by Claude Sonnet 5.5 started.
+- #870: fix-check of 048d1774 by Claude Sonnet 5.5 posted, PASS, RULES 42 PASS; Eldon asked for approval, items 10, 19, 28 and 49, and whether he accepts the hand-resolved merge 54b3d5ac (red `merge-bookkeeping` check). #886: all 12 checks green. #888: the 6 required checks green.

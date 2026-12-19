@@ -62,3 +62,9 @@ Tests: gate and inventory 92 pass; pin copies and workflow filter 27 pass; pin m
 Still not analysed, all older than this PR: a heredoc body that contains a FROM line with a stage name, `COPY --from=<outside image>`, and `# syntax=`.
 Advisor calls: two (before the approach, before done).
 Next step: fix check by the reviewer, then Eldon's review.
+
+### Corrections to the evidence above (same day)
+- Docker's own reading: 15 of the 18 bad Dockerfiles loaded the wrong image in the comparison run. The other 3 (`FRO\` first, a BOM, `# escape=` before a hidden FROM) had it in an unused stage or did not parse; separate single-stage probes showed that each of the three spellings does load it.
+- The bench test: with the indented hidden default added to the Dockerfile of `b211f022f`, that version's gate and test both passed; the new test fails. The 41 failures include the gate and inventory tests only.
+- The `--check` comparison was repeated with the base image given, so that the check completes: 1 warning before, none after.
+- One test string changed (`LABEL x=1\` without the space), so that it is a file Docker accepts. The gate suite was run again: 77 pass.

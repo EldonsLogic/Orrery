@@ -561,7 +561,7 @@ class BaseImageFromManifestTests(unittest.TestCase):
                             (good + "LABEL x=1 \\\u00a0\nFROM evil\n", "does not continue it in Docker"),
                             (good + "LABEL x=1 \\\u2028\nFROM evil\n", "character U+2028"),
                             ("\ufeffFROM evil\n" + good, "character U+FEFF"),
-                            (f"# escape=`\n{good}LABEL x=1 \\\nFROM evil\n", "`# escape=` directive")):
+                            (f"# escape=`\n{good}LABEL x=1\\\nFROM evil\n", "`# escape=` directive")):
             with self.subTest(source=source):
                 code, out = run_check(dockerfile(source))
                 self.assertEqual(code, 1, out)

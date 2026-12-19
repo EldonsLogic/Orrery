@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { demoStoreEnabled } from '../../../records/demoStore';
 import { fakePort } from '../../../reports/fixture';
+import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
@@ -29,8 +31,20 @@ function Page({ claims }: { claims: SessionClaims }) {
 
 function SamplePage({ claims }: { claims: SessionClaims }) {
   const t = useTranslations('reports');
+  const demo = demoStoreEnabled();
+  const td = useTranslations();
   const port = useMemo(() => fakePort(claims.roles), [claims]);
-  return <ReportsView port={port} notice={t('sampleNotice')} />;
+  if (!demo) return <ReportsView port={port} notice={t('sampleNotice')} />;
+  return (
+    <ReportsView
+      port={port}
+      notice={td('records.demo.reportsNote')}
+      after={(result) => {
+        const period = result.rows.find((r) => r.metric_id === 'sales.revenue')?.params.period;
+        return period ? <DraftOrdersLine scope={claims.tenantId} period={period} /> : null;
+      }}
+    />
+  );
 }
 
 function LivePage() {

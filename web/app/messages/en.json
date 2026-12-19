@@ -454,7 +454,8 @@
       "choose": "Select",
       "result": {
         "waiting_for_gateway": "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected.",
-        "refused": "This action cannot be run from here."
+        "refused": "This action cannot be run from here.",
+        "saved_demo": "Saved in this tab only, as sample data."
       },
       "details": "Details",
       "totals": "Totals",
@@ -585,6 +586,14 @@
       "format": "Format",
       "csv": "CSV",
       "preview": "First rows of the file"
+    },
+    "demo": {
+      "note": "Sample data, kept only in this tab.",
+      "item": "Item",
+      "quantity": "Quantity",
+      "open": "Open {id}",
+      "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
+      "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab."
     }
   },
   "shell": {

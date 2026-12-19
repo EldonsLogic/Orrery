@@ -1254,3 +1254,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - python-tests on #874 failed on a flaky test that is already in #870: the test adds 60 to the uptime clock, and float rounding can give 59.999. Reproduced on #870's code, the two-line test fix passes; it goes in with the fix round. The image scan is red because the stack lacks #866.
 - #875 merged (docs only, Tier 1, required checks green at 989c48eb): Q-917, what the audit store's checkpoint must contain, for Eldon.
 - #874 fix round 1: five of six items done, 234 spool tests passed per the fixer. Refusing a start without a store in production (L4) moves to the PR that wires the spool in, because it needs six edits in older tests; round 1 accepts that.
+- PLT-028 part 3: fix round 1 pushed to #874 at 1f2c66ee (documentation text and tests only). Next: the last fix-check by Claude Sonnet 5.5, then Eldon.
+- Coordinator 203 passed the soft context limit and hands over to 204; no child was running.

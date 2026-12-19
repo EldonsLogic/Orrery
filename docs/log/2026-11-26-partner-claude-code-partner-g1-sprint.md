@@ -1319,3 +1319,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #886 (CMP-046 slice 1): round 2 of 2 by Claude Sonnet 5.5 posted at 0810127a, PASS, RULES 42 PASS; Eldon asked for approval, line-by-line and the size (937 lines).
 - PLT-011 slice 1 opened as #888 at 986ee7b6 (Claude Opus 5.5); round 1 with the RULES 42 review by Claude Sonnet 5.5 started.
 - #870: fix-check of 048d1774 by Claude Sonnet 5.5 posted, PASS, RULES 42 PASS; Eldon asked for approval, items 10, 19, 28 and 49, and whether he accepts the hand-resolved merge 54b3d5ac (red `merge-bookkeeping` check). #886: all 12 checks green. #888: the 6 required checks green.
+- ERP-030 part 3 (discount rule on existing and scripted sites, Claude Opus 5.5) opened as #889 at c0aff45b; round 1 with the RULES 42 review by Claude Sonnet 5.5 started. Not tested together with #860: whichever merges second needs a real-bench run on the combined code.
+- Founder question asked to the partner: credit note made directly from a goods return on older sites (recommended: keep it refused).
+- Found by the ERP-030 builder on main, no owner yet: phase 0 proofs E0-4 and E0-5 report "not passed" and E0-6 stops on a missing column; CI does not run `run_phase0_proofs.py`.
+- #887 and #888: all checks green.

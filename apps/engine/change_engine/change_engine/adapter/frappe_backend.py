@@ -158,12 +158,23 @@ def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
 
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
-# orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on it.
+# orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
+# any other basis than exactly "Net Total": the engine takes every other value as "including VAT", and trims the value
+# only after the rule has run, so a rule that names "Grand Total" is passed by "Grand Total ".
 _DISCOUNT_BASIS_FIELD = "apply_discount_on"
 _DISCOUNT_BASIS = "Net Total"
-_DISCOUNT_REFUSED = f"{_DISCOUNT_BASIS_FIELD} == 'Grand Total' and discount_amount not in [None, 0]"
-# A credit note or goods return against an existing document repeats the discount that document was posted with.
-_DISCOUNT_REFUSED_UNLESS_RETURN = f"{_DISCOUNT_REFUSED} and not (is_return == 1 and return_against not in [None, ''])"
+# The percentage counts by itself: on an unknown basis the engine works the amount out as 0, stores the percentage, and
+# a credit note made from that document then takes the real discount off the total.
+_DISCOUNT_REFUSED = (
+    f"{_DISCOUNT_BASIS_FIELD} != '{_DISCOUNT_BASIS}' and (discount_amount not in [None, 0, ''] "
+    "or additional_discount_percentage not in [None, 0, ''])"
+)
+# A credit note or goods return against an existing document repeats the discount that document was posted with. A stored
+# document carries the trimmed value, so only the exact old one is excepted.
+_DISCOUNT_REFUSED_UNLESS_RETURN = (
+    f"{_DISCOUNT_REFUSED} and not "
+    f"({_DISCOUNT_BASIS_FIELD} == 'Grand Total' and is_return == 1 and return_against not in [None, ''])"
+)
 # Only the types that have returns get the exception: a request could set `is_return` on any document.
 SALES_DISCOUNT_RULES: dict[str, str] = {
     "Quotation": _DISCOUNT_REFUSED,

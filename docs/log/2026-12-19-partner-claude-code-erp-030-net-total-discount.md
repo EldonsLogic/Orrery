@@ -56,3 +56,17 @@ Unknown.
 
 ## Next step
 ERP-030: apply the hand-over patches, then the RULES 42 security review and Eldon's line-by-line review.
+
+## Fix round 1 (review of PR #869 at b5a5128b, claude-code / claude-opus-5-5)
+This section replaces what is said above about the condition of the rule, the test counts and existing sites.
+
+- H1: the rule matched "Grand Total" exactly, and the engine trims the value only after the rule has run. "Grand Total " with a space posted 91.29 + 13.69 = 104.98. The rule now refuses a discount on any basis other than exactly "Net Total".
+- Found while fixing it: a padded or empty basis with a percentage, posted in one call, stored 10% with a discount of 0. The credit note made from the padded one then took 11.50 off the total including VAT. The rule now counts the percentage by itself.
+- The exception for credit notes and goods returns holds only for the exact value "Grand Total"; a padded value on the credit note passed before.
+- An empty text as discount amount or percentage is now no discount (it was refused before).
+- Credit notes against posted invoices: those with a discount on the total (amount or percentage), with a discount before VAT, with no discount, and with a percentage but no basis all post.
+- M1: ADR-0135 corrected. Existing sites get the rule from a separate later change; a switched-off rule stays off on a running site, because the adapter does not provision a recorded site again.
+- L1, checked on the real gate: with only the column default changed, every new field on the four types is refused; with the property setting too, accepted. L2, checked: a cash discount with "Net Total" posts (89.99 + 13.50 = 103.49); it fails in the engine if the invoice names a discount account while discount accounting is off.
+- L3, L4 and the merge order with PR #860 are in the PR text. PR #860's tests with this rule: 3 errors without the hand-over patch, 9 of 9 OK with it.
+- Tests: on the old rule the new live class gave 87 failures and 9 errors; with the fix 11 OK live and 7 OK offline. CI module list: 75 tests OK, 7 skipped, 161 s. Mutations of the rule: 10 of 10 caught. 28 offline suites that use the backend or the simulator pass.
+- Files: `adapter/frappe_backend.py` (the condition), the test file, ADR-0135, this log.

@@ -34,6 +34,9 @@ from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
 from change_engine.tests import test_erp_037_branded_real_bench as _erp037
 
 FIELD, NET, GRAND = "apply_discount_on", "Net Total", "Grand Total"
+# The engine trims the value only after the rule has run, and takes every value but exactly "Net Total" as "including VAT".
+PADDED = ("Grand Total ", " Grand Total", "Grand Total\n", "Net Total ")
+UNKNOWN = ("grand total", "net total", "Gross")
 RULE_IDS = {doctype: f"DISCOUNT_BEFORE_VAT_{doctype.upper().replace(' ', '_')}" for doctype in SALES_DISCOUNT_RULES}
 COPY = json.loads(backend_module._DISCOUNT_COPY_PATH.read_text(encoding="utf-8"))["strings"]["refusal"]
 ENGINE_WORDS = ("frappe", "erpnext", "doctype", FIELD, "grand total", "net total")
@@ -118,23 +121,25 @@ class TestSalesDiscountRuleOffline(unittest.TestCase):
         with self.assertRaises(FrappeBackendError):
             self._provision()
 
-    def test_the_condition_refuses_a_real_discount_on_the_total_and_nothing_else(self) -> None:
-        refused, allowed = {FIELD: GRAND, "discount_amount": 10.0}, {FIELD: GRAND, "discount_amount": 0.0}
-        cases = (
-            (refused, True), ({**refused, "discount_amount": -10.0}, True), (allowed, False),
-            ({FIELD: GRAND, "discount_amount": None}, False), ({FIELD: NET, "discount_amount": 10.0}, False),
-            ({FIELD: None, "discount_amount": 0}, False),
-        )
+    def test_the_condition_refuses_a_real_discount_on_any_basis_but_net_total(self) -> None:
+        none_given = ({}, {"discount_amount": 0.0}, {"discount_amount": None, "additional_discount_percentage": None},
+                      {"discount_amount": "", "additional_discount_percentage": ""})
+        # A percentage counts by itself: with an unknown basis the engine works it out as 0 and still stores it.
+        given = ({"discount_amount": 10.0}, {"discount_amount": -10.0},
+                 {"discount_amount": 0.0, "additional_discount_percentage": 10.0})
         returns = ({"is_return": 1, "return_against": "OLD-1"}, {"is_return": 1, "return_against": ""},
                    {"is_return": 1}, {"is_return": 0, "return_against": "OLD-1"})
         for doctype, condition in SALES_DISCOUNT_RULES.items():
-            for doc, expected in cases:
-                with self.subTest(doctype, doc=doc):
-                    self.assertEqual(evaluate_condition_expr(condition, doc, []), expected)
-            for index, extra in enumerate(returns):
-                exempt = index == 0 and doctype in ("Delivery Note", "Sales Invoice")
-                with self.subTest(doctype, extra=extra):
-                    self.assertEqual(evaluate_condition_expr(condition, {**refused, **extra}, []), not exempt)
+            for basis in (NET, GRAND, *PADDED, *UNKNOWN, "", None):
+                for discount in (*none_given, *given):
+                    doc = {FIELD: basis, **discount}
+                    with self.subTest(doctype, doc=doc):
+                        refused = discount in given and basis != NET
+                        self.assertEqual(evaluate_condition_expr(condition, doc, []), refused)
+                        for index, extra in enumerate(returns):
+                            exempt = index == 0 and basis == GRAND and doctype in ("Delivery Note", "Sales Invoice")
+                            self.assertEqual(evaluate_condition_expr(condition, {**doc, **extra}, []),
+                                             refused and not exempt, extra)
 
     def test_the_refusal_text_is_ours_in_both_languages_and_waits_for_the_native_review(self) -> None:
         site = self._provision()
@@ -231,6 +236,14 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
         self.assertIn(RULE_IDS[doctype], str(ctx.exception))
         self.assertIn(COPY["en"], str(ctx.exception))
 
+    def _refused_and_undone(self, action, doctype: str) -> None:
+        """As `_refused`; a document that is wrongly accepted is taken back, so each case stands alone."""
+        frappe.db.savepoint("erp030_case")
+        try:
+            self._refused(action, doctype)
+        finally:
+            frappe.db.rollback(save_point="erp030_case")
+
     def test_a_new_discount_on_the_total_is_refused_and_the_default_is_before_vat(self) -> None:
         self._apply_rule()
         for doctype in SALES_DISCOUNT_RULES:
@@ -243,11 +256,71 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
         self.assertEqual((doc.docstatus, doc.net_total, doc.total_taxes_and_charges, doc.grand_total),
                          (1, 89.99, 13.5, 103.49))
 
+    def test_a_padded_basis_is_refused_on_one_call_submit_and_on_draft_then_submit(self) -> None:
+        self._apply_rule()
+        for doctype in SALES_DISCOUNT_RULES:
+            for discount in ({"discount_amount": 10}, {"additional_discount_percentage": 10}):
+                draft = self._doc(doctype, **discount).insert()
+                for basis in PADDED:
+                    with self.subTest(doctype, basis=basis, discount=discount, way="one call"):
+                        self._refused_and_undone(self._doc(doctype, **{FIELD: basis}, **discount).submit, doctype)
+                    with self.subTest(doctype, basis=basis, discount=discount, way="draft, then submit"):
+                        doc = frappe.get_doc(doctype, draft.name)
+                        doc.set(FIELD, basis)
+                        self._refused_and_undone(doc.submit, doctype)
+                        self.assertEqual(frappe.db.get_value(doctype, draft.name, "docstatus"), 0)
+
+    def test_an_unknown_basis_is_refused_in_a_data_import(self) -> None:
+        self._apply_rule()
+        frappe.flags.in_import = True  # the engine does not check the dropdown value then
+        for doctype in SALES_DISCOUNT_RULES:
+            for basis in UNKNOWN:
+                with self.subTest(doctype, basis=basis):
+                    self._refused_and_undone(self._doc(
+                        doctype, **{FIELD: basis}, discount_amount=10, selling_price_list="Standard Selling",
+                        price_list_currency="SAR", plc_conversion_rate=1).submit, doctype)
+
+    def test_an_empty_basis_or_an_empty_discount(self) -> None:
+        self._apply_rule()
+        for doctype in SALES_DISCOUNT_RULES:
+            with self.subTest(doctype):
+                self._refused_and_undone(
+                    self._doc(doctype, **{FIELD: ""}, additional_discount_percentage=10).submit, doctype)
+                with self.assertRaises(frappe.ValidationError):  # the engine itself asks for the basis first
+                    self._doc(doctype, **{FIELD: ""}, discount_amount=10).insert()
+                for basis in ("", None, GRAND, "Grand Total "):
+                    for empty in (None, 0, ""):
+                        doc = self._doc(doctype, **{FIELD: basis}, discount_amount=empty,
+                                        additional_discount_percentage=empty).insert()
+                        self.assertEqual(doc.grand_total, 114.99)
+                self.assertEqual(doc.submit().docstatus, 1)
+
+    def test_a_credit_note_repeats_an_exact_basis_only(self) -> None:
+        from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+        # An old invoice with a percentage and no basis: the engine took nothing off. Its credit note is not refused.
+        blank = self._doc(**{FIELD: ""}, additional_discount_percentage=10).submit()
+        old = [(doctype, self._old(doctype, discount_amount=10)) for doctype in ("Sales Invoice", "Delivery Note")]
+        self._apply_rule()
+        self.assertEqual(make_return_doc("Sales Invoice", blank.name).submit().docstatus, 1)
+        new = [(doctype, self._doc(doctype, discount_amount=10).submit()) for doctype in ("Sales Invoice", "Delivery Note")]
+        for doctype, original in (*old, *new):
+            for basis in PADDED:
+                with self.subTest(doctype, original=original.apply_discount_on, basis=basis):
+                    credit = make_return_doc(doctype, original.name)
+                    credit.set(FIELD, basis)
+                    self._refused_and_undone(credit.submit, doctype)
+        for doctype, original in new:
+            with self.subTest(doctype, original=NET):
+                credit = make_return_doc(doctype, original.name).submit()
+                self.assertEqual((credit.docstatus, credit.apply_discount_on, credit.grand_total),
+                                 (1, NET, -original.grand_total))
+
     def test_credit_notes_and_goods_returns_against_old_documents_still_post(self) -> None:
         from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
         old = [(doctype, self._old(doctype, **fields)) for doctype in ("Sales Invoice", "Delivery Note")
-               for fields in ({"discount_amount": 10}, {})]
+               for fields in ({"discount_amount": 10}, {"additional_discount_percentage": 10}, {})]
         self._apply_rule()
         for doctype, original in old:
             with self.subTest(doctype, discount=original.discount_amount):

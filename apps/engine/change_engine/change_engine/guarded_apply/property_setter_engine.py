@@ -612,6 +612,8 @@ def execute_property_setter_deployment(
             outcome = {
                 **outcome,
                 "status": "RECOVERY_REQUIRED",
+                "success": False,
+                "disposition": "FINALIZATION_FAILED",
                 "finalization_error": "finalization_failed",
             }
 

@@ -622,6 +622,7 @@ def execute_single_field_deployment(
             outcome = {
                 **outcome,
                 "status": "RECOVERY_REQUIRED",
+                "disposition": "FINALIZATION_FAILED",
                 "finalization_error": "finalization_failed",
             }
 

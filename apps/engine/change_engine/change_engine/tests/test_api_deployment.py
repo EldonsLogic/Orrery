@@ -537,6 +537,7 @@ class TestApiDeployment(unittest.TestCase):
                 doc_inserts.append(self.data)
 
         session = {"lock_wait_timeout": 50}  # the server default until the engine sets it
+        audit_row = {}  # the main audit row: the engine reads its final outcome back (CE-SEC-021)
 
         class MockFrappeDB:
             transaction_writes = 0  # nothing pending: the engine may open a fresh read view
@@ -562,6 +563,12 @@ class TestApiDeployment(unittest.TestCase):
                     return ((0,),)
                 if "SELECT PAYLOAD_HASH" in q_upper:
                     return ()
+                if "INSERT INTO `TABCHANGE ENGINE AUDIT`" in q_upper and "#" not in values[0]:
+                    audit_row["deployment_id"] = values[1]
+                if "UPDATE `TABCHANGE ENGINE AUDIT`" in q_upper and values[-1] == audit_row.get("deployment_id"):
+                    audit_row.update(status=values[0], outcome_json=values[1])
+                if "FROM `TABCHANGE ENGINE AUDIT`" in q_upper and "WHERE DEPLOYMENT_ID = %S" in q_upper:
+                    return (dict(audit_row),) if values[0] == audit_row.get("deployment_id") else ()
                 if "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE" in q_upper:
                     rows = (
                         ("name", "varchar(140)", "NO", None, "PRI", "utf8mb4", "utf8mb4_unicode_ci", "", "", ""),

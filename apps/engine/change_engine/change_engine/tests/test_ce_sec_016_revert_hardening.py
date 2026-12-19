@@ -9,6 +9,9 @@
   (D) the revert commits a hold before its first write: a partial or failed revert stays held, and a later revert
       is refused with ``recovery_hold``.
 
+CE-SEC-021 slice 1 (class L): the deploy path's final outcome is read back before its commit too, so a result that was
+not saved is never reported as applied.
+
 Reuses the CE-SEC-008 transactional database double. Synthetic data only.
 """
 from __future__ import annotations
@@ -28,7 +31,7 @@ from change_engine.api.endpoints import FrappeDeploymentAdapter  # noqa: E402
 from change_engine.guarded_apply.rollback_engine import execute_rollback  # noqa: E402
 from change_engine.guarded_apply.schema_reconciler import SessionDiscardedError, make_bounded_lock_key  # noqa: E402
 from change_engine.tests.test_ce_sec_008_deploy_path_durability import _Bench, _DbDown  # noqa: E402
-from change_engine.tests.test_ce_sec_008_review_fixes import ADMIN, SECRET  # noqa: E402
+from change_engine.tests.test_ce_sec_008_review_fixes import ADMIN, SECRET, XYZ, XYZ_STMT, _entry_points  # noqa: E402
 
 DELETE_PS = "DELETE FROM `TABPROPERTY SETTER`"
 
@@ -675,16 +678,16 @@ def _is_row_read(q):
     return q.startswith("SELECT") and "WHERE DEPLOYMENT_ID = %S" in q
 
 
-def _tamper_after_hold_update(bench, *, swallow_update=False, read_back=None):
+def _tamper_after_hold_update(bench, *, swallow_update=False, read_back=None, is_update=_is_hold_update):
     """Wraps the double's SQL: ``swallow_update`` models a hold UPDATE that matched no row (nothing is queued);
     ``read_back(rows)`` replaces what the row read right after the hold UPDATE returns. Returns the log of
-    ``("update" | "read" | "commit")`` events after the hold UPDATE was sent."""
+    ``("update" | "read" | "commit")`` events after the hold UPDATE (the first one ``is_update`` matches) was sent."""
     real_sql, real_commit = bench.db.sql, bench.db.commit
     events = []
 
     def sql(query, values=None, as_dict=False):
         q = " ".join(query.upper().split())
-        if _is_hold_update(q, values):
+        if is_update(q, values):
             events.append("update")
             if swallow_update:
                 bench.db.sql_log.append(query)
@@ -818,6 +821,127 @@ class TestKGuardedOutcomeIsReadBack(unittest.TestCase):
         adapter.audit_journal["dep_ps"] = _memory_record("APPLIED")
         adapter.persist_guarded_outcome("dep_ps", {"outcome": {"status": "RECOVERY_REQUIRED", "success": False}})
         self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "RECOVERY_REQUIRED")
+
+
+# ===========================================================================================
+# CE-SEC-021 slice 1 (Eldon's approval of #541): the same read-back for the deploy path's final outcome.
+DEPLOYS = {"property_setter": "dep_ps", "workflow": "dep_wf", "report": "dep_rp", "field": "dep_1"}
+TARGETS = {"property_setter": "Item", "workflow": "Sales Order", "report": "Sales Order", "field": "Item"}
+STALE = json.dumps({"status": "FAILED_CLEAN", "success": False})
+READ_BACKS = {
+    "no row": lambda rows: (),
+    "two rows": lambda rows: rows + rows,
+    "another status": lambda rows: _with(rows, status="PREPARED"),
+    "another outcome": lambda rows: _with(rows, outcome_json=STALE),
+    "read error": lambda rows: _raise(_DbDown(SECRET)),
+}
+
+
+def _is_final_update(q, values):
+    """The finalizer's UPDATE (status, outcome, id); ``mark_recovery_required`` sends two values, not three."""
+    return q.startswith("UPDATE") and values is not None and len(values) == 3
+
+
+def _deploy_bench(name):
+    bench = _Bench(statements=[XYZ_STMT])
+    calls, adapter = _entry_points(bench)
+    if name == "property_setter":  # the setter reads back as applied, so the engine reports APPLIED
+        adapter.get_property_setter = lambda *a, **k: {"name": "ps", "value": "X", "property_type": "Data"}
+    run = calls[name] if name != "field" else (lambda: endpoints.apply_configuration_change(
+        doctype="Item", deployment_id="dep_1", field_def=dict(XYZ), adapter=adapter, user_roles=ADMIN))
+    return bench, adapter, run
+
+
+class TestLDeployOutcomeIsReadBack(unittest.TestCase):
+    def _assert_held(self, name, **tamper):
+        bench, adapter, run = _deploy_bench(name)
+        events = _tamper_after_hold_update(bench, is_update=_is_final_update, **tamper)
+        pending_at_release = []
+        real_release = adapter.release_advisory_lock
+
+        def release(key):
+            pending_at_release.append(bench.db.transaction_writes)
+            return real_release(key)
+
+        adapter.release_advisory_lock = release
+        out = run()
+        self.assertEqual((out["status"], out["success"], out["finalization_error"], out["disposition"]),
+                         ("RECOVERY_REQUIRED", False, "finalization_failed", "FINALIZATION_FAILED"), out)
+        self.assertNotIn("SECRET", json.dumps(out, default=str))
+        self.assertEqual(events[:2], ["update", "read"], "read back on the open transaction, before any commit")
+        self.assertTrue(pending_at_release)
+        self.assertEqual(set(pending_at_release), {0}, "the unverified UPDATE is rolled back before the release")
+        bench.db.commit()  # what the framework does when the request ends
+        row = bench.db.committed[DEPLOYS[name]]
+        self.assertEqual(row["status"], "RECOVERY_REQUIRED" if name == "field" else "PREPARED", "the hold on record")
+        self.assertNotIn("APPLIED", row["outcome_json"] or "")
+        self.assertTrue(adapter.is_target_in_recovery_required(row["site_id"], TARGETS[name]), "the target is held")
+        self.assertEqual(bench.db.locks, set())
+
+    def test_an_outcome_that_does_not_read_back_is_held_never_applied(self):
+        for name in DEPLOYS:
+            for case, read_back in READ_BACKS.items():
+                with self.subTest(engine=name, case=case):
+                    self._assert_held(name, read_back=read_back)
+
+    def test_an_outcome_update_that_matched_no_row_is_held_never_applied(self):
+        for name in DEPLOYS:
+            with self.subTest(engine=name):
+                self._assert_held(name, swallow_update=True)
+
+    def test_a_recorded_outcome_is_read_back_then_committed_and_reported_as_applied(self):
+        for name, dep in DEPLOYS.items():
+            with self.subTest(engine=name):
+                bench, _adapter, run = _deploy_bench(name)
+                events = _tamper_after_hold_update(bench, is_update=_is_final_update)
+                out = run()
+                self.assertEqual((out["status"], out["success"]), ("APPLIED", True), out)
+                self.assertEqual(events[:3], ["update", "read", "commit"])
+                row = bench.db.committed[dep]
+                self.assertEqual((row["status"], json.loads(row["outcome_json"])["status"]), ("APPLIED", "APPLIED"))
+
+    def test_a_status_update_that_does_not_read_back_raises_and_changes_nothing(self):
+        for case, read_back in READ_BACKS.items():
+            with self.subTest(case=case):
+                bench, adapter = _applied()
+                before = dict(bench.db.committed["dep_1"])
+                events = _tamper_after_hold_update(bench, is_update=_is_final_update, read_back=read_back)
+                with self.assertRaises((endpoints.DurableEvidenceError, _DbDown)):
+                    adapter.update_deployment_status("dep_1", "ROLLED_BACK")
+                self.assertEqual(events, ["update", "read"])
+                self.assertEqual(bench.db.transaction_writes, 0, "rolled back, nothing left for a later commit")
+                bench.db.commit()
+                self.assertEqual(bench.db.committed["dep_1"], before)
+
+    def test_a_failed_rollback_discards_the_session(self):
+        for name in DEPLOYS:
+            with self.subTest(engine=name):
+                bench, _adapter, run = _deploy_bench(name)
+
+                def read_back(rows, bench=bench):
+                    bench.db.rollback_error = _DbDown(SECRET)
+                    return ()
+
+                _tamper_after_hold_update(bench, is_update=_is_final_update, read_back=read_back)
+                out = run()
+                self.assertEqual((out["status"], out["success"]), ("RECOVERY_REQUIRED", False), out)
+                self.assertTrue(bench.db.closed, "the connection that still holds the UPDATE is dropped")
+                self.assertEqual(bench.db.commits, bench.db.commits_at_close, "nothing was committed on it")
+                self.assertEqual(bench.db.committed[DEPLOYS[name]]["status"], "PREPARED")
+
+    def test_an_unknown_deployment_is_refused_not_inserted_in_memory(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        for call in (lambda: adapter.persist_final_outcome_and_audit("dep_ghost", {"outcome": {"status": "APPLIED"}}),
+                     lambda: adapter.update_deployment_status("dep_ghost", "APPLIED")):
+            with self.assertRaises(endpoints.DurableEvidenceError):
+                call()
+            self.assertNotIn("dep_ghost", adapter.audit_journal)
+
+    def test_a_known_deployment_in_memory_still_records_the_outcome(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        adapter.audit_journal["dep_ps"] = _memory_record("PREPARED")
+        adapter.persist_final_outcome_and_audit("dep_ps", {"payload_hash": "h", "outcome": {"status": "APPLIED"}})
+        self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "APPLIED")
 
 
 if __name__ == "__main__":

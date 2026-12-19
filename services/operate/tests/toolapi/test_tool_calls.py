@@ -414,7 +414,8 @@ def move(tid="deliver", **kw):
 
 
 def wf_tool(moves, risk="R2", **kw):
-    t = tool("sales_order.transition", risk=risk, props={"id": {"type": "string"}, "transition_id": {"type": "string"},
+    t = tool("sales_order.transition", risk=risk, props={"id": {"type": "string"},
+                                                         "transition_id": {"type": "string", "enum": ["deliver", "ship", "cancel_invoice"]},
                                                          "expected_version": {"type": "integer"}})
     t["approval"].update(per_transition=True, agent_required=True)
     t["requires"] = {"permission": {"entity": "sales_order", "action": "transition"}, "roles": ["owner", "sales_rep"],
@@ -452,6 +453,7 @@ def test_clean_human_runs_one_low_risk_move_narrowed(tmp_path):
     assert r["status"] == "ok" and len(eng.calls) == 1
     sent = eng.tools[0]
     assert [m["id"] for m in sent["transitions"]] == ["deliver"] and sent["risk_class"] == "R1"
+    assert sent["input_schema"]["properties"]["transition_id"]["enum"] == ["deliver"]
     seen = [x[1] for x in auth.seen if x[0] == "tool"][0]
     assert seen["requires"]["roles"] == ["sales_rep"] and list(seen["requires"]["scopes_by_role"]) == ["sales_rep"]
     assert [m["id"] for m in seen["transitions"]] == ["deliver"]

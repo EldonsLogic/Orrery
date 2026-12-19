@@ -7,7 +7,7 @@ roles narrowed to the entry's `allowed_roles`. Everything after it (authorizer, 
 the narrowed copy. All checks fail closed; nothing here can widen what the tool allows.
 
 Refused in this slice (the call service has no record reader and no approval store):
-- a move with any guard: guards need the record, and no contract names who evaluates them yet;
+- a move with any guard: guards are evaluated by code on the record, and this service has no record reader yet;
 - approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store.
 """
 from __future__ import annotations
@@ -57,11 +57,14 @@ def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | N
     out["risk_class"] = risk
     out["agent_creatable"] = tool.get("agent_creatable") is True and e.get("agent_creatable") is True
     narrowed = copy.deepcopy(eappr)
-    # stricter of the two: the tool-level flag is always true on transition tools today, so agent moves stay gated
+    # stricter of the two (Q-918): the tool-level flag is always true on transition tools today, so agent moves stay gated
     narrowed["agent_required"] = not (appr.get("agent_required") is False and eappr.get("agent_required") is False)
     narrowed["per_transition"] = True
     out["approval"] = narrowed
     out["requires"]["roles"] = roles
+    tid_schema = ((out.get("input_schema") or {}).get("properties") or {}).get("transition_id")
+    if isinstance(tid_schema, dict) and "enum" in tid_schema:
+        tid_schema["enum"] = [tid]  # the engine and authorizer see only this move
     sbr = out["requires"].get("scopes_by_role")
     if isinstance(sbr, dict):
         out["requires"]["scopes_by_role"] = {r: s for r, s in sbr.items() if r in roles}

@@ -26,11 +26,7 @@ function Amount({ value, locale, ns, className }: { value: Money; locale: Locale
   const t = useTranslations('home.currency');
   return (
     <span className={cx(styles.amount, className)}>
-      <bdi className={styles.figure}>
-        {Number.isInteger(value.amount)
-          ? formatNumber(locale, value.amount, ns)
-          : new Intl.NumberFormat(locale, { numberingSystem: ns, minimumFractionDigits: 2, maximumFractionDigits: 2 } as Intl.NumberFormatOptions).format(value.amount)}
-      </bdi>
+      <bdi className={styles.figure}>{formatNumber(locale, Math.round(value.amount), ns)}</bdi>
       <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>
     </span>
   );

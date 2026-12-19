@@ -592,7 +592,8 @@
       "item": "Item",
       "quantity": "Quantity",
       "open": "Open {id}",
-      "salesNote": "Month sales include orders created in this tab, before tax."
+      "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
+      "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab."
     }
   },
   "shell": {

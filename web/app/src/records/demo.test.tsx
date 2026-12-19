@@ -6,13 +6,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { RecordFormScreen, RecordListScreen } from '../components/records/DemoScreens';
 import { RecordForm } from '../components/records/RecordForm';
+import ReportsPage from '../app/(app)/reports/page';
+import { DemoHome } from '../components/home/DemoHome';
 import { SessionProvider } from '../components/shell/SessionProvider';
-import { fixtureHomePort } from '../home/port';
 import { messages, type Locale } from '../i18n';
-import { fakePort } from '../reports/fixture';
-import { fixtureSession } from '../lib/session';
 import { buildActions } from './actions';
-import { demoData, demoHomePort, demoIds, demoReportsPort, demoStoreEnabled } from './demoStore';
+import { demoData, demoIds, demoStoreEnabled, draftOrders } from './demoStore';
 import { fixtureData } from './fixture/rows';
 import { submitAction } from './submitAction';
 
@@ -26,10 +25,8 @@ const action = (entityId: string, recordId?: string) =>
     record: recordId ? fixtureData.rows[entityId]!.find((r) => r.id === recordId) : undefined,
   }).find((a) => a.kind === (recordId ? 'edit' : 'create'))!;
 
-const order = (qty: string) =>
-  submitAction({ entityId: 'sales_order', action: action('sales_order'), scope: 't1', values: { customer: 'CUST-001', order_date: '2026-11-20', demo_item: 'ITM-001', demo_qty: qty } });
-
-const params = { period: '2026-11', as_of: '2026-11-30', currency: 'SAR' };
+const order = (qty: string, extra: Record<string, string> = {}, scope = 't1') =>
+  submitAction({ entityId: 'sales_order', action: action('sales_order'), scope, values: { customer: 'CUST-001', order_date: '2026-11-20', demo_item: 'ITM-001', demo_qty: qty, ...extra } });
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -72,9 +69,16 @@ describe('demo writes', () => {
     expect(row.vat_amount).toBeUndefined();
   });
 
-  it('ignores typed computed values and refuses a bad quantity or an empty required field', async () => {
-    const forged = await submitAction({ entityId: 'sales_order', action: action('sales_order'), scope: 't1', values: { customer: 'CUST-001', order_date: '2026-11-20', total_amount: '999999.00', subtotal: '999999.00' } });
-    expect(forged.status).toBe('refused');
+  it('ignores typed computed values', async () => {
+    expect((await order('3', { vat_amount: '999999.00', total_amount: '999999.00' })).status).toBe('saved_demo');
+    const row = demoData(fixtureData, 't1').rows.sales_order!.at(-1)!;
+    expect(row.vat_amount).toBeUndefined();
+    expect(row.total_amount).toBeUndefined();
+  });
+
+  it('refuses a bad quantity, a missing item or an empty required field', async () => {
+    const noItem = await submitAction({ entityId: 'sales_order', action: action('sales_order'), scope: 't1', values: { customer: 'CUST-001', order_date: '2026-11-20' } });
+    expect(noItem.status).toBe('refused');
     expect((await order('1.5')).status).toBe('refused');
     expect((await order('0')).status).toBe('refused');
     expect((await submitAction({ entityId: 'customer', action: action('customer'), scope: 't1', values: { customer_name: ' ' } })).status).toBe('refused');
@@ -95,11 +99,12 @@ describe('demo writes', () => {
     '{"sales_order":null}',
     '{"customer":{"a":{},"b":{}}}',
     '{"sales_order":{"SO-00009":{"id":"SO-00009"}}}',
+    '{"constructor":{"a":{"id":"a"}}}',
+    '{"__proto__":{"a":{"id":"a"}}}',
   ])('survives malformed storage: %s', async (bad) => {
     sessionStorage.setItem('seshna.demo.v1.t1', bad);
     expect(demoData(fixtureData, 't1').rows.customer).toHaveLength(3);
-    const report = await demoReportsPort(fakePort(['owner']), 't1').run('owner_dashboard', params);
-    expect(report.ok && report.result.rows.find((r) => r.metric_id === 'sales.revenue')!.value).toBe('184250.50');
+    expect(draftOrders('t1', '2026-11')).toEqual({ total: 0, count: 0, value: '0.00' });
     expect((await order('1')).status).toBe('saved_demo');
   });
 
@@ -117,26 +122,77 @@ describe('demo writes', () => {
   });
 });
 
-describe('the sales figure', () => {
-  it('is the same on home and reports, with and without new orders', async () => {
-    const { claims } = fixtureSession as Extract<typeof fixtureSession, { status: 'ready' }>;
-    const read = async () => {
-      const home = await demoHomePort(fixtureHomePort, 't1').overview(claims);
-      const report = await demoReportsPort(fakePort(['owner']), 't1').run('owner_dashboard', params);
-      if (!report.ok) throw new Error(report.code);
-      return {
-        home: home!.kpis.find((k) => k.id === 'sales_month')!,
-        sales: report.result.rows.find((r) => r.metric_id === 'sales.revenue')!.value,
-        orders: report.result.rows.find((r) => r.metric_id === 'sales.order_count')!.value,
-      };
-    };
-    const before = await read();
-    expect(before).toMatchObject({ sales: '184250.50', orders: 42, home: { value: { amount: 184250.5 } } });
+describe('draft orders', () => {
+  it('counts only new orders dated in the month, before tax', async () => {
     await order('3');
-    const after = await read();
-    expect(after).toMatchObject({ sales: '184324.00', orders: 43, home: { value: { amount: 184324 } } });
-    expect(after.home.change).toBeUndefined();
-    expect(after.home.trend).toBeUndefined();
+    await order('2', { order_date: '2026-03-20' });
+    await submitAction({ entityId: 'sales_order', recordId: 'SO-00001', action: action('sales_order', 'SO-00001'), scope: 't1', values: { order_date: '2026-11-02' } });
+    expect(draftOrders('t1', '2026-11')).toEqual({ total: 2, count: 1, value: '73.50' });
+    expect(draftOrders('t1', '2026-10')).toEqual({ total: 2, count: 0, value: '0.00' });
+    expect(draftOrders('t2', '2026-11')).toEqual({ total: 0, count: 0, value: '0.00' });
+  });
+});
+
+describe('home and reports', () => {
+  let root: Root;
+  let host: HTMLElement;
+  const mount = async (l: Locale, node: ReactElement) => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider>{node}</SessionProvider></NextIntlClientProvider>));
+  };
+  beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+  const line = () => host.querySelector('[data-testid="draft-orders"]')?.textContent;
+
+  it.each([
+    ['home', <DemoHome key="h" />, '482,350'],
+    ['reports', <ReportsPage key="r" />, '184,250.50'],
+  ] as const)('keeps the %s sales figure and shows draft orders on their own line', async (_, page, sample) => {
+    await order('3', {}, 'tenant-fixture-a');
+    await mount('en', page);
+    expect(host.textContent).toContain(sample);
+    expect(line()).toContain('Draft orders dated November 2026, before tax: 1 order, SAR 73.50');
+  });
+
+  it('shows the line in Arabic', async () => {
+    await order('3', {}, 'tenant-fixture-a');
+    await mount('ar', <DemoHome />);
+    expect(line()).toContain('قبل الضريبة');
+    expect(line()).toContain('73.50');
+  });
+
+  it('says none for the month when the tab only has orders dated elsewhere', async () => {
+    await order('3', { order_date: '2026-03-20' }, 'tenant-fixture-a');
+    await mount('en', <DemoHome />);
+    expect(line()).toContain('0 orders, SAR 0.00');
+  });
+
+  it('follows the period picked on reports', async () => {
+    await order('3', {}, 'tenant-fixture-a');
+    await mount('en', <ReportsPage />);
+    const select = host.querySelector('select')!;
+    await act(async () => {
+      select.value = '2026-10';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(line()).toContain('October 2026, before tax: 0 orders');
+  });
+
+  it('has no line without new orders or in a default build', async () => {
+    await mount('en', <DemoHome />);
+    expect(line()).toBeUndefined();
+    await order('3', {}, 'tenant-fixture-a');
+    vi.stubEnv('NEXT_PUBLIC_DEMO_STORE', '');
+    vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', '');
+    act(() => root.unmount());
+    host.remove();
+    await mount('en', <ReportsPage />);
+    expect(line()).toBeUndefined();
   });
 });
 

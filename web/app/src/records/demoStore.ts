@@ -1,9 +1,7 @@
 // WEB-062: the local demo's records. Sample data only, kept in this tab's sessionStorage, one set per workspace.
 // Off in a default build. Amounts are computed here in whole halalas; tax is left to the tax service (no VAT or
 // grand total on a demo order).
-import type { HomePort } from '../home/port';
-import { fakePort, fixtureCurrency, fixturePeriods } from '../reports/fixture';
-import type { ReportsPort } from '../reports/types';
+import { fixtureCurrency } from '../reports/fixture';
 import { fixtureData } from './fixture/rows';
 import type { Money, RecordRow, RecordsData } from './types';
 
@@ -30,7 +28,7 @@ function read(scope: string): Saved {
     const parsed: unknown = JSON.parse(sessionStorage.getItem(keyOf(scope)) ?? '{}');
     if (!isObject(parsed)) return {};
     return Object.fromEntries(
-      Object.entries(parsed).filter(([, byId]) => isObject(byId)).map(([entity, byId]) =>
+      Object.entries(parsed).filter(([entity, byId]) => ENTITIES.has(entity) && isObject(byId)).map(([entity, byId]) =>
         [entity, Object.fromEntries(Object.entries(byId as object).filter(([id, row]) => isObject(row) && row.id === id))]),
     ) as Saved;
   } catch {
@@ -93,46 +91,13 @@ export function demoSave(scope: string, entityId: string, recordId: string | und
   return id;
 }
 
-/** Orders made in this tab: how many, and their value before tax. All count toward the latest sample month. */
-function newSales(scope: string) {
+/** New orders made in this tab: how many in all, and those dated in `period` (YYYY-MM) with their value before tax. */
+export function draftOrders(scope: string, period: string): { total: number; count: number; value: string } {
   const rows = Object.values(read(scope).sales_order ?? {}).filter((r) => !fixtureData.rows.sales_order!.some((o) => o.id === r.id));
-  const amounts = rows.map((r) => (r.subtotal as Money | undefined)?.value).filter((v): v is string => typeof v === 'string' && AMOUNT.test(v));
-  return { count: amounts.length, cents: amounts.reduce((sum, v) => sum + cents(v), 0) };
+  const priced = rows.flatMap((r) => {
+    const v = (r.subtotal as Money | undefined)?.value;
+    return typeof v === 'string' && AMOUNT.test(v) ? [{ date: String(r.order_date), cents: cents(v) }] : [];
+  });
+  const inPeriod = priced.filter((r) => r.date.startsWith(`${period}-`));
+  return { total: priced.length, count: inPeriod.length, value: fromCents(inPeriod.reduce((sum, r) => sum + r.cents, 0)) };
 }
-
-export function demoReportsPort(port: ReportsPort, scope: string): ReportsPort {
-  return {
-    list: () => port.list(),
-    run: async (id, params) => {
-      const answer = await port.run(id, params);
-      if (!answer.ok || params.period !== fixturePeriods[0]!.period) return answer;
-      const add = newSales(scope);
-      const rows = answer.result.rows.map((r) =>
-        r.metric_id === 'sales.revenue' ? { ...r, value: fromCents(cents(String(r.value)) + add.cents) }
-        : r.metric_id === 'sales.order_count' ? { ...r, value: Number(r.value) + add.count }
-        : r);
-      return { ok: true, result: { ...answer.result, rows } };
-    },
-  };
-}
-
-/** Home's month sales is the report's figure, so the two screens agree. Its sample change badge and trend do not apply. */
-export function demoHomePort(port: HomePort, scope: string): HomePort {
-  return {
-    overview: async (claims) => {
-      const o = await port.overview(claims);
-      if (!o) return o;
-      const report = await demoReportsPort(fakeOwnerReports(), scope).run('owner_dashboard', { ...fixturePeriods[0]!, currency: fixtureCurrency });
-      const sales = report.ok ? report.result.rows.find((r) => r.metric_id === 'sales.revenue') : undefined;
-      if (!sales) return o;
-      const amount = Number(sales.value);
-      const kpis = o.kpis.map((k) =>
-        k.id === 'sales_month'
-          ? { ...k, value: { amount, currency: fixtureCurrency }, change: undefined, trend: undefined }
-          : k);
-      return { ...o, kpis };
-    },
-  };
-}
-// The home port has already scoped the figures to the caller's roles; this only reads the sample number.
-const fakeOwnerReports = () => fakePort(['owner']);

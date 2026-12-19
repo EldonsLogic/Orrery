@@ -70,3 +70,6 @@ This section replaces what is said above about the condition of the rule, the te
 - L3, L4 and the merge order with PR #860 are in the PR text. PR #860's tests with this rule: 3 errors without the hand-over patch, 9 of 9 OK with it.
 - Tests: on the old rule the new live class gave 87 failures and 9 errors; with the fix 11 OK live and 7 OK offline. CI module list: 75 tests OK, 7 skipped, 161 s. Mutations of the rule: 10 of 10 caught. 28 offline suites that use the backend or the simulator pass.
 - Files: `adapter/frappe_backend.py` (the condition), the test file, ADR-0135, this log.
+- Correction to the credit note line above: they all post, but the amount is repeated only when the stored basis is exactly "Net Total" or "Grand Total". An older invoice with 10% and no basis (114.99), or saved with a padded "Net Total" (104.98), gets a credit note of 103.49, because the engine calculates it before VAT. The same happens without the rule for the padded one (checked); a known limit, in ADR-0135 and the PR text.
+- An imported invoice with the basis "Gross" or "grand total" cannot get a credit note with that basis: the engine refused it before, the rule refuses it now.
+- CI time: the module list took 32 s in CI before this round (83 s locally); limit 300 s.

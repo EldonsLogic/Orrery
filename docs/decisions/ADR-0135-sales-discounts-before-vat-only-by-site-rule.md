@@ -27,6 +27,7 @@ The card proposed to remove the option "Grand Total" from the field. Tried on th
 - A percentage given without naming the basis is now taken off the net amount.
 - The engine's cash discount is refused on the total including VAT. With "Net Total" it saves and is calculated as an ordinary discount before VAT; if the invoice names a discount account while the engine's discount accounting is off, the engine itself refuses to post it.
 - The rule cannot read the original of a credit note. A user can still put a discount on the total on a credit note whose original had none. The print check remains the guard there.
+- A credit note repeats the discount of its original when the stored basis is exactly "Net Total" or "Grand Total". Two kinds of older invoice differ: one with a percentage and no basis (nothing was taken off, 114.99), and one saved with a padded "Net Total" (calculated on the total, 104.98). The engine calculates the credit note of both before VAT (103.49), so it does not match. This change neither causes nor corrects that.
 - A site administrator role (System Manager, Finance Director, Operations Director) can switch the rule off; that is audited.
 - Through the gateway the user sees the general "invalid input" answer without the reason. The stored text in English and Arabic waits for a channel and for the native review.
 - Pricing rules, subscriptions and point-of-sale profiles that put a discount on the total produce invoices that are refused. Point-of-sale invoices themselves are not covered.

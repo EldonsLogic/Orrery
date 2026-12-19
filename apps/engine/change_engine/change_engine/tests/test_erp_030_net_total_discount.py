@@ -298,11 +298,13 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
     def test_a_credit_note_repeats_an_exact_basis_only(self) -> None:
         from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
-        # An old invoice with a percentage and no basis: the engine took nothing off. Its credit note is not refused.
+        # An old invoice with a percentage and no basis: the engine took nothing off (114.99). Its credit note is not
+        # refused, but the engine does not copy the empty basis, so it takes the 10% off before VAT: a known limit.
         blank = self._doc(**{FIELD: ""}, additional_discount_percentage=10).submit()
         old = [(doctype, self._old(doctype, discount_amount=10)) for doctype in ("Sales Invoice", "Delivery Note")]
         self._apply_rule()
-        self.assertEqual(make_return_doc("Sales Invoice", blank.name).submit().docstatus, 1)
+        credit = make_return_doc("Sales Invoice", blank.name).submit()
+        self.assertEqual((blank.grand_total, credit.docstatus, credit.grand_total), (114.99, 1, -103.49))
         new = [(doctype, self._doc(doctype, discount_amount=10).submit()) for doctype in ("Sales Invoice", "Delivery Note")]
         for doctype, original in (*old, *new):
             for basis in PADDED:

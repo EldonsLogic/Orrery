@@ -1,9 +1,10 @@
 {
   "note": [
     "Shared test vectors for the signed country pack record and index (CMP-042, ADR-0071 1.2 and 1.5, test CMP39-T07). CMP-038 builds against them.",
-    "All data is synthetic. The key pair was made in memory for this file on 2026-12-19 and its private half was discarded without being written anywhere, so nobody can sign with it. The key is keyEnv dev and is in no trust file. To change a vector, make a new key and replace the whole file.",
+    "All data is synthetic. The key pair was made in memory for this file on 2026-12-19 and its private half was discarded without being written anywhere, so nobody can sign with it. The key is keyEnv dev and is in no trust file. To change a signed vector (record or index), make a new key and sign both again. The rfc8032 and jcs sections need no key.",
     "The signature covers the ASCII bytes of domain followed by the UTF-8 bytes of payload. A token is prefix.base64url(payload).base64url(signature), without padding.",
-    "record.bundle holds the exact text of each file (UTF-8); its contentDigest is in the record payload. wrongDomainToken is the record payload signed by the same key over the index domain, and must refuse signature_invalid."
+    "record.bundle holds the exact text of each file (UTF-8); its contentDigest is in the record payload. wrongDomainToken is the record payload signed by the same key over the index domain, and must refuse signature_invalid.",
+    "jcs is the canonical JSON every payload and digest uses (RFC 8785, limited to integers 0 to 2^53-1 and no lone surrogates). input is JSON text to parse; canonicalHex is the exact UTF-8 output in hex; sha256 is its digest. These bytes are binding where an implementation disagrees (ADR-0071 1.2, test CMP39-T42)."
   ],
   "rfc8032": {
     "source": "RFC 8032 section 7.1, TEST 1, 2, 3 and SHA(abc) (a key with its sign bit set), https://www.rfc-editor.org/rfc/rfc8032.txt (accessed 2026-12-19); the published secret keys are left out",
@@ -56,5 +57,28 @@
     "domain": "country-pack-index-v1\n",
     "payload": "{\"changeRecords\":[],\"countryCode\":\"SA\",\"floor\":\"0.1.0\",\"followUpOpen\":[],\"indexSeq\":1,\"issuedAt\":\"2026-11-20T10:00:05Z\",\"keyEnv\":\"dev\",\"kid\":\"cpk-dev-vector-1\",\"predecessorDigest\":null,\"published\":[{\"contentDigest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"publishId\":\"01JD0000000000000000000001\",\"version\":\"0.1.0\"},{\"contentDigest\":\"sha256:d393923430bc4d5201475d7d9bb07a397edc3f6ebb9a99434f72c1d3c08e5356\",\"publishId\":\"01JD0000000000000000000002\",\"version\":\"0.2.0\"}],\"typ\":\"country_pack_index\",\"v\":1,\"withdrawn\":[]}",
     "token": "cpi1.eyJjaGFuZ2VSZWNvcmRzIjpbXSwiY291bnRyeUNvZGUiOiJTQSIsImZsb29yIjoiMC4xLjAiLCJmb2xsb3dVcE9wZW4iOltdLCJpbmRleFNlcSI6MSwiaXNzdWVkQXQiOiIyMDI2LTExLTIwVDEwOjAwOjA1WiIsImtleUVudiI6ImRldiIsImtpZCI6ImNway1kZXYtdmVjdG9yLTEiLCJwcmVkZWNlc3NvckRpZ2VzdCI6bnVsbCwicHVibGlzaGVkIjpbeyJjb250ZW50RGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwdWJsaXNoSWQiOiIwMUpEMDAwMDAwMDAwMDAwMDAwMDAwMDAwMSIsInZlcnNpb24iOiIwLjEuMCJ9LHsiY29udGVudERpZ2VzdCI6InNoYTI1NjpkMzkzOTIzNDMwYmM0ZDUyMDE0NzVkN2Q5YmIwN2EzOTdlZGMzZjZlYmI5YTk5NDM0ZjcyYzFkM2MwOGU1MzU2IiwicHVibGlzaElkIjoiMDFKRDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiLCJ2ZXJzaW9uIjoiMC4yLjAifV0sInR5cCI6ImNvdW50cnlfcGFja19pbmRleCIsInYiOjEsIndpdGhkcmF3biI6W119.zUvWKKIm9ZDCttpkGtvcRmeBPYujRmGdEUQT9YCTMqBSIP6uHNg3aUgQIEmudHmunnRs6O6k4M6w_IMFC_SvBw"
+  },
+  "jcs": {
+    "source": "Expected bytes typed by hand from the RFC 8785 rules (sections 3.2.2.2 and 3.2.3, https://www.rfc-editor.org/rfc/rfc8785, accessed 2026-12-19), then matched by a separate ECMAScript script and by the Python package rfc8785 0.1.4; never taken from this repo's code. The first input is the sort data published in section 3.2.3.",
+    "vectors": [
+      {
+        "name": "RFC 8785 section 3.2.3 sort data",
+        "input": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew Letter Dalet With Dagesh\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji: Grinning Face\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin Small Letter O With Diaeresis\"}",
+        "canonicalHex": "7b225c72223a2243617272696167652052657475726e222c2231223a224f6e65222c22c280223a22436f6e74726f6c222c22c3b6223a224c6174696e20536d616c6c204c6574746572204f205769746820446961657265736973222c22e282ac223a224575726f205369676e222c22f09f9880223a22456d6f6a693a204772696e6e696e672046616365222c22efacb3223a22486562726577204c65747465722044616c6574205769746820446167657368227d",
+        "sha256": "sha256:5e321556d22018a9656991a9e94f77ec175fa193e52a2429d312f8419ec8b08c"
+      },
+      {
+        "name": "accountant sign-off with an Arabic name",
+        "input": "{\"signerId\":\"staff:acct-sa-01\",\"role\":\"market_accountant\",\"name\":\"\\u0645\\u062d\\u0627\\u0633\\u0628 \\u062a\\u062c\\u0631\\u064a\\u0628\\u064a \\u0623\\u0627\\u0654\",\"market\":\"SA\",\"signedAt\":\"2026-11-20T09:15:00Z\",\"signOffRef\":\"cert:sa:0.2.0:acct\",\"statementDigest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"mfa\":{\"method\":\"totp\",\"authTime\":\"2026-11-20T09:13:30Z\",\"assertionRef\":\"stepup:staff:acct-sa-01\",\"boundTo\":{\"statementDigest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"signerId\":\"staff:acct-sa-01\"}}}",
+        "canonicalHex": "7b226d61726b6574223a225341222c226d6661223a7b22617373657274696f6e526566223a227374657075703a73746166663a616363742d73612d3031222c226175746854696d65223a22323032362d31312d32305430393a31333a33305a222c22626f756e64546f223a7b227369676e65724964223a2273746166663a616363742d73612d3031222c2273746174656d656e74446967657374223a227368613235363a33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333227d2c226d6574686f64223a22746f7470227d2c226e616d65223a22d985d8add8a7d8b3d8a820d8aad8acd8b1d98ad8a8d98a20d8a3d8a7d994222c22726f6c65223a226d61726b65745f6163636f756e74616e74222c227369676e4f6666526566223a22636572743a73613a302e322e303a61636374222c227369676e65644174223a22323032362d31312d32305430393a31353a30305a222c227369676e65724964223a2273746166663a616363742d73612d3031222c2273746174656d656e74446967657374223a227368613235363a33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333227d",
+        "sha256": "sha256:d6b6fa88fad3185b66855f5f099f1a7abfc3ddeefddef3cbea280d08112227be"
+      },
+      {
+        "name": "string escapes, literals and integer bounds",
+        "input": "{\"z\":[9007199254740991,0,true,false,null,{\"b\":[],\"a\":{}}],\"s\":\"\\u0000\\u0008\\u0009\\u000A\\u000C\\u000D\\u001F\\u0022\\u005C\\u002F\\u007F\\u2028\"}",
+        "canonicalHex": "7b2273223a225c75303030305c625c745c6e5c665c725c75303031665c225c5c2f7fe280a8222c227a223a5b393030373139393235343734303939312c302c747275652c66616c73652c6e756c6c2c7b2261223a7b7d2c2262223a5b5d7d5d7d",
+        "sha256": "sha256:2ba62a1f4031de3ddb3bca219adf8d93cb93ddd309afe2cb449920fe1c632421"
+      }
+    ]
   }
 }

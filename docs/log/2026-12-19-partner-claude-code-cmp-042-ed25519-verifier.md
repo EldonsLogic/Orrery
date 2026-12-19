@@ -99,3 +99,27 @@ Tests (Python 3.12.3, scratch environments outside the repo):
 Still open: a key whose y is on no curve point still loads, because that check is the library's; every signature under it is refused.
 
 Advisor calls in this round: 2 (before editing; before done).
+
+## Fix round 2 (Claude Opus 5.5, 2026-12-19)
+Review of head `84689bb3` for Eldon by Claude Sonnet 5.5: APPROVE, 1 Medium and 2 Low. This section replaces what the sections above say on the same points.
+
+- **Medium, fixed.** `signed_record_vectors.json` has a new `jcs` section with three vectors: input, exact canonical bytes (hex) and SHA-256. No new key or signature.
+  - The sort data published in RFC 8785 section 3.2.3. An emoji key and a Hebrew key come out in a different order under UTF-16 than under code point order.
+  - A sign-off entry with an Arabic accountant name and nested keys out of order. The name ends in a letter and a separate combining mark, so Unicode normalisation would change the bytes.
+  - String escapes, literals, and the integers 0 and 2^53-1.
+  - **Where the expected bytes come from:** written out by hand from RFC 8785 sections 3.2.2.2 and 3.2.3 (https://www.rfc-editor.org/rfc/rfc8785, accessed 2026-12-19). A separate ECMAScript script outside the repo and the Python package `rfc8785` 0.1.4 (scratch environment only) gave the same bytes. Our canoniser was run only afterwards, and it matched.
+  - New file `tests/test_jcs_vectors.py`, 3 tests: our canoniser gives the bytes and digests; two wrong canonisers fail; an envelope with any other bytes refuses `record_malformed`.
+- **Low 1, fixed.** Section 1b of the licence register now gives the licences of the bundled Rust crates and of OpenSSL, read from the Linux wheel. All 48 Linux wheels of 51.0.1 were compared: 40 have the same component list, and the 8 musllinux ones add `libgcc`. Still UNVERIFIED: the Rust standard library, `libgcc`, and the notices to pass on. Lawyer to confirm.
+- **Low 2, not here.** The start-up check is in the CMP-043 plan row since PR #859 (merged).
+
+Found, not changed: `services/control-plane/packpublish/canon.py` (CMP-038) sorts keys by code point and fails the first vector. It also accepts negative integers and integers above 2^53-1, which ADR-0071 1.2 does not allow. The record and index keys are fixed ASCII, so key order has no effect on them today.
+
+ADR-0071 1.2 asks the shared vectors (T07, T42) for a non-ASCII string and a key-order case, and T07 for a content digest and signatures. All are now in the file. The malformed digests of T42 are inputs in `test_record_verifier.py`, not shared vectors.
+
+Files: `tests/vectors/signed_record_vectors.json`, `tests/test_jcs_vectors.py` (new), `docs/legal/licence-register.md`, this log.
+
+Tests (Python 3.12.3, `cryptography` 51.0.1, scratch environment):
+- country pack suite: 283 run, OK (280 before);
+- `record_verifier.py` changed in scratch copies: with `\u` escaping, 2 of the 3 new tests fail; with code point order, 2 of 3 fail.
+
+Advisor calls in this round: 2 (before the approach was settled; before done).

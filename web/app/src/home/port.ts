@@ -9,7 +9,7 @@ import type { HomeOverview } from './types';
  */
 export type HomePort = { overview: (claims: SessionClaims) => Promise<HomeOverview | null> };
 
-const FINANCE_ROLES = ['owner', 'accountant'];
+export const FINANCE_ROLES = ['owner', 'accountant'];
 
 export const scopeOverview = (o: HomeOverview, roles: ReadonlyArray<string>): HomeOverview =>
   roles.some((r) => FINANCE_ROLES.includes(r)) ? o : { ...o, today: null, kpis: [], approvals: [], activity: [] };

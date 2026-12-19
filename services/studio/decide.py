@@ -25,9 +25,13 @@ from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
+from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
+from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
 from quote import default_price_book, generate_quote  # noqa: E402
 from registry import Registry  # noqa: E402
 from validator.validate import validate  # noqa: E402
+
+from .server import ENGINE_NAME  # noqa: E402
 
 AUTHOR = "agt_demo_interview"  # the interview records the draft; an agent author can never pass a gate
 
@@ -50,6 +54,26 @@ def request_digest(blueprint_id: str, body: dict) -> str:
     raw = json.dumps(["owner_approval.decide/v1", blueprint_id, [body.get(k) for k in keys]], ensure_ascii=False,
                      separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def precheck(body: dict, view: dict):
+    """The error code the flow would answer for this request on its face, or None. It runs before the step-up, so a
+    refusable request does not use up the owner's code. The flow still repeats every check. A note naming the engine
+    is refused here too: the review history would echo it (ADR-0016)."""
+    decision, reason, note = body.get("decision"), body.get("reason"), body.get("note", "")
+    if type(decision) is not str or decision not in DECISIONS or type(reason) is not str or reason not in REASONS[decision]:
+        return "OA-001"
+    if type(note) is not str or len(note) > NOTE_LIMIT * 4 or len(clean_note(note)) > NOTE_LIMIT \
+            or ENGINE_NAME.search(note) or ENGINE_NAME.search(clean_note(note)):
+        return "OA-001"
+    confirmations = body.get("confirmations", ())
+    if decision == "approve" and (type(confirmations) not in (list, tuple)
+                                  or not all(type(c) is str for c in confirmations)
+                                  or tuple(sorted(confirmations)) != CONFIRMATIONS):
+        return "OA-014"
+    if body.get("seenBlueprintDigest") != view.get("blueprintDigest") or body.get("seenQuoteDigest") != view.get("quoteDigest"):
+        return "OA-006"
+    return None
 
 
 class _Identity:

@@ -41,7 +41,7 @@ from interview import Interviewer, load_catalog  # noqa: E402
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
 
-from .decide import Approvals, StepUp, request_digest, with_ticket  # noqa: E402
+from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .review import owner_view  # noqa: E402
@@ -52,6 +52,10 @@ TENANT, SUBJECT, OWNER = "tnt_demo_synthetic", "usr_demo_owner", "owner"
 TEMPLATE = P.REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
 LABELS = json.loads((Path(__file__).parent / "apphost_labels.json").read_text(encoding="utf-8"))
 MIN_TOKEN = 24
+
+
+class SessionExpired(Exception):
+    """The owner's session outlived its refresh (12 hours idle, 7 days in all): only a restart and a new enrolment help."""
 
 
 class NamePort:
@@ -78,6 +82,8 @@ class DiscoveryRuntime:
         self.interviewer = Interviewer(load_catalog(), NamePort())
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
+        # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
+        self._deciding_lock = threading.Lock()
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # draft content digest -> Approvals
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
@@ -160,6 +166,12 @@ class DiscoveryRuntime:
     def _deciding(self) -> bool:
         return self.identity is not None and self.identity.ready is True
 
+    def _session(self):
+        try:
+            return self.identity.session()
+        except IdentityError:
+            raise SessionExpired() from None
+
     def _world(self, blueprint: dict) -> Approvals:
         key = content_digest(blueprint)
         with self._lock:
@@ -173,18 +185,29 @@ class DiscoveryRuntime:
             return draft
         if not self._deciding():
             return {"status": "review", "view": owner_view(draft["blueprint"], p)}
-        return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self.identity.session()))}
+        with self._deciding_lock:
+            return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
-        without spending before anything is sealed, spent once by the flow or the machine's gate, and burnt if unused."""
+        without spending before anything is sealed, spent once by the flow or the machine's gate, and burnt if unused.
+        A request the flow would refuse on its face is refused before the code is used, so the owner can correct it.
+        Decisions are serialised, so two sent at once are read, checked and sealed one after the other."""
+        with self._deciding_lock:
+            return self._decision(p, body)
+
+    def _decision(self, p: Principal, body: dict) -> tuple:
         if not self._deciding():
             return 403, {"error": {"code": "permission_denied"}}
         draft = self.draft(p)
         if draft["status"] != "draft":
             return 409, {"error": {"code": "incomplete"}}
         world = self._world(draft["blueprint"])
-        claims = StepUp(self.identity.session(), target=world.blueprint_id, digest=request_digest(world.blueprint_id, body))
+        session = self._session()
+        refused = precheck(body, world.review(StepUp(session)))
+        if refused:
+            return 409, {"error": {"code": refused}}
+        claims = StepUp(session, target=world.blueprint_id, digest=request_digest(world.blueprint_id, body))
         code = body.get("code")
         try:
             ticket = self.identity.grant(claims.access, code if type(code) is str else "", claims.target, claims.digest)
@@ -301,6 +324,8 @@ class Handler(BaseHTTPRequestHandler):
             status, payload, *retry = fn(principal)
         except AuthFailure as exc:  # same code as the stream route (agui.errors.to_error): 401 and 403 alike, no detail
             return self._json(exc.status, {"error": {"code": "permission_denied"}})
+        except SessionExpired:  # the screen tells the owner to restart the host
+            return self._json(401, {"error": {"code": "session_expired"}})
         except Exception:  # fail closed, no detail on the wire
             return self._json(500, {"error": {"code": "internal_error"}})
         self._json(status, payload, *retry)
@@ -398,22 +423,43 @@ def main(argv=None) -> int:
     return 0
 
 
-def enrol(identity, read=getpass.getpass, show=print) -> bool:
+def interactive() -> bool:
+    """Both ends are a terminal: piped, logged or driven output (tee, nohup, a preview server) never gets the secret."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def enrol(identity, read=getpass.getpass, show=print, tty=interactive) -> bool:
     """Terminal-only TOTP enrolment of the synthetic owner (ADR-0133): the secret is shown here once and never sent
-    anywhere; the code typed back is not echoed. Up to the real service's attempt limit, then False."""
-    start = identity.begin_enrolment()
-    show("Add the demo owner to your authenticator app (synthetic account, this terminal only):")
-    show(f"  secret: {start.secret}")
-    show(f"  or this otpauth URI: {start.uri}")
+    anywhere; the code typed back is not echoed. Up to the real service's attempt limit, then False. Without an
+    interactive terminal no secret is made or shown."""
+    if not tty():
+        show("Enrolment needs an interactive terminal (no pipe, log or redirect). Run the demo host in a terminal.")
+        return False
+    def secret():
+        start = identity.begin_enrolment()
+        show("Add the demo owner to your authenticator app (synthetic account, this terminal only):")
+        show(f"  secret: {start.secret}")
+        show(f"  or this otpauth URI: {start.uri}")
+
+    secret()
     for _ in range(5):
         try:
             identity.confirm_enrolment(read("Code from the app: ").strip())
             show("Enrolled. Approve, Ask for changes and Reject now ask for a fresh code from the app.")
             return True
         except IdentityError as exc:
-            if exc.code == "IDN-061":
+            if exc.code == "IDN-060":
+                show("That code did not match. Wait for the next code and try again.")
+            elif exc.code == "IDN-061":
+                show("Too many codes were tried. Start the demo host again later for a new secret.")
                 return False
-            show("That code did not match. Wait for the next code and try again.")
+            elif exc.code == "IDN-062":  # the secret's pending window (10 minutes) ran out: the real service dropped it
+                show("That secret expired before a code was confirmed. Here is a new one: replace the old demo account "
+                     "in your authenticator app.")
+                secret()
+            else:
+                show(f"Enrolment could not be confirmed ({exc.code}). Start the demo host again for a new secret.")
+                return False
         except (EOFError, KeyboardInterrupt):
             return False
     return False

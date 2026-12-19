@@ -4,6 +4,7 @@
 // - a file or folder name containing frappe, erpnext, hrms or webshop;
 // - those names inside file contents (package names, paths, source maps);
 // - GPL or AGPL licence identifiers or licence text (LGPL is not matched; it needs its own review).
+// It also checks the package names in pnpm-lock.yaml, since minifying can drop a package's name from a bundle.
 // Usage: node scripts/check-bundle-engine-gpl.mjs [bundleDir ...]
 // With no arguments it fails if a required bundle dir is missing; mobile and desktop are scanned once they exist.
 // In a source-shipped package, test files and node_modules are not the bundle, and declared npm dependencies
@@ -56,12 +57,21 @@ function scanDependencies(dir) {
     : [];
 }
 
+// Integrity hashes are dropped: random base64 can spell an engine name.
+export function scanLockfile(text) {
+  return scanText(text.replace(/integrity: [^,}\n]+/g, ''), 'pnpm-lock.yaml').filter((h) => h.rule === 'engine-name');
+}
+
 export function scanDir(dir, { source = false } = {}) {
   const out = source ? scanDependencies(dir) : [];
   for (const p of walk(dir, source ? NOT_SHIPPED : undefined)) {
     const rel = relative(dir, p).replaceAll('\\', '/');
     out.push(...scanName(rel));
-    if (BINARY.test(p) || statSync(p).size > MAX_BYTES) continue;
+    if (BINARY.test(p)) continue;
+    if (statSync(p).size > MAX_BYTES) {
+      out.push({ file: rel, rule: 'unscanned-file', msg: 'file too large to scan' });
+      continue;
+    }
     out.push(...scanText(readFileSync(p, 'utf8'), rel));
   }
   return out;
@@ -78,6 +88,17 @@ export function main(argv, cwd = resolve(dirname(fileURLToPath(import.meta.url))
   const sources = SOURCE_DIRS.map((d) => resolve(cwd, d));
   const dirs = [...required, ...optional];
   let bad = 0;
+  if (!argv.length) {
+    const lock = resolve(cwd, 'pnpm-lock.yaml');
+    if (!existsSync(lock)) {
+      console.error(`check-bundle-engine-gpl: missing ${lock}`);
+      return 1;
+    }
+    const hits = scanLockfile(readFileSync(lock, 'utf8'));
+    for (const h of hits) console.error(`${lock}:${h.line} [${h.rule}] engine package in the lockfile`);
+    bad += hits.length;
+    console.log(`checked ${lock}: ${hits.length} violation(s)`);
+  }
   for (const d of dirs) {
     const hits = scanDir(d, { source: sources.includes(d) });
     for (const h of hits) console.error(`${d}: ${h.file}${h.line ? `:${h.line}` : ''} [${h.rule}] ${h.msg}`);

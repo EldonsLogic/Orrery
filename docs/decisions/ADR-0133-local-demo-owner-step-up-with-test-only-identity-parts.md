@@ -18,9 +18,16 @@ options; a demo-only fake step-up was ruled out.
 - Synthetic owner only, loopback only: the host refuses to start on any address but `127.0.0.1`, re-checks the bound
   socket, and serves a decision only from the app's own origin (a missing or foreign `Origin` is refused) with the demo
   token.
-- Enrolment at the host's terminal: it prints the TOTP secret and otpauth URI there only (no QR service, nothing
-  downloaded) and reads the first code without echo through the real `confirm_totp_enrolment`. Until then every
-  decision is refused and the screen says why. Recovery codes are discarded; a lost authenticator means a restart.
+- Enrolment at the host's terminal: only when both stdin and stdout are an interactive terminal (a pipe, log or
+  redirect gets no secret) it prints the TOTP secret and otpauth URI there (no QR service, nothing downloaded) and
+  reads the first code without echo through the real `confirm_totp_enrolment`. Until enrolment succeeds the host
+  serves nothing, chat included; a failed enrolment stops it. Recovery codes are discarded; a lost authenticator, or
+  an owner session past its refresh (12 hours idle, 7 days in all), means a restart, and the screen says so.
+- A request the flow would refuse on its face (decision, reason, note, confirmations, the digests the owner saw) is
+  refused before the code is used, so the owner can correct it with the same code; a note naming the engine is
+  refused there too. The flow still repeats every check.
+- A test in `services/studio/tests/test_apphost_decide.py` fails if any other non-test module imports the test-only
+  signer, the test helpers or `demo_identity`.
 - One fresh code per decision. The host mints a single-use ticket with the real `step_up_for` (the real escalating
   attempt key: 5 tries, then a lock; replay refused by the TOTP counter) bound to the session, the action
   `owner_approval.decide`, the Blueprint id and the SHA-256 of the exact decision request.

@@ -121,6 +121,10 @@ class DemoIdentity:
         the demo has none, and a lost authenticator means a restart."""
         if self._boot is None:
             raise IdentityError("IDN-062")
+        # fresh bootstrap claims for each try: the ones from begin_enrolment expire (access TTL) while the owner types;
+        # the real service still checks the factor's own pending window and the code
+        pair = self.idn.issue_customer_token(self.subject, self.tenant, mfa_satisfied=True, auth_time=self._clock())
+        self._boot = self.idn.verify_customer_token(pair.access_token, self.tenant)
         self.mfa.confirm_totp_enrolment(Realm.CUSTOMER, self.subject, self._factor, code, claims=self._boot)
         self._boot = None
         self._pair = self.idn.issue_customer_token(self.subject, self.tenant, mfa_satisfied=True,
@@ -149,7 +153,8 @@ class DemoIdentity:
 
     def available(self, claims, ticket, target: str, digest: str) -> bool:
         try:
-            self.owner(claims)
+            if not self.owner(claims):
+                return False
             if not isinstance(ticket, str) or not ticket:
                 return False
             g = self.factors.peek_step_up(stepup.ticket_hash(ticket))

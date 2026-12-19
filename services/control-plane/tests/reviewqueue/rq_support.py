@@ -4,11 +4,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # services/control-plane
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "identity"))  # mfa_helpers
 
-from identity import (AuditLog, IdentityService, InMemoryRepository, Realm, RealmConfig,  # noqa: E402
+from identity import (AuditLog, IdentityError, IdentityService, InMemoryRepository, Realm, RealmConfig,  # noqa: E402
                       StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
 from mfa_helpers import MfaWorld  # noqa: E402
 from reviewqueue import ReviewError, ReviewQueue, checklist_ids, content_digest  # noqa: E402
-from reviewqueue.queue import DECIDE_ACTION, decision_digest  # noqa: E402
+from reviewqueue.queue import CLEAR_HOLD_ACTION, DECIDE_ACTION, clear_hold_digest, decision_digest  # noqa: E402
 
 T0 = 1_900_000_000
 KEY = b"k" * 32
@@ -81,7 +81,15 @@ class World:
         return self.q.hold_item(self.claims(sid), tenant_id=tenant, item_id=iid, reason=reason)
 
     def clear_hold(self, iid, sid="s-rev2", tenant="t-a"):
-        return self.q.clear_hold(self.claims(sid), tenant_id=tenant, item_id=iid)
+        c = self.claims(sid)
+        try:  # SEC-026: a clear_hold spends a ticket bound to the item as shown
+            self.clock.t += 30
+            it = self.q._fold(iid, tenant)
+            t = self.mfa.svc.step_up_for(c, self.mfa.code(self.factor[sid]), CLEAR_HOLD_ACTION, iid,
+                                         clear_hold_digest(tenant, iid, it.revision, it.digest, it.head_seq))
+        except (KeyError, ReviewError, IdentityError):
+            t = None  # no factor (KeyError), unknown item (ReviewError) or a refused mint: the queue refuses it
+        return self.q.clear_hold(c, tenant_id=tenant, item_id=iid, step_up_ticket=t)
 
     def claim(self, iid, sid="s-rev1", tenant="t-a"):
         return self.q.claim(self.claims(sid), tenant_id=tenant, item_id=iid)
@@ -99,7 +107,7 @@ class World:
         try:
             t = self.ticket(c, iid, decision, cl, note, tenant, content=content)
         except Exception:
-            t = None  # no ticket can be minted (no factor, unknown item): the queue refuses it
+            t = None  # malformed decision inputs (a bad note or checklist) must reach the queue, which codes them itself
         return self.q.decide(c, tenant_id=tenant, item_id=iid, decision=decision, checklist=cl, note=note,
                              current_content=content, step_up_ticket=t)
 

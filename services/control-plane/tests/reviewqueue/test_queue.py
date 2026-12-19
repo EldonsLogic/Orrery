@@ -104,7 +104,7 @@ def test_decision_with_forged_reviewer_conflict_is_refused_on_read(w):
     """A sealed event that breaks the rules (a decision by the author) is refused on read, not trusted."""
     iid = w.submit(author="s-rev1")
     q = w.q
-    q._append(iid, "t-a", "claimed", w.clock.t, "s-rev1", {"expires_at": w.clock.t + 600})
+    q._append(iid, "t-a", "claimed", w.clock.t, "s-rev1", {"expires_at": w.clock.t + 600}, expect_seq=len(w.q._logs[iid]))
     assert code(lambda: q.get(w.claims("s-rev2"), tenant_id="t-a", item_id=iid)) == "RQ-011"
 
 
@@ -393,7 +393,7 @@ def test_forged_approval_of_a_held_item_is_refused_on_read(w):
     w.q._append(iid, "t-a", "decided", w.clock.t, "s-rev1",
                 {"revision": 1, "content_digest": content_digest(BP), "decision": "approved",
                  "checklist": {i: "pass" for i in checklist_ids("blueprint_draft")}, "note": note,
-                 "note_sha256": hashlib.sha256(note.encode()).hexdigest(), "note_len": 1})
+                 "note_sha256": hashlib.sha256(note.encode()).hexdigest(), "note_len": 1}, expect_seq=len(w.q._logs[iid]))
     assert code(lambda: w.q.get(w.claims("s-rev1"), tenant_id="t-a", item_id=iid)) == "RQ-011"
 
 

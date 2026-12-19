@@ -3231,6 +3231,17 @@ def _delivery_note_data() -> dict:
     }
 
 
+def _delivery_note_data_with_units() -> dict:
+    data = _delivery_note_data()
+    data["lines"][0].update({"unit": "Piece", "unit_ar": "قطعة"})
+    data["lines"][1]["unit"] = "kg"
+    return data
+
+
+def _unit_cells(doc: str) -> list[str]:
+    return re.findall(r'<td class="cat-col">(.*?)</td>', doc, flags=re.S)
+
+
 class TestBrandedDeliveryNote(unittest.TestCase):
     def _doc(self, data=None, **kwargs):
         doc = render_branded_delivery_note_html(data or _delivery_note_data(), **kwargs)
@@ -3240,7 +3251,8 @@ class TestBrandedDeliveryNote(unittest.TestCase):
     def test_bilingual_rtl_branded_page_with_quantities(self):
         doc = self._doc(branding=TENANT_BRANDING)
         self.assertEqual(
-            _regions(doc), ["header", "seller", "buyer", "delivery", "lines", "terms", "footer"])
+            _regions(doc), ["header", "seller", "buyer", "delivery", "lines", "terms",
+                            "received_by", "footer"])
         self.assertIn('<html lang="ar" dir="rtl">', doc)
         self.assertIn('data-document-kind="delivery_note"', doc)
         for text in ("إذن تسليم", "Delivery Note", "رقم إذن التسليم", "عنوان التسليم",
@@ -3249,6 +3261,58 @@ class TestBrandedDeliveryNote(unittest.TestCase):
             self.assertIn(text, doc)
         for value in ("DN-2026-0011", "SO-7781", "2026-11-17", "2", "12.5"):
             self.assertIn(f'<bdi dir="ltr">{value}</bdi>', doc)
+
+    def test_each_line_prints_its_unit_in_both_languages_or_a_dash(self):
+        doc = self._doc(_delivery_note_data_with_units())
+        self.assertIn('<div class="th-ar">الوحدة</div><div class="th-en">Unit</div>', doc)
+        self.assertEqual(_unit_cells(doc), [
+            '<span class="cat-ar">قطعة</span><span class="cat-en"><bdi dir="ltr">Piece</bdi>'
+            "</span>",
+            '<span class="cat-en"><bdi dir="ltr">kg</bdi></span>',
+        ])
+        dash = '<bdi dir="ltr">-</bdi>'
+        self.assertEqual(_unit_cells(self._doc()), [dash, dash])  # no unit in the payload
+        data = _delivery_note_data()
+        data["lines"][0].update({"unit": " ", "unit_ar": "قطعة"})
+        data["lines"][1].update({"unit": "Nos", "unit_ar": "Nos"})
+        self.assertEqual(_unit_cells(self._doc(data)), [
+            '<span class="cat-ar">قطعة</span>',
+            '<span class="cat-en"><bdi dir="ltr">Nos</bdi></span>',
+        ])
+
+    def test_the_received_by_block_is_blank_and_reads_no_payload_field(self):
+        doc = self._doc()
+        block = doc[doc.index('data-locked-region="received_by"'):
+                    doc.index('data-locked-region="footer"')]
+        for ar, en in (("المستلم", "Received by"), ("الاسم", "Name"), ("التوقيع", "Signature"),
+                       ("التاريخ", "Date")):
+            self.assertIn(ar, block)
+            self.assertIn(en, block)
+        values = re.findall(r'<td class="meta-value">(.*?)</td>', block)
+        line = f'<bdi dir="ltr">{"_" * 30}</bdi>'
+        self.assertEqual(
+            values, ["<br/>" + line, "<br/><br/>" + line, "<br/>" + line])
+        data = _delivery_note_data()
+        data["received_by"] = {"name": "Someone", "signature": "x", "date": "2026-11-18"}
+        data.update({"received_by_name": "Someone", "received_by_date": "2026-11-18"})
+        self.assertEqual(self._doc(data), doc)
+
+    def test_the_unit_and_received_by_labels_are_each_refused_until_reviewed(self):
+        from change_engine.print_formats import document_labels
+        from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+
+        env = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
+        for label in ("unit", "received_by", "received_by_name", "received_by_signature",
+                      "received_by_date"):
+            with self.subTest(label):
+                self.assertIn(label, UNREVIEWED_ARABIC_LABELS)
+                # Isolate the new label: every other one counts as reviewed.
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(document_labels, "UNREVIEWED_ARABIC_LABELS",
+                                          frozenset({label})), \
+                        self.assertRaises(UnreviewedArabicLabelError) as caught:
+                    render_branded_delivery_note_html(_delivery_note_data())
+                self.assertEqual(caught.exception.key, label)
 
     def test_prices_totals_and_qr_are_never_printed(self):
         plain = self._doc()
@@ -3320,8 +3384,14 @@ class TestBrandedDeliveryNote(unittest.TestCase):
         for party in ("seller", "buyer", "delivery"):
             data[party] = {"name": payload, "name_ar": payload}
         data["lines"] = [{"item_code": payload, "description": payload,
-                          "description_ar": payload + "x", "quantity": "1"}]
-        self.assertNotIn("<script", self._doc(data).lower())
+                          "description_ar": payload + "x", "quantity": "1",
+                          "unit": payload, "unit_ar": payload + "y"}]
+        doc = self._doc(data)
+        self.assertNotIn("<script", doc.lower())
+        escaped = "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+        self.assertEqual(_unit_cells(doc), [
+            f'<span class="cat-ar">{escaped}y</span>'
+            f'<span class="cat-en"><bdi dir="ltr">{escaped}</bdi></span>'])
 
     def test_invalid_data_is_refused(self):
         def line(**changes):
@@ -3358,6 +3428,15 @@ class TestBrandedDeliveryNote(unittest.TestCase):
             "restyled": doc.replace("</style>", "table{display:none}</style>"),
             "other kind": doc.replace('data-document-kind="delivery_note"',
                                       'data-document-kind="quote"'),
+            "received-by removed": re.sub(
+                r'<div class="summary-section" data-locked-region="received_by">.*?</table></div>',
+                "", doc, flags=re.S),
+            "received-by marker removed": doc.replace(' data-locked-region="received_by"', ""),
+            "unit column removed": re.sub(
+                r'<th><div class="th-ar">الوحدة</div>.*?</th>|<td class="cat-col">.*?</td>',
+                "", doc, flags=re.S),
+            **{f"{ar} removed": doc.replace(f">{ar}<", "><")
+               for ar in ("المستلم", "الاسم", "التوقيع", "التاريخ")},
         }
         for name, bad in tampered.items():
             with self.subTest(name):

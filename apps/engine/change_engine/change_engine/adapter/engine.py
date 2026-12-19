@@ -1213,15 +1213,31 @@ class ChangeEngineAdapter:
                 type_changed_pointers.add(s["pointer"])
         no_write: frozenset[str] = frozenset()
         if self.frappe_backend is not None and self._production:
-            from change_engine.adapter.frappe_backend import ENGINE_NO_WRITE_KINDS as no_write
+            # Eldon M1 on #837: the option kinds write, so this adapter's own lock covers them too (not only the backend's)
+            from change_engine.adapter.frappe_backend import ENGINE_NO_WRITE_KINDS, ENGINE_OPTION_KINDS
+
+            no_write = ENGINE_NO_WRITE_KINDS | ENGINE_OPTION_KINDS
+        # Eldon H1 on #837 (option b): the engine cannot put a restored option back at its former index without a later
+        # reorder of its list, and the compiler derives none for the restore in the inverse of a single removal. On the
+        # engine such a forward would apply and then never roll back, so it never plans. Fails closed: an inverse whose
+        # steps cannot be read blocks too. Lifted when the compiler derives the reorder both ways (Eldon's option a).
+        unrollable: set[str] = set()
+        inverse = artifact.get("inverse")
+        if self.frappe_backend is not None and isinstance(inverse, dict) and inverse:
+            from change_engine.adapter.frappe_backend import option_lists_without_reorder
+
+            found = option_lists_without_reorder(inverse.get("steps"))
+            unrollable = found if found is not None else {""}
+        unrollable_marked = False
         trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
         for step in artifact["steps"]:
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
-            # an option step (and its `order` check above). On the engine the backend has no `option.*` or `*.reorder`
-            # branch yet (slice 2): the check below still refuses them there, so a real site never reports `applied`.
+            # an option step (and its `order` check above). On the engine the option kinds (`option.add`,
+            # `option.quarantine`, `option.reorder`) run in dev and test only, and `field.reorder` has no branch: the
+            # check below refuses whatever the backend does not run, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):
@@ -1230,6 +1246,10 @@ class ChangeEngineAdapter:
             # whatever the backend says. Keyed on this adapter's own environment, so a test double cannot widen it.
             if disp in ("ok", "gated") and step["kind"] in no_write:
                 disp, reason = "unsupported", "unsupported_step_kind"
+            if unrollable and disp in ("ok", "gated") and step["kind"].startswith("option.") and (
+                (step["pointer"] if step["kind"] == "option.reorder" else step["pointer"].rsplit("/", 1)[0]) in unrollable
+            ):
+                disp, reason, unrollable_marked = "blocked", "definition_conflict", True
             if trial is not None:
                 try:
                     self._exec(trial, step, persist_storage=False)
@@ -1247,6 +1267,9 @@ class ChangeEngineAdapter:
             if reason:
                 entry["reasonCode"] = reason
             steps.append(entry)
+        if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
+            # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
+            steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
         if site.state == "recovery_required":
             steps = [
                 {

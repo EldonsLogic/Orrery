@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { RecordListScreen } from '../../../../components/shell/RecordScreens';
+import { RecordListScreen } from '../../../../components/records/DemoScreens';
 import { fixtureData } from '../../../../records/fixture/rows';
 import styles from '../../../../components/records/Records.module.css';
 

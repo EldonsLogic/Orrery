@@ -454,7 +454,8 @@
       "choose": "Select",
       "result": {
         "waiting_for_gateway": "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected.",
-        "refused": "This action cannot be run from here."
+        "refused": "This action cannot be run from here.",
+        "saved_demo": "Saved in this tab only, as sample data."
       },
       "details": "Details",
       "totals": "Totals",
@@ -585,6 +586,14 @@
       "format": "Format",
       "csv": "CSV",
       "preview": "First rows of the file"
+    },
+    "demo": {
+      "note": "Sample data, kept only in this tab.",
+      "item": "Item",
+      "quantity": "Quantity",
+      "open": "Open {id}",
+      "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
+      "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab."
     }
   },
   "shell": {
@@ -1374,11 +1383,12 @@
         "deny": "Denied"
       },
       "actions": {
-        "support.request": "Access requested",
-        "support.approve": "Approval attempt",
-        "support.granted": "Access granted",
-        "support.revoke": "Access revoked",
-        "support.access": "Tenant access check"
+        "support_request": "Access requested",
+        "support_approve": "Approval attempt",
+        "support_granted": "Access granted",
+        "support_revoke": "Access revoked",
+        "support_access": "Tenant access check",
+        "unknown": "Other action ({code})"
       }
     },
     "viewAudit": {
@@ -2110,7 +2120,9 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
-      "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded."
+      "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code from your authenticator app first. Nothing was recorded.",
+      "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
@@ -2285,11 +2297,11 @@
       "loading": "Loading your draft for approval…",
       "incomplete": "Your draft is not ready yet. Finish the questions in the chat first.",
       "error": "The approval screen could not be loaded. Check that the demo host is running, then reload this page.",
+      "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
       "toChat": "Open the chat",
-      "readOnlyTitle": "You can read this draft here, but not decide on it yet",
-      "readOnly": "Approve, Ask for changes and Reject turn on once the owner has added the demo account to an authenticator app at the demo host’s terminal. The list of covered items and the prices are examples.",
       "code": "Code from your authenticator app",
-      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision."
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "examples": "The list of covered items and the prices are examples."
     }
   },
   "marks": {

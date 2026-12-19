@@ -64,6 +64,11 @@ describe('fetchReview', () => {
     expect((await fetchReview(live)).status).toBe('error');
   });
 
+  it('says when the owner session on the host has ended', async () => {
+    vi.stubGlobal('fetch', answer({ error: { code: 'session_expired' } }, 401));
+    expect((await fetchReview(live)).status).toBe('expired');
+  });
+
   it('sends nothing without a token', async () => {
     const fetch = answer({});
     vi.stubGlobal('fetch', fetch);
@@ -88,7 +93,14 @@ describe('livePort', () => {
     expect(JSON.parse(init.body as string)).toEqual({ ...req, code: '123456' });
   });
 
-  it.each(['', '12345', 'abcdef', '123456789'])('sends nothing without a well-formed code (%j)', async (code) => {
+  it('asks for the code when none was typed', async () => {
+    const fetch = answer({ ok: true });
+    vi.stubGlobal('fetch', fetch);
+    expect(await livePort(live, () => '  ').decide(req)).toEqual({ ok: false, code: 'code_missing' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['12345', 'abcdef', '123456789'])('sends nothing without a well-formed code (%j)', async (code) => {
     const fetch = answer({ ok: true });
     vi.stubGlobal('fetch', fetch);
     expect(await livePort(live, () => code).decide(req)).toEqual({ ok: false, code: 'step_up_failed' });
@@ -99,6 +111,7 @@ describe('livePort', () => {
     [answer({ error: { code: 'step_up_failed' } }, 403), 'step_up_failed'],
     [answer({ error: { code: 'step_up_locked' } }, 429), 'step_up_locked'],
     [answer({ error: { code: 'OA-006' } }, 409), 'OA-006'],
+    [answer({ error: { code: 'session_expired' } }, 401), 'session_expired'],
     [answer({ error: { code: '<b>x</b>' } }, 409), 'generic'],
     [answer({ ok: 'yes' }), 'generic'],
     [vi.fn(async () => Promise.reject(new Error('down'))), 'generic'],
@@ -111,17 +124,19 @@ describe('livePort', () => {
     const e = messages[locale].ownerApproval.error as Record<string, string>;
     expect(e.step_up_failed).toBeTruthy();
     expect(e.step_up_locked).toBeTruthy();
+    expect(e.code_missing).toBeTruthy();
+    expect(e.session_expired).toBeTruthy();
   });
 });
 
 describe('approval page in live mode', () => {
   const off = { ...fixtureReview, canDecide: false, decisions: fixtureReview.decisions.map((d) => ({ ...d, allowed: false })) };
 
-  it.each(['en', 'ar'] as const)('says why decisions are off until the owner enrolled (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('asks for no code when the host allows no decision (%s)', async (locale) => {
     vi.stubGlobal('fetch', answer({ status: 'review', view: off }));
     const text = await mount(locale);
     const m = messages[locale].ownerApproval;
-    expect(text).toContain(m.live.readOnly);
+    expect(text).not.toContain(m.live.code);
     expect(text).not.toContain(m.ui.sampleNotice);
     expect(host!.querySelector('#oa-step-up-code')).toBeNull();
     const buttons = [...host!.querySelectorAll('button')];
@@ -133,11 +148,19 @@ describe('approval page in live mode', () => {
     vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
     const text = await mount(locale);
     const m = messages[locale].ownerApproval;
-    expect(text).not.toContain(m.live.readOnly);
     expect(text).toContain(m.live.code);
     const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code');
     expect(field?.getAttribute('autocomplete')).toBe('one-time-code');
     expect([...host!.querySelectorAll('button')].some((b) => !b.disabled)).toBe(true);
+  });
+
+  it.each([
+    ['en', fixtureReview], ['ar', fixtureReview], ['en', off], ['ar', off],
+  ] as const)('always says the covered items and prices are examples (%s)', async (locale, view) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view }));
+    const text = await mount(locale);
+    expect(messages[locale].ownerApproval.live.examples).toBeTruthy();
+    expect(text).toContain(messages[locale].ownerApproval.live.examples);
   });
 
   it.each(['en', 'ar'] as const)('shows that the plan cannot go live yet (%s)', async (locale) => {
@@ -156,6 +179,7 @@ describe('approval page in live mode', () => {
 
   it.each([
     ['incomplete', answer({ status: 'incomplete' })],
+    ['expired', answer({ error: { code: 'session_expired' } }, 401)],
     ['error', answer({}, 500)],
   ] as const)('shows %s and no fixture data', async (state, fetch) => {
     vi.stubGlobal('fetch', fetch);

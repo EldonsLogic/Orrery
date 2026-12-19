@@ -18,7 +18,7 @@ How it stays honest.
 - Reviewers are verified staff-realm claims from the identity service (live token, active staff identity, current
   session version, MFA, a fresh MFA step-up to claim) with the role `team_reviewer` from an injected
   resolver. Anything unexpected denies. A decision spends a single-use step-up ticket bound to the session, the
-  item and what is decided (SEC-026, ADR-0047 F2); claim and clear_hold still need a fresh MFA sign-in. The reviewer must not be the author or
+  item and what is decided (SEC-026, ADR-0047 F2), clear_hold one bound to the item as shown; claim still needs a fresh MFA sign-in. The reviewer must not be the author or
   anyone in `involved` (requester, attester, signer, and the staff accounts the host says are linked to the author),
   nor a staff member linked to a customer person in it. `involved` only grows (resubmission unions); component
   requests and sign-offs need it non-empty; `linked_staff` is a required host input. At claim, decide and clear_hold
@@ -42,7 +42,8 @@ How it stays honest.
 
 Trust assumptions (Q-440 to Q-446, Q-480 to Q-486): the host vouches for `submit`, `resubmit` and `hold_item` (not reviewer
 acts), the integrity key custody, and a real store must write the event, the head and the manifest in ONE atomic
-transaction with a unique key on (item_id, seq) (Q-441); this in-memory store does it by assigning all three together.
+transaction with a unique key on (item_id, seq) (Q-441) and refuse the append when the head moved since the caller's
+fold (`expect_seq`, Q-483); this in-memory store does it by checking the seq and then assigning all three together.
 """
 from __future__ import annotations
 
@@ -72,7 +73,9 @@ READER_ROLES = frozenset({"team_reviewer", "evidence_reader"})   # evidence_read
 HOLD_ROLES = frozenset({"team_reviewer", "hold_issuer"})         # hold_issuer: proposed service role for scanners (Q-490)
 EARLIEST, LATEST = 1_577_836_800, 4_102_444_800  # 2020-01-01 .. 2100-01-01
 MIN_CLAIM, MAX_CLAIM, DEFAULT_CLAIM = 60, 86_400, 1_800
+HOLD_ATTEMPTS = 3  # hold_item retries a `moved` append this many times in all (SEC-026)
 DECIDE_ACTION = "review.decide"  # the step-up action a decision ticket is bound to (SEC-026, ADR-0047 F2)
+CLEAR_HOLD_ACTION = "review.clear_hold"  # the step-up action a clear_hold ticket is bound to (SEC-026, #832 L3)
 _HERE = Path(__file__).parent
 _CHECKLISTS = json.loads((_HERE / "checklists.json").read_text(encoding="utf-8"))
 _LABELS = json.loads((_HERE / "labels.json").read_text(encoding="utf-8"))
@@ -110,6 +113,15 @@ def decision_digest(tenant_id, item_id, revision, content_dg, decision, checklis
     including U+001C to U+001F and U+0085 but not U+FEFF; a client must trim the same way); the hash is over the UTF-8 bytes. Pinned in test_rq_sec026_stepup.py."""
     body = ["review.decision/v1", tenant_id, item_id, revision, content_dg, decision,
             [[k, checklist[k]] for k in sorted(checklist)], note]
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def clear_hold_digest(tenant_id, item_id, revision, content_dg, seq) -> str:
+    """SHA-256 (hex) of the held item as the reviewer saw it: the compact JSON array
+    `["review.clear_hold/v1", tenant_id, item_id, revision, content_digest, seq]` (separators `,` and `:`, raw UTF-8,
+    `revision` and `seq` JSON integers, `seq` the item's head seq from the view). Any event after the view (a new hold,
+    a resubmission) changes `seq`, so the ticket no longer matches. Pinned in test_rq_sec026_race.py."""
+    body = ["review.clear_hold/v1", tenant_id, item_id, revision, content_dg, seq]
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -187,12 +199,17 @@ class ReviewQueue:
         except Exception:
             raise ReviewError("RQ-011", "manifest") from None
 
-    def _append(self, item_id, tenant_id, typ, at, actor, data) -> None:
-        """Event, head and manifest are built first and then assigned together (a real store: one transaction)."""
+    def _append(self, item_id, tenant_id, typ, at, actor, data, *, expect_seq) -> None:
+        """Event, head and manifest are built first and then assigned together (a real store: one transaction).
+        `expect_seq` is the head seq the caller folded (0 for a new item): if any event landed since, the append is
+        refused (RQ-005 `moved`) and nothing changes, so a later act never writes a log that `_fold` would reject
+        (SEC-026, Q-483). A real store checks it inside the same transaction (compare-and-set on the head)."""
         mf = self._manifest_map()
         log = self._logs.get(item_id, [])
         if (item_id in mf) != bool(log):
             raise ReviewError("RQ-011", "anchor")
+        if type(expect_seq) is not int or expect_seq != len(log):
+            raise ReviewError("RQ-005", "moved")
         ev = {"schema": "1", "item_id": item_id, "tenant_id": tenant_id, "seq": len(log) + 1,
               "prev": log[-1]["seal"] if log else "", "type": typ, "at": at, "actor": actor, "data": data, "key_id": self._active}
         ev["seal"] = self._mac(ev)
@@ -443,7 +460,7 @@ class ReviewQueue:
             self._append(iid, t, "submitted", at, who, {"kind": kind, "subject_ref": ref, "revision": 1, "content_digest": digest,
                                                          "hold": hold, "involved": list(inv), "author": who,
                                                          "checklist_version": _CHECKLISTS["version"],
-                                                         "seq_no": self._manifest["n"] + 1})
+                                                         "seq_no": self._manifest["n"] + 1}, expect_seq=0)
             return iid, f"rev=1 digest={digest[:12]}"
         return self._run("submit", tenant_id, None, None, go)
 
@@ -472,34 +489,49 @@ class ReviewQueue:
             if digest == it.digest:
                 raise ReviewError("RQ-001", "unchanged")
             self._append(item_id, t, "resubmitted", at, it.author, {"revision": it.revision + 1, "content_digest": digest,
-                                                                     "hold": it.hold, "involved": list(union)})
+                                                                     "hold": it.hold, "involved": list(union)},
+                         expect_seq=it.head_seq)
             return it.revision + 1, f"rev={it.revision + 1} digest={digest[:12]}"
         return self._run("resubmit", tenant_id, item_id, None, go)
 
     def hold_item(self, claims, *, tenant_id, item_id, reason) -> None:
         """Quarantine at any time (an injection or scan finding after submit or approval). The actor is a verified staff
         principal (role `team_reviewer` or the proposed `hold_issuer`), recorded and audited. Bars approval and makes
-        evidence ineligible until `clear_hold`."""
+        evidence ineligible until `clear_hold`. A hold is a safety act, so when another event lands between its fold and
+        its append (RQ-005 `moved`) it re-folds, re-checks and retries, up to HOLD_ATTEMPTS times; a hold needs no
+        ticket and is valid in any state, so a retry is safe. If the item got held meanwhile the answer is RQ-005 (it is
+        held). After the last attempt `moved` reaches the caller, who must retry: a lost hold is never silent."""
         def go():
-            t, at = _tenant_id(tenant_id), self._now()
+            t = _tenant_id(tenant_id)
+            self._now()
             who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
-            it = self._fold(item_id, t)
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
-            if it.hold:
-                raise ReviewError("RQ-005")
-            if at < it.last_at:
-                raise ReviewError("RQ-002", "regression")
-            self._append(item_id, t, "held", at, who, {"reason": reason})
-            return None, f"reason={reason}"
+            for attempt in range(1, HOLD_ATTEMPTS + 1):
+                it = self._fold(item_id, t)
+                at = self._now()  # after the fold, each attempt: an event stamped before the fold is never later than `at`
+                if it.hold:
+                    raise ReviewError("RQ-005")
+                if at < it.last_at:
+                    raise ReviewError("RQ-002", "regression")
+                try:
+                    self._append(item_id, t, "held", at, who, {"reason": reason}, expect_seq=it.head_seq)
+                except ReviewError as e:
+                    if e.detail != "moved" or attempt == HOLD_ATTEMPTS:
+                        raise
+                    continue
+                return None, f"reason={reason} attempts={attempt}"
         return self._run("hold", tenant_id, item_id, claims, go)
 
-    def clear_hold(self, claims, *, tenant_id, item_id) -> dict:
-        """Lift a hold. Only an explicit act of a verified staff human (fresh step-up, role `team_reviewer`) who is not
-        the author, in `involved` or linked to them; a resubmission never lifts it. Audited."""
+    def clear_hold(self, claims, *, tenant_id, item_id, step_up_ticket=None) -> dict:
+        """Lift a hold. Only an explicit act of a verified staff human (role `team_reviewer`) who is not the author, in
+        `involved` or linked to them; a resubmission never lifts it. Audited. `step_up_ticket` comes from
+        `MfaService.step_up_for(claims, code, CLEAR_HOLD_ACTION, item_id, clear_hold_digest(...))` over the item as
+        shown (revision, content digest, head seq); it is spent once, after every other check (SEC-026, #832 L3). A
+        missing, reused, expired or otherwise bound ticket is RQ-003."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
-            who, linked = self._reviewer(claims, step_up=True)
+            who, linked = self._reviewer(claims, step_up=False)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -508,7 +540,9 @@ class ReviewQueue:
             self._same_human(it, who)
             if not it.hold:
                 raise ReviewError("RQ-005")
-            self._append(item_id, t, "hold_cleared", at, who, {})
+            self._spend(claims, step_up_ticket, CLEAR_HOLD_ACTION, item_id,
+                        clear_hold_digest(t, item_id, it.revision, it.digest, it.head_seq))
+            self._append(item_id, t, "hold_cleared", at, who, {}, expect_seq=it.head_seq)
             return self._view(self._fold(item_id, t), at), ""
         return self._run("clear_hold", tenant_id, item_id, claims, go)
 
@@ -537,7 +571,7 @@ class ReviewQueue:
             self._same_human(it, who)
             if self._state(it, at) != "pending":
                 raise ReviewError("RQ-005")
-            self._append(item_id, t, "claimed", at, who, {"expires_at": at + self._ttl})
+            self._append(item_id, t, "claimed", at, who, {"expires_at": at + self._ttl}, expect_seq=it.head_seq)
             return self._view(self._fold(item_id, t), at), f"until={at + self._ttl}"
         return self._run("claim", tenant_id, item_id, claims, go)
 
@@ -550,7 +584,7 @@ class ReviewQueue:
                 raise ReviewError("RQ-002", "regression")
             if self._state(it, at) != "claimed" or it.claim[0] != who:
                 raise ReviewError("RQ-006")
-            self._append(item_id, t, "released", at, who, {})
+            self._append(item_id, t, "released", at, who, {}, expect_seq=it.head_seq)
             return self._view(self._fold(item_id, t), at), ""
         return self._run("release", tenant_id, item_id, claims, go)
 
@@ -586,20 +620,22 @@ class ReviewQueue:
                     raise ReviewError("RQ-009", "failed_check")
             elif not text:
                 raise ReviewError("RQ-014", "required")
-            self._spend(claims, step_up_ticket, item_id,
+            self._spend(claims, step_up_ticket, DECIDE_ACTION, item_id,
                         decision_digest(t, item_id, it.revision, it.digest, decision, checklist, text))
             nh = hashlib.sha256(text.encode("utf-8")).hexdigest()
             self._append(item_id, t, "decided", at, who, {"revision": it.revision, "content_digest": it.digest, "decision": decision,
                                                            "checklist": {k: checklist[k] for k in sorted(checklist)}, "note": text,
-                                                           "note_sha256": nh, "note_len": len(text)})
+                                                           "note_sha256": nh, "note_len": len(text)},
+                         expect_seq=it.head_seq)
             return self._view(self._fold(item_id, t), at), f"{decision} rev={it.revision} note_sha256={nh[:16]} note_len={len(text)}"
         return self._run("decide", tenant_id, item_id, claims, go)
 
-    def _spend(self, claims, ticket, item_id, digest) -> None:
-        """Redeem a ticket bound to DECIDE_ACTION, the item and the decision digest. No redeemer, a refusal, an error,
-        or any return but None is RQ-003 (fail closed)."""
+    def _spend(self, claims, ticket, action, item_id, digest) -> None:
+        """Redeem a ticket bound to `action`, the item and the digest. No redeemer, a refusal, an error, or any return
+        but None is RQ-003 (fail closed). The ticket is spent here, before the append: if the append is then refused
+        (RQ-005 `moved`), the ticket stays spent and the reviewer mints a new one."""
         try:
-            ok = self._step_up is not None and self._step_up(claims, ticket, DECIDE_ACTION, item_id, digest) is None
+            ok = self._step_up is not None and self._step_up(claims, ticket, action, item_id, digest) is None
         except IdentityError as e:
             raise ReviewError("RQ-003", e.code) from None
         except Exception:

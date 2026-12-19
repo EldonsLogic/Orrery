@@ -100,7 +100,7 @@ describe('reports in the local demo', () => {
 
   it('reads the demo host with the demo token and no cookie', async () => {
     demo('demo-token');
-    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => json({ reports: fixtureDefinitions }));
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => json({ reports: fixtureDefinitions }));
     vi.stubGlobal('fetch', fetch);
     await mount(<ReportsPage />);
     const [url, init] = fetch.mock.calls[0];

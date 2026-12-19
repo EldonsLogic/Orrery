@@ -143,6 +143,41 @@ def test_a_stale_digest_is_refused_and_its_ticket_burnt(world):
     assert view(srv)["history"] == [] and not idn.factors._grants
 
 
+@pytest.mark.parametrize("bad, expected", [
+    ({"confirmations": []}, "OA-014"),
+    ({"seenBlueprintDigest": "0" * 64}, "OA-006"),
+    ({"reason": "not_a_reason"}, "OA-001"),
+    ({"decision": "maybe"}, "OA-001"),
+    ({"note": 7}, "OA-001"),
+])
+def test_a_refusable_request_does_not_use_up_the_code(world, bad, expected):
+    srv, idn, clock = world
+    v = view(srv)
+    code_now = fresh(idn, clock)
+    assert decide(srv, body_for(v, code=code_now, **bad)) == (409, {"error": {"code": expected}})
+    status, out = decide(srv, body_for(v, code=code_now))  # the same code still works for the corrected request
+    assert status == 200 and out["ok"] is True
+
+
+def test_a_note_naming_the_engine_is_refused_before_anything_is_sealed(world):
+    srv, idn, clock = world
+    v = view(srv)
+    note = "please use " + "Frap" + "pe here"
+    body = body_for(v, decision="request_changes", reason="unclear", note=note, code=fresh(idn, clock))
+    assert decide(srv, body) == (409, {"error": {"code": "OA-001"}})
+    after = view(srv)  # the review still answers
+    assert after["history"] == []
+
+
+def test_an_expired_owner_session_says_so(world):
+    srv, idn, clock = world
+    v = view(srv)
+    clock.t += 8 * 24 * 3600  # past the session's whole life: refresh fails too
+    status, body = review(srv)
+    assert (status, body) == (401, {"error": {"code": "session_expired"}})
+    assert decide(srv, body_for(v, code=code(idn, clock))) == (401, {"error": {"code": "session_expired"}})
+
+
 @pytest.mark.parametrize("origin", [{"Origin": "http://evil.example"}, {"Origin": "http://localhost:3001"}])
 def test_a_foreign_origin_is_refused(world, origin):
     srv, idn, clock = world
@@ -174,6 +209,42 @@ def test_a_rejection_blocks_a_later_approval(world):
     status, out = decide(srv, body_for(v, code=fresh(idn, clock)))
     assert status == 409 and out["error"]["code"] in ("OA-007", "OA-008"), (status, out)
     assert view(srv)["buildState"] == "draft"
+
+
+def test_two_decisions_at_once_are_serialised_and_none_is_lost(world, monkeypatch):
+    """Partner review M1: with a store whose commit is slow (read, check, pause, write), two decisions sent together
+    must not both answer 200 while history keeps only one of them."""
+    from owner_approval import ledger
+    srv, idn, clock = world
+    v = view(srv)
+    entered = threading.Event()
+
+    def slow_commit(self, tenant, stream, record, manifest):
+        log = self._logs.get((tenant, stream), [])
+        old = self._manifests.get(tenant)
+        if record["seq"] != len(log) + 1 or manifest["n"] != (old["n"] if old else 0) + 1:
+            raise ValueError("cas")
+        if not entered.is_set():  # only the first commit pauses: the window between the store's check and its write
+            entered.set()
+            time.sleep(0.5)
+        self._logs[(tenant, stream)] = list(log) + [record]
+        self._manifests[tenant] = manifest
+
+    monkeypatch.setattr(ledger.MemoryStore, "commit", slow_commit)
+    first = body_for(v, code=fresh(idn, clock))
+    second = body_for(v, decision="reject", reason="not_for_us", code=fresh(idn, clock))
+    out = {}
+    a = threading.Thread(target=lambda: out.__setitem__("approve", decide(srv, first)))
+    b = threading.Thread(target=lambda: out.__setitem__("reject", decide(srv, second)))
+    a.start()
+    assert entered.wait(10)  # the approval is inside the store's commit
+    b.start()
+    a.join(20)
+    b.join(20)
+    assert set(out) == {"approve", "reject"}, out
+    answered = sorted(k for k, (status, _) in out.items() if status == 200)
+    assert answered != ["approve", "reject"] or len(view(srv)["history"]) == 2, out  # both 200 only if both kept
+    assert sorted(h["decision"] for h in view(srv)["history"]) == answered, (out, view(srv)["history"])
 
 
 def test_the_step_up_check_reads_the_same_single_use_ticket_without_spending_it():
@@ -217,8 +288,34 @@ def test_terminal_enrolment_shows_the_secret_there_only_and_takes_the_code():
         nxt = next(answers)
         return code(idn, clock) if nxt is None else nxt
 
-    assert apphost.enrol(idn, read=read, show=lines.append) is True and idn.ready is True
+    assert apphost.enrol(idn, read=read, show=lines.append, tty=lambda: True) is True and idn.ready is True
     assert any("secret:" in x for x in lines) and any("otpauth://" in x for x in lines)
+
+
+def test_enrolment_refuses_without_an_interactive_terminal():
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=Clock())
+    lines = []
+
+    def read(prompt):
+        raise AssertionError("no code is read")
+
+    assert apphost.enrol(idn, read=read, show=lines.append, tty=lambda: False) is False and idn.ready is False
+    assert idn._factor is None  # no secret was even made
+    assert lines and not any("secret" in x.lower() or "otpauth" in x for x in lines)
+
+
+def test_the_default_terminal_check_needs_both_stdin_and_stdout(monkeypatch):
+    class Stream:
+        def __init__(self, tty):
+            self._tty = tty
+
+        def isatty(self):
+            return self._tty
+
+    for stdin, stdout, want in ((True, True, True), (True, False, False), (False, True, False)):
+        monkeypatch.setattr(apphost.sys, "stdin", Stream(stdin))
+        monkeypatch.setattr(apphost.sys, "stdout", Stream(stdout))
+        assert apphost.interactive() is want
 
 
 def test_terminal_enrolment_stops_on_end_of_input():
@@ -227,7 +324,7 @@ def test_terminal_enrolment_stops_on_end_of_input():
     def read(prompt):
         raise EOFError
 
-    assert apphost.enrol(idn, read=read, show=lambda *_: None) is False and idn.ready is False
+    assert apphost.enrol(idn, read=read, show=lambda *_: None, tty=lambda: True) is False and idn.ready is False
 
 
 def test_the_draft_the_owner_reads_does_not_change_with_the_clock(world):
@@ -235,3 +332,95 @@ def test_the_draft_the_owner_reads_does_not_change_with_the_clock(world):
     first = view(srv)["blueprintDigest"]
     time.sleep(1.1)  # the draft carries a creation time; a new second must not make it a new version
     assert view(srv)["blueprintDigest"] == first
+
+
+def test_the_test_only_identity_parts_stay_inside_the_demo():
+    """ADR-0133: only demo_identity.py imports the test-only signer and test helpers, and only apphost.py imports it."""
+    import ast
+    from services.studio import _paths as P
+    allowed = {
+        "TestOnlyHmacSha256Signer": {"services/control-plane/identity/__init__.py", "services/studio/demo_identity.py"},
+        "mfa_helpers": {"services/studio/demo_identity.py"},
+        "demo_identity": {"services/studio/apphost.py"},
+    }
+    found = {name: set() for name in allowed}
+    for path in P.REPO.rglob("*.py"):
+        parts = path.relative_to(P.REPO).parts
+        if any(part in ("tests", "node_modules", ".claude", ".git", ".venv") for part in parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] + [a.name for a in node.names]
+            else:
+                continue
+            for name in allowed:
+                if any(name in n.split(".") for n in names):
+                    found[name].add("/".join(parts))
+    assert all(found[name] <= allowed[name] for name in allowed), found
+    assert found == allowed  # the scan sees the real imports, so an empty result cannot pass by accident
+
+
+def test_the_step_up_check_refuses_a_caller_who_is_no_longer_the_owner():
+    from identity import RoleInfo
+    idn, clock = enrolled()
+    claims = idn.session()
+    ticket = idn.grant(claims, fresh(idn, clock), "bp-1", "a" * 64)
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is True
+
+    class Clerk:
+        def roles_for(self, tenant_id, person_id):
+            return (RoleInfo("clerk", is_admin=False, functions=frozenset({"sales"})),)
+
+        def permissions_for(self, tenant_id, person_id):
+            return frozenset()
+
+    idn.idn.roles = Clerk()
+    assert idn.owner(claims) is False  # a live session, just not the owner's role
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is False
+
+
+def test_enrolment_accepts_a_correct_code_after_the_first_session_token_expired():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    idn.begin_enrolment()
+    clock.t -= 700  # bootstrap claims minted before their 600 s life, while the pending factor is still live
+    pair = idn.idn.issue_customer_token(idn.subject, idn.tenant, mfa_satisfied=True, auth_time=clock())
+    idn._boot = idn.idn.verify_customer_token(pair.access_token, idn.tenant)
+    clock.t += 700
+    idn.confirm_enrolment(code(idn, clock))
+    assert idn.ready is True
+
+
+def test_terminal_enrolment_offers_a_new_secret_when_the_first_one_expired():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    lines, tries = [], []
+
+    def read(prompt):
+        tries.append(prompt)
+        if len(tries) == 1:
+            clock.t += 700  # the owner took longer than the pending window
+        return code(idn, clock)
+
+    assert apphost.enrol(idn, read=read, show=lines.append, tty=lambda: True) is True and idn.ready is True
+    assert sum("secret:" in x for x in lines) == 2 and any("expired" in x for x in lines)
+    assert not any("did not match" in x for x in lines)
+
+
+def test_terminal_enrolment_names_an_error_that_is_not_a_wrong_code(monkeypatch):
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=Clock())
+    lines = []
+
+    def broken(code):
+        raise IdentityError("IDN-064")
+
+    idn.begin_enrolment = lambda: type("S", (), {"secret": "S", "uri": "otpauth://x"})()
+    monkeypatch.setattr(idn, "confirm_enrolment", broken)
+    assert apphost.enrol(idn, read=lambda p: "123456", show=lines.append, tty=lambda: True) is False
+    assert any("IDN-064" in x for x in lines) and not any("did not match" in x for x in lines)

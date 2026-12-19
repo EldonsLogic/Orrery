@@ -451,6 +451,7 @@ class TestErp037BrandedRealBench(_sec005_bench.RealBenchTestCase):
         # ERP-030, NOT FIXED: 99.99 + 15% VAT = 114.99, less 10.00 = 104.99. The engine keeps that
         # grand total, but the net (91.29) and the VAT worked out again from it (13.69) make 104.98.
         # Every line passes its own check; the totals check refuses the invoice.
+        # When the approved fix lands, this test changes with it.
         with _commercial_rounding():
             invoice = self._ksa_invoice(customer=B2C_CUSTOMER, customer_address=None, apply_on="Grand Total",
                                         field="discount_amount", value=10)

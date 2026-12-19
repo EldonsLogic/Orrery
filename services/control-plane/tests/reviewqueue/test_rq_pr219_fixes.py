@@ -48,7 +48,7 @@ def test_h1_forged_narrowed_involved_is_refused_on_read(w):
     w.claim(iid)
     w.decide(iid, kind="component_request", decision="changes_requested", note="x")
     w.q._append(iid, "t-a", "resubmitted", w.clock.t, "agent-1",
-                {"revision": 2, "content_digest": content_digest({**BP, "n": 7}), "hold": False, "involved": ["req-1"]})
+                {"revision": 2, "content_digest": content_digest({**BP, "n": 7}), "hold": False, "involved": ["req-1"]}, expect_seq=len(w.q._logs[iid]))
     assert code(lambda: get(w, iid, "s-rev1")) == "RQ-011"
 
 

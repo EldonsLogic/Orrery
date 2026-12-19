@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import itertools
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ GATEWAY_PARENT = Path(__file__).resolve().parents[2]
 if str(GATEWAY_PARENT) not in sys.path:
     sys.path.insert(0, str(GATEWAY_PARENT))
 
-from gateway.spool import admission  # noqa: E402
+from gateway.spool import admission, security  # noqa: E402
 from gateway.spool import (  # noqa: E402
     BodyTooLarge, EpochFenced, KeyUnavailable, LocalSnapshot, RecordRefused, SpoolFailedClosed, SpoolFile,
     SpoolLocked, SpoolNotServing, SpoolStartRefused, SqliteTooOld, StoreCheckpoint, compare_snapshot,
@@ -94,6 +95,10 @@ class SpoolTestCase(unittest.TestCase):
         volume = roomy_volume()
         volume.start()
         self.addCleanup(volume.stop)
+        # Each reading of the bucket clock is a minute later, so no suite but the buckets' own meets a security bucket.
+        clock = mock.patch.object(security, "_now_ns", itertools.count(0, 60 * 10**9).__next__)
+        clock.start()
+        self.addCleanup(clock.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = self._tmp.name
         self.db = os.path.join(self.dir, "spool-tenant.db")

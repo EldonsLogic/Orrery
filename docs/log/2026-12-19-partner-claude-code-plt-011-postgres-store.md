@@ -61,3 +61,13 @@ Not measured.
 
 ## Next step
 Coordinator: apply the licence patch, commit, push, open the PR (Tier 3), and ask a different model for the RULES 42 security review. Then slice "durable failure record".
+
+## Review round 1 (2026-12-20, PR #888, head 986ee7b6)
+Review by Claude Sonnet 5.5: no Blocker or High, three Medium, thirteen Low. Fixed by a sub-agent (Claude Opus 5.5) in the same worktree; `0001_budget_store.sql` was edited in place because it was never deployed.
+- **M1, L10:** the rights check now reads every table, column, sequence and function of the schema, role attributes and membership of any other role, inherited or not. This corrects "a role with more is refused", which was true for the `hold` table only.
+- **M2:** `charge_unreserved` no longer asks the tenant registry. The database still checks its own region.
+- **M3:** corrected claim. A gateway killed after the provider call and before its commit reaches the database leaves a hold that ends at its TTL, and that cost is never counted. The test of killed gateways is renamed to say what it proves. Open as Q-923; no behaviour was chosen.
+- **L1:** Q-922 (no row-level security) and Q-924 (platform cap per region or for all regions) are now open questions. ADR-0138 says the gateway's login can act for any tenant of its region.
+- **L2 to L6, L8, L9, L12:** fixed, see the PR's findings table. **L13:** the migration takes CONNECT away from PUBLIC; each login is let into its own region's database. **L11:** a failed charge without a hold logs its id; the durable record is still the next slice. **L7:** documented only: the callable for the connection settings needs its own time limit. Waiting on one shared call instead would let a single hang block a process for good.
+
+Checks on the final code, PostgreSQL 17.12, asyncpg 0.32.0, Python 3.12: whole gateway suite with the computer to itself 468 run, OK (1 expected failure, as before); 194 of them are PLT-011 tests, 95 in the PostgreSQL file. 35 guards broken one at a time in scratch copies: all caught by a test; one (ownership of a sequence) first survived because the test granted rights before it changed the owner, and the test now does that first. The migration ran as an ordinary administrator with CREATEROLE for two databases in one cluster, and stops for one who does not own the database. Not repeated on this code: the server-kill run and the 32 guards of the first session.

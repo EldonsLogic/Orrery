@@ -20,6 +20,7 @@ import logging
 import math
 import os
 import ssl
+import sys
 import threading
 import time
 from typing import Any, Callable, Mapping, Sequence
@@ -43,12 +44,26 @@ _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 # SQLSTATE classes where a repeat can succeed: connection, rollback (deadlock), resources, operator action; and 55P03
-# (lock timeout). Anything else (a refused login, a missing right, the wrong region) fails at once.
-_RETRY_STATES = ("08", "40", "53", "57", "55P03")
-# A role that can do more than run the functions is a deployment mistake: refuse to work with it.
-_ROLE_CHECK = """SELECT has_table_privilege('gateway_budget.hold', 'SELECT, INSERT, UPDATE, DELETE')
-    OR pg_has_role('gateway_budget_owner', 'MEMBER') OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole
-    FROM pg_roles r WHERE r.rolname = current_user"""
+# (lock timeout); and 25006 (read only), because a commit can meet a demoted primary. Anything else (a refused login, a
+# missing right, the wrong region) fails at once.
+_RETRY_STATES = ("08", "40", "53", "57", "55P03", "25006")
+# A login that can do more than run the seven functions is a deployment mistake: refuse to work with it. It may be a
+# member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
+# neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema.
+_ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
+                           UNION ALL SELECT 0::oid)  -- 0 is PUBLIC
+    SELECT EXISTS (SELECT FROM pg_roles r WHERE r.oid IN (SELECT oid FROM mine)
+            AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication))
+        OR EXISTS (SELECT FROM pg_roles r WHERE r.oid NOT IN (SELECT oid FROM mine) AND pg_has_role(r.oid, 'MEMBER'))
+        OR has_schema_privilege('gateway_budget', 'CREATE')
+        OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace = 'gateway_budget'::regnamespace AND (
+            c.relowner IN (SELECT oid FROM mine)
+            OR EXISTS (SELECT FROM aclexplode(c.relacl) a WHERE a.grantee IN (SELECT oid FROM mine))
+            OR EXISTS (SELECT FROM pg_attribute t, aclexplode(t.attacl) a
+                       WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
+        OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
+            AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve', 'commit_hold',
+                'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 
 
@@ -157,9 +172,10 @@ class PostgresBudgetStore(BudgetStore):
 
     `region` must equal the region stamped in the database, checked on every call. `tenant_region` is the tenant
     registry's lookup (never a request): a tenant of another region, or one the lookup cannot place, is refused.
-    Commit and release do not look it up: the hold was made under that check, and a registry outage must not lose paid
-    spend. `connect_args` returns host, port, user, password, database and ssl; it is called per connection, so a
-    rotated password is picked up, and is never kept or logged.
+    Commit, release and `charge_unreserved` do not look it up: the call was placed in this region before it was sent,
+    and a registry outage must not lose paid spend. `connect_args` returns host, port, user, password, database and
+    ssl; it is called per connection, so a rotated password is picked up, and is never kept or logged. It must have a
+    time limit of its own: a call that hangs cannot be cancelled and keeps one of the loop's few helper threads.
 
     A hold always has a TTL (contract section 6.3); `ttl_s=None` uses `default_ttl_s`. The hold TTL margin of the
     router must cover `settle_deadline_s`, the longest time a commit may take. A commit is retried for longer than a
@@ -170,6 +186,8 @@ class PostgresBudgetStore(BudgetStore):
                  tenant_region: Callable[[str], str | None], default_ttl_s: float, retention_s: float = 3600.0,
                  attempt_timeout_s: float = 2.0, deadline_s: float = 4.0, settle_deadline_s: float = 15.0,
                  max_connections: int = 8) -> None:
+        if sys.version_info < (3, 11):  # asyncio.timeout; without this every call would be refused, with no reason
+            raise RuntimeError("the PostgreSQL budget store needs Python 3.11 or later")
         if not isinstance(region, str) or not region:
             raise ValueError("region must be a non-empty string")
         for value in (default_ttl_s, retention_s, attempt_timeout_s, deadline_s, settle_deadline_s):
@@ -238,13 +256,17 @@ class PostgresBudgetStore(BudgetStore):
                           tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
         _amounts(cost_micro_usd, tokens)
         columns = _columns(layers)
-        self._check_tenant(tenant_id)
         hold_id = _new_hold_id()  # also the operation id, the same on every retry
-        row = self._one("charge", "SELECT * FROM gateway_budget.charge_unreserved($1, $2, $3, "
-                        f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
-                        (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
-                         attribution.grant_id, late), self._settle_s)
-        return _outcome("charge", row, hold_id, tenant_id, cost_micro_usd, tokens)
+        try:
+            row = self._one("charge", "SELECT * FROM gateway_budget.charge_unreserved($1, $2, $3, "
+                            f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
+                            (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
+                             attribution.grant_id, late), self._settle_s)
+            return _outcome("charge", row, hold_id, tenant_id, cost_micro_usd, tokens)
+        except BudgetStoreUnavailable:
+            # The caller never learns this id, and an operator needs it to see whether the charge landed (README).
+            _log.error("budget store charge has no known outcome: id=%s", hold_id)
+            raise
 
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
         row = self._one("release", "SELECT * FROM gateway_budget.release_hold($1, $2, $3, $4)",

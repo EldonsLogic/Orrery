@@ -58,6 +58,7 @@ class Database:
         self.admin(MIGRATION.read_text(encoding="utf-8"), script=True)
         self.admin("INSERT INTO gateway_budget.store_region (region) VALUES ('r1')")
         self.admin(f"CREATE ROLE {self.user} LOGIN PASSWORD '{self.password}' IN ROLE gateway_budget_runtime")
+        self.admin(f"GRANT CONNECT ON DATABASE {self.name} TO {self.user}")
 
     async def connect(self, database: str | None = None):
         import asyncpg

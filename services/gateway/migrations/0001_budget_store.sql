@@ -2,8 +2,9 @@
 -- error (psql -v ON_ERROR_STOP=1), then stamp the region once (README, "PostgreSQL budget store").
 -- All access is through the functions below: they run as the no-login owner role, and the gateway's role
 -- (gateway_budget_runtime) may only execute them. It has no right on any table.
--- Lock order in every function: hold row, then layers run, grant, session, tenant, platform, then attribution
--- (agent, grant), then platform_overrun. Time is this database's clock, read after the locks are held.
+-- Lock order: layers run, grant, session, tenant, platform, then attribution (agent, grant), then platform_overrun.
+-- A commit locks its hold row before the layers. A reservation locks the layers first and adds its hold row last,
+-- which nobody can wait for: no other transaction sees it yet. Time is this database's clock, read after the locks.
 -- Money is bigint micro-USD, never a float.
 BEGIN;
 DO $$ BEGIN
@@ -12,6 +13,13 @@ DO $$ BEGIN
   END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'gateway_budget_runtime') THEN
     CREATE ROLE gateway_budget_runtime NOLOGIN;
+  END IF;
+END $$;
+-- Roles are shared by every database of a cluster, so a login must be let into its own region's database by name.
+DO $$ BEGIN
+  EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database());
+  IF has_database_privilege('public', current_database(), 'CONNECT') THEN  -- only a warning if not the database owner
+    RAISE EXCEPTION 'run this as the owner of the database';
   END IF;
 END $$;
 GRANT gateway_budget_owner TO CURRENT_USER;
@@ -50,7 +58,10 @@ CREATE TABLE gateway_budget.hold (
   expires_at timestamptz NOT NULL,
   state text NOT NULL CHECK (state IN ('open', 'expired', 'released', 'committed')),
   ended_at timestamptz,
+  request jsonb NOT NULL,  -- the whole request that made the hold: a retry must be the same one
   op_id text,
+  spent_cost bigint,
+  spent_tokens bigint,
   late boolean,
   over_cost bigint,
   over_tokens bigint,
@@ -88,6 +99,18 @@ CREATE FUNCTION gateway_budget.check_region(p_region text) RETURNS void LANGUAGE
 BEGIN
   IF NOT EXISTS (SELECT FROM gateway_budget.store_region r WHERE r.region = p_region) THEN
     RAISE EXCEPTION 'budget store belongs to another region';
+  END IF;
+END $$;
+
+-- unnest() would fill a short array with NULL, and a NULL cap means no cap.
+CREATE FUNCTION gateway_budget.check_layers(p_kinds text[], p_ids text[], p_max_cost bigint[], p_max_tokens bigint[])
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF num_nulls(p_kinds, p_ids, p_max_cost, p_max_tokens) > 0
+     OR num_nulls(VARIADIC p_kinds) > 0 OR num_nulls(VARIADIC p_ids) > 0
+     OR cardinality(p_ids) <> cardinality(p_kinds) OR cardinality(p_max_cost) <> cardinality(p_kinds)
+     OR cardinality(p_max_tokens) <> cardinality(p_kinds) THEN
+    RAISE EXCEPTION 'bad budget layers';
   END IF;
 END $$;
 
@@ -131,24 +154,31 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, 
 DECLARE
   l record; h gateway_budget.hold; v_now timestamptz; v_cost bigint; v_tokens bigint;
   v_zero boolean := p_cost = 0 AND p_tokens = 0;
+  v_request jsonb := jsonb_build_array('reserve', p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens, p_cost, p_tokens,
+                                       p_agent, p_grant, extract(epoch FROM p_ttl));
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
+  PERFORM gateway_budget.check_layers(p_kinds, p_ids, p_max_cost, p_max_tokens);
+  -- The cap check must see what was committed while this call waited for the layer locks.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'a reservation needs read committed isolation';
+  END IF;
   IF p_ttl IS NULL OR p_ttl <= interval '0' THEN RAISE EXCEPTION 'a hold needs a positive ttl'; END IF;
   FOR l IN SELECT * FROM gateway_budget.layers_of(p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens) x
            ORDER BY gateway_budget.lock_rank(x.kind) LOOP
     PERFORM gateway_budget.lock_layer(l.kind, l.owner_id, l.layer_id);
   END LOOP;
   hold_id := p_hold_id;
-  -- A retry of a reservation that did succeed: answered before the cap check, which its own hold could fail.
+  v_now := clock_timestamp();
+  -- A retry of a reservation that did succeed: answered before the cap check, which its own hold could fail. Once
+  -- expired it holds nothing: its room may be taken.
   SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id;
   IF FOUND THEN
-    IF h.tenant_id <> p_tenant OR h.cost <> p_cost OR h.tokens <> p_tokens OR h.state <> 'open' THEN
-      RAISE EXCEPTION 'hold id already used';
-    END IF;
+    IF h.request <> v_request THEN RAISE EXCEPTION 'hold id already used'; END IF;
+    IF h.state <> 'open' OR h.expires_at <= v_now THEN RAISE EXCEPTION 'the hold has ended'; END IF;
     status := 'held'; expires_at := h.expires_at;
     RETURN;
   END IF;
-  v_now := clock_timestamp();
   FOR l IN SELECT * FROM gateway_budget.layers_of(p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens) x
            ORDER BY x.ord LOOP
     SELECT u.cost, u.tokens INTO v_cost, v_tokens
@@ -166,15 +196,16 @@ BEGIN
     RETURN;
   END LOOP;
   expires_at := v_now + p_ttl;
-  INSERT INTO gateway_budget.hold (hold_id, tenant_id, cost, tokens, agent_id, grant_id, expires_at, state)
-    VALUES (p_hold_id, p_tenant, p_cost, p_tokens, p_agent, p_grant, reserve.expires_at, 'open');
+  INSERT INTO gateway_budget.hold (hold_id, tenant_id, cost, tokens, agent_id, grant_id, expires_at, state, request)
+    VALUES (p_hold_id, p_tenant, p_cost, p_tokens, p_agent, p_grant, reserve.expires_at, 'open', v_request);
   INSERT INTO gateway_budget.hold_layer
     SELECT p_hold_id, x.kind, x.owner_id, x.layer_id, p_cost, p_tokens, x.max_cost, x.max_tokens, reserve.expires_at
     FROM gateway_budget.layers_of(p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens) x;
   status := 'held';
 END $$;
 
--- p_op names one commit operation: a retry of it gets the stored answer, any other second commit 'not_found'.
+-- p_op names one commit operation: a retry of it gets the stored answer, any other second commit 'not_found'. The same
+-- p_op with another amount is an error, never 'not_found', which the gateway answers by charging again.
 CREATE FUNCTION gateway_budget.commit_hold(p_region text, p_hold_id text, p_tenant text, p_op text, p_cost bigint,
     p_tokens bigint, OUT status text, OUT hold_id text, OUT late boolean, OUT over_cost bigint,
     OUT over_tokens bigint, OUT platform_over_cap boolean)
@@ -187,6 +218,9 @@ BEGIN
   hold_id := p_hold_id;
   SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id AND x.tenant_id = p_tenant FOR UPDATE;
   IF FOUND AND h.state = 'committed' AND h.op_id = p_op THEN
+    IF h.spent_cost <> p_cost OR h.spent_tokens <> p_tokens THEN
+      RAISE EXCEPTION 'operation id already used';
+    END IF;
     status := 'ok'; late := h.late; over_cost := h.over_cost; over_tokens := h.over_tokens;
     platform_over_cap := h.platform_over_cap;
     RETURN;
@@ -229,7 +263,8 @@ BEGIN
   END LOOP;
   DELETE FROM gateway_budget.hold_layer x WHERE x.hold_id = p_hold_id;
   UPDATE gateway_budget.hold x
-    SET state = 'committed', ended_at = v_now, op_id = p_op, late = commit_hold.late,
+    SET state = 'committed', ended_at = v_now, op_id = p_op, spent_cost = p_cost, spent_tokens = p_tokens,
+        late = commit_hold.late,
         over_cost = commit_hold.over_cost, over_tokens = commit_hold.over_tokens,
         platform_over_cap = commit_hold.platform_over_cap
     WHERE x.hold_id = p_hold_id;
@@ -242,17 +277,23 @@ CREATE FUNCTION gateway_budget.charge_unreserved(p_region text, p_hold_id text, 
     p_grant text, p_late boolean, OUT status text, OUT hold_id text, OUT late boolean, OUT over_cost bigint,
     OUT over_tokens bigint, OUT platform_over_cap boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
+DECLARE
+  v_request jsonb := jsonb_build_array('charge', p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens, p_cost, p_tokens,
+                                       p_agent, p_grant, p_late);
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
+  PERFORM gateway_budget.check_layers(p_kinds, p_ids, p_max_cost, p_max_tokens);
   INSERT INTO gateway_budget.hold AS x (hold_id, tenant_id, cost, tokens, agent_id, grant_id, expires_at, state,
-      ended_at)
+      ended_at, request)
     VALUES (p_hold_id, p_tenant, 0, 0, p_agent, p_grant, 'infinity', CASE WHEN p_late THEN 'expired' ELSE 'open' END,
-            CASE WHEN p_late THEN clock_timestamp() END)
+            CASE WHEN p_late THEN clock_timestamp() END, v_request)
     ON CONFLICT DO NOTHING;
   IF FOUND THEN
     INSERT INTO gateway_budget.hold_layer
       SELECT p_hold_id, x.kind, x.owner_id, x.layer_id, 0, 0, x.max_cost, x.max_tokens, 'infinity'
       FROM gateway_budget.layers_of(p_tenant, p_kinds, p_ids, p_max_cost, p_max_tokens) x;
+  ELSIF NOT EXISTS (SELECT FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id AND x.request = v_request) THEN
+    RAISE EXCEPTION 'charge id already used';
   END IF;
   SELECT c.* INTO status, hold_id, late, over_cost, over_tokens, platform_over_cap
     FROM gateway_budget.commit_hold(p_region, p_hold_id, p_tenant, p_hold_id, p_cost, p_tokens) c;
@@ -280,6 +321,7 @@ CREATE FUNCTION gateway_budget.headroom(p_region text, p_tenant text, p_kinds te
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
+  PERFORM gateway_budget.check_layers(p_kinds, p_ids, p_max_cost, p_max_tokens);
   -- greatest() skips NULL, so it must not see a layer with no cap: that layer would read as no room at all.
   SELECT CASE WHEN count(l.max_cost) > 0 THEN greatest(0, min(l.max_cost - u.cost)) END,
          CASE WHEN count(l.max_tokens) > 0 THEN greatest(0, min(l.max_tokens - u.tokens)) END INTO cost, tokens
@@ -319,6 +361,9 @@ BEGIN
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA gateway_budget FROM PUBLIC;
+-- The same for functions the owner role makes in later migrations. With IN SCHEMA this would change nothing: defaults
+-- set for a schema can only add rights.
+ALTER DEFAULT PRIVILEGES FOR ROLE gateway_budget_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 GRANT USAGE ON SCHEMA gateway_budget TO gateway_budget_runtime;
 GRANT EXECUTE ON FUNCTION gateway_budget.reserve, gateway_budget.commit_hold, gateway_budget.charge_unreserved,
   gateway_budget.release_hold, gateway_budget.headroom, gateway_budget.sweep, gateway_budget.attribution_of

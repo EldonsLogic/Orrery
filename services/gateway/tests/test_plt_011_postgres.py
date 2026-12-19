@@ -13,7 +13,7 @@ import random
 import signal
 import ssl
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import threading
 import time
@@ -31,6 +31,7 @@ from gateway import (  # noqa: E402
     BudgetStoreUnavailable,
     HoldNotFound,
     LocalBudgetStore,
+    ModelCallRefused,
     ModelCallRequest,
     PostgresBudgetStore,
     Spend,
@@ -259,7 +260,9 @@ class ProcessTests(PgCase):
     def deadlocks(self) -> int:
         return DB.admin("SELECT deadlocks FROM pg_stat_database WHERE datname = $1", DB.name)[0][0]
 
-    def test_a_gateway_killed_at_any_step_neither_loses_nor_doubles_money(self) -> None:
+    def test_a_killed_gateway_never_doubles_a_charge_and_its_hold_ends_at_the_ttl(self) -> None:
+        # Killed before its commit reached the database, a gateway leaves a hold and no spend, also when the provider
+        # was already paid: at the TTL that cost is gone, uncounted. Whether to charge it then is Q-923.
         # (step, how the call ends, allowed (spent, held) right after the kill)
         held, spent, free = (0, 10), (10, 0), (0, 0)
         cases = [("in_reserve", "commit", {free, held}), ("after_reserve", "commit", {held}),
@@ -312,7 +315,7 @@ class ConnectionTests(PgCase):
         self.proxy = pg.Proxy(DB)
         self.addCleanup(self.proxy.close)
 
-    def test_a_lost_connection_neither_loses_nor_doubles_anything(self) -> None:
+    def test_a_retry_after_a_lost_connection_counts_once(self) -> None:
         for fault in ("before", "after"):
             with self.subTest(fault=fault):
                 DB.reset()
@@ -356,6 +359,40 @@ class ConnectionTests(PgCase):
                 self.assertIsNone(self.proxy.fault)
                 self.assertEqual(DB.totals("tenant", "t_a", "t_a")[0][1], 10)
                 self.assertEqual((len(events), router.unsettled_charges(store)), (1, ()))
+
+    def test_a_commit_that_meets_a_demoted_primary_is_retried(self) -> None:
+        store = self.open()
+        hold = self.hold(store)
+        once, seen = store._db._once, []
+        back = f"ALTER DATABASE {DB.name} RESET default_transaction_read_only"
+
+        async def counted(*args):
+            try:
+                return await once(*args)
+            except Exception as exc:
+                seen.append(exc.sqlstate)
+                await asyncio.to_thread(DB.admin, back, database="postgres")
+                raise
+        store._db._idle[0].terminate()  # the next connection meets the server in its new role
+        store._db._idle.clear()
+        self.addCleanup(DB.admin, back, database="postgres")
+        DB.admin(f"ALTER DATABASE {DB.name} SET default_transaction_read_only = on", database="postgres")
+        with mock.patch.object(store._db, "_once", counted):
+            self.assertFalse(store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=1).late)
+        self.assertEqual(seen, ["25006"])
+        self.assertEqual(DB.totals("tenant", "t_a", "t_a"), ([10, 1], [0, 0]))
+
+    def test_a_charge_that_fails_for_good_logs_its_id(self) -> None:
+        store = self.open(settle_deadline_s=0.3)
+        self.hold(store)
+        self.proxy.close()
+        with mock.patch("gateway.budget_postgres._new_hold_id", lambda: "hold_7"), \
+                mock.patch.object(store._db, "_connect_args", lambda: DB.login(self.proxy.port)), \
+                self.assertLogs("gateway.budget_postgres", "ERROR") as logs:
+            store._db._loop.call_soon_threadsafe(store._db._drop_idle)
+            with self.assertRaises(BudgetStoreUnavailable):
+                store.charge_unreserved("t_a", TENANT, cost_micro_usd=1, tokens=0, attribution=WHO)
+        self.assertIn("id=hold_7", logs.output[0])
 
     def test_a_silent_server_refuses_in_time(self) -> None:
         store = self.open(port=self.proxy.port, attempt_timeout_s=0.3, deadline_s=0.6, settle_deadline_s=0.6)
@@ -448,8 +485,10 @@ class ConnectionTests(PgCase):
 class IsolationTests(PgCase):
     def calls(self, store):
         return {"reserve": lambda: self.hold(store), "headroom": lambda: store.headroom("t_a", TENANT),
-                "charge": lambda: store.charge_unreserved("t_a", TENANT, cost_micro_usd=1, tokens=0, attribution=WHO),
                 "attribution": lambda: store.attribution("t_a")}
+
+    def charge(self, store, late: bool = False):
+        return store.charge_unreserved("t_a", TENANT, cost_micro_usd=1, tokens=0, attribution=WHO, late=late)
 
     def assert_refused(self, calls: dict) -> None:
         for name, call in calls.items():
@@ -465,7 +504,7 @@ class IsolationTests(PgCase):
 
     def test_a_database_of_another_region_is_refused_on_every_call(self) -> None:
         store = self.open(region="r2", tenant_region=lambda t: "r2")
-        every = {**self.calls(store), "sweep": store.sweep,
+        every = {**self.calls(store), "sweep": store.sweep, "charge": lambda: self.charge(store),
                  "commit": lambda: store.commit("hold_x", tenant_id="t_a", cost_micro_usd=1, tokens=0),
                  "release": lambda: store.release("hold_x", tenant_id="t_a")}
         self.assert_refused(every)
@@ -478,6 +517,36 @@ class IsolationTests(PgCase):
         store = self.open(tenant_region=lambda t: answers.pop())
         hold = self.hold(store)
         self.assertFalse(store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=1).late)
+        for late in (False, True):
+            self.assertEqual(self.charge(store, late).overrun_cost_micro_usd, 1)
+        self.assertEqual(DB.totals("tenant", "t_a", "t_a"), ([12, 1], [0, 0]))
+
+    def test_the_router_records_the_cost_when_the_registry_goes_down_during_the_call(self) -> None:
+        for case, tier, estimate in (("no hold", "code", 0), ("late, hold pruned", "mid", 5)):
+            with self.subTest(case=case):
+                DB.reset()
+                up = [True]
+
+                def region(tenant_id):
+                    if not up[0]:
+                        raise LookupError("registry down")
+                    return "r1"
+                store = self.open(tenant_region=region)
+
+                def transport(route, req, ctx):
+                    up[0] = False
+                    DB.admin("DELETE FROM gateway_budget.hold")
+                    return port_tests.ProviderResponse(output="ok", input_tokens=5, output_tokens=5)
+                events: list = []
+                router = port_tests._regional(port_tests._regional_meter(events), store, transport)
+                request = ModelCallRequest(tier=tier, purpose="agent", payload="", estimated_input_tokens=estimate,
+                                           estimated_output_tokens=estimate)
+                try:
+                    router.execute(port_tests._ctx(), request)
+                except ModelCallRefused:  # a late reply is withheld; its cost still counts
+                    self.assertEqual(case, "late, hold pruned")
+                self.assertEqual(DB.totals("tenant", "t_a", "t_a")[0][1], 10)
+                self.assertEqual((len(events), router.unsettled_charges(store)), (1, ()))
 
     def test_one_tenant_cannot_use_or_see_another_tenants_budget(self) -> None:
         store = self.open()
@@ -506,7 +575,11 @@ class IsolationTests(PgCase):
                   for verb in ("SELECT FROM", "DELETE FROM", "TRUNCATE")]
         denied += ["UPDATE gateway_budget.layer SET spent_cost = 0", "CREATE TABLE gateway_budget.x ()",
                    "SELECT gateway_budget.lock_layer('tenant', 't_a', 't_a')", "SET ROLE gateway_budget_owner",
-                   "SELECT gateway_budget.current_use('tenant', 't_a', 't_a', 't_a', now())"]
+                   "SELECT gateway_budget.current_use('tenant', 't_a', 't_a', 't_a', now())",
+                   "SELECT gateway_budget.later()"]
+        DB.admin("BEGIN; SET LOCAL ROLE gateway_budget_owner; CREATE FUNCTION gateway_budget.later() RETURNS int "
+                 "LANGUAGE sql AS 'SELECT 1'; COMMIT", script=True)  # as a later migration would
+        self.addCleanup(DB.admin, "DROP FUNCTION gateway_budget.later()")
         for sql in denied:
             with self.subTest(sql=sql), self.assertRaises(asyncpg.InsufficientPrivilegeError):
                 asyncio.run(attempt(sql))
@@ -522,9 +595,48 @@ class IsolationTests(PgCase):
     def test_a_role_with_more_rights_is_refused(self) -> None:
         admin = {**DB.login(), "user": "postgres", "password": os.environ["BUDGET_PG_PASSWORD"]}
         self.assert_refused(self.calls(self.open(connect_args=lambda: admin)))
-        DB.admin(f"GRANT SELECT ON gateway_budget.hold TO {DB.user}")
-        self.addCleanup(DB.admin, f"REVOKE SELECT ON gateway_budget.hold FROM {DB.user}")
+        me, other = DB.user, f"{DB.name}_x"
+        DB.admin("CREATE SEQUENCE gateway_budget.seq")
+        self.addCleanup(DB.admin, "DROP SEQUENCE gateway_budget.seq")
+        DB.admin(f"CREATE ROLE {other} NOLOGIN")
+        self.addCleanup(DB.admin, f"DROP ROLE {other}")
+        rights = [(f"{right} ON gateway_budget.{table}", me) for table in (*pg.TABLES, "store_region")
+                  for right in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")]
+        rights += [("MAINTAIN ON gateway_budget.layer", me), ("TRUNCATE ON gateway_budget.layer", "PUBLIC"),
+                   ("UPDATE ON gateway_budget.layer", "gateway_budget_runtime"),
+                   ("SELECT (region) ON gateway_budget.store_region", me),
+                   ("UPDATE (spent_cost) ON gateway_budget.layer", "PUBLIC"),
+                   ("USAGE ON SEQUENCE gateway_budget.seq", me), ("CREATE ON SCHEMA gateway_budget", me),
+                   ("EXECUTE ON FUNCTION gateway_budget.lock_layer", me), ("pg_read_all_data", me)]
+        # Ownership first: a later grant would list the owner too, and hide that ownership itself is checked.
+        cases = [(f"ALTER SEQUENCE gateway_budget.seq OWNER TO {me}",
+                  "ALTER SEQUENCE gateway_budget.seq OWNER TO postgres")]
+        cases += [(f"GRANT {what} TO {who}", f"REVOKE {what} FROM {who}") for what, who in rights]
+        # The owner role, and any other, also when its rights only come with SET ROLE.
+        cases += [(f"GRANT {role} TO {me} WITH INHERIT {inherit}", f"REVOKE {role} FROM {me}")
+                  for role in ("gateway_budget_owner", other) for inherit in ("TRUE", "FALSE")]
+        cases += [(f"ALTER ROLE {role} {right}", f"ALTER ROLE {role} NO{right}") for role, right in (
+            (me, "SUPERUSER"), (me, "BYPASSRLS"), (me, "CREATEROLE"), (me, "CREATEDB"), (me, "REPLICATION"),
+            ("gateway_budget_runtime", "CREATEROLE"))]
+        for give, take in cases:
+            with self.subTest(give):
+                DB.admin(give)
+                try:
+                    with self.assertRaisesRegex(BudgetStoreUnavailable, "more rights"):
+                        asyncio.run(self.open()._db._connect())
+                finally:
+                    DB.admin(take)
+        DB.admin(f"GRANT SELECT ON gateway_budget.hold TO {me}")
+        self.addCleanup(DB.admin, f"REVOKE SELECT ON gateway_budget.hold FROM {me}")
         self.assert_refused(self.calls(self.open()))
+
+    def test_a_login_cannot_enter_another_regions_database_in_the_same_cluster(self) -> None:
+        other = pg.Database()
+        self.addCleanup(other.drop)
+        store = self.open(connect_args=lambda: {**DB.login(), "database": other.name})
+        with self.assertLogs("gateway.budget_postgres", "WARNING") as logs:
+            self.assert_refused(self.calls(store))
+        self.assertIn("42501", logs.output[0])  # refused by the server: no right to connect
 
     def test_a_remote_server_needs_verified_tls_and_explicit_settings(self) -> None:
         no_check = ssl.create_default_context()
@@ -565,7 +677,95 @@ class IsolationTests(PgCase):
                             call()
 
 
+class SqlGuardTests(PgCase):
+    """What the functions refuse by themselves, called directly as the gateway's login: the client never asks this."""
+
+    RESERVE = dict(region="r1", id="h1", tenant="t_a", kinds=["tenant", "session"], ids=["t_a", "s1"],
+                   max_cost=[100, None], max_tokens=[None, 50], cost=10, tokens=1, agent="ag", grant="gr",
+                   last=timedelta(seconds=600))
+    CHARGE = {**RESERVE, "last": False}
+
+    def call(self, name: str, *args, isolation: str = "read committed"):
+        import asyncpg
+
+        async def run():
+            conn = await asyncpg.connect(**DB.login(), ssl=False)
+            try:
+                async with conn.transaction(isolation=isolation.replace(" ", "_")):
+                    marks = ", ".join(f"${i + 1}" for i in range(len(args)))
+                    return await conn.fetchrow(f"SELECT * FROM gateway_budget.{name}({marks})", *args)
+            finally:
+                await conn.close()
+        return asyncio.run(run())
+
+    def refused(self, text: str, name: str, *args, **kw) -> None:
+        import asyncpg
+
+        with self.assertRaisesRegex(asyncpg.RaiseError, text):
+            self.call(name, *args, **kw)
+
+    def state(self) -> list:
+        return [DB.admin(f"SELECT * FROM gateway_budget.{t} ORDER BY 1, 2, 3") for t in pg.TABLES]
+
+    def test_a_reservation_needs_read_committed(self) -> None:
+        for isolation in ("repeatable read", "serializable"):
+            with self.subTest(isolation):
+                self.refused("read committed", "reserve", *self.RESERVE.values(), isolation=isolation)
+        self.assertEqual(self.call("reserve", *self.RESERVE.values())["status"], "held")
+
+    def test_the_same_id_with_another_request_is_refused_and_changes_nothing(self) -> None:
+        changes = [{"tenant": "t_b"}, {"kinds": ["tenant", "grant"]}, {"ids": ["t_a", "s2"]},
+                   {"max_cost": [100, 100]}, {"max_tokens": [None, None]}, {"cost": 11}, {"tokens": 2},
+                   {"agent": None}, {"grant": "g2"}]
+        for name, good, last in (("reserve", self.RESERVE, timedelta(seconds=601)),
+                                 ("charge_unreserved", self.CHARGE, True)):
+            DB.reset()
+            first = self.call(name, *good.values())
+            self.assertEqual(self.call(name, *good.values()), first)  # a true retry gets the first answer
+            before = self.state()
+            for change in [*changes, {"last": last}]:
+                with self.subTest(name, change=change):
+                    self.refused("id already used", name, *{**good, **change}.values())
+                    self.assertEqual(self.state(), before)
+        self.refused("id already used", "reserve", *self.RESERVE.values())  # the id of a charge
+
+    def test_a_commit_retry_with_another_amount_is_refused_and_changes_nothing(self) -> None:
+        self.call("reserve", *self.RESERVE.values())
+        first = self.call("commit_hold", "r1", "h1", "t_a", "op", 9, 1)
+        self.assertEqual(self.call("commit_hold", "r1", "h1", "t_a", "op", 9, 1), first)
+        before = self.state()
+        for cost, tokens in ((8, 1), (90, 1), (9, 0)):
+            with self.subTest(cost=cost, tokens=tokens):
+                self.refused("id already used", "commit_hold", "r1", "h1", "t_a", "op", cost, tokens)
+        self.assertEqual(self.state(), before)
+
+    def test_a_reserve_retry_does_not_get_an_expired_hold_back(self) -> None:
+        self.call("reserve", *self.RESERVE.values())
+        DB.advance(601)
+        self.call("reserve", *{**self.RESERVE, "id": "h2", "cost": 100}.values())  # its room is taken
+        self.refused("has ended", "reserve", *self.RESERVE.values())
+        DB.admin("UPDATE gateway_budget.hold SET state = 'expired', ended_at = now(), expires_at = 'infinity'")
+        self.refused("has ended", "reserve", *self.RESERVE.values())
+
+    def test_layer_lists_of_unequal_length_or_with_gaps_are_refused(self) -> None:
+        lists = ("kinds", "ids", "max_cost", "max_tokens")
+        bad = [{key: self.RESERVE[key][:1]} for key in lists] + [{key: None} for key in lists]
+        bad += [{"kinds": ["tenant", None]}, {"ids": ["t_a", None]}]
+        for change in bad:
+            args = {**self.RESERVE, **change}
+            for name, values in (("reserve", args.values()), ("charge_unreserved", {**args, "last": False}.values()),
+                                 ("headroom", ["r1", "t_a", *(args[key] for key in lists)])):
+                with self.subTest(name, change=change):
+                    self.refused("bad budget layers", name, *values)
+        self.assertEqual(DB.count("true"), 0)
+
+
 class LifetimeTests(PgCase):
+    def test_an_old_python_is_refused_with_a_reason(self) -> None:
+        with mock.patch("gateway.budget_postgres.sys.version_info", (3, 10, 14)):
+            with self.assertRaisesRegex(RuntimeError, "Python 3.11"):
+                self.open()
+
     def test_holds_and_spend_survive_a_gateway_restart(self) -> None:
         first = self.open()
         hold, spent = self.hold(first, cost=60), self.hold(first, cost=30)

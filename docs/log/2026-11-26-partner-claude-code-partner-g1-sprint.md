@@ -1169,3 +1169,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - c196: plan edit closing ERP-044, QA-043 and BPL-032 opened as #859 (author Claude Sonnet 5.5; independent check by Claude Haiku 5.5: PASS); it also carries the record notes from the #857 and #858 reviews.
 - c196: ERP-030 part 1 finished (Claude Opus 5.5), committed 809954d1: the one-cent fault of 2026-12-10 is gone on the current engine; two other one-cent refusals remain and are pinned by tests. Round-1 review started (Claude Sonnet 5.5). Three questions put to the partner.
 - 14:06Z c196: #855 (CMP-025) round-2 fix-check posted at 31a10b33 (Claude Sonnet 5.5: all 8 findings fixed, RULES 42 PASS); Eldon asked for his review and line-by-line. Owed: one line in the CMP-025 row for the Blueprint half of finding 6.
+- 14:07Z: #854 (CMP-042, 84689bb3) and #855 (CMP-025, 31a10b33) APPROVED for Eldon. #852, #853, #855, #857 and #858 wait only on his line-by-line record. #854: his reviewer's Medium (no non-ASCII or key-order case in the shared vectors) is being fixed in the PR (Claude Opus 5.5, fix round 2); Eldon was asked to hold his read.
+- 14:09Z c196: #859 merged at aabe4e56 (Tier 1): ERP-044, QA-043 and BPL-032 done; QA-044 and BPL-089 added as `todo`.
+- c196: ERP-030 part 1 opened as #860 at 809954d1; round 1 running (Claude Sonnet 5.5).
+- 14:12Z c196: coordinator 196 retires at the soft limit and launches coordinator 197 (start 69 of 73). Running: ERP-022 fix, PLT-028 next part, #854 fix round 2, #860 round 1.

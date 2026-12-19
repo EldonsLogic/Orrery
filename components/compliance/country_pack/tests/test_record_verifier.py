@@ -136,7 +136,8 @@ class VerifierCase(unittest.TestCase):
         names = [*bundle.contents, *bundle.unreadable] if names is None else names
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
                              signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,
-                             index=index, bundle=bundle, directory_names=names, signers=signers or self.signers,
+                             index=index, bundle=bundle, directory_names=names,
+                             signers=self.signers if signers is None else signers,  # an empty roster is falsy
                              founders=founders, assertion_verifier=assertion, now=now, site_class=site_class)
 
     def refuses(self, code: str, **kwargs) -> PackStoreRefusal:
@@ -261,6 +262,9 @@ class RecordVerifierTests(VerifierCase):
 
     def test_key_environment_and_unknown_keys(self) -> None:  # CMP39-T08
         self.refuses("key_wrong_environment", record=_record(keyEnv="staging"))
+        with self.assertRaises(PackStoreRefusal) as ctx:  # the same rule for an index
+            check_key(self.trust, {"kid": "cpk-test-active", "keyEnv": "staging"}, index=True)
+        self.assertEqual(ctx.exception.code, "key_wrong_environment")
         _write(self.tmp.name, "trusted_publish_keys.production.json",
                {"v": 1, "keys": [_key("cpk-test-prod", PK_PROD, key_env="production")]})
         prod = load_publish_trust(None, assertion_verifier=object(), directory=Path(self.tmp.name))

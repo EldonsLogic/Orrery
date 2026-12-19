@@ -30,6 +30,16 @@ def external_base_images(dockerfile_text):
     return images
 
 
+def base_argument_has_no_default(dockerfile_text):
+    """Before the first FROM only comments, blank lines and the exact ARG line, compared line by line as written.
+
+    Not parsed: Docker reads a default from spellings (`ARG ENGINE_BASE_\\` + `IMAGE=x`) that a pattern misses."""
+    if re.search(r"[^\t\n\x20-\x7e]|^[ \t]*#[ \t]*escape[ \t]*=", dockerfile_text, re.I | re.M):
+        return False
+    before = re.split(r"^FROM ", dockerfile_text, maxsplit=1, flags=re.M)[0].split("\n")
+    return [line for line in before if line.strip() and not line.startswith("#")] == ["ARG ENGINE_BASE_IMAGE"]
+
+
 def pin_values():
     """The strings that must not be written anywhere but the manifest."""
     values = [BASE_IMAGE.split(":")[-1], *PINS["runtimes"].values()]
@@ -55,9 +65,16 @@ class PinManifestTests(unittest.TestCase):
                 self.assertRegex(PINS["apps"][name]["tree"], r"^[0-9a-f]{40}$")
 
     def test_dockerfile_base_image_is_the_required_build_argument(self):
-        text = (DOCKER_DIR / "Dockerfile").read_text(encoding="utf-8")
+        text = (DOCKER_DIR / "Dockerfile").read_bytes().decode("utf-8")
         self.assertEqual(external_base_images(text), ["${ENGINE_BASE_IMAGE}"])
-        self.assertEqual(set(re.findall(r"(?im)^ARG\s+(.*)$", text)), {"ENGINE_BASE_IMAGE"})
+        self.assertEqual(set(re.findall(r"(?im)^[ \t]*ARG\s+(.*)$", text)), {"ENGINE_BASE_IMAGE"})
+        self.assertTrue(base_argument_has_no_default(text))
+        for hidden in ("ARG ENGINE_BASE_\\\nIMAGE=evil", "  ARG ENGINE_BASE_\\\nIMAGE=evil",
+                       "ARG A=1 \\\n\nENGINE_BASE_IMAGE=evil", "ARG A=1\fENGINE_BASE_IMAGE=evil",
+                       "ARG A=1\vENGINE_BASE_IMAGE=evil", "# a\rARG ENGINE_BASE_IMAGE=evil",
+                       "# escape=`\nARG A=1 `\nENGINE_BASE_IMAGE=evil"):
+            with self.subTest(hidden=hidden):
+                self.assertFalse(base_argument_has_no_default(f"{hidden}\n{text}"))
 
     def test_first_build_step_refuses_any_value_but_the_manifest_digest(self):
         """Runs the Dockerfile's own check, with the manifest path swapped, outside a build."""

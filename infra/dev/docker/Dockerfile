@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Development engine image for the platform (ERP-001)
 # Extends official Frappe ERPNext v15 with pinned Frappe HRMS and change_engine
 # ERP-040: the pins live in engine-pins.json, the base image digest included. Compose passes it from there;

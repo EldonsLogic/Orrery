@@ -484,10 +484,10 @@ class BaseImageFromManifestTests(unittest.TestCase):
         files[f"{where}/engine-pins.json"] = json.dumps(pins) if manifest is None else manifest
         return run_check(files)
 
-    def refused(self, *args, **kwargs):
+    def refused(self, *args, why="does not resolve to a pinned digest", **kwargs):
         code, out = self.check(*args, **kwargs)
         self.assertEqual(code, 1, out)
-        self.assertIn("does not resolve to a pinned digest", out)
+        self.assertIn(why, out)
 
     def test_manifest_digest_resolves(self):
         for source in (self.FROM, self.FROM.replace("${ENGINE_BASE_IMAGE}", "$ENGINE_BASE_IMAGE"),
@@ -518,13 +518,61 @@ class BaseImageFromManifestTests(unittest.TestCase):
                     'ARG ENGINE_"BASE"_IMAGE=x', "ARG A=1 ENGINE_BASE_IMAGE=x", "arg\tENGINE_BASE_IMAGE=x",
                     "ARG A=1 \\\n  ENGINE_BASE_IMAGE=x", "ARG A=ENGINE_BASE_IMAGE\nARG ${A}=x"):
             with self.subTest(arg=arg):
-                self.refused(f"{arg}\n{self.FROM}")
-        self.refused(f"{self.FROM}ARG ENGINE_BASE_IMAGE=x\n")
+                self.refused(f"{arg}\n{self.FROM}", why="may stand before the first FROM")
+        self.refused(f"{self.FROM}ARG ENGINE_BASE_IMAGE=x\n", why="line 3: an ARG gives ENGINE_BASE_IMAGE a value")
+
+    def test_a_default_hidden_by_spelling_is_refused(self):
+        """Docker reads ENGINE_BASE_IMAGE=evil from each of these (`docker buildx build --call=outline`)."""
+        before = "may stand before the first FROM"
+        for arg, why in (("ARG ENGINE_BASE_\\\nIMAGE=evil", before), ("  ARG ENGINE_BASE_\\\nIMAGE=evil", before),
+                         ("ARG A=1 \\\n\nENGINE_BASE_IMAGE=evil", before),
+                         ("ARG A=1\fENGINE_BASE_IMAGE=evil", "character U+000C"),
+                         ("ARG A=1\vENGINE_BASE_IMAGE=evil", "character U+000B"),
+                         ("ARG A=1\rENGINE_BASE_IMAGE=evil", "character U+000D"),
+                         ("# escape=`\nARG A=1 `\nENGINE_BASE_IMAGE=evil", "`# escape=` directive"),
+                         ("  # Escape = `\nARG A=1 `\nENGINE_BASE_IMAGE=evil", "`# escape=` directive")):
+            with self.subTest(arg=arg):
+                self.refused(f"{arg}\n{self.FROM}", why=why)
+
+    def test_only_the_exact_lines_may_stand_before_the_first_from(self):
+        for line in ("ARG A=1", " ARG ENGINE_BASE_IMAGE", "ARG ENGINE_BASE_IMAGE ", "arg ENGINE_BASE_IMAGE", "FRO\\\nM evil",
+                     "FROM\\\n evil", "\u00a0"):
+            with self.subTest(line=line):
+                self.refused(f"ARG ENGINE_BASE_IMAGE\n{line}\n{self.FROM}", why="line 2: only comments, blank lines")
+        for source in (f"# check=skip=X\n\n \t\n  # note\n{self.FROM}", self.FROM.replace("\n", "\r\n")):
+            with self.subTest(source=source):
+                code, out = self.check(source)
+                self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_a_later_arg_with_a_variable_is_refused_and_named_as_the_cause(self):
+        for arg in ("ARG A=$B", "ARG X=ENGINE_BASE\nARG ${X}_IMAGE=y"):
+            with self.subTest(arg=arg):
+                self.refused(f"{self.FROM}{arg}\n", why="an ARG line that uses a variable is not analysed")
+                self.assertNotIn("does not resolve", self.check(f"{self.FROM}{arg}\n")[1])
+
+    def test_a_from_hidden_by_line_joining_is_refused(self):
+        """Docker reads a `FROM evil` in each of these; joined or split differently, the gate would not see it."""
+        good = f"FROM frappe/erpnext{DIGEST} AS bench\n"
+        for source, why in ((good + "FRO\\\nM evil\n", "image layer evil has no row"),
+                            ("FRO\\\nM evil\n" + good, "image layer evil has no row"),
+                            (good + "FROM bench\\\nevil\n", "image layer benchevil has no row"),
+                            (good + "FROM bench\\\n\nevil\n", "blank line inside a continued instruction"),
+                            (good + "LABEL x=\\\\\nFROM evil\n", "does not continue it in Docker"),
+                            (good + "LABEL x=1 \\\u00a0\nFROM evil\n", "does not continue it in Docker"),
+                            (good + "LABEL x=1 \\\u2028\nFROM evil\n", "character U+2028"),
+                            ("\ufeffFROM evil\n" + good, "character U+FEFF"),
+                            (f"# escape=`\n{good}LABEL x=1 \\\nFROM evil\n", "`# escape=` directive")):
+            with self.subTest(source=source):
+                code, out = run_check(dockerfile(source))
+                self.assertEqual(code, 1, out)
+                self.assertIn(why, out)
 
     def test_undeclared_partial_or_other_variables_are_refused(self):
         for source in ("FROM ${ENGINE_BASE_IMAGE}\n",
-                       "FROM scratch\nARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}\n",
-                       "ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE:-frappe/erpnext:v15}\n",
+                       "FROM scratch\nARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}\n"):
+            with self.subTest(source=source):
+                self.refused(source, why="no `ARG ENGINE_BASE_IMAGE` line before the first FROM")
+        for source in ("ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE:-frappe/erpnext:v15}\n",
                        "ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}-slim\n",
                        "ARG BASE\nFROM ${BASE}\n",
                        "ARG DIGEST\nFROM frappe/erpnext@${DIGEST}\n"):
@@ -557,7 +605,8 @@ class PreCommitTests(unittest.TestCase):
         block = text[text.index("id: engine-image-licences"):]
         pattern = re.search(r"^\s+files:\s*(.+)$", block, re.M).group(1).strip()
         for path in ("scripts/check_licences.py", "scripts/check_engine_image_licences.py",
-                     "docs/legal/licence-register.md", "scripts/licence_policy.json", "infra/dev/docker/Dockerfile"):
+                     "docs/legal/licence-register.md", "scripts/licence_policy.json", "infra/dev/docker/Dockerfile",
+                     "infra/dev/docker/engine-pins.json"):
             with self.subTest(path=path):
                 self.assertTrue(re.search(pattern, path), path)
 

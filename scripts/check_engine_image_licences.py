@@ -5,9 +5,10 @@ Checks three kinds of input against docs/legal/licence-register.md and scripts/l
  1. Static, always run: every Dockerfile under infra/ and apps/engine/ (or --dockerfile FILE, repeatable).
     * image layers: each FROM image (a later stage's own alias is skipped) must be pinned as name@sha256:digest
       and have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB. The one variable accepted is
-      a whole `${ENGINE_BASE_IMAGE}` declared by a global ARG with no default (ERP-040): it is read from the
-      engine-pins.json beside the Dockerfile. Any other variable, a default, or a manifest without a pinned
-      value fails closed.
+      a whole `${ENGINE_BASE_IMAGE}` (ERP-040): it is read from the engine-pins.json beside the Dockerfile,
+      and only when nothing but comments, blank lines and the exact line `ARG ENGINE_BASE_IMAGE` stands before
+      the first FROM. Any other variable or line there, or a manifest without a pinned value, fails closed.
+    * a line that Docker could split or join differently from this script fails closed (unreadable_lines).
     * installed apps: `git clone`, `bench get-app`, `bench install-app` and `pip install ... /apps/<name>`
       name an app; each needs a register row. An apps.txt under those folders is read the same way.
  2. Runtime, when given (scripts/engine_image_inventory.py takes all three from a built image, and
@@ -282,8 +283,39 @@ def check_pip(inventory, rows, policy, where):
     return problems
 
 
+# Characters str.splitlines() or strip() treats as a line end or space and Docker does not (or the reverse).
+ODD_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]|\r(?!\n)")
+
+
+def read_dockerfile(path):
+    """The text with its line ends as written: Path.read_text() turns a lone CR into a newline, Docker does not."""
+    return Path(path).read_bytes().decode("utf-8")
+
+
+def unreadable_lines(text):
+    """[(line number, reason)] for each line Docker could split or join differently from logical_lines()."""
+    bad, continued = [], False
+    for n, raw in enumerate(text.split("\n"), 1):
+        odd = ODD_CHAR.search(raw + "\n")
+        raw = raw.removesuffix("\r")
+        if odd:
+            bad.append((n, f"control or line-separator character U+{ord(odd.group()):04X}"))
+        if re.match(r"\s*#\s*escape\s*=", raw, re.I):
+            bad.append((n, "an `# escape=` directive changes how Docker joins lines"))
+        if raw.lstrip().startswith("#"):
+            continue
+        if continued and not raw.strip():
+            bad.append((n, "blank line inside a continued instruction"))
+        continued = raw.rstrip().endswith("\\")
+        if continued and not re.search(r"(?:^|[^\\])\\[ \t]*$", raw):
+            bad.append((n, "the backslash at the end of this line does not continue it in Docker"))
+    return bad
+
+
 def logical_lines(text):
-    """(line number, text) of Dockerfile instructions with continuations joined and comments dropped."""
+    """(line number, text) of Dockerfile instructions with continuations joined and comments dropped.
+
+    Joined as Docker does, with nothing in between: `FRO\\` and `M x` is `FROM x`."""
     out, buf, start = [], "", 0
     for n, raw in enumerate(text.splitlines(), 1):
         if raw.lstrip().startswith("#"):
@@ -291,7 +323,7 @@ def logical_lines(text):
         if not buf:
             start = n
         if raw.rstrip().endswith("\\"):
-            buf += raw.rstrip()[:-1] + " "
+            buf += raw.rstrip()[:-1]
             continue
         out.append((start, buf + raw))
         buf = ""
@@ -339,29 +371,39 @@ def manifest_base(pins):
     return ref if isinstance(ref, str) and PINNED.fullmatch(ref) else None
 
 
-def base_arg_is_required(lines):
-    """True when a global `ARG ENGINE_BASE_IMAGE` (before the first FROM) exists and no ARG line could set it:
-    each ARG that names it, quoted or not, must be that bare line, and none may use another variable."""
-    declared, seen_from = False, False
-    for _, line in lines:
+def base_arg_problem(text):
+    """Why a FROM ${ENGINE_BASE_IMAGE} in this Dockerfile cannot be trusted to be the manifest's value, or None.
+
+    Before the first FROM, Docker reads the default from any ARG, however it is spelled. So the physical lines
+    there are compared with an exact list instead of being parsed. A later ARG may not name the argument either."""
+    declared = False
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw.removesuffix("\r")
+        if re.match(r"[ \t]*FROM[ \t]", line, re.I):
+            break
+        if line == f"ARG {BASE_ARG}":
+            declared = True
+        elif line.strip(" \t") and not line.lstrip(" \t").startswith("#"):
+            return f"line {n}: only comments, blank lines and exactly `ARG {BASE_ARG}` may stand before the first FROM"
+    if not declared:
+        return f"no `ARG {BASE_ARG}` line before the first FROM"
+    for n, line in logical_lines(text):
         word, rest = (line.strip().split(None, 1) + ["", ""])[:2]
-        seen_from = seen_from or word.upper() == "FROM"
-        if word.upper() != "ARG":
+        if word.upper() != "ARG" or rest == BASE_ARG:
             continue
-        if rest == BASE_ARG:
-            declared = declared or not seen_from
-        elif "$" in rest or BASE_ARG in re.sub(r"[\"'\\]", "", rest):
-            return False
-    return declared
+        if BASE_ARG in re.sub(r"[\"'\\]", "", rest):
+            return f"line {n}: an ARG gives {BASE_ARG} a value"
+        if "$" in rest:
+            return f"line {n}: an ARG line that uses a variable is not analysed; write its value without `$`"
+    return None
 
 
 def dockerfile_items(text, pins=ENGINE_PINS):
-    """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile.
+    """([(line, image)], [(line, app, source or None)], [(line, why it cannot be verified)]) found in one Dockerfile.
 
     pins: the manifest a FROM ${ENGINE_BASE_IMAGE} is read from; a FROM that cannot be resolved keeps its `$`."""
-    images, apps, bad, stages = [], [], [], set()
-    lines = logical_lines(text)
-    for n, line in lines:
+    images, apps, bad, stages = [], [], unreadable_lines(text), set()
+    for n, line in logical_lines(text):
         head = line.strip().split(None, 1)
         if not head:
             continue
@@ -369,13 +411,16 @@ def dockerfile_items(text, pins=ENGINE_PINS):
             try:
                 toks = [t for t in shlex.split(head[1]) if not t.startswith("--")]
             except ValueError:
-                bad.append((n, line.strip()[:60]))
+                bad.append((n, f"FROM line cannot be parsed: {line.strip()[:60]}"))
                 continue
             if toks and toks[0] not in stages and toks[0].lower() != "scratch":
                 ref = toks[0]
-                if ref in (f"${BASE_ARG}", f"${{{BASE_ARG}}}") and base_arg_is_required(lines):
-                    ref = manifest_base(pins) or ref
-                images.append((n, ref))
+                is_base = ref in (f"${BASE_ARG}", f"${{{BASE_ARG}}}")
+                why = base_arg_problem(text) if is_base else None
+                if why:
+                    bad.append((n, f"FROM {ref} is not accepted: {why}"))
+                else:
+                    images.append((n, (manifest_base(pins) or ref) if is_base else ref))
             if len(toks) >= 3 and toks[1].upper() == "AS":
                 stages.add(toks[2])
             continue
@@ -486,12 +531,12 @@ def main():
 
     for path in sorted(dockerfiles):
         try:
-            text = path.read_text(encoding="utf-8")
+            text = read_dockerfile(path)
         except (OSError, UnicodeDecodeError) as err:
             problems.append(f"{rel(path)}: unreadable ({err.__class__.__name__}); fail closed")
             continue
         images, apps, bad = dockerfile_items(text, path.parent / ENGINE_PINS.name)
-        problems += [f"{rel(path)}:{n}: FROM line cannot be parsed: {t}; fail closed" for n, t in bad]
+        problems += [f"{rel(path)}:{n}: {t}; fail closed" for n, t in bad]
         for n, ref in images:
             problems += check_image(ref, f"{rel(path)}:{n}", rows, policy)
             if "$" not in ref and not PINNED.fullmatch(ref):

@@ -62,6 +62,13 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     # ERP-025: the Arabic follows the trading Blueprint fixture's name for the record.
     "delivery_note_title": ("إذن تسليم", "Delivery Note"),
     "delivery_note_number": ("رقم إذن التسليم", "Delivery Note Number"),
+    # ERP-025 slice 3: the line's unit of measure (the trading Blueprint fixture's word) and the
+    # blank received-by block filled in by hand.
+    "unit": ("الوحدة", "Unit"),
+    "received_by": ("المستلم", "Received by"),
+    "received_by_name": ("الاسم", "Name"),
+    "received_by_signature": ("التوقيع", "Signature"),
+    "received_by_date": ("التاريخ", "Date"),
     # CMP-046, UAE tax invoice. The Arabic title, TRN and supply-date terms are the words of the
     # Arabic Cabinet Decision 52/2017 Art. 59 (MoF consolidated text, accessed 2026-12-16); they
     # still wait for the native review like every label here.

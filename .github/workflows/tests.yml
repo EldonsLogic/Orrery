@@ -601,7 +601,7 @@ jobs:
 
       - name: Country pack framework tests (CMP-021)
         if: steps.filter.outputs.components == 'true' && !cancelled()
-        run: python3 -m unittest discover -s components/compliance/country_pack/tests -t . -v
+        run: pip install -r components/compliance/country_pack/requirements.txt && python3 -m unittest discover -s components/compliance/country_pack/tests -t . -v
 
       - name: Company calendar settings tests (CMP-023)
         if: steps.filter.outputs.components == 'true' && !cancelled()

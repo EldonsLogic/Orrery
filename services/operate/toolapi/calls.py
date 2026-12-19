@@ -1,7 +1,8 @@
 """Tool API call service (OPR-021, Q-613, Q-557): the checks every tool call passes before and after the engine.
 
 Order, all fail closed: authenticate the caller (identity from the request the runtime built from the verified
-principal, never from arguments) -> known tool -> arguments shape and 2-decimal quantities -> authorizer port (roles and
+principal, never from arguments) -> known tool -> arguments shape and 2-decimal quantities -> a workflow tool is narrowed
+to the one move it names (transition_call.py; later steps see only that move) -> authorizer port (roles and
 scope, OPR-004; missing, raising or non-True denies) -> agent and tainted approval refusal -> audit start -> durable
 deduplication -> a replay is authorised again before it is disclosed -> the engine port runs as the calling user ->
 the outcome is stored and audited. Every call writes an audit record without raw arguments (hash only). No route is
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from .dedup import DedupError, DedupStore
 from .quantity import quantity_violations
 from .result import canonical
+from .transition_call import narrow_transition
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _KEY = re.compile(r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})")
@@ -130,18 +132,19 @@ def _is_read(tool) -> bool:
     return tool.get("kind") == "read" and tool.get("risk_class") == "R0" and not _has_effect(tool)
 
 
-def _gate(req, tool) -> bool:
+def _gate(req, tool, narrowed=False) -> bool:
     """True when the call must stop for an approval. There is no approval store in this slice, so such a call is
     refused. `req.agent_class` and `req.tainted` are already exact booleans (anything else was made True).
     Floor for every caller: R3 and above and `approval.decide` (R4 always needs a second approver, prompt-injection-
-    defence 4.5 rule 1). A missing or malformed approval or effects block, and any tool with transitions, count as gated.
+    defence 4.5 rule 1). A missing or malformed approval or effects block, and a transition tool not narrowed to one
+    move by `narrow_transition`, count as gated; a narrowed move is gated on its own risk class and approval.
     Taint (contract section 4.1 since 0.6.0, ADR-0132, Q-900 option c): ignored for a human only on R0 and R1 tools
     with no effect or export."""
     appr, risk = tool.get("approval"), _risk(tool)
     name = tool.get("name")
     if risk >= 3 or (isinstance(name, str) and name.strip().lower() == "approval.decide"):
         return True
-    if not isinstance(appr, dict) or not isinstance(tool.get("effects"), dict) or "transitions" in tool:
+    if not isinstance(appr, dict) or not isinstance(tool.get("effects"), dict) or ("transitions" in tool and not narrowed):
         return True
     if appr.get("required") is not False or appr.get("conditional") is not False or appr.get("rules") != []:
         return True
@@ -251,6 +254,10 @@ class ToolCallService:
         fields = sorted(set(_schema_fields(tool, req.arguments)) | set(quantity_violations(tool, req.arguments)))
         if fields:
             return _err("invalid_arguments", fields=fields)
+        narrowed = "transitions" in tool
+        tool, refusal = narrow_transition(tool, req.arguments)
+        if refusal:
+            return _err(refusal, fields=["/transition_id"]) if refusal == "invalid_arguments" else _err(refusal)
         try:
             allowed = self._auth.authorize_call(self._port_req(req), copy.deepcopy(tool)) if self._auth is not None else False
         except Exception:
@@ -259,7 +266,7 @@ class ToolCallService:
             return _err("permission_denied")
         if req.agent_class and tool.get("agent_creatable") is not True:
             return _err("permission_denied")
-        if _gate(req, tool):
+        if _gate(req, tool, narrowed):
             return _err("approval_required")
         if not self._audit_start(req, tool, audit_id, ahash):
             return _err("audit_unavailable")  # no audit record, no execution

@@ -25,10 +25,11 @@ def tool(name="stock_entry.create", kind="write", risk="R1", props=None, require
 
 class Engine:
     def __init__(self, fail=None):
-        self.calls, self.fail = [], fail
+        self.calls, self.fail, self.tools = [], fail, []
 
     def execute(self, tenant_id, user_id, tool, arguments):
         self.calls.append((tenant_id, user_id, tool["name"], arguments))
+        self.tools.append(tool)
         if self.fail:
             raise self.fail
         return {"id": f"SE-{len(self.calls)}"}
@@ -391,9 +392,172 @@ def test_missing_or_malformed_blocks_fully_gated(tmp_path, drop):
         assert code(svc.call(req(agent_class=False, tainted=False))) == "approval_required" and eng.calls == []
 
 
-def test_transition_tools_refused_until_rules_enforced(tmp_path):
+def test_transition_tool_without_a_move_list_stays_gated(tmp_path):
     svc, eng = gated(tmp_path, transitions={"approve_po": {}})
-    assert code(svc.call(req(agent_class=False, tainted=False))) == "approval_required" and eng.calls == []
+    assert code(svc.call(req(agent_class=False, tainted=False, arguments={"item": "I", "qty": "1"}))) == "invalid_arguments"
+    t = tool(props={"transition_id": {"type": "string"}})
+    t["transitions"] = {"approve_po": {}}
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d2")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert code(svc.call(req(arguments={"transition_id": "approve_po"}))) == "approval_required" and eng.calls == []
+
+
+# per-transition rules (OPR-021): a workflow call is judged on the one move it names
+def move(tid="deliver", **kw):
+    m = {"id": tid, "from": "open", "to": "done", "kind": "advance", "labels": {}, "risk_class": "R1",
+         "agent_creatable": True, "allowed_roles": ["sales_rep"], "guards": [], "from_state_kind": "normal",
+         "to_state_kind": "final", "approval_step": False, "declared_kind": None,
+         "approval": {"required": False, "rule": None, "rules": [], "conditional": False, "approver_roles": [],
+                      "self_approval": False, "agent_required": False}}
+    m.update(kw)
+    return m
+
+
+def wf_tool(moves, risk="R2", **kw):
+    t = tool("sales_order.transition", risk=risk, props={"id": {"type": "string"},
+                                                         "transition_id": {"type": "string", "enum": ["deliver", "ship", "cancel_invoice"]},
+                                                         "expected_version": {"type": "integer"}})
+    t["approval"].update(per_transition=True, agent_required=True)
+    t["requires"] = {"permission": {"entity": "sales_order", "action": "transition"}, "roles": ["owner", "sales_rep"],
+                     "scopes_by_role": {"owner": None, "sales_rep": {"type": "own_records"}}}
+    t["transitions"] = moves
+    t.update(kw)
+    return t
+
+
+class SeeAuth(Auth):
+    def authorize_call(self, req, tool):
+        self.seen.append(("tool", tool))
+        return super().authorize_call(req, tool)
+
+    def authorize_replay(self, req, tool, result):
+        self.seen.append(("replay_tool", tool))
+        return super().authorize_replay(req, tool, result)
+
+
+def wf(tmp_path, moves, **kw):
+    eng, auth = Engine(), SeeAuth()
+    svc = ToolCallService([wf_tool(moves, **kw)], store=DedupStore(str(tmp_path / "w")), engine=eng, authorizer=auth,
+                          audit=Audit())
+    return svc, eng, auth
+
+
+def wreq(tid="deliver", **kw):
+    return req(tool="sales_order.transition", arguments={"id": "SO-1", "transition_id": tid, "expected_version": 1}, **kw)
+
+
+def test_clean_human_runs_one_low_risk_move_narrowed(tmp_path):
+    svc, eng, auth = wf(tmp_path, [move(), move("ship", risk_class="R2", allowed_roles=["owner"])])
+    assert wreq().arguments["transition_id"] == "deliver"
+    r = svc.call(wreq())
+    assert r["status"] == "ok" and len(eng.calls) == 1
+    sent = eng.tools[0]
+    assert [m["id"] for m in sent["transitions"]] == ["deliver"] and sent["risk_class"] == "R1"
+    assert sent["input_schema"]["properties"]["transition_id"]["enum"] == ["deliver"]
+    seen = [x[1] for x in auth.seen if x[0] == "tool"][0]
+    assert seen["requires"]["roles"] == ["sales_rep"] and list(seen["requires"]["scopes_by_role"]) == ["sales_rep"]
+    assert [m["id"] for m in seen["transitions"]] == ["deliver"]
+    assert svc.call(wreq())["replayed"] is True  # the replay is authorised on the narrowed tool too
+    replay = [x[1] for x in auth.seen if x[0] == "replay_tool"][0]
+    assert replay["requires"]["roles"] == ["sales_rep"] and len(eng.calls) == 1
+
+
+def test_r2_move_runs_clean_and_refuses_tainted(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move(risk_class="R2")])
+    assert code(svc.call(wreq(tainted=True))) == "approval_required" and eng.calls == []
+    assert svc.call(wreq(idempotency_key=KEY2))["status"] == "ok"
+
+
+def test_tainted_human_r1_move_without_effect_runs(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move()])  # tool-api.md 4.1: taint on a human call is ignored on R0 and R1 with no effect
+    assert svc.call(wreq(tainted=True))["status"] == "ok"
+
+
+def test_tainted_human_move_on_ledger_entity_refused(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move()], effects={"ledger": True, "tax": False, "external_send": False})
+    assert code(svc.call(wreq(tainted=True))) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("patch", [
+    {"guards": [{"field": "total_amount", "op": "lt", "value": 50000}]}, {"guards": None}, {"guards": "x"},
+    {"kind": "approve"}, {"kind": "reject"}, {"kind": None}, {"kind": "Advance"}, {"approval_step": True},
+    {"approval_step": None}, {"risk_class": "R3"}, {"risk_class": "R4"}, {"risk_class": "R9"}, {"risk_class": None},
+    {"approval": None}, {"approval": {"required": True}}, {"approval": {"rules": ["big"]}},
+    {"approval": {"conditional": True}},
+])
+def test_move_refusals(tmp_path, patch):
+    m = move(**{k: v for k, v in patch.items() if k != "approval"})
+    if "approval" in patch:
+        m["approval"] = None if patch["approval"] is None else {**m["approval"], **patch["approval"]}
+    svc, eng, _ = wf(tmp_path, [m], risk="R4")
+    assert code(svc.call(wreq())) == "approval_required" and eng.calls == []
+
+
+def test_move_never_rates_above_its_tool(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move(risk_class="R2")], risk="R1")
+    assert code(svc.call(wreq())) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("appr", [{}, {"per_transition": False}, {"per_transition": "yes"}])
+def test_tool_must_say_per_transition(tmp_path, appr):
+    t = wf_tool([move()])
+    t["approval"].pop("per_transition")
+    t["approval"].update(appr)
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert code(svc.call(wreq())) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("moves,tid,expect", [
+    ([move(), move()], "deliver", "approval_required"),  # duplicate id
+    ([move()], "ship", "approval_required"),  # not in the move list
+    ([move(), "x"], "deliver", "approval_required"),  # malformed entry
+    ("deliver", "deliver", "approval_required"),
+])
+def test_move_lookup_fails_closed(tmp_path, moves, tid, expect):
+    svc, eng, _ = wf(tmp_path, moves)
+    assert code(svc.call(wreq(tid))) == expect and eng.calls == []
+
+
+def test_missing_transition_id_is_invalid(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move()])
+    r = svc.call(req(tool="sales_order.transition", arguments={"id": "SO-1", "expected_version": 1}))
+    assert code(r) == "invalid_arguments" and r["error"]["details"]["fields"] == ["/transition_id"] and eng.calls == []
+
+
+@pytest.mark.parametrize("allowed", [["owner_x"], [], None, "sales_rep", [1]])
+def test_move_roles_outside_tool_roles_denied_before_authorizer(tmp_path, allowed):
+    svc, eng, auth = wf(tmp_path, [move(allowed_roles=allowed)])
+    assert code(svc.call(wreq())) == "permission_denied" and eng.calls == [] and auth.seen == []
+
+
+@pytest.mark.parametrize("requires", [None, {}, {"roles": "owner"}, {"roles": [None]}])
+def test_tool_without_role_list_denied(tmp_path, requires):
+    svc, eng, auth = wf(tmp_path, [move()], requires=requires)
+    assert code(svc.call(wreq())) == "permission_denied" and eng.calls == [] and auth.seen == []
+
+
+def test_authorizer_still_decides_after_narrowing(tmp_path):
+    svc, eng, auth = wf(tmp_path, [move()])
+    auth.allow = False
+    assert code(svc.call(wreq())) == "permission_denied" and eng.calls == []
+
+
+def test_agent_moves_stay_gated(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move(), move("ship", agent_creatable=False)])
+    assert code(svc.call(wreq(agent_class=True))) == "approval_required"  # tool-level agent_required is true
+    assert code(svc.call(wreq("ship", agent_class=True, idempotency_key=KEY2))) == "permission_denied"
+    t = wf_tool([move()])
+    t["approval"]["agent_required"] = False
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "a")), engine=eng, authorizer=Auth(), audit=Audit())
+    assert svc.call(wreq(agent_class=True))["status"] == "ok"  # both flags false: an untainted R1 agent move may run
+    assert code(svc.call(wreq(agent_class=True, tainted=True, idempotency_key=KEY2))) == "approval_required"
+
+
+def test_split_r4_tool_refused(tmp_path):
+    svc, eng, _ = wf(tmp_path, [move("cancel_invoice", kind="cancel", risk_class="R4", agent_creatable=False)], risk="R4",
+                     agent_creatable=False)
+    assert code(svc.call(wreq("cancel_invoice"))) == "approval_required" and eng.calls == []
 
 
 def _generated(tmp_path, name):
@@ -401,8 +565,9 @@ def _generated(tmp_path, name):
     from pathlib import Path
     from toolapi import generate_tool_api
     bp = json.loads((Path(__file__).resolve().parents[4] / "services/blueprint/fixtures/trading-distribution.blueprint.json").read_text())
-    t = dict({x["name"]: x for x in generate_tool_api(bp).tools}[name],
-             input_schema={"type": "object", "additionalProperties": False, "properties": {}})  # only the gate is under test
+    t = {x["name"]: x for x in generate_tool_api(bp).tools}[name]
+    if "transitions" not in t:  # only the gate is under test; transition tools keep their real schema
+        t = dict(t, input_schema={"type": "object", "additionalProperties": False, "properties": {}})
     eng = Engine()
     return ToolCallService([t], store=DedupStore(str(tmp_path / name)), engine=eng, authorizer=Auth(), audit=Audit()), eng
 
@@ -421,8 +586,11 @@ def _generated(tmp_path, name):
 ])
 def test_generated_tools_are_gated(tmp_path, name, agent, tainted, expect):
     svc, eng = _generated(tmp_path, name)
-    r = svc.call(req(tool=name, arguments={}, agent_class=agent, tainted=tainted))
-    assert code(r) == expect and eng.calls == []
+    moves = [m["id"] for m in svc._tools[name].get("transitions", [])] or [None]
+    for tid in moves:  # every move of a ledger entity stays gated
+        args = {"id": "SI-1", "transition_id": tid, "expected_version": 1} if tid else {}
+        r = svc.call(req(tool=name, arguments=args, agent_class=agent, tainted=tainted))
+        assert code(r) == expect and eng.calls == []
 
 
 @pytest.mark.parametrize("name,agent", [("customer.get", True), ("customer.get", False), ("customer.list", True),
@@ -604,14 +772,24 @@ SETS = {"distribution": ROOT / "services/blueprint/fixtures/trading-distribution
 RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 
-def expected_allow(t, agent, tainted):
-    """Independent statement of the rule (not the code's _gate)."""
+def expected_allow(t, agent, tainted, tid=None):
+    """Independent statement of the rule (not the code's _gate). A transition call is judged on its own move: no guard,
+    an advance, cancel, reversal or cancel_draft that is no approval step, its own risk and approval, and the stricter
+    agent flags of tool and move."""
     risk = RANK.get(t.get("risk_class"), 4)
     appr, eff = t["approval"], t["effects"]
+    creatable = t.get("agent_creatable") is True
+    if "transitions" in t:
+        (m,) = [x for x in t["transitions"] if x["id"] == tid]
+        if (appr.get("per_transition") is not True or m["guards"] or m["approval_step"]
+                or m["kind"] not in ("advance", "cancel", "reversal", "cancel_draft")):
+            return False
+        risk, creatable = RANK[m["risk_class"]], creatable and m["agent_creatable"] is True
+        appr = dict(m["approval"], agent_required=appr["agent_required"] or m["approval"]["agent_required"])
     effect = any(v is not False for v in eff.values()) or t["name"].endswith(".export")  # export is egress (Q-900)
-    if agent and t.get("agent_creatable") is not True:
+    if agent and not creatable:
         return False
-    if "transitions" in t or risk >= 3 or t["name"] == "approval.decide":
+    if risk >= 3 or t["name"] == "approval.decide":
         return False
     if appr["required"] is not False or appr["conditional"] is not False or appr["rules"] != []:
         return False
@@ -626,9 +804,10 @@ def sweep_cases():
     out = []
     for label, path in SETS.items():
         for t in generate_tool_api(json.loads(path.read_text(encoding="utf-8"))).tools:
-            for agent in (False, True):
-                for tainted in (False, True):
-                    out.append(pytest.param(label, t["name"], agent, tainted, id=f"{label}-{t['name']}-{'agent' if agent else 'human'}-{'tainted' if tainted else 'clean'}"))
+            for tid in [x["id"] for x in t.get("transitions", [])] or [None]:
+                for agent in (False, True):
+                    for tainted in (False, True):
+                        out.append(pytest.param(label, t["name"], tid, agent, tainted, id=f"{label}-{t['name']}{'-' + tid if tid else ''}-{'agent' if agent else 'human'}-{'tainted' if tainted else 'clean'}"))
     return out
 
 
@@ -641,14 +820,19 @@ def gen(label):
     return _GEN[label]
 
 
-@pytest.mark.parametrize("label,name,agent,tainted", sweep_cases())
-def test_sweep_every_generated_tool_and_caller_class(tmp_path, label, name, agent, tainted):
-    t = dict(gen(label)[name], input_schema={"type": "object", "additionalProperties": False, "properties": {}})
+@pytest.mark.parametrize("label,name,tid,agent,tainted", sweep_cases())
+def test_sweep_every_generated_tool_and_caller_class(tmp_path, label, name, tid, agent, tainted):
+    t = gen(label)[name]
+    args = {"id": "SO-1", "transition_id": tid, "expected_version": 1} if tid else {}
+    if not tid:  # only the gate is under test; transition tools keep their real schema
+        t = dict(t, input_schema={"type": "object", "additionalProperties": False, "properties": {}})
     eng = Engine()
     svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
-    r = svc.call(req(tool=name, arguments={}, agent_class=agent, tainted=tainted))
-    if expected_allow(t, agent, tainted):
+    r = svc.call(req(tool=name, arguments=args, agent_class=agent, tainted=tainted))
+    if expected_allow(t, agent, tainted, tid):
         assert r["status"] == "ok" and len(eng.calls) == 1
+        if tid:  # the engine gets exactly the one move
+            assert [x["id"] for x in eng.tools[0]["transitions"]] == [tid]
     else:
         assert code(r) in ("approval_required", "permission_denied") and eng.calls == []
 
@@ -659,6 +843,9 @@ def test_sweep_count_floors():
         reads = [t for t in tools if t["kind"] == "read"]
         assert reads and all(expected_allow(t, a, x) for t in reads for a in (False, True) for x in (False, True))
         assert any(expected_allow(t, False, False) and t["kind"] != "read" for t in tools)  # a human write can run
+        assert any(expected_allow(t, False, False, m["id"]) for t in tools for m in t.get("transitions", []))  # and a move
+        assert not any(expected_allow(t, False, False, m["id"]) for t in tools for m in t.get("transitions", [])
+                       if m["guards"] or m["kind"] in ("approve", "reject") or m["risk_class"] in ("R3", "R4"))
 
 
 @pytest.mark.parametrize("name", ["customer.update_contact_details", "approval.decide", "sales_invoice.cancel", "sales_invoice.submit"])

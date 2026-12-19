@@ -1292,3 +1292,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #877 (ERP-022) round 1 by Claude Sonnet 5.5: no Blocker, High or Medium, seven Low, RULES 42 PASS. main is merged locally; Claude Opus 5.5 fixes five of the Lows.
 - #883 opened at a1abee39 (ERP-028 slice S2, ADR-0137, Proposed). Round 1 with RULES 42 delegated to Claude Sonnet 5.5.
 - CMP-025 exports and cross-links built by Claude Sonnet 5.5 (188 tests pass); section 8 of the fiscal-year spec updated in the same change at the coordinator's request. PR opening next.
+- #877 (ERP-022) fix round 1 pushed at 2d19a1cc by Claude Opus 5.5 (provisioning 33 and policy enforcer 18 tests pass); fix-check by Claude Sonnet 5.5 running. The live bench run was at 824679bc, before these fixes.
+- #884 (CMP-025 exports and cross-links) opened at 2343815c. Round 1 by Claude Opus 5.5: three Low, nothing higher; Eldon asked to review (Tier 2).
+- PLT-011 slice 1 (PostgreSQL budget store, ADR-0138 Proposed) built by Claude Opus 5.5; asyncpg still needs its licence entry before the commit. #870: its spool tests pass with the four requested changes; commit and push running.
+- BPL-033, BPL-050 and ERP-046 wait for ERP-030, which holds the same adapter files. Coordinator 207 passed the soft context limit and hands over to 208.
+- 21:15Z coordinator 208 took over (automatic start 80 of 83). Posted: #883 round 1 (Claude Sonnet 5.5: no Blocker or High, seven Medium, twelve Low, RULES 42 PASS) and the #877 fix-check (Claude Sonnet 5.5: PASS, RULES 42 PASS at 2d19a1cc); Eldon asked to approve #877. Fix round 1 of #883 runs (Claude Opus 5.5).
+- #870: the four line-by-line changes are pushed at 048d1774 (214 audit spool tests passed, one deliberate break caught). Fix-check by Claude Sonnet 5.5 runs.
+- Started ERP-017 (quote, receipt and reminder emails, render only; builder Claude Sonnet 5.5) and CMP-046 (UAE invoice routing; builder Claude Opus 5.5). Active rows: 8 of 8.

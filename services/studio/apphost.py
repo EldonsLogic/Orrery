@@ -1,7 +1,8 @@
 """Loopback demo host for the app's chat and Blueprint screens (WEB-062). Synthetic data only, no model calls.
 
 `python3 -m services.studio.apphost` from the repo root. It serves the OPR-020 agent stream over the Discovery interview and the
-resulting Blueprint draft and its owner review to one synthetic owner who holds the token printed at start. It is a developer tool: it is
+resulting Blueprint draft and its owner review to one synthetic owner who holds the token printed at start, and the report routes over synthetic
+figures (demo_reports.py). It is a developer tool: it is
 not the gateway and it refuses to bind beyond loopback. Decisions (approve, ask for changes, reject) are served only after the owner
 enrolled an authenticator app at the host's terminal, each with a fresh TOTP step-up through the real identity and MFA services and
 their test-only parts (local-only exception, ADR-0133, Q-897)."""
@@ -42,6 +43,7 @@ from owner_approval.errors import OwnerApprovalError  # noqa: E402
 
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
+from .demo_reports import DemoReports  # noqa: E402
 from .review import owner_view  # noqa: E402
 
 DEFAULT_PORT = 8766
@@ -261,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
 
-    def _json(self, status: int, payload: dict) -> None:
+    def _json(self, status: int, payload: dict, retry_after: str = None) -> None:
         text = json.dumps(payload, ensure_ascii=False, allow_nan=False)
         if ENGINE_NAME.search(text):  # fail closed: the engine is invisible
             status, text = 500, '{"error": {"code": "internal_error"}}'
@@ -269,7 +271,10 @@ class Handler(BaseHTTPRequestHandler):
             data = text.encode("utf-8")
         except UnicodeEncodeError:
             status, data = 500, b'{"error": {"code": "internal_error"}}'
-        self._head(status, (("Content-Type", "application/json; charset=utf-8"),))
+        headers = (("Content-Type", "application/json; charset=utf-8"),)
+        if retry_after:  # the app is another origin: name the header so it can read the wait
+            headers += (("Retry-After", retry_after), ("Access-Control-Expose-Headers", "Retry-After"))
+        self._head(status, headers)
         self.wfile.write(data)
 
     def _host(self):
@@ -290,10 +295,21 @@ class Handler(BaseHTTPRequestHandler):
         self._head(204, (("Access-Control-Allow-Methods", "GET, POST"),
                          ("Access-Control-Allow-Headers", "authorization, content-type, accept, accept-language")))
 
+    def _reports(self, host, method: str, body: bytes):
+        """The report routes (WEB-006): this host's token and owner checks, then the real service's answer."""
+        url = urlsplit(self.path)
+
+        def call(_principal):
+            res = self.server.reports.handle(method, url.path, url.query, self.headers.get("Content-Type") or "", body)
+            return res.status, json.loads(res.body) if res.body else {}, dict(res.headers).get("retry-after")
+        self._owner_call(host, call)
+
     def do_GET(self):
         host = self._host()
         if host is None:
             return
+        if urlsplit(self.path).path == "/v1/reports":
+            return self._reports(host, "GET", b"")
         route = {"/v1/discovery/draft": "draft", "/v1/discovery/review": "review"}.get(urlsplit(self.path).path)
         if route is None:
             return self._json(404, {"error": {"code": "not_found"}})
@@ -305,14 +321,14 @@ class Handler(BaseHTTPRequestHandler):
             principal = authenticate(self.server.deps, headers, host)
             if OWNER not in principal.role_ids:
                 raise AuthFailure(403)
-            status, payload = fn(principal)
+            status, payload, *retry = fn(principal)
         except AuthFailure as exc:  # same code as the stream route (agui.errors.to_error): 401 and 403 alike, no detail
             return self._json(exc.status, {"error": {"code": "permission_denied"}})
         except SessionExpired:  # the screen tells the owner to restart the host
             return self._json(401, {"error": {"code": "session_expired"}})
         except Exception:  # fail closed, no detail on the wire
             return self._json(500, {"error": {"code": "internal_error"}})
-        self._json(status, payload)
+        self._json(status, payload, *retry)
 
     def _body(self):
         """The request body, or None after answering 413."""
@@ -346,6 +362,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
             return self._decision(host)
+        if path == "/v1/reports/run":
+            if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
+                return self._json(403, {"error": {"code": "forbidden"}})
+            raw = self._body()
+            return None if raw is None else self._reports(host, "POST", raw)
         if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
         raw = self._body()
@@ -371,6 +392,7 @@ def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = 
         srv.server_close()
         raise StudioConfigError("refusing to bind beyond loopback")
     runtime = DiscoveryRuntime(identity)
+    srv.reports = DemoReports(TENANT, SUBJECT, OWNER)
     srv.deps = Dependencies(verifier=_Verifier(token), runtime=runtime, approvals=_Approvals(),
                             auditor=Auditor([], runtime),
                             resolve_tenant=lambda h: TENANT if h in LOOPBACK else None)

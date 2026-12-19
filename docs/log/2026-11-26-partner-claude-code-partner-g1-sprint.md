@@ -1162,3 +1162,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 13:58Z c195: #855 (CMP-025) fix round 1 committed as 31a10b33 (7 of 8 Lows fixed, the Blueprint half of finding 6 left as a contract change); push and round-2 fix-check started (Claude Sonnet 5.5).
 - c195: licence run 50494606041 on #856 fails with the same output as the run on the first head: pip packages without a register row only.
 - 14:00Z c195: coordinator 195 retires at the soft limit (225k) and launches coordinator 196 (start 68 of 73).
+- 13:56Z c196: coordinator 196 started (start 68 of 73, Claude Opus 5.5, advisor Opus 5.5).
+- 13:58Z: #852 (PLT-028, spool size limits) APPROVED for Eldon at 07bc09c0; his own line-by-line record is still missing, so it is not merged.
+- 14:02Z c196: PLT-028 next part dispatched (Claude Opus 5.5, stacked on #852, branch plt-028-2b2-buffer-and-inflight; paths `services/gateway/spool/`, its tests and one log): the write buffer, TX9 and the cap of 8 requests in flight per tenant.

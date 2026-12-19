@@ -163,7 +163,8 @@ describe('home and reports', () => {
     await order('3', {}, 'tenant-fixture-a');
     await mount('ar', <DemoHome />);
     expect(line()).toContain('قبل الضريبة');
-    expect(line()).toContain('73.50');
+    expect(line()).toContain(`73.50 ${messages.ar.home.currency.SAR}`);
+    expect(line()).not.toContain('SAR');
   });
 
   it('says none for the month when the tab only has orders dated elsewhere', async () => {

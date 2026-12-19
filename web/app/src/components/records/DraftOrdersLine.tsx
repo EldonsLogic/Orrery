@@ -10,6 +10,7 @@ import { Alert } from '../../ui';
 
 export function DraftOrdersLine({ scope, period }: { scope: string; period: string }) {
   const t = useTranslations('records.demo');
+  const tc = useTranslations('home.currency');
   const locale = useLocale();
   const [drafts, setDrafts] = useState<ReturnType<typeof draftOrders>>();
   // After mount: sessionStorage exists only in the browser.
@@ -18,7 +19,7 @@ export function DraftOrdersLine({ scope, period }: { scope: string; period: stri
   return (
     <div data-testid="draft-orders">
       <Alert tone="info">
-        {t('draftOrders', { month: periodText(period, locale), count: drafts.count, n: figureText(drafts.count, locale, 'latn'), currency: fixtureCurrency, amount: figureText(drafts.value, locale, 'latn') })}
+        {t('draftOrders', { month: periodText(period, locale), count: drafts.count, n: figureText(drafts.count, locale, 'latn'), currency: tc(fixtureCurrency), amount: figureText(drafts.value, locale, 'latn') })}
       </Alert>
     </div>
   );

@@ -1,7 +1,8 @@
 """Signed pack record verifier and trust files (CMP-042; ADR-0071 tests CMP39-T*, named per test).
 
 All keys are synthetic byte patterns; `FakeVerifier` stands in for ed25519 (HMAC-SHA512 keyed by the public
-key) because the repo has no ed25519 library yet. It is a test double, never a signature scheme.
+key) so that these tests can sign any record without a private key. It is a test double, never a signature
+scheme; the real `Ed25519Verifier` is tested in `test_ed25519_verifier.py`.
 """
 
 from __future__ import annotations
@@ -135,7 +136,8 @@ class VerifierCase(unittest.TestCase):
         names = [*bundle.contents, *bundle.unreadable] if names is None else names
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
                              signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,
-                             index=index, bundle=bundle, directory_names=names, signers=signers or self.signers,
+                             index=index, bundle=bundle, directory_names=names,
+                             signers=self.signers if signers is None else signers,  # an empty roster is falsy
                              founders=founders, assertion_verifier=assertion, now=now, site_class=site_class)
 
     def refuses(self, code: str, **kwargs) -> PackStoreRefusal:
@@ -260,6 +262,9 @@ class RecordVerifierTests(VerifierCase):
 
     def test_key_environment_and_unknown_keys(self) -> None:  # CMP39-T08
         self.refuses("key_wrong_environment", record=_record(keyEnv="staging"))
+        with self.assertRaises(PackStoreRefusal) as ctx:  # the same rule for an index
+            check_key(self.trust, {"kid": "cpk-test-active", "keyEnv": "staging"}, index=True)
+        self.assertEqual(ctx.exception.code, "key_wrong_environment")
         _write(self.tmp.name, "trusted_publish_keys.production.json",
                {"v": 1, "keys": [_key("cpk-test-prod", PK_PROD, key_env="production")]})
         prod = load_publish_trust(None, assertion_verifier=object(), directory=Path(self.tmp.name))
@@ -350,6 +355,18 @@ class TrustFileTests(unittest.TestCase):
             self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [good]}, deny_list=deny)
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": []}, contracts=self.dir)
         self.assertCode("trust_config_unavailable", load_signers, directory=self.dir, founders=FOUNDERS)
+
+    def test_unsound_publish_key_refuses(self) -> None:  # small-order or non-canonical (#854 review L1)
+        p = 2**255 - 19
+        for number in (0, 1, p - 1, 1 << 255, p, p + 1, p + 3, 2**255 - 1):  # p + 3 is non-canonical only
+            for status in ("active", "retired", "revoked"):
+                with self.subTest(number=hex(number), status=status):
+                    entry = _key("cpk-a", number.to_bytes(32, "little"), status)
+                    self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [entry]})
+        # An all-zero placeholder is not an active production key.
+        placeholder = _key("cpk-p", bytes(32), key_env="production")
+        self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [placeholder]}, env="production",
+                        verifier=object())
 
     def test_foreign_entry_and_production_without_key_or_verifier(self) -> None:  # CMP39-T47
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [_key("cpk-a", PK_ACTIVE)]},

@@ -3,7 +3,8 @@
 All of it comes from the deployed code, never from the pack store. Read once when the store path is built; a
 missing, unreadable or malformed file refuses `trust_config_unavailable`. The file formats belong to the loader:
 - `trusted_publish_keys.<keyEnv>.json`: `{"v": 1, "keys": [{kid, keyEnv, publicKey, status}]}`, `publicKey` the
-  32-byte ed25519 public key in base64url without padding, `status` `active`, `retired` or `revoked`;
+  32-byte ed25519 public key in base64url without padding (canonical and not small-order, whatever its status),
+  `status` `active`, `retired` or `revoked`;
 - deny-list (deployment configuration, optional): `{"v": 1, "revokedKids": [kid, ...]}`; it can only revoke;
 - `trusted_signers.json`: `{"v": 1, "signers": [...]}`, founders `{signerId, role: "founder", founderLogin,
   credentials}` and accountants `{signerId, role: "market_accountant", market, name, credentials}`, each
@@ -23,6 +24,7 @@ from referencing import Registry, Resource
 
 from .bundle import read_file_once
 from .certification import _founders
+from .ed25519_verifier import _sound_key
 from .record_verifier import AssertionVerifier, PackStoreRefusal, b64url_decode
 from .strict_json import loads_strict
 
@@ -118,7 +120,7 @@ def load_publish_trust(configured_key_env: Any, *, assertion_verifier: Assertion
             entry = _fields(entry, "kid", "keyEnv", "publicKey", "status")
             kid, public_key = _text(entry["kid"], _KID), b64url_decode(entry["publicKey"])
             if entry["keyEnv"] != key_env or entry["status"] not in ("active", "retired", "revoked") \
-                    or len(public_key) != 32 or kid in keys \
+                    or len(public_key) != 32 or not _sound_key(public_key) or kid in keys \
                     or any(public_key == key.public_key for key in keys.values()):
                 raise ValueError("bad key entry")
             keys[kid] = PublishKey(kid, public_key, "revoked" if kid in revoked else entry["status"])

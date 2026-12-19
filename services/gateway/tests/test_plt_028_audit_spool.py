@@ -25,6 +25,7 @@ GATEWAY_PARENT = Path(__file__).resolve().parents[2]
 if str(GATEWAY_PARENT) not in sys.path:
     sys.path.insert(0, str(GATEWAY_PARENT))
 
+from gateway.spool import admission  # noqa: E402
 from gateway.spool import (  # noqa: E402
     BodyTooLarge, EpochFenced, KeyUnavailable, LocalSnapshot, RecordRefused, SpoolFailedClosed, SpoolFile,
     SpoolLocked, SpoolNotServing, SpoolStartRefused, SqliteTooOld, StoreCheckpoint, compare_snapshot,
@@ -83,8 +84,16 @@ INTENT_FIELDS = {
 }
 
 
+def roomy_volume():
+    """The 5.3 guard reads an empty file on a roomy volume, so no suite depends on the space free on the real one."""
+    return mock.patch.object(admission, "_measure", return_value=(0, 10**12))
+
+
 class SpoolTestCase(unittest.TestCase):
     def setUp(self) -> None:
+        volume = roomy_volume()
+        volume.start()
+        self.addCleanup(volume.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = self._tmp.name
         self.db = os.path.join(self.dir, "spool-tenant.db")
@@ -614,6 +623,7 @@ def _child_main(directory: str, point: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
 
+    roomy_volume().start()  # the parent's patch does not reach this process
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS)
     if point.startswith("tx1"):

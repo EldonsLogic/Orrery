@@ -18,6 +18,12 @@ on:
       - "!**.md"
       # ADR-0086 status is read by the blueprint guard test (BPL-047), so a md-only flip must run it.
       - "docs/decisions/ADR-0086-*.md"
+      # The pin-copy guard (ERP-040) compares these documents with infra/dev/docker/engine-pins.json.
+      - "NOTICE.md"
+      - "docs/legal/licence-register.md"
+      - "docs/legal/checklist.md"
+      - "docs/architecture/engine-version-policy.md"
+      - "apps/engine/README.md"
       - "!.github/ISSUE_TEMPLATE/**"
       - "!web/**"
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
@@ -35,6 +41,12 @@ on:
       - "!**.md"
       # ADR-0086 status is read by the blueprint guard test (BPL-047), so a md-only flip must run it.
       - "docs/decisions/ADR-0086-*.md"
+      # The pin-copy guard (ERP-040) compares these documents with infra/dev/docker/engine-pins.json.
+      - "NOTICE.md"
+      - "docs/legal/licence-register.md"
+      - "docs/legal/checklist.md"
+      - "docs/architecture/engine-version-policy.md"
+      - "apps/engine/README.md"
       - "!.github/ISSUE_TEMPLATE/**"
       - "!web/**"
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
@@ -188,6 +200,13 @@ jobs:
         run: |
           pip install jsonschema referencing rfc3339-validator==0.1.4
           python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py -q
+
+      # --- engine pins ---
+      # Standard library only and fast, so it runs on every workflow run: a change to only the manifest or
+      # only one of the documents must not skip it.
+      - name: Copies of the engine pins match the manifest (ERP-040)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest scripts/tests/test_erp_040_pin_copies.py -v
 
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)
@@ -349,6 +368,12 @@ jobs:
         env:
           PYTHONPATH: apps/engine/change_engine:.
         run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_007_bilingual_tax_invoice.py -v
+
+      - name: Discount before VAT only, site rule tests (ERP-030; its live class runs in real-bench.yml)
+        if: steps.filter.outputs.engine == 'true' && !cancelled()
+        env:
+          PYTHONPATH: apps/engine/change_engine:.
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_030_net_total_discount.py -v
 
       - name: UAE tax invoice layout tests (CMP-046)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -550,7 +575,10 @@ jobs:
       - name: Dev bench contract, pin and entrypoint tests (live tests skip without a bench)
         if: steps.filter.outputs.infra == 'true' && !cancelled()
         working-directory: infra/dev/docker
-        run: python3 -m unittest discover -s tests -v
+        # The change engine adapter needs pydantic; on a PR that changes only infra/ no earlier step installs it.
+        run: |
+          pip install "pydantic>=2"
+          python3 -m unittest discover -s tests -v
 
       - name: Engine invisibility crawler tests (QA-016)
         if: steps.filter.outputs.infra == 'true' && !cancelled()
@@ -582,7 +610,7 @@ jobs:
 
       - name: Country pack framework tests (CMP-021)
         if: steps.filter.outputs.components == 'true' && !cancelled()
-        run: python3 -m unittest discover -s components/compliance/country_pack/tests -t . -v
+        run: pip install -r components/compliance/country_pack/requirements.txt && python3 -m unittest discover -s components/compliance/country_pack/tests -t . -v
 
       - name: Company calendar settings tests (CMP-023)
         if: steps.filter.outputs.components == 'true' && !cancelled()

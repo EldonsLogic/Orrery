@@ -10,8 +10,8 @@ the registered components' `manifest.json` files, as the directory loader reads 
 that gate also reads the wall clock (UTC in `certification.py`, the host's local date in `evidence.py`) and does
 not use the `now` given to `verify_record`; steps 5 to 9 use only `now`. Every refusal is a `PackStoreRefusal`
 with a stable code from the ADR-0071 item 2 table; its message is fixed text, never payload content or a staff id
-(item 5); step 10's existing reasons travel in `.errors` only. Not built yet: a real ed25519 `SignatureVerifier`
-(no crypto library in the repo), the real `AssertionVerifier` and its WebAuthn and challenge checks (CMP-045),
+(item 5); step 10's existing reasons travel in `.errors` only. The real ed25519 `SignatureVerifier` is
+`ed25519_verifier.py`. Not built yet: the real `AssertionVerifier` and its WebAuthn and challenge checks (CMP-045),
 step 1's site class against key environment check (CMP-044) and wiring into the loader (CMP-043, CMP-044).
 """
 

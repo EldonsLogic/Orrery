@@ -108,12 +108,12 @@ class EldonLowTests(Case):
         (pages,) = s._conn.execute("PRAGMA page_count").fetchone()
         s._conn.execute(f"PRAGMA max_page_count = {pages}").fetchall()
         with self.assertRaises(SpoolFull):
-            for i in range(500):  # until the page cap bites
-                s.write_intent(f"a{i}", "t1", INTENT_FIELDS)
+            for i in range(500):  # until the page cap bites; 8 open writes per tenant (5.4)
+                s.write_intent(f"a{i}", f"t{i // 8}", INTENT_FIELDS)
         kept = len(self.rows("SELECT * FROM records"))
         self.assertEqual((s.state, s._conn.in_transaction, kept), ("serving", False, i))
         s._conn.execute("PRAGMA max_page_count = 1073741823").fetchall()
-        s.write_intent(f"a{i}", "t1", INTENT_FIELDS)
+        s.write_intent(f"a{i}", f"t{i // 8}", INTENT_FIELDS)
         self.assertTrue(self.restart(s).ready)
 
     def test_item22_full_on_commit_rolls_back_and_keeps_serving(self) -> None:
@@ -428,7 +428,7 @@ class ReadOutcomeTests(Case):
 
 
 class SecurityRefusalTests(Case):
-    """TX12 (3, N5, A11) without its buckets and R_s (5.1 S is slice 2b)."""
+    """TX12 (3, N5, A11); its limit and floor (5.1 S) are tested in slice 2b."""
 
     def test_security_refusal_in_tenant_file_other_tenant_in_body_only(self) -> None:
         s = self.start()
@@ -644,6 +644,7 @@ def _child_main(directory: str, point: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
 
+    base.roomy_volume().start()  # the parent's patch does not reach this process
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS)
     s.rotate_key("k2")

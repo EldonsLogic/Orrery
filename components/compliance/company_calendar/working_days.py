@@ -43,10 +43,10 @@ ANNOUNCEMENT_MARGIN_DAYS = 7
 # Calendars whose rules omit a working-day effect. sa.holidays: Article 24 (II) compensation day when an Eid or
 # National Day falls on the weekly rest day (same source as the Saudi Eid rules; not computed, spec section 7).
 _INCOMPLETE = {"sa.holidays"}  # every version, until the compensation day is computed
-# A company override that a fetch touched but the answer may not need (review L3): retry that fetch day by day.
 # The week is UNVERIFIED in every pack and is not a locked path, so it can change without an effective date: a
 # company must set both of these (applied company overrides) before its working days are answered (review item 3).
 _WEEK_PATHS = frozenset({"week.weekendDays", "workingTime.workDays"})
+# A company override that a fetch touched but the answer may not need (review L3): retry that fetch day by day.
 _OVERRIDE_CODES = {"holiday_override_target_missing", "holiday_override_conflict", "ambiguous_holiday_override"}
 
 

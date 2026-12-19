@@ -8,6 +8,7 @@ import dataclasses
 from datetime import date, datetime, timedelta
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from components.compliance.company_calendar import (
     ANNOUNCEMENT_MARGIN_DAYS,
@@ -17,7 +18,7 @@ from components.compliance.company_calendar import (
     holiday_calendar_from_pack,
     resolve_calendar_settings,
 )
-from components.compliance.country_pack import resolve_country_pack
+from components.compliance.country_pack import OverrideRejectedError, resolve_country_pack
 
 PACKS_DIR = Path(__file__).resolve().parents[2] / "country_pack" / "packs"
 D = date.fromisoformat
@@ -114,6 +115,30 @@ class Refusals(unittest.TestCase):
             self.code("unconfirmed_week", WorkingDayCalendar, unset, cal)
         WorkingDayCalendar(settings("AE"), cal)  # both paths set by the company: accepted
         self.assertEqual(settings("AE").applied_overrides, ("week.weekendDays", "workingTime.workDays"))
+
+    def test_dotted_week_keys_refuse(self):
+        # A dotted key was listed as applied but left the pack's week in effect (#815 review, Medium 1). The pack
+        # framework may refuse it first, with its own error class and the same code.
+        for locale in ({"week.weekendDays": ["fri"], "workingTime.workDays": ["mon"]},
+                       {"week": {"weekendDays": ["sat", "sun"]}, "workingTime.workDays": ["mon"]},
+                       {"week.weekendDays": ["fri"],
+                        "workingTime": {"workDays": ["mon", "tue", "wed", "thu", "fri"]}}):
+            with self.subTest(locale=locale):
+                with self.assertRaises((CalendarSettingsError, OverrideRejectedError)) as ctx:
+                    settings("AE", locale)
+                self.assertEqual(getattr(ctx.exception, "code", None), "invalid_locale_keys")
+
+    def test_merged_locale_with_a_dotted_key_refuses(self):
+        # This module's own check, whatever the framework refuses: a resolved pack that carries a dotted key.
+        pack = resolve_country_pack("AE", PACKS_DIR, company_week("AE"), version="0.1.0", environment="test")
+        target = "components.compliance.company_calendar.settings.resolve_country_pack"
+        with mock.patch(target, return_value=pack):
+            self.assertEqual(settings("AE").work_days, tuple(WEEKS["AE"][1]))  # without the key: accepted
+        for key in ("week.weekendDays", "workingTime.workDays", "timezone.x"):
+            bad = copy.deepcopy(pack)
+            bad["locale"][key] = ["fri"]
+            with self.subTest(key=key), mock.patch(target, return_value=bad):
+                self.code("invalid_locale_keys", settings, "AE")
 
     def test_mismatch_and_unclassified_week(self):
         self.code("calendar_mismatch", WorkingDayCalendar, settings("AE"), calendar("EG"))
@@ -288,6 +313,15 @@ class Provisional(unittest.TestCase):
         back = ae.add_working_days(D("2025-12-15"), -5)
         self.assertEqual(back.value, D("2025-12-08"))  # within 7 days of National Day 2025 (computed 12-02, 12-03)
         self.assertTrue(back.provisional)
+        self.assertEqual(self.ids(back), {("national_day", 2025)})
+
+    def test_backward_walk_rests_on_every_day_walked(self):
+        ae = working("AE")  # Fri 12-12 back twelve working days, over National Day 2025, to Mon 11-24
+        # Both ends of the walk are outside the 7-day margin of 12-02 and 12-03; only the days between are inside.
+        for end in ("2025-12-12", "2025-12-11", "2025-11-24"):
+            self.assertFalse(ae.is_working_day(D(end)).provisional, end)
+        back = ae.add_working_days(D("2025-12-12"), -12)
+        self.assertEqual((back.value, back.provisional), (D("2025-11-24"), True))
         self.assertEqual(self.ids(back), {("national_day", 2025)})
 
     def test_announced_occurrence_is_settled(self):

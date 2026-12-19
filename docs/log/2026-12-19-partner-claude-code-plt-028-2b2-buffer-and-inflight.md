@@ -50,3 +50,17 @@ Unknown.
 
 ## Next step
 PLT-028: RULES 42 security review by a different model, then part 2 (the aggregate loop; path S buckets and the check before the lock; `writes_ready`; the `preauth` floor; the guard-refusal signal).
+
+## Fix round 1
+Review of #864 at `9eb16f43` (Claude Sonnet 5.5): no Blocker or High, 3 Medium, 5 Low. Fixed by Claude Opus 5.5, tests first.
+
+- **M1, fixed:** path R counts every failure after the id checks, once, also when it raises (`record_refused`, or `body_too_large` as before). A security refusal sent to path R by mistake is counted as path S, because S counts may not reach a tenant's aggregate (5.2 step 5). An `audit_id` or `tenant_id` that fails the id check is not counted: unchecked text must not become a counter key. README condition 5 gives that count to the caller.
+- **M1, route and method:** ADR-0069 5.1 makes `route` our own template, but the spool does not enforce it. `method` in today's gateway is the requester's text, cut to 16 characters (`gateway.py:266`), and is recorded even when the method is not allowed. Condition 5 asks the wiring for a bounded value.
+- **M2, text:** condition 6 now says that the caller retries TX2 until it commits or the file stops serving, and bounds the outcome fields before the first call. The place is not freed.
+- **M3, text:** new README conditions 13 (one tenant can fill the 1,024 buffer places), 14 (an ordinary record over 4,096 bytes) and 15 (the TX9 floor). The spec owner decides each; nothing was chosen.
+- **L1, text:** path R counts everything only until the first guard reading, which other transactions can take too. README and the `start_flusher` docstring corrected.
+- **L2, fixed:** once `close()` has begun, path R counts new records (`stopping`) and returns False, so none is lost after the last flush.
+- **L3, fixed:** `role_ids` is copied before it is checked. Every other accepted value is a scalar.
+- **L4, not changed:** freeing the place when the tenant does not match would let a call for one tenant free another tenant's place, and an existing test forbids that. `end_read` with the right tenant frees it.
+- **Existing test changed:** `test_records_that_tx9_could_not_write_are_refused_at_once` expected no count after a refusal, which was M1 itself. It now expects exactly one count for each, with more cases; failed id checks must still leave none.
+- **Not fixed here:** TX12 with an oversized `method` raises without a count (code from #852). It needs its own row.

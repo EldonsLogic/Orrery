@@ -102,6 +102,7 @@ def intent_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     out = caller_fields(fields, allow=INTENT_FIELDS)
     for name, value in out.items():
         if name in INTENT_LIST_FIELDS and isinstance(value, list):
+            value = out[name] = list(value)  # #864 L3: the buffer keeps it after the caller has it back
             if all(isinstance(item, str) for item in value):
                 continue
         elif _scalar(value):
@@ -137,12 +138,17 @@ def ordinary_fields(fields: Mapping[str, Any], outcome: Mapping[str, Any], *, ve
     out = caller_fields(fields, allow=INTENT_FIELDS)
     _bound_idempotency_key(out)
     out = dict(intent_fields(out), **outcome_fields(outcome))
-    for name in ("reason", "error_code"):
-        if out.get(name) in SECURITY_REFUSALS:
-            raise RecordRefused(f"{out[name]} is a security refusal: TX12 records it")
+    if names_security_refusal(out):
+        raise RecordRefused("a security refusal is recorded by TX12")
     if out.get("reason") == UNKNOWN_AFTER_RESTART:
         raise RecordRefused("unknown_after_restart is written by recovery only")
     return out
+
+
+def names_security_refusal(outcome: Any) -> bool:
+    """Also safe on fields that were not checked yet."""
+    return isinstance(outcome, Mapping) and any(
+        isinstance(outcome.get(name), str) and outcome[name] in SECURITY_REFUSALS for name in ("reason", "error_code"))
 
 
 def _bound_idempotency_key(out: dict[str, Any]) -> None:

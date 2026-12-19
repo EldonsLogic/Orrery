@@ -91,8 +91,8 @@ type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { k
  * the result as given (money is a string) and only formatted for display. Report labels come from a model, so they are
  * plain text children. Line, bar and pie metrics have a single value in v0 (no dimensions), so they show as key figures.
  */
-export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: string }) {
-  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice } = props;
+export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: string; after?: (result: ReportResult) => ReactNode }) {
+  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after } = props;
   const t = useTranslations('reports');
   const locale = useLocale();
   const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
@@ -200,6 +200,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
               </Button>
             </div>
             {body()}
+            {state.kind === 'ready' ? after?.(state.result) : null}
             {refreshed ? <VisuallyHidden role="status">{t('state.refreshed')}</VisuallyHidden> : null}
           </div>
         </div>

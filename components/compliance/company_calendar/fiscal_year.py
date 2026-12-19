@@ -5,7 +5,8 @@ Spec: docs/specs/company-fiscal-year.md. The pack and its override merger are re
 never from hand-computed lunar arithmetic. Boundaries are stored and returned in Gregorian (RULES 31); the Hijri
 start is a rule mapped to Gregorian dates per year. Pure and deterministic: no model calls, no network, no clock.
 
-Every refusal raises `CalendarSettingsError` with a stable code; nothing is guessed or rolled over.
+This module's own refusals raise `CalendarSettingsError` with a stable code. `resolve_fiscal_year_settings` also passes
+through the pack framework's errors, such as `OverrideRejectedError` with its `code`. Nothing is guessed or rolled over.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from components.compliance.country_pack import resolve_country_pack
+from components.compliance.country_pack.loader import HIJRI_START_MAX_DAY
 
 from .settings import CalendarSettingsError
 
@@ -23,16 +25,11 @@ from .settings import CalendarSettingsError
 # official calendar. The library's own table starts earlier (1343 AH), so this floor is enforced here.
 MIN_HIJRI_YEAR = 1365
 
-# Umm al-Qura months have 29 or 30 days, and every month has 29 days in at least one year of 1365 to 1500 AH in the
-# pinned table (a test re-checks both). Like 29 February, a start must exist in every year, so a Hijri start day
-# above 29 is refused when settings are built (partner decision 2026-12-10: day 30 is refused at save).
-HIJRI_START_MAX_DAY = 29
-
 FISCAL_YEAR_TYPES = ("gregorian", "hijri")
 # The values `evidenceStatus` may take in a pack (pack.schema.json).
 EVIDENCE_STATUSES = ("verified_official", "secondary", "unverified")
-# Top-level keys of a resolved `company.locale` (pack.schema.json `localeDefaults`). Anything else, including a
-# dotted key such as "fiscalYear.startDay" that the framework merges as a junk top-level key, is refused.
+# Top-level keys of a resolved `company.locale` (pack.schema.json `localeDefaults`). The framework refuses any other
+# key; it is refused here too, because `fiscal_year_settings_from_pack` can be given a hand-built pack.
 LOCALE_KEYS = frozenset(
     ("timezone", "calendar", "week", "workingTime", "fiscalYear", "holidays", "numberSystem", "currency")
 )
@@ -151,7 +148,7 @@ def fiscal_year_settings_from_pack(resolved_pack: dict[str, Any], company_locale
     """Fiscal-year settings from the output of `resolve_country_pack` and the `company_locale` it was resolved with.
 
     Whether the start is the company's own is read from the nested `fiscalYear` object of `company_locale`, never
-    from the framework's `appliedOverrides` bookkeeping (which records dotted top-level keys as if they were nested).
+    from the framework's `appliedOverrides` bookkeeping.
     `company_locale=None` means no override: a Hijri year is then refused.
     """
     locale = resolved_pack["locale"]
@@ -188,8 +185,9 @@ def resolve_fiscal_year_settings(
 ) -> FiscalYearSettings:
     """Pack defaults plus `company.locale` overrides, then this module's fail-closed checks.
 
-    Pack and override errors (`CountryPackError` subclasses, for example a Hijri type in a pack that allows only
-    Gregorian) propagate unchanged.
+    Pack and override errors (`CountryPackError` subclasses) propagate unchanged. The framework checks the keys, the
+    values, the explicit Hijri start and that the start exists first, so those arrive as an `OverrideRejectedError`
+    with the same `code` this module uses.
     """
     pack = resolve_country_pack(
         country_code, packs_dir, company_locale, version=version, pack_id=pack_id,

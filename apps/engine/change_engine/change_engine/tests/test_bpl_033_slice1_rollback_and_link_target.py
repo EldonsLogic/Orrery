@@ -124,7 +124,7 @@ def fixture_engine() -> CaseInsensitiveEngine:
     def make_property_setter(args=None, **kwargs):
         """The engine's rule (HiddenAndMandatoryWithoutDefaultError, seen on the bench): a mandatory field cannot be hidden."""
         ps = dict(args or kwargs)
-        if (ps["property"], int(ps["value"])) == ("hidden", 1):
+        if ps["property"] == "hidden" and int(ps["value"]) == 1:
             key = (ps["doctype"], ps["fieldname"])
             setters = [r for r in eng.rows("Property Setter") if (r["doc_type"], r["field_name"], r["property"]) == (*key, "reqd")]
             fields = [r for r in eng.rows("Custom Field") if (r["dt"], r["fieldname"]) == key]

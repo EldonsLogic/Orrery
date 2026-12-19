@@ -36,7 +36,7 @@ repos:
         entry: python3 scripts/check_engine_image_licences.py
         language: system
         pass_filenames: false
-        files: (^|/)(Dockerfile[^/]*|apps\.txt)$|^docs/legal/licence-register\.md$|^scripts/(licence_policy\.json|check_licences\.py|check_engine_image_licences\.py)$
+        files: (^|/)(Dockerfile[^/]*|apps\.txt|engine-pins\.json)$|^docs/legal/licence-register\.md$|^scripts/(licence_policy\.json|check_licences\.py|check_engine_image_licences\.py)$
       - id: engine-app-imports
         name: engine apps import erpnext or hrms only in tests and proofs
         entry: python3 scripts/check_engine_app_imports.py

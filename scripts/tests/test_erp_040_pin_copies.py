@@ -17,10 +17,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PINS = json.loads((ROOT / "infra/dev/docker/engine-pins.json").read_text(encoding="utf-8"))["x-pins"]
+MANIFEST = json.loads((ROOT / "infra/dev/docker/engine-pins.json").read_text(encoding="utf-8"))
+PINS = MANIFEST["x-pins"]
 APPS = PINS["apps"]
 RUNTIMES = PINS["runtimes"]
-SERVICES = json.loads((ROOT / "infra/dev/docker/engine-pins.json").read_text(encoding="utf-8"))["services"]
+SERVICES = MANIFEST["services"]
+BASE_IMAGE = SERVICES["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]
+WORKFLOW = ".github/workflows/tests.yml"
 
 NOTICE = "NOTICE.md"
 REGISTER = "docs/legal/licence-register.md"
@@ -81,7 +84,7 @@ def check_checklist(text):
 def check_policy(text):
     w = POLICY
     base = row(text, "| Engine base OCI image |", w)
-    expect(set(re.findall(r"frappe/erpnext@(sha256:[0-9a-f]{64})", cell(base, 1))), PINS["base_image"].split("@", 1)[1], "base image row", w)
+    expect(set(re.findall(r"frappe/erpnext@(sha256:[0-9a-f]{64})", cell(base, 1))), BASE_IMAGE.split("@", 1)[1], "base image row", w)
     frappe = cell(row(text, "| Frappe Framework |", w), 1)
     expect(versions(frappe), APPS["frappe"]["version"], "Frappe row", w)
     expect(set(SHA40.findall(frappe)), APPS["frappe"]["commit"], "Frappe row commit", w)
@@ -169,7 +172,7 @@ class GuardFailsClosed(unittest.TestCase):
         self.assertEqual(outcome(base), outcome(base + history))
 
     def test_stale_base_image_digest_is_flagged(self):
-        digest = PINS["base_image"].split("@sha256:", 1)[1]
+        digest = BASE_IMAGE.split("@sha256:", 1)[1]
         with self.assertRaises(AssertionError):
             check_policy(self.read(POLICY).replace(digest, "0" * 64))
 
@@ -211,6 +214,34 @@ class GuardFailsClosed(unittest.TestCase):
     def test_stale_hrms_commit_is_flagged(self):
         with self.assertRaises(AssertionError):
             check_policy(self.read(POLICY).replace(APPS["hrms"]["commit"], "1" * 40))
+
+
+class GuardRunsInCi(unittest.TestCase):
+    """This file runs in CI when only the manifest or only one of the checked documents changes."""
+
+    def setUp(self):
+        self.text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
+
+    def test_every_checked_document_starts_the_workflow(self):
+        """In a paths list the last matching pattern wins, so each document must follow the exclusions."""
+        blocks = re.findall(r"^    paths:\n((?:      .*\n)+)", self.text, re.M)
+        self.assertEqual(len(blocks), 2, "pull_request and push")
+        for block in blocks:
+            patterns = re.findall(r'^      - "(.+)"$', block, re.M)
+            self.assertEqual(patterns[0], "**")  # the manifest: nothing below excludes infra/
+            self.assertFalse([p for p in patterns if p.startswith("!infra")])
+            excluded = max(patterns.index("!docs/**"), patterns.index("!**.md"))
+            for path, _ in CHECKS:
+                with self.subTest(path=path):
+                    self.assertIn(path, patterns[excluded:])
+
+    def test_the_guard_step_has_no_path_filter(self):
+        steps = [s for s in re.split(r"^      - ", self.text, flags=re.M) if "unittest scripts/tests/test_erp_040_pin_copies.py" in s]
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(re.findall(r"^\s+if: (.+)$", steps[0], re.M), ["${{ !cancelled() }}"])
+
+    def test_the_workflow_mariadb_service_is_the_manifest_image(self):
+        self.assertEqual(re.findall(r"^\s+image: (mariadb\S+)$", self.text, re.M), [SERVICES["mariadb"]["image"]])
 
 
 if __name__ == "__main__":

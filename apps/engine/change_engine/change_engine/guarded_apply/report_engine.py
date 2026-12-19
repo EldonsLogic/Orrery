@@ -31,6 +31,7 @@ from .schema_reconciler import (
     blocked_response,
     compute_canonical_payload_hash,
     engine_refusal,
+    hold_failed_finalization,
     read_apply_target,
     release_scoped_locks,
     session_discarded_response,
@@ -720,11 +721,7 @@ def execute_report_deployment(
             )
         except Exception:
             logger.exception("finalization of %s failed after the apply ran", deployment_id)
-            outcome = {
-                **outcome,
-                "status": "RECOVERY_REQUIRED",
-                "finalization_error": "finalization_failed",
-            }
+            outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
 
         return outcome
 

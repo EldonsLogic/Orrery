@@ -103,7 +103,7 @@ class BufferWrites:
             written = []
             for record in batch:
                 try:
-                    rows.audit_id_unused(conn, record.audit_id)
+                    self._audit_id_unused(conn, record.audit_id)
                 except RecordRefused:  # would break the unique index and hold back every later record
                     duplicates.append(record.audit_id)
                     continue

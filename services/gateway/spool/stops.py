@@ -1,8 +1,8 @@
-"""PLT-028 slices 2b-3 and 2b-4: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
+"""PLT-028 slices 2b-3 to 2b-5: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
 (gateway-audit-spool.md 2.3, sections 1, 4.4 step 2, 4.8 and 6.5).
 
-Recovery step 5 sets `store_mismatch` (`store.py`). Not built: step 7, which sets and ends `intents_missing`, and
-PLT-032, which also sets `store_mismatch`.
+Recovery step 5 sets `store_mismatch` (`store.py`), and step 7 sets and ends `intents_missing` (`reconcile.py`). Not
+built: PLT-032, which also sets `store_mismatch`.
 """
 from __future__ import annotations
 
@@ -49,7 +49,40 @@ class WriteStops:
         """With the writer lock held. The caller pages."""
         with self._ledger.mutex:
             self._ledger.stop_reasons.add(reason)
+        self._undeleted_stops.discard(reason)  # or the retry would delete the marker written now
         self._write_marker(STOP_MARKER_INFIX + reason, reason)
+
+    def _release_stop(self, reason: str) -> None:
+        """4.8, the exit at step 7, with the writer lock held: delete the marker, fsync the directory, then end the
+        reason. On an error the reason holds, so `writes_ready` stays cleared; it pages once and is retried (N8)."""
+        suffix = STOP_MARKER_INFIX + reason
+        with self._ledger.mutex:  # a marker still to be written is not wanted any more
+            self._ledger.unwritten_markers.pop(suffix, None)
+        self._call_hook(f"{reason}.before_delete")
+        try:
+            try:
+                os.unlink(self.path + suffix)
+            except FileNotFoundError:
+                pass
+            self._sync_directory()
+        except OSError as exc:
+            self._marker_tried_at = _monotonic()
+            if reason not in self._undeleted_stops:
+                self._undeleted_stops.add(reason)
+                self._page("stop_marker_undeleted", f"{self.stream}: {reason}: {exc}")
+            return
+        self._call_hook(f"{reason}.after_delete")
+        self._undeleted_stops.discard(reason)
+        with self._ledger.mutex:
+            self._ledger.stop_reasons.discard(reason)
+        self._page("write_through_stop_ended", f"{self.stream}: {reason}")
+
+    def _sync_directory(self) -> None:
+        fd = os.open(self.directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     def _read_stop_markers(self) -> None:
         """4.4 step 2: the reason of each marker holds from the start; an unknown one stops write-through too."""
@@ -75,11 +108,7 @@ class WriteStops:
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-            dfd = os.open(self.directory, os.O_RDONLY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
+            self._sync_directory()
         except OSError as exc:
             with ledger.mutex:
                 first = suffix not in ledger.unwritten_markers
@@ -93,8 +122,12 @@ class WriteStops:
             ledger.unwritten_markers.pop(suffix, None)
 
     def _retry_markers(self) -> None:
-        if not self._ledger.unwritten_markers or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
+        if not (self._ledger.unwritten_markers or self._undeleted_stops) \
+                or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
             return
         with self._writer_lock:
             for suffix, reason in list(self._ledger.unwritten_markers.items()):
                 self._write_marker(suffix, reason)
+            if self.state == STATE_SERVING:
+                for reason in list(self._undeleted_stops):
+                    self._release_stop(reason)

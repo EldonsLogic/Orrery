@@ -1,0 +1,56 @@
+{
+  "about": "ERP-017 payment-reminder email copy. 'reviewed' is the native Arabic review of that string (ADR-0033); an unreviewed Arabic string renders only in dev and test. Editing a string changes the pinned template hash.",
+  "template_id": "payment_reminder",
+  "strings": {
+    "subject": {
+      "en": "Payment reminder from $brand_name",
+      "ar": "تذكير بالدفع من $brand_name",
+      "reviewed": false
+    },
+    "greeting": {
+      "en": "Hello $customer_name,",
+      "ar": "مرحباً $customer_name،",
+      "reviewed": false
+    },
+    "intro": {
+      "en": "This is a reminder that an amount is still open on the invoice below.",
+      "ar": "نود تذكيركم بوجود مبلغ متبقٍ على الفاتورة المبينة أدناه.",
+      "reviewed": false
+    },
+    "invoice_number": {
+      "en": "Invoice number",
+      "ar": "رقم الفاتورة",
+      "reviewed": false
+    },
+    "issue_date": {
+      "en": "Issue date",
+      "ar": "تاريخ الإصدار",
+      "reviewed": false
+    },
+    "due_date": {
+      "en": "Due date",
+      "ar": "تاريخ الاستحقاق",
+      "reviewed": false
+    },
+    "amount": {
+      "en": "Open amount",
+      "ar": "المبلغ المتبقي",
+      "reviewed": false
+    },
+    "already_paid": {
+      "en": "If you have already paid this amount, please disregard this reminder.",
+      "ar": "إذا كنتم قد سددتم هذا المبلغ، فيرجى تجاهل هذا التذكير.",
+      "reviewed": false
+    },
+    "not_tax_document": {
+      "en": "This reminder is not an invoice and not a tax document.",
+      "ar": "هذا التذكير ليس فاتورة وليس مستنداً ضريبياً.",
+      "reviewed": false
+    },
+    "closing": {
+      "en": "Regards,",
+      "ar": "مع التحية،",
+      "reviewed": false
+    }
+  }
+}

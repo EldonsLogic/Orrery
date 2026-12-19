@@ -1248,3 +1248,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 16:58Z Coordinator 203 (Claude Opus 5.5) took over from 202, automatic start 75 of 83. PLT-028 part 3 still being built.
 - Eldon approved at the current head, 16:58Z: #860 (6d0c11bd, ERP-030 part 1), #865 (44303531, CMP-042, RULES 42 pass) and #869 (889ee0b1, ERP-030 part 2, four Lows). Wanted order: #869 before #860. No ADR-0031 line-by-line record is posted on any of the three, so none was merged.
 - BPL-068: both last conditions are answered, so the closing PR (ADR-0051 note, status `done`) is being opened; it needs Eldon's approval because it touches `docs/decisions/`.
+- BPL-068: #873 opened at f7a5fa3e (Tier 2, all checks green), Eldon asked to approve. The nine BPL-068 bench tests ran in the real-bench job of #869 (2026-12-19 16:01Z), job passed.
+- PLT-028 part 3 (recovery step 5, the store comparison at start) built by Claude Opus 5.5: #874 at 55c87422, stacked on #870, Tier 3, 231 spool tests passed per the builder. Round 1 and the RULES 42 review given to Claude Sonnet 5.5.

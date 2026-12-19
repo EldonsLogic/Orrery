@@ -1326,3 +1326,4 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #888: round 1 by Claude Sonnet 5.5 posted at 986ee7b6, APPROVE, RULES 42 PASS, 3 Medium and 13 Low; fix round 1 by Claude Opus 5.5 started. Partner asked: count the estimate when a gateway dies between the AI call and the booking (recommended), or accept the loss.
 - #889: the 6 required checks green; round 1 still running.
 - #889: round 1 by Claude Sonnet 5.5 posted at c0aff45b, CHANGES, RULES 42 FAIL on one High: the new install hook stops the weekly SEC-004 isolation suite from building its twin site (not run on PRs). 2 Medium, 4 Low. Fix round 1 by Claude Opus 5.5 started; the SEC-004 workflow must pass on the branch before merge.
+- #888: fix round 1 (Claude Opus 5.5) pushed at 8597a971, every finding answered, L7 documented only; Q-922 to Q-924 added as open founder points; round 2 of 2 by Claude Sonnet 5.5 runs.

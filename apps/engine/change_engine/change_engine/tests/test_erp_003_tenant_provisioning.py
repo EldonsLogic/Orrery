@@ -12,8 +12,10 @@ Validates:
 8. Fail-closed verification on missing root password, new-site failure, set-config failure, and list-apps failure/mismatch.
 9. Compose runtime targeting (`docker compose exec -T` via provision_tenant_site.py and provision_tenant.sh; no `ce-engine-dev`).
 10. BPL-046 index sync right after new-site: Frappe's own updatedb, only ADD INDEX sent, any other DDL fails closed.
+11. ERP-022 ledger settings (ADR-0033, Q-23): set before any posting, read back, fail closed, never changed under postings.
 """
 
+import ast
 import json
 import os
 import secrets
@@ -36,10 +38,13 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from provision_tenant_site import (  # noqa: E402
     DEFAULT_IN_SCOPE_APPS,
     INDEX_SYNC_PY,
+    LEDGER_SETTINGS,
+    LEDGER_SETTINGS_PY,
     ProvisioningError,
     TenantConfig,
     TenantProvisioner,
     index_sync_command,
+    ledger_settings_command,
 )
 
 INDEX_SYNC_OK = json.dumps({"tables": 838, "indexes_added": ["ALTER TABLE `tabX` ADD INDEX `creation`(`creation`)"],
@@ -47,7 +52,9 @@ INDEX_SYNC_OK = json.dumps({"tables": 838, "indexes_added": ["ALTER TABLE `tabX`
 
 
 def _bench_ok(cmd):
-    """Every bench call succeeds; the index sync prints its report."""
+    """Every bench call succeeds; the index sync and the ledger settings step print their reports."""
+    if LEDGER_SETTINGS_PY in cmd:
+        return 0, json.dumps({"ledger_settings": json.loads(cmd[-1])}), ""
     return (0, INDEX_SYNC_OK, "") if INDEX_SYNC_PY in cmd else (0, "OK", "")
 
 
@@ -229,6 +236,8 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertNotIn("frappe.conf.save", serialized)
         self.assertNotIn("python", json.dumps(set_cfg_cmds))
         self.assertEqual(plan["commands"]["index_sync"], index_sync_command("riyadh.tenants.local"))
+        self.assertEqual(plan["commands"]["ledger_settings"],
+                         ledger_settings_command("riyadh.tenants.local", DEFAULT_IN_SCOPE_APPS))
 
     def test_07_live_provisioning_uses_set_config_env_secrets_and_returns_admin_password(self):
         """Live flow keeps secrets off command argv, uses bench set-config, and returns admin_password."""
@@ -270,7 +279,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertEqual(result["index_sync"], json.loads(INDEX_SYNC_OK))
 
         # Middle calls: bench --site <site> set-config (no python -c or frappe.conf.save)
-        cfg_calls = [cmd for cmd, _ in calls[2:-1]]
+        cfg_calls = [cmd for cmd, _ in calls[2:-2]]
         self.assertEqual(len(cfg_calls), 7)
         for cmd in cfg_calls:
             self.assertEqual(cmd[:4], ["bench", "--site", "t-dubai-logistics.localhost", "set-config"])
@@ -279,11 +288,15 @@ class TestERP003TenantProvisioning(unittest.TestCase):
             cfg_calls,
         )
 
-        # Final call: bench --site <site> list-apps --format json
+        # Then: bench --site <site> list-apps --format json
         self.assertEqual(
-            calls[-1][0],
+            calls[-2][0],
             ["bench", "--site", "t-dubai-logistics.localhost", "list-apps", "--format", "json"],
         )
+
+        # Final call: the ERP-022 ledger settings, without secrets; the read-back values are returned
+        self.assertEqual(calls[-1], (ledger_settings_command("t-dubai-logistics.localhost", cfg.apps), {}))
+        self.assertEqual(result["ledger_settings"], [list(row) for row in LEDGER_SETTINGS])
 
     def test_08_fail_closed_behaviors_and_error_secret_masking(self):
         """Missing root password, failed set-config, failed/mismatched list-apps all fail closed."""
@@ -642,6 +655,105 @@ class TestBPL046IndexSync(unittest.TestCase):
         rebuilt = "ALTER TABLE `tabX` ADD INDEX `creation`(`creation`), ADD INDEX `unique_code_index`(`unique_code`)"
         self.assertEqual(sent, [rebuilt])
         self.assertEqual(json.loads(out), {"tables": 1, "indexes_added": [rebuilt], "modify_not_sent": 1})
+
+
+class TestERP022LedgerSettings(unittest.TestCase):
+    """Provisioning sets Moving Average, Commercial Rounding and the immutable ledger, or stops (ADR-0033, Q-23)."""
+    DEFAULTS = {("Stock Settings", "valuation_method"): "FIFO",
+                ("System Settings", "rounding_method"): "Banker's Rounding (legacy)",
+                ("Accounts Settings", "enable_immutable_ledger"): "0"}
+    REQUIRED = {("Stock Settings", "valuation_method"): "Moving Average",
+                ("System Settings", "rounding_method"): "Commercial Rounding",
+                ("Accounts Settings", "enable_immutable_ledger"): "1"}
+
+    def test_the_values_are_the_decided_ones_and_match_the_engine_adapter(self):
+        self.assertEqual({(d, f): v for d, f, v in LEDGER_SETTINGS}, self.REQUIRED)
+        # The adapter sets the same settings for sites it creates; both must move together.
+        source = REPO_ROOT / "apps/engine/change_engine/change_engine/adapter/frappe_backend.py"
+        adapter = {}
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "set_value" and len(node.args) == 4 \
+                    and all(isinstance(a, ast.Constant) for a in node.args):
+                doctype, _name, field, value = (a.value for a in node.args)
+                adapter[(doctype, field)] = str(value)
+        self.assertEqual({key: adapter.get(key) for key in self.REQUIRED}, self.REQUIRED)
+
+    def test_a_site_without_the_accounting_app_gets_the_rounding_rule_only(self):
+        self.assertEqual(json.loads(ledger_settings_command("t-x.localhost", ["change_engine"])[-1]),
+                         [["System Settings", "rounding_method", "Commercial Rounding"]])
+
+    def test_provisioning_stops_unless_every_value_is_read_back(self):
+        root_secret = "test-root-" + secrets.token_hex(8)
+        wrong = [list(row) for row in LEDGER_SETTINGS]
+        wrong[0][2] = "FIFO"
+        for rc, out in ((1, f"boom {root_secret}"), (0, "OK"), (0, ""), (0, "[]"), (0, json.dumps({"ledger_settings": []})),
+                        (0, json.dumps({"ledger_settings": wrong}))):
+            with self.subTest(rc=rc, out=out):
+                def executor(cmd, env_overrides=None, rc=rc, out=out):
+                    if LEDGER_SETTINGS_PY in cmd:
+                        return rc, out, ""
+                    if "list-apps" in cmd:
+                        return 0, json.dumps({"t-doha-retail.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), ""
+                    return _bench_ok(cmd)
+
+                prov = TenantProvisioner(TenantConfig(tenant_id="t_doha_retail", country="QA"),
+                                         mariadb_root_password=root_secret, executor=executor)
+                with self.assertRaisesRegex(ProvisioningError, "Ledger settings failed") as ctx:
+                    prov.provision(dry_run=False)
+                self.assertNotIn(root_secret, str(ctx.exception))
+
+    def _run_program(self, singles, posted=(), commit_works=True, known=True):
+        """Run LEDGER_SETTINGS_PY against a stand-in frappe whose writes only survive a commit."""
+        stored, pending, destroyed = dict(singles), {}, []
+
+        def sql(query, values=None):
+            if "tabSingles" in query:
+                value = stored.get(tuple(values))
+                return [] if value is None else [(value,)]
+            return [(1,)] if any(f"`tab{doctype}`" in query for doctype in posted) else []
+
+        def commit():
+            stored.update(pending if commit_works else {})
+            pending.clear()
+
+        db = types.SimpleNamespace(
+            sql=sql, commit=commit, table_exists=lambda doctype: True,
+            set_single_value=lambda doctype, field, value: pending.__setitem__((doctype, field), value))
+        meta = types.SimpleNamespace(get_field=lambda field: object() if known else None)
+        fake = types.SimpleNamespace(
+            init=lambda site, sites_path: None, connect=lambda: None, db=db, clear_cache=lambda: None,
+            get_meta=lambda doctype: meta, destroy=lambda: (pending.clear(), destroyed.append(1)))
+        out = StringIO()
+        argv = ["-c", "t.localhost", ledger_settings_command("t.localhost", DEFAULT_IN_SCOPE_APPS)[-1]]
+        error = None
+        with mock.patch.dict(sys.modules, {"frappe": fake}), mock.patch.object(sys, "argv", argv), redirect_stdout(out):
+            try:
+                exec(compile(LEDGER_SETTINGS_PY, "ledger_settings", "exec"), {"__name__": "__main__"})  # noqa: S102
+            except SystemExit as exc:
+                error = str(exc)
+        self.assertTrue(destroyed, "the connection is always released")
+        return stored, out.getvalue(), error
+
+    def test_a_new_site_gets_the_settings_and_reports_what_it_read_back(self):
+        stored, out, error = self._run_program(self.DEFAULTS)
+        self.assertEqual((stored, error), (self.REQUIRED, None))
+        self.assertEqual(json.loads(out), {"ledger_settings": [list(row) for row in LEDGER_SETTINGS]})
+
+    def test_a_site_with_postings_is_never_changed(self):
+        for doctype in ("GL Entry", "Stock Ledger Entry"):
+            with self.subTest(doctype):
+                stored, out, error = self._run_program(self.DEFAULTS, posted=(doctype,))
+                self.assertEqual((stored, out), (self.DEFAULTS, ""))
+                self.assertIn("has postings", error)
+                self.assertIsNone(self._run_program(self.REQUIRED, posted=(doctype,))[2], "already right: nothing to change")
+
+    def test_a_value_that_did_not_stick_or_is_unknown_to_the_engine_fails(self):
+        _, out, error = self._run_program(self.DEFAULTS, commit_works=False)
+        self.assertIn("did not stick", error)
+        self.assertEqual(out, "")
+        stored, out, error = self._run_program(self.DEFAULTS, known=False)
+        self.assertIn("unknown setting", error)
+        self.assertEqual((stored, out), (self.DEFAULTS, ""))
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ more defects in the same failure path:
   Any failure rolls the UPDATE back and raises. The lock re-check stays on the revert path only.
 - In memory an unknown deployment id is refused, not inserted.
 - When finalization fails, the four engines answer `RECOVERY_REQUIRED` with disposition `FINALIZATION_FAILED`, and the
-  three non-DDL engines now say `success: false`. The row stays `PREPARED` (non-DDL) or is marked `RECOVERY_REQUIRED`
+  three non-DDL engines now say `success: false` (the single-field engine returns no `success` key; its RPC sets it). The row stays `PREPARED` (non-DDL) or is marked `RECOVERY_REQUIRED`
   (single field); both block the target. `update_deployment_status` raises and leaves the stored row as it was.
 
 **CE-SEC-016 set to done.** PR #541 merged on 2026-12-07. Eldon's approval (2026-12-07, head `93c33cd4`) says "No Blocker,
@@ -48,9 +48,11 @@ it out of this PR, but add it to CE-SEC-021 or a new row so it is not lost." Bot
 - `sec004_isolation_probe.py` was not run (it needs `frappe`).
 
 ## Limits
-- A commit that raises after the server applied it stays ambiguous on the non-DDL engines: the caller is told
-  `RECOVERY_REQUIRED`, while the row may say `APPLIED`.
-- `mark_recovery_required` stays best effort, without a read-back. If it fails, the `PREPARED` row is the hold.
+- A commit that raises after the server applied it stays ambiguous on all four engines: the caller is told
+  `RECOVERY_REQUIRED`, while the row can say `APPLIED` and the target is then not held. On the single-field engine this
+  needs the connection to be lost too, so that the recovery mark cannot run. A retry with the same key then replays
+  `APPLIED`. The change did take effect in this case; nothing unsaved is reported as applied.
+- `mark_recovery_required` stays best effort, without a read-back. The `PREPARED` row is the hold only when the commit did not apply.
 - If the deployment row itself is gone there is nothing to hold; the caller is still told `RECOVERY_REQUIRED`.
 
 ## Files touched
@@ -71,3 +73,6 @@ CE-SEC-021 stays `doing`: restoring the earlier property setter, and the operato
 
 ## Coordinator note (coordinator 190, Claude Opus 5.5)
 The count in `test_every_audit_statement_is_restricted_to_main_rows` is changed from 5 to 6 in this PR. The sixth statement is the read-back, and the loop checks it like the other five. The file was run again after the edit; the result is in the PR description.
+
+## Coordinator note 2 (coordinator 191, Claude Opus 5.5)
+Round 1 and the RULES 42 review (Claude Sonnet 5.5) passed at `9562e4ab` with 1 Low and 1 Nit, both about wording. The limits and the `success` line above are corrected; no code or test changed.

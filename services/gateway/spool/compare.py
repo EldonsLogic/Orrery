@@ -1,6 +1,6 @@
 """PLT-028 slice 1: section 4.7 snapshot comparison as a pure function.
 
-Used by recovery step 5 and by PLT-032 before each acknowledgement; neither caller is built in slice 1.
+Used by recovery step 5 (`store.py`) and by PLT-032 before each acknowledgement, which is not built.
 Any case the table does not cover is a mismatch (fail closed).
 """
 from __future__ import annotations
@@ -26,12 +26,15 @@ class LocalSnapshot:
 
 @dataclass(frozen=True)
 class StoreCheckpoint:
-    """The store checkpoint for `(instance, stream)`: watermark and head."""
+    """The store checkpoint for `(instance, stream)`: watermark and head. Step 5 requires the last two fields and
+    refuses a checkpoint of another instance or stream; `compare_snapshot` does not look at them."""
 
     wm_seq: int
     wm_chain: bytes
     head_seq: int
     head_chain: bytes
+    instance_id: str | None = None
+    stream: str | None = None
 
 
 def _eq(a: bytes | None, b: bytes | None) -> bool:

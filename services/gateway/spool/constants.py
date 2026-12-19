@@ -121,6 +121,7 @@ OUTCOME_STATUS_RANGE = (100, 599)
 OUTCOME_LATENCY_MS_MAX = 2**31 - 1
 OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlation": 256}
 KEY_ID_MAX_BYTES = 64
+INSTANCE_ID_MAX_BYTES = 64  # provisional: the spec gives no bound. A longer id can make an aggregate too large
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1

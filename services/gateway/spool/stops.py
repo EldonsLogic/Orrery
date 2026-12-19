@@ -19,13 +19,15 @@ class WriteStops:
 
     @property
     def ready(self) -> bool:
-        """False too while a marker could not be written (6.5, N8)."""
-        return self.state == STATE_SERVING and not self._ledger.unwritten_markers
+        """False: a local-volume failure, or a marker that could not be written (6.5, N8). In the `tenant` file it
+        means the instance refuses everything. A missing key does not clear it: that stops write-through only, and
+        sign-in, reads and ordinary records are served and counted (4.4 step 4, 4.8, A3)."""
+        return self.state in (STATE_SERVING, STATE_KEY_MISSING) and not self._ledger.unwritten_markers
 
     @property
     def writes_ready(self) -> bool:
-        """4.8: cleared while any reason holds. Per file: the wiring must ask both files."""
-        return self.ready and not self._ledger.stop_reasons
+        """4.8: cleared while any reason holds, `key_missing` included. Per file: the wiring must ask both files."""
+        return self.ready and self.state == STATE_SERVING and not self._ledger.stop_reasons
 
     def stop_reasons(self) -> tuple[str, ...]:
         """6.6: the 4.8 reasons that hold now."""

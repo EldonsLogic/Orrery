@@ -3,7 +3,8 @@
 Standalone: not wired into `gateway.edge`; the PLT-024 audit sink and its refusals are unchanged. Before it is wired
 (README.md has the detail of each): recovery step 5; Q-910 and Q-911; the calls that conditions 3 to 8 and 10
 name; the WAL size against the `preauth` cap (9); TX5, TX10, TX11, recovery step 7 and the other parts of condition 11;
-the file cap after pruning (12).
+the file cap after pruning (12); and the spec owner's answers on one tenant filling the buffer (13), an ordinary record
+over 4,096 bytes (14) and the volume floor of TX9 (15).
 """
 from .compare import LocalSnapshot, StoreCheckpoint, compare_snapshot
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, lp, open_row_mac

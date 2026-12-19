@@ -28,7 +28,13 @@ class AggregateLoop:
         """One TX4 per tenant with a count not yet written. S counts go only into the platform's (`tenant_id = ''`),
         with the sources that have the most; `preauth` writes one aggregate for everything (4.6). If TX4 is refused,
         the counts stay and that tenant's window keeps its start. A crash loses what is not written (9).
+
+        One call at a time: two would both write the same counts. Never call it with the writer lock held.
         """
+        with self._aggregates_lock:
+            self._write_pending_aggregates()
+
+    def _write_pending_aggregates(self) -> None:
         ledger = self._ledger
         with ledger.mutex:
             end = self._clock()

@@ -36,13 +36,13 @@ WAIT = 30  # a bound for a broken build only: every wait below ends on an event
 class Case(slice2b.Case):
     def start(self, *a, **kw) -> SpoolFile:
         s = super().start(*a, **kw)
-        if s.ready:
+        if s.state == "serving":
             s.flush_batch()  # the guard's first reading, as `start_flusher` takes it
         return s
 
     def preauth(self, *a, **kw) -> SpoolFile:
         s = super().preauth(*a, **kw)
-        if s.ready:
+        if s.state == "serving":
             s.flush_batch()
         return s
 

@@ -21,7 +21,7 @@ import urllib.parse
 import uuid
 
 from .constants import (
-    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, KEY_ID_MAX_BYTES,
+    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES, KEY_ID_MAX_BYTES,
     LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
     PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
@@ -31,7 +31,7 @@ from .constants import (
 from .admission import PhysicalGuard, admit
 from .aggregates import AggregateLoop
 from .buffer import BufferWrites
-from .crypto import KeyProvider, KeyRing, KeyUnavailable, chain_next, open_row_mac
+from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, open_row_mac
 from .ledger import FifoLock, Ledger
 from .recovery import (
     VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
@@ -81,9 +81,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         self._source_key: bytes | None = None
         self._unrecorded_paged_at: int | None = None
         self._aggregated_at = time.monotonic()
+        self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
         self._marker_tried_at = 0.0
-        self.guard_refusal: str | None = None  # condition 10: why path R, the strictest floor, is refused now
+        self.guard_refusal: str | None = None  # condition 10: why path R, the first to be refused, is refused now
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
@@ -113,6 +114,12 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
             raise SpoolStartRefused(f"unknown stream {stream!r}")
         if not isinstance(instance_id, str) or not instance_id:
             raise SpoolStartRefused("instance_id is required")
+        try:  # it is in every body, so it is measured as it is written there
+            id_bytes = len(canonical_body([instance_id])) - 4
+        except ValueError as exc:  # a lone surrogate
+            raise SpoolStartRefused("instance_id is not valid text") from exc
+        if id_bytes > INSTANCE_ID_MAX_BYTES:
+            raise SpoolStartRefused(f"instance_id is over {INSTANCE_ID_MAX_BYTES} encoded bytes")
 
         self = cls()
         self.directory = os.fspath(directory)
@@ -259,15 +266,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
     def _step4(self) -> None:
         try:
             result = verify_file(self._conn, self._ring, self.instance_id, self.stream)
-        except sqlite3.Error as exc:  # 7.3: CORRUPT or NOTADB; anything else is a local-volume failure (#789 L17)
-            name = getattr(exc, "sqlite_errorname", "") or type(exc).__name__
-            if is_corrupt(exc):
-                self._stop_writer(STATE_CORRUPT, f"step4:{name}")
-            else:
-                self._fail_closed(f"step4:{name}")
-            return
-        except Exception as exc:  # noqa: BLE001 - any other error in step 4 is a local-volume failure (#789 L17)
-            self._fail_closed(f"step4:{type(exc).__name__}")
+        except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17)
+            self._start_failed("step4", exc)
             return
         if result.status == VERIFY_FAILED:
             self._fail_closed(result.reason)
@@ -291,6 +291,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         self._open_ids = result.open_audit_ids
         self._ledger.units.update(result.usage)  # the mirror starts as the recomputed usage (5.2 step 1)
 
+    def _start_failed(self, step: str, exc: Exception) -> None:
+        """7.3: CORRUPT or NOTADB makes the file corrupt; any other error is a local-volume failure (#789 L17)."""
+        name = getattr(exc, "sqlite_errorname", "") or type(exc).__name__
+        if is_corrupt(exc):
+            self._stop_writer(STATE_CORRUPT, f"{step}:{name}")
+        else:
+            self._fail_closed(f"{step}:{name}")
+
     def _step6(self) -> None:
         for audit_id in self._open_ids:  # in seq order
             try:
@@ -304,7 +312,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
         self._open_ids, self._ledger.unclosed = (), 0
-        self._source_key = self._ring.derived(self._head(self._conn)[2])[1]
+        try:  # step 4 loaded the active key, so only the read can fail
+            self._source_key = self._ring.derived(self._head(self._conn)[2])[1]
+        except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17)
+            self._start_failed("source_key", exc)
+            return
         # Steps 5 and 7 (store comparison and reconcile) are slice 2: nothing is forwarded in slice 1.
         self._set_state(STATE_SERVING, "")
 

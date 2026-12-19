@@ -24,7 +24,9 @@ import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b2 as slice2b2  # noqa: E402
 
-from gateway.spool import AdmissionRefused, RecordRefused, SpoolFile, SpoolFull  # noqa: E402
+from gateway.spool import (  # noqa: E402
+    AdmissionRefused, RecordRefused, SpoolFile, SpoolFull, SpoolNotServing, SpoolStartRefused, rotate_keys,
+)
 from gateway.spool import admission, aggregates, security, stops  # noqa: E402
 
 FIELDS, ROUTE, TS, MIB, OK, WAIT = base.INTENT_FIELDS, slice2a.ROUTE, base.TS, 1024**2, {"status": 200}, slice2b2.WAIT
@@ -275,6 +277,17 @@ class CallerContractTests(Case):
         send.assert_called_once_with(CODE)
         self.assertEqual(s.refusal_counts()[("t1", "S", "not_serving")], 1)
         self.assertEqual([e for e, _ in s.pages].count("security_refusal_unrecorded"), 1)
+
+    def test_an_error_in_the_digest_or_the_count_cannot_stop_the_refusal(self) -> None:
+        """#870 review L4: `str()` of a huge integer raises, and `send` was then never called."""
+        s = self.start()
+        self.check(s, "record_refused", {"token_id": 10**5_000})
+        self.assertEqual(list(s._ledger.sources), [("t1", "unknown")])
+        self.now += 60 * SECOND
+        sent, pages = [], len(s.pages)
+        with mock.patch.object(s._ledger, "count", side_effect=ValueError("a bug")), self.assertRaises(ValueError):
+            s.record_security_refusal("z", "t1", "no_such_code", {}, sent.append)
+        self.assertEqual((sent, [e for e, _ in s.pages[pages:]]), (["no_such_code"], ["security_refusal_unrecorded"]))
 
     def test_key_missing_counts_without_a_digest(self) -> None:
         self.start().close()
@@ -533,6 +546,103 @@ class AggregateTests(Case):
             s._run_flusher()
         self.assertEqual([round(at) for at in written], [1_060, 1_120])
 
+    def flusher_ticks(self, s: SpoolFile, ticks: int, seconds: float) -> None:
+        """Run the flusher loop on this thread for `ticks` ticks, each `seconds` after the last."""
+        now = [s._aggregated_at]
+        left = iter(range(ticks))
+
+        def wait(*_) -> bool:
+            now[0] += seconds
+            s._guard._read_at = None
+            return next(left, None) is not None
+
+        s._flusher_wait = wait
+        with mock.patch.object(aggregates, "_monotonic", lambda: now[0]):
+            s._run_flusher()
+
+    def test_they_are_written_while_the_flush_fails(self) -> None:
+        """#870 review M1 (5.2 step 5): between the floors of R (64 MiB) and G (16 MiB) TX9 refuses and TX4 does not."""
+        s = self.start()
+        self.assertIs(self.put(s, "waiting"), True)
+        s._ledger.refused[("t1", "R", "tenant_limit")] += 2
+        s.record_security_refusal("x", "t1", "no_such_code", {"token_id": "a"}, lambda c: None)
+        for free, written in ((16 * MIB - 1, 0), (16 * MIB, 2), (64 * MIB - 1, 2)):
+            with self.subTest(free=free), mock.patch.object(admission, "_measure", return_value=(0, free)):
+                self.flusher_ticks(s, 1, 60)
+                self.assertEqual(len(self.aggregates()), written)
+                self.assertEqual(len(s._ledger.buffer), 1)
+        self.assertEqual([(b["tenant_id"], b["counts"]) for b in self.aggregates()],
+                         [("", {"S": {"record_refused": 1}, "G": {"volume_floor": 1}}),
+                          ("t1", {"R": {"tenant_limit": 2}, "G": {"volume_floor": 1}})])
+        self.flusher_ticks(s, 1, 0)
+        self.assertEqual((s.ready, self.ids()[-1], len(s._ledger.buffer)), (True, "waiting", 0))
+
+    def test_an_error_in_the_aggregates_leaves_the_flusher_running(self) -> None:
+        """Their error is paged under its own name, and is not taken for a failing flush."""
+        s = self.start()
+        pages = len(s.pages)
+        with mock.patch.object(s, "write_aggregates", side_effect=ValueError("a bug")) as write:
+            self.flusher_ticks(s, 2, 60)
+        self.assertEqual(write.call_count, 2)
+        self.assertEqual([e for e, _ in s.pages[pages:]], ["aggregates_failing"] * 2)
+        s._ledger.refused[("t1", "R", "stopping")] += 1
+        broken = slice2a._FailingConn(s._conn, "COMMIT", slice2a.IOERR)
+        s._hook = lambda point: setattr(s, "_conn", broken) if point == "tx9.after_commit" else None
+        self.flusher_ticks(s, 5, 60)  # TX4 fails the file closed; the next flush finds that and ends the loop
+        self.assertEqual((s.state, s.reason), ("failed_closed", "tx4_commit_io_error"))
+        self.assertEqual([e for e, _ in s.pages[pages:]], ["aggregates_failing"] * 2 + ["failed_closed"])
+
+    def test_two_calls_at_once_write_each_count_once(self) -> None:
+        """#870 review L5: the second call starts while the first is inside its TX4."""
+        s = self.start()
+        s._ledger.refused[("t1", "R", "stopping")] += 3
+        waiting, threads = self.watch_queue(s), []  # the second call queues for the writer lock, or for its own
+
+        class Lock:
+            lock = threading.Lock()
+
+            def __enter__(self) -> None:
+                if self.lock.locked():
+                    waiting.release()
+                self.lock.acquire()
+
+            def __exit__(self, *_) -> None:
+                self.lock.release()
+
+        s._aggregates_lock = Lock()
+
+        def hook(point: str) -> None:
+            if point == "tx4.before_commit" and not threads:
+                threads.append(self.thread(s.write_aggregates))
+                self.assertTrue(waiting.acquire(timeout=WAIT))
+
+        s._hook = hook
+        s.write_aggregates()
+        self.join(*threads)
+        self.assertEqual([b["counts"] for b in self.aggregates()], [{"R": {"stopping": 3}}])
+        s._ledger.refused[("t1", "R", "stopping")] += 1
+        s.write_aggregates()
+        self.assertEqual(self.aggregates()[-1]["counts"], {"R": {"stopping": 1}})
+
+    def test_the_fullest_platform_aggregate_fits_with_the_longest_ids(self) -> None:
+        """#870 review L8: every reason of every path, 16 sources, and 64-byte instance, key and tenant ids."""
+        s = self.start(base.FakeKeys(current="k" * 64), stream="preauth", instance_id="i" * 64)
+        guard = ("guard_unreadable", "file_cap", "volume_floor")
+        reasons = {"S": (*guard, "source_rate", "file_rate", "file_limit", "key_missing", "not_serving", "guard",
+                         "disk_full", "record_refused", "write_error"),
+                   "R": (*guard, "buffer_full", "file_limit", "key_missing", "not_serving", "stopping",
+                         "body_too_large", "record_refused", "preauth_unrecorded"),
+                   "G": (*guard, "file_limit", "tenant_limit"), "K": (*guard, "file_limit")}
+        for path, names in reasons.items():
+            for name in names:
+                s._ledger.refused[("t" * 64, path, name)] = 10**9
+        for i in range(17):
+            s._ledger.sources[("t" * 64, f"{i:064}")] = 10**9
+        s.write_aggregates()
+        body, = self.aggregates("preauth")
+        self.assertEqual({p: set(r) for p, r in body["counts"].items()}, {p: set(r) for p, r in reasons.items()})
+        self.assertEqual(len(body["sources"]), 16)
+
 
 class StopTests(Case):
     """4.8, 6.5 and N8; GLB-T97 without the exits, which come with step 7."""
@@ -590,6 +700,43 @@ class StopTests(Case):
         s.close()
         s = self.start(base.FakeKeys(unloadable=("k1",)))
         self.assertEqual((s.writes_ready, s.stop_reasons()), (False, ("key_missing",)))
+
+    def test_key_missing_stops_write_through_only(self) -> None:
+        """#870 review M2 (4.8, A3, GLB-T97): the instance stays ready on either file, so sign-in, reads and
+        ordinary records are served and counted; a local-volume failure is what makes it not ready."""
+        for start in (self.start, self.preauth):
+            start().close()
+            s = start(base.FakeKeys(unloadable=("k1",)))
+            with self.subTest(stream=s.stream):
+                self.assertEqual((s.state, s.ready, s.writes_ready), ("key_missing", True, False))
+                self.counted(s, "key_missing")
+                if s.stream == "tenant":
+                    for call in (lambda: s.write_intent("w", "t1", FIELDS), lambda: s.begin_read("r", "t1"),
+                                 lambda: s.write_read_outcome("r", "t1", FIELDS, OK)):
+                        with self.assertRaises(SpoolNotServing):
+                            call()
+                s._fail_closed("test")
+                self.assertEqual((s.ready, s.writes_ready), (False, False))
+
+    def test_rotation_needs_serving_files_not_ready_ones(self) -> None:
+        """#870 review L3 (4.5): an unwritten stop marker does not block TX7; a missing key does, before either file
+        is written."""
+        t, p = self.start(), self.preauth()
+        with mock.patch.object(stops.os, "open", side_effect=OSError("read-only")):
+            for s in (t, p):
+                s.stop_write_through("store_mismatch")
+        self.assertEqual((t.ready, p.ready), (False, False))
+        with mock.patch.object(p, "rotate_key", side_effect=SpoolFull("disk")), self.assertRaises(SpoolFull):
+            rotate_keys(t, p, "k2")
+        self.assertIn("preauth kept its key; on k2: ['tenant']", p.pages[-1][1])
+        rotate_keys(t, p, "k2")
+        self.assertEqual((t.active_key_id(), p.active_key_id()), ("k2", "k2"))
+        p.close()
+        p = self.preauth(base.FakeKeys(unloadable=("k1", "k2")))
+        self.assertEqual((p.state, p.ready), ("key_missing", True))
+        with self.assertRaises(SpoolNotServing):
+            rotate_keys(t, p, "k3")
+        self.assertEqual((t.active_key_id(), p.active_key_id()), ("k2", "k2"))
 
     def test_marker_that_cannot_be_written_is_retried_every_5_seconds(self) -> None:
         """6.5: not ready and paged until it is durable, then ready but still stopped."""
@@ -652,6 +799,33 @@ class StopTests(Case):
         s.write_intent("first", "t1", FIELDS)
         self.join(*threads)
         self.assertEqual((errors, self.ids()), (["write_through_stopped"], ["first"]))
+
+
+class StartTests(Case):
+    def test_an_error_reading_the_source_key_never_escapes_start(self) -> None:
+        """#870 review L7, the #789 L17 convention."""
+        corrupt = sqlite3.DatabaseError("malformed")
+        corrupt.sqlite_errorcode, corrupt.sqlite_errorname = sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT"
+        for error, state, reason in ((slice2a.IOERR, "failed_closed", "source_key:SQLITE_IOERR"),
+                                     (ValueError("a bug"), "failed_closed", "source_key:ValueError"),
+                                     (corrupt, "corrupt", "source_key:SQLITE_CORRUPT")):
+            with self.subTest(reason=reason):
+                with mock.patch.object(SpoolFile, "_head", side_effect=error):
+                    s = self.start()
+                self.assertEqual((s.state, s.ready), (state, False))
+                self.assertTrue(s.reason.startswith(reason), s.reason)
+                self.assertEqual(os.path.exists(self.db + ".failed"), state == "failed_closed")
+                s.close()
+                for name in os.listdir(self.dir):
+                    os.unlink(os.path.join(self.dir, name))
+
+    def test_instance_id_is_bounded_before_any_file_exists(self) -> None:
+        """#870 review L8: it is in every body, so a long one would keep the platform aggregate from being written."""
+        for bad in ("i" * 65, "é" * 33, '"' * 33, "\ud800", "", None):
+            with self.subTest(bad=ascii(bad)[:12]), self.assertRaises(SpoolStartRefused):
+                self.start(instance_id=bad)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertTrue(self.start(instance_id="i" * 64).ready)
 
 
 class FloorTests(Case):

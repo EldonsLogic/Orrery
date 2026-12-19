@@ -223,7 +223,7 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
     if not key_id_ok(new_key_id):
         raise RecordRefused("the new key id is empty, not text or too long")
     for spool in (tenant, preauth):
-        if not spool.ready:
+        if spool.state != STATE_SERVING:  # not `ready`: a missing key is ready, an unwritten stop marker is not
             raise SpoolNotServing(f"{spool.stream} spool is {spool.state}")
         try:
             spool._ring.fresh(new_key_id)
@@ -238,7 +238,7 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
             spool.rotate_key(new_key_id)
         except Exception as exc:
             rotated = [s.stream for s in (tenant, preauth) if _on_key(s, new_key_id)]
-            if not spool.ready:
+            if spool.state != STATE_SERVING:
                 state = "key state unknown"
             elif _on_key(spool, new_key_id):
                 state = f"is on {new_key_id}"
@@ -251,6 +251,6 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
 def _on_key(spool: Any, key_id: str) -> bool:
     """Never raises: a file whose key cannot be read counts as not on `key_id` (#814 item 6)."""
     try:
-        return bool(spool.ready and spool.active_key_id() == key_id)
+        return spool.state == STATE_SERVING and spool.active_key_id() == key_id
     except Exception:  # noqa: BLE001 - only builds the page text
         return False

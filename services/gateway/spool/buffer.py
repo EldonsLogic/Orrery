@@ -124,7 +124,7 @@ class BufferWrites:
         try:
             flushed = self._transaction("tx9", tx9)
         finally:
-            if self.guard_refusal != before:  # condition 10: path R has the highest floor, so it refuses first
+            if self.guard_refusal != before:  # condition 10: no other path refuses on the guard while R does not
                 self._page("guard_refusing" if self.guard_refusal else "guard_recovered",
                            f"{self.stream}: {self.guard_refusal or before}")
         for audit_id in duplicates:
@@ -153,7 +153,6 @@ class BufferWrites:
             self._retry_markers()
             try:
                 self.flush_batch()
-                self._write_due_aggregates()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer
                 if not self._ledger.unwritten_markers:
                     return
@@ -165,6 +164,13 @@ class BufferWrites:
                 failing = True
             else:
                 delay, failing = FLUSH_INTERVAL_SECONDS, False
+            # Also after a failed flush: TX4 has a lower floor than TX9 (5.3), and a crash loses unwritten counts.
+            try:
+                self._write_due_aggregates()
+            except SpoolNotServing:  # the next flush finds it
+                pass
+            except Exception as exc:  # noqa: BLE001 - the counts stay; tried again after 60 s
+                self._page("aggregates_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
 
     def _flusher_wait(self, delay: float, failing: bool) -> bool:
         """False: stop. A full batch ends the wait early, except during the backoff."""

@@ -71,19 +71,22 @@ class SecurityRefusals:
         written. `send` gets the request's own code in every case, never 503 or 429, and is called exactly once.
 
         False: not recorded; counted once for the platform aggregate, and `security_refusal_unrecorded` pages at most
-        once per minute for this file.
+        once per minute for this file. An error in the counting itself is raised, but only after `send` and the page.
         """
         try:
             self.write_security_refusal(audit_id, tenant_id, code, fields, peer=peer)
         except Exception as exc:  # noqa: BLE001 - whatever happened to the record, the refusal goes out
-            if not getattr(exc, "counted", False):
-                source = self._security_source(tenant_id, fields, peer)
-                with self._ledger.mutex:
-                    self._ledger.count(_counted_tenant(tenant_id), "S", _unrecorded_reason(exc, self.state), source)
             try:
-                send(code)
-            finally:  # a requester who hangs up cannot suppress the page
-                self._page_unrecorded(exc)
+                if not getattr(exc, "counted", False):
+                    source = self._security_source(tenant_id, fields, peer)
+                    with self._ledger.mutex:
+                        self._ledger.count(
+                            _counted_tenant(tenant_id), "S", _unrecorded_reason(exc, self.state), source)
+            finally:
+                try:
+                    send(code)
+                finally:  # a requester who hangs up cannot suppress the page
+                    self._page_unrecorded(exc)
             return False
         send(code)
         return True
@@ -142,7 +145,10 @@ class SecurityRefusals:
             parts = ("peer", peer_group(peer))
         else:
             token = fields.get("token_id") if isinstance(fields, Mapping) else None
-            parts = ("token", str(tenant_id), str(token))
+            try:
+                parts = ("token", str(tenant_id), str(token))
+            except Exception:  # noqa: BLE001 - `str()` of a huge integer raises; the refusal still has to be counted
+                return "unknown"
         message = b"".join(lp(part.encode("utf-8", "replace")) for part in (SOURCE_MAC_TAG, *parts))
         return hmac.new(self._source_key, message, hashlib.sha256).hexdigest()
 

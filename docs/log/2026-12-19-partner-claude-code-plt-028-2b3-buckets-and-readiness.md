@@ -37,6 +37,22 @@ PLT-028 slice 2b-3: the gateway audit spool limits security refusals before they
 ## Advisor
 Before the approach: answered and followed (the reserve is taken on the mirror before the lock; integer time). Before done: it found that an unchecked `tenant_id` became a counter key and could stop the platform aggregate for good. Reproduced with a failing test, then fixed: such a refusal is counted under the platform.
 
+## Fix round 1 (review of #870 at 54b3d5ac by Claude Sonnet 5.5; same builder model)
+- M1: the 60 s aggregate step runs also when TX9 raises. An unexpected error in it pages `aggregates_failing`.
+- M2: `ready` stays true under `key_missing`; only `writes_ready` clears. README condition 7 says what must still be served.
+- L3: key rotation asks for the serving state, not `ready`.
+- L4: the digest and the count are under the `finally` of `send`; a digest that cannot be made counts under the source `unknown`.
+- L5: `write_aggregates` runs one call at a time, under its own lock.
+- L6: README condition 10 says that only `volume_floor` warns early.
+- L7: an error in the source-key read at start fails the file closed, or makes it corrupt, as step 4 does.
+- L8: start refuses an `instance_id` over 64 encoded bytes. The number is provisional; the spec gives none.
+- Both Info points: `__init__.py` lists conditions 13 to 15, and condition 4 asks the listener to bound the request size.
+- Each new test for M1, M2, L3, L4, L5, L7 and L8 was first run on the old code and failed there, except the size check of the fullest aggregate, which only confirms the bound.
+- Tests: the six `test_plt_028_*` suites, 213 passed (204 before, 9 new). 18 single changes to the new code: all caught; the first run left one survivor, and its test was strengthened.
+- The fullest platform aggregate in that size check (64-byte instance, key and tenant ids, every reason at 10^9) is 4,074 of 4,096 bytes, so larger counts could still pass the limit.
+- `test_plt_028_audit_spool_slice2b2.py`: the two start helpers take the guard's first reading only for a serving file, because a file with a missing key is now `ready`.
+- Advisor: two calls in this round, before the approach and before done; both followed.
+
 ## Files touched
 - `services/gateway/spool/`: `security.py`, `aggregates.py`, `stops.py` (new), `admission.py`, `buffer.py`, `constants.py`, `errors.py`, `ledger.py`, `spool.py`, `writes.py`, `__init__.py`, `README.md`
 - `services/gateway/tests/`: `test_plt_028_audit_spool_slice2b3.py` (new), `test_plt_028_audit_spool.py`, `test_plt_028_audit_spool_slice2b.py`, `test_plt_028_audit_spool_slice2b2.py`

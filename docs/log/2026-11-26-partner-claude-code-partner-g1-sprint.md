@@ -1287,3 +1287,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #860: checks and real-bench run green at 9f5f18da; Eldon asked for approval and line-by-line.
 - ERP-028 slice S2: ADR-0137 (Proposed), runtime component activation, written by Claude Opus 5.5; PR opening next. ADR numbers: #879 keeps 0136, ERP-028 takes 0137, PLT-011 takes 0138.
 - Coordinator 206 passed the soft context limit and hands over to 207.
+- Coordinator 207 (Claude Opus 5.5, advisor Opus 5.5) took over at 20:57Z. Test runs that do not measure timing now run side by side on a shared lock; timing tests still run alone. No check was dropped.
+- Round 1 posted on Eldon's PRs: #881 APPROVE at c2230664 (Claude Opus 5.5, four Low, security view PASS), #879 APPROVE at ae64f4c1 (Claude Haiku 5.5, two Medium, eight Low), #880 APPROVE at 39db98aa (Claude Haiku 5.5, two Medium, three Low). #882 is still running. The #879 approval is not the partner's approval of ADR-0136: that question went to the partner at ~21:05Z and is open.
+- #877 (ERP-022) round 1 by Claude Sonnet 5.5: no Blocker, High or Medium, seven Low, RULES 42 PASS. main is merged locally; Claude Opus 5.5 fixes five of the Lows.
+- #883 opened at a1abee39 (ERP-028 slice S2, ADR-0137, Proposed). Round 1 with RULES 42 delegated to Claude Sonnet 5.5.
+- CMP-025 exports and cross-links built by Claude Sonnet 5.5 (188 tests pass); section 8 of the fiscal-year spec updated in the same change at the coordinator's request. PR opening next.

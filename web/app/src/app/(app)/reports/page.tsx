@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { fakePort } from '../../../reports/fixture';
+import { createDemoReportsPort } from '../../../reports/demoPort';
 import { createHttpReportsPort } from '../../../reports/httpPort';
+import { liveServices } from '../../../lib/live';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
@@ -12,7 +14,7 @@ import styles from '../../../components/reports/Reports.module.css';
 import type { PeriodOption } from '../../../reports/types';
 import { Alert } from '../../../ui';
 
-// WEB-006: sample data unless the live flag is set. The view is rebuilt for every tenant, role set and session.
+// WEB-006: sample data unless the live flag is set; with the demo host's address too, the figures come from that host. The view is rebuilt for every tenant, role set and session.
 export default function ReportsPage() {
   const { session } = useSession();
   if (session.status !== 'ready') return null;
@@ -35,7 +37,8 @@ function SamplePage({ claims }: { claims: SessionClaims }) {
 
 function LivePage() {
   const t = useTranslations('reports');
-  const { port, denied } = useListDenied(createHttpReportsPort);
+  const live = liveServices();
+  const { port, denied } = useListDenied(() => (live ? createDemoReportsPort(live) : createHttpReportsPort()));
   // After mount: the page is prerendered, and the month list must be the browser's, not the build's.
   const [periods, setPeriods] = useState<ReadonlyArray<PeriodOption>>();
   useEffect(() => setPeriods(recentPeriods(new Date())), []);
@@ -49,5 +52,5 @@ function LivePage() {
       </section>
     );
   }
-  return periods ? <ReportsView port={port} periods={periods} /> : null;
+  return periods ? <ReportsView port={port} periods={periods} notice={live ? t('sampleNotice') : undefined} /> : null;
 }

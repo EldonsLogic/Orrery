@@ -91,6 +91,42 @@ describe('a refused list', () => {
   }
 });
 
+describe('reports in the local demo', () => {
+  const demo = (token: string) => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_DATA', '1');
+    vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');
+    vi.stubEnv('NEXT_PUBLIC_DEMO_TOKEN', token);
+  };
+
+  it('reads the demo host with the demo token and no cookie', async () => {
+    demo('demo-token');
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => json({ reports: fixtureDefinitions }));
+    vi.stubGlobal('fetch', fetch);
+    await mount(<ReportsPage />);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:8766/v1/reports');
+    expect(init).toMatchObject({ credentials: 'omit', headers: { authorization: 'Bearer demo-token' } });
+    expect(host!.textContent).toContain(reportMessages.en.sampleNotice);
+  });
+
+  it('shows an error, never sample data, when the host fails', async () => {
+    demo('demo-token');
+    vi.stubGlobal('fetch', vi.fn(async () => json({}, 500)));
+    await mount(<ReportsPage />);
+    expect(host!.textContent).toContain(reportMessages.en.list.error);
+    expect(host!.textContent).not.toContain('Owner dashboard');
+  });
+
+  it('sends nothing without a token', async () => {
+    demo('');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await mount(<ReportsPage />);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(host!.textContent).toContain(reportMessages.en.list.error);
+  });
+});
+
 /** The old tenant's lists answer, its figures are held back, and nothing answers after the switch. */
 function heldFetch(list: unknown) {
   let switched = false;

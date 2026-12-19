@@ -107,7 +107,7 @@ _NO_CONSTRAINT = SimpleNamespace(unique=0, search_index=0)
 
 # Eldon F4 on ERP-046: the step kinds `execute_step` has a branch for. A kind outside this list and the next one is
 # refused before a session opens, and the engine adapter refuses it at plan, so it can never report `applied`.
-# BPL-050 adds the option and reorder branches.
+# BPL-050 slice 2a adds the option branches (ENGINE_OPTION_KINDS, dev and test only); `field.reorder` has none yet.
 ENGINE_STEP_KINDS = frozenset({
     "settings.set", "location.upsert", "location.disable", "entity.add", "entity.quarantine",
     "field.add", "field.set_property", "field.quarantine", "relation.add", "relation.set_property", "relation.quarantine",
@@ -123,11 +123,34 @@ ENGINE_NO_WRITE_KINDS = frozenset({
 })
 
 
+# BPL-050 slice 2a: the option kinds write the field's options on the engine (read, change by `value`, write back as one
+# property setter). Until slice 2b's bench proof they run only outside production, like the no-write kinds above, so
+# no production site changes behaviour. `field.reorder` still has no engine write and stays refused everywhere.
+ENGINE_OPTION_KINDS = frozenset({"option.add", "option.quarantine", "option.reorder"})
+_OPTION_VALUE_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")  # contracts/blueprint.schema.json `$defs/id`, used in full
+
+
+def option_lists_without_reorder(steps: Any) -> set[str] | None:
+    """BPL-050 slice 2a: the option lists (field pointers) holding an `option.add` that no later `option.reorder` of the
+    same list follows. The engine cannot put a restored option back at its former index, so such an add is refused on
+    the engine. None when the steps cannot be read (callers fail closed)."""
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        return None
+    lists: set[str] = set()
+    for i, step in enumerate(steps):
+        if step.get("kind") != "option.add":
+            continue
+        listed = str(step.get("pointer") or "").rsplit("/", 1)[0]
+        if not any(s.get("kind") == "option.reorder" and s.get("pointer") == listed for s in steps[i + 1:]):
+            lists.add(listed)
+    return lists
+
+
 def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
-    """Whether the engine backend runs `kind`; the no-write kinds only outside production (Eldon's lock)."""
+    """Whether the engine backend runs `kind`; the no-write and option kinds only outside production (Eldon's lock)."""
     if not isinstance(kind, str):
         return False
-    return kind in ENGINE_STEP_KINDS or (production is False and kind in ENGINE_NO_WRITE_KINDS)
+    return kind in ENGINE_STEP_KINDS or (production is False and (kind in ENGINE_NO_WRITE_KINDS or kind in ENGINE_OPTION_KINDS))
 
 
 class FrappeBackendError(Exception):
@@ -844,6 +867,9 @@ class FrappeRuntimeBackend:
                         unset=not has_after,
                     )
 
+                elif kind in ENGINE_OPTION_KINDS and getattr(self, "_production", True) is False:
+                    self._write_options(f, dep, tenant_id, kind, segs, params)  # dev and test only until slice 2b
+
                 elif kind in ENGINE_NO_WRITE_KINDS and getattr(self, "_production", True) is False:
                     pass  # dev and test only (Eldon's lock, see ENGINE_NO_WRITE_KINDS): no engine write
 
@@ -856,6 +882,64 @@ class FrappeRuntimeBackend:
                     except Exception:
                         pass
                 raise
+
+    def _write_options(
+        self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, kind: str, segs: list[str], params: dict[str, Any]
+    ) -> None:
+        """BPL-050 slice 2a: `option.add`, `option.quarantine` and `option.reorder` on the engine. The engine holds a select
+        field's options as its values joined by newlines, so the step reads them, changes them by `value` (contract 9.3,
+        never by position or an engine id) and writes the whole list back as one property setter. Only a select field
+        this adapter added is changed, never a native one. Every refusal comes before the write. The engine has no
+        quarantine: a quarantined value leaves the list (the adapter keeps the retained copy) and a restore lands last,
+        and the reorder `check_ready` requires puts it back in place. The compiler derives that reorder for a forward
+        add only, not for the restore in the inverse of a single removal, so the engine adapter refuses such a forward
+        at plan (Eldon H1 on #837) until the compiler derives it both ways."""
+        if len(segs) != (5 if kind == "option.reorder" else 6) or segs[0::2][:3] != ["entities", "fields", "options"]:
+            raise self._refuse("definition_conflict")
+        self._refuse_protected_entity(segs[1])  # second line behind plan's `_judge`, as on the field.add path (L2, #837)
+        doctype = entity_to_doctype(segs[1])
+        fieldname = _sanitize_custom_fieldname(segs[3])
+        meta = f.get_meta(doctype)
+        field = meta.get_field(fieldname)
+        if field is None:
+            raise self._refuse("protected_subject" if meta.get_field(segs[3]) is not None else "subject_missing")
+        if getattr(field, "fieldtype", None) != "Select" or not (
+            f.db.exists("Custom Field", {"dt": doctype, "fieldname": fieldname}) or self._adapter_owns_doctype(f, doctype)
+        ):
+            raise self._refuse("protected_subject")
+        raw = getattr(field, "options", None)
+        current = str(raw).split("\n") if raw else []
+        if len(set(current)) != len(current) or not all(_OPTION_VALUE_RE.fullmatch(v) for v in current):
+            raise self._refuse("definition_conflict")  # not a list this adapter wrote: never rewrite it
+        if kind == "option.reorder":
+            order = params.get("order")
+            if not (isinstance(order, list) and all(isinstance(v, str) for v in order) and sorted(order) == sorted(current)):
+                raise self._refuse("definition_conflict")  # exactly the engine's values, each once (9.4 item 6)
+            new = list(order)
+        else:
+            value = segs[5]
+            defn = params.get("definition")
+            if not _OPTION_VALUE_RE.fullmatch(value) or (
+                kind == "option.add" and not (isinstance(defn, dict) and defn.get("value") == value)
+            ):
+                raise self._refuse("definition_conflict")
+            if kind == "option.add":
+                new = current if value in current else [*current, value]  # labels are not stored on the engine
+            else:
+                new = [v for v in current if v != value]
+        if new != current:
+            self._apply_property_setter(dep, tenant_id, doctype, fieldname, "options", "\n".join(new), "Text")
+            dep.clear_doctype_cache(doctype)
+
+    @staticmethod
+    def _check_option_reorders(steps: list[dict[str, Any]]) -> None:
+        """BPL-050 slice 2a: the engine cannot put a restored option back at its former index (the retained copy and its
+        index live in the adapter), so every `option.add` must be followed in the same artifact by an `option.reorder`
+        of its list. The compiler emits that reorder for a forward add since artifact schema 0.2.0 (contract 9.3,
+        derived reorder), but not for the restore in the inverse of a single removal: the engine adapter refuses such
+        a forward at plan (Eldon H1 on #837), and this check stays the second line. Else refused before the first step."""
+        if option_lists_without_reorder(steps) != set():
+            raise FrappeRuntimeBackend._refuse("definition_conflict")
 
     @staticmethod
     def _location_kind(kind: Any) -> str:
@@ -874,6 +958,7 @@ class FrappeRuntimeBackend:
         answer, a location upsert or disable step has no kind the adapter knows, or a warehouse step has no resolvable company. The
         engine turns the refusal into ``failed_clean`` (nothing ran) instead of compensating committed steps."""
         self._check_step_shapes(steps)
+        self._check_option_reorders(steps)
         with self._site_session(tenant_id) as (f, _site_name):
             try:
                 f.db.sql("SELECT 1")

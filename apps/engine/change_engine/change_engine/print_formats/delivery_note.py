@@ -2,14 +2,15 @@
 
 Built like the quotation and purchase order in ``branded_documents``: the same page shell,
 stylesheet, header, party cards, terms and footer. It records goods handed over, so it prints
-quantities only: no prices, tax, totals or QR, and it is not a tax invoice. Price fields in the
-payload are never read.
+quantities and their units only: no prices, tax, totals or QR, and it is not a tax invoice. Price
+fields in the payload are never read. The received-by block (name, signature, date) is always
+blank, to be filled in by hand.
 
 The locked layout spec lives in ``document_layout.DOCUMENT_KINDS`` with every other locked kind, so
 ``verify_locked_layout(html, "delivery_note")`` and ``assert_locked_layout`` cover it.
 ``verify_delivery_note_layout`` stays as a thin delegate.
 
-The title and number labels are UNREVIEWED Arabic (ADR-0033; see ``document_labels``), so outside
+Its own labels are UNREVIEWED Arabic (ADR-0033; see ``document_labels``), so outside
 dev and test every delivery note is refused.
 """
 
@@ -21,6 +22,7 @@ from typing import Any, Mapping
 from .bilingual_tax_invoice import _esc, _fmt_qty, _ltr, _render_party_card
 from .brand_tokens import resolve_document_branding
 from .branded_documents import (
+    _bi,
     _check_party,
     _footer_region,
     _header_region,
@@ -43,6 +45,8 @@ from .document_layout import (
 from .document_reconciliation import _number, in_print_context, snapshot_document
 
 _KIND = "delivery_note"
+# Printed as text: the shared table borders are too faint to write on once on paper.
+_WRITING_LINE = "_" * 30
 
 
 def verify_delivery_note_layout(document_html: str) -> list[str]:
@@ -71,6 +75,33 @@ def _quantities(lines: Any, errors: list[str]) -> list[Decimal]:
     return quantities
 
 
+def _unit_cell(line: Mapping[str, Any]) -> str:
+    """The line's unit of measure, ``unit`` and its Arabic ``unit_ar``; a dash without either."""
+    unit_en = str(line.get("unit") or "").strip()
+    unit_ar = str(line.get("unit_ar") or "").strip()
+    parts = ""
+    if unit_ar and unit_ar != unit_en:
+        parts = f'<span class="cat-ar">{_esc(unit_ar)}</span>'
+    if unit_en:
+        parts += f'<span class="cat-en">{_ltr(unit_en)}</span>'
+    return f'<td class="cat-col">{parts or _ltr("-")}</td>'
+
+
+def _received_by_region() -> str:
+    """Blank name, signature and date rows to fill in by hand; no payload field is read."""
+    line = _ltr(_WRITING_LINE)
+    rows = _meta_rows([
+        (_pair("received_by_name"), "<br/>" + line),
+        (_pair("received_by_signature"), "<br/><br/>" + line),
+        (_pair("received_by_date"), "<br/>" + line),
+    ])
+    return (
+        '<div class="summary-section" data-locked-region="received_by">'
+        f'<div class="bi-row">{_bi("received_by", strong=True)}</div>'
+        f'<table class="meta-table">{rows}</table></div>'
+    )
+
+
 def _lines_region(lines: list[Mapping[str, Any]], quantities: list[Decimal]) -> str:
     rows = []
     for idx, (line, quantity) in enumerate(zip(lines, quantities), start=1):
@@ -85,9 +116,10 @@ def _lines_region(lines: list[Mapping[str, Any]], quantities: list[Decimal]) -> 
             f'<td class="code-col">{_ltr(str(line.get("item_code") or "").strip() or "-")}</td>'
             f'<td class="desc-col">{desc}</td>'
             f'<td class="num-col">{_ltr(_fmt_qty(quantity))}</td>'
+            f"{_unit_cell(line)}"
             "</tr>"
         )
-    head = _lines_head(["line_no", "item_code", "description", "quantity"])
+    head = _lines_head(["line_no", "item_code", "description", "quantity", "unit"])
     return (
         '<table class="lines-table" data-locked-region="lines">'
         f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
@@ -107,7 +139,8 @@ def render_branded_delivery_note_html(
 
     Needs ``delivery_note_id``, ``issue_date``, ``seller``, ``buyer`` and ``lines`` (each with a
     ``description`` and a positive ``quantity``); ``delivery``, ``reference``, ``terms`` and
-    ``notes`` are optional. ``locale`` and ``compliance_profile`` turn on the Hijri issue date
+    ``notes`` are optional, as are each line's ``item_code``, ``description_ar``, ``unit`` and
+    ``unit_ar``. ``locale`` and ``compliance_profile`` turn on the Hijri issue date
     (ERP-019).
     """
     brand = resolve_document_branding(branding, entitlements=entitlements)
@@ -148,6 +181,7 @@ def render_branded_delivery_note_html(
         + f'<div class="delivery-box" data-locked-region="delivery">{delivery_card}</div>'
         + _lines_region(data["lines"], quantities)
         + _terms_region(data)
+        + _received_by_region()
         + _footer_region(brand, note_id)
     )
     document = render_document_shell(

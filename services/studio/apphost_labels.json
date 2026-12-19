@@ -6,7 +6,7 @@
     "options": "Options: {options}",
     "refused": "That answer cannot be used in a draft. Please answer this question again.",
     "refused_name_length": "Use a company name of at most {max} characters.",
-    "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu.",
+    "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu. To read it on the owner approval screen, go to /approval/.",
     "incomplete": "The questions are finished but the draft is missing required answers. Restart the demo host and try again."
   },
   "ar": {
@@ -16,7 +16,7 @@
     "options": "الخيارات: {options}",
     "refused": "لا يمكن استخدام هذه الإجابة في المسودة. أجب عن هذا السؤال مرة أخرى.",
     "refused_name_length": "استخدم اسم شركة لا يزيد على {max} حرفًا.",
-    "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة.",
+    "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة. ولقراءتها في شاشة اعتماد المالك، افتح ‎/approval/‎.",
     "incomplete": "انتهت الأسئلة لكن تنقص المسودة إجابات مطلوبة. أعد تشغيل خادم العرض وحاول مرة أخرى."
   }
 }

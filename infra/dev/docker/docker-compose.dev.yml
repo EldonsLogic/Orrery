@@ -62,6 +62,9 @@ services:
     healthcheck: *redis_healthcheck
 
   engine:
+    extends: # ERP-040: the base image build argument lives in the manifest
+      file: engine-pins.json
+      service: engine
     build:
       context: .
       dockerfile: Dockerfile

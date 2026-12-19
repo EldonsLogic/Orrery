@@ -352,16 +352,19 @@ DOCUMENT_KINDS: dict[str, _Spec] = {
             "terms": _ar("terms"),
         },
     ),
-    # ERP-025: the delivery note prints quantities only (no prices, tax, totals or QR).
+    # ERP-025: the delivery note prints quantities only (no prices, tax, totals or QR), each with
+    # its unit, and a blank received-by block.
     "delivery_note": _Spec(
-        ("header", "seller", "buyer", "delivery", "lines", "terms", "footer"),
+        ("header", "seller", "buyer", "delivery", "lines", "terms", "received_by", "footer"),
         {
             "header": _ar("delivery_note_number", "issue_date"),
             "seller": _ar("seller"),
             "buyer": _ar("customer"),
             "delivery": _ar("delivery_address"),
-            "lines": _ar("item_code", "description", "quantity"),
+            "lines": _ar("item_code", "description", "quantity", "unit"),
             "terms": _ar("terms"),
+            "received_by": _ar("received_by", "received_by_name", "received_by_signature",
+                               "received_by_date"),
         },
     ),
 }

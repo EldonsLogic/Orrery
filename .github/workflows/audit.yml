@@ -8,6 +8,7 @@ on:
     paths:
       - "services/blueprint/requirements.txt"
       - "evals/requirements.txt"
+      - "components/compliance/country_pack/requirements.txt"
       - ".github/workflows/audit.yml"
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
           pip-audit -r services/blueprint/requirements.txt
           pip-audit -r evals/requirements.txt
           pip-audit -r services/discovery/requirements.txt
+          pip-audit -r components/compliance/country_pack/requirements.txt
       - name: Software bill of materials (CycloneDX) for the Python requirements
         run: pip-audit -r services/blueprint/requirements.txt -f cyclonedx-json -o sbom-python.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

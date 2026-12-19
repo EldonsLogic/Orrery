@@ -239,7 +239,10 @@ def _sales_invoice_currency_override(policy: "RuntimePolicy", doc: Any, user_rol
     currency triggers too: the engine then keeps the old rate of 1, so neither guarded field would change.
     """
     is_new = getattr(type(doc), "is_new", None)  # from the class: a request can shadow the attribute on the document
-    if callable(is_new) and is_new(doc):
+    # A preview sends plain values, which have no is_new: without a name they are a new invoice, unless already submitted.
+    # A save never gets here with a dict, so this only makes the preview answer what saving the same values would.
+    is_new_preview = isinstance(doc, dict) and not doc.get("docstatus") and (not doc.get("name") or bool(doc.get("__islocal")))
+    if is_new_preview or (callable(is_new) and is_new(doc)):
         return not _is_invoice_in_company_currency(doc)
     if evaluate_condition_expr(policy.condition_expr, doc, user_roles):
         return True

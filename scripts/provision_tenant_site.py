@@ -10,6 +10,8 @@ Compose dev bench (ERP-001) with:
 - Safe site_config.json writes via `bench --site <site> set-config` (no code-string eval)
 - Fail-closed app verification via `bench --site <site> list-apps --format json`
 - Ledger settings (Moving Average, Commercial Rounding, immutable ledger) set and read back, fail closed (ERP-022)
+- `--ledger-settings-only <site>`: only that last step, on a site that exists. Run it as the last action of company setup,
+  which puts valuation back to FIFO, and before anything is posted. On a non-zero exit the site must not open for posting.
 - Redacted dry-run plans and env-forwarded credentials (no secrets on host CLI argv)
 
 Notes and unverified surfaces:
@@ -384,7 +386,7 @@ class TenantProvisioner:
 
     def __init__(
         self,
-        config: TenantConfig,
+        config: Optional[TenantConfig],
         compose_project: Optional[str] = None,
         compose_file: Optional[Path] = None,
         service_name: str = "engine",
@@ -441,7 +443,7 @@ class TenantProvisioner:
             if not proc_env.get("DB_ROOT_PASSWORD"):
                 proc_env["DB_ROOT_PASSWORD"] = self.mariadb_root_password or "compose-exec-placeholder"
             if not proc_env.get("ADMIN_PASSWORD"):
-                proc_env["ADMIN_PASSWORD"] = self.config.admin_password or "compose-exec-placeholder"
+                proc_env["ADMIN_PASSWORD"] = (self.config and self.config.admin_password) or "compose-exec-placeholder"
             compose_cmd = [
                 "docker", "compose",
                 "--project-name", self.compose_project,
@@ -547,6 +549,55 @@ class TenantProvisioner:
             "site_config_overrides": self._site_config_overrides(),
         }
 
+    def _installed_apps(self, site_name: str, secrets_to_mask: List[str]) -> List[str]:
+        """The apps the site itself reports, or an error; never an empty list."""
+        rc_list, out_list, err_list = self._run(["bench", "--site", site_name, "list-apps", "--format", "json"])
+        if rc_list != 0:
+            detail = _redact_secrets(err_list or out_list, secrets_to_mask)
+            raise ProvisioningError(f"bench list-apps failed (code {rc_list}): {detail}")
+
+        try:
+            parsed = json.loads(out_list)
+        except (TypeError, ValueError) as exc:
+            raise ProvisioningError(f"bench list-apps returned invalid JSON: {exc}") from exc
+
+        if not isinstance(parsed, dict) or not isinstance(parsed.get(site_name), list):
+            raise ProvisioningError(f"bench list-apps output missing site entry '{site_name}'.")
+
+        installed = [str(app).strip() for app in parsed[site_name] if str(app).strip()]
+        if not installed:
+            raise ProvisioningError(f"bench list-apps reported zero installed apps for '{site_name}'.")
+        return installed
+
+    def _apply_ledger_settings(self, site_name: str, apps: List[str], secrets_to_mask: List[str]) -> List[List[str]]:
+        """Run LEDGER_SETTINGS_PY on the site and return what it read back, or raise unless every value is right."""
+        ledger_cmd = ledger_settings_command(site_name, apps)
+        rc_led, out_led, err_led = self._run(ledger_cmd)
+        try:
+            ledger_settings = json.loads((out_led or "").strip().splitlines()[-1])["ledger_settings"]
+        except (IndexError, KeyError, TypeError, ValueError):
+            ledger_settings = None
+        if rc_led != 0 or ledger_settings != json.loads(ledger_cmd[-1]):
+            detail = _redact_secrets(err_led or out_led or "", secrets_to_mask)[-500:]
+            raise ProvisioningError(f"Ledger settings failed (code {rc_led}): {detail}")
+        return ledger_settings
+
+    def apply_ledger_settings_only(self, site_name: str) -> Dict[str, Any]:
+        """ERP-022: the ledger settings again, after company setup. Creates nothing; asks the site which apps it has."""
+        site_name = validate_site_name(site_name)
+        secrets_to_mask = [self.mariadb_root_password, os.environ.get("ADMIN_PASSWORD", "")]
+        installed = self._installed_apps(site_name, secrets_to_mask)
+        if "erpnext" not in installed:
+            # Company setup needs the accounting app: without it, two of the three settings would be skipped unseen.
+            raise ProvisioningError(f"Site '{site_name}' does not report the accounting app; nothing was changed.")
+        return {
+            "status": "success",
+            "site_name": site_name,
+            "installed_apps": installed,
+            "ledger_settings": self._apply_ledger_settings(site_name, installed, secrets_to_mask),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+
     def provision(self, dry_run: bool = False) -> Dict[str, Any]:
         """Execute tenant site creation or return the redacted dry-run plan."""
         plan = self.build_provisioning_plan()
@@ -611,28 +662,7 @@ class TenantProvisioner:
                 )
 
         # 3. Verify installed apps fail-closed via `bench --site <site> list-apps --format json`
-        list_apps_cmd = ["bench", "--site", self.config.site_name, "list-apps", "--format", "json"]
-        rc_list, out_list, err_list = self._run(list_apps_cmd)
-        if rc_list != 0:
-            detail = _redact_secrets(err_list or out_list, secrets_to_mask)
-            raise ProvisioningError(f"bench list-apps failed (code {rc_list}): {detail}")
-
-        try:
-            parsed = json.loads(out_list)
-        except (TypeError, ValueError) as exc:
-            raise ProvisioningError(f"bench list-apps returned invalid JSON: {exc}") from exc
-
-        if not isinstance(parsed, dict) or not isinstance(parsed.get(self.config.site_name), list):
-            raise ProvisioningError(
-                f"bench list-apps output missing site entry '{self.config.site_name}'."
-            )
-
-        installed = [str(app).strip() for app in parsed[self.config.site_name] if str(app).strip()]
-        if not installed:
-            raise ProvisioningError(
-                f"bench list-apps reported zero installed apps for '{self.config.site_name}'."
-            )
-
+        installed = self._installed_apps(self.config.site_name, secrets_to_mask)
         missing_apps = [app for app in self.config.apps if app not in installed]
         if missing_apps:
             raise ProvisioningError(
@@ -641,15 +671,7 @@ class TenantProvisioner:
             )
 
         # 4. ERP-022: the ledger settings, before anything can post; a site that does not read them back fails closed
-        ledger_cmd = ledger_settings_command(self.config.site_name, self.config.apps)
-        rc_led, out_led, err_led = self._run(ledger_cmd)
-        try:
-            ledger_settings = json.loads((out_led or "").strip().splitlines()[-1])["ledger_settings"]
-        except (IndexError, KeyError, TypeError, ValueError):
-            ledger_settings = None
-        if rc_led != 0 or ledger_settings != json.loads(ledger_cmd[-1]):
-            detail = _redact_secrets(err_led or out_led or "", secrets_to_mask)[-500:]
-            raise ProvisioningError(f"Ledger settings failed (code {rc_led}): {detail}")
+        ledger_settings = self._apply_ledger_settings(self.config.site_name, self.config.apps, secrets_to_mask)
 
         return {
             "status": "success",
@@ -708,7 +730,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Scripted site-per-tenant provisioning for the platform engine runtime (ERP-003)."
     )
-    parser.add_argument("--tenant-id", required=True, help="Unique tenant identifier (e.g. t_acme_trading).")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--tenant-id", help="Unique tenant identifier (e.g. t_acme_trading).")
+    mode.add_argument(
+        "--ledger-settings-only", metavar="SITE",
+        help="Create nothing: set the ledger settings on this existing site and read them back. Run after company setup.",
+    )
     parser.add_argument("--site-name", help="Tenant domain/site name (defaults to <tenant_id with _ as ->.localhost).")
     parser.add_argument(
         "--country", default="SA", choices=list(SUPPORTED_COUNTRIES.keys()),
@@ -741,7 +768,19 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--dry-run", action="store_true", help="Print redacted execution plan without making changes.")
     parser.add_argument("--json", action="store_true", help="Output results in JSON format.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.ledger_settings_only is not None:
+        # Refused rather than ignored: the apps come from the site, and no other provisioning option has a meaning here.
+        allowed = {"ledger_settings_only", "compose_project", "compose_file", "service", "json"}
+        extra = [k for k, v in vars(args).items() if k not in allowed and v != parser.get_default(k)]
+        if extra:
+            parser.error("not allowed with --ledger-settings-only: " + ", ".join("--" + k.replace("_", "-") for k in extra))
+    return args
+
+
+def _print_ledger_rules(result: Dict[str, Any]) -> None:
+    for doctype, field, value in result["ledger_settings"]:
+        print(f"Ledger rule   : {doctype}.{field} = {value}")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -756,6 +795,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     creds_fd: Optional[int] = None
     creds_path: Optional[Path] = None
     try:
+        if args.ledger_settings_only is not None:
+            result = TenantProvisioner(
+                config=None, compose_project=compose_project, compose_file=Path(args.compose_file), service_name=args.service,
+            ).apply_ledger_settings_only(args.ledger_settings_only)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"=== Ledger settings [SUCCESS] on {result['site_name']} ===")
+                _print_ledger_rules(result)
+            return 0
+
         config = TenantConfig(
             tenant_id=args.tenant_id,
             site_name=args.site_name,
@@ -841,8 +891,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"Index sync    : {sync['tables']} tables, {len(sync['indexes_added'])} indexes added")
                 for stmt in sync["indexes_added"]:
                     print(f"  {stmt}")
-                for doctype, field, value in result["ledger_settings"]:
-                    print(f"Ledger rule   : {doctype}.{field} = {value}")
+                _print_ledger_rules(result)
                 if "credentials_file" in result:
                     print(f"Credentials   : written to {result['credentials_file']} (mode 0600)")
                 else:

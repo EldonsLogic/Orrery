@@ -1,4 +1,5 @@
-"""Locked, tenant-branded transactional email: the invoice notice, Arabic or English (ERP-017).
+"""Locked, tenant-branded transactional email, Arabic or English (ERP-017): the one pipeline all
+templates use, and the invoice notice. ``branded_email_documents.py`` holds the other layouts.
 
 Renders only; sending waits for the email connector (ADR-0081, Proposed). Follows section 8 of
 ``contracts/connector-email.md``: ``TEMPLATE_HASHES[lang]`` (``sha256:<hex>``, the contract's format)
@@ -6,7 +7,7 @@ pins a language's copy, markup and slot wrappers; token values, the logo and slo
 in at render. Untrusted slot values fill body slots only and are refused or escaped (fail closed);
 free text may not carry a link, and amounts are never computed. Branding comes from ERP-016's
 guardrails, colours and fonts from tokens only (inline, light theme). No engine name in any part or
-in an SVG logo (ADR-0016). The copy lives in ``i18n/email_invoice_notice.json``; an Arabic string
+in an SVG logo (ADR-0016). Each template's copy lives in ``i18n/email_<id>.json``; an Arabic string
 whose ``reviewed`` flag is false renders only in dev and test (ADR-0033). Every invisible character
 in this file is written as a \\u escape.
 """
@@ -37,13 +38,15 @@ TEMPLATE_VERSION = 1
 LANGUAGES = ("ar", "en")
 # slot -> (maximum length, required format or None for free text). ASCII digits only: ``\d``
 # alone would accept Arabic-Indic or mathematical digits in an amount.
-SLOTS: dict[str, tuple[int, re.Pattern[str] | None]] = {
-    "customer_name": (140, None),
-    "invoice_number": (64, None),
-    "issue_date": (10, re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)),
-    "due_date": (10, re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)),
-    "amount": (32, re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?", re.ASCII)),
-    "currency": (3, re.compile(r"[A-Z]{3}", re.ASCII)),
+Slot = tuple[int, "re.Pattern[str] | None"]
+NAME: Slot = (140, None)
+NUMBER: Slot = (64, None)
+DATE: Slot = (10, re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII))
+AMOUNT: Slot = (32, re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?", re.ASCII))
+CURRENCY: Slot = (3, re.compile(r"[A-Z]{3}", re.ASCII))
+SLOTS: dict[str, Slot] = {
+    "customer_name": NAME, "invoice_number": NUMBER, "issue_date": DATE, "due_date": DATE,
+    "amount": AMOUNT, "currency": CURRENCY,
 }
 _FSI, _PDI = "\u2068", "\u2069"  # FIRST STRONG ISOLATE, POP DIRECTIONAL ISOLATE
 # Refused anywhere in a value, by Unicode category: control, format (zero-width, bidi, tag),
@@ -82,15 +85,8 @@ $brand_name</p></div>
 <p>$l_greeting</p>
 <p>$l_intro</p>
 <table style="width:100%;border-collapse:collapse">
-<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_invoice_number</th>\
-<td style="padding:6px 0">$invoice_number</td></tr>
-<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_issue_date</th>\
-<td style="padding:6px 0">$issue_date</td></tr>
-<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_due_date</th>\
-<td style="padding:6px 0">$due_date</td></tr>
-<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_amount</th>\
-<td style="padding:6px 0"><strong style="color:$primary">$amount</strong></td></tr>
-</table>
+$rows
+</table>$notes
 <p>$l_closing<br/>$brand_name</p>
 </div>
 </body>
@@ -100,50 +96,79 @@ _TEXT = """$l_greeting
 
 $l_intro
 
-$l_invoice_number: $invoice_number
-$l_issue_date: $issue_date
-$l_due_date: $due_date
-$l_amount: $amount
+$rows$notes
 
 $l_closing
 $brand_name
 """
-# How each value sits in each part. Applied when the source is built, so the hash covers it.
-_HTML_SLOTS = {
-    "brand_name": "<bdi>$brand_name</bdi>", "customer_name": "<bdi>$customer_name</bdi>",
-    **{key: f'<bdi dir="ltr">${key}</bdi>' for key in ("invoice_number", "issue_date", "due_date")},
-    "amount": '<bdi dir="ltr">$amount $currency</bdi>',
-}
-_TEXT_SLOTS = {**{key: f"${key}" for key in _HTML_SLOTS}, "amount": "$amount $currency"}
+_NAMES = frozenset(("brand_name", "customer_name"))  # direction from the text itself; others LTR
 
 
-def _source(lang: str, direction: str, copy: dict[str, str]) -> dict[str, str]:
+@dataclass(frozen=True)
+class Layout:
+    """What differs between templates. A row's copy key is its slot name; ``amount`` shows with
+    its currency. ``dates`` are real dates, the second never before the first."""
+
+    template_id: str  # the send contract's templateId pattern needs the 'etp_' prefix
+    version: int
+    slots: Mapping[str, Slot]
+    rows: tuple[str, ...]
+    dates: tuple[str, ...]
+    notes: tuple[str, ...] = ()  # fixed paragraphs under the table
+    positive_amount: bool = False
+
+    @property
+    def catalogue_id(self) -> str:  # names ``i18n/email_<id>.json`` and its ``template_id`` field
+        return self.template_id.removeprefix("etp_")
+
+    @property
+    def copy_keys(self) -> dict[str, frozenset[str]]:
+        """Catalogue key -> the placeholders its copy may use. Every other key is plain copy."""
+        plain = ("intro", *self.rows, *self.notes, "closing")
+        return {"subject": frozenset({"brand_name"}), "greeting": frozenset({"customer_name"}),
+                **{key: frozenset() for key in plain}}
+
+
+def _source(layout: Layout, lang: str, direction: str, copy: dict[str, str]) -> dict[str, str]:
     words = {key if key == "subject" else f"l_{key}": text for key, text in copy.items()}
     fixed = {"lang": lang, "dir": direction, "align": "right" if direction == "rtl" else "left"}
     # Right-to-left text part: each value in FSI ... PDI, so 2026-0042 is not shown as 0042-2026.
     fsi, pdi = (_FSI, _PDI) if direction == "rtl" else ("", "")
+    shown = ["brand_name", *(name for name in layout.slots if name != "currency")]
+    values = {name: "$amount $currency" if name == "amount" else f"${name}" for name in shown}
+    in_html = {name: f"<bdi>{value}</bdi>" if name in _NAMES else f'<bdi dir="ltr">{value}</bdi>'
+               for name, value in values.items()}
+    in_text = {name: fsi + value + pdi for name, value in values.items()}
+    html_rows = []
+    for key in layout.rows:
+        cell = f'<strong style="color:$primary">${key}</strong>' if key == "amount" else f"${key}"
+        html_rows.append(f'<tr><th scope="row" style="text-align:$align;padding:6px 0">$l_{key}'
+                         f'</th><td style="padding:6px 0">{cell}</td></tr>')
+    markup = (_HTML.replace("$rows", "\n".join(html_rows))
+              .replace("$notes", "".join(f"\n<p>$l_{key}</p>" for key in layout.notes)))
+    plain = (_TEXT.replace("$rows", "\n".join(f"$l_{key}: ${key}" for key in layout.rows))
+             .replace("$notes", "".join(f"\n\n$l_{key}" for key in layout.notes)))
 
     def fill(text: str, slots: dict[str, str]) -> str:  # the copy, then each slot's wrapper;
         copy = Template(text).safe_substitute({**fixed, **words})  # values and tokens stay $names
         return Template(copy).safe_substitute(slots)
 
-    return {"subject": words["subject"], "html": fill(_HTML, _HTML_SLOTS),
-            "text": fill(_TEXT, {key: fsi + value + pdi for key, value in _TEXT_SLOTS.items()}),
+    return {"subject": words["subject"], "html": fill(markup, in_html),
+            "text": fill(plain, in_text),
             "logo": '<img src="$v" alt="" style="display:block;max-height:48px;max-width:200px;'
                     'margin-bottom:8px"/>'}
 
 
-# Catalogue key -> the placeholders its copy may use. Every other key is plain copy.
-_COPY_KEYS: dict[str, frozenset[str]] = {
-    "subject": frozenset({"brand_name"}), "greeting": frozenset({"customer_name"}),
-    **{key: frozenset() for key in ("intro", "invoice_number", "issue_date", "due_date", "amount",
-                                    "closing")},
-}
+_INVOICE_NOTICE = Layout(TEMPLATE_ID, TEMPLATE_VERSION, SLOTS,
+                         rows=("invoice_number", "issue_date", "due_date", "amount"),
+                         dates=("issue_date", "due_date"))
+_COPY_KEYS = _INVOICE_NOTICE.copy_keys
 
 
-def _build(data: Any) -> tuple[dict[str, dict[str, str]], frozenset[str]]:
+def _build(data: Any, layout: Layout = _INVOICE_NOTICE
+           ) -> tuple[dict[str, dict[str, str]], frozenset[str]]:
     """The pinned sources from a catalogue, and its Arabic keys not yet reviewed. Fails closed."""
-    copy = check_catalogue(data, CATALOGUE_ID, _COPY_KEYS)
+    copy = check_catalogue(data, layout.catalogue_id, layout.copy_keys)
     for lang, words in copy.words.items():
         for key, text in words.items():
             checked = _detect(text)
@@ -151,13 +176,40 @@ def _build(data: Any) -> tuple[dict[str, dict[str, str]], frozenset[str]]:
                     or any(unicodedata.category(c) in _HIDDEN for c in text)
                     or _LINK.search(checked) or _ENGINE_NAMES.search(checked)):
                 raise EmailTemplateError(f"catalogue copy {key}.{lang} is not plain, safe text")
-    return ({"ar": _source("ar", "rtl", copy.words["ar"]),
-             "en": _source("en", "ltr", copy.words["en"])}, copy.unreviewed_arabic)
+    return ({"ar": _source(layout, "ar", "rtl", copy.words["ar"]),
+             "en": _source(layout, "en", "ltr", copy.words["en"])}, copy.unreviewed_arabic)
+
+
+def _canonical(source: dict[str, str]) -> str:
+    return json.dumps(source, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _hashes(sources: dict[str, dict[str, str]]) -> dict[str, str]:
+    return {lang: "sha256:" + hashlib.sha256(_canonical(sources[lang]).encode("utf-8")).hexdigest()
+            for lang in LANGUAGES}
+
+
+@dataclass(frozen=True)
+class PinnedTemplate:
+    """A layout with its copy loaded and hashed."""
+
+    layout: Layout
+    sources: dict[str, dict[str, str]]
+    unreviewed_arabic: frozenset[str]
+    hashes: dict[str, str]
+
+    def canonical_source(self, lang: str) -> str:
+        return _canonical(self.sources[lang])
+
+
+def pin(layout: Layout) -> PinnedTemplate:
+    sources, unreviewed = _build(load_catalogue(layout.catalogue_id), layout)
+    return PinnedTemplate(layout, sources, unreviewed, _hashes(sources))
 
 
 def canonical_source(lang: str) -> str:
     """The pinned source for ``lang``: subject, HTML, text and logo tag as canonical JSON."""
-    return json.dumps(_SOURCES[lang], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return _canonical(_SOURCES[lang])
 
 
 class EmailTemplateError(ValueError):
@@ -185,10 +237,7 @@ def _detect(text: str) -> str:
 
 
 _SOURCES, _UNREVIEWED_ARABIC = _build(load_catalogue(CATALOGUE_ID))
-TEMPLATE_HASHES: dict[str, str] = {
-    lang: "sha256:" + hashlib.sha256(canonical_source(lang).encode("utf-8")).hexdigest()
-    for lang in LANGUAGES
-}
+TEMPLATE_HASHES: dict[str, str] = _hashes(_SOURCES)
 
 
 def _refuse_engine_word(slot: str, value: str) -> None:
@@ -210,14 +259,14 @@ def _clean(name: str, value: Any, max_len: int, joiners: frozenset[str] = frozen
     return text
 
 
-def _check_slots(params: Mapping[str, Any]) -> dict[str, str]:
+def _check_slots(params: Mapping[str, Any], layout: Layout) -> dict[str, str]:
     if not isinstance(params, Mapping):
         raise EmailTemplateError("params must be a mapping")
-    unknown = sorted(str(key) for key in set(params) - set(SLOTS))
+    unknown = sorted(str(key) for key in set(params) - set(layout.slots))
     if unknown:
         raise EmailTemplateError(f"unknown slots: {unknown}")
     values: dict[str, str] = {}
-    for name, (max_len, pattern) in SLOTS.items():
+    for name, (max_len, pattern) in layout.slots.items():
         joiners = _JOINERS if name == "customer_name" else frozenset()
         value = _clean(name, params.get(name), max_len, joiners)
         if pattern is not None and not pattern.fullmatch(value):
@@ -227,14 +276,17 @@ def _check_slots(params: Mapping[str, Any]) -> dict[str, str]:
         if pattern is None:
             _refuse_engine_word(name, value)
         values[name] = value
-    days = {}
-    for name in ("issue_date", "due_date"):
+    days = []
+    for name in layout.dates:
         try:
-            days[name] = date.fromisoformat(values[name])
+            days.append(date.fromisoformat(values[name]))
         except ValueError as exc:
             raise EmailTemplateError(f"{name} is not a real date") from exc
-    if days["due_date"] < days["issue_date"]:
-        raise EmailTemplateError("due_date must not be before issue_date")
+    if days[-1] < days[0]:
+        raise EmailTemplateError(f"{layout.dates[-1]} must not be before {layout.dates[0]}")
+    # A look at the digits given, not a calculation: '0.00' is refused where nothing is not news.
+    if layout.positive_amount and not values["amount"].strip("0.,"):
+        raise EmailTemplateError("amount must be more than zero")
     return values
 
 
@@ -257,11 +309,22 @@ def render_invoice_notice_email(
     *, language: str, params: Mapping[str, Any], branding: Any
 ) -> RenderedEmail:
     """Render the invoice notice in ``language`` ('ar' or 'en'); raises instead of degrading."""
+    notice = PinnedTemplate(_INVOICE_NOTICE, _SOURCES, _UNREVIEWED_ARABIC, TEMPLATE_HASHES)
+    return render_pinned(notice, language=language, params=params, branding=branding)
+
+
+def render_pinned(
+    template: PinnedTemplate, *, language: str, params: Mapping[str, Any], branding: Any
+) -> RenderedEmail:
+    """The one render path: checks the input, fills ``template`` and scans the result."""
+    layout = template.layout
     if language not in LANGUAGES:
         raise EmailTemplateError(f"language must be one of {list(LANGUAGES)}")
-    if language == "ar" and _UNREVIEWED_ARABIC:  # any unreviewed Arabic string: dev and test only
-        require_review_exempt_env(f"email.{TEMPLATE_ID}.{min(_UNREVIEWED_ARABIC)}")
-    values = _check_slots(params)
+    template_hash = template.hashes[language]
+    unreviewed = template.unreviewed_arabic
+    if language == "ar" and unreviewed:  # any unreviewed Arabic string: dev and test only
+        require_review_exempt_env(f"email.{layout.template_id}.{min(unreviewed)}")
+    values = _check_slots(params, layout)
     brand = resolve_document_branding(branding)
     preferred = (brand.display_name_ar, brand.display_name_en)
     name = (preferred if language == "ar" else preferred[::-1])
@@ -278,10 +341,10 @@ def render_invoice_notice_email(
         raise EmailTemplateError("display_name must not contain a link or web address")
 
     tokens = document_tokens()
-    source = _SOURCES[language]
+    source = template.sources[language]
     subject = Template(source["subject"]).substitute(brand_name=brand_name)
     html_values = {
-        "marker": _esc(f"{TEMPLATE_ID}/{TEMPLATE_VERSION}/{TEMPLATE_HASHES[language]}"),
+        "marker": _esc(f"{layout.template_id}/{layout.version}/{template_hash}"),
         "title": _esc(subject), "logo": "",
         "panel": _esc(tokens.background), "surface": _esc(tokens.surface),
         "text": _esc(tokens.text), "primary": _esc(brand.primary_color),
@@ -301,5 +364,5 @@ def render_invoice_notice_email(
     if brand.logo is not None:
         html_values["logo"] = Template(source["logo"]).substitute(v=_esc(brand.logo.data_uri))
         html_part = Template(source["html"]).substitute(html_values)
-    return RenderedEmail(TEMPLATE_ID, TEMPLATE_VERSION, TEMPLATE_HASHES[language], language,
+    return RenderedEmail(layout.template_id, layout.version, template_hash, language,
                          subject, html_part, text_part)

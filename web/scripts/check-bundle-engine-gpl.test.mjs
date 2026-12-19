@@ -59,7 +59,7 @@ function tree(files) {
   }
   return root;
 }
-const built = { 'app/out/index.html': 'ok', 'marketing/out/index.html': 'ok' };
+const built = { 'app/out/index.html': 'ok', 'marketing/out/index.html': 'ok', 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" };
 const sources = {
   'public/package.json': '{"name":"p"}', 'public/src/handler.mjs': 'export {};', 'public/messages/en.json': '{}',
   'storefront/package.json': '{"name":"s"}', 'storefront/src/service.mjs': 'export {};',
@@ -105,4 +105,18 @@ test('one missing required bundle fails even when the others exist', () => {
 });
 test('the real public pages and storefront trees are clean', () => {
   assert.equal(main(['public', 'storefront'], web), 0);
+});
+test('an engine package in the lockfile fails even when minifying drops its name from the output', () => {
+  for (const name of ['frappe-gantt@1.0.0', "'@frappe/ui@1.0.0'", 'erpnext@15.0.0']) {
+    assert.equal(run({ ...built, ...sources, 'pnpm-lock.yaml': `packages:\n  ${name}:\n` }), 1, name);
+  }
+  assert.equal(run({ ...built, ...sources, 'pnpm-lock.yaml': '    resolution: {integrity: sha512-ab+hrms/cd==}\n' }), 0);
+});
+test('a missing lockfile fails closed', () => {
+  const files = { ...built, ...sources };
+  delete files['pnpm-lock.yaml'];
+  assert.equal(run(files), 1);
+});
+test('a text file too large to scan fails instead of being skipped', () => {
+  assert.equal(run({ ...built, ...sources, 'app/out/big.js': 'a'.repeat(20 * 1024 * 1024 + 1) }), 1);
 });

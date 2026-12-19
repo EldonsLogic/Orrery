@@ -177,7 +177,7 @@ class TestFinding2EvidenceNamespaceIsNotCallerReachable(unittest.TestCase):
         adapter.mark_recovery_required("dep_1", "x")
         audit_sql = [q for q in bench.db.sql_log
                      if "Change Engine Audit" in q and q.lstrip().upper().startswith(("SELECT", "UPDATE"))]
-        self.assertEqual(len(audit_sql), 5)
+        self.assertEqual(len(audit_sql), 6)  # the sixth is the outcome read-back (CE-SEC-021)
         for q in audit_sql:
             self.assertIn("NOT IN ('EVIDENCE_BASELINE'", q.replace("\n", " "), q)
 

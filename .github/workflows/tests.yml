@@ -569,7 +569,10 @@ jobs:
       - name: Dev bench contract, pin and entrypoint tests (live tests skip without a bench)
         if: steps.filter.outputs.infra == 'true' && !cancelled()
         working-directory: infra/dev/docker
-        run: python3 -m unittest discover -s tests -v
+        # The change engine adapter needs pydantic; on a PR that changes only infra/ no earlier step installs it.
+        run: |
+          pip install "pydantic>=2"
+          python3 -m unittest discover -s tests -v
 
       - name: Engine invisibility crawler tests (QA-016)
         if: steps.filter.outputs.infra == 'true' && !cancelled()

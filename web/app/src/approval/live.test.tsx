@@ -154,6 +154,15 @@ describe('approval page in live mode', () => {
     expect([...host!.querySelectorAll('button')].some((b) => !b.disabled)).toBe(true);
   });
 
+  it.each([
+    ['en', fixtureReview], ['ar', fixtureReview], ['en', off], ['ar', off],
+  ] as const)('always says the covered items and prices are examples (%s)', async (locale, view) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view }));
+    const text = await mount(locale);
+    expect(messages[locale].ownerApproval.live.examples).toBeTruthy();
+    expect(text).toContain(messages[locale].ownerApproval.live.examples);
+  });
+
   it.each(['en', 'ar'] as const)('shows that the plan cannot go live yet (%s)', async (locale) => {
     const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));

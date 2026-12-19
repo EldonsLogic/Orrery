@@ -62,6 +62,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     return (
       <Drawn fallback={failed}>
         <div className={styles.route}>
+          <Alert tone="info" role="status" title={t('live.examples')} />
           {blocked ? <Alert tone="warning" role="status" title={say(blocked)} /> : null}
           {state.view.canDecide ? (
             <TextField

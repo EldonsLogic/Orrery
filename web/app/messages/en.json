@@ -2290,7 +2290,8 @@
       "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
-      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision."
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "examples": "The list of covered items and the prices are examples."
     }
   },
   "marks": {

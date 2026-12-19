@@ -1,7 +1,8 @@
-"""Signed pack record verifier and trust files, slice 1 (CMP-042; ADR-0071 tests CMP39-T*, named per test).
+"""Signed pack record verifier and trust files (CMP-042; ADR-0071 tests CMP39-T*, named per test).
 
 All keys are synthetic byte patterns; `FakeVerifier` stands in for ed25519 (HMAC-SHA512 keyed by the public
-key) because the repo has no ed25519 library yet. It is a test double, never a signature scheme.
+key) so that these tests can sign any record without a private key. It is a test double, never a signature
+scheme; the real `Ed25519Verifier` is tested in `test_ed25519_verifier.py`.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import base64
 import copy
 import dataclasses
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
@@ -19,17 +21,31 @@ import unittest
 from unittest import mock
 
 from components.compliance.country_pack.bundle import PackBundle, read_bundle
+from components.compliance.country_pack.loader import validate_pack
 from components.compliance.country_pack.record_verifier import (
     CODES, INDEX_DOMAIN, RECORD_DOMAIN, PackStoreRefusal, bundle_files, canonical_json, check_key, content_digest,
-    is_digest, verify_record)
+    is_digest, sha256_digest, verify_record)
 from components.compliance.country_pack.trust_files import deployment_key_env, load_publish_trust, load_signers
 
 PK_ACTIVE, PK_RETIRED, PK_REVOKED, PK_PROD = (bytes([n]) * 32 for n in (1, 2, 3, 4))
 D1, D2, D3 = ("sha256:" + c * 64 for c in "123")
 PACK = {"packId": "sa", "countryCode": "SA", "componentId": "country.sa", "version": "0.2.0"}
-BUNDLE = PackBundle(Path("synthetic"), {"pack.json": json.dumps(PACK).encode(), "manifest.json": b'{"m": 1}\n',
-                                        "evidence.json": b'{"e": "\xd8\xb3"}\n'}, {})
+# Step 10 validates pack.json: the synthetic sample pack under PACK's identity, not marked testOnly.
+SAMPLE_PACK = {**json.loads((Path(__file__).resolve().parent / "sample_packs" / "sa" / "0.1.0" / "pack.json")
+                            .read_text(encoding="utf-8")), **PACK, "testOnly": False}
+CERT = {"accountant": {"name": "Fictional Accountant One", "market": "SA", "signOffRef": "cert:sa:0.2.0:acct"},
+        "founder": "eldon"}
+BUNDLE = PackBundle(Path("synthetic"), {"pack.json": json.dumps(SAMPLE_PACK).encode(), "manifest.json": b'{"m": 1}\n',
+                                        "evidence.json": json.dumps({"certification": CERT, "e": "\u0633"},
+                                                                    ensure_ascii=False).encode() + b"\n"}, {})
 FOUNDERS = {"eldonslogic": "eldon", "sayegh9": "partner"}
+NOW = datetime(2026, 11, 20, 10, 0, 10, tzinfo=timezone.utc)
+PREVIOUS = {"version": "0.1.0", "contentDigest": D1, "publishId": "01JD0000000000000000000001"}
+FOUNDER_SIGNER = {"signerId": "staff:founder-a", "role": "founder", "founderLogin": "EldonsLogic",
+                  "credentials": [{"credentialId": "synthetic-cred-founder", "publicKey": "AQID"}]}
+ACCOUNTANT_SIGNER = {"signerId": "staff:acct-sa-01", "role": "market_accountant", "market": "SA",
+                     "name": "Fictional Accountant One",
+                     "credentials": [{"credentialId": "synthetic-cred-acct-1", "publicKey": "BAUG"}]}
 
 
 def _b64(data: bytes) -> str:
@@ -45,11 +61,22 @@ class FakeVerifier:
         return hmac.compare_digest(_sign(public_key, message), signature)
 
 
-def _signoff(role: str, signer: str, **extra) -> dict:
+def statement(record: dict) -> str:
+    return sha256_digest(canonical_json({f: record[f] for f in ("packId", "version", "contentDigest", "diffDigest",
+                                                                 "changeKind")}))
+
+
+def _signoff(role: str, signer: str, digest: str = D2, **extra) -> dict:
     mfa = {"assertionRef": f"stepup:{signer}", "method": "totp", "authTime": "2026-11-20T09:13:30Z",
-           "boundTo": {"signerId": signer, "statementDigest": D2}}
-    return {"role": role, "signerId": signer, "signedAt": "2026-11-20T09:15:00Z", "statementDigest": D2,
+           "boundTo": {"signerId": signer, "statementDigest": digest}}
+    return {"role": role, "signerId": signer, "signedAt": "2026-11-20T09:15:00Z", "statementDigest": digest,
             "mfa": mfa, **extra}
+
+
+def _signoffs(digest: str) -> list:
+    return [_signoff("market_accountant", "staff:acct-sa-01", digest, name="Fictional Accountant One", market="SA",
+                     signOffRef="cert:sa:0.2.0:acct"),
+            _signoff("founder", "staff:founder-a", digest, founderLogin="EldonsLogic")]
 
 
 def _record(**over) -> dict:
@@ -59,10 +86,8 @@ def _record(**over) -> dict:
               "publishedBy": "staff:founder-a", **PACK, "contentDigest": content_digest("SA", "sa", "0.2.0", files),
               "files": files, "predecessor": {"version": "0.1.0", "contentDigest": D1}, "supersedes": None,
               "changeKind": "scheduled", "followUp": {"required": False}, "diffDigest": D3,
-              "evidenceRefs": [{"id": "evidence:sa:0.2.0:01", "sha256": D3}],
-              "signOffs": [_signoff("market_accountant", "staff:acct-sa-01", name="Fictional Accountant One",
-                                    market="SA", signOffRef="cert:sa:0.2.0:acct"),
-                           _signoff("founder", "staff:founder-a", founderLogin="EldonsLogic")]}
+              "evidenceRefs": [{"id": "evidence:sa:0.2.0:01", "sha256": D3}]}
+    record["signOffs"] = _signoffs(statement(record))
     record.update(over)
     return record
 
@@ -83,7 +108,9 @@ def _key(kid: str, public: bytes, status: str = "active", key_env: str = "dev") 
     return {"kid": kid, "keyEnv": key_env, "publicKey": _b64(public), "status": status}
 
 
-class RecordVerifierTests(unittest.TestCase):
+class VerifierCase(unittest.TestCase):
+    """Shared set-up: a dev trust file, the synthetic signer roster and `verify` with every input defaulted."""
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -91,21 +118,42 @@ class RecordVerifierTests(unittest.TestCase):
             _key("cpk-test-active", PK_ACTIVE), _key("cpk-test-retired", PK_RETIRED, "retired"),
             _key("cpk-test-revoked", PK_REVOKED, "revoked")]})
         self.trust = load_publish_trust("dev", assertion_verifier=None, directory=Path(self.tmp.name))
+        self.signers = self.roster([FOUNDER_SIGNER, ACCOUNTANT_SIGNER])
 
-    def verify(self, record=None, token=None, pin=None, entry=None, bundle=BUNDLE, trust=None, verifier=None):
+    def roster(self, signer_list: list):
+        _write(self.tmp.name, "trusted_signers.json", {"v": 1, "signers": signer_list})
+        return load_signers(directory=Path(self.tmp.name), founders=FOUNDERS)
+
+    def verify(self, record=None, token=None, pin=None, entry=None, bundle=BUNDLE, trust=None, verifier=None,
+               index=None, names=None, signers=None, founders=FOUNDERS, assertion=None, now=NOW,
+               site_class="test"):
         record = _record() if record is None else record
         pin = {**{k: record[k] for k in ("countryCode", "packId", "version", "contentDigest", "publishId")},
                **(pin or {})}
         entry = {**{k: pin[k] for k in ("version", "contentDigest", "publishId")}, **(entry or {})}
+        index = {"countryCode": pin["countryCode"], "published": [PREVIOUS, entry], "withdrawn": []} \
+            if index is None else index  # the caller fetches the pin's country index (CMP-043)
+        names = [*bundle.contents, *bundle.unreadable] if names is None else names
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
                              signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,
-                             bundle=bundle)
+                             index=index, bundle=bundle, directory_names=names, signers=signers or self.signers,
+                             founders=founders, assertion_verifier=assertion, now=now, site_class=site_class)
 
     def refuses(self, code: str, **kwargs) -> PackStoreRefusal:
         with self.assertRaises(PackStoreRefusal) as ctx:
             self.verify(**kwargs)
         self.assertEqual(ctx.exception.code, code)
         return ctx.exception
+
+    def _digest_of(self, contents: dict) -> tuple:
+        files = bundle_files(PackBundle(Path("x"), contents, {}))[0]
+        return files, content_digest("SA", "sa", "0.2.0", files)
+
+
+class RecordVerifierTests(VerifierCase):
+    @classmethod
+    def setUpClass(cls) -> None:  # the pack schema and tz list are deployed code data, read once per process
+        validate_pack(SAMPLE_PACK)
 
     def test_valid_record_passes_and_reads_no_file(self) -> None:  # baseline; verify reads no file (threat T10)
         with mock.patch("builtins.open", side_effect=AssertionError("file read")), \
@@ -217,7 +265,7 @@ class RecordVerifierTests(unittest.TestCase):
                {"v": 1, "keys": [_key("cpk-test-prod", PK_PROD, key_env="production")]})
         prod = load_publish_trust(None, assertion_verifier=object(), directory=Path(self.tmp.name))
         self.assertEqual(prod.key_env, "production")
-        self.refuses("key_unknown", trust=prod)  # the dev kid is not in the production file
+        self.refuses("key_unknown", trust=prod, assertion=object())  # the dev kid is not in the production file
 
     def test_revoked_and_deny_listed_keys(self) -> None:  # CMP39-T09
         self.refuses("key_revoked", token=_token(_record(kid="cpk-test-revoked"), public=PK_REVOKED))
@@ -244,7 +292,7 @@ class RecordVerifierTests(unittest.TestCase):
             self.assertTrue(self.refuses("pin_digest_mismatch", entry={field: value}).security)
         self.refuses("content_digest_mismatch", pin={"contentDigest": D1}, entry={"contentDigest": D1})
 
-    def test_record_identity(self) -> None:  # CMP39-T23 (identity half; predecessor rules in slice 2)
+    def test_record_identity(self) -> None:  # CMP39-T23 (identity half; predecessor half in the slice-2 file)
         for over in ({"countryCode": "AE"}, {"packId": "ae"}, {"version": "0.3.0"}):
             self.refuses("record_mismatch", pin=over)
         self.refuses("record_mismatch", record=_record(publishId="01JD0000000000000000000003"),
@@ -252,10 +300,6 @@ class RecordVerifierTests(unittest.TestCase):
         pack = dict(BUNDLE.contents, **{"pack.json": json.dumps({**PACK, "componentId": "country.ae"}).encode()})
         record = _record(**dict(zip(("files", "contentDigest"), self._digest_of(pack))))
         self.refuses("record_mismatch", record=record, bundle=PackBundle(Path("x"), pack, {}))
-
-    def _digest_of(self, contents: dict) -> tuple:
-        files = bundle_files(PackBundle(Path("x"), contents, {}))[0]
-        return files, content_digest("SA", "sa", "0.2.0", files)
 
     def test_digest_format_and_canonical_vectors(self) -> None:  # CMP39-T42
         for bad in (D1.upper(), D1[7:], D1[:-1], "sha256:" + "g" * 64, D1 + "\n"):
@@ -307,6 +351,18 @@ class TrustFileTests(unittest.TestCase):
             self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [good]}, deny_list=deny)
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": []}, contracts=self.dir)
         self.assertCode("trust_config_unavailable", load_signers, directory=self.dir, founders=FOUNDERS)
+
+    def test_unsound_publish_key_refuses(self) -> None:  # small-order or non-canonical (#854 review L1)
+        p = 2**255 - 19
+        for number in (0, 1, p - 1, 1 << 255, p, p + 1, p + 3, 2**255 - 1):  # p + 3 is non-canonical only
+            for status in ("active", "retired", "revoked"):
+                with self.subTest(number=hex(number), status=status):
+                    entry = _key("cpk-a", number.to_bytes(32, "little"), status)
+                    self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [entry]})
+        # An all-zero placeholder is not an active production key.
+        placeholder = _key("cpk-p", bytes(32), key_env="production")
+        self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [placeholder]}, env="production",
+                        verifier=object())
 
     def test_foreign_entry_and_production_without_key_or_verifier(self) -> None:  # CMP39-T47
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [_key("cpk-a", PK_ACTIVE)]},

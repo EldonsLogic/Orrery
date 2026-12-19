@@ -1,0 +1,70 @@
+// WEB-062: the owner review read from the loopback demo host, and the owner's decisions sent back to it (ADR-0133).
+// The host decides what is allowed and repeats every check; anything unexpected is an error, never fixture data.
+import { demoToken, type LiveServices } from '../lib/live';
+import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
+
+export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel };
+
+const SECTIONS = ['summary', 'cost', 'gaps', 'simulation'];
+const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] as const;
+
+/** The top-level parts the screen walks; anything deeper that is malformed is caught when it is drawn. */
+const reviewShape = (v: unknown): v is ReviewModel => {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return LISTS.every((k) => Array.isArray(o[k])) && (o.sections as { id?: unknown }[]).every((s) => SECTIONS.includes(s?.id as string));
+};
+
+export async function fetchReview(live: LiveServices, signal?: AbortSignal): Promise<LiveReview> {
+  try {
+    const res = await fetch(`${live.url}/v1/discovery/review`, {
+      headers: { authorization: `Bearer ${await demoToken(live)}` },
+      signal,
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+    });
+    const body = (await res.json().catch(() => null)) as { status?: unknown; view?: unknown; error?: { code?: unknown } } | null;
+    // the host's owner session ended (a long pause): only restarting the host helps
+    if (res.status === 401 && body?.error?.code === 'session_expired') return { status: 'expired' };
+    if (!res.ok) return { status: 'error' };
+    if (body?.status === 'incomplete') return { status: 'incomplete' };
+    if (body?.status !== 'review' || !reviewShape(body.view)) return { status: 'error' };
+    return { status: 'review', view: body.view };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+const CODE = /^[0-9]{6,8}$/;
+const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked|session_expired)$/;
+
+/**
+ * The port for the live screen. `code()` is the one-time code the owner typed from their authenticator app: it goes in
+ * the request body once, never in a URL, and a request without a well-formed code is not sent.
+ */
+export function livePort(live: LiveServices, code: () => string): ApprovalPort {
+  return {
+    decide: async (req): Promise<DecisionResult> => {
+      const otp = code().trim();
+      if (otp === '') return { ok: false, code: 'code_missing' };
+      if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
+      try {
+        const res = await fetch(`${live.url}/v1/discovery/decision`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${await demoToken(live)}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ ...req, code: otp }),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+        });
+        const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown } } | null;
+        if (res.ok && body?.ok === true) return { ok: true };
+        const c = body?.error?.code;
+        return { ok: false, code: typeof c === 'string' && ERROR.test(c) ? c : 'generic' };
+      } catch {
+        return { ok: false, code: 'generic' };
+      }
+    },
+  };
+}

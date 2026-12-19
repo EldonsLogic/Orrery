@@ -141,7 +141,7 @@ class TestRunnerRunsTheValuationLayers(unittest.TestCase):
         self.assertEqual(len({site for site, _ in provisioned}), 4, "no site is shared: the probes need a fresh one")
         for site, tenant_id in provisioned:
             self.assertRegex(tenant_id, r"^t_[A-Za-z0-9_]+$", site)
-        self.assertEqual({s.split("-")[0] for s, _ in provisioned}, {"ce005", "erp014", "erp015", "bpl027"})
+        self.assertEqual({tid.split("_")[1] for _, tid in provisioned}, {"ce005", "erp014", "erp015", "bpl027"})
         self.assertEqual(len(unittest_calls), 2)
 
     def test_every_site_gets_the_provisioning_index_sync_after_new_site(self) -> None:
@@ -159,7 +159,7 @@ class TestRunnerRunsTheValuationLayers(unittest.TestCase):
     def test_the_live_layers_run_with_site_project_and_require_flags(self) -> None:
         rc, compose_calls, unittest_calls = self._run()
         self.assertEqual(rc, 0)
-        sites = {s.split("-")[0]: s for s, _ in self._provisioned(compose_calls)}
+        sites = {tid.split("_")[1]: s for s, tid in self._provisioned(compose_calls)}
         by_layer = {}
         for cmd, kwargs in unittest_calls:
             layer = "ERP014" if "test_erp_014_accounting_properties" in " ".join(cmd) else "ERP015"
@@ -277,7 +277,7 @@ class TestRunnerRunsTheBpl027Class(unittest.TestCase):
         rc, compose_calls, _ = self._run()
         self.assertEqual(rc, 0)
         (args, kwargs), = self.bpl027_calls
-        site, = [s for s, _ in self._provisioned(compose_calls) if s.startswith("bpl027-")]
+        site, = [s for s, tid in self._provisioned(compose_calls) if tid.startswith("t_bpl027_")]
         env_flags = {value for flag, value in zip(args, args[1:]) if flag == "-e"}
         self.assertLessEqual({f"BPL027_BENCH_SITE={site}", "REQUIRE_BPL027_LIVE=1"}, env_flags)
         self.assertEqual(args[args.index("engine"):],

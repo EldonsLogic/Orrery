@@ -149,7 +149,7 @@ def test_agent_r3_and_tainted_refused_not_executed(parts):
 
 
 def test_human_tainted_plain_entity_runs(parts):
-    svc, eng, *_ = parts  # tool-api.md 4.1 (line 120-121): a human caller's tainted flag is ignored, except section 10 effects
+    svc, eng, *_ = parts  # tool-api.md 4.1 (0.6.0, ADR-0132): a human's taint is ignored on R0 and R1 tools with no effect or export
     assert svc.call(req(agent_class=False, tainted=True))["status"] == "ok"
 
 

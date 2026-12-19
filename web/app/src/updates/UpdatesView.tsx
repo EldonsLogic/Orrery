@@ -16,21 +16,28 @@ const TONE: Record<Notification['severity'], BadgeTone> = { info: 'neutral', att
 const MARKS = /[\u061c\u200e\u200f\u2028\u2029]/g;
 const WHOLE_NUMBER = /^\d{1,15}$/;
 
-type Props = { state: UpdatesState; onRetry: () => void; numberingSystem?: NumberingSystem };
+type Props = {
+  state: UpdatesState;
+  onRetry: () => void;
+  read?: ReadonlySet<Notification>;
+  onMarkRead?: () => void;
+  numberingSystem?: NumberingSystem;
+};
+
+const NONE: ReadonlySet<Notification> = new Set();
+export const unreadCount = (items: Notification[], read: ReadonlySet<Notification>) => items.filter((i) => !read.has(i)).length;
 
 /** The notification list. Params come from tools and customers: each is an isolated text child, never HTML. */
-export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props) {
+export function UpdatesView({ state, onRetry, read = NONE, onMarkRead, numberingSystem = 'latn' }: Props) {
   const t = useTranslations('notifications');
   const locale = useLocale() as Locale;
   const titleId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const newest = state.items[0];
-  // Items are replaced, not edited, so a repeat of a read id is a new object and counts as unread again.
-  const [read, setRead] = useState<ReadonlySet<Notification>>(new Set());
   const [announced, setAnnounced] = useState(false);
-  const unread = state.items.filter((i) => !read.has(i)).length;
+  const unread = unreadCount(state.items, read);
   const markAllRead = () => {
-    setRead(new Set(state.items));
+    onMarkRead?.();
     setAnnounced(true);
     // The button unmounts with the count, so keep focus on the list heading (WCAG 2.4.3).
     titleRef.current?.focus();

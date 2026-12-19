@@ -68,3 +68,19 @@ test('on an export, the result passes check-export-csp; a module script still fa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('L4: unquoted async and defer, and integrity in any form, are dropped', () => {
+  const { html: out } = externalizePage('<script async=async DEFER=defer integrity=sha256-ab+c= id=k data-x="a defer b">a()</script>', new Set());
+  assert.match(out, /^<script src="\/_next\/static\/inline\/[0-9a-f]{32}\.js" id=k data-x="a defer b"><\/script>$/);
+  const quoted = externalizePage('<script integrity="sha256-x" defer="defer">a()</script>', new Set()).html;
+  assert.match(quoted, /^<script src="\/_next\/static\/inline\/[0-9a-f]{32}\.js"><\/script>$/);
+});
+
+test('L5: an empty script and a script inside <svg> are left as they are', () => {
+  for (const page of ['<script></script>', '<svg><g><script>a()</script></g></svg>']) {
+    const r = externalizePage(page, new Set());
+    assert.equal(r.html, page);
+    assert.deepEqual(r.files, []);
+  }
+  assert.equal(externalizePage('<svg></svg><script>a()</script>', new Set()).files.length, 1);
+});

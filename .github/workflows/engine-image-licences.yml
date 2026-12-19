@@ -35,8 +35,9 @@ jobs:
       - name: Build the engine images
         run: |
           set -euo pipefail
+          base="$(jq -er .services.engine.build.args.ENGINE_BASE_IMAGE infra/dev/docker/engine-pins.json)"  # ERP-040
           for target in development headless; do
-            docker build --target "$target" --tag "engine-licence-scan:$target" infra/dev/docker
+            docker build --build-arg "ENGINE_BASE_IMAGE=$base" --target "$target" --tag "engine-licence-scan:$target" infra/dev/docker
           done
 
       # A failed inventory stops the step at once; a failed check still lets the other image be reported.

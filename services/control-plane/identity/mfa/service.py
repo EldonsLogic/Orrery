@@ -608,15 +608,15 @@ class MfaService:
     def redeem_step_up(self, claims: AccessClaims, ticket, action, target, digest) -> None:
         """Spend a ticket from `step_up_for` for exactly this session, action,
         target and digest. The session is checked first (IDN-009 or IDN-010 for a
-        dead one, IDN-064 if a repair fails); after that any mismatch, reuse or
-        expiry is IDN-065 and burns the ticket."""
+        dead one, IDN-064 if a repair fails); a ticket of any other shape than
+        64 lowercase hex is IDN-065 before the store is asked; after that any
+        mismatch, reuse or expiry is IDN-065 and burns the ticket."""
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
         with self.idn.decision("mfa.step_up_redeem", realm, sid, getattr(claims, "tenant", None),
                                f"{action} {target}" if ok else ""):
             self._caller(claims)
-            if (not isinstance(ticket, str) or not 0 < len(ticket) <= MAX_ID
-                    or not _ok_text(claims.session_id)):
+            if not stepup.ticket_ok(ticket) or not _ok_text(claims.session_id):
                 raise IdentityError("IDN-065")
             grant = self._io(self.factors.take_step_up, stepup.ticket_hash(ticket))
             want = (realm.value, sid, claims.tenant, claims.session_id, action, target, digest)

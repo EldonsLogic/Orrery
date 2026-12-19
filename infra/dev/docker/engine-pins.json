@@ -1,17 +1,16 @@
 {
-  "x-about": "ERP-040: the one pin manifest of the dev engine stack. Compose takes the images under 'services' from here (extends), the Dockerfile reads the hrms pin, verify_dev_bench.py checks the running bench against it. The Dockerfile FROM line repeats base_image (the licence gate needs a literal; a test compares them). python and node are what base_image ships. frappe and erpnext ship without .git, so each 'tree' is the git tree id of 'commit' (git rev-parse <commit>^{tree}, from https://github.com/frappe/frappe and https://github.com/frappe/erpnext at the tag v<version>, accessed 2026-12-10). Change commit and tree together.",
+  "x-about": "ERP-040: the one pin manifest of the dev engine stack. Compose takes the images and the engine build argument under 'services' from here (extends), the Dockerfile builds FROM that argument, refuses a value that differs from this file and reads the hrms pin, the licence gate resolves the FROM here, verify_dev_bench.py checks the running bench against it. ENGINE_BASE_IMAGE is the base image; python and node are what it ships. frappe and erpnext ship without .git, so each 'tree' is the git tree id of 'commit' (git rev-parse <commit>^{tree}, from https://github.com/frappe/frappe and https://github.com/frappe/erpnext at the tag v<version>, accessed 2026-12-17; INF-006 moved the set to the v15.129.2 image). Change commit and tree together.",
   "x-pins": {
-    "base_image": "frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8",
     "apps": {
       "frappe": {
-        "version": "15.126.0",
-        "commit": "53bae3ef2550ca96320f036f581446783cd11b72",
-        "tree": "b1e6fc05c1d14a7bac8c0c742c639228bbff16b9"
+        "version": "15.131.0",
+        "commit": "60bcacf2d515f87b31365c9c236740c1d9d938bb",
+        "tree": "cee5eb7b51aa37cd07c7ca169858f659d05c0da3"
       },
       "erpnext": {
-        "version": "15.124.5",
-        "commit": "e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce",
-        "tree": "a6430549bf4909a33bcd38510377a870969014ce"
+        "version": "15.129.2",
+        "commit": "733286eba02fb866efff3165cac9ebc001bb9a90",
+        "tree": "398affde68789e0a9570661516fa297eb929b60b"
       },
       "hrms": {
         "version": "15.64.8",
@@ -23,10 +22,17 @@
     },
     "runtimes": {
       "python": "3.11.18",
-      "node": "22.23.4"
+      "node": "22.24.0"
     }
   },
   "services": {
+    "engine": {
+      "build": {
+        "args": {
+          "ENGINE_BASE_IMAGE": "frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883"
+        }
+      }
+    },
     "mariadb": {
       "image": "mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6"
     },

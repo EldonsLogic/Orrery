@@ -106,10 +106,10 @@ def rootfs(ref):
 
 def layer_inventory(image, dockerfile):
     try:
-        text = Path(dockerfile).read_text(encoding="utf-8")
+        text = gate.read_dockerfile(dockerfile)
     except (OSError, UnicodeDecodeError) as err:
         raise InventoryError(f"{dockerfile}: unreadable ({err.__class__.__name__})") from err
-    images, _, bad = gate.dockerfile_items(text)
+    images, _, bad = gate.dockerfile_items(text, Path(dockerfile).parent / gate.ENGINE_PINS.name)
     refs = list(dict.fromkeys(ref for _, ref in images))
     if bad or not refs or any("$" in ref for ref in refs):
         raise InventoryError(f"{dockerfile}: no FROM image, or one that cannot be read literally")

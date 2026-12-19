@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import hmac
 import sqlite3
+import struct
 from typing import Any
 
 from .constants import (
@@ -24,6 +25,9 @@ from .crypto import KeyRing, chain_next, open_row_mac, parse_body
 VERIFY_OK = "ok"
 VERIFY_FAILED = "failed"
 VERIFY_KEY_MISSING = "key_missing"
+
+# `seq` is a positive be64 that SQLite INTEGER can hold: 1 <= seq < 2**63.
+SEQ_LIMIT = 2**63
 
 BOUND_COLUMNS = ("seq", "phase", "audit_id", "tenant_id", "key_id", "audit_class")
 
@@ -87,7 +91,14 @@ def read_file(conn: sqlite3.Connection) -> tuple[dict[str, Any], list[dict[str, 
 
 
 def check_open_row_binding(row: dict[str, Any], instance_id: str, stream: str) -> dict[str, Any]:
-    """Key-free: an open row's columns equal its `intent_body` (section 1, column binding). Returns the body."""
+    """Key-free: an open row's columns equal its `intent_body` (section 1, column binding). Returns the body.
+
+    `open_intents.seq` has no CHECK, so its range is checked here, before any key is needed (#814 item 9): a bad seq
+    under an unloadable key is tampering (`failed_closed`), not `key_missing`.
+    """
+    seq = row["seq"]
+    if type(seq) is not int or not 1 <= seq < SEQ_LIMIT:
+        raise _Fail(f"open_row_seq:{row['audit_id']}")
     body = parse_body(row["intent_body"])
     if body is None:
         raise _Fail(f"open_row_body_not_canonical:{row['audit_id']}")
@@ -103,11 +114,14 @@ def check_open_row_binding(row: dict[str, Any], instance_id: str, stream: str) -
 
 def check_open_row_mac(ring: KeyRing, row: dict[str, Any], instance_id: str, stream: str) -> None:
     _, k_mac = ring.derived(row["key_id"])
-    expected = open_row_mac(
-        k_mac, instance_id=instance_id, stream=stream, audit_id=row["audit_id"], tenant_id=row["tenant_id"],
-        seq=row["seq"], key_id=row["key_id"], reserved_units=row["reserved_units"], chain=row["chain"],
-        intent_body=row["intent_body"],
-    )
+    try:  # backstop for check_open_row_binding's seq check: a value outside be64 is tampering, not a crash
+        expected = open_row_mac(
+            k_mac, instance_id=instance_id, stream=stream, audit_id=row["audit_id"], tenant_id=row["tenant_id"],
+            seq=row["seq"], key_id=row["key_id"], reserved_units=row["reserved_units"], chain=row["chain"],
+            intent_body=row["intent_body"],
+        )
+    except (struct.error, OverflowError, TypeError) as exc:
+        raise _Fail(f"open_row_seq:{row['audit_id']}") from exc
     if not hmac.compare_digest(expected, row["row_mac"]):
         raise _Fail(f"open_row_mac:{row['audit_id']}")
 
@@ -142,6 +156,10 @@ def _verify(conn: sqlite3.Connection, ring: KeyRing, instance_id: str, stream: s
     bodies = {row["seq"]: _check_record_binding(row, instance_id, stream) for row in records}
     if stream == "preauth" and open_rows:
         raise _Fail("preauth_has_open_rows")
+    if stream == "preauth":  # section 2 and 5.1: classes ordinary, security and band only
+        for row in records:
+            if row["audit_class"] == "write_through":
+                raise _Fail(f"preauth_has_write_through:{row['seq']}")
 
     # Contiguity and head: retained rows are exactly (pruned_through, head_seq].
     seqs = [row["seq"] for row in records]

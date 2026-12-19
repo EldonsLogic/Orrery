@@ -3,8 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // WEB-062: live mode (app/src/lib/live.ts) is for a local build only. Its variables are inlined into the bundle, so a
-// deployed build (Vercel sets VERCEL and VERCEL_ENV) with either one present fails here instead of shipping them.
-const LIVE_VARS = ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN'];
+// deployed build (Vercel sets VERCEL and VERCEL_ENV) with any of them present fails here instead of shipping them.
+const LIVE_VARS = ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN', 'NEXT_PUBLIC_DEMO_STORE'];
 
 export function liveEnvOnDeployError(env) {
   if (!env.VERCEL_ENV && !env.VERCEL) return null;

@@ -1,5 +1,5 @@
 // WEB-003: server-render the shell in rtl and ltr (same approach as ui/rtl.test.tsx; no jsdom).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import { messages } from '../../i18n';
@@ -55,6 +55,16 @@ describe('app shell (Arabic, rtl)', () => {
     const none: SessionState =
       fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [] } } : fixtureSession;
     expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
+  });
+  it('links to the owner approval only when the local demo host is set (WEB-062)', () => {
+    expect(render(<HomeView />)).not.toMatch(/href="\/approval\/?"/);
+    vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');
+    vi.stubEnv('NEXT_PUBLIC_DEMO_TOKEN', 't'.repeat(32));
+    try {
+      expect(render(<HomeView />)).toMatch(/href="\/approval\/?"/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it('links to projects only for roles that may see a view, and titles the page (WEB-032)', () => {
     const out = render(<HomeView />);

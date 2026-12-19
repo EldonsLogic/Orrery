@@ -288,6 +288,35 @@ def session_discarded_response() -> Dict[str, Any]:
     }
 
 
+# What a deployment answers when its outcome could not be confirmed as recorded. It promises no hold: with the
+# connection lost, none can be written (CE-SEC-021).
+FINALIZATION_FAILED: Dict[str, Any] = {
+    "status": "RECOVERY_REQUIRED",
+    "disposition": "FINALIZATION_FAILED",
+    "finalization_error": "finalization_failed",
+    "reason_code": "finalization_failed",
+    "reason": ("The deployment ran but its outcome could not be confirmed as recorded; recovery is required before "
+               "this target is changed again."),
+}
+
+
+def hold_failed_finalization(db: Any, deployment_id: str, payload_hash: str, outcome: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer of a non-DDL deployment whose final outcome could not be recorded, after trying to put the same
+    answer on record: a commit that raised may still have applied, and the row then says APPLIED with no hold.
+    It goes through the normal read-back write and keeps the rest of the outcome, the only durable copy of the
+    baseline a recovery needs. ``prior_disposition`` and ``prior_reason_code`` (``None`` when there was none) keep the
+    codes this answer replaces, so a recovery sees what the apply did; holding a held outcome again keeps the first.
+    Best effort: when it fails too, the row stays as the server has it. Never raises."""
+    prior = {} if "prior_disposition" in outcome else {
+        "prior_disposition": outcome.get("disposition"), "prior_reason_code": outcome.get("reason_code")}
+    held = {**outcome, **prior, **FINALIZATION_FAILED, "success": False}
+    try:
+        db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": held})
+    except Exception:
+        logger.exception("could not record the recovery hold for %s", deployment_id)
+    return held
+
+
 def blocked_response(lookup: str) -> Dict[str, Any]:
     """The refusal for a durable lookup that failed: it blocks, and says nothing of the error."""
     return {
@@ -619,11 +648,7 @@ def execute_single_field_deployment(
                     db.mark_recovery_required(deployment_id, "finalization_failed")
                 except Exception:
                     logger.exception("could not mark %s recovery-required", deployment_id)
-            outcome = {
-                **outcome,
-                "status": "RECOVERY_REQUIRED",
-                "finalization_error": "finalization_failed",
-            }
+            outcome = {**outcome, **FINALIZATION_FAILED}
 
         return outcome
     finally:

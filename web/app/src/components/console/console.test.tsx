@@ -102,6 +102,30 @@ describe('team console', () => {
     expect(bare(<AuditViewer />, claims(['support'], { staffId: 'staff-fixture-2' }))).not.toContain('tenant-fixture-d');
     expect(bare(<AuditViewer />, claims(['support'], { staffId: 'staff-fixture-2' }))).toContain('Example Foods');
   });
+  it('labels every audit action in both languages with no next-intl error, and unknown codes stay readable (WEB-029)', () => {
+    const want = {
+      en: ['Access requested', 'Approval attempt', 'Access granted', 'Access revoked', 'Tenant access check', 'Other action (support.new_thing)', 'Other action (constructor)'],
+      ar: ['طلب وصول', 'محاولة اعتماد', 'تم منح الوصول', 'تم إلغاء الوصول', 'فحص الوصول إلى المستأجر', 'إجراء آخر (support.new_thing)', 'إجراء آخر (constructor)'],
+    };
+    const codes = ['support.request', 'support.approve', 'support.granted', 'support.revoke', 'support.access', 'support.new_thing', 'constructor'];
+    const data = fixtureData(NOW);
+    const audit = codes.map((action, i) => ({ ...data.audit[0]!, seq: i + 1, action }));
+    for (const l of ['en', 'ar'] as const) {
+      const errors: string[] = [];
+      const out = renderToString(
+        <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC" onError={(e) => errors.push(e.message)}>
+          <ConsoleProvider claims={claims(['security'])} currentSessionVersion={1} assumeAudited data={{ ...data, audit }} now={NOW}>
+            <AuditViewer />
+          </ConsoleProvider>
+        </NextIntlClientProvider>,
+      );
+      expect(errors).toEqual([]);
+      for (const label of want[l]) {
+        expect(out).toMatch(new RegExp(`<option[^>]*>${label.replace(/[()]/g, '\\$&')}</option>`));
+        expect(out).toContain(`>${label}</td>`);
+      }
+    }
+  });
   it('marks tenant names and grant reasons with their language on an Arabic page (QA-014 A-11)', () => {
     expect(bare(<TenantList />, claims(['support']), 'ar')).toContain('<bdi lang="en">Sample Trading Co</bdi>');
     const grants = bare(<GrantsScreen />, claims(['owner']), 'ar');

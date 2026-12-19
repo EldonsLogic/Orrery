@@ -1,11 +1,14 @@
 """Loopback demo host for the app's chat and Blueprint screens (WEB-062). Synthetic data only, no model calls.
 
 `python3 -m services.studio.apphost` from the repo root. It serves the OPR-020 agent stream over the Discovery interview and the
-resulting Blueprint draft to one synthetic owner who holds the token printed at start. It is a developer tool: it is
-not the gateway, it has no real sign-in, and it refuses to bind beyond loopback."""
+resulting Blueprint draft and its owner review to one synthetic owner who holds the token printed at start. It is a developer tool: it is
+not the gateway and it refuses to bind beyond loopback. Decisions (approve, ask for changes, reject) are served only after the owner
+enrolled an authenticator app at the host's terminal, each with a fresh TOTP step-up through the real identity and MFA services and
+their test-only parts (local-only exception, ADR-0133, Q-897)."""
 from __future__ import annotations
 
 import argparse
+import getpass
 import hmac
 import json
 import os
@@ -14,6 +17,7 @@ import secrets
 import sys
 import threading
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -33,12 +37,23 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 
+from build_state.canon import content_digest  # noqa: E402
+from owner_approval.errors import OwnerApprovalError  # noqa: E402
+
+from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
+from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
+from .review import owner_view  # noqa: E402
+
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
 TENANT, SUBJECT, OWNER = "tnt_demo_synthetic", "usr_demo_owner", "owner"
 TEMPLATE = P.REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
 LABELS = json.loads((Path(__file__).parent / "apphost_labels.json").read_text(encoding="utf-8"))
 MIN_TOKEN = 24
+
+
+class SessionExpired(Exception):
+    """The owner's session outlived its refresh (12 hours idle, 7 days in all): only a restart and a new enrolment help."""
 
 
 class NamePort:
@@ -61,10 +76,15 @@ class DiscoveryRuntime:
     prompt_version = "none"
     reports_approvals = True
 
-    def __init__(self):
+    def __init__(self, identity=None):
         self.interviewer = Interviewer(load_catalog(), NamePort())
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
+        # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
+        self._deciding_lock = threading.Lock()
+        self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
+        self._worlds: dict = {}  # draft content digest -> Approvals
+        self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
         p = ctx.principal
@@ -116,7 +136,8 @@ class DiscoveryRuntime:
             named = [(q, e) for e in data["validation_errors"] if (q := self._question_for(e))]
             return (None, *named[0]) if named else (None, None, "")
         try:
-            blueprint = instantiate(TEMPLATE, data["answers"])
+            stamp = self._stamps.setdefault(session.id, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+            blueprint = instantiate(TEMPLATE, data["answers"], now=stamp)
         except InstantiationError as exc:
             question = self._question_for(str(exc))
             return None, question, str(exc) if question else ""
@@ -139,6 +160,65 @@ class DiscoveryRuntime:
                 return {"status": "incomplete"}
             blueprint, _refused, _error = self._build(session)
         return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
+
+    def _deciding(self) -> bool:
+        return self.identity is not None and self.identity.ready is True
+
+    def _session(self):
+        try:
+            return self.identity.session()
+        except IdentityError:
+            raise SessionExpired() from None
+
+    def _world(self, blueprint: dict) -> Approvals:
+        key = content_digest(blueprint)
+        with self._lock:
+            if key not in self._worlds:
+                self._worlds[key] = Approvals(blueprint, self.identity)
+            return self._worlds[key]
+
+    def review(self, p: Principal) -> dict:
+        draft = self.draft(p)
+        if draft["status"] != "draft":
+            return draft
+        if not self._deciding():
+            return {"status": "review", "view": owner_view(draft["blueprint"], p)}
+        with self._deciding_lock:
+            return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
+
+    def decision(self, p: Principal, body: dict) -> tuple:
+        """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
+        without spending before anything is sealed, spent once by the flow or the machine's gate, and burnt if unused.
+        A request the flow would refuse on its face is refused before the code is used, so the owner can correct it.
+        Decisions are serialised, so two sent at once are read, checked and sealed one after the other."""
+        with self._deciding_lock:
+            return self._decision(p, body)
+
+    def _decision(self, p: Principal, body: dict) -> tuple:
+        if not self._deciding():
+            return 403, {"error": {"code": "permission_denied"}}
+        draft = self.draft(p)
+        if draft["status"] != "draft":
+            return 409, {"error": {"code": "incomplete"}}
+        world = self._world(draft["blueprint"])
+        session = self._session()
+        refused = precheck(body, world.review(StepUp(session)))
+        if refused:
+            return 409, {"error": {"code": refused}}
+        claims = StepUp(session, target=world.blueprint_id, digest=request_digest(world.blueprint_id, body))
+        code = body.get("code")
+        try:
+            ticket = self.identity.grant(claims.access, code if type(code) is str else "", claims.target, claims.digest)
+        except IdentityError as exc:  # the real service's answers: IDN-061 is its attempt lock, anything else a refusal
+            return (429, {"error": {"code": "step_up_locked"}}) if exc.code == "IDN-061" else \
+                (403, {"error": {"code": "step_up_failed"}})
+        try:
+            state = world.decide(with_ticket(claims, ticket), body)
+        except OwnerApprovalError as exc:
+            return 409, {"error": {"code": exc.code}}
+        finally:
+            self.identity.discard(ticket)
+        return 200, {"ok": True, "state": state}
 
 
 class _Verifier:
@@ -214,39 +294,71 @@ class Handler(BaseHTTPRequestHandler):
         host = self._host()
         if host is None:
             return
-        if urlsplit(self.path).path != "/v1/discovery/draft":
+        route = {"/v1/discovery/draft": "draft", "/v1/discovery/review": "review"}.get(urlsplit(self.path).path)
+        if route is None:
             return self._json(404, {"error": {"code": "not_found"}})
+        self._owner_call(host, lambda p: (200, getattr(self.server.deps.runtime, route)(p)))
+
+    def _owner_call(self, host, fn):
         try:
             headers = {k.lower(): v for k, v in self.headers.items()}
             principal = authenticate(self.server.deps, headers, host)
             if OWNER not in principal.role_ids:
                 raise AuthFailure(403)
-            payload = self.server.deps.runtime.draft(principal)
+            status, payload = fn(principal)
         except AuthFailure as exc:  # same code as the stream route (agui.errors.to_error): 401 and 403 alike, no detail
             return self._json(exc.status, {"error": {"code": "permission_denied"}})
+        except SessionExpired:  # the screen tells the owner to restart the host
+            return self._json(401, {"error": {"code": "session_expired"}})
         except Exception:  # fail closed, no detail on the wire
             return self._json(500, {"error": {"code": "internal_error"}})
-        self._json(200, payload)
+        self._json(status, payload)
+
+    def _body(self):
+        """The request body, or None after answering 413."""
+        length = (self.headers.get("Content-Length") or "").strip()
+        # ASCII digits only and a bounded length: isdigit() alone accepts a superscript two, which int() rejects.
+        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
+            self.close_connection = True
+            self._json(413, {"error": {"code": "invalid_request"}})
+            return None
+        return self.rfile.read(int(length))
+
+    def _decision(self, host):
+        # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
+        if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
+            return self._json(403, {"error": {"code": "forbidden"}})
+        raw = self._body()
+        if raw is None:
+            return
+        try:
+            body = json.loads(raw)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            body = None
+        if type(body) is not dict:
+            return self._json(400, {"error": {"code": "invalid_request"}})
+        self._owner_call(host, lambda p: self.server.deps.runtime.decision(p, body))
 
     def do_POST(self):
         host = self._host()
         if host is None:
             return
-        if urlsplit(self.path).path != "/v1/agent/stream":
+        path = urlsplit(self.path).path
+        if path == "/v1/discovery/decision":
+            return self._decision(host)
+        if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
-        length = (self.headers.get("Content-Length") or "").strip()
-        # ASCII digits only and a bounded length: isdigit() alone accepts a superscript two, which int() rejects.
-        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
-            self.close_connection = True
-            return self._json(413, {"error": {"code": "invalid_request"}})
-        res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host,
-                             body=self.rfile.read(int(length)))
+        raw = self._body()
+        if raw is None:
+            return
+        res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host, body=raw)
         self._head(res.status, [(k.title(), v) for k, v in res.headers])
         for chunk in res.body:
             self.wfile.write(chunk)
 
 
-def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = "", origin: str = APP_ORIGIN):
+def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = "", origin: str = APP_ORIGIN,
+                identity=None):
     if host not in ("127.0.0.1", "localhost"):
         raise StudioConfigError("refusing to bind beyond loopback")
     if len(token) < MIN_TOKEN:
@@ -255,7 +367,10 @@ def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = 
         raise StudioConfigError("the app origin must be a loopback address")
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads, srv.origin = True, origin
-    runtime = DiscoveryRuntime()
+    if srv.server_address[0] != "127.0.0.1":  # what the socket really bound, not the name asked for
+        srv.server_close()
+        raise StudioConfigError("refusing to bind beyond loopback")
+    runtime = DiscoveryRuntime(identity)
     srv.deps = Dependencies(verifier=_Verifier(token), runtime=runtime, approvals=_Approvals(),
                             auditor=Auditor([], runtime),
                             resolve_tenant=lambda h: TENANT if h in LOOPBACK else None)
@@ -268,7 +383,12 @@ def main(argv=None) -> int:
     ap.add_argument("--origin", default=APP_ORIGIN, help="origin of the running web app")
     args = ap.parse_args(argv)
     token = os.environ.get("DEMO_TOKEN") or secrets.token_urlsafe(32)
-    srv = make_server(port=args.port, token=token, origin=args.origin)
+    identity = DemoIdentity(TENANT, SUBJECT)
+    srv = make_server(port=args.port, token=token, origin=args.origin, identity=identity)
+    if not enrol(identity):
+        srv.server_close()
+        print("Enrolment failed: the demo host stops. Start it again for a new secret.")
+        return 1
     print(f"Demo host on http://127.0.0.1:{srv.server_address[1]} (synthetic data only).")
     print(f"Start the app with:\n  NEXT_PUBLIC_SERVICES_URL=http://127.0.0.1:{srv.server_address[1]} "
           f"NEXT_PUBLIC_DEMO_TOKEN={token} pnpm dev")
@@ -279,6 +399,48 @@ def main(argv=None) -> int:
     finally:
         srv.server_close()
     return 0
+
+
+def interactive() -> bool:
+    """Both ends are a terminal: piped, logged or driven output (tee, nohup, a preview server) never gets the secret."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def enrol(identity, read=getpass.getpass, show=print, tty=interactive) -> bool:
+    """Terminal-only TOTP enrolment of the synthetic owner (ADR-0133): the secret is shown here once and never sent
+    anywhere; the code typed back is not echoed. Up to the real service's attempt limit, then False. Without an
+    interactive terminal no secret is made or shown."""
+    if not tty():
+        show("Enrolment needs an interactive terminal (no pipe, log or redirect). Run the demo host in a terminal.")
+        return False
+    def secret():
+        start = identity.begin_enrolment()
+        show("Add the demo owner to your authenticator app (synthetic account, this terminal only):")
+        show(f"  secret: {start.secret}")
+        show(f"  or this otpauth URI: {start.uri}")
+
+    secret()
+    for _ in range(5):
+        try:
+            identity.confirm_enrolment(read("Code from the app: ").strip())
+            show("Enrolled. Approve, Ask for changes and Reject now ask for a fresh code from the app.")
+            return True
+        except IdentityError as exc:
+            if exc.code == "IDN-060":
+                show("That code did not match. Wait for the next code and try again.")
+            elif exc.code == "IDN-061":
+                show("Too many codes were tried. Start the demo host again later for a new secret.")
+                return False
+            elif exc.code == "IDN-062":  # the secret's pending window (10 minutes) ran out: the real service dropped it
+                show("That secret expired before a code was confirmed. Here is a new one: replace the old demo account "
+                     "in your authenticator app.")
+                secret()
+            else:
+                show(f"Enrolment could not be confirmed ({exc.code}). Start the demo host again for a new secret.")
+                return False
+        except (EOFError, KeyboardInterrupt):
+            return False
+    return False
 
 
 if __name__ == "__main__":

@@ -41,28 +41,38 @@ class KeyRing:
 
     def current_key_id(self) -> str:
         key_id = self._provider.current_key_id()
-        if not isinstance(key_id, str) or not key_id:
-            raise KeyUnavailable("secret store has no current key version")
-        if len(canonical_body([key_id])) - 4 > KEY_ID_MAX_BYTES:  # TX1 reserves this many encoded bytes (L1)
-            raise KeyUnavailable(f"current key id is longer than {KEY_ID_MAX_BYTES} encoded bytes")
+        if not key_id_ok(key_id):
+            raise KeyUnavailable(f"current key id is empty, not text or longer than {KEY_ID_MAX_BYTES} encoded bytes")
         return key_id
 
     def derived(self, key_id: str) -> tuple[bytes, bytes]:
         if key_id not in self._derived:
-            try:
-                key = self._provider.load(key_id)
-            except KeyUnavailable:
-                raise
-            except Exception as exc:  # any provider failure is an unloadable key, fail closed
-                raise KeyUnavailable(key_id) from exc
-            if not isinstance(key, (bytes, bytearray)) or len(key) < 32:
-                raise KeyUnavailable(key_id)
-            key = bytes(key)
-            self._derived[key_id] = (
-                hmac.new(key, K_CHAIN_LABEL, hashlib.sha256).digest(),
-                hmac.new(key, K_MAC_LABEL, hashlib.sha256).digest(),
-            )
+            self._derived[key_id] = self.fresh(key_id)
         return self._derived[key_id]
+
+    def fresh(self, key_id: str) -> tuple[bytes, bytes]:
+        """Load `key_id` from the provider now, never from the cache, and derive it; nothing is cached (#814 item 4)."""
+        try:
+            key = self._provider.load(key_id)
+        except KeyUnavailable:
+            raise
+        except Exception as exc:  # any provider failure is an unloadable key, fail closed
+            raise KeyUnavailable(key_id) from exc
+        if not isinstance(key, (bytes, bytearray)) or len(key) < 32:
+            raise KeyUnavailable(key_id)
+        key = bytes(key)
+        return (
+            hmac.new(key, K_CHAIN_LABEL, hashlib.sha256).digest(),
+            hmac.new(key, K_MAC_LABEL, hashlib.sha256).digest(),
+        )
+
+    def install(self, key_id: str, pair: tuple[bytes, bytes]) -> None:
+        """Cache a pair from `fresh`; TX7 calls this only after proving no row of the file is under `key_id`."""
+        self._derived[key_id] = pair
+
+    def discard(self, key_id: str) -> None:
+        """Drop a pair TX7 installed when its transaction did not commit (#814 Info I2)."""
+        self._derived.pop(key_id, None)
 
     def loads(self, key_id: str) -> bool:
         try:
@@ -70,6 +80,16 @@ class KeyRing:
         except KeyUnavailable:
             return False
         return True
+
+
+def key_id_ok(key_id: object) -> bool:
+    """A non-empty string within the encoded length TX1 reserves for it (L1); TX7 checks a new key id the same way."""
+    if not isinstance(key_id, str) or not key_id:
+        return False
+    try:
+        return len(canonical_body([key_id])) - 4 <= KEY_ID_MAX_BYTES
+    except ValueError:
+        return False
 
 
 def _bytes(x: str | bytes) -> bytes:

@@ -50,7 +50,9 @@ The site needs a synthetic tenant in its config (``bench --site <site> set-confi
 the event stream requires. ``ERP015_EXAMPLES`` (default 40) sets the seeded drift moves, ``ERP015_SEED`` the seed.
 The probe refuses a site that already holds its items, another company or any GL entry.
 ``REQUIRE_ERP015_LIVE=1`` (set by real-bench CI, ERP-031) turns the live layer's skip into a failure, and any
-repost that does not end ``Completed``, ``Skipped`` included, fails ``test_9``.
+repost that does not end ``Completed`` fails ``test_9``. A ``Skipped`` one passes only when a ``Completed`` repost
+carried it in its own walk and it is not dated before that repost (INF-006: erpnext 15.129 merges queued reposts);
+any other ``Skipped`` fails.
 """
 from __future__ import annotations
 
@@ -61,6 +63,7 @@ import random
 import subprocess
 import unittest
 from collections import defaultdict
+from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
@@ -465,11 +468,48 @@ def forced_exact_problems(results, sle, cases=None):
     return problems
 
 
+def _carried_by_completed_reposts(reposts):
+    """{(repost name, item, warehouse, posting date)} that a ``Completed`` repost walked for another repost. Since
+    erpnext 15.129 (commit f99f303f) a running Item and Warehouse repost merges the company's later queued ones into
+    its ``items_to_be_repost`` (a JSON list: its own row first, each row naming its repost in
+    ``repost_item_valuation``), walks them in one pass and, once that walk completes, sets them ``Skipped``. A missing,
+    empty or malformed list, a row naming the repost itself, or any repost not ``Completed`` vouches for nothing.
+    A carried row dated before the merger's own posting date does not count (Eldon's line-by-line, PR 780), and a
+    missing or unreadable date on either side vouches for nothing (fail closed)."""
+    carried = set()
+    for r in reposts:
+        if r.get("status") != "Completed":
+            continue
+        try:
+            rows = json.loads(r.get("items_to_be_repost") or "[]")
+            merger_date = date.fromisoformat(str(r.get("posting_date"))[:10])
+        except (TypeError, ValueError):
+            continue
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("repost_item_valuation") not in (None, "", r.get("name")):
+                try:
+                    if date.fromisoformat(str(row.get("posting_date"))[:10]) < merger_date:
+                        continue  # dated before its merger: does not count
+                except ValueError:
+                    continue
+                carried.add((row["repost_item_valuation"], row.get("item_code"), row.get("warehouse"),
+                             str(row.get("posting_date"))))
+    return carried
+
+
 def repost_problems(reposts):
     """Every queued repost must end ``Completed``. ``Skipped`` fails too (ERP-031): a skipped repost leaves the
-    entries after a back-dated move at their old values."""
+    entries after a back-dated move at their old values. The one exception is a repost a ``Completed`` one merged
+    and walked for it, the same name, item, warehouse and posting date, not dated before that repost
+    (``_carried_by_completed_reposts``)."""
+    carried = _carried_by_completed_reposts(reposts)
+
+    def done(r):
+        return r.get("status") == "Completed" or r.get("status") == "Skipped" and (
+            r.get("name"), r.get("item_code"), r.get("warehouse"), str(r.get("posting_date"))) in carried
+
     return [f"{r.get('item_code')} {r.get('warehouse')} from {r.get('posting_date')}: {r.get('status')} "
-            f"{r.get('error') or ''}".strip() for r in reposts if r.get("status") != "Completed"]
+            f"{r.get('error') or ''}".strip() for r in reposts if not done(r)]
 
 
 def perfect_engine(ops, sim):
@@ -650,6 +690,52 @@ class TestOracleAndChecker(unittest.TestCase):
                 self.assertEqual(len(repost_problems([done, {**done, "status": status}])), 1)
         self.assertIn("Skipped", repost_problems([{**done, "status": "Skipped"}])[0])
 
+    def test_repost_check_passes_a_skip_only_when_a_completed_repost_carried_it(self):
+        """INF-006: erpnext merges queued reposts into a running one and marks them Skipped once its walk completes."""
+        def entry(name, item, wh, day=BACK_DATE):
+            return {"item_code": item, "warehouse": wh, "posting_date": day, "posting_time": "07:00:00",
+                    "posting_datetime": f"{day} 07:00:00", "repost_item_valuation": name}
+
+        skipped = {"name": "riv-2", "item_code": "E15-BKTX", "warehouse": "W2", "posting_date": BACK_DATE,
+                   "status": "Skipped", "error": ""}
+        merger = {"name": "riv-1", "item_code": "E15-BKTX", "warehouse": "W1", "posting_date": BACK_DATE,
+                  "status": "Completed", "error": "",
+                  "items_to_be_repost": json.dumps([entry("riv-1", "E15-BKTX", "W1"), entry("riv-2", "E15-BKTX", "W2")])}
+        self.assertEqual(repost_problems([merger, skipped]), [], "merged into a Completed repost")
+        self.assertEqual(repost_problems([skipped, merger]), [], "order does not matter")
+        later = {**skipped, "posting_date": POSTING_DATE}  # carried and dated after its merger: counts
+        self.assertEqual(repost_problems([later, {**merger, "items_to_be_repost": json.dumps(
+            [entry("riv-1", "E15-BKTX", "W1"), entry("riv-2", "E15-BKTX", "W2", POSTING_DATE)])}]), [],
+            "carried repost dated after its merger")
+        cases = {
+            "unmerged": [skipped, {**merger, "items_to_be_repost": None}],
+            "merger not Completed": [skipped, {**merger, "status": "In Progress"}],
+            "merger Failed": [skipped, {**merger, "status": "Failed"}],
+            "merger Skipped too": [skipped, {**merger, "status": "Skipped"}],
+            "lists only itself": [{**skipped, "items_to_be_repost": json.dumps([entry("riv-2", "E15-BKTX", "W2")]),
+                                   "status": "Skipped"}],
+            "another repost's name": [{**skipped, "name": "riv-3"}, merger],
+            "another warehouse": [{**skipped, "warehouse": "W3"}, merger],
+            "another item": [{**skipped, "item_code": "E15-BKIS"}, merger],
+            "another posting date": [{**skipped, "posting_date": POSTING_DATE}, merger],
+            "no name": [{k: v for k, v in skipped.items() if k != "name"}, merger],
+            "malformed list": [skipped, {**merger, "items_to_be_repost": "[{not json"}],
+            "empty list": [skipped, {**merger, "items_to_be_repost": "[]"}],
+            "not a list": [skipped, {**merger, "items_to_be_repost": json.dumps({"repost_item_valuation": "riv-2"})}],
+            "carried repost dated before its merger": [skipped, {**merger, "posting_date": POSTING_DATE}],
+            "merger without a date": [skipped, {k: v for k, v in merger.items() if k != "posting_date"}],
+            "merger with an unreadable date": [skipped, {**merger, "posting_date": "not a date"}],
+            "carried row without a date": [{**skipped, "posting_date": "None"}, {**merger, "items_to_be_repost":
+                json.dumps([entry("riv-1", "E15-BKTX", "W1"), entry("riv-2", "E15-BKTX", "W2", None)])}],
+        }
+        for name, reposts in cases.items():
+            with self.subTest(name):
+                skip = reposts[0]  # each case lists the Skipped repost under test first
+                self.assertIn(f"{skip['item_code']} {skip['warehouse']} from {skip['posting_date']}: Skipped",
+                              repost_problems(reposts), f"a Skipped repost passed: {name}")
+        failed = {**skipped, "status": "Failed"}  # only Skipped can be carried: a merged repost that failed still fails
+        self.assertEqual(len(repost_problems([merger, failed])), 1)
+
     def test_inputs_are_deterministic_and_bounded(self):
         for n in (1, EXAMPLES):
             a = make_ops(SEED, n)
@@ -828,7 +914,8 @@ class TestLiveInventoryValuation(unittest.TestCase):
         ours = [r for r in d["reposts"] if r["item_code"] in BACKDATED_ITEMS]
         self.assertGreaterEqual(len(ours), 2, "b3, b4 and the cancellation b5 queue reposts")
         self.assertEqual({r["posting_date"] for r in ours}, {BACK_DATE}, "reposted from the back date")
-        # ERP-031: Skipped is a failure too, it leaves the entries after the back-dated move unvalued.
+        # ERP-031: Skipped is a failure too, it leaves the entries after the back-dated move unvalued, unless a
+        # Completed repost merged it and walked it (INF-006, erpnext 15.129).
         self.assertEqual(repost_problems(d["reposts"]), [], "every queued repost ran to completion")
         ops, final, results, sle, bins = subset(self.ops, self.final, d, lambda item: item in BACKDATED_ITEMS)
         self.assertEqual(check_run(ops, self.sim, final, results, sle, bins), [])

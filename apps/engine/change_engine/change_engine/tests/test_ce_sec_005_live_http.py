@@ -460,8 +460,9 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     self.assertEqual((status, raw), (404, b"Not Found"))
 
     def test_11_property_setter_options_on_a_virtual_field_spare_the_prefix_twins_jobs(self) -> None:
-        """SEC-021 round 7, guard on: upstream evaluates a virtual field's `options` (with the full exec globals) on
-        every read. A read through the guard must not delete another site's job: neither through the upstream cleanup
+        """SEC-021 round 7, guard on: upstream evaluates a virtual field's `options` on every read (with the full exec
+        globals before frappe 15.131, with only the data helpers since). A read through the guard must not delete
+        another site's job: neither through the upstream cleanup
         (needs a System Manager reader) nor through the Redis client of a job (any reader). Round 8 (ADR-0099 D3): the
         guarded property-setter engine refuses `options` on a virtual field, asserted in-process because the adapter
         RPC on this CI site refuses earlier with `site_unresolvable` (its answer is not asserted). The same property
@@ -469,15 +470,19 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         Round 9: the refused read leaves the worker's DB session open with its read transaction (upstream's error
         handler raises again); the test ends that session and checks that no transaction still holds the tables.
         Round 10: the engine's after-request hook closes that session itself, so none may be left for the test to end.
-        The cleanup alias case has a positive control: the reader's own site's failed job is deleted, so the read
-        did run the cleanup, and only the twin's job survives.
-        Round 11 (Eldon item 13): the Redis-client read must be refused (HTTP 500), and the same expression, evaluated
-        in this process as the read evaluates it, must raise the sink's refusal. So the twin's job survives because
-        the sink refused the read, not because the field was never evaluated."""
+        Round 11 (Eldon item 13): the read must be refused (HTTP 500).
+        INF-006 (frappe 15.131): the read now evaluates `options` with only the data helpers, so upstream refuses
+        both expressions before they run (no `frappe.call`, no `frappe.enqueue`). The same expression is evaluated
+        twice in this process: as the read evaluates it, where it must raise upstream's exact refusal (and the cleanup
+        alias's own-site job is still there, so nothing ran); and with the full exec globals the field had before,
+        where the Redis-client read must raise the sink's refusal and the cleanup alias must run (positive control:
+        this site's failed job is deleted, so the twin's job survives because the cleanup is exact). A last read with
+        an expression the expression globals allow answers 200 with its value, so the read does evaluate `options`."""
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
         from frappe.utils.background_jobs import get_queue, get_redis_conn
-        from frappe.utils.safe_exec import get_safe_globals
+        from frappe.utils.safe_exec import expression_safe_globals, get_safe_globals
         from rq.job import Job, JobStatus
+        from werkzeug.test import EnvironBuilder
 
         import change_engine.sec_021_rq_sinks  # noqa: F401  (installs the sinks here, as every engine entry does)
         from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
@@ -491,13 +496,14 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         frappe.db.commit()
         filters = {"doc_type": "Sales Order", "field_name": "last_scanned_warehouse", "property": "options"}
         cases = (
-            ("cleanup alias", reader, lambda _: "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')"),
-            ("job's Redis client", self._staff(),
+            ("cleanup alias", reader, "call",
+             lambda _: "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')"),
+            ("job's Redis client", self._staff(), "enqueue",
              lambda twin: f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{twin}')"),
         )
         planted = []
         try:
-            for label, auth, options in cases:
+            for label, auth, missing, options in cases:
                 with self.subTest(route=label):
                     twin = f"{self._site}.sa::sec021-{self._run_tag}-{label[:3]}"  # a prefix twin's failed job
                     job = Job.create("frappe.ping", id=twin, connection=conn, origin=queue.name, status=JobStatus.FAILED)
@@ -537,21 +543,44 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     self.assertNotIn(status, (401, 403, 404), raw[:300])  # the guard served the read
                     self.assertTrue(Job.exists(twin, connection=conn), f"the read deleted a prefix twin's job ({status})")
                     if own:
-                        self.assertFalse(Job.exists(own, connection=conn),
-                                         f"positive control: the read did not run the cleanup ({status})")
+                        self.assertTrue(Job.exists(own, connection=conn), f"the refused read ran the cleanup ({status})")
                     self.assertEqual(left, set(), f"the read ({status}) left its DB session open")
                     self._assert_no_transaction_holds("Sales Order", "Sales Order Item")
-                    if label == "job's Redis client":
-                        # The read evaluated the field and the sink refused it. Upstream raises while it builds the
-                        # answer and again in its error handler, so the server answers its bare 500 page, which has no
-                        # text to check. Here the same expression is evaluated as the read evaluates it (upstream
-                        # model/document.py `get_valid_dict`), and it must raise the sink's refusal.
-                        self.assertEqual(status, 500, f"the read was not refused: {raw[:300]!r}")
-                        with self.assertRaises(SyntaxError) as here:
+                    # Upstream raises while it builds the answer and again in its error handler, so the server answers
+                    # its bare 500 page, which has no text to check.
+                    self.assertEqual(status, 500, f"the read was not refused: {raw[:300]!r}")
+                    # As the read evaluates it (upstream model/document.py `get_valid_dict`): upstream's refusal.
+                    with self.assertRaises(AttributeError) as here:
+                        frappe.safe_eval(code=options(twin), eval_globals=expression_safe_globals(),
+                                         eval_locals={"doc": order})
+                    self.assertEqual(str(here.exception), f"module has no attribute '{missing}'")
+                    # With the full exec globals (a real POST request object, as upstream execute_cmd needs one).
+                    had_request, saved_request = hasattr(frappe.local, "request"), getattr(frappe.local, "request", None)
+                    frappe.local.request = EnvironBuilder(method="POST", path="/api/resource/Sales Order").get_request()
+                    try:
+                        if own:  # positive control: the cleanup runs and deletes only this site's job
                             frappe.safe_eval(code=options(twin), eval_globals=get_safe_globals(),
                                              eval_locals={"doc": order})
-                        self.assertEqual(str(here.exception), "Reading Job attributes is not allowed")
-                        self.assertTrue(Job.exists(twin, connection=conn), "the evaluation here deleted the twin's job")
+                            self.assertFalse(Job.exists(own, connection=conn),
+                                             "positive control: the full globals did not run the cleanup")
+                        else:
+                            with self.assertRaises(SyntaxError) as here:
+                                frappe.safe_eval(code=options(twin), eval_globals=get_safe_globals(),
+                                                 eval_locals={"doc": order})
+                            self.assertEqual(str(here.exception), "Reading Job attributes is not allowed")
+                    finally:
+                        if had_request:
+                            frappe.local.request = saved_request
+                        else:
+                            del frappe.local.request
+                    self.assertTrue(Job.exists(twin, connection=conn), "the evaluation here deleted the twin's job")
+            # Positive control over HTTP: the read does evaluate the field's `options`, so the 500s above are refusals
+            # of those expressions, not a read that fails anyway. An expression the expression globals allow answers.
+            make_property_setter("Sales Order", "last_scanned_warehouse", "options", "'sec021-ok-' + doc.name", "Text")
+            frappe.db.commit()
+            status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", reader, True)
+            self.assertEqual(status, 200, raw[:300])
+            self.assertEqual(json.loads(raw)["data"]["last_scanned_warehouse"], f"sec021-ok-{order.name}")
         finally:
             for twin in planted:
                 queue.failed_job_registry.remove(twin, delete_job=Job.exists(twin, connection=conn))

@@ -224,8 +224,8 @@ def main():
         gl = _rows(fr, "select voucher_type, voucher_no, company, account, cast(debit as char) debit, "
                        "cast(credit as char) credit, is_cancelled from `tabGL Entry` where company = %s",
                    (CO["company"],))
-        reposts = _rows(fr, "select voucher_type, voucher_no, item_code, warehouse, based_on, status, docstatus, "
-                            "cast(posting_date as char) posting_date, "
+        reposts = _rows(fr, "select name, voucher_type, voucher_no, item_code, warehouse, based_on, status, docstatus, "
+                            "cast(posting_date as char) posting_date, items_to_be_repost, "
                             "left(coalesce(error_log, ''), 500) error from `tabRepost Item Valuation` order by creation")
         json.dump({"settings": _settings(fr, ctx), "accounts": ctx["accounts"], "results": results, "sle": sle,
                    "bins": bins, "gl": gl, "reposts": reposts}, sys.stdout, default=str)

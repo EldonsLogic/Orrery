@@ -27,6 +27,9 @@ services:
       - ./isolation/sec004_project.py:/opt/sec004/sec004_project.py:ro
 
   worker:
+    extends: # ERP-040: the base image build argument lives in the manifest
+      file: engine-pins.json
+      service: engine
     build:
       context: .
       dockerfile: Dockerfile

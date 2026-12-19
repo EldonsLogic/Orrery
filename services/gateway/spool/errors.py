@@ -44,6 +44,19 @@ class BodyTooLarge(SpoolError):
     """A body over 4,096 bytes is a write failure, never truncated (section 1, GLB-T50)."""
 
 
+class AdmissionRefused(SpoolError):
+    """A 5.1 limit would be passed: rolled back, nothing written, the file keeps serving (5.2 step 3)."""
+
+    def __init__(self, path: str, reason: str) -> None:
+        super().__init__(f"{path}: {reason}")
+        self.path, self.reason = path, reason
+
+
+class SpoolFull(SpoolError):
+    """SQLITE_FULL or the 5.3 guard: rolled back, the file keeps serving (7.2); 7.4 makes only an I/O
+    error on COMMIT fail closed."""
+
+
 class RecordRefused(SpoolError):
     """The caller's fields are not acceptable; nothing is written and the file keeps serving."""
 
@@ -61,7 +74,7 @@ def sqlite_primary(exc: BaseException) -> int | None:
         return code & 0xFF
     name = str(getattr(exc, "sqlite_errorname", ""))
     for primary, prefix in ((sqlite3.SQLITE_IOERR, "SQLITE_IOERR"), (sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT"),
-                            (sqlite3.SQLITE_NOTADB, "SQLITE_NOTADB")):
+                            (sqlite3.SQLITE_NOTADB, "SQLITE_NOTADB"), (sqlite3.SQLITE_FULL, "SQLITE_FULL")):
         if name.startswith(prefix):
             return primary
     return None
@@ -69,6 +82,10 @@ def sqlite_primary(exc: BaseException) -> int | None:
 
 def is_io_error(exc: BaseException) -> bool:
     return sqlite_primary(exc) == sqlite3.SQLITE_IOERR
+
+
+def is_full(exc: BaseException) -> bool:
+    return sqlite_primary(exc) == sqlite3.SQLITE_FULL
 
 
 def is_corrupt(exc: BaseException) -> bool:

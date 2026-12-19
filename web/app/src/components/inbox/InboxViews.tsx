@@ -51,11 +51,12 @@ function useText() {
 const STATE_TONE = { open: 'success', closed: 'neutral', blocked: 'danger' } as const;
 
 /** Denied and not-found keep a page heading; it never names a contact. */
-function Blocked({ message }: { message: 'denied' | 'notFound' }) {
+function Blocked({ message, list }: { message: 'denied' | 'notFound'; list?: boolean }) {
   const { t } = useText();
+  const title = <h1 className={list ? own.heading : styles.title}>{t('title')}</h1>;
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>{t('title')}</h1>
+    <div className={list ? own.page : styles.page}>
+      {list ? <header className={own.header}>{title}</header> : title}
       <Alert tone="warning">{t(message)}</Alert>
     </div>
   );
@@ -75,18 +76,18 @@ const STATES: readonly Conversation['state'][] = ['open', 'closed', 'blocked'];
 export function ConversationList({ allowed, rows, initial }: { allowed: boolean; rows: readonly Conversation[]; initial?: Filter }) {
   const { t, when, nameOf } = useText();
   const [filter, setFilter] = useState<Filter>(initial ?? { channel: 'all', state: 'all', query: '' });
-  if (!allowed) return <Blocked message="denied" />;
+  if (!allowed) return <Blocked message="denied" list />;
   const latest = (c: Conversation) => threadOf(c.conversationId).at(-1);
   const sorted = filterConversations(rows, filter.channel, filter.state).filter((c) => nameMatches(filter.query ?? '', nameOf(c))).sort((a, b) => byTime(latest(b), latest(a)));
   return (
-    <div className={styles.page}>
-      <header className={styles.head}>
-        <h1 className={styles.title}>{t('title')}</h1>
+    <div className={own.page}>
+      <header className={own.header}>
+        <h1 className={own.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('sampleNotice')}</p>
+        <p className={styles.muted}>{t('instagram')}</p>
       </header>
-      <p className={styles.muted}>{t('instagram')}</p>
       <div className={own.filters}>
-        <TextField type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
+        <TextField className={own.search} type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
         <Select label={t('filter.channel')} value={filter.channel} onChange={(e) => setFilter({ ...filter, channel: e.target.value as Filter['channel'] })}>
           <option value="all">{t('filter.all')}</option>
           {CHANNELS.map((c) => <option key={c} value={c}>{t(`channel.${c}`)}</option>)}
@@ -96,31 +97,33 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
           {STATES.map((s) => <option key={s} value={s}>{t(`state.${s}`)}</option>)}
         </Select>
       </div>
-      <p className={styles.muted} role="status">
-        {rows.length === 0 ? t('empty') : sorted.length === 0 ? t('noMatch') : t('results', { count: sorted.length })}
-      </p>
-      {sorted.length === 0 ? null : (
-        <ul className={styles.cards}>
-          {sorted.map((c) => {
-            const last = latest(c);
-            return (
-              <li key={c.conversationId}>
-                <Link href={`/inbox/${c.conversationId}/`} className={`${styles.card} ${own.row}`}>
-                  <span className={own.top}>
-                    <span className={styles.cardTitle}><bdi>{nameOf(c)}</bdi></span>
-                    {last ? <span className={styles.muted}>{when(timeOf(last))}</span> : null}
-                  </span>
-                  {last ? <span className={own.preview}><Preview message={last} /></span> : null}
-                  <span className={own.badges}>
-                    <Badge>{t(`channel.${c.channel}`)}</Badge>
-                    <Badge tone={STATE_TONE[c.state]}>{t(`state.${c.state}`)}</Badge>
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <div className={own.results}>
+        <p className={styles.muted} role="status">
+          {rows.length === 0 ? t('empty') : sorted.length === 0 ? t('noMatch') : t('results', { count: sorted.length })}
+        </p>
+        {sorted.length === 0 ? null : (
+          <ul className={own.list}>
+            {sorted.map((c) => {
+              const last = latest(c);
+              return (
+                <li key={c.conversationId}>
+                  <Link href={`/inbox/${c.conversationId}/`} className={own.row}>
+                    <span className={own.top}>
+                      <span className={styles.cardTitle}><bdi>{nameOf(c)}</bdi></span>
+                      {last ? <span className={own.time}>{when(timeOf(last))}</span> : null}
+                    </span>
+                    {last ? <span className={own.preview}><Preview message={last} /></span> : null}
+                    <span className={own.badges}>
+                      <Badge>{t(`channel.${c.channel}`)}</Badge>
+                      <Badge tone={STATE_TONE[c.state]}>{t(`state.${c.state}`)}</Badge>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

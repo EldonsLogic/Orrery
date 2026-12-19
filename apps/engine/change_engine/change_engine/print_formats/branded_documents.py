@@ -29,9 +29,12 @@ from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
     _DATE_RE,
     _ZERO,
+    UaeTaxInvoiceModeUnavailable,
     _esc,
     _fmt_pct,
     _fmt_qty,
+    _is_uae_invoice,
+    _is_uae_seller,
     _ltr,
     _render_party_card,
     _to_dec,
@@ -56,9 +59,6 @@ from .document_layout import assert_locked_layout, render_document_shell, render
 
 _MAX_TERMS = 50
 _MAX_TERM_CHARS = 1000
-# Supplier country values and the currency that make a neutral invoice a UAE one (round 6).
-_UAE_COUNTRIES = frozenset({"AE", "ARE", "UAE", "UNITED ARAB EMIRATES"})
-_UAE_CURRENCY = "AED"
 # ZATCA invoice type -> locked layout kind; anything else is refused.
 _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
                 "simplified": "tax_invoice_zatca_sa_simplified"}
@@ -70,21 +70,6 @@ _HIJRI_APPROVED_STATUS = "reviewed"
 # floor too). The converter itself refuses dates past the end of its table (1500 AH).
 _HIJRI_MIN_YEAR = 1365
 _log = logging.getLogger(__name__)
-
-
-class UaeTaxInvoiceModeUnavailable(ValueError):
-    """Neutral mode cannot print a UAE tax invoice; there is no UAE mode yet (Q-553).
-
-    UNVERIFIED: Cabinet Decision 52/2017 Art. 59(1) (https://tax.gov.ae/en/legislation.aspx,
-    accessed 2026-11-21) asks for the words "Tax Invoice", the supplier TRN (and the recipient's
-    when registered) and the tax in AED; the neutral layout guarantees none of them.
-    """
-
-    code = "uae_tax_invoice_mode_unavailable"
-
-    def __init__(self) -> None:
-        super().__init__(f"{self.code}: a UAE supplier or an AED invoice needs a UAE tax invoice "
-                         "mode, which does not exist yet")
 
 
 # ------------------------------------------------------------------ shared fragments
@@ -244,7 +229,14 @@ def render_branded_tax_invoice_html(
     # fields are the Decimal values the check used): the caller's objects are never read again.
     snapshot = snapshot_document(invoice_data)
     if mode == "neutral" and _is_uae_invoice(snapshot):
-        raise UaeTaxInvoiceModeUnavailable()
+        if _is_uae_seller(snapshot.get("seller")):
+            raise UaeTaxInvoiceModeUnavailable()
+        # An AED invoice from a supplier outside the UAE: the UAE layout cannot print it either,
+        # so the message does not point there (PR 759 round 1, M4).
+        raise UaeTaxInvoiceModeUnavailable("an AED invoice cannot print in the branded neutral "
+                                           "mode; the installed invoice print prints it only "
+                                           "when the supplier's country is given and is not "
+                                           "the UAE")
     errors: list[str] = []
     if mode == "neutral":
         # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line
@@ -305,24 +297,6 @@ def render_branded_tax_invoice_html(
         + _footer_region(brand, view.invoice_id)
     )
     return _shell(kind, (view.title_ar, view.title_en), view.invoice_id, brand, body)
-
-
-def _country(value: Any) -> str:
-    return value.strip().upper() if isinstance(value, str) else ""
-
-
-def _is_uae_invoice(data: Mapping[str, Any]) -> bool:
-    """True when the supplier is in the UAE or the invoice is in AED (any spelling we accept)."""
-    if _country(data.get("currency")) == _UAE_CURRENCY:
-        return True
-    seller = data.get("seller")
-    if not isinstance(seller, Mapping):
-        return False
-    address = seller.get("address")
-    countries = [seller.get("country_code"), seller.get("country")]
-    if isinstance(address, Mapping):
-        countries += [address.get("country_code"), address.get("country")]
-    return any(_country(value) in _UAE_COUNTRIES for value in countries)
 
 
 # ------------------------------------------------------------------ quote and purchase order
@@ -505,11 +479,14 @@ def _validate_commercial(data: Mapping[str, Any], *, id_key: str, due_key: str,
 
 
 def _hijri_rows(issue: str, locale: dict[str, Any] | None,
-                compliance_profile: dict[str, Any] | None) -> list[tuple[tuple[str, str], str]]:
-    """The numeric Hijri issue-date row of a quote, purchase order or delivery note, or no row.
+                compliance_profile: dict[str, Any] | None,
+                label_key: str = "hijri_date") -> list[tuple[tuple[str, str], str]]:
+    """The numeric Hijri row of a quote, purchase order or delivery note date, or no row.
 
-    Computed from the Gregorian ``issue_date``, which stays the date of record (RULES 31); a
-    payload value is never read. Off unless the settings enable it, and unusable settings raise.
+    The date is the Gregorian ``issue_date`` (label ``hijri_date``) or, on a quote or purchase
+    order, its ``valid_until`` or ``required_by`` (ERP-019 slice 2: ``label_key`` names the
+    row's own label). The Gregorian date stays the date of record (RULES 31); a payload value is
+    never read, and nothing is added to or taken from a date. Off unless the settings enable it, and unusable settings raise.
     As on the tax invoice, a date the calendar cannot give (outside the Umm al-Qura range, or no
     converter) omits the row and logs why: the document stays valid on its Gregorian date.
     """
@@ -534,7 +511,7 @@ def _hijri_rows(issue: str, locale: dict[str, Any] | None,
         # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
         # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
         value = value.replace("-", "\u200e-\u200e")
-    return [(_pair("hijri_date"), _ltr(value))]
+    return [(_pair(label_key), _ltr(value))]
 
 
 @in_print_context
@@ -548,7 +525,7 @@ def render_branded_quote_html(
 ) -> str:
     """Tenant-branded bilingual quotation (not a tax invoice; no QR).
 
-    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue and due dates (ERP-019).
     """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     quote_id, issue, valid_until, currency, checked = _validate_commercial(
@@ -572,6 +549,7 @@ def render_branded_quote_html(
         (_pair("issue_date"), _ltr(issue)),
         *_hijri_rows(issue, locale, compliance_profile),
         (_pair("valid_until"), _ltr(valid_until)),
+        *_hijri_rows(valid_until, locale, compliance_profile, "valid_until_hijri"),
     ]
     reference = str(quote_data.get("reference") or "").strip()
     if reference:
@@ -602,7 +580,7 @@ def render_branded_purchase_order_html(
 ) -> str:
     """Tenant-branded bilingual purchase order (not a tax invoice; no QR).
 
-    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue and due dates (ERP-019).
     """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     po_id, issue, required_by, currency, checked = _validate_commercial(
@@ -615,6 +593,7 @@ def render_branded_purchase_order_html(
         (_pair("issue_date"), _ltr(issue)),
         *_hijri_rows(issue, locale, compliance_profile),
         (_pair("required_by"), _ltr(required_by)),
+        *_hijri_rows(required_by, locale, compliance_profile, "required_by_hijri"),
     ]
     payment_terms = str(po_data.get("payment_terms") or "").strip()
     if payment_terms:

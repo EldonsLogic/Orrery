@@ -55,3 +55,33 @@
   align-items: center;
   gap: var(--space-1);
 }
+
+/* Top bar unread count (UnreadLink). The words give way to the number on phones. */
+.shellLink {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: var(--touch-target);
+  min-block-size: var(--touch-target);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+
+.shellLink:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.shellNumber {
+  display: none;
+}
+
+@media (max-width: 47.9375rem) {
+  .shellText {
+    display: none;
+  }
+
+  .shellNumber {
+    display: inline;
+  }
+}

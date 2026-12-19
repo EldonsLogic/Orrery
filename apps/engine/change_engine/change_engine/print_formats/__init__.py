@@ -26,6 +26,7 @@ from .branded_documents import (
     render_branded_quote_html,
     render_branded_tax_invoice_html,
 )
+from .delivery_note import render_branded_delivery_note_html
 from .document_labels import UNREVIEWED_ARABIC_LABELS, UnreviewedArabicLabelError
 from .document_layout import (
     LockedLayoutViolation,
@@ -63,6 +64,7 @@ __all__ = [
     "UnreviewedArabicLabelError",
     "assert_locked_layout",
     "contrast_ratio",
+    "render_branded_delivery_note_html",
     "render_branded_purchase_order_html",
     "render_branded_quote_html",
     "render_branded_tax_invoice_html",

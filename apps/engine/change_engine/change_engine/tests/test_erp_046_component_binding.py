@@ -598,7 +598,9 @@ def test_a_field_add_with_its_derived_reorder_still_applies():
 # A kind the engine backend has no branch for (and that is not on its named no-write list) is refused at plan on the
 # engine adapter and by `execute_step` itself, so it never reports `applied` (`make_frappe_adapter(simulated=True)` is
 # the real backend on the simulated runtime).
-_REFUSED_ON_ENGINE = ("field.reorder", "option.add", "option.reorder", "option.quarantine")
+# BPL-050 slice 2a: the option kinds have an engine write now, in dev and test only (until slice 2b's bench proof).
+_REFUSED_ON_ENGINE = ("field.reorder",)
+_OPTION_KINDS = ("option.add", "option.reorder", "option.quarantine")
 
 
 @pytest.fixture
@@ -618,20 +620,21 @@ def _engine():
      (_option_add(), _option_reorder(["company", "individual", "government", "zz_new"], derived=True))),
     (("company", "individual", "government"), (_option_reorder(["government", "individual", "company"]),)),
 ], ids=["option_add_empty", "option_add", "option_add_and_derived_reorder", "option_reorder"])
-def test_on_the_engine_backend_a_kind_it_does_not_run_never_plans_or_applies(values, steps, build, engine_env):
+def test_on_the_engine_backend_an_option_step_on_a_native_field_never_applies(values, steps, build, engine_env):
+    """BPL-050 slice 2a: `customer_type` is the engine's own select field on Customer, so the backend never rewrites its
+    options (`protected_subject`); an add with no reorder of its list is refused before the first step. No effect."""
     a = _engine()
     _at_rev1_with_options(a, values)
     art = _option_variant(*steps)
-    for op in ("plan", "preview"):
-        r = call(a, op, art)
-        assert r["ok"] and r["result"]["verdict"] == "rejected", r
     first = call(a, "plan", art)["result"]
-    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == ("unsupported", "unsupported_step_kind")
     before = snapshot(a)
-    out = call(a, "apply", art, token=first["planToken"])  # the token a rejected plan still returns
-    assert out["ok"] and out["result"]["status"] == "rejected", out
-    assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == 1
+    out = call(a, "apply", art, token=first["planToken"])
+    assert out["ok"] and out["result"]["status"] in ("failed_clean", "compensated"), out
+    reason = "definition_conflict" if len(steps) == 1 and steps[0]["kind"] == "option.add" else "protected_subject"
+    assert out["result"]["error"]["details"]["reasonCode"] == reason, out
     assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        assert f.db.get_value("Property Setter", {"property": "options"}) is None  # no options written anywhere
 
 
 def test_the_in_memory_adapter_still_plans_an_option_add_on_an_empty_list():
@@ -672,7 +675,8 @@ def test_every_listed_kind_has_an_engine_branch_or_is_named_as_a_known_limit(eng
     backend = _bare_backend(SimulatedFrappeRuntime())
     listed = {k for k, v in STEP_KINDS.items() if v != "unsupported"}
     accepted = {k for k in listed if backend.accepts_step_kind(k)}
-    assert listed - accepted == set(_REFUSED_ON_ENGINE)
+    assert listed - accepted == set(_REFUSED_ON_ENGINE) and set(_OPTION_KINDS) <= accepted
+    assert set(engine_backend.ENGINE_OPTION_KINDS) == set(_OPTION_KINDS)
     assert set(engine_backend.ENGINE_NO_WRITE_KINDS) == {
         "component.enable", "component.configure", "component.disable", "entity.set_property",
         "approval.upsert", "approval.disable"}
@@ -858,7 +862,8 @@ def test_in_production_the_engine_backend_runs_only_the_kinds_it_writes(monkeypa
     monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR, raising=False)
     backend = FrappeRuntimeBackend(frappe_factory=lambda: SimulatedFrappeRuntime())
     listed = {k for k, v in STEP_KINDS.items() if v != "unsupported"}
-    assert {k for k in listed if backend.accepts_step_kind(k)} == listed - set(_REFUSED_ON_ENGINE) - set(_NO_WRITE)
+    assert {k for k in listed if backend.accepts_step_kind(k)} == (
+        listed - set(_REFUSED_ON_ENGINE) - set(_NO_WRITE) - set(_OPTION_KINDS))
     assert set(_NO_WRITE) == set(engine_backend.ENGINE_NO_WRITE_KINDS)
 
 

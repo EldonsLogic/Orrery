@@ -8,7 +8,7 @@ import pytest
 from identity import Channel, IdentityError, InMemoryRepository, TenantStatus
 from identity.policy import INVITE_PERMISSION
 from identity.repository import AUDITED
-from identity.service import secret_hash
+from identity.service import MFA_FOR_ALL_ACTION, secret_hash, tenant_mfa_digest
 
 NEW = Channel("email", "new@example.test")
 SCOPE = frozenset({"read:invoices"})
@@ -148,19 +148,23 @@ def test_check_access_tenant_not_open(w):
     assert code(lambda: w.support.request(staff, "t-b", "x", SCOPE, 60)) == "IDN-011"
 
 
-# -- MEDIUM-8: tenant-wide MFA changes need a fresh step-up ----------------
+# -- MEDIUM-8: tenant-wide MFA changes need a step-up (SEC-026: a single-use ticket) --
 def test_mfa_for_all_needs_fresh_step_up(w):
-    w.idn.set_tenant_mfa_for_all(w.claims("p-owner"), "t-a", True)
+    w.enable_step_up()
+    owner = w.claims("p-owner")
+    w.idn.set_tenant_mfa_for_all(owner, "t-a", True, w.ticket(
+        owner, "t-a", action=MFA_FOR_ALL_ACTION, digest=tenant_mfa_digest("t-a", True)))
     stale = w.claims("p-owner")
     w.clock.advance(301)
-    assert code(lambda: w.idn.set_tenant_mfa_for_all(stale, "t-a", False)) == "IDN-013"
-    assert code(lambda: w.idn.set_tenant_mfa_for_all(stale, "t-a", True)) == "IDN-013"
+    assert code(lambda: w.idn.set_tenant_mfa_for_all(stale, "t-a", False)) == "IDN-065"
+    assert code(lambda: w.idn.set_tenant_mfa_for_all(stale, "t-a", True)) == "IDN-065"
     assert w.repo.get_tenant("t-a").mfa_for_all is True
 
 
 def test_mfa_for_all_refresh_keeps_old_auth_time(w):
+    w.enable_step_up()
     pair = w.login("p-owner")
     w.clock.advance(3600)
     fresh_token = w.idn.refresh(pair.refresh_token, "t-a")  # mfa claim, old auth_time
     claims = w.idn.verify_customer_token(fresh_token.access_token, "t-a")
-    assert code(lambda: w.idn.set_tenant_mfa_for_all(claims, "t-a", False)) == "IDN-013"
+    assert code(lambda: w.idn.set_tenant_mfa_for_all(claims, "t-a", False)) == "IDN-065"

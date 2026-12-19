@@ -9,6 +9,7 @@ Compose dev bench (ERP-001) with:
 - Country-specific locale and currency defaults (SA, AE, EG, QA per ADR-0024)
 - Safe site_config.json writes via `bench --site <site> set-config` (no code-string eval)
 - Fail-closed app verification via `bench --site <site> list-apps --format json`
+- Ledger settings (Moving Average, Commercial Rounding, immutable ledger) set and read back, fail closed (ERP-022)
 - Redacted dry-run plans and env-forwarded credentials (no secrets on host CLI argv)
 
 Notes and unverified surfaces:
@@ -186,6 +187,59 @@ def index_sync_command(site_name: str) -> List[str]:
     """The in-container command that runs INDEX_SYNC_PY on one site (BPL-046)."""
     return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2"', "provision_tenant_site",
             INDEX_SYNC_PY, validate_site_name(site_name)]
+
+
+# ERP-022: the three settings the founders decided (valuation and rounding in ADR-0033, the immutable ledger in Q-23);
+# the engine's own defaults are FIFO, a rounding that does not mirror credit notes, and a ledger that can be rewritten.
+# `FrappeRuntimeBackend.provision_tenant_site` sets the same values; test_erp_003 checks that the two agree.
+LEDGER_SETTINGS = (
+    ("Stock Settings", "valuation_method", "Moving Average"),
+    ("System Settings", "rounding_method", "Commercial Rounding"),
+    ("Accounts Settings", "enable_immutable_ledger", "1"),
+)
+# Sets them on a site without postings, then reads them back from the database on a new connection. A site that already
+# has ledger or stock postings is never changed: if a value differs there, the program stops and a person decides.
+LEDGER_SETTINGS_PY = r'''
+import json, sys, frappe
+wanted = json.loads(sys.argv[2])
+def stored(doctype, field):
+    row = frappe.db.sql("SELECT value FROM tabSingles WHERE doctype = %s AND field = %s", (doctype, field))
+    return str(row[0][0]) if row else None
+def differing():
+    return [f"{d}.{f}={stored(d, f)}" for d, f, value in wanted if stored(d, f) != value]
+def connect():
+    frappe.init(site=sys.argv[1], sites_path=".")
+    frappe.connect()
+try:
+    connect()
+    wrong = differing()
+    if wrong:
+        for doctype, field, _value in wanted:
+            if not frappe.get_meta(doctype).get_field(field):
+                raise SystemExit(f"unknown setting {doctype}.{field}")
+        for doctype in ("GL Entry", "Stock Ledger Entry"):
+            if frappe.db.table_exists(doctype) and frappe.db.sql(f"SELECT 1 FROM `tab{doctype}` LIMIT 1"):
+                raise SystemExit("the site has postings; its settings were not changed: " + ", ".join(wrong))
+        for doctype, field, value in wanted:
+            frappe.db.set_single_value(doctype, field, value)
+        frappe.db.commit()
+        frappe.clear_cache()
+        frappe.destroy()
+        connect()
+        wrong = differing()
+        if wrong:
+            raise SystemExit("settings did not stick: " + ", ".join(wrong))
+    print(json.dumps({"ledger_settings": [[d, f, stored(d, f)] for d, f, _value in wanted]}))
+finally:
+    frappe.destroy()
+'''
+
+
+def ledger_settings_command(site_name: str, apps: List[str]) -> List[str]:
+    """The in-container command that runs LEDGER_SETTINGS_PY on one site; only the rounding rule without the ERP app."""
+    wanted = [row for row in LEDGER_SETTINGS if "erpnext" in apps or row[0] == "System Settings"]
+    return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2" "$3"', "provision_tenant_site",
+            LEDGER_SETTINGS_PY, validate_site_name(site_name), json.dumps(wanted)]
 
 
 class ProvisioningError(Exception):
@@ -488,6 +542,7 @@ class TenantProvisioner:
                 "index_sync": index_sync_command(self.config.site_name),
                 "set_config": set_config_cmds,
                 "list_apps": list_apps_cmd,
+                "ledger_settings": ledger_settings_command(self.config.site_name, self.config.apps),
             },
             "site_config_overrides": self._site_config_overrides(),
         }
@@ -585,6 +640,17 @@ class TenantProvisioner:
                 f"{', '.join(missing_apps)}"
             )
 
+        # 4. ERP-022: the ledger settings, before anything can post; a site that does not read them back fails closed
+        ledger_cmd = ledger_settings_command(self.config.site_name, self.config.apps)
+        rc_led, out_led, err_led = self._run(ledger_cmd)
+        try:
+            ledger_settings = json.loads((out_led or "").strip().splitlines()[-1])["ledger_settings"]
+        except (IndexError, KeyError, TypeError, ValueError):
+            ledger_settings = None
+        if rc_led != 0 or ledger_settings != json.loads(ledger_cmd[-1]):
+            detail = _redact_secrets(err_led or out_led or "", secrets_to_mask)[-500:]
+            raise ProvisioningError(f"Ledger settings failed (code {rc_led}): {detail}")
+
         return {
             "status": "success",
             "tenant_id": self.config.tenant_id,
@@ -598,6 +664,7 @@ class TenantProvisioner:
             "db_host": self.config.db_host,
             "installed_apps": installed,
             "index_sync": index_sync,
+            "ledger_settings": ledger_settings,
             "developer_mode": self.config.developer_mode,
             "admin_user": "Administrator",
             "admin_password": admin_password,
@@ -768,11 +835,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 for cfg_cmd in result["plan"]["commands"]["set_config"]:
                     print("Set-config cmd:", " ".join(cfg_cmd))
                 print("Verify cmd    :", " ".join(result["plan"]["commands"]["list_apps"]))
+                print("Ledger rules  :", result["plan"]["commands"]["ledger_settings"][-1])
             else:
                 sync = result["index_sync"]
                 print(f"Index sync    : {sync['tables']} tables, {len(sync['indexes_added'])} indexes added")
                 for stmt in sync["indexes_added"]:
                     print(f"  {stmt}")
+                for doctype, field, value in result["ledger_settings"]:
+                    print(f"Ledger rule   : {doctype}.{field} = {value}")
                 if "credentials_file" in result:
                     print(f"Credentials   : written to {result['credentials_file']} (mode 0600)")
                 else:

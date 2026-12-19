@@ -1850,5 +1850,140 @@ print(json.dumps({"filter": rq_job.filter_current_site_jobs.__module__,
                 self.conn.rpush(long_queue.key, *waiting)
 
 
+ERP022_COMPANY, ERP022_ABBR = "ERP022 Synthetic Trading", "E22"
+
+
+class TestErp022ClerkInvoiceRealBench(RealBenchTestCase):
+    """ERP-022: a user with only Accounts User bills in company currency; every exchange-rate route stays refused."""
+
+    POLICY = "TIER0_SI_CURRENCY_OVERRIDE"
+    USD_LINES = {"currency": "USD", "conversion_rate": 3.75}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        from erpnext.setup.setup_wizard.setup_wizard import setup_complete
+
+        today = frappe.utils.getdate()
+        if not frappe.db.exists("Company", ERP022_COMPANY):
+            setup_complete(frappe._dict({
+                "country": "Saudi Arabia", "currency": "SAR", "fy_start_date": f"{today.year}-01-01",
+                "fy_end_date": f"{today.year}-12-31", "company_name": ERP022_COMPANY, "company_abbr": ERP022_ABBR,
+                "chart_of_accounts": "Standard", "domain": "Distribution", "full_name": "ERP022 Owner",
+                "email": "owner.erp022@example.invalid", "language": "English",
+            }))
+            frappe.set_user("Administrator")
+
+        def ensure(doctype: str, name: str, **fields: Any) -> str:
+            if not frappe.db.exists(doctype, name):
+                frappe.get_doc({"doctype": doctype, **fields}).insert(ignore_permissions=True)
+            return name
+
+        def leaf(doctype: str) -> str:
+            return frappe.get_all(doctype, filters={"is_group": 0}, pluck="name", order_by="name asc", limit=1)[0]
+
+        debtors = frappe.db.get_value("Company", ERP022_COMPANY, "default_receivable_account")
+        cls.usd_debtors = ensure(
+            "Account", f"ERP022 Debtors USD - {ERP022_ABBR}", account_name="ERP022 Debtors USD", company=ERP022_COMPANY,
+            parent_account=frappe.db.get_value("Account", debtors, "parent_account"), account_type="Receivable",
+            account_currency="USD")
+        party = {"customer_type": "Company", "customer_group": leaf("Customer Group"), "territory": leaf("Territory")}
+        ensure("Customer", "ERP022 Customer", customer_name="ERP022 Customer", **party)
+        ensure("Customer", "ERP022 Customer USD", customer_name="ERP022 Customer USD", default_currency="USD",
+               accounts=[{"company": ERP022_COMPANY, "account": cls.usd_debtors}], **party)
+        ensure("Item", "ERP022-ITEM", item_code="ERP022-ITEM", item_name="ERP022 Item", item_group=leaf("Item Group"),
+               stock_uom="Nos", is_stock_item=1)
+        cls.warehouse = frappe.db.get_value("Warehouse", {"company": ERP022_COMPANY, "warehouse_name": "Stores"})
+        stock = frappe.get_doc({
+            "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": ERP022_COMPANY,
+            "items": [{"item_code": "ERP022-ITEM", "qty": 50, "basic_rate": 10, "t_warehouse": cls.warehouse}]})
+        stock.insert(ignore_permissions=True).submit()
+        cls.users = {}
+        for key, roles in (("clerk", ["Accounts User"]), ("manager", ["Accounts User", "Accounts Manager"])):
+            email = f"erp022-{key}-{cls._run_tag}@example.invalid"
+            cls.users[key] = ensure("User", email, email=email, first_name=f"ERP022 {key}", enabled=1,
+                                    send_welcome_email=0, user_type="System User", roles=[{"role": role} for role in roles])
+        frappe.db.commit()
+
+    def _invoice(self, **fields: Any):
+        return frappe.get_doc({
+            "doctype": "Sales Invoice", "customer": "ERP022 Customer", "company": ERP022_COMPANY, "currency": "SAR",
+            "items": [{"item_code": "ERP022-ITEM", "qty": 1, "rate": 15}], **fields})
+
+    def _usd_invoice(self, **fields: Any):
+        return self._invoice(**{"customer": "ERP022 Customer USD", "debit_to": self.usd_debtors, **self.USD_LINES, **fields})
+
+    def _delivery(self):
+        """A delivery made from a sales order, both by Administrator."""
+        from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+        order = frappe.get_doc({
+            "doctype": "Sales Order", "customer": "ERP022 Customer", "company": ERP022_COMPANY, "currency": "SAR",
+            "delivery_date": frappe.utils.today(),
+            "items": [{"item_code": "ERP022-ITEM", "qty": 2, "rate": 15, "warehouse": self.warehouse}]}).insert()
+        order.submit()
+        note = make_delivery_note(order.name).insert()
+        note.submit()
+        return order, note
+
+    def _refused(self, action) -> None:
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            action()
+        self.assertIn(self.POLICY, str(ctx.exception), "refused by this policy, not by another check")
+
+    def test_clerk_bills_in_company_currency_from_every_ordinary_source(self) -> None:
+        from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+        from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as from_order
+        from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_invoice as from_delivery
+
+        order, note = self._delivery()
+        other_order, _ = self._delivery()
+        frappe.set_user(self.users["clerk"])
+        self.assertNotIn("Accounts Manager", frappe.get_roles())
+        for source, make in (("typed in", self._invoice), ("delivery note", lambda: from_delivery(note.name)),
+                             ("sales order", lambda: from_order(other_order.name))):
+            with self.subTest(source):
+                invoice = make().insert()
+                self.assertEqual((invoice.conversion_rate, invoice.party_account_currency), (1.0, "SAR"))
+                invoice = frappe.get_doc("Sales Invoice", invoice.name)
+                invoice.save()
+                invoice.submit()
+                self.assertEqual(invoice.docstatus, 1)
+        with self.subTest("return"):
+            credit = make_sales_return(invoice.name).insert()
+            credit.submit()
+            self.assertEqual(credit.grand_total, -invoice.grand_total)
+        with self.subTest("amended"):
+            first = self._invoice().insert()
+            first.submit()
+            frappe.set_user("Administrator")  # the role's own cancel right is not what this test checks
+            frappe.get_doc("Sales Invoice", first.name).cancel()
+            frappe.set_user(self.users["clerk"])
+            amended = frappe.copy_doc(first)
+            amended.amended_from, amended.docstatus = first.name, 0
+            self.assertEqual(amended.insert().amended_from, first.name)
+
+    def test_clerk_is_refused_every_foreign_currency_route_and_a_manager_is_not(self) -> None:
+        frappe.set_user(self.users["clerk"])
+        for name, fields in (("rate 3.75", {}), ("rate 1", {"conversion_rate": 1})):
+            with self.subTest(name):
+                self._refused(self._usd_invoice(**fields).insert)
+        # A customer with a posting skips the engine's own account currency check, and the engine keeps the rate of 1
+        # when only the currency is edited: without the guard 15 USD would post as 15 SAR.
+        self._invoice().insert().submit()
+        draft = self._invoice().insert()
+        draft.currency = "USD"
+        self._refused(draft.save)
+
+        frappe.set_user(self.users["manager"])
+        foreign = self._usd_invoice().insert()
+        self.assertEqual((foreign.conversion_rate, foreign.party_account_currency), (3.75, "USD"))
+        frappe.set_user(self.users["clerk"])
+        foreign = frappe.get_doc("Sales Invoice", foreign.name)
+        foreign.save()  # unchanged, as before
+        foreign.conversion_rate = 3.8
+        self._refused(foreign.save)
+
+
 if __name__ == "__main__":
     unittest.main()

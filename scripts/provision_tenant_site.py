@@ -772,7 +772,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     if args.ledger_settings_only is not None:
         # Refused rather than ignored: the apps come from the site, and no other provisioning option has a meaning here.
         allowed = {"ledger_settings_only", "compose_project", "compose_file", "service", "json"}
-        extra = [k for k, v in vars(args).items() if k not in allowed and v != parser.get_default(k)]
+        # argparse fills in a default only where nothing is set yet, so what is still None here was not given by the caller.
+        given = parser.parse_args(argv, argparse.Namespace(**dict.fromkeys(vars(args))))
+        extra = [k for k, v in vars(given).items() if k not in allowed and v is not None]
         if extra:
             parser.error("not allowed with --ledger-settings-only: " + ", ".join("--" + k.replace("_", "-") for k in extra))
     return args

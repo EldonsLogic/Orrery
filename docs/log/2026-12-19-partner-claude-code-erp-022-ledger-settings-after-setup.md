@@ -21,13 +21,24 @@ Company setup in the engine puts stock valuation back to FIFO. `scripts/provisio
 
 ## Found, not built
 - The adapter's own site creation writes these settings without a postings check (#861 review, L2). A check was written and taken out: by reading, it would fail the real-bench CI. `TestErp022ClerkInvoiceRealBench` runs `setup_complete` (valuation back to FIFO) and posts stock, then the ERP-046 case calls `provision_site` on the same site. That test must set the ledger settings after its company setup first.
-- The currency refusal does not name the failing field (L4): it needs a translated message, not more fixed English text.
+- The currency refusal does not name the failing field (#861 review, L4): it needs a translated message, not more fixed English text.
 
 ## Evidence
-- Unit tests only. No bench run yet: the live run after `setup_complete` waits for the machine.
+- Live run passed (2026-12-19, at 824679bc, synthetic data, own throwaway bench, removed afterwards; not run in CI). Company setup put valuation back to FIFO. The step set it to Moving Average and read all three settings back. A second run changed nothing. A site with a posting and right values passes. A site posted while on FIFO is refused and unchanged. An unknown site is refused.
+- The live run does not show: a site without the accounting app, a wrong read-back, an engine error part way, a repair of the rounding rule or the ledger flag, or the preview change. Unit tests cover these with stand-ins.
+
+## Review round 1 and fixes
+Claude Sonnet 5.5 reviewed 824679bc: APPROVE, RULES 42 PASS, seven Low findings.
+- L1: the coordinator merged main (c729e1b88).
+- L2: `--ledger-settings-only` now refuses every provisioning option that was given, also at its default value.
+- L3: the preview reads a `docstatus` sent as the text "0" as 0. Saving is unchanged. An empty name is now tested too.
+- L4: the run sheet says what to do if perpetual inventory is off, and names only what the step-4 command sets.
+- L5: this log.
+- L6: no change asked. The first product caller must run the step before the site opens for posting.
+- L7: a test checks that the database root and admin passwords in a failed command's output are never printed.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-ERP-022: the live run, the RULES 42 review, then the partner's timed golden-path run. The first product code that runs company setup must call this mode last and not open the site for posting if it fails.
+ERP-022: Eldon's review of PR #877, then the partner's timed golden-path run. The first product code that runs company setup must call this mode last and not open the site for posting if it fails.

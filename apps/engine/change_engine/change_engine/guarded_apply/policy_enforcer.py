@@ -241,7 +241,9 @@ def _sales_invoice_currency_override(policy: "RuntimePolicy", doc: Any, user_rol
     is_new = getattr(type(doc), "is_new", None)  # from the class: a request can shadow the attribute on the document
     # A preview sends plain values, which have no is_new: without a name they are a new invoice, unless already submitted.
     # A save never gets here with a dict, so this only makes the preview answer what saving the same values would.
-    is_new_preview = isinstance(doc, dict) and not doc.get("docstatus") and (not doc.get("name") or bool(doc.get("__islocal")))
+    # Saving reads a docstatus sent as the text "0" as 0, so the preview does too.
+    is_draft_preview = isinstance(doc, dict) and (doc.get("docstatus") or "0") == "0"
+    is_new_preview = is_draft_preview and (not doc.get("name") or bool(doc.get("__islocal")))
     if is_new_preview or (callable(is_new) and is_new(doc)):
         return not _is_invoice_in_company_currency(doc)
     if evaluate_condition_expr(policy.condition_expr, doc, user_roles):

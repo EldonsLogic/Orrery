@@ -825,9 +825,26 @@ class TestERP022LedgerSettingsOnly(unittest.TestCase):
                 self.assertIn("Ledger settings failed", out)
                 self.assertNotIn("Ledger rule", out)
 
+    def test_a_known_secret_in_the_output_of_a_failed_command_is_never_printed(self):
+        secrets = {"DB_ROOT_PASSWORD": "synthetic-root-pw", "ADMIN_PASSWORD": "synthetic-admin-pw"}
+        for name, secret in secrets.items():
+            for step in ("apps", "ledger"):
+                for failed in ((1, "", f"refused {secret} end"), (1, f"refused {secret} end", "")):
+                    for argv in ((), ("--json",)):
+                        with self.subTest(secret=name, step=step, failed=failed, argv=argv), mock.patch.dict(os.environ, secrets):
+                            code, out, _calls = self._cli(*argv, **{step: failed})
+                            self.assertEqual(code, 1)
+                            self.assertIn("refused <REDACTED> end", out)
+                            self.assertNotIn(secret, out)
+
+    def test_the_target_options_are_accepted_at_their_default(self):
+        self.assertEqual(self._cli("--service", "engine")[0], 0)
+
     def test_provisioning_options_and_a_bad_site_name_are_refused_before_any_command(self):
         for argv in (["--tenant-id", "t_doha_retail"], ["--apps", "change_engine"], ["--site-name", self.SITE], ["--dry-run"],
-                     ["--credentials-file", "x.json"], ["--developer-mode"]):
+                     ["--credentials-file", "x.json"], ["--developer-mode"],
+                     # Given at their default value: still refused, in every spelling the parser accepts.
+                     ["--country", "SA"], ["--db-host", "mariadb"], ["--db-host=mariadb"], ["--countr", "SA"], ["--currency", ""]):
             with self.subTest(argv):
                 code, _out, calls = self._cli(*argv)
                 self.assertEqual((code, calls), (2, []))

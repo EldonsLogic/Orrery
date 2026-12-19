@@ -1188,3 +1188,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 14:30Z Plan-edit branch coordination-68 pushed: review leftovers into CMP-025, QA-044, CMP-045; partner half of Q-832.
 - 14:33Z Delegated ERP-030 part 2 (Opus 5.5, tax): document discounts only before VAT, by configuration; new branch erp-030-net-total-discount; owns frappe_backend.py lines, one new test file, i18n message.
 - 14:28Z ERP-022 fix is PR #861 at 2c0f04c0 (Tier 3, RULES 42); Sonnet round 1 running.
+- 14:28Z #854 last fix-check PASS (Claude Sonnet 5.5), posted at 6b866011; Eldon asked for approval and line-by-line. Row CMP-042 still needs the trusted_signers.json file and test T11: small stacked PR delegated (Claude Opus 5.5).
+- 14:33Z PLT-028 slice 2b-2 part 1 finished (Claude Opus 5.5): buffer, TX9, cap of 8 in flight; PR being opened on top of #852, round 1 running (Claude Sonnet 5.5, RULES 42). Plan-edit PR #862 open.
+- 14:33Z #862 merged (plan-edit).
+- 14:36Z Merged with Eldon's approval and line-by-line record at the head: #852 (PLT-028), #855 (CMP-025), #856 (ERP-040). #861 round 1 posted (Claude Sonnet 5.5: APPROVE, 2 Medium, 6 Low); fix round 1 delegated (Claude Opus 5.5). #853: Eldon's line-by-line item 3 delegated (Claude Opus 5.5). INF-006 waivers started in the freed place (Claude Sonnet 5.5, branch inf-006-scan-waivers).
+- 14:37Z c198: coordinator 198 retires at the soft limit and launches coordinator 199 (start 71 of 73). Running: ERP-030 part 2, CMP-042 last part, PLT-028 round 1, #861 fix round, #853 item 3, INF-006 waivers.

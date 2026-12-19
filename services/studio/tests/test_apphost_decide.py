@@ -211,6 +211,42 @@ def test_a_rejection_blocks_a_later_approval(world):
     assert view(srv)["buildState"] == "draft"
 
 
+def test_two_decisions_at_once_are_serialised_and_none_is_lost(world, monkeypatch):
+    """Partner review M1: with a store whose commit is slow (read, check, pause, write), two decisions sent together
+    must not both answer 200 while history keeps only one of them."""
+    from owner_approval import ledger
+    srv, idn, clock = world
+    v = view(srv)
+    entered = threading.Event()
+
+    def slow_commit(self, tenant, stream, record, manifest):
+        log = self._logs.get((tenant, stream), [])
+        old = self._manifests.get(tenant)
+        if record["seq"] != len(log) + 1 or manifest["n"] != (old["n"] if old else 0) + 1:
+            raise ValueError("cas")
+        if not entered.is_set():  # only the first commit pauses: the window between the store's check and its write
+            entered.set()
+            time.sleep(0.5)
+        self._logs[(tenant, stream)] = list(log) + [record]
+        self._manifests[tenant] = manifest
+
+    monkeypatch.setattr(ledger.MemoryStore, "commit", slow_commit)
+    first = body_for(v, code=fresh(idn, clock))
+    second = body_for(v, decision="reject", reason="not_for_us", code=fresh(idn, clock))
+    out = {}
+    a = threading.Thread(target=lambda: out.__setitem__("approve", decide(srv, first)))
+    b = threading.Thread(target=lambda: out.__setitem__("reject", decide(srv, second)))
+    a.start()
+    assert entered.wait(10)  # the approval is inside the store's commit
+    b.start()
+    a.join(20)
+    b.join(20)
+    assert set(out) == {"approve", "reject"}, out
+    answered = sorted(k for k, (status, _) in out.items() if status == 200)
+    assert answered != ["approve", "reject"] or len(view(srv)["history"]) == 2, out  # both 200 only if both kept
+    assert sorted(h["decision"] for h in view(srv)["history"]) == answered, (out, view(srv)["history"])
+
+
 def test_the_step_up_check_reads_the_same_single_use_ticket_without_spending_it():
     idn, clock = enrolled()
     claims = idn.session()

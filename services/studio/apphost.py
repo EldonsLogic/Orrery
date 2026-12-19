@@ -80,6 +80,8 @@ class DiscoveryRuntime:
         self.interviewer = Interviewer(load_catalog(), NamePort())
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
+        # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
+        self._deciding_lock = threading.Lock()
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # draft content digest -> Approvals
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
@@ -181,12 +183,18 @@ class DiscoveryRuntime:
             return draft
         if not self._deciding():
             return {"status": "review", "view": owner_view(draft["blueprint"], p)}
-        return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
+        with self._deciding_lock:
+            return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
         without spending before anything is sealed, spent once by the flow or the machine's gate, and burnt if unused.
-        A request the flow would refuse on its face is refused before the code is used, so the owner can correct it."""
+        A request the flow would refuse on its face is refused before the code is used, so the owner can correct it.
+        Decisions are serialised, so two sent at once are read, checked and sealed one after the other."""
+        with self._deciding_lock:
+            return self._decision(p, body)
+
+    def _decision(self, p: Principal, body: dict) -> tuple:
         if not self._deciding():
             return 403, {"error": {"code": "permission_denied"}}
         draft = self.draft(p)

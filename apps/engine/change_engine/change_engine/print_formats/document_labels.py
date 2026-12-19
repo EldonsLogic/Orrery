@@ -81,6 +81,40 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
                                 "الفاتورة مرة أخرى.",
                                 "The company has no country set. Set the country in the company "
                                 "settings, then print the invoice again."),
+    # CMP-046 routing: why the installed print refuses a UAE invoice. Arabic drafts, unreviewed.
+    "uae_invoice_not_posted": ("لا يمكن طباعة الفاتورة الضريبية قبل اعتمادها أو بعد إلغائها.",
+                               "A tax invoice prints only after the invoice is submitted, and not "
+                               "once it is cancelled."),
+    "uae_supply_date_missing": ("أدخل تاريخ التوريد في الفاتورة.",
+                                "Enter the date of supply on the invoice."),
+    "uae_buyer_registration_missing": ("حدد في الفاتورة ما إذا كان العميل مسجلاً لضريبة القيمة "
+                                       "المضافة.",
+                                       "State on the invoice whether the customer is registered "
+                                       "for VAT."),
+    "uae_special_cases_missing": ("حدد في الفاتورة ما إذا كانت خاضعة للاحتساب العكسي، أو صادرة عن "
+                                  "المشتري، أو صادرة عن وكيل، أو توريداً في دولة مطبقة.",
+                                  "State on the invoice whether it is a reverse charge, is raised "
+                                  "by the buyer, is issued by an agent, or is a supply in an "
+                                  "Implementing State."),
+    "uae_item_discount_unsupported": ("لا يمكن بعد طباعة خصم على بند في الفاتورة الضريبية الإماراتية.",
+                                      "A discount on an item cannot print on a UAE tax invoice "
+                                      "yet."),
+    "uae_discount_after_vat_unsupported": ("طبّق خصم الفاتورة على الإجمالي قبل الضريبة.",
+                                           "Apply the invoice discount to the total before VAT."),
+    "uae_rounded_total_unsupported": ("أوقف تقريب الإجمالي: المبلغ المطلوب يختلف عن إجمالي الفاتورة.",
+                                      "Turn off the rounded total: the amount due differs from "
+                                      "the invoice total."),
+    "uae_row_tax_rounding_unsupported": ("يجب إيقاف تقريب الضريبة لكل بند في إعدادات الحسابات.",
+                                         "Tax rounding per row must be off in the accounts "
+                                         "settings."),
+    "uae_standard_rate_unavailable": ("نسبة الضريبة الأساسية في الإمارات غير مهيأة بعد.",
+                                      "The UAE standard VAT rate is not set up yet."),
+    "uae_vat_rate_not_standard": ("نسبة الضريبة في أحد البنود ليست النسبة الأساسية في الإمارات.",
+                                  "A line's VAT rate is not the UAE standard rate."),
+    "uae_country_pack_unavailable": ("تعذرت قراءة إعدادات دولة الإمارات.",
+                                     "The UAE country settings could not be read."),
+    "uae_tax_invoice_not_released": ("الفاتورة الضريبية الإماراتية غير متاحة بعد.",
+                                     "The UAE tax invoice is not available yet."),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

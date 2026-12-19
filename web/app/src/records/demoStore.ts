@@ -23,13 +23,21 @@ export function demoIds(entityId: string): string[] {
 
 type Saved = Record<string, Record<string, RecordRow>>; // entity -> record id -> whole row
 const keyOf = (scope: string) => `seshna.demo.v1.${scope}`;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** What storage holds is not trusted: anything that is not a row kept under its own id is dropped. */
 function read(scope: string): Saved {
   try {
-    return JSON.parse(sessionStorage.getItem(keyOf(scope)) ?? '{}') as Saved;
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(keyOf(scope)) ?? '{}');
+    if (!isObject(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([, byId]) => isObject(byId)).map(([entity, byId]) =>
+        [entity, Object.fromEntries(Object.entries(byId as object).filter(([id, row]) => isObject(row) && row.id === id))]),
+    ) as Saved;
   } catch {
     return {};
   }
 }
+const AMOUNT = /^\d{1,12}(\.\d{1,2})?$/;
 
 /** The fixture with this tab's created and edited records over it. */
 export function demoData(base: RecordsData, scope: string): RecordsData {
@@ -63,6 +71,7 @@ export function demoSave(scope: string, entityId: string, recordId: string | und
     const v = values[f.id];
     if (f.readOnly || f.computed !== undefined || v === undefined) continue; // computed values are never typed
     if (f.required && !v.trim()) return null;
+    if (f.type === 'money' && v && !AMOUNT.test(v)) return null;
     if (f.type === 'money') row[f.id] = v ? money(v) : undefined;
     else row[f.id] = v;
   }
@@ -87,7 +96,8 @@ export function demoSave(scope: string, entityId: string, recordId: string | und
 /** Orders made in this tab: how many, and their value before tax. All count toward the latest sample month. */
 function newSales(scope: string) {
   const rows = Object.values(read(scope).sales_order ?? {}).filter((r) => !fixtureData.rows.sales_order!.some((o) => o.id === r.id));
-  return { count: rows.length, cents: rows.reduce((sum, r) => sum + cents((r.subtotal as Money).value), 0) };
+  const amounts = rows.map((r) => (r.subtotal as Money | undefined)?.value).filter((v): v is string => typeof v === 'string' && AMOUNT.test(v));
+  return { count: amounts.length, cents: amounts.reduce((sum, v) => sum + cents(v), 0) };
 }
 
 export function demoReportsPort(port: ReportsPort, scope: string): ReportsPort {
@@ -106,7 +116,7 @@ export function demoReportsPort(port: ReportsPort, scope: string): ReportsPort {
   };
 }
 
-/** Home's month sales is the report's figure, so the two screens agree. Its sample change badge does not apply. */
+/** Home's month sales is the report's figure, so the two screens agree. Its sample change badge and trend do not apply. */
 export function demoHomePort(port: HomePort, scope: string): HomePort {
   return {
     overview: async (claims) => {
@@ -118,7 +128,7 @@ export function demoHomePort(port: HomePort, scope: string): HomePort {
       const amount = Number(sales.value);
       const kpis = o.kpis.map((k) =>
         k.id === 'sales_month'
-          ? { ...k, value: { amount, currency: fixtureCurrency }, change: undefined, trend: k.trend && [...k.trend.slice(0, -1), amount] }
+          ? { ...k, value: { amount, currency: fixtureCurrency }, change: undefined, trend: undefined }
           : k);
       return { ...o, kpis };
     },

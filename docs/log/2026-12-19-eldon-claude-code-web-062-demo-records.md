@@ -21,3 +21,6 @@ Unknown.
 
 ## Next step
 WEB-062: browser walk-through of the flag-on build. Transitions, imports and department pages do not use the demo store.
+
+## Review fixes
+- Stored demo data is shape-checked on read; non-numeric money edits are refused; `NEXT_PUBLIC_DEMO_STORE` joins the deploy guard; the demo home sales figure shows without a trend.

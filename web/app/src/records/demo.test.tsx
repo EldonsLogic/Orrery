@@ -89,6 +89,26 @@ describe('demo writes', () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it.each([
+    'null',
+    '[]',
+    '{"sales_order":null}',
+    '{"customer":{"a":{},"b":{}}}',
+    '{"sales_order":{"SO-00009":{"id":"SO-00009"}}}',
+  ])('survives malformed storage: %s', async (bad) => {
+    sessionStorage.setItem('seshna.demo.v1.t1', bad);
+    expect(demoData(fixtureData, 't1').rows.customer).toHaveLength(3);
+    const report = await demoReportsPort(fakePort(['owner']), 't1').run('owner_dashboard', params);
+    expect(report.ok && report.result.rows.find((r) => r.metric_id === 'sales.revenue')!.value).toBe('184250.50');
+    expect((await order('1')).status).toBe('saved_demo');
+  });
+
+  it('refuses a money value that is not a number', async () => {
+    const answer = await submitAction({ entityId: 'customer', recordId: 'CUST-001', action: action('customer', 'CUST-001'), scope: 't1', values: { credit_limit: 'lots' } });
+    expect(answer.status).toBe('refused');
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it('stops at the number of pages built for new records', async () => {
     const ids = demoIds('customer');
     expect(ids[0]).toBe('CUST-004');
@@ -116,6 +136,7 @@ describe('the sales figure', () => {
     const after = await read();
     expect(after).toMatchObject({ sales: '184324.00', orders: 43, home: { value: { amount: 184324 } } });
     expect(after.home.change).toBeUndefined();
+    expect(after.home.trend).toBeUndefined();
   });
 });
 

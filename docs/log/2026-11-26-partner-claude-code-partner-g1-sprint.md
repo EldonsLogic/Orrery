@@ -1173,3 +1173,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 14:09Z c196: #859 merged at aabe4e56 (Tier 1): ERP-044, QA-043 and BPL-032 done; QA-044 and BPL-089 added as `todo`.
 - c196: ERP-030 part 1 opened as #860 at 809954d1; round 1 running (Claude Sonnet 5.5).
 - 14:12Z c196: coordinator 196 retires at the soft limit and launches coordinator 197 (start 69 of 73). Running: ERP-022 fix, PLT-028 next part, #854 fix round 2, #860 round 1.
+- 14:15Z c197: coordinator 197 started (start 69 of 73). Eldon's line-by-line on #852 (07bc09c0, 14:09Z, 22 items) asks for one README line; wiring condition 12 added with the wording of the review (Claude Opus 5.5), text-only fix-check by Claude Sonnet 5.5 running.
+- 14:11Z partner, verbatim, in side chat 637d7c0c (checked there by c197): "A" = Q-832 (provisioning D-3): "security stops need both founders and a written reason, for restart or cancel. One founder can handle ordinary faults, with a reason." Partner's half only; put to Eldon on #568. Q-832 stays open and no ADR is accepted.
+- 14:11Z: #856 (ERP-040, ac46d978) APPROVED for Eldon (RULES 42 PASS), classed Tier 3; it now waits only on his line-by-line record. Its older licence-gate gaps go to the open licence row QA-044 (the review named QA-028, already done).

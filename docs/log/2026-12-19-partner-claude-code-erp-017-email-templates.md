@@ -36,3 +36,13 @@ Unknown.
 
 ## Next step
 ERP-017 slice 2: the payment-reminder email (open amount as given, no legal threat, zero refused).
+
+## Fix round 1
+Review round 1 of PR #885 (Claude Opus 5.5) at 35735a5c: no Blocker or High, 3 Medium, 8 Low; RULES 42 PASS for that head. Fix builder: Claude Sonnet 5.5, no sub-agents.
+- Medium 1, Low 6: tests added for both new templates (own review flags, unsafe copy, engine scan and SVG logo, contrast, 64-character numbers, slot-naming refusal, colour scan of the documents module).
+- Medium 2: a layout is validated when it is built. The stacked payment-reminder layout passes unchanged.
+- Medium 3, Low 1, 3, 8: caller duties stated in the documents module and the ERP-017 plan row.
+- Low 2: a quotation for 0.00 is allowed (free offer). Low 4 and Medium 3: the quotation email uses the printed quotation's terms (Quote number, Issue date, Valid until, Grand total); quote hashes re-pinned (version 1 is unmerged). Arabic stays not reviewed.
+- Low 5: the refusal says "email". It stays a code message like every other refusal; nothing shows it yet.
+- Low 7: the source hash is recomputed at render and a mismatch is refused. A hand-built template with an empty unreviewed set is not covered: only in-process code can build one.
+- Tests: tests/test_erp_017_branded_emails.py 53 tests, OK. 16 broken guards in a scratch copy all caught; unchanged control green. Invoice notice: same pinned source, hashes and output as at 35735a5c over 3,000 generated inputs, apart from the reworded refusal.

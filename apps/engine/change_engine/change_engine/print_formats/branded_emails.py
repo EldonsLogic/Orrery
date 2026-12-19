@@ -104,6 +104,10 @@ $brand_name
 _NAMES = frozenset(("brand_name", "customer_name"))  # direction from the text itself; others LTR
 
 
+class EmailTemplateError(ValueError):
+    """The email was refused; the message names the slot or rule, never a slot's value."""
+
+
 @dataclass(frozen=True)
 class Layout:
     """What differs between templates. A row's copy key is its slot name; ``amount`` shows with
@@ -116,6 +120,22 @@ class Layout:
     dates: tuple[str, ...]
     notes: tuple[str, ...] = ()  # fixed paragraphs under the table
     positive_amount: bool = False
+
+    def __post_init__(self) -> None:
+        """Refuses a layout that would silently skip a check or hide a value."""
+        names = set(self.slots)
+        date_slots = {name for name, slot in self.slots.items() if slot == DATE}
+        if set(self.rows) != names - {"customer_name", "currency"}:
+            fault = "every slot but customer_name and currency must be a row, and no other"
+        elif len(self.dates) not in (1, 2) or set(self.dates) != date_slots:
+            fault = "dates must list every date slot, one or two of them"
+        elif ("amount" in names) != ("currency" in names):
+            fault = "amount and currency go together"
+        elif self.positive_amount and "amount" not in names:
+            fault = "positive_amount needs an amount slot"
+        else:
+            return
+        raise EmailTemplateError(f"layout {self.template_id}: {fault}")
 
     @property
     def catalogue_id(self) -> str:  # names ``i18n/email_<id>.json`` and its ``template_id`` field
@@ -184,9 +204,12 @@ def _canonical(source: dict[str, str]) -> str:
     return json.dumps(source, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def _hash(source: dict[str, str]) -> str:
+    return "sha256:" + hashlib.sha256(_canonical(source).encode("utf-8")).hexdigest()
+
+
 def _hashes(sources: dict[str, dict[str, str]]) -> dict[str, str]:
-    return {lang: "sha256:" + hashlib.sha256(_canonical(sources[lang]).encode("utf-8")).hexdigest()
-            for lang in LANGUAGES}
+    return {lang: _hash(sources[lang]) for lang in LANGUAGES}
 
 
 @dataclass(frozen=True)
@@ -210,10 +233,6 @@ def pin(layout: Layout) -> PinnedTemplate:
 def canonical_source(lang: str) -> str:
     """The pinned source for ``lang``: subject, HTML, text and logo tag as canonical JSON."""
     return _canonical(_SOURCES[lang])
-
-
-class EmailTemplateError(ValueError):
-    """The email was refused; the message names the slot or rule, never a slot's value."""
 
 
 @dataclass(frozen=True)
@@ -244,7 +263,7 @@ def _refuse_engine_word(slot: str, value: str) -> None:
     """Partner decision 5 A: a name with an engine word is refused; the error names the slot only."""
     if _ENGINE_NAMES.search(_detect(value)):
         raise EmailTemplateError(f"{slot} contains a reserved word; remove it or send this "
-                                 "notice another way")
+                                 "email another way")
 
 
 def _clean(name: str, value: Any, max_len: int, joiners: frozenset[str] = frozenset()) -> str:
@@ -320,7 +339,10 @@ def render_pinned(
     layout = template.layout
     if language not in LANGUAGES:
         raise EmailTemplateError(f"language must be one of {list(LANGUAGES)}")
+    source = template.sources[language]
     template_hash = template.hashes[language]
+    if _hash(source) != template_hash:  # the marker must never name a source other than this one
+        raise EmailTemplateError("the template source does not match its pinned hash")
     unreviewed = template.unreviewed_arabic
     if language == "ar" and unreviewed:  # any unreviewed Arabic string: dev and test only
         require_review_exempt_env(f"email.{layout.template_id}.{min(unreviewed)}")
@@ -341,7 +363,6 @@ def render_pinned(
         raise EmailTemplateError("display_name must not contain a link or web address")
 
     tokens = document_tokens()
-    source = template.sources[language]
     subject = Template(source["subject"]).substitute(brand_name=brand_name)
     html_values = {
         "marker": _esc(f"{layout.template_id}/{layout.version}/{template_hash}"),

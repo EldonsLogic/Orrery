@@ -4,10 +4,17 @@ pinning and the engine-name scan are those of ``branded_emails.py``.
 Renders only; nothing sends these. Each value is passed in as the document states it, and nothing
 is computed. A quote is not an invoice or a tax document, and its copy says so. A receipt states
 only what the posted payment says: it names no invoice and claims nothing about what is still owed.
-The renderer cannot see the document, so a caller must pass an issued quotation, or a submitted and
-not cancelled incoming payment. A reminder states the open amount it is given: it does not work it
-out or say how late it is, and nothing open is refused. Its caller must pass the posted ledger's
-open amount of a submitted, not cancelled invoice, never the invoice total.
+A reminder states the open amount it is given: it does not work it out or say how late it is, and
+a zero open amount is refused.
+
+The renderer cannot see the document and has no clock, so the caller must:
+- pass an issued quotation, or a submitted and not cancelled incoming payment;
+- pass as ``amount`` the document's grand total including tax (for a receipt, the amount of the
+  payment), in the document's ``currency``;
+- for a reminder, pass the posted ledger's open amount of a submitted, not cancelled invoice,
+  never the invoice total;
+- pass as ``quote_number`` or ``receipt_number`` that document's own number, never other text;
+- refuse a ``payment_date`` in the future.
 """
 
 from __future__ import annotations
@@ -17,6 +24,7 @@ from typing import Any, Mapping
 from .branded_emails import (AMOUNT, CURRENCY, DATE, NAME, NUMBER, SLOTS, Layout, RenderedEmail,
                              pin, render_pinned)
 
+# A quote for 0.00 is allowed on purpose (a free offer), so it has no ``positive_amount``.
 QUOTE = pin(Layout(
     "etp_quote", 1,
     {"customer_name": NAME, "quote_number": NUMBER, "issue_date": DATE, "valid_until": DATE,

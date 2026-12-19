@@ -25,7 +25,7 @@ from change_engine.print_formats import branded_email_documents as bd
 from change_engine.print_formats import branded_emails as be
 from change_engine.print_formats.brand_assets import SanitizedLogo
 from change_engine.print_formats.brand_tokens import BrandingError
-from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+from change_engine.print_formats.document_labels import ALL_LABELS, UnreviewedArabicLabelError
 from change_engine.print_formats.document_tokens import document_tokens
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
@@ -319,7 +319,7 @@ class EngineInvisible(unittest.TestCase):
                 render(params={slot: "Caf\u00e9 Frapp\u00e9"})
             message = str(ctx.exception)
             self.assertIn(f"{slot} contains a reserved word", message)
-            self.assertIn("remove it or send this notice another way", message)
+            self.assertIn("remove it or send this email another way", message)
             self.assertNotIn("Frapp", message)
             self.assertNotIn("ADR-0016", message)
         for lang in ("ar", "en"):
@@ -341,8 +341,21 @@ class EngineInvisible(unittest.TestCase):
                            "html": source["html"].replace("$title", "x")},
                           {"html": source["html"].replace("</body>", "ERPNext</body>")},
                           {"text": source["text"] + "ERP\u200cNext"}):
-                with mock.patch.dict(source, patch):
-                    with self.assertRaises(be.EmailTemplateError, msg=(lang, sorted(patch))):
+                # Re-pinned, so it is the engine-name scan that refuses, not the hash check.
+                pinned = {lang: be._hash({**source, **patch})}
+                with mock.patch.dict(source, patch), mock.patch.dict(be.TEMPLATE_HASHES, pinned):
+                    with self.assertRaisesRegex(be.EmailTemplateError, "names the engine",
+                                                msg=(lang, sorted(patch))):
+                        render(lang)
+
+    def test_a_source_changed_after_pinning_is_refused(self):
+        for lang in ("ar", "en"):
+            source = be._SOURCES[lang]
+            for part in ("subject", "html", "text", "logo"):
+                with mock.patch.dict(source, {part: source[part] + " "}):
+                    with self.assertRaisesRegex(be.EmailTemplateError,
+                                                "does not match its pinned hash",
+                                                msg=(lang, part)):
                         render(lang)
 
     def test_base64_logo_that_spells_an_engine_name_is_not_refused(self):
@@ -465,11 +478,11 @@ DOCUMENTS = {
         "customer_name": "Gulf Trading Co", "receipt_number": "PAY-2026-0011",
         "payment_date": "2026-12-03", "amount": "575.00", "currency": "AED"}),
 }
-# Append-only, keyed like GOLDEN_HASHES: (version, language) per template.
+# Keyed like GOLDEN_HASHES: (version, language) per template; append-only once merged.
 DOCUMENT_HASHES = {
     "quote": {
-        (1, "ar"): "sha256:df40df53d28bdd9ecea958e4a13eeb195b203938abf84ccfeec8e2ad5f45636e",
-        (1, "en"): "sha256:8244182f46aea1f959182b315df4469d454061bfb69359d7eb155b8788ea3461",
+        (1, "ar"): "sha256:244fbe804729eeb36e30423daa1fcc92a231e6872ddfa2ad2b8c1642d719425c",
+        (1, "en"): "sha256:62d75958c01c53fd9ce209f4c33e4cf6156c2580f9fa09a4e6d267a3e8ac8fd8",
     },
     "payment_receipt": {
         (1, "ar"): "sha256:05259a66e60f733c6a95ed8db8a57acbfafe0df32c1559eb54e1c13def413b1e",
@@ -569,6 +582,75 @@ class QuoteAndReceipt(unittest.TestCase):
         for small in ("0.01", "0.001", "10"):
             self.assertIn(small, send("payment_receipt", params={"amount": small}).html)
 
+    def test_a_quote_for_nothing_is_allowed_as_a_free_offer(self):
+        for lang in ("ar", "en"):
+            self.assertIn("0.00", send("quote", lang, params={"amount": "0.00"}).html)
+
+    def test_the_quote_uses_the_printed_quotations_terms(self):
+        strings = email_copy.load_catalogue("quote")["strings"]
+        for key, printed in (("quote_number", "quote_number"), ("issue_date", "issue_date"),
+                             ("valid_until", "valid_until"), ("amount", "grand_total")):
+            arabic, english = ALL_LABELS[printed]
+            self.assertEqual(strings[key]["ar"], arabic, key)
+            self.assertEqual(strings[key]["en"].lower(), english.lower(), key)
+
+    def test_each_template_follows_its_own_arabic_review_flags(self):
+        for name, (template, _, params) in DOCUMENTS.items():
+            data = copy.deepcopy(email_copy.load_catalogue(name))
+            for entry in data["strings"].values():
+                entry["reviewed"] = True
+            sources, unreviewed = be._build(data, template.layout)
+            reviewed = be.PinnedTemplate(template.layout, sources, unreviewed, be._hashes(sources))
+            with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "prod"}):
+                # Reviewed, while the invoice notice is not: it renders.
+                self.assertTrue(be._UNREVIEWED_ARABIC)
+                out = be.render_pinned(reviewed, language="ar", params=params, branding=BRAND)
+                self.assertTrue(out.html, name)
+                # Not reviewed, even once the invoice notice is: refused.
+                with mock.patch.object(be, "_UNREVIEWED_ARABIC", frozenset()):
+                    with self.assertRaises(UnreviewedArabicLabelError, msg=name):
+                        send(name, "ar")
+
+    def test_unsafe_copy_is_refused_in_each_templates_catalogue(self):
+        for name, (template, _, _) in DOCUMENTS.items():
+            for bad in ("See <b>this</b>", "Visit www.example.com", "Frappe", "Hi\u200b there"):
+                for lang in ("ar", "en"):
+                    data = copy.deepcopy(email_copy.load_catalogue(name))
+                    data["strings"]["intro"][lang] = bad
+                    with self.assertRaisesRegex(be.EmailTemplateError, "not plain, safe text",
+                                                msg=(name, lang, bad)):
+                        be._build(data, template.layout)
+
+    def test_the_engine_scan_covers_each_template_and_its_svg_logo(self):
+        for name, (template, _, _) in DOCUMENTS.items():
+            for lang in ("ar", "en"):
+                with self.assertRaisesRegex(be.EmailTemplateError, "names the engine",
+                                            msg=(name, lang)):
+                    send(name, lang, branding={**BRAND, "logo": svg("ERPNext")})
+                source = template.sources[lang]
+                for part in ("subject", "html", "text"):
+                    patch = {part: source[part] + " ERPNext"}
+                    pinned = {lang: be._hash({**source, **patch})}
+                    with mock.patch.dict(source, patch), mock.patch.dict(template.hashes, pinned):
+                        with self.assertRaisesRegex(be.EmailTemplateError, "names the engine",
+                                                    msg=(name, lang, part)):
+                            send(name, lang)
+
+    def test_an_engine_word_in_a_name_or_number_names_the_slot(self):
+        for name, (_, _, params) in DOCUMENTS.items():
+            for slot in (key for key in params if key.endswith(("_name", "_number"))):
+                with self.assertRaisesRegex(be.EmailTemplateError, f"{slot} contains a reserved",
+                                            msg=(name, slot)):
+                    send(name, params={slot: "ERPNext Co"})
+
+    def test_document_numbers_stop_at_64_characters(self):
+        for name, (_, _, params) in DOCUMENTS.items():
+            slot = next(key for key in params if key.endswith("_number"))
+            self.assertIn("7" * 64, send(name, params={slot: "7" * 64}).html)
+            with self.assertRaisesRegex(be.EmailTemplateError,
+                                        f"{slot} must be 64 characters or fewer"):
+                send(name, params={slot: "7" * 65})
+
     def test_neither_email_calls_itself_an_invoice(self):
         quote = email_copy.load_catalogue("quote")["strings"]
         receipt = email_copy.load_catalogue("payment_receipt")["strings"]
@@ -587,6 +669,29 @@ class QuoteAndReceipt(unittest.TestCase):
                 self.assertIn(quote["not_tax_document"][lang], part)
 
 
+class LayoutValidation(unittest.TestCase):
+    def test_a_layout_that_would_skip_a_check_is_refused_when_built(self):
+        good = bd.QUOTE.layout
+        without_currency = {k: v for k, v in good.slots.items() if k != "currency"}
+        cases = (
+            ({"rows": good.rows[1:]}, "must be a row"),
+            ({"rows": (*good.rows, "currency")}, "must be a row"),
+            ({"dates": ("issue_date",)}, "dates must list every date slot"),
+            ({"dates": ()}, "dates must list every date slot"),
+            ({"dates": (*good.dates, "quote_number")}, "dates must list every date slot"),
+            ({"slots": {**good.slots, "paid_on": be.DATE}, "rows": (*good.rows, "paid_on"),
+              "dates": (*good.dates, "paid_on")}, "one or two of them"),
+            ({"slots": without_currency}, "amount and currency go together"),
+            ({"slots": {k: v for k, v in good.slots.items() if k != "amount"},
+              "rows": good.rows[:-1]}, "amount and currency go together"),
+            ({"slots": {k: v for k, v in without_currency.items() if k != "amount"},
+              "rows": good.rows[:-1], "positive_amount": True}, "needs an amount slot"),
+        )
+        for changes, message in cases:
+            with self.assertRaisesRegex(be.EmailTemplateError, message, msg=sorted(changes)):
+                dataclasses.replace(good, **changes)
+
+
 class TokensOnly(unittest.TestCase):
     def test_every_colour_and_font_comes_from_the_tokens(self):
         tokens = document_tokens()
@@ -597,9 +702,10 @@ class TokensOnly(unittest.TestCase):
             self.assertLessEqual({c.lower() for c in re.findall(r"#[0-9a-fA-F]{3,8}", styles)},
                                  {c.lower() for c in allowed})
             self.assertIn(tokens.font_stack.replace("'", "&#x27;"), render(lang).html)
-        source = Path(be.__file__).read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", source))
-        self.assertIsNone(re.search(r"font-family:\s*[^$\s]", source))
+        for path in (be.__file__, bd.__file__):
+            source = Path(path).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", source), path)
+            self.assertIsNone(re.search(r"font-family:\s*[^$\s]", source), path)
 
     def test_primary_goes_through_the_contrast_guardrail(self):
         light = {**BRAND, "primary": "#7fb3ff"}
@@ -608,6 +714,12 @@ class TokensOnly(unittest.TestCase):
         self.assertIn(be.resolve_document_branding(light).primary_color, out.html)
         with self.assertRaises(BrandingError):
             render(branding={**BRAND, "primary": "#7fb3ff", "contrast_policy": "reject"})
+        for name in DOCUMENTS:
+            out = send(name, branding=light)
+            self.assertNotIn("#7fb3ff", out.html, name)
+            self.assertIn(be.resolve_document_branding(light).primary_color, out.html, name)
+            with self.assertRaises(BrandingError, msg=name):
+                send(name, branding={**light, "contrast_policy": "reject"})
 
 
 class Bilingual(unittest.TestCase):

@@ -57,3 +57,12 @@ Partner allowed this round on 2026-12-18 for the four fixes in Eldon's line-by-l
 - Item 4 (D2-M2): proposed choice: the key-provisioning job creates each tenant's signer Kubernetes service account (create only, no pod, token or role-binding right), because it already runs per tenant at onboarding while the deploy pipeline runs only from a release; 5.4 and 5.5 say so.
 - Item 5 (N3-M1, N3-L1): sealed break-glass accounts follow ADR-0038 item 6(b) to (d) (one-hour session, credential changed after each use); "held by no standing human" is now "used by no human day to day" in 5.4 and items 6 and 14 of the ADR-0038 table.
 - New sources G30 and G31, accessed 2026-12-18. Nothing else changed; the accepted open items stay open. No founder question decided. Advisor calls in this round: 2.
+
+## Fix round 5
+Partner allowed this last round on 2026-12-19, for the points in Eldon's line-by-line review at `adae181e` only (items 2, 5, 6, 7). Fixer sub-agent (Opus 5.5) edited ADR-0131 only; the ADR stays Proposed.
+- Item 2: the signer-cluster part of the 5.4 root list is defined by capability (run code or obtain a token as a signer service account, directly or indirectly), with Eldon's examples, including `roles/container.editor` and the basic roles. `nodes/proxy` is one example added by the fixer, from the Kubernetes page. The forced-rotation job's identity is root.
+- Count: three standing root workload identities (was two); the third is the forced-rotation job, whose identity and bounds are fixed, and the count confirmed, when FQ6 picks its mechanism. Same count in 5.4, item 14 of the ADR-0038 table (item 7) and Consequences.
+- Item 5: the alert line adds cluster-scoped RBAC and admission-webhook changes. That webhook changes reach the Admin Activity log is UNVERIFIED.
+- Item 6 (accepted): two follow-ups for INF-002 and SEC-004 recorded in "Proposed follow-ups".
+- New sources G32, G33 and K1, accessed 2026-12-19. Nothing tested against a cloud. No founder question decided. Advisor calls in this round: 2.
+- The branch conflicts with main in `docs/decisions/INDEX.md`; not merged in this round.

@@ -283,20 +283,56 @@ class PathRTests(Case):
         self.assertIs(self.put(s, "ok2"), True)
 
     def test_records_that_tx9_could_not_write_are_refused_at_once(self) -> None:
+        """#864 M1: each refusal after the id checks leaves exactly one count, because the record has no row."""
         s, p = self.start(), self.preauth()
-        for outcome in ({"status": 403, "reason": "caller_mismatch"},
-                        {"status": 403, "error_code": "tenant_in_payload"},
-                        {"status": 403, "reason": "region_policy_refused"},  # GLB-T99: never buffered
-                        {"status": 500, "reason": "unknown_after_restart"}, {"status": None}):
-            with self.subTest(outcome=outcome), self.assertRaises(RecordRefused):
-                s.buffer_record("a1", "t1", FIELDS, outcome)
-        for fields in ({"memberRef": "m"}, {"role_ids": ["r"]}, {"named_tenant_id": "t2"}):  # nothing is verified there
-            with self.subTest(fields=fields), self.assertRaises(RecordRefused):
-                p.buffer_record("a1", "t1", fields, OK)
-        with self.assertRaises(RecordRefused):
-            s.buffer_record("a1", "", FIELDS, OK)
-        for sp in (s, p):
-            self.assertEqual((sp.buffered_units(), sp.refusal_counts()), ({}, {}))
+        self.put(s, "used")
+        s.write_intent("open", "t1", FIELDS)
+        refused, security = ("t1", "R", "record_refused"), ("t1", "S", "record_refused")
+        cases = [(s, "a1", FIELDS, outcome, key) for outcome, key in (
+            ({"status": 403, "reason": "caller_mismatch"}, security),  # 5.2 step 5: never in a tenant's aggregate
+            ({"status": 403, "error_code": "tenant_in_payload"}, security),
+            ({"status": 403, "reason": "region_policy_refused"}, security),  # GLB-T99: never buffered
+            ({"status": 403, "reason": "x" * 255, "error_code": "caller_mismatch"}, security),
+            ({"status": 500, "reason": "unknown_after_restart"}, refused), ({"status": None}, refused),
+            ({"status": 403, "reason": "x" * 255}, refused), ({"status": 403, "reason": ["x"]}, refused),
+            ({"status": 403, "error_code": "x" * 63}, refused),
+            ({"status": 403, "upstream_correlation": "x" * 255}, refused), (None, refused))]
+        cases += [(s, "a1", {**FIELDS, **bad}, DENIED, refused) for bad in (
+            {"route": ["/v1/x"]}, {"route": "\ud800"}, {"method": "\ud800"}, {"request_bytes": float("nan")},
+            {"not_listed": 1})]
+        cases += [(s, audit_id, FIELDS, OK, refused) for audit_id in ("used", "open")]
+        cases += [(p, "a1", fields, OK, refused) for fields in (  # nothing is verified there
+            {"memberRef": "m"}, {"role_ids": ["r"]}, {"named_tenant_id": "t2"})]
+        for sp, audit_id, fields, outcome, key in cases:
+            with self.subTest(stream=sp.stream, audit_id=audit_id, fields=fields, outcome=outcome):
+                before, waiting = sp.refusal_counts(), sp.buffered_units()
+                with self.assertRaises(RecordRefused):
+                    sp.buffer_record(audit_id, "t1", fields, outcome)
+                self.assertEqual(sp.refusal_counts(), {**before, key: before.get(key, 0) + 1})
+                self.assertEqual(sp.buffered_units(), waiting)
+        before = s.refusal_counts()
+        for audit_id, tenant in (("a1", ""), ("a1", "no such tenant"), ("", "t1")):  # unchecked text is never a key
+            with self.subTest(audit_id=audit_id, tenant=tenant), self.assertRaises(RecordRefused):
+                s.buffer_record(audit_id, tenant, FIELDS, OK)
+        self.assertEqual(s.refusal_counts(), before)
+
+    def test_an_unexpected_error_is_counted_too(self) -> None:
+        s = self.start()
+        with mock.patch.object(s, "_clock", side_effect=OSError), self.assertRaises(OSError):
+            self.put(s, "a1")
+        self.assertEqual((s.refusal_counts(), s.buffered_units()), ({("t1", "R", "record_refused"): 1}, {}))
+
+    def test_the_buffered_record_is_a_copy(self) -> None:
+        """#864 L3: what the caller changes later is not in the record, and cannot make TX9 fail on its size."""
+        s = self.start()
+        roles, outcome = ["r1", "r2"], {"status": 200}
+        fields = {**FIELDS, "role_ids": roles}
+        self.assertIs(s.buffer_record("a1", "t1", fields, outcome), True)
+        roles[:] = ["admin" * 100] * 10
+        fields["route"], outcome["status"] = "other", 500
+        self.assertEqual(s.flush_batch(), 1)
+        body = self.body(1)
+        self.assertEqual((body["role_ids"], body["route"], body["status"]), (["r1", "r2"], FIELDS["route"], 200))
 
     def test_a_requester_cannot_keep_a_denial_out_of_the_audit(self) -> None:
         """#825 M2 for path R: a bad `idempotency_key` becomes the placeholder; any other oversized body is counted."""
@@ -531,6 +567,18 @@ class FlusherTests(Case):
         self.assertEqual((backoff(), normal()), (False, True))
         s._stopping = True
         self.assertEqual((backoff(), normal()), (True, True))
+
+    def test_a_stopping_file_counts_new_records(self) -> None:
+        """#864 L2: after the last flush nothing would write them, and `audit_drop_count` must stay 0 (5.2)."""
+        for s in (self.start(), self.preauth()):
+            with self.subTest(stream=s.stream):
+                self.put(s, "a1")
+                s._stop_flusher_and_drain()
+                self.assertEqual(s.state, "serving")
+                self.counted(s, "stopping")
+                s.close()
+                self.assertEqual((self.ids(s.stream), s.audit_drop_count), (["a1"], 0))
+                self.assertNotIn("buffered_records_lost", [e for e, _ in s.pages])
 
     def test_close_retries_for_30_seconds_then_reports_the_rest(self) -> None:
         s = self.start()

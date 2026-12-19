@@ -33,30 +33,39 @@ class BufferWrites:
         """Path R (5.1): buffer one `ordinary` record: a read outcome on an `ordinary` route, or a denial or validation
         failure on any route. The response does not wait for the flush, and a crash loses the record (D4).
 
-        True: buffered. False: over a limit, or the file cannot append; the record exists only as a count. A `tenant`
-        caller then serves the request; a `preauth` caller answers 429 `rate_limited`, except for sign-in (4.6). Raises
-        `SpoolNotServing` (also counted) when the `tenant` file failed: the instance is not ready and refuses
-        everything (4.8). Raises `RecordRefused` for a security refusal, which only TX12 may record (3, A11),
-        and `BodyTooLarge` (also counted) for a body over 4,096 bytes (1).
+        True: buffered. False: over a limit, or the file cannot append or is stopping; the record exists only as a
+        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`, except for
+        sign-in (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the instance is not ready and refuses
+        everything (4.8). Raises `BodyTooLarge` for a body over 4,096 bytes (1) and `RecordRefused` for fields that are
+        not acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11).
+
+        Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
+        never reaches a tenant's aggregate (5.2 step 5).
         """
         self._check_ids(audit_id, tenant_id)
-        record = rows.ordinary_fields(fields, outcome, verified=self.stream == "tenant")
-        # Encoded now with the widest `seq` and key id: one record TX9 cannot write would hold back all the others.
-        spool_fields = self._spool_fields(
-            RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "ordinary")
         ledger = self._ledger
         try:
+            record = rows.ordinary_fields(fields, outcome, verified=self.stream == "tenant")
+            # Encoded now with the widest `seq` and key id: one record TX9 cannot write would hold back all the others.
+            spool_fields = self._spool_fields(
+                RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "ordinary")
             self._encode(dict(record, **spool_fields))
-        except BodyTooLarge:  # a write failure (1), but never a silent one
+        except Exception as exc:  # a write failure (1), but never a silent one
+            path = "S" if rows.names_security_refusal(outcome) else "R"
+            reason = "body_too_large" if isinstance(exc, BodyTooLarge) else "record_refused"
             with ledger.mutex:
-                ledger.refused[(tenant_id, "R", "body_too_large")] += 1
+                ledger.refused[(tenant_id, path, reason)] += 1
             raise
         with ledger.mutex:
             state = self.state
             if state == STATE_SERVING:
                 if audit_id in ledger.buffer_ids or ledger.in_flight.get(audit_id, ("", ""))[1] == "W":
+                    ledger.refused[(tenant_id, "R", "record_refused")] += 1
                     raise RecordRefused(f"audit_id {audit_id!r} is already in use")
-                reason = ordinary_refusal(self.stream, tenant_id, self._guard, ledger)
+                if self._stopping:  # set under this mutex before the last flush, so nothing is enqueued after it
+                    reason = "stopping"
+                else:
+                    reason = ordinary_refusal(self.stream, tenant_id, self._guard, ledger)
             else:
                 reason = "key_missing" if state == STATE_KEY_MISSING else "not_serving"
             if reason is None:
@@ -119,7 +128,9 @@ class BufferWrites:
     def start_flusher(self) -> None:
         """Start the thread that flushes every 200 ms, or at once with 256 records waiting (4.1). `close()` stops it.
 
-        It first takes the guard's reading; until then path R counts every record (`guard_unreadable`).
+        It first takes the guard's reading. Until this or a W, T, G, K or S transaction takes one, path R counts every
+        record (`guard_unreadable`); after that it buffers, and without this thread the records wait for
+        `close()` or a direct `flush_batch()`.
         """
         if self._flusher is not None:
             raise RuntimeError("the flusher is already running")

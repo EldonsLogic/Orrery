@@ -8,6 +8,8 @@ is computed here (ADR-0031):
 * the four special-case flags, the recipient's registration and the supply date come only from the
   invoice fields below; a blank or unknown value is "not stated" and is refused. The engine has no
   such fields of its own, so every UAE invoice is refused until they are installed;
+* a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
+  mark by itself, so that mark alone is not a statement;
 * the TRN pattern and the standard VAT rate come from the AE country pack. The pack carries no
   rate yet, so an invoice with a standard-rated line is refused until it does;
 * outside dev and test the pack's ``templateRef`` must name this layout: that reference is the
@@ -31,10 +33,13 @@ from .bilingual_tax_invoice import (
     _format_issue_date,
     _get_attr_or_key,
 )
+from .brand_tokens import BrandingError
 from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
 from .uae_tax_invoice import (
     KIND,
     UaeTaxInvoiceRefused,
+    _CATEGORIES,
+    _ENGLISH_ADDRESS_KEYS,
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
@@ -56,7 +61,8 @@ FLAG_FIELDS = {
     "implementing_state_supply": "custom_uae_implementing_state_supply",
 }
 _ANSWERS = {"Yes": True, "No": False}
-_TAG_RE = re.compile(r"<[^>]*>")
+# Markup an editor leaves around words. Any other tag (an image, a table) is content of its own.
+_TEXT_TAG_RE = re.compile(r"</?(?:div|p|br|span|b|strong|i|em|u)\b[^>]*>", re.IGNORECASE)
 
 
 class UaeInvoiceNotPrintable(UaeTaxInvoiceRefused):
@@ -82,20 +88,28 @@ class UaeInvoiceNotPrintable(UaeTaxInvoiceRefused):
 def _load_ae_pack() -> dict[str, Any]:
     """The AE pack file as shipped; the pack loader's JSON Schema library is not on the bench."""
     env_root = os.environ.get(_COMPONENTS_ROOT_VAR)
-    roots = ([Path(env_root)] if env_root else []) + list(Path(__file__).resolve().parents)
+    env_path = Path(env_root).expanduser().resolve() if env_root else None
+    # The variable may name the components folder itself, as the i18n loader also accepts.
+    roots = ([env_path, env_path.parent] if env_path else []) + list(
+        Path(__file__).resolve().parents)
     path = next((root / _AE_PACK for root in roots if (root / _AE_PACK).is_file()), None)
     if path is None:
         raise OSError("the AE country pack is not installed")
     pack = json.loads(path.read_text(encoding="utf-8"))
-    if pack["countryCode"] != "AE" or not isinstance(pack["tax"]["vatNumberPattern"], str):
+    pattern, templates = pack["tax"]["vatNumberPattern"], pack["printFormats"]["templates"]
+    if ((pack["countryCode"], pack["packId"], pack["version"]) != ("AE", "ae", _AE_PACK.parent.name)
+            or not isinstance(pattern, str) or not pattern.strip()
+            or not isinstance(templates, list)
+            or not all(isinstance(template, dict) for template in templates)):
         raise ValueError("not a usable AE country pack")
+    re.compile(pattern)
     return pack
 
 
 def _ae_pack() -> dict[str, Any]:
     try:
         return _load_ae_pack()
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, re.error) as exc:
         raise UaeInvoiceNotPrintable(["uae_country_pack_unavailable"]) from exc
 
 
@@ -110,14 +124,13 @@ def _standard_rate(pack: Mapping[str, Any]) -> Decimal | None:
 def _released(pack: Mapping[str, Any]) -> bool:
     if os.environ.get(ENGINE_ENV_VAR, "").strip().lower() in REVIEW_EXEMPT_ENVS:
         return True
-    templates = (pack.get("printFormats") or {}).get("templates") or []
     return any(t.get("kind") == "tax_invoice" and t.get("templateRef") == TEMPLATE_REF
-               for t in templates)
+               for t in pack["printFormats"]["templates"])
 
 
 def _plain(value: Any) -> str:
-    """A rich-text field's words; an empty editor's markup is blank."""
-    return html.unescape(_TAG_RE.sub(" ", str(value or ""))).strip()
+    """A rich-text field's content; an empty editor's markup is blank, an image is not."""
+    return html.unescape(_TEXT_TAG_RE.sub(" ", str(value or ""))).strip()
 
 
 def _nonzero(source: Any, name: str) -> bool:
@@ -144,18 +157,31 @@ def _rounds_tax_per_row(fm: Any) -> bool:
 
 
 def _line_category(item: Any, line: Mapping[str, Any]) -> str:
-    """The line's VAT category, with the engine's own zero-rated and exempt marks.
-
-    A 0% line with neither mark stays without a category and the layout refuses it; so does a
-    taxed line marked zero rated.
-    """
+    """The line's stated VAT category. The engine's marks can only lead to a refusal: an exempt
+    line is never shown as zero rated, and a taxed line marked zero rated contradicts itself."""
     category = line.get("vat_category") or ""
     if _nonzero(item, "is_exempt"):
         return "E"
-    if _nonzero(item, "is_zero_rated") and (
-            not category or Decimal(line.get("vat_rate") or 0) > _ZERO):
+    if _nonzero(item, "is_zero_rated") and Decimal(line.get("vat_rate") or 0) > _ZERO:
         return "Z"
     return category
+
+
+def _supply_date(doc: Any) -> str | None:
+    """The stated supply date; None when it is blank or is not a date (``_refusals`` says which)."""
+    try:
+        return _format_issue_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
+    except ValueError:
+        return None
+
+
+def _party(party: Mapping[str, Any]) -> dict[str, Any]:
+    """The party with its second address line once: without fields of their own, the converter
+    sends that line as the building number and again as the district."""
+    address = dict(party.get("address") or {})
+    if address.get("building_no") and address["building_no"] == address.get("district"):
+        del address["building_no"]
+    return {**party, "address": address}
 
 
 def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
@@ -165,7 +191,6 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
         return _ANSWERS.get(raw.strip()) if isinstance(raw, str) else None
 
     items = _get_attr_or_key(doc, "items") or []
-    supply = _get_attr_or_key(doc, SUPPLY_DATE_FIELD)
     kind = invoice["transaction_type"]
     payload = {
         **invoice,
@@ -173,30 +198,81 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
         # converter's own guess of "simplified" follows the Saudi rules.
         "invoice_type": "standard",
         "transaction_type": kind if kind in ("credit_note", "debit_note") else "invoice",
-        "supply_date": _format_issue_date(supply) if supply not in (None, "") else None,
+        "supply_date": _supply_date(doc),
+        "seller": _party(invoice["seller"]),
         # Only a stated reason: the invoice remarks are not one (ADR-0125, routing items).
         "amendment_reason": _get_attr_or_key(doc, "custom_amendment_reason")
         or _get_attr_or_key(doc, "reason_for_issuance"),
-        # Sent so the layout refuses them instead of the page dropping them without a word.
+        # Sent so that they are refused, not dropped from the page without a word.
         "terms": _plain(_get_attr_or_key(doc, "terms")),
         "lines": [{**line, "vat_category": _line_category(item, line)}
                   for item, line in zip(items, invoice["lines"], strict=True)],
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        payload["buyer"] = {**invoice["buyer"], "vat_registered": answer(BUYER_REGISTERED_FIELD)}
+        payload["buyer"] = {**_party(invoice["buyer"]),
+                            "vat_registered": answer(BUYER_REGISTERED_FIELD)}
     return payload
 
 
-def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, rate: Decimal | None) -> list[str]:
+def _lacks_details(party: Mapping[str, Any]) -> bool:
+    """No name, or no address beyond a country, by the layout's own rule."""
+    words = "".join(str(party["address"].get(key) or "") for key in _ENGLISH_ADDRESS_KEYS)
+    return not party.get("name") or not any(char.isalnum() for char in words)
+
+
+def _party_refusals(payload: Mapping[str, Any], trn_re: re.Pattern[str]) -> list[str]:
+    codes = []
+    seller, buyer = payload["seller"], payload.get("buyer")
+    if _lacks_details(seller):
+        codes.append("uae_supplier_details_missing")
+    if not trn_re.fullmatch(seller.get("vat_number") or ""):
+        codes.append("uae_supplier_trn_invalid")
+    if not isinstance(buyer, Mapping):
+        return [*codes, "uae_buyer_details_missing"]
+    trn, registered = buyer.get("vat_number"), buyer["vat_registered"]
+    if registered is None:
+        codes.append("uae_buyer_registration_missing")
+    elif registered and not trn:
+        codes.append("uae_buyer_trn_missing")
+    elif trn and not registered:
+        codes.append("uae_buyer_trn_unexpected")
+    if trn and not trn_re.fullmatch(trn):
+        codes.append("uae_buyer_trn_invalid")
+    if _lacks_details(buyer):
+        codes.append("uae_buyer_details_missing")
+    return codes
+
+
+def _treatment_refusals(lines: list[Mapping[str, Any]]) -> list[str]:
+    codes = []
+    for line in lines:
+        category, taxed = line["vat_category"], Decimal(line.get("vat_rate") or 0) > _ZERO
+        if not category:
+            codes.append("uae_vat_treatment_not_stated")
+        elif (category not in _CATEGORIES or (category == "S") != taxed
+              or line.get("exemption_reason_code") or line.get("exemption_reason_text")):
+            codes.append("uae_vat_treatment_unsupported")
+    return codes
+
+
+def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, Any]
+              ) -> list[str]:
     codes = []
     if payload["supply_date"] is None:
-        codes.append("uae_supply_date_missing")
-    buyer = payload.get("buyer")
-    if isinstance(buyer, Mapping) and buyer["vat_registered"] is None:
-        codes.append("uae_buyer_registration_missing")
+        blank = _get_attr_or_key(doc, SUPPLY_DATE_FIELD) in (None, "")
+        codes.append("uae_supply_date_missing" if blank else "uae_supply_date_invalid")
+    codes += _party_refusals(payload, re.compile(pack["tax"]["vatNumberPattern"]))
     if any(payload[flag] is None for flag in FLAG_FIELDS):
         codes.append("uae_special_cases_missing")
+    if payload["terms"]:
+        codes.append("uae_terms_unsupported")
+    if payload["amendment_reason"]:
+        codes.append("uae_amendment_reason_unsupported")
+    if any(_nonzero(row, "included_in_print_rate") for row in _get_attr_or_key(doc, "taxes") or []):
+        # The engine's line amount is then before VAT and its unit price is not.
+        codes.append("uae_tax_inclusive_prices_unsupported")
+    codes += _treatment_refusals(payload["lines"])
     if any(_has_item_discount(item) for item in _get_attr_or_key(doc, "items") or []):
         codes.append("uae_item_discount_unsupported")
     if payload["totals"].get("apply_discount_on") == "Grand Total":
@@ -206,6 +282,7 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, rate: Decimal | Non
         codes.append("uae_rounded_total_unsupported")
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
+    rate = _standard_rate(pack)
     rates = {Decimal(line["vat_rate"]) for line in payload["lines"] if line.get("vat_rate")}
     taxed = {r for r in rates if r != _ZERO}
     if taxed and rate is None:
@@ -229,19 +306,27 @@ def render_uae_sales_invoice_html(
     if _get_attr_or_key(doc, "docstatus") != 1:
         raise UaeInvoiceNotPrintable(["uae_invoice_not_posted"])
     payload = _uae_payload(doc, invoice)
-    _refuse_unbuilt_cases(payload)  # first: a credit note is not a list of missing answers
+    try:  # first: a credit note is not a list of missing answers
+        _refuse_unbuilt_cases(payload)
+    except UaeTaxInvoiceRefused as exc:
+        raise UaeInvoiceNotPrintable([exc.code]) from exc
     pack = _ae_pack()
     if not _released(pack):
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
-    codes = _refusals(doc, payload, frappe_module, _standard_rate(pack))
+    codes = _refusals(doc, payload, frappe_module, pack)
     if codes:
         raise UaeInvoiceNotPrintable(codes)
     if isinstance(branding, InvoiceBranding):
         branding = {"display_name": branding.display_name, "primary_color": branding.primary_color,
                     "logo": branding.logo_data_uri, "mono_logo": branding.mono_logo,
                     "remove_powered_by": branding.remove_powered_by}
-    return render_branded_uae_tax_invoice_html(
-        payload, vat_number_pattern=pack["tax"]["vatNumberPattern"], branding=branding)
+    try:
+        return render_branded_uae_tax_invoice_html(
+            payload, vat_number_pattern=pack["tax"]["vatNumberPattern"], branding=branding)
+    except BrandingError:
+        raise  # not about the invoice; worded by the branding check every layout shares
+    except ValueError as exc:  # the layout's own checks, whose words are for developers
+        raise UaeInvoiceNotPrintable(["uae_invoice_details_disagree"]) from exc
 
 
 __all__ = ["BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLY_DATE_FIELD", "TEMPLATE_REF",

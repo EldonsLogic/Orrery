@@ -11,6 +11,8 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
+import tempfile
 from types import SimpleNamespace
 from typing import Any
 import unittest
@@ -26,6 +28,7 @@ from change_engine.print_formats import (
     uae_invoice_routing as routing,
     verify_locked_layout,
 )
+from change_engine.print_formats.brand_tokens import BrandingError
 from change_engine.print_formats.bilingual_tax_invoice import (
     CompanyCountryMissing,
     _country_key,
@@ -769,8 +772,10 @@ def _item(**changes) -> SimpleNamespace:
 class _Site:
     """A synthetic engine site: the Company record, two addresses and the settings."""
 
-    def __init__(self, country="United Arab Emirates", row_rounding=0, trn="100000000000003"):
+    def __init__(self, country="United Arab Emirates", row_rounding=0, trn="100000000000003",
+                 line2=None):
         self.country, self.trn = country, trn
+        self.address = {"address_line2": line2}
 
         def single(doctype, field):
             if field == "round_row_wise_tax":
@@ -785,7 +790,8 @@ class _Site:
             return _record(company_name="Synthetic Trading LLC", country=self.country,
                            tax_id=self.trn)
         if doctype == "Address":
-            return _record(address_line1="Street 1", city="Dubai", country=self.country)
+            return _record(address_line1="Street 1", city="Dubai", country=self.country,
+                           **self.address)
         raise LookupError(name)
 
 
@@ -840,9 +846,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
     def test_a_uae_company_is_never_taken_for_a_saudi_one(self):
         doc, site = _posted(currency="SAR"), _Site(trn="310122393500003")
         self.assertEqual(sales_invoice_to_zatca_dict(doc, frappe_module=site)[1], "neutral")
-        with self.assertRaises(UaeTaxInvoiceRefused) as caught:
-            self._print(doc, site)
-        self.assertEqual(caught.exception.code, "uae_tax_invoice_currency_unsupported")
+        self.assertEqual(self._codes(doc, site), ("uae_tax_invoice_currency_unsupported",))
         # A company with no country keeps the Saudi rule it had.
         self.assertEqual(sales_invoice_to_zatca_dict(
             doc, frappe_module=_Site(None, trn="310122393500003"))[1], "zatca_sa")
@@ -889,25 +893,49 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                             ("agent_supply", "uae_agent_invoice_unsupported"),
                             ("implementing_state_supply",
                              "uae_implementing_state_supply_unsupported")):
-            with self.subTest(field=field), self.assertRaises(UaeTaxInvoiceRefused) as caught:
-                self._print(_posted(**{f"custom_uae_{field}": "Yes"}))
-            self.assertEqual(caught.exception.code, code)
+            with self.subTest(field=field):
+                self.assertEqual(self._codes(_posted(**{f"custom_uae_{field}": "Yes"})), (code,))
 
     def test_credit_and_debit_notes_are_refused_as_notes(self):
         for field in ("is_return", "is_debit_note"):
-            with self.subTest(field=field), self.assertRaises(UaeTaxInvoiceRefused) as caught:
-                self._print(_posted(**{field: 1}, custom_supply_date=None))
-            self.assertEqual(caught.exception.code, "uae_tax_note_unsupported")
+            with self.subTest(field=field):
+                self.assertEqual(self._codes(_posted(**{field: 1}, custom_supply_date=None)),
+                                 ("uae_tax_note_unsupported",))
+
+    def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
+        source = Path(routing.__file__).with_name("uae_tax_invoice.py").read_text(encoding="utf-8")
+        codes = set(re.findall(r'"(uae_\w+_(?:unsupported|not_in_uae))"', source))
+        self.assertEqual(len(codes), 8)  # the table of ADR-0125 item 5
+        self.assertLessEqual(codes, UNREVIEWED_ARABIC_LABELS)
 
     def test_the_stated_registration_must_agree_with_the_trn(self):
-        with self.assertRaisesRegex(ValueError, "buyer TRN is required"):
-            self._print(_posted(tax_id=None))
-        with self.assertRaisesRegex(ValueError, "stated as not registered"):
-            self._print(_posted(custom_buyer_vat_registered="No"))
+        self.assertEqual(self._codes(_posted(tax_id=None)), ("uae_buyer_trn_missing",))
+        self.assertEqual(self._codes(_posted(custom_buyer_vat_registered="No")),
+                         ("uae_buyer_trn_unexpected",))
         doc = self._print(_posted(custom_buyer_vat_registered="No", tax_id=None))
         self.assertEqual(verify_locked_layout(doc, KIND), [])
-        with self.assertRaisesRegex(ValueError, "buyer address is required"):
-            self._print(_posted(customer_address=None))
+
+    def test_a_party_without_a_name_address_or_valid_trn_is_refused(self):
+        nobody = {"customer": None, "customer_name": None, "tax_id": None,
+                  "customer_address": None, "custom_buyer_vat_registered": "No"}
+        for changes in (nobody, {"customer_address": None},
+                        {"customer": None, "customer_name": None}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self._codes(_posted(**changes)), ("uae_buyer_details_missing",))
+        self.assertEqual(self._codes(_posted(company_address=None)),
+                         ("uae_supplier_details_missing",))
+        self.assertEqual(self._codes(_posted(tax_id="1234")), ("uae_buyer_trn_invalid",))
+        for trn in (None, "1234"):
+            with self.subTest(trn=trn):
+                self.assertEqual(self._codes(site=_Site(trn=trn)), ("uae_supplier_trn_invalid",))
+
+    def test_the_second_address_line_prints_once(self):
+        site = _Site(line2="Office 5")
+        page = self._print(site=site)
+        self.assertEqual(page.count("Street 1, Office 5, Dubai, "), 2)  # seller and buyer
+        self.assertNotIn("Office 5, Street 1", page)
+        site.address = {"custom_building_no": "12", "custom_district": "Marina"}
+        self.assertEqual(self._print(site=site).count("12, Street 1, Marina, Dubai, "), 2)
 
     def test_the_saudi_simplified_guess_does_not_apply(self):  # Art. 59(4)
         for field, value in (("is_pos", 1), ("custom_zatca_invoice_type", "simplified")):
@@ -956,27 +984,60 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
             with self.subTest(rate=rate):
                 self.assertEqual(self._codes(), ("uae_standard_rate_unavailable",))
 
-    def test_a_zero_rated_line_needs_the_engines_mark(self):
+    def test_a_line_without_vat_needs_a_stated_treatment(self):
         def zero(**item):
             return _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0,
                            items=[_item(**item)])
-        self.assertEqual(verify_locked_layout(self._print(zero(is_zero_rated=1)), KIND), [])
-        for item in ({}, {"is_exempt": 1}, {"is_exempt": 1, "is_zero_rated": 1}):
-            with self.subTest(item=item), self.assertRaisesRegex(ValueError, "'S' or 'Z'"):
-                self._print(zero(**item))
-        with self.assertRaisesRegex(ValueError, "does not match vat_rate"):
-            self._print(_posted(items=[_item(is_zero_rated=1)]))
+        self.assertEqual(verify_locked_layout(self._print(zero(custom_vat_category="Z")), KIND), [])
+        # The engine can set its zero-rated mark by itself, so the mark alone states nothing.
+        for item in ({}, {"is_zero_rated": 1}):
+            with self.subTest(item=item):
+                self.assertEqual(self._codes(zero(**item)), ("uae_vat_treatment_not_stated",))
+        for item in ({"is_exempt": 1}, {"is_exempt": 1, "custom_vat_category": "Z"},
+                     {"custom_vat_category": "O", "is_zero_rated": 1}, {"custom_vat_category": "S"},
+                     {"custom_vat_category": "Z", "custom_exemption_reason_text": "Export"}):
+            with self.subTest(item=item):
+                self.assertEqual(self._codes(zero(**item)), ("uae_vat_treatment_unsupported",))
+        for item in ({"is_zero_rated": 1}, {"custom_vat_category": "Z"}):  # yet taxed at 5%
+            with self.subTest(item=item):
+                self.assertEqual(self._codes(_posted(items=[_item(**item)])),
+                                 ("uae_vat_treatment_unsupported",))
+
+    def test_prices_that_include_vat_are_refused_in_words(self):
+        doc = _posted(taxes=[_record(rate=5.0, included_in_print_rate=1)], net_total=100.0,
+                      total_taxes_and_charges=5.0, grand_total=105.0,
+                      items=[_item(qty=1.0, rate=105.0, price_list_rate=105.0, net_amount=100.0)])
+        self.assertEqual(self._codes(doc), ("uae_tax_inclusive_prices_unsupported",))
+        self._print(_posted(taxes=[_record(rate=5.0, included_in_print_rate=0)]))
+
+    def test_an_unreadable_supply_date_is_refused(self):
+        self.assertEqual(self._codes(_posted(custom_supply_date="08/12/2026")),
+                         ("uae_supply_date_invalid",))
 
     def test_terms_and_a_stated_amendment_reason_are_refused_not_dropped(self):
-        with self.assertRaisesRegex(ValueError, "terms is not printed"):
-            self._print(_posted(terms="<p>Net 30</p>"))
-        with self.assertRaisesRegex(ValueError, "amendment_reason is not printed"):
-            self._print(_posted(custom_amendment_reason="Wrong price"))
+        for terms in ("<p>Net 30</p>", '<p><img src="/files/terms.png"></p>',
+                      "<table><tr><td></td></tr></table>"):
+            with self.subTest(terms=terms):
+                self.assertEqual(self._codes(_posted(terms=terms)), ("uae_terms_unsupported",))
+        for blank in (None, "", "<p>&nbsp;</p>", "<div><strong> </strong><br/></div>"):
+            with self.subTest(terms=blank):
+                self._print(_posted(terms=blank))
+        self.assertEqual(self._codes(_posted(custom_amendment_reason="Wrong price")),
+                         ("uae_amendment_reason_unsupported",))
+
+    def test_any_other_layout_refusal_is_put_in_words(self):
+        # VAT that does not match the lines: no check of the router names it.
+        doc = _posted(total_taxes_and_charges=11.0, grand_total=211.0)
+        self.assertEqual(self._codes(doc), ("uae_invoice_details_disagree",))
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            self._print(doc)
+        self.assertIn("Total VAT 11.00", str(caught.exception.__cause__))  # kept for support
+        with self.assertRaises(BrandingError):  # a branding fault is not an invoice fault
+            self._print(branding={"not_a_field": "x"})
 
     def test_the_pack_gives_the_trn_pattern_and_must_be_readable(self):
         self.load.return_value = _pack(vatNumberPattern="^[A-Z]{3}$")
-        with self.assertRaisesRegex(ValueError, "TRN does not match"):
-            self._print()
+        self.assertEqual(self._codes(), ("uae_supplier_trn_invalid", "uae_buyer_trn_invalid"))
         self.load.side_effect = OSError("synthetic")
         self.assertEqual(self._codes(), ("uae_country_pack_unavailable",))
 
@@ -984,6 +1045,50 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
         doc = self._print(branding=InvoiceBranding(display_name="Synthetic Brand"))
         self.assertIn("Synthetic Brand", doc)
         self.assertIn("Synthetic Brand", self._print(branding={"display_name": "Synthetic Brand"}))
+
+
+class TestThePackFileIsChecked(unittest.TestCase):
+    """The real loader on files in a folder of its own: anything unusable is refused."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.file = self.root / routing._AE_PACK
+        self.file.parent.mkdir(parents=True)
+
+    def _print_codes(self, content, root=None):
+        self.file.write_text(content if isinstance(content, str) else json.dumps(content),
+                             encoding="utf-8")
+        routing._load_ae_pack.cache_clear()
+        self.addCleanup(routing._load_ae_pack.cache_clear)
+        with mock.patch.dict(os.environ, {"PLATFORM_COMPONENTS_ROOT": str(root or self.root)}):
+            try:
+                render_frappe_sales_invoice_html(_posted(), frappe_module=_Site())
+            except routing.UaeInvoiceNotPrintable as exc:
+                return exc.codes
+        return "printed"
+
+    def test_the_configured_folder_wins_over_the_shipped_copy(self):
+        # Only this file has a rate. Either spelling of the folder works, as in the i18n loader.
+        for root in (self.root, self.root / "components"):
+            with self.subTest(root=root.name):
+                self.assertEqual(self._print_codes(_pack(), root), "printed")
+
+    def test_an_unusable_pack_file_is_refused(self):
+        def changed(**fields):
+            return {**_pack(), **fields}
+        templates = [{"templates": None}, {"templates": {}}, {"templates": ["x"]}, {}, None, "x"]
+        for content in ("", "{", "[]", changed(countryCode="SA"), changed(packId="sa"),
+                        changed(version="9.9.9"), changed(tax=None),
+                        *(_pack(vatNumberPattern=p) for p in (None, 15, "", " ", "[")),
+                        *(changed(printFormats=p) for p in templates)):
+            with self.subTest(content=str(content)[-80:]):
+                self.assertEqual(self._print_codes(content), ("uae_country_pack_unavailable",))
+
+    def test_a_missing_pack_file_is_refused(self):
+        with mock.patch.object(routing, "_AE_PACK", Path("components/none/pack.json")):
+            self.assertEqual(self._print_codes(_pack()), ("uae_country_pack_unavailable",))
 
 
 class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):

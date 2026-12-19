@@ -27,6 +27,20 @@ The installed invoice print now sends a UAE company to the UAE tax invoice layou
 - Nothing outside the print code relied on the old UAE error (searched the whole repo and the ERP-017 email branch).
 - Not run: a live engine bench.
 
+## Fix round 1
+Review round 1 (Claude Sonnet 5.5, at a3c2e21b): no Blocker or High, 3 Medium, 7 Low.
+- M1: every refusal of the routed UAE print now uses the label catalogue, with the layout's own codes kept. 21 new messages, Arabic drafts unreviewed. The exact developer reason stays on the error's cause. Not changed: a branding fault, which the installed print cannot cause, and the unreviewed-Arabic refusal, which cannot be reached while `templateRef` is pending.
+- M2: no ADR written; it waits for the founders. The compliance note lists the nine points it must settle.
+- M3: a line without VAT is refused until its treatment is stated on the line. The engine's own zero-rated mark no longer counts as a statement.
+- L1: the profit margin scheme is named as unbuilt. The engine's invoice holds no fact to refuse on.
+- L2, L3: the note is corrected; facts read at print time are listed for a later slice.
+- L4: address line 2 prints once, changed in the router only.
+- L5: prices that include VAT are refused in plain words.
+- L6: the pack's id, version, template list and TRN pattern are checked; the components folder itself is accepted as the configured folder.
+- L7: tests with real pack files, and terms that hold only an image are refused. The PR size is not reduced.
+
+Checks: the new tests were run before the fix and failed. 98 tests OK after it. 7,776 adapter and print results for Saudi, other, unknown, inexact and blank company countries are identical to a3c2e21b. 37 checks were broken on purpose: 35 caught, and the other two after a test case was added for each. No live engine bench was run.
+
 ## Tokens or cost
 Unknown.
 

@@ -41,6 +41,7 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
 - **Tax credit and debit notes** (Art. 60): `uae_tax_note_unsupported`.
 - **Supplies treated as made in an Implementing State** (Art. 59(12)): `uae_implementing_state_supply_unsupported`. **Agent invoices** (Art. 59(11)): `uae_agent_invoice_unsupported`.
 - **Stated as false, never assumed.** `reverse_charge`, `raised_by_buyer`, `agent_supply` and `implementing_state_supply` must each be `false` in the payload. Only a real `true` is refused with the case's code; a missing or other value (`1`, `"yes"`, a blank) is refused as not stated, so a later caller cannot print one of these supplies by leaving a flag out. The router reads them from the invoice (below).
+- **Profit margin scheme** (Art. 29): not built, and not detected. Art. 29(7) asks for a tax invoice that states the tax was charged with reference to the profit margin and that leaves out the tax amount. This layout has no such statement and always prints Total VAT. (English text above, accessed again 2026-12-19, same SHA-256; the Arabic was not read, so UNVERIFIED as binding text.) Nothing on the engine's invoice says that a sale is under the scheme, so the router has no fact to refuse on. A dealer's line without VAT is refused only until someone states a treatment for it. How the scheme is stated is for the ADR below.
 - **Other VAT treatments**: a line with a category other than `S` or `Z` (for example exempt `E`, out of scope `O`), or with an exemption reason, is refused rather than printed as a plain 0% line.
 - **Notes, terms and references to an earlier invoice** (`notes`, `terms`, `preceding_invoice_reference`, `amendment_reason`) are refused, because this layout does not print them.
 - **TRN format**: Art. 59 sets none. The caller passes the AE country pack's `tax.vatNumberPattern` (`^[0-9]{15}$`, labelled UNVERIFIED in the pack's evidence) and every TRN on the page must match it in full. The error does not repeat the value, which can be personal data.
@@ -61,9 +62,9 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
 
 ## Routing the installed invoice print
 
-`print_formats/uae_invoice_routing.py`. The Company record's country decides, never a caller's argument: a country that resolves to exactly `AE` goes to the UAE layout, also when the invoice is in SAR or the caller asks for the Saudi print. A blank country is refused (`company_country_missing`). A country that only mentions the UAE ("Dubai, UAE", `AE-DU`) is refused by the neutral print. An explicit neutral print of a UAE company is still refused.
+`print_formats/uae_invoice_routing.py`. The Company record's country decides, never a caller's argument: a country that resolves to exactly `AE` goes to the UAE layout, also when the invoice is in SAR or the caller asks for the Saudi print. A blank country (`company_country_missing`) and a country that only mentions the UAE ("Dubai, UAE", `AE-DU`, "U.A.E.") are refused when the invoice would take the neutral print. They are **not** refused when it takes the Saudi print: with such a country, an invoice in SAR with a Saudi-looking tax number, or a caller that asks for the Saudi print, still gets a Saudi invoice if its data passes the Saudi checks. That was so before the routing and is open. An explicit neutral print of a UAE company is still refused.
 
-**No UAE invoice prints yet.** The router refuses, in the label catalogue's words, everything the layout needs and the posted invoice does not say. Two pieces are missing on every site:
+**No UAE invoice prints yet.** The router refuses, in the label catalogue's words, everything the layout needs and the posted invoice does not say. The layout's own refusals get catalogue words too, under the same codes. Two pieces are missing on every site:
 
 1. **Fields that state the facts.** The engine has no field for them (checked in the source of the pinned version: its UAE setup puts `reverse_charge` on purchase documents only). The router reads these Sales Invoice fields, which nothing installs yet:
 
@@ -83,17 +84,42 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
 |---|---|
 | A draft or cancelled invoice | `uae_invoice_not_posted` |
 | No supply date, registration answer or special-case answer | `uae_supply_date_missing`, `uae_buyer_registration_missing`, `uae_special_cases_missing` |
+| A supply date that is not a date | `uae_supply_date_invalid` |
+| No company or customer name, or an address with no street, district or city | `uae_supplier_details_missing`, `uae_buyer_details_missing` |
+| A company TRN that is missing or does not match the pack's pattern | `uae_supplier_trn_invalid` |
+| A customer TRN that does not match the pattern, or that disagrees with the registration answer | `uae_buyer_trn_invalid`, `uae_buyer_trn_missing`, `uae_buyer_trn_unexpected` |
+| A line without VAT and without a stated treatment. See the note on zero-rated lines below | `uae_vat_treatment_not_stated` |
+| An exempt or out-of-scope line, an exemption reason, or a treatment that does not match the line's rate | `uae_vat_treatment_unsupported` |
+| Prices that include VAT. The engine's unit price then includes VAT and its line amount does not, so quantity times price is not the amount | `uae_tax_inclusive_prices_unsupported` |
+| Terms (also an image or a table without words), or a stated amendment reason | `uae_terms_unsupported`, `uae_amendment_reason_unsupported` |
 | An item discount, or a price below the list price. The engine's price is already net, so the page would show 0.00 (Art. 59(1)(i)) | `uae_item_discount_unsupported` |
 | An invoice discount taken off the total with VAT: the page would show only its part before VAT | `uae_discount_after_vat_unsupported` |
 | A rounded total: the amount due would differ from the printed total (Art. 59(1)(j)). See the note on rounding below | `uae_rounded_total_unsupported` |
 | Tax rounded per row, or a setting that cannot be read | `uae_row_tax_rounding_unsupported` |
 | No standard rate in the pack, or a line at another rate | `uae_standard_rate_unavailable`, `uae_vat_rate_not_standard` |
-| The AE pack cannot be read | `uae_country_pack_unavailable` |
+| The AE pack is missing, cannot be read, is not pack `ae` version `0.1.0` for `AE`, or has no usable TRN pattern or template list | `uae_country_pack_unavailable` |
+| Anything else the layout's checks refuse, such as a VAT total that does not match the lines. The exact reason stays on the error's cause | `uae_invoice_details_disagree` |
 | Outside dev and test, while the pack's `templateRef` does not name this layout | `uae_tax_invoice_not_released` |
 
 - The router always asks for the full tax invoice (Art. 59(4)), so a walk-in customer with no address is refused until the simplified invoice exists.
-- Invoice remarks are not an amendment reason and are not sent. Terms are sent, so the layout refuses them rather than drop them.
+- Invoice remarks are not an amendment reason and are not sent. Terms are read so that they are refused, not dropped without a word.
 - **Rounding.** The engine rounds a total to whole units when the currency record has no smallest fraction (`round_based_on_smallest_currency_fraction`, `frappe/utils/data.py`, version 15.131.0), and its country data lists none for the UAE. So AED totals probably round to whole dirhams unless the site turns the rounded total off. The value on a live site is UNVERIFIED.
-- **Zero-rated mark.** A 0% line needs the engine's own `is_zero_rated` mark. Where the engine's UAE fields are installed, it also sets that mark by itself on an untaxed line when the customer's country differs from the company's (`update_itemised_tax_data`, `erpnext/regional/united_arab_emirates/utils.py`, version 15.129.2). For the accountant review (ADR-0031 condition 3): the router trusts the mark, so an untaxed out-of-scope line sold to a customer abroad would print as 0%.
+- **Zero-rated lines.** A line without VAT prints only when its own `custom_vat_category` (or `vat_category`) says `Z`. The print adapter already read that field; nothing installs it, neither this repo nor the engine, so today every line without VAT is refused. The engine's `is_zero_rated` mark is not enough. Where the engine's UAE fields are installed, it sets that mark by itself on an untaxed line, from the item's own record or because the country of the invoice's customer address differs from the company's (`update_itemised_tax_data`, `erpnext/regional/united_arab_emirates/utils.py`, version 15.129.2), for example for goods sold inside the UAE to a customer with a foreign billing address. Who states the treatment, and where, is for the ADR below and the accountant review (ADR-0031 condition 3).
+- **Facts read at print time.** The router prints the invoice's own amounts, but the company, its country, the addresses, the Arabic names and the rounding setting are read when the page is printed, not when the invoice was posted. The customer's TRN is too when the invoice itself carries none. A reprint can therefore differ from the first print. Company, Customer and Address records are loaded without checking the reader's own rights to them. Both come from the older print adapter; a later slice must settle them before release.
+- **Address line 2** prints once on the UAE page. Without fields of their own, the adapter sends it as the building number and again as the district; the router keeps the district. The Saudi and neutral prints are unchanged.
 - **Pack read.** The router reads version `0.1.0` of the AE pack file directly, because the pack loader's JSON Schema library is not in the engine image. It therefore skips the loader's production certification check and does not follow the site's own pack version. The pending `templateRef` keeps production closed today; both must be settled before that reference changes.
 - The pack's `templateRef` stays `pending:ae_tax_invoice_mode`: ADR-0125 item 6 allows the change only after routing, the Arabic review, the lawyer's answer on (h) and `AE-release`. Its value will then be `apps/engine/change_engine/change_engine/print_formats/uae_tax_invoice.py#tax_invoice_ae`.
+
+### A short ADR is needed first
+
+Before the slice that installs the invoice fields, and before any change to `templateRef`, both founders must accept a short ADR. Until then the release switch stays `pending`. It must settle:
+
+1. The six invoice fields: names, the blank-default Yes / No form, who answers them and when.
+2. `templateRef` as the switch the code reads at print time. ADR-0125 item 6 says only when the reference may change.
+3. `tax.standardVatRate` in the pack: name, form, schema, official source and effective date.
+4. The refusals this router added: rounded totals, per-row tax rounding (also when the setting cannot be read), item discounts, discounts after VAT and prices that include VAT.
+5. The direct read of pack version `0.1.0`, which skips the pack loader's certification check and the site's own pack version.
+6. How the treatment of a line without VAT is stated, in which field and by whom, and whether the engine's own mark must agree. With the accountant.
+7. The profit margin scheme (Art. 29(7)): how a sale under it is stated, and that it is refused until a layout exists.
+8. Which facts are fixed when the invoice is posted, and whose rights apply when the records are read.
+9. A blank or inexact company country that still reaches the Saudi print.

@@ -1323,3 +1323,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Founder question asked to the partner: credit note made directly from a goods return on older sites (recommended: keep it refused).
 - Found by the ERP-030 builder on main, no owner yet: phase 0 proofs E0-4 and E0-5 report "not passed" and E0-6 stops on a missing column; CI does not run `run_phase0_proofs.py`.
 - #887 and #888: all checks green.
+- #888: round 1 by Claude Sonnet 5.5 posted at 986ee7b6, APPROVE, RULES 42 PASS, 3 Medium and 13 Low; fix round 1 by Claude Opus 5.5 started. Partner asked: count the estimate when a gateway dies between the AI call and the booking (recommended), or accept the loss.
+- #889: the 6 required checks green; round 1 still running.

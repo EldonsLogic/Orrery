@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { demoReportsPort, demoStoreEnabled } from '../../../records/demoStore';
 import { fakePort } from '../../../reports/fixture';
 import { createHttpReportsPort } from '../../../reports/httpPort';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
@@ -29,8 +30,10 @@ function Page({ claims }: { claims: SessionClaims }) {
 
 function SamplePage({ claims }: { claims: SessionClaims }) {
   const t = useTranslations('reports');
-  const port = useMemo(() => fakePort(claims.roles), [claims]);
-  return <ReportsView port={port} notice={t('sampleNotice')} />;
+  const demo = demoStoreEnabled();
+  const td = useTranslations();
+  const port = useMemo(() => (demo ? demoReportsPort(fakePort(claims.roles), claims.tenantId) : fakePort(claims.roles)), [claims, demo]);
+  return <ReportsView port={port} notice={demo ? `${t('sampleNotice')} ${td('records.demo.note')} ${td('records.demo.salesNote')}` : t('sampleNotice')} />;
 }
 
 function LivePage() {

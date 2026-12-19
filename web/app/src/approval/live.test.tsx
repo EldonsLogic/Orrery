@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// WEB-062: the approval page over the loopback demo host: read-only, and never a fixture when the host fails.
+// WEB-062: the approval page over the loopback demo host: decisions as the host allows them, each with a one-time code
+// from the owner's app (ADR-0133), and never a fixture when the host fails.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -7,7 +8,8 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import ApprovalPage from '../app/(app)/approval/page';
 import { fixtureReview } from './fixture';
-import { fetchReview } from './live';
+import { fetchReview, livePort } from './live';
+import type { DecisionRequest } from './types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const live = { url: 'http://127.0.0.1:8766', token: 't'.repeat(32) };
@@ -41,14 +43,14 @@ async function mount(locale: 'ar' | 'en' = 'en') {
 }
 
 describe('fetchReview', () => {
-  it('reads the review with the demo token and turns every decision off', async () => {
+  it('reads the review with the demo token and keeps what the host allows', async () => {
     const fetch = answer({ status: 'review', view: fixtureReview });
     vi.stubGlobal('fetch', fetch);
     const state = await fetchReview(live);
     expect(fetch).toHaveBeenCalledWith(`${live.url}/v1/discovery/review`, expect.objectContaining({ headers: { authorization: `Bearer ${live.token}` }, redirect: 'error', credentials: 'omit' }));
     if (state.status !== 'review') throw new Error(state.status);
-    expect(state.view.canDecide).toBe(false);
-    expect(state.view.decisions.map((d) => d.allowed)).toEqual([false, false, false]);
+    expect(state.view.canDecide).toBe(fixtureReview.canDecide);
+    expect(state.view.decisions.map((d) => d.allowed)).toEqual(fixtureReview.decisions.map((d) => d.allowed));
   });
 
   it.each([
@@ -70,16 +72,78 @@ describe('fetchReview', () => {
   });
 });
 
+const req: DecisionRequest = {
+  tenantId: fixtureReview.tenantId, blueprintId: fixtureReview.blueprintId, decision: 'approve', reason: 'agree', note: '',
+  seenBlueprintDigest: fixtureReview.blueprintDigest, seenQuoteDigest: fixtureReview.quoteDigest, confirmations: ['gaps', 'quote', 'summary'],
+};
+
+describe('livePort', () => {
+  it('sends the decision and the code in the body, never in the address', async () => {
+    const fetch = answer({ ok: true, state: {} });
+    vi.stubGlobal('fetch', fetch);
+    expect(await livePort(live, () => ' 123456 ').decide(req)).toEqual({ ok: true });
+    const [address, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(address).toBe(`${live.url}/v1/discovery/decision`);
+    expect(init).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', headers: { authorization: `Bearer ${live.token}` } });
+    expect(JSON.parse(init.body as string)).toEqual({ ...req, code: '123456' });
+  });
+
+  it.each(['', '12345', 'abcdef', '123456789'])('sends nothing without a well-formed code (%j)', async (code) => {
+    const fetch = answer({ ok: true });
+    vi.stubGlobal('fetch', fetch);
+    expect(await livePort(live, () => code).decide(req)).toEqual({ ok: false, code: 'step_up_failed' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [answer({ error: { code: 'step_up_failed' } }, 403), 'step_up_failed'],
+    [answer({ error: { code: 'step_up_locked' } }, 429), 'step_up_locked'],
+    [answer({ error: { code: 'OA-006' } }, 409), 'OA-006'],
+    [answer({ error: { code: '<b>x</b>' } }, 409), 'generic'],
+    [answer({ ok: 'yes' }), 'generic'],
+    [vi.fn(async () => Promise.reject(new Error('down'))), 'generic'],
+  ])('turns every refusal into a known code (%#)', async (fetch, code) => {
+    vi.stubGlobal('fetch', fetch);
+    expect(await livePort(live, () => '123456').decide(req)).toEqual({ ok: false, code });
+  });
+
+  it.each(['en', 'ar'] as const)('has words for the step-up refusals (%s)', (locale) => {
+    const e = messages[locale].ownerApproval.error as Record<string, string>;
+    expect(e.step_up_failed).toBeTruthy();
+    expect(e.step_up_locked).toBeTruthy();
+  });
+});
+
 describe('approval page in live mode', () => {
-  it.each(['en', 'ar'] as const)('shows the draft with a plain reason and disabled decisions (%s)', async (locale) => {
-    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
+  const off = { ...fixtureReview, canDecide: false, decisions: fixtureReview.decisions.map((d) => ({ ...d, allowed: false })) };
+
+  it.each(['en', 'ar'] as const)('says why decisions are off until the owner enrolled (%s)', async (locale) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view: off }));
     const text = await mount(locale);
     const m = messages[locale].ownerApproval;
     expect(text).toContain(m.live.readOnly);
     expect(text).not.toContain(m.ui.sampleNotice);
+    expect(host!.querySelector('#oa-step-up-code')).toBeNull();
     const buttons = [...host!.querySelectorAll('button')];
     expect(buttons).toHaveLength(3);
     expect(buttons.every((b) => b.disabled)).toBe(true);
+  });
+
+  it.each(['en', 'ar'] as const)('asks for a one-time code when the host allows decisions (%s)', async (locale) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
+    const text = await mount(locale);
+    const m = messages[locale].ownerApproval;
+    expect(text).not.toContain(m.live.readOnly);
+    expect(text).toContain(m.live.code);
+    const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code');
+    expect(field?.getAttribute('autocomplete')).toBe('one-time-code');
+    expect([...host!.querySelectorAll('button')].some((b) => !b.disabled)).toBe(true);
+  });
+
+  it.each(['en', 'ar'] as const)('shows that the plan cannot go live yet (%s)', async (locale) => {
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    expect(await mount(locale)).toContain(messages[locale].ownerApproval.gaps.blocks_production);
   });
 
   it.each(['en', 'ar'] as const)('has words for the notes the demo host sends (%s)', async (locale) => {

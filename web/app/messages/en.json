@@ -611,7 +611,8 @@
       "documents": "Document templates",
       "departments": "Departments",
       "reports": "Reports",
-      "inbox": "Inbox"
+      "inbox": "Inbox",
+      "approval": "Owner approval"
     },
     "workspace": {
       "label": "Workspace",
@@ -2107,7 +2108,9 @@
       "OA-009": "The saved records failed a safety check.",
       "OA-010": "A safety key is missing.",
       "OA-011": "This is not your company.",
-      "OA-012": "The price cannot be used. Ask us for a new one."
+      "OA-012": "The price cannot be used. Ask us for a new one.",
+      "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
+      "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
@@ -2192,7 +2195,8 @@
       }
     },
     "gaps": {
-      "none": "Everything in your plan is covered."
+      "none": "Everything in your plan is covered.",
+      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft."
     },
     "sim": {
       "intro": "Before anything goes live, we run a test month on made-up data.",
@@ -2282,8 +2286,10 @@
       "incomplete": "Your draft is not ready yet. Finish the questions in the chat first.",
       "error": "The approval screen could not be loaded. Check that the demo host is running, then reload this page.",
       "toChat": "Open the chat",
-      "readOnlyTitle": "You can read this draft here, but not decide on it",
-      "readOnly": "This demo has no owner sign-in, so Approve, Ask for changes and Reject are turned off. The list of covered items and the prices are examples."
+      "readOnlyTitle": "You can read this draft here, but not decide on it yet",
+      "readOnly": "Approve, Ask for changes and Reject turn on once the owner has added the demo account to an authenticator app at the demo host’s terminal. The list of covered items and the prices are examples.",
+      "code": "Code from your authenticator app",
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision."
     }
   },
   "marks": {

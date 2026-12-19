@@ -11,7 +11,7 @@ import styles from '../../../components/approval/Approval.module.css';
 const port = fakePort();
 
 // WEB-027: fixture and a fake port by default. With NEXT_PUBLIC_SERVICES_URL (WEB-062, local demo) the review comes from
-// the demo host, read-only. Decisions wait for the owner sign-in (Q-897); no nav link.
+// the demo host, and each decision goes back to it with a fresh code from the owner's authenticator app (ADR-0133).
 export default function ApprovalPage() {
   const t = useTranslations('ownerApproval');
   const live = liveServices();

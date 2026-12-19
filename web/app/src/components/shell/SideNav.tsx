@@ -9,7 +9,7 @@ import { fixtureHomes } from '../../departments/fixture';
 import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
-import { canViewBlueprint } from '../../blueprint/access';
+import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
 import { fixtureBlueprint } from '../../blueprint/fixture';
@@ -28,6 +28,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   home: 'home',
   chat: 'chat',
   blueprint: 'workflow',
+  approval: 'statusDone',
   branding: 'palette',
   customer: 'users',
   item: 'package',
@@ -62,6 +63,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (maySeeManufacturing(caller.roleIds)) extra.push({ id: 'manufacturing', label: t('manufacturing'), href: '/manufacturing/' });
     if (maySeePayroll(caller.roleIds)) extra.push({ id: 'payroll', label: t('payroll'), href: '/payroll/' });
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
+    if (canDecideBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'approval', label: t('approval'), href: '/approval/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };

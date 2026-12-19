@@ -1,7 +1,7 @@
-// WEB-062: the owner review read from the loopback demo host. Read-only: every decision is turned off here as well as
-// by the host, and anything unexpected is an error, never fixture data.
+// WEB-062: the owner review read from the loopback demo host, and the owner's decisions sent back to it (ADR-0133).
+// The host decides what is allowed and repeats every check; anything unexpected is an error, never fixture data.
 import { demoToken, type LiveServices } from '../lib/live';
-import type { ReviewModel } from './types';
+import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
 
 export type LiveReview = { status: 'loading' | 'incomplete' | 'error' } | { status: 'review'; view: ReviewModel };
 
@@ -27,9 +27,40 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
     const body = res.ok ? ((await res.json()) as { status?: unknown; view?: unknown }) : null;
     if (body?.status === 'incomplete') return { status: 'incomplete' };
     if (body?.status !== 'review' || !reviewShape(body.view)) return { status: 'error' };
-    const view = body.view;
-    return { status: 'review', view: { ...view, canDecide: false, decisions: view.decisions.map((d) => ({ ...d, allowed: false })) } };
+    return { status: 'review', view: body.view };
   } catch {
     return { status: 'error' };
   }
+}
+
+const CODE = /^[0-9]{6,8}$/;
+const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked)$/;
+
+/**
+ * The port for the live screen. `code()` is the one-time code the owner typed from their authenticator app: it goes in
+ * the request body once, never in a URL, and a request without a well-formed code is not sent.
+ */
+export function livePort(live: LiveServices, code: () => string): ApprovalPort {
+  return {
+    decide: async (req): Promise<DecisionResult> => {
+      const otp = code().trim();
+      if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
+      try {
+        const res = await fetch(`${live.url}/v1/discovery/decision`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${await demoToken(live)}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ ...req, code: otp }),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+        });
+        const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown } } | null;
+        if (res.ok && body?.ok === true) return { ok: true };
+        const c = body?.error?.code;
+        return { ok: false, code: typeof c === 'string' && ERROR.test(c) ? c : 'generic' };
+      } catch {
+        return { ok: false, code: 'generic' };
+      }
+    },
+  };
 }

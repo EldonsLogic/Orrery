@@ -1,0 +1,237 @@
+"""WEB-062, ADR-0133: owner decisions on the loopback demo host with a real TOTP step-up (synthetic owner only)."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+
+from services.studio import apphost
+from services.studio.decide import StepUp
+from services.studio.demo_identity import DemoIdentity, IdentityError
+from test_apphost import ORIGIN, TOKEN, call, finish, review
+
+from identity.mfa import totp
+
+
+class Clock:
+    def __init__(self):
+        self.t = int(time.time())
+
+    def __call__(self):
+        return self.t
+
+
+def code(idn, clock, step=0):
+    f = idn.factors.get_factor(idn._factor)
+    key = idn.box.open(f.sealed_secret, f"{f.realm}:{f.subject_id}:{f.factor_id}")
+    return totp.hotp(key, totp.counter_at(clock()) + step)
+
+
+def fresh(idn, clock):
+    clock.t += 30  # a new TOTP step, so each code is unused
+    return code(idn, clock)
+
+
+def enrolled():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    idn.begin_enrolment()
+    idn.confirm_enrolment(code(idn, clock))
+    return idn, clock
+
+
+def serve(identity):
+    srv = apphost.make_server(port=0, token=TOKEN, identity=identity)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+@pytest.fixture()
+def world():
+    idn, clock = enrolled()
+    srv = serve(idn)
+    finish(srv)
+    yield srv, idn, clock
+    srv.shutdown()
+    srv.server_close()
+
+
+def view(srv):
+    status, body = review(srv)
+    assert status == 200 and body["status"] == "review"
+    return body["view"]
+
+
+def decide(srv, body, headers=None, token=TOKEN):
+    status, _, raw = call(srv, "POST", "/v1/discovery/decision", json.dumps(body), token=token,
+                          headers={"Content-Type": "application/json", **(headers or {})})
+    return status, json.loads(raw)
+
+
+def body_for(v, decision="approve", reason="agree", **extra):
+    out = {"decision": decision, "reason": reason, "note": "", "seenBlueprintDigest": v["blueprintDigest"],
+           "seenQuoteDigest": v["quoteDigest"], "confirmations": ["gaps", "quote", "summary"] if decision == "approve" else []}
+    return {**out, **extra}
+
+
+def test_no_decision_before_the_owner_enrolled():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    idn.begin_enrolment()
+    srv = serve(idn)
+    try:
+        finish(srv)
+        v = view(srv)
+        assert v["canDecide"] is False and not any(d["allowed"] for d in v["decisions"])
+        assert decide(srv, body_for(v, code=code(idn, clock))) == (403, {"error": {"code": "permission_denied"}})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_approve_with_a_fresh_code_reaches_owner_approved(world):
+    srv, idn, clock = world
+    v = view(srv)
+    assert v["canDecide"] is True and [d["allowed"] for d in v["decisions"]] == [True, True, True]
+    gaps = next(s for s in v["sections"] if s["id"] == "gaps")
+    assert gaps["blocksProductionKey"] == "oa.gaps.blocks_production"  # the sample library never goes live
+    code_now = fresh(idn, clock)
+    status, out = decide(srv, body_for(v, code=code_now))
+    assert status == 200 and out["ok"] is True and out["state"]["buildState"] == "owner_approved"
+    assert code_now not in json.dumps(out)
+    after = view(srv)
+    assert after["buildState"] == "owner_approved" and len(after["history"]) == 1 and after["canDecide"] is False
+    assert not idn.factors._grants  # the single ticket was spent
+
+
+@pytest.mark.parametrize("extra", [{}, {"code": ""}, {"code": None}, {"code": 123456}])
+def test_no_step_up_seals_nothing(world, extra):
+    srv, _, _ = world
+    v = view(srv)
+    assert decide(srv, body_for(v, **extra)) == (403, {"error": {"code": "step_up_failed"}})
+    assert view(srv)["history"] == []
+
+
+def test_a_wrong_code_is_refused_and_the_real_attempt_lock_applies(world):
+    srv, idn, clock = world
+    v = view(srv)
+    wrong = f"{(int(code(idn, clock)) + 1) % 1_000_000:06d}"
+    for _ in range(5):
+        assert decide(srv, body_for(v, code=wrong)) == (403, {"error": {"code": "step_up_failed"}})
+    assert decide(srv, body_for(v, code=fresh(idn, clock))) == (429, {"error": {"code": "step_up_locked"}})
+    assert view(srv)["history"] == []
+
+
+def test_a_used_code_cannot_be_replayed(world):
+    srv, idn, clock = world
+    v = view(srv)
+    used = fresh(idn, clock)
+    status, out = decide(srv, body_for(v, decision="reject", reason="not_for_us", code=used))
+    assert status == 200 and out["ok"] is True
+    again = body_for(v, decision="request_changes", reason="unclear", code=used)
+    assert decide(srv, again) == (403, {"error": {"code": "step_up_failed"}})
+    assert len(view(srv)["history"]) == 1
+
+
+def test_a_stale_digest_is_refused_and_its_ticket_burnt(world):
+    srv, idn, clock = world
+    v = view(srv)
+    stale = body_for(v, code=fresh(idn, clock), seenQuoteDigest="0" * 64)
+    assert decide(srv, stale) == (409, {"error": {"code": "OA-006"}})
+    assert view(srv)["history"] == [] and not idn.factors._grants
+
+
+@pytest.mark.parametrize("origin", [{"Origin": "http://evil.example"}, {"Origin": "http://localhost:3001"}])
+def test_a_foreign_origin_is_refused(world, origin):
+    srv, idn, clock = world
+    v = view(srv)
+    assert decide(srv, body_for(v, code=fresh(idn, clock)), headers=origin)[0] == 403
+    assert view(srv)["history"] == []
+
+
+def test_a_missing_origin_is_refused(world, monkeypatch):
+    srv, idn, clock = world
+    v = view(srv)
+    monkeypatch.setattr(apphost.Handler, "_host", lambda self: "127.0.0.1")  # get past the shared Origin check
+    status, _, raw = call(srv, "POST", "/v1/discovery/decision", json.dumps(body_for(v, code=fresh(idn, clock))),
+                          headers={"Origin": ""})
+    assert status == 403 and json.loads(raw) == {"error": {"code": "forbidden"}}
+
+
+@pytest.mark.parametrize("token", [None, "wrong" * 8])
+def test_a_decision_needs_the_demo_token(world, token):
+    srv, idn, clock = world
+    v = view(srv)
+    assert decide(srv, body_for(v, code=fresh(idn, clock)), token=token) == (401, {"error": {"code": "permission_denied"}})
+
+
+def test_a_rejection_blocks_a_later_approval(world):
+    srv, idn, clock = world
+    v = view(srv)
+    assert decide(srv, body_for(v, decision="reject", reason="not_for_us", code=fresh(idn, clock)))[0] == 200
+    status, out = decide(srv, body_for(v, code=fresh(idn, clock)))
+    assert status == 409 and out["error"]["code"] in ("OA-007", "OA-008"), (status, out)
+    assert view(srv)["buildState"] == "draft"
+
+
+def test_the_step_up_check_reads_the_same_single_use_ticket_without_spending_it():
+    idn, clock = enrolled()
+    claims = idn.session()
+    ticket = idn.grant(claims, fresh(idn, clock), "bp-1", "a" * 64)
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is True
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is True  # non-consuming
+    assert idn.available(claims, ticket, "bp-2", "a" * 64) is False
+    assert idn.available(claims, ticket, "bp-1", "b" * 64) is False
+    assert idn.available(claims, None, "bp-1", "a" * 64) is False
+    idn.redeem(claims, ticket, "bp-1", "a" * 64)
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is False
+    with pytest.raises(IdentityError):
+        idn.redeem(claims, ticket, "bp-1", "a" * 64)
+    late = idn.grant(claims, fresh(idn, clock), "bp-1", "a" * 64)
+    clock.t += 121  # past the grant's life
+    assert idn.available(idn.session(), late, "bp-1", "a" * 64) is False
+
+
+def test_the_identity_ports_refuse_anything_but_the_hosts_own_claims(world):
+    srv, idn, _ = world
+    from services.studio.decide import _Identity, FlowPrincipal
+    port = _Identity(idn, FlowPrincipal)
+    for bad in ("owner", {"subject": apphost.SUBJECT}, idn.session()):
+        assert port.step_up_available(bad) is False
+        with pytest.raises(PermissionError):
+            port.resolve(bad, step_up=False)
+    no_ticket = StepUp(idn.session(), target="bp", digest="a" * 64)
+    assert port.step_up_available(no_ticket) is False
+    with pytest.raises(IdentityError):
+        port.resolve(no_ticket, step_up=True)
+
+
+def test_terminal_enrolment_shows_the_secret_there_only_and_takes_the_code():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    lines, answers = [], iter(["000000", None])
+
+    def read(prompt):
+        nxt = next(answers)
+        return code(idn, clock) if nxt is None else nxt
+
+    assert apphost.enrol(idn, read=read, show=lines.append) is True and idn.ready is True
+    assert any("secret:" in x for x in lines) and any("otpauth://" in x for x in lines)
+
+
+def test_terminal_enrolment_stops_on_end_of_input():
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=Clock())
+
+    def read(prompt):
+        raise EOFError
+
+    assert apphost.enrol(idn, read=read, show=lambda *_: None) is False and idn.ready is False
+
+
+def test_the_draft_the_owner_reads_does_not_change_with_the_clock(world):
+    srv, _, _ = world
+    first = view(srv)["blueprintDigest"]
+    time.sleep(1.1)  # the draft carries a creation time; a new second must not make it a new version
+    assert view(srv)["blueprintDigest"] == first

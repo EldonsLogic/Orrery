@@ -1165,3 +1165,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 13:56Z c196: coordinator 196 started (start 68 of 73, Claude Opus 5.5, advisor Opus 5.5).
 - 13:58Z: #852 (PLT-028, spool size limits) APPROVED for Eldon at 07bc09c0; his own line-by-line record is still missing, so it is not merged.
 - 14:02Z c196: PLT-028 next part dispatched (Claude Opus 5.5, stacked on #852, branch plt-028-2b2-buffer-and-inflight; paths `services/gateway/spool/`, its tests and one log): the write buffer, TX9 and the cap of 8 requests in flight per tenant.
+- 14:00Z: #853 (CE-SEC-021, d8ab272c), #857 (SEC-021, 00f60e6f) and #858 (ERP-019, e32e5a4f) APPROVED for Eldon. With #852, all four wait only on his own line-by-line record.
+- c196: plan edit closing ERP-044, QA-043 and BPL-032 opened as #859 (author Claude Sonnet 5.5; independent check by Claude Haiku 5.5: PASS); it also carries the record notes from the #857 and #858 reviews.
+- c196: ERP-030 part 1 finished (Claude Opus 5.5), committed 809954d1: the one-cent fault of 2026-12-10 is gone on the current engine; two other one-cent refusals remain and are pinned by tests. Round-1 review started (Claude Sonnet 5.5). Three questions put to the partner.
+- 14:06Z c196: #855 (CMP-025) round-2 fix-check posted at 31a10b33 (Claude Sonnet 5.5: all 8 findings fixed, RULES 42 PASS); Eldon asked for his review and line-by-line. Owed: one line in the CMP-025 row for the Blueprint half of finding 6.

@@ -134,6 +134,15 @@ test('a mobile or desktop app anywhere in the repo fails until its bundle is sca
     ['../mobile/ios/App.xcodeproj/project.pbxproj', ''],
   ]) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
 });
+test('a dist or out folder is skipped only as the build output of a package', () => {
+  assert.equal(run({ ...built, ...sources, '../tools/dist/mobile/pubspec.yaml': '' }), 1);
+  assert.equal(run({ ...built, ...sources, '../pkg/package.json': '{}', '../pkg/dist/pubspec.yaml': '' }), 0);
+});
+test('a package.json that cannot be read is a named violation, not a crash', () => {
+  for (const rel of ['../tools/x/package.json', 'public/package.json']) {
+    for (const text of ['{ // comment\n}', 'null']) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+  }
+});
 test('installed packages and ordinary web packages are not mobile or desktop apps', () => {
   assert.equal(run({
     ...built, ...sources,

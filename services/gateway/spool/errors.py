@@ -44,8 +44,17 @@ class BodyTooLarge(SpoolError):
     """A body over 4,096 bytes is a write failure, never truncated (section 1, GLB-T50)."""
 
 
+class AdmissionRefused(SpoolError):
+    """A 5.1 limit would be passed: rolled back, nothing written, the file keeps serving (5.2 step 3)."""
+
+    def __init__(self, path: str, reason: str) -> None:
+        super().__init__(f"{path}: {reason}")
+        self.path, self.reason = path, reason
+
+
 class SpoolFull(SpoolError):
-    """SQLITE_FULL: rolled back, the file keeps serving (7.2); 7.4 makes only an I/O error on COMMIT fail closed."""
+    """SQLITE_FULL or the 5.3 guard: rolled back, the file keeps serving (7.2); 7.4 makes only an I/O
+    error on COMMIT fail closed."""
 
 
 class RecordRefused(SpoolError):

@@ -1,7 +1,8 @@
 """PLT-028 slice 2a: TX3, TX4, TX7 and TX12 (docs/specs/gateway-audit-spool.md revision 2.3, section 3 and 4.5).
 
-No 5.1 admission yet (W, T, G, K and S are slice 2b), as for TX1 in slice 1; nothing here is wired into the edge
-gateway. Each transaction runs through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
+Admission T, G, K and S (5.1, 5.3) runs first in TX3, TX4, TX7 and TX12; the S buckets (3) are not built. Nothing here
+is wired into the edge gateway (README.md lists the conditions). Each transaction runs
+through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
 """
 from __future__ import annotations
 
@@ -22,19 +23,27 @@ class SliceTwoWrites:
 
     def write_read_outcome(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any],
                            outcome: Mapping[str, Any]) -> int:
-        """TX3: a read on a `write_through` route bound to a read-only upstream client (3, N6). Returns its `seq`."""
+        """TX3: a read on a `write_through` route bound to a read-only upstream client (3, N6). Returns its `seq`.
+
+        The caller takes the 5.4 place with `begin_read` at request start. Without it the place is taken only here, so
+        the cap then bounds the commits but not the handlers.
+        """
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
-        record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
-        if record.get("reason") == UNKNOWN_AFTER_RESTART:
-            raise RecordRefused("unknown_after_restart is written by recovery only")
 
         def tx3(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "T", tenant_id, audit_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
-        return self._transaction("tx3", tx3)
+        try:
+            record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
+            if record.get("reason") == UNKNOWN_AFTER_RESTART:
+                raise RecordRefused("unknown_after_restart is written by recovery only")
+            return self._transaction("tx3", tx3)
+        finally:  # written or 503 with no data: the read is over, so its 5.4 place is free
+            self.end_read(audit_id, tenant_id)
 
     def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
         """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
@@ -43,15 +52,24 @@ class SliceTwoWrites:
             raise RecordRefused("the window start and end are required")
         record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)))
         record[AGGREGATE_COUNTS_FIELD] = rows.aggregate_counts(counts, tenant_id)
-        return self._transaction(
-            "tx4", lambda conn: self._append(conn, "aggregate", None, tenant_id, "band", record)
-        )
+
+        def tx4(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "G", tenant_id)
+            return self._append(conn, "aggregate", None, tenant_id, "band", record)
+
+        return self._transaction("tx4", tx4)
 
     def write_security_refusal(self, audit_id: str, tenant_id: str, code: str, fields: Mapping[str, Any]) -> int:
         """TX12: commit one `security` record before the refusal is sent (3, N5, A11). Returns its `seq`.
 
         `tenant`: the verified tenant. `preauth`: the host tenant if provisioned, else '' (section 2). The other tenant
-        a token, payload or target names goes in `named_tenant_id`, in the body only. Buckets and `R_s` are slice 2b.
+        a token, payload or target names goes in `named_tenant_id`, in the body only.
+
+        Admission S (5.1): `R_s` and the 5.3 guard; the buckets are not built. On any error from here
+        (`AdmissionRefused`, `SpoolFull`, not serving, an I/O error) the caller still sends the request's own refusal,
+        never the `code` of the exception (503), and pages `security_refusal_unrecorded` (3). Only an admission refusal
+        is in `refusal_counts()`, under its tenant; S counts go only into the platform aggregate (5.2 step 5).
+
         An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
         """
         if not isinstance(code, str) or code not in SECURITY_REFUSALS:
@@ -61,6 +79,7 @@ class SliceTwoWrites:
         record["error_code"] = code
 
         def tx12(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "S", tenant_id, audit_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
 
@@ -70,9 +89,10 @@ class SliceTwoWrites:
         """TX7 (4.5): a `key_rotation` record under the old key naming the new one, then `active_key_id = new`.
 
         Refused with nothing written, the file still serving, if the new key id is invalid, is already active, was
-        used before in this file (4.5 "a new key_id"; #814 item 4) or does not load. The new key is loaded fresh from
-        the provider, not the ring cache, before the writer lock is taken, so a slow secret store never holds up
-        writes (#814 L6). Rows under the old key keep verifying: the ring drops only a key with no committed row.
+        used before in this file (4.5 "a new key_id"; #814 item 4), does not load, or is over admission K (retry, 4.5).
+        The new key is loaded fresh from the provider, not the ring cache, before the writer lock is taken, so a slow
+        secret store never holds up writes (#814 L6). Rows under the old key keep verifying: the ring
+        drops only a key with no committed row.
         """
         if not key_id_ok(new_key_id):
             raise RecordRefused("the new key id is empty, not text or too long")
@@ -85,6 +105,7 @@ class SliceTwoWrites:
 
         def tx7(conn: sqlite3.Connection) -> int:
             nonlocal installed
+            self._admit(conn, "K", "")
             if new_key_id == self._head(conn)[2]:
                 raise RecordRefused("the new key is already active")
             if self._key_used(conn, new_key_id):
@@ -148,11 +169,14 @@ class SliceTwoWrites:
         rows.check_tenant_id(tenant_id, allow_empty=self.stream == "preauth")
 
     def _append(self, conn: sqlite3.Connection, phase: str, audit_id: str | None, tenant_id: str, audit_class: str,
-                fields: Mapping[str, Any]) -> int:
+                fields: Mapping[str, Any], *, ts: str | None = None) -> int:
         """Append one record at `head_seq + 1`, chained under `active_key_id`; usage +1 for its class."""
         head_seq, head_chain, key_id = self._head(conn)
         seq = head_seq + 1
-        body = self._encode(dict(fields, **self._spool_fields(seq, key_id, phase, audit_id, tenant_id, audit_class)))
+        record = dict(fields, **self._spool_fields(seq, key_id, phase, audit_id, tenant_id, audit_class))
+        if ts is not None:
+            record["ts"] = ts  # a buffered record keeps the time of its request
+        body = self._encode(record)
         chain = chain_next(self._ring.derived(key_id)[0], head_chain, body)
         self._insert_record(conn, seq, phase, audit_id, tenant_id, key_id, chain, body, audit_class)
         self._set_head(conn, seq, chain)

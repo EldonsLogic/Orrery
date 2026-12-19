@@ -8,22 +8,25 @@ import subprocess
 import unittest
 
 
+DOCKER_DIR = Path(__file__).resolve().parents[1]
+BASE_IMAGE = json.loads((DOCKER_DIR / "engine-pins.json").read_text(
+    encoding="utf-8"))["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]
+
+
+def outline(*arguments):
+    """Let BuildKit resolve the engine Dockerfile without building it."""
+    return subprocess.run(
+        ["docker", "buildx", "build", "--progress=plain", "--call=outline", *arguments, str(DOCKER_DIR)],
+        capture_output=True, text=True, timeout=90, check=False,
+    )
+
+
 class BenchImagePinTests(unittest.TestCase):
     """Verify that the bench uses immutable upstream images."""
 
     def test_engine_build_resolves_a_digest_pinned_base(self):
         """A changing upstream tag must not silently change the engine build."""
-        docker_dir = Path(__file__).resolve().parents[1]
-        result = subprocess.run(
-            [
-                "docker", "buildx", "build", "--progress=plain", "--call=outline",
-                str(docker_dir),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=False,
-        )
+        result = outline("--build-arg", f"ENGINE_BASE_IMAGE={BASE_IMAGE}")
         self.assertEqual(result.returncode, 0, result.stderr)
         references = re.findall(
             r"load metadata for (\S+)", result.stdout + "\n" + result.stderr
@@ -34,6 +37,12 @@ class BenchImagePinTests(unittest.TestCase):
             r"^docker\.io/frappe/erpnext@sha256:[0-9a-f]{64}$",
             "the engine base must resolve by immutable digest",
         )
+
+    def test_engine_build_without_the_base_argument_stops(self):
+        """ERP-040: there is no default base image to fall back to."""
+        result = outline()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ENGINE_BASE_IMAGE", result.stderr)
 
     def test_data_services_resolve_digest_pinned_images(self):
         """Tag movement must not silently change database or cache binaries."""

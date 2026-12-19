@@ -42,7 +42,7 @@ How the platform handles dates, weeks, working time, fiscal years, numbers and t
 - Dual-date display of the due date is display only.
 
 ## Fiscal year and periods
-- `locale.fiscalYear.type`: `gregorian` (default) or `hijri`. A Hijri fiscal year is a rule (start month/day in the Hijri calendar) mapped to Gregorian boundaries per year and stored as explicit period rows, so reports and locks work on Gregorian ranges.
+- `locale.fiscalYear.type`: `gregorian` (default) or `hijri`. A Hijri fiscal year is a rule (start month/day in the Hijri calendar) mapped to Gregorian boundaries per year and stored as explicit period rows, so reports and locks work on Gregorian ranges. Boundary code and refusals: [company-fiscal-year.md](../specs/company-fiscal-year.md) (CMP-025).
 - Periods (month, quarter, year) are stored with Gregorian start and end. VAT filing periods follow the tax authority's rules (pack), independent of the company fiscal year.
 - Period closing and locking happens in the engine; the Hijri layer cannot reopen a closed period.
 - A change of fiscal year type is a rigid-zone change: team review, and it only applies to future periods.

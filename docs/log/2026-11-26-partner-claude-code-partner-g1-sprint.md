@@ -1258,3 +1258,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Coordinator 203 passed the soft context limit and hands over to 204; no child was running.
 - PLT-028 part 1: #864 merged at 47af0ea9. Recorded at that head: Eldon's approval and line-by-line review (34 items, 17:50Z, all accepted), RULES 42 PASS by Claude Sonnet 5.5 (15:14Z), all six required checks green; only the image scan, not required, was red.
 - Eldon approved #870 (PLT-028 part 2) at dc92b60d, 17:50Z, two Lows and two Infos, none holding; no line-by-line record yet. #868 is merged (17:50Z). #870 now points at main and next takes main in, which moves its head.
+- Coordinator 204 started 18:02Z (automatic start 76 of 83). Last fix-check of #874 runs on Claude Sonnet 5.5.
+- PLT-028 part 2: #870 took in main and got the test-only clock fix in a separate commit; 213 spool tests pass at 0c9e2f10. Pushed; Eldon asked for a fresh approval and the line-by-line record.
+- #874 (PLT-028 part 3): last fix-check by Claude Sonnet 5.5 at 1f2c66ee: PASS, RULES 42 PASS, posted 18:09Z. Two Lows stay: L3 is for part 4 (step 7), L4 for the wiring PR.
+- #874 took in #870's head (14250117); 234 spool tests pass; Eldon asked for approval and the line-by-line record, after #870.
+- #876 opened (docs only, Tier 1): Q-901 records the partner's answer, review 1 governs where reviews 1 and 2 differ; Eldon still to agree.
+- PLT-028 part 4 (prune, late file, reconcile, step 7, leaving failed_closed) delegated to a Claude Opus 5.5 builder, first half only, in its own worktree.

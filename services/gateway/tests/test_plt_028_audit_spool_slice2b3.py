@@ -548,6 +548,8 @@ class AggregateTests(Case):
 
     def flusher_ticks(self, s: SpoolFile, ticks: int, seconds: float) -> None:
         """Run the flusher loop on this thread for `ticks` ticks, each `seconds` after the last."""
+        # Whole seconds: on a fraction, (start + 60) - start can round to just under 60.
+        s._aggregated_at = float(round(s._aggregated_at))
         now = [s._aggregated_at]
         left = iter(range(ticks))
 

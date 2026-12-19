@@ -1312,3 +1312,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #887 (ERP-017 slice 2, payment reminder) opened, stacked on #885; merged head a1f78694; round 1 by Claude Opus 5.5 runs.
 - #887: round 1 by Claude Opus 5.5 posted at a1f78694, APPROVE, RULES 42 PASS, 5 new Low; fix round 1 (Claude Sonnet 5.5) at 6484aca2; round 2 of 2 by Claude Opus 5.5 runs.
 - #886: fix round 1 (Claude Opus 5.5) at 0810127a; a line without VAT is now refused until its treatment is stated; nine points listed for the ADR by both founders; round 2 of 2 by Claude Sonnet 5.5 runs.
+- #887: round 2 of 2 by Claude Opus 5.5 posted at 6484aca2, APPROVE, RULES 42 PASS, nothing open; Eldon asked for approval and line-by-line (after #885).
+- PLT-011 slice 1 (regional AI budget store, Claude Opus 5.5) finished: gateway suite 458 run OK, 32 of 32 broken guards caught; commit and PR running. PLT-028 2b-6 is split in three by its builder; the pruning part waits for an answer from the spec owner.
+- Coordinator 209 passed the soft context limit and hands over to 210.

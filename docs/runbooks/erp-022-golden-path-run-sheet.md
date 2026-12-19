@@ -26,7 +26,7 @@ Check each box before step 1. Time spent here counts toward E1A-1, so record it 
   - `Accounts Settings.enable_immutable_ledger` = 1 (Q-23);
   - no tax template on this path.
 
-  `scripts/provision_tenant_site.py` sets valuation, rounding and the immutable ledger itself, as its last step (it does not go through the adapter). It reads them back on a new connection and stops if one differs; its output lists them in three `Ledger rule` lines. If any value is wrong here, set it by hand and record which setting was wrong (ADR-0033). These values can change again in step 1, so step 4 reads them a second time.
+  `scripts/provision_tenant_site.py` sets valuation, rounding and the immutable ledger itself, as its last step (it does not go through the adapter). It reads them back on a new connection and stops if one differs; its output lists them in three `Ledger rule` lines. If any value is wrong here, record which one (ADR-0033); the command in step 4 sets it again. These values can change again in step 1, so step 4 sets and reads them a second time.
 - [ ] Arabic strings: with `COMPOSE_PROJECT_NAME` and `SITE_NAME` set, run `python3 infra/dev/docker/audit_arabic_translations.py --apply`, then run it again without `--apply`. Note how many strings are missing.
 
 ## 2. Timing table (E1A-1)
@@ -56,8 +56,12 @@ Fill in one row per step. Use wall-clock time. "Gap" means anything you had to d
    - ERP-021 (E0-3) used the engine's stock roles `Sales User`, `Stock User` and `Accounts User`.
    - Record which roles you actually used, and any grant in the fixture that differs from spec section 3.
 4. **Opening stock**: 100 pieces of ITEM-001 in W1 at 10.00, posted once.
-   - [ ] **First, before anything is posted:** read the settings from section 1 again and record the values. Company setup can undo them: the engine's `setup_complete`, which the ERP-021 proof calls, sets `Stock Settings.valuation_method` back to FIFO. The golden figures would not show this.
-   - If a value is wrong, set it by hand as the ERP-021 proof does right after its company setup (`phase0_bench_proof.py`, E0-2), commit, and read it again in a new console. Record it as a gap in row 1. Do not post until all of them are right, and do not run the provisioning script again: it always starts by creating the site.
+   - [ ] **First, before anything is posted:** apply the ledger settings again. Company setup can undo them: the engine's `setup_complete`, which the ERP-021 proof calls, sets `Stock Settings.valuation_method` back to FIFO. The golden figures would not show this. Commit company setup first, then run (it creates nothing and can be repeated):
+
+     `python3 scripts/provision_tenant_site.py --compose-project <project> --ledger-settings-only <site>`
+
+     It must exit with 0 and print three `Ledger rule` lines. On any other exit, do not post and do not set a value by hand: record the message as a gap in row 1 and stop. A site that already has postings is refused and left unchanged if a value differs.
+   - [ ] Then open a new console, read back every setting from section 1, perpetual inventory included (the command does not cover that one), and record the values. Do not post until all of them are right.
    - Expected posting: Dr Inventory 1,000.00 / Cr Opening equity 1,000.00.
    - Expected stock: W1 = 100 pieces, value 1,000.00.
    - Watch (PR #45, item 7): ERP-021 posted opening stock as a Material Receipt stock entry, with the expense account set to the engine's Equity account "Temporary Opening" (`phase0_bench_proof.py`, E0-2). That account stood in for the spec's Opening equity. Record which account you used. If the spec name and the bench name differ, record that as a spec gap.

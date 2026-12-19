@@ -12,7 +12,8 @@ Validates:
 8. Fail-closed verification on missing root password, new-site failure, set-config failure, and list-apps failure/mismatch.
 9. Compose runtime targeting (`docker compose exec -T` via provision_tenant_site.py and provision_tenant.sh; no `ce-engine-dev`).
 10. BPL-046 index sync right after new-site: Frappe's own updatedb, only ADD INDEX sent, any other DDL fails closed.
-11. ERP-022 ledger settings (ADR-0033, Q-23): set before any posting, read back, fail closed, never changed under postings.
+11. ERP-022 ledger settings (ADR-0033, Q-23): set before any posting, read back, fail closed, never changed under postings;
+    and `--ledger-settings-only`, the same step alone after company setup.
 """
 
 import ast
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -45,6 +46,7 @@ from provision_tenant_site import (  # noqa: E402
     TenantProvisioner,
     index_sync_command,
     ledger_settings_command,
+    main as cli_main,
 )
 
 INDEX_SYNC_OK = json.dumps({"tables": 838, "indexes_added": ["ALTER TABLE `tabX` ADD INDEX `creation`(`creation`)"],
@@ -706,6 +708,7 @@ class TestERP022LedgerSettings(unittest.TestCase):
     def _run_program(self, singles, posted=(), commit_works=True, known=True):
         """Run LEDGER_SETTINGS_PY against a stand-in frappe: a connection sees its own writes, only a commit keeps them."""
         stored, pending, destroyed = dict(singles), {}, []
+        self.writes = []
 
         def sql(query, values=None):
             if "tabSingles" in query:
@@ -720,7 +723,8 @@ class TestERP022LedgerSettings(unittest.TestCase):
 
         db = types.SimpleNamespace(
             sql=sql, commit=commit, table_exists=lambda doctype: True,
-            set_single_value=lambda doctype, field, value: pending.__setitem__((doctype, field), value))
+            set_single_value=lambda doctype, field, value: (
+                self.writes.append((doctype, field)), pending.__setitem__((doctype, field), value)))
         meta = types.SimpleNamespace(get_field=lambda field: object() if known else None)
         fake = types.SimpleNamespace(
             init=lambda site, sites_path: None, connect=lambda: None, db=db, clear_cache=lambda: None,
@@ -758,6 +762,81 @@ class TestERP022LedgerSettings(unittest.TestCase):
         stored, out, error = self._run_program(self.DEFAULTS, known=False)
         self.assertIn("unknown setting", error)
         self.assertEqual((stored, out), (self.DEFAULTS, ""))
+
+    def test_valuation_put_back_by_company_setup_is_repaired_and_a_second_run_writes_nothing(self):
+        after_setup = {**self.REQUIRED, ("Stock Settings", "valuation_method"): "FIFO"}
+        stored, _out, error = self._run_program(after_setup)
+        self.assertEqual((stored, error), (self.REQUIRED, None))
+        self.assertTrue(self.writes)
+        stored, out, error = self._run_program(stored)
+        self.assertEqual((stored, error, self.writes), (self.REQUIRED, None, []))
+        self.assertEqual(json.loads(out), {"ledger_settings": [list(row) for row in LEDGER_SETTINGS]})
+
+
+class TestERP022LedgerSettingsOnly(unittest.TestCase):
+    """`--ledger-settings-only <site>`, run after company setup: creates nothing and exits non-zero unless all is right."""
+    SITE = "t-doha-retail.localhost"
+    APPS = ["frappe", *DEFAULT_IN_SCOPE_APPS]
+    RIGHT = {"ledger_settings": [list(row) for row in LEDGER_SETTINGS]}
+
+    def _cli(self, *argv, apps=None, ledger=None, site=SITE):
+        """Run the command line against a stand-in bench; returns the exit code, its output and the in-container commands."""
+        apps = (0, json.dumps({self.SITE: self.APPS}), "") if apps is None else apps
+        ledger = (0, json.dumps(self.RIGHT), "") if ledger is None else ledger
+        calls, out = [], StringIO()
+
+        def run(cmd, **_kwargs):
+            inner = cmd[cmd.index("engine") + 1:]
+            calls.append(inner)
+            return subprocess.CompletedProcess(cmd, *(apps if "list-apps" in inner else ledger))
+        with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), redirect_stdout(out), redirect_stderr(out):
+            try:
+                code = cli_main(["--ledger-settings-only", site, "--compose-project", "platform-test", *argv])
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), calls
+
+    def test_it_creates_nothing_and_reports_every_value(self):
+        expected = [["bench", "--site", self.SITE, "list-apps", "--format", "json"], ledger_settings_command(self.SITE, self.APPS)]
+        code, out, calls = self._cli()
+        self.assertEqual((code, calls), (0, expected))
+        for doctype, field, value in LEDGER_SETTINGS:
+            self.assertIn(f"Ledger rule   : {doctype}.{field} = {value}\n", out)
+        code, out, calls = self._cli("--json")
+        self.assertEqual((code, calls, json.loads(out)["ledger_settings"]), (0, expected, self.RIGHT["ledger_settings"]))
+
+    def test_the_installed_apps_come_from_the_site_and_anything_unclear_stops_before_the_settings(self):
+        for name, apps in (("command failed", (1, json.dumps({self.SITE: self.APPS}), "boom")), ("not JSON", (0, "OK", "")),
+                           ("another site", (0, json.dumps({"t-other.localhost": self.APPS}), "")),
+                           ("no apps", (0, json.dumps({self.SITE: []}), "")),
+                           ("no accounting app", (0, json.dumps({self.SITE: ["frappe", "change_engine"]}), ""))):
+            with self.subTest(name):
+                code, _out, calls = self._cli(apps=apps)
+                self.assertEqual((code, len(calls)), (1, 1))
+
+    def test_an_error_or_a_wrong_read_back_exits_non_zero(self):
+        fifo = {"ledger_settings": [["Stock Settings", "valuation_method", "FIFO"], *self.RIGHT["ledger_settings"][1:]]}
+        for name, ledger in (("refused: postings", (1, "", "the site has postings")), ("failed after a report", (1, json.dumps(self.RIGHT), "")),
+                             ("no report", (0, "", "")), ("wrong value", (0, json.dumps(fifo), "")),
+                             ("missing setting", (0, json.dumps({"ledger_settings": self.RIGHT["ledger_settings"][:2]}), ""))):
+            with self.subTest(name):
+                code, out, _calls = self._cli(ledger=ledger)
+                self.assertEqual(code, 1)
+                self.assertIn("Ledger settings failed", out)
+                self.assertNotIn("Ledger rule", out)
+
+    def test_provisioning_options_and_a_bad_site_name_are_refused_before_any_command(self):
+        for argv in (["--tenant-id", "t_doha_retail"], ["--apps", "change_engine"], ["--site-name", self.SITE], ["--dry-run"],
+                     ["--credentials-file", "x.json"], ["--developer-mode"]):
+            with self.subTest(argv):
+                code, _out, calls = self._cli(*argv)
+                self.assertEqual((code, calls), (2, []))
+        for site in ("", "all", "t-x.localhost; id"):
+            with self.subTest(site):
+                code, _out, calls = self._cli(site=site)
+                self.assertEqual((code, calls), (1, []))
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            cli_main(["--json"])
 
 
 if __name__ == "__main__":

@@ -41,3 +41,6 @@ Unknown.
 
 ## Next step
 INF-006: RULES 42 review by a different model, Eldon's review, then merge. Recheck Debian before 2027-01-18.
+
+## CI fix in the same PR (coordinator 199, Claude Opus 5.5)
+This PR changes only `infra/` and a log, and `python-tests` went red on it: the dev bench step of `.github/workflows/tests.yml` imports the change engine adapter, which needs pydantic, and no earlier step runs (and installs it) on an infra-only PR. The step now installs `pydantic>=2` itself. Reproduced in two clean environments: without pydantic the same 2 errors as CI (167 tests), with it 176 tests and no error. The waivers did not change.

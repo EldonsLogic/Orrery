@@ -18,6 +18,12 @@ on:
       - "!**.md"
       # ADR-0086 status is read by the blueprint guard test (BPL-047), so a md-only flip must run it.
       - "docs/decisions/ADR-0086-*.md"
+      # The pin-copy guard (ERP-040) compares these documents with infra/dev/docker/engine-pins.json.
+      - "NOTICE.md"
+      - "docs/legal/licence-register.md"
+      - "docs/legal/checklist.md"
+      - "docs/architecture/engine-version-policy.md"
+      - "apps/engine/README.md"
       - "!.github/ISSUE_TEMPLATE/**"
       - "!web/**"
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
@@ -35,6 +41,12 @@ on:
       - "!**.md"
       # ADR-0086 status is read by the blueprint guard test (BPL-047), so a md-only flip must run it.
       - "docs/decisions/ADR-0086-*.md"
+      # The pin-copy guard (ERP-040) compares these documents with infra/dev/docker/engine-pins.json.
+      - "NOTICE.md"
+      - "docs/legal/licence-register.md"
+      - "docs/legal/checklist.md"
+      - "docs/architecture/engine-version-policy.md"
+      - "apps/engine/README.md"
       - "!.github/ISSUE_TEMPLATE/**"
       - "!web/**"
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
@@ -188,6 +200,13 @@ jobs:
         run: |
           pip install jsonschema referencing rfc3339-validator==0.1.4
           python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py -q
+
+      # --- engine pins ---
+      # Standard library only and fast, so it runs on every workflow run: a change to only the manifest or
+      # only one of the documents must not skip it.
+      - name: Copies of the engine pins match the manifest (ERP-040)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest scripts/tests/test_erp_040_pin_copies.py -v
 
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)

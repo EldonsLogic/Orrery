@@ -64,9 +64,10 @@ const sources = {
   'public/package.json': '{"name":"p"}', 'public/src/handler.mjs': 'export {};', 'public/messages/en.json': '{}',
   'storefront/package.json': '{"name":"s"}', 'storefront/src/service.mjs': 'export {};',
 };
+// The files are the web workspace; a key starting with ../ sits elsewhere in the repo.
 const run = (files) => {
-  const root = tree(files);
-  try { return main([], root); } finally { rmSync(root, { recursive: true, force: true }); }
+  const root = tree(Object.fromEntries(Object.entries(files).map(([rel, text]) => [join('web', rel), text])));
+  try { return main([], join(root, 'web')); } finally { rmSync(root, { recursive: true, force: true }); }
 };
 
 test('public pages and storefront are required bundles, next to the two static exports', () => {
@@ -119,4 +120,34 @@ test('a missing lockfile fails closed', () => {
 });
 test('a text file too large to scan fails instead of being skipped', () => {
   assert.equal(run({ ...built, ...sources, 'app/out/big.js': 'a'.repeat(20 * 1024 * 1024 + 1) }), 1);
+});
+test('a mobile or desktop app anywhere in the repo fails until its bundle is scanned (ADR-0074 decision 3c)', () => {
+  for (const [rel, text] of [
+    ['../apps/mobile/package.json', '{"dependencies":{"react-native":"1"}}'],
+    ['../apps/mobile/package.json', '{"devDependencies":{"expo":"1"}}'],
+    ['../apps/desktop/package.json', '{"devDependencies":{"electron":"1"}}'],
+    ['../apps/mobile/package.json', '{"peerDependencies":{"react-native":"1"}}'],
+    ['../apps/desktop/package.json', '{"optionalDependencies":{"@tauri-apps/api":"1"}}'],
+    ['../mobile/pubspec.yaml', 'name: x'],
+    ['../desktop/src-tauri/tauri.conf.json', '{}'],
+    ['app/capacitor.config.ts', ''],
+    ['../mobile/ios/App.xcodeproj/project.pbxproj', ''],
+  ]) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+});
+test('a dist or out folder is skipped only as the build output of a package', () => {
+  assert.equal(run({ ...built, ...sources, '../tools/dist/mobile/pubspec.yaml': '' }), 1);
+  assert.equal(run({ ...built, ...sources, '../pkg/package.json': '{}', '../pkg/dist/pubspec.yaml': '' }), 0);
+});
+test('a package.json that cannot be read is a named violation, not a crash', () => {
+  for (const rel of ['../tools/x/package.json', 'public/package.json']) {
+    for (const text of ['{ // comment\n}', 'null']) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+  }
+});
+test('installed packages and ordinary web packages are not mobile or desktop apps', () => {
+  assert.equal(run({
+    ...built, ...sources,
+    'app/package.json': '{"dependencies":{"react":"1","react-dom":"1"}}',
+    'node_modules/electron/package.json': '{"dependencies":{"electron":"1"}}',
+    '../.claude/worktrees/x/pubspec.yaml': '',
+  }), 0);
 });

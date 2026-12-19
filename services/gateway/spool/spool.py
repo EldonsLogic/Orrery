@@ -112,6 +112,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         check_sqlite_version(sqlite_version)
         if stream not in STREAMS:
             raise SpoolStartRefused(f"unknown stream {stream!r}")
+        if not (tenant_file is None or (stream == "preauth" and tenant_file.stream == "tenant")):
+            raise SpoolStartRefused("tenant_file is the `tenant` file, and only for starting `preauth` (5.3)")
         if not isinstance(instance_id, str) or not instance_id:
             raise SpoolStartRefused("instance_id is required")
         try:  # it is in every body, so it is measured as it is written there

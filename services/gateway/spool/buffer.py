@@ -16,7 +16,7 @@ from . import rows
 from .admission import ordinary_refusal
 from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
-    MARKER_RETRY_SECONDS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
+    MARKER_RETRY_SECONDS, RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
 )
 from .errors import AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing
 from .ledger import Buffered
@@ -114,7 +114,7 @@ class BufferWrites:
             def settle() -> None:
                 ledger.dequeue(len(batch))
                 for tenant_id in written:
-                    ledger.add_units(tenant_id, "ordinary", 1)
+                    ledger.add_units(tenant_id, "ordinary", RECORD_UNITS)
                 self.audit_drop_count += len(duplicates)
 
             ledger.on_commit(settle)

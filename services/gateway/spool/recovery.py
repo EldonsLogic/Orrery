@@ -40,6 +40,7 @@ class VerifyResult:
     usage_ok: bool = True
     usage: dict[tuple[str, str], int] = field(default_factory=dict)
     open_audit_ids: tuple[str, ...] = ()
+    reconciled_ids: frozenset[str] = frozenset()
 
 
 class _Fail(Exception):
@@ -234,4 +235,5 @@ def _verify(conn: sqlite3.Connection, ring: KeyRing, instance_id: str, stream: s
     return VerifyResult(
         status, "key_missing" if missing else "", missing, usage_ok, recomputed,
         tuple(row["audit_id"] for row in open_rows),
+        frozenset(row["audit_id"] for row in records if row["phase"] == "reconcile"),
     )

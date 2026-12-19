@@ -19,7 +19,8 @@ FAILED_MARKER_SUFFIX = ".failed"
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5
-# 4.4 (P): the one attempt of step 5 at start, then its retries and signals while the store has not answered.
+# 4.4 (P): the one attempt of step 5 at start, then its retries and signals while the store has not answered. The spec
+# gives step 7 no values of its own, so it uses the same ones.
 STORE_START_TIMEOUT_SECONDS, STORE_RETRY_SECONDS = 2.0, 5.0
 STORE_ALERT_SECONDS, STORE_PAGE_SECONDS = 60.0, 300.0
 STREAMS = frozenset(FILE_NAMES)
@@ -59,7 +60,7 @@ OPEN_ROW_UNITS = 2
 OPEN_ROW_RESERVED_UNITS = 1
 USAGE_TOTAL = "*"
 
-# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, R, G, K, S). Per stream,
+# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths W, T, X, R, G, K and S. Per stream,
 # or `tenant` only for W and T, which `preauth` never has.
 UNIT_BYTES = 8 * 1024
 FILE_CAP_BYTES = {"tenant": 512 * 1024**2, "preauth": 64 * 1024**2}  # 5.3 per-file cap; the units derive from it
@@ -92,7 +93,7 @@ UNRECORDED_PAGE_NS = 60 * 10**9
 AGGREGATE_SOURCES_MAX = 16
 AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
-VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | {path: 16 * 1024**2 for path in "GKS"}
+VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | dict.fromkeys("GKSX", 16 * 1024**2)
 GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2
@@ -126,6 +127,7 @@ OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlati
 KEY_ID_MAX_BYTES = 64
 INSTANCE_ID_MAX_BYTES = 64  # provisional: the spec gives no bound. A longer id can make an aggregate too large
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
+MISSING_AT_RECONCILE = "missing_at_reconcile"  # TX11
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1
 

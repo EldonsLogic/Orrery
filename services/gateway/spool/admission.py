@@ -1,11 +1,11 @@
-"""PLT-028: 5.1 limits for W, T, R, G, K and S and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
+"""PLT-028: 5.1 limits for W, T, X, R, G, K and S and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
 
-W, T, G, K and S are checked inside their transaction (writer lock held, epoch checked) and read `usage` there, so the
-number is exact. W and T add the buffered records to `ord` and take an in-flight place (5.4). The check and the raise of
-the in-memory mirror are one step under the buffer mutex, so path R, which reads only the mirror and takes no writer
-lock, cannot pass a limit together with them. Path O (TX2, TX6) never comes here.
+W, T, X, G, K and S are checked inside their transaction (writer lock held, epoch checked) and read `usage` there, so
+the number is exact. W, T and X add the buffered records to `ord`; W and T take an in-flight place (5.4). The check
+and the raise of the in-memory mirror are one step under the buffer mutex, so path R, which reads only the mirror and
+takes no writer lock, cannot pass a limit together with them. Path O (TX2, TX6) never comes here.
 
-S was already checked once, with its buckets, before the writer lock (`security.py`). Not built: X.
+S was already checked once, with its buckets, before the writer lock (`security.py`).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from .errors import AdmissionRefused, RecordRefused, SpoolFull
 from .ledger import Ledger
 
 # The `usage` class each path adds to.
-PATH_CLASS = {"W": "write_through", "T": "write_through", "G": "band", "K": "band"}
+PATH_CLASS = {"W": "write_through", "T": "write_through", "X": "write_through", "G": "band", "K": "band"}
 
 
 def admit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str, guard: "PhysicalGuard",
@@ -79,6 +79,9 @@ def _over_limit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str
         if _units(conn, tenant_id, "write_through") + cost > tenant_limit:
             return "tenant_limit"
         return None
+    if path == "X":  # 5.1: no tenant limit and no in-flight place
+        used = buffered + _units(conn, USAGE_TOTAL, "ordinary") + _units(conn, USAGE_TOTAL, "write_through")
+        return "file_limit" if used + RECORD_UNITS > WRITE_FILE_UNITS else None
     if path == "S":
         used = _units(conn, USAGE_TOTAL, "security")
         return "file_limit" if used + RECORD_UNITS > SECURITY_RESERVE_UNITS[stream] else None

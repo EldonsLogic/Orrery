@@ -18,6 +18,8 @@ import styles from './UpdatesView.module.css';
 export const RESUME_MS = 3000;
 /** Streams that end with nothing received back off, doubling up to this. */
 export const MAX_RESUME_MS = 60_000;
+/** A failed stream is reopened quietly; the list warns after this many failures in a row. */
+export const WARN_AFTER = 3;
 
 /**
  * Off unless the build sets NEXT_PUBLIC_LIVE_UPDATES=1; the default is the synthetic fixture port. With it on, the list
@@ -46,10 +48,10 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
   const { session } = useSession();
   const locale = useLocale();
   const claims = enabled && session.status === 'ready' ? session.claims : null;
-  const identity = claims ? JSON.stringify([claims.tenantId, [...claims.roles].sort(), claims.sessionVersion]) : null;
+  const identity = claims ? JSON.stringify([claims.tenantId, claims.personId, [...claims.roles].sort(), claims.sessionVersion]) : null;
   const client = useMemo(
     () => createUpdatesClient(port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : createFixturePort()), [...SURFACES]),
-    // identity is the reset key: a new tenant, role set or session gets a new client with nothing in it.
+    // identity is the reset key: a new tenant, person, role set or session gets a new client with nothing in it.
     // A language change also starts a new client: items shown and the stream restart, intended so text matches the page language.
     [port, identity, locale],
   );
@@ -68,14 +70,14 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
   }, [client, identity]);
 
   useEffect(() => {
-    if (state.status !== 'closed') return;
+    if (state.status !== 'closed' && state.status !== 'error') return;
     const b = backoff.current;
     b.quick = state.cursor === b.cursor ? b.quick + 1 : 0; // nothing arrived on that stream: wait longer
     b.cursor = state.cursor;
     const delay = Math.min(RESUME_MS * 2 ** b.quick, MAX_RESUME_MS);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const reopen = () => {
-      if (document.hidden) return; // a hidden tab holds no server slot; reopened when shown
+      if (document.hidden) return; // a hidden tab opens no new stream; reopened when shown
       document.removeEventListener('visibilitychange', reopen);
       client.connect();
     };
@@ -97,10 +99,18 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
   return <UpdatesContext.Provider value={feed}>{children}</UpdatesContext.Provider>;
 }
 
+/** What the list says while a stream is reopening by itself: nothing, until failures repeat. */
+function shown(state: UpdatesState): UpdatesState {
+  if (state.status === 'denied' || state.status === 'live') return state;
+  if (state.failures >= WARN_AFTER) return { ...state, status: 'error' };
+  if (state.status === 'closed') return { ...state, status: 'live' };
+  return state.status === 'error' ? { ...state, status: 'connecting' } : state;
+}
+
 function List() {
   const feed = useContext(UpdatesContext)!;
   if (!feed.ready) return null;
-  return <UpdatesView state={feed.state} onRetry={feed.retry} read={feed.read} onMarkRead={feed.markAllRead} />;
+  return <UpdatesView state={shown(feed.state)} onRetry={feed.retry} read={feed.read} onMarkRead={feed.markAllRead} />;
 }
 
 /** The notification list. Inside the shell it reads the shared stream (`port` is then unused); alone it opens its own. */

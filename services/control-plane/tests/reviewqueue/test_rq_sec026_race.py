@@ -281,3 +281,15 @@ def test_refused_clear_hold_does_not_spend_the_ticket(w):
     t = clear_ticket(w, c, iid)
     assert code(lambda: w.q.clear_hold(c, tenant_id="t-b", item_id=iid, step_up_ticket=t)) == "RQ-004"
     assert w.q.clear_hold(c, tenant_id="t-a", item_id=iid, step_up_ticket=t)["hold"] is False
+
+
+def test_hold_retry_reads_the_clock_again_after_a_later_racing_event(w):
+    iid = w.submit()
+
+    def later_claim():
+        w.clock.t += 5  # the racing event is stamped after the hold first read the clock
+        w.claim(iid)
+    stale_fold(w, [later_claim])
+    w.hold(iid)
+    v = view(w, iid)
+    assert (v["state"], v["hold"], v["seq"]) == ("claimed", True, 3) and w.q.invalid() == []

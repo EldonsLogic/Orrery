@@ -502,11 +502,13 @@ class ReviewQueue:
         ticket and is valid in any state, so a retry is safe. If the item got held meanwhile the answer is RQ-005 (it is
         held). After the last attempt `moved` reaches the caller, who must retry: a lost hold is never silent."""
         def go():
-            t, at = _tenant_id(tenant_id), self._now()
+            t = _tenant_id(tenant_id)
+            self._now()
             who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
             for attempt in range(1, HOLD_ATTEMPTS + 1):
+                at = self._now()  # read again each attempt: a racing event may be stamped after the last reading
                 it = self._fold(item_id, t)
                 if it.hold:
                     raise ReviewError("RQ-005")

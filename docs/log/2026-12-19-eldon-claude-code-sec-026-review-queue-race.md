@@ -31,3 +31,4 @@ Unknown.
 - Interleaving tests for the resubmit, claim, release and clear_hold `expect_seq` sites.
 - `services/control-plane/README.md`: `clear_hold` ticket, `expect_seq`, hold retry. `rq_support.clear_hold` catches only KeyError, ReviewError, IdentityError.
 - Tests: reviewqueue and identity 837 passed.
+- Round 2: `hold_item` reads the host clock on each attempt, so a racing event stamped later no longer turns the retry into RQ-002; test added (failed first). 838 passed.

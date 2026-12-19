@@ -1219,3 +1219,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 15:26Z #865 (CMP-042 last part) at cc4526fa: round-2 fix-check PASS, RULES 42 PASS (Claude Sonnet 5.5); PR text corrected; Eldon asked for approval and line-by-line.
 - 15:27Z PLT-028 part 2 (slice 2b-3) built by Claude Opus 5.5; merge with #864 rehearsed in a scratch clone, 204 spool tests OK. Delegated: round-1 security review (Claude Sonnet 5.5).
 - 15:28Z Delegated: #868 round 1 (Eldon's docs PR; Claude Opus 5.5) and the last fix round of #816 (INF-018, Eldon's items 2, 5, 7 and a note on 6; Claude Opus 5.5) in the place INF-006 freed.
+- 15:28Z #869 (ERP-030 part 2) round 1 (Claude Sonnet 5.5, tax): CHANGES, RULES 42 FAIL until H1 is fixed (a padded value such as "Grand Total " passes the stored rule). Posted at b5a5128b. Delegated: fix round 1 (Claude Opus 5.5). No merge before the partner confirms the changed method.
+- 15:29Z #868 (Eldon, GTM-002 and LEG-027 records): APPROVE at 906fb447 (Claude Opus 5.5), 2 Medium and 6 Low, none holding it.
+- 15:33Z PLT-028 part 2 is PR #870 at 54b3d5ac, stacked on #864; round-1 security review running (Claude Sonnet 5.5). #864 approved for Eldon at 47af0ea9 (no Critical or High); his line-by-line record is still needed. His M1 (one tenant can fill the shared buffer) goes to open questions in the next plan edit, before any wiring.
+- 15:36Z #816 (INF-018) last fix round done (Claude Opus 5.5), committed as a91dcc68; merge of main and push running, then the fix-check (Claude Sonnet 5.5). A first commit attempt with an earlier text did not land; nothing outdated was pushed.
+- #865's red image scan ran with the waiver list from before #866 (406 entries); not a required check, no action.

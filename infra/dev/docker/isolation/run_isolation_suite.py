@@ -71,6 +71,13 @@ def wait_for_engine(port: int, timeout: int = 300) -> None:
     raise SystemExit(f"engine did not answer on 127.0.0.1:{port}")
 
 
+def check_ports(port: int, guarded_port: int) -> None:
+    if {port, guarded_port} & {8000, 18111, 18222}:
+        raise SystemExit("use a non-default port not shared with other benches")
+    if port == guarded_port:
+        raise SystemExit("the guarded server needs its own port")
+
+
 def provision(project: str, key: str, spec: dict, creds_dir: Path, env: dict) -> dict:
     creds = creds_dir / f"{key}.json"
     cmd = [str(DOCKER_DIR / "provision_tenant.sh"), spec["tenant_id"], spec["country"], spec["site"] or ""]
@@ -91,21 +98,25 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--project", default="sec004-isolation")
     ap.add_argument("--port", type=int, default=18404)
+    ap.add_argument("--guarded-port", type=int, help="port of the server with the ERP-020 guard on (default: --port + 1)")
     ap.add_argument("--keep", action="store_true", help="leave the stack running afterwards")
     ap.add_argument("--reuse", metavar="CONTEXT", help="skip up/provision; reuse a context file from --keep")
     args = ap.parse_args()
     if not PROJECT_RE.fullmatch(args.project):
         raise SystemExit("project name must be 'sec004' or start with 'sec004-' (refusing to touch other stacks)")
-    if args.port in (8000, 18111, 18222):
-        raise SystemExit("use a non-default port not shared with other benches")
+    guarded_port = args.port + 1 if args.guarded_port is None else args.guarded_port
+    check_ports(args.port, guarded_port)
 
     workdir = Path(tempfile.mkdtemp(prefix="sec004-"))
     os.chmod(workdir, 0o700)
     env = dict(os.environ, COMPOSE_PROJECT_NAME=args.project, ENGINE_PORT=str(args.port),
+               GUARDED_PORT=str(guarded_port),
                DB_ROOT_PASSWORD=os.environ.get("DB_ROOT_PASSWORD") or secrets.token_urlsafe(24),
                ADMIN_PASSWORD=secrets.token_urlsafe(24),
                # INF-015: per-run Redis password; containers get it by name from this environment.
-               REDIS_PASSWORD=secrets.token_urlsafe(32))
+               REDIS_PASSWORD=secrets.token_urlsafe(32),
+               # SEC-021: per-run gateway credential of the guarded server (X-Internal-Token).
+               ENGINE_INTERNAL_TOKEN=secrets.token_urlsafe(32))
     rc = 1
     try:
         if args.reuse:
@@ -114,9 +125,11 @@ def main() -> int:
             if compose(args.project, "up", "-d", "--build", env=env).returncode != 0:
                 raise SystemExit("compose up failed")
             wait_for_engine(args.port)
+            wait_for_engine(guarded_port)
             tenants = {k: provision(args.project, k, spec, workdir, env) for k, spec in TENANTS.items()}
             ctx = {"compose_project": args.project, "compose_files": [str(f) for f in COMPOSE_FILES],
-                   "engine_port": args.port, "tenants": tenants}
+                   "engine_port": args.port, "guarded_port": guarded_port,
+                   "internal_token": env["ENGINE_INTERNAL_TOKEN"], "tenants": tenants}
             ctx_path = workdir / "context.json"
             fd = os.open(ctx_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:

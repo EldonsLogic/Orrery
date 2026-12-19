@@ -16,16 +16,20 @@ import ast
 import contextlib
 import importlib
 import sys
+import threading
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from werkzeug.exceptions import NotFound
+from werkzeug.serving import WSGIRequestHandler, make_server
 from werkzeug.test import EnvironBuilder
-from werkzeug.wrappers import Request
+from werkzeug.wrappers import Request, Response
 
+from change_engine import wsgi
 from change_engine.api import route_guard
+from change_engine.tests import live_sec_004_bench_attacks as live
 from change_engine.tests.live_sec_004_bench_attacks import (
     sec021_worker_by_id_routes,
     sec021_worker_count_routes,
@@ -239,6 +243,75 @@ class GuardOnTests(unittest.TestCase):
             for token in (self.TOKEN, None):
                 with self.subTest(route=label, gateway_token=bool(token)):
                     self.assertEqual(self._through_the_guard(path, token), (404, b"Not Found"))
+
+
+class ServedGuardOnTests(unittest.TestCase):
+    """The live class `GuardOnIsolation` passes against the real WSGI guard and fails when the guard is off.
+
+    The engine behind the guard is a stub, so this proves the live checks, not the bench: only the CI run of
+    sec-004-live-isolation.yml proves the served routes."""
+
+    TOKEN = "t" * 48
+    TENANTS = {key: {"site": f"{key}.localhost", "admin_password": "synthetic"} for key in ("a", "b", "t")}
+
+    @classmethod
+    def _engine(cls, env, start_response):
+        """An unguarded engine: a site's own API token reads its policies, every other request is answered."""
+        request = Request(env)
+        status, body = 200, "{}"
+        if "Authorization" in request.headers:
+            key = request.host.partition(".")[0]
+            own = request.headers["Authorization"] == f"token {key}"
+            status, body = (200, "MARK-B" if key == "b" else "{}") if own else (401, "{}")
+        return Response(body, status=status, mimetype="application/json")(env, start_response)
+
+    def _serve(self, app):
+        class Quiet(WSGIRequestHandler):
+            def log(self, *args):
+                pass
+
+        server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=Quiet)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def _run_live(self, guarded_app):
+        """Each live check's name and whether it passed, with `guarded_app` on the guarded port."""
+        ctx = {"engine_port": self._serve(self._engine), "guarded_port": self._serve(guarded_app),
+               "internal_token": self.TOKEN}
+        attrs = {"ctx": ctx, "A": self.TENANTS["a"], "B": self.TENANTS["b"], "T": self.TENANTS["t"],
+                 "token_a": "a", "token_b": "b", "token_t": "t", "mark_b": "MARK-B",
+                 "sid_a": "a", "sid_b": "b", "sid_t": "t"}
+        case = type("Offline", (live.GuardOnIsolation,), attrs)("test_login_is_not_served")
+        passed = {}
+        for name, check in (("workers", lambda: case.check_worker_routes("a.localhost", "sid", "w0")),
+                            ("jobs", case.test_no_background_job_route_is_served_on_any_site),
+                            ("allowed", case.test_the_guard_serves_each_site_its_own_data_only),
+                            ("login", case.test_login_is_not_served)):
+            try:
+                check()
+                passed[name] = True
+            except AssertionError:
+                passed[name] = False
+        return passed
+
+    def test_live_checks_pass_with_the_guard_on_and_fail_with_it_off(self):
+        with mock.patch.dict("os.environ", {route_guard.TOKEN_ENV: self.TOKEN}):
+            on = self._run_live(wsgi.guard(self._engine))
+            off = self._run_live(self._engine)
+            blanket = self._run_live(lambda env, start: wsgi._not_found(start))
+        self.assertEqual(on, dict.fromkeys(("workers", "jobs", "allowed", "login"), True))
+        self.assertEqual(off, dict.fromkeys(("workers", "jobs", "allowed", "login"), False))
+        self.assertFalse(blanket["allowed"], "a server that refuses everything must not pass as guarded")
+
+    def test_a_context_without_a_separate_guarded_server_fails_closed(self):
+        good = {"engine_port": 1, "guarded_port": 2, "internal_token": self.TOKEN}
+        for ctx in ({**good, "guarded_port": 1}, {**good, "internal_token": ""}, {"engine_port": 1}):
+            with self.subTest(ctx=ctx), mock.patch.object(live.LiveBench, "setUpClass"), \
+                    mock.patch.object(live.GuardOnIsolation, "ctx", ctx, create=True), \
+                    self.assertRaises(RuntimeError):
+                live.GuardOnIsolation.setUpClass()
 
 
 class HookTests(unittest.TestCase):

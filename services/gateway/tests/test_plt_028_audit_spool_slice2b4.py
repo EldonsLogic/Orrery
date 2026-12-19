@@ -354,6 +354,21 @@ class StartTests(Case):
         self.get(self.waiting)
         self.assertEqual(self.waits, [5.0])
 
+    def test_the_start_attempt_holds_stream_guard(self) -> None:
+        """6.1: around the call and the comparison, and free again after it."""
+        fake, held, real = FakeAuditStore(), [], StoreComparison._step5
+
+        def step5(s) -> None:
+            fake.on_call = lambda: held.append(("call", s.stream_guard.locked()))
+            s._hook = lambda point: held.append((point, s.stream_guard.locked()))
+            real(s)
+            s._hook = None
+
+        with mock.patch.object(StoreComparison, "_step5", step5):
+            s = self.start(store=fake)
+        self.assertEqual(held, [("call", True), ("step5.before_commit", True), ("step5.after_commit", True)])
+        self.assertFalse(s.stream_guard.locked())
+
     def test_a_store_that_really_hangs_does_not_hang_start(self) -> None:
         release = threading.Event()
         self.addCleanup(release.set)
@@ -396,6 +411,27 @@ class DeferredTests(Case):
         self.assertEqual((self.waits, len(fake.calls)), ([5.0] * 5, 6))
         s.stop_write_through("store_mismatch")  # as PLT-032 will, after a later comparison (6.5)
         self.assertEqual((s.store_compared, s.waiting_store), (False, False))
+
+    def test_a_pass_whose_commit_fails_is_not_a_pass(self) -> None:
+        """7.2: rolled back, so still undecided, and asked again."""
+        fake = FakeAuditStore(down=True)
+        s = self.start(store=fake)
+        real, s._conn = s._conn, slice2a._FailingConn(s._conn, "COMMIT", slice2a.FULL)
+        fake.down = False
+        self.retry(ends=False)
+        self.assertEqual((s._store_failure, len(fake.calls)), ("SpoolFull", 2))
+        self.assert_open(s, compared=False)
+        s._conn = real
+        self.retry(ends=True)
+        self.assert_open(s, compared=True)
+
+    def test_neither_call_keeps_the_process_alive(self) -> None:
+        """A call that hangs must not hold up the exit of the process."""
+        fake, daemons = FakeAuditStore(down=True), []
+        fake.on_call = lambda: daemons.append(threading.current_thread().daemon)
+        self.start(store=fake)
+        self.answers(fake)
+        self.assertEqual(daemons, [True, True])
 
     def test_alert_after_60_seconds_and_page_after_300_once_each(self) -> None:
         now = [1000.0]

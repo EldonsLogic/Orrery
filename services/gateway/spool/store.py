@@ -27,8 +27,9 @@ class AuditStore(Protocol):
 
     def checkpoint(self, instance_id: str, stream: str) -> StoreCheckpoint | None:
         """The checkpoint of this instance and stream, naming both; None only if the store answered that it has none.
-        Anything raised means no answer. The adapter must bound the call: after start the spool waits for as long as
-        it takes, and asks again only when it has returned."""
+        Anything raised means no answer. The start call is given up after 2 s but not cancelled, so it may still be
+        pending when the deferred thread calls: the adapter must be thread-safe and must bound both calls. The deferred
+        thread waits for as long as its call takes, and asks again only when it has returned."""
 
 
 def read_snapshot(conn: sqlite3.Connection, seqs: Iterable[int] | None = None) -> LocalSnapshot:

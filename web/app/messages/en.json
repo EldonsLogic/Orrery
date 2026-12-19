@@ -620,7 +620,8 @@
       "documents": "Document templates",
       "departments": "Departments",
       "reports": "Reports",
-      "inbox": "Inbox"
+      "inbox": "Inbox",
+      "approval": "Owner approval"
     },
     "workspace": {
       "label": "Workspace",
@@ -2054,7 +2055,8 @@
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",
-      "not_binding": "This is a draft price, not a final offer. Please check it before you decide."
+      "not_binding": "This is a draft price, not a final offer. Please check it before you decide.",
+      "not_production_eligible": "This quote is not based on a live-ready check, so the system cannot go live until a new check is made and the quote is issued again."
     },
     "notice": {
       "not_order": "Approving is not an order. It does not commit you to pay anything.",
@@ -2116,7 +2118,11 @@
       "OA-009": "The saved records failed a safety check.",
       "OA-010": "A safety key is missing.",
       "OA-011": "This is not your company.",
-      "OA-012": "The price cannot be used. Ask us for a new one."
+      "OA-012": "The price cannot be used. Ask us for a new one.",
+      "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
+      "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code from your authenticator app first. Nothing was recorded.",
+      "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
@@ -2196,11 +2202,13 @@
       },
       "status": {
         "partial": "Only partly covered",
-        "uncovered": "Not covered yet"
+        "uncovered": "Not covered yet",
+        "not_analysed": "Not checked yet"
       }
     },
     "gaps": {
-      "none": "Everything in your plan is covered."
+      "none": "Everything in your plan is covered.",
+      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft."
     },
     "sim": {
       "intro": "Before anything goes live, we run a test month on made-up data.",
@@ -2284,6 +2292,16 @@
       "warning": {
         "placeholder_prices": "Prices are unverified placeholders and must not be shown to a customer"
       }
+    },
+    "live": {
+      "loading": "Loading your draft for approval…",
+      "incomplete": "Your draft is not ready yet. Finish the questions in the chat first.",
+      "error": "The approval screen could not be loaded. Check that the demo host is running, then reload this page.",
+      "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
+      "toChat": "Open the chat",
+      "code": "Code from your authenticator app",
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "examples": "The list of covered items and the prices are examples."
     }
   },
   "marks": {

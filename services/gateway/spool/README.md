@@ -11,7 +11,7 @@ Every one must be met, or changed by the spec owner, first.
 2. **Security refusals (TX12), the two open questions:** Q-910 (a refusal found after TX1 has used the id) and Q-911 (no code for a cross-tenant refusal).
 3. **Path S before the lock (3, 5.2 step 1):** the per-source and per-file buckets, and the check of `R_s` on the in-memory mirror. Today `R_s` and the 16 MiB floor hold, but only under the writer lock, so a flood still queues for it and can fill `R_s` faster than 8 per second.
 4. **The TX12 caller (3):** when the record is not written, it sends the request's own refusal (never 503 or 429), counts it for the platform aggregate only, and pages `security_refusal_unrecorded` at most once per file per minute. The spool raises and counts admission refusals; it does not page them, and it does not count a file that is not serving or an I/O error.
-5. **Path R, the buffer and TX9 (5.1, 5.2),** and the 60 s aggregate loop that writes the refusal counts.
+5. **Path R, the buffer and TX9 (5.1, 5.2),** and the 60 s aggregate loop that writes the refusal counts. Counts for class S go only into the platform aggregate (5.2 step 5), never under a tenant, and one refusal counted by both the spool and the caller is written once.
 6. **The cap of 8 write-through requests in flight per tenant (5.4).**
 7. **`writes_ready` and the stop markers (4.8),** checked by W and T.
 8. **The `preauth` volume floor (5.3):** it must add 8 KiB for each open row of the `tenant` file. The `preauth` file cannot see those rows, so its floor is short by about 2 MiB at 256 requests in flight.

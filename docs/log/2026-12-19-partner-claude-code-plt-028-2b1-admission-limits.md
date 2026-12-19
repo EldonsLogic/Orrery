@@ -20,7 +20,7 @@ PLT-028 slice 2b-1: the gateway audit spool refuses a write that would pass its 
 - The counter also counts G, K, S and guard refusals. Reason names are provisional (Q-634).
 
 ## #789 items 17 and 22
-Item 17 was fixed by #814 (merged 2026-12-18, commits `b2e31e376` and `1792fcd00`): `spool.py` `_step4` and `_step6`. Item 22 was kept by decision, not changed: after a full disk on `COMMIT` the file keeps serving, because 7.2 asks for it and 7.4 does not list it. Eldon confirmed that reading in the #814 review. Tests for both: `EldonLowTests` in the slice 2a suite. Nothing was rebuilt here. The PLT-028 plan row still says the next slice carries them.
+Item 17 was fixed by #814 (merged 2026-12-18, commits `b2e31e376` and `1792fcd00`): `spool.py` `_step4` and `_step6`. Item 22 was kept by decision, not changed: after a full disk on `COMMIT` the file keeps serving, because 7.2 asks for it and 7.4 does not list it. Eldon confirmed that reading in the #814 review. Tests for both: `EldonLowTests` in the slice 2a suite. Nothing was rebuilt here. The PLT-028 plan row said the next slice carries them; this PR corrects it.
 
 ## Tests
 - `python3 -m unittest discover -s services/gateway/tests -p 'test_plt_028_*'`: 138 passed (125 before, 13 new).
@@ -59,3 +59,6 @@ Unknown.
 
 ## Next step
 PLT-028: RULES 42 security review by a different model, then the next slice (buffer and TX9 with path R, the mirror, the in-flight cap, the S buckets). Do not wire the spool into `edge/gateway.py` until every condition in `services/gateway/spool/README.md` is met.
+
+## Round-2 fix-check (2026-12-19, Claude Sonnet 5.5 at `e55b20a0d`)
+The fixes hold; RULES 42 security review PASS; no Blocker, High or new Medium. Its two Lows are fixed here, in text only: the stale plan-row sentence above, and README condition 5 now says that class S counts go only into the platform aggregate and are written once.

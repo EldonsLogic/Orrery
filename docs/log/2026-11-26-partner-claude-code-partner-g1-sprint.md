@@ -1327,3 +1327,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #889: the 6 required checks green; round 1 still running.
 - #889: round 1 by Claude Sonnet 5.5 posted at c0aff45b, CHANGES, RULES 42 FAIL on one High: the new install hook stops the weekly SEC-004 isolation suite from building its twin site (not run on PRs). 2 Medium, 4 Low. Fix round 1 by Claude Opus 5.5 started; the SEC-004 workflow must pass on the branch before merge.
 - #888: fix round 1 (Claude Opus 5.5) pushed at 8597a971, every finding answered, L7 documented only; Q-922 to Q-924 added as open founder points; round 2 of 2 by Claude Sonnet 5.5 runs.
+- #888: the 6 required checks green at 8597a971; round 2 still running. No new review from Eldon at 23:13Z.
+- PLT-028 2b-6a (audit spool: reconcile pages, alerts, end of a stop; Claude Opus 5.5) finished 22:31Z, 283 spool tests passed, 31 of 31 guards caught; commit and PR stacked on #878 running. TX5 pruning (2b-6c) is not built: question on the memory of used ids put to the partner.

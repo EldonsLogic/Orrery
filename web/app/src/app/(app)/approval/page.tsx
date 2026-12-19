@@ -2,15 +2,20 @@
 
 import { useTranslations } from 'next-intl';
 import { fakePort, fixtureReview } from '../../../approval/fixture';
+import { LiveApproval } from '../../../approval/LiveApproval';
+import { liveServices } from '../../../lib/live';
 import { Alert } from '../../../ui';
 import { OwnerApprovalView } from '../../../components/approval/OwnerApprovalView';
 import styles from '../../../components/approval/Approval.module.css';
 
 const port = fakePort();
 
-// WEB-027: fixture and a fake port only. Not wired to the live host until Q-544 and Q-505 are settled; no nav link.
+// WEB-027: fixture and a fake port by default. With NEXT_PUBLIC_SERVICES_URL (WEB-062, local demo) the review comes from
+// the demo host, read-only. Decisions wait for the owner sign-in (Q-897); no nav link.
 export default function ApprovalPage() {
   const t = useTranslations('ownerApproval');
+  const live = liveServices();
+  if (live) return <LiveApproval services={live} />;
   return (
     <div className={styles.route}>
       <Alert tone="info" title={t('ui.sampleNotice')} />

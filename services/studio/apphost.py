@@ -1,7 +1,7 @@
 """Loopback demo host for the app's chat and Blueprint screens (WEB-062). Synthetic data only, no model calls.
 
 `python3 -m services.studio.apphost` from the repo root. It serves the OPR-020 agent stream over the Discovery interview and the
-resulting Blueprint draft to one synthetic owner who holds the token printed at start. It is a developer tool: it is
+resulting Blueprint draft and its read-only owner review to one synthetic owner who holds the token printed at start. It is a developer tool: it is
 not the gateway, it has no real sign-in, and it refuses to bind beyond loopback."""
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
+
+from .review import owner_view  # noqa: E402
 
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -140,6 +142,12 @@ class DiscoveryRuntime:
             blueprint, _refused, _error = self._build(session)
         return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
 
+    def review(self, p: Principal) -> dict:
+        draft = self.draft(p)
+        if draft["status"] != "draft":
+            return draft
+        return {"status": "review", "view": owner_view(draft["blueprint"], p)}
+
 
 class _Verifier:
     def __init__(self, token: str):
@@ -214,14 +222,15 @@ class Handler(BaseHTTPRequestHandler):
         host = self._host()
         if host is None:
             return
-        if urlsplit(self.path).path != "/v1/discovery/draft":
+        route = {"/v1/discovery/draft": "draft", "/v1/discovery/review": "review"}.get(urlsplit(self.path).path)
+        if route is None:
             return self._json(404, {"error": {"code": "not_found"}})
         try:
             headers = {k.lower(): v for k, v in self.headers.items()}
             principal = authenticate(self.server.deps, headers, host)
             if OWNER not in principal.role_ids:
                 raise AuthFailure(403)
-            payload = self.server.deps.runtime.draft(principal)
+            payload = getattr(self.server.deps.runtime, route)(principal)
         except AuthFailure as exc:  # same code as the stream route (agui.errors.to_error): 401 and 403 alike, no detail
             return self._json(exc.status, {"error": {"code": "permission_denied"}})
         except Exception:  # fail closed, no detail on the wire

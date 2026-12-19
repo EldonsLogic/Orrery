@@ -1,7 +1,7 @@
 import { parseFrame, type Frame, type Notification, type Surface } from './wire';
 
 /**
- * State of the notification stream (OPR-027). Transport is behind `UpdatesPort`; only the fake exists so far.
+ * State of the notification stream (OPR-027). Transport is behind `UpdatesPort` (`ssePort.ts`, or the fake).
  * Read-only: nothing here sends a decision or changes data. The tenant and roles are never part of a request
  * (ADR-0097 item 1). The cursor is kept in memory and passed back exactly as received.
  */
@@ -21,11 +21,13 @@ export type UpdatesState = {
   /** Goes up on every `live.update` of that surface, so a view of it knows to reload. */
   revisions: Record<Surface, number>;
   cursor: string | null;
+  /** Streams that failed in a row with nothing received since. */
+  failures: number;
 };
 
 export const MAX_ITEMS = 100;
 
-const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null };
+const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null, failures: 0 };
 /** Access ended: keep nothing on screen. */
 const revoked: UpdatesState = { ...initial, status: 'denied' };
 
@@ -33,6 +35,7 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
   let state = initial;
   let stop: (() => void) | null = null;
   let generation = 0;
+  let retriedDenial = false; // cleared by a stream that runs to its end, so a server that keeps denying cannot loop
   const listeners = new Set<() => void>();
   const set = (patch: Partial<UpdatesState>) => {
     state = { ...state, ...patch };
@@ -45,21 +48,32 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
     stop = null;
   };
 
+  const failed = () => set({ status: 'error', failures: state.failures + 1 });
+  const finished = () => {
+    retriedDenial = false;
+    set({ status: 'closed', failures: 0 });
+  };
+
   const apply = (f: Frame) => {
     if (f.type === 'started') return set({ status: 'live' });
     if (state.status !== 'live') return;
     if (f.type === 'finished' || f.type === 'error') {
       close();
-      if (f.type === 'error' && f.denied) return set(revoked);
-      return set({ status: f.type === 'finished' ? 'closed' : 'error' });
+      if (f.type === 'finished') return finished();
+      if (!f.denied) return failed();
+      // Nothing stays on screen. The token the stream opened with may only have expired: one fresh connect.
+      set(revoked);
+      if (retriedDenial) return;
+      retriedDenial = true;
+      return connect();
     }
-    if (f.type === 'ping') return set({ cursor: f.cursor });
+    if (f.type === 'ping') return set({ cursor: f.cursor, failures: 0 });
     const surface = f.type === 'live' ? f.surface : f.item.surface;
     if (!surfaces.includes(surface)) return;
     if (f.type === 'live') {
-      return set({ cursor: f.cursor, revisions: { ...state.revisions, [surface]: state.revisions[surface] + 1 } });
+      return set({ cursor: f.cursor, failures: 0, revisions: { ...state.revisions, [surface]: state.revisions[surface] + 1 } });
     }
-    set({ cursor: f.cursor, items: [f.item, ...state.items.filter((i) => i.id !== f.item.id)].slice(0, MAX_ITEMS) });
+    set({ cursor: f.cursor, failures: 0, items: [f.item, ...state.items.filter((i) => i.id !== f.item.id)].slice(0, MAX_ITEMS) });
   };
 
   const connect = () => {
@@ -82,7 +96,8 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
           return connect(); // once: the new attempt carries no cursor
         }
         if (reason === 'denied') return set(revoked);
-        set({ status: reason === 'finished' ? 'closed' : 'error' });
+        if (reason === 'finished') return finished();
+        failed();
       },
     });
     if (mine === generation) stop = closeStream;

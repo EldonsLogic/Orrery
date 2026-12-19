@@ -129,14 +129,31 @@ describe('client', () => {
     expect(client.getState()).toMatchObject({ status: 'error', items: [] });
     expect(JSON.stringify(client.getState())).not.toContain('secret');
   });
-  it.each([
-    ['a refused connection', (feed: ReturnType<typeof createFakeFeed>) => feed.end('denied')],
-    ['a revocation mid-stream', (feed: ReturnType<typeof createFakeFeed>) => feed.emit({ type: 'RUN_ERROR', message: 'x', code: 'permission_denied' })],
-  ])('clears what it holds when access ends by %s', (_what, revoke) => {
+  const deny = { type: 'RUN_ERROR', message: 'x', code: 'permission_denied' };
+  it('clears what it holds when the connection is refused, and does not retry', () => {
     const { feed, client } = open();
     [started(), note('n1', 'c1.a')].forEach(feed.emit);
-    revoke(feed);
+    feed.end('denied');
     expect(client.getState()).toMatchObject({ status: 'denied', items: [], cursor: null });
+    expect(feed.requests).toHaveLength(1);
+  });
+  // The token the stream opened with can expire during it: one fresh connect tells that from lost access.
+  it('clears at once on a revocation mid-stream, then tries one fresh connect', () => {
+    const { feed, client } = open();
+    [started(), note('n1', 'c1.a'), deny].forEach(feed.emit);
+    expect(client.getState()).toMatchObject({ status: 'connecting', items: [], cursor: null });
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+    [started(), ping('c1.b'), deny].forEach(feed.emit);
+    expect(client.getState()).toMatchObject({ status: 'denied', items: [], cursor: null });
+    expect(feed.requests).toHaveLength(2);
+  });
+  it('allows that retry again only after a stream has run to its end', () => {
+    const { feed, client } = open();
+    [started(), deny, started(), { type: 'RUN_FINISHED' }].forEach(feed.emit);
+    client.connect();
+    [started(), deny].forEach(feed.emit);
+    expect(client.getState().status).toBe('connecting');
+    expect(feed.requests).toHaveLength(4);
   });
   it('ignores a closed connection', () => {
     const { feed, client } = open();

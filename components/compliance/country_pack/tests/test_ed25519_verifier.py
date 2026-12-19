@@ -3,6 +3,7 @@ under a real signature). `cryptography` is needed: without it these tests fail, 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -241,7 +242,13 @@ class SharedVectorTests(VerifierCase):
         prefix, payload, _ = RECORD["token"].split(".")
         identity = (1).to_bytes(32, "little")
         self.assertTrue(_library_accepts(identity, RECORD_DOMAIN + PAYLOAD, IDENTITY_FORGERY))  # control
-        self.refuses_signature(token=f"{prefix}.{payload}.{_b64(IDENTITY_FORGERY)}", trust=self.trust_with(identity))
+        with self.assertRaises(PackStoreRefusal) as ctx:
+            self.trust_with(identity)
+        self.assertEqual(ctx.exception.code, "trust_config_unavailable")
+        # Past the loader, the verifier refuses it on its own.
+        key = dataclasses.replace(self.trust.keys[KEY["kid"]], public_key=identity)
+        self.refuses_signature(token=f"{prefix}.{payload}.{_b64(IDENTITY_FORGERY)}",
+                               trust=dataclasses.replace(self.trust, keys={KEY["kid"]: key}))
 
     def test_missing_library_refuses_a_good_record(self) -> None:
         with mock.patch.dict(sys.modules, {LIBRARY: None}):

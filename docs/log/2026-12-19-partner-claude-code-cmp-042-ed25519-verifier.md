@@ -70,3 +70,32 @@ CMP-042 closes once this is merged and the remaining test IDs are checked agains
 
 ## Coordinator note (coordinator 191, Claude Opus 5.5)
 Added the two edits the builder listed: the `cryptography==51.0.1` install in the CMP-021 step of `.github/workflows/tests.yml`, and its entry in `scripts/licence_policy.json`.
+
+## Fix round 1 of 2 (Claude Opus 5.5, 2026-12-19)
+Review of head `a497d7fdd` by Claude Sonnet 5.5: APPROVE, 1 Medium and 4 Low. Each was checked and is real. This section replaces what the sections above say on the same points.
+
+- **L1, fixed.** `load_publish_trust` refuses a small-order or non-canonical publish key as a bad key entry, whatever its status, with the existing code `trust_config_unavailable`. It uses the verifier's own `_sound_key`, so there is one list. One such entry refuses the whole file, like every other bad entry. The shipped production file holds no key, so nothing changes today.
+  - New test `test_unsound_publish_key_refuses`: 8 encodings under each of the 3 statuses, plus an all-zero placeholder as the only production key.
+  - `test_changed_or_small_order_key_refuses` loaded the identity key through the trust file, which now refuses. It asserts that refusal, then gives the key to the verifier past the loader, so the verifier's own check is still proven.
+  - Both tests fail in a scratch copy without the guard.
+- **L2, proposed only.** A missing library still looks like a forged record. Sentence for the CMP-043 plan row: "at start-up the store path checks that the ed25519 library works (one shared vector verifies and the same vector with one byte changed does not) and refuses to start if it does not, so a missing library is never reported as a forged record". `docs/PLAN.md` was not edited.
+- **L3, fixed.** The docstring of `tests/test_record_verifier.py` no longer says that the repo has no ed25519 library.
+- **L4, fixed.** The partner's acceptance of `cryptography` is PR #719 comment 7775316333 (2026-12-16, item 4, card 1), read in this session. The licence register cites it.
+- **M1, fixed, after the partner's decision.** `cryptography` was installed only by name in the country pack test step, so its dependency `cffi` (2.1.1, MIT-0) and its known vulnerabilities were outside the licence and audit scans. The first brief said to state this and add no exception. Coordinator 194 then replaced that instruction: the partner answered "2. A" on 2026-12-19 (13:17Z, in coordinator 193's thread, read there in this session) to the card "Licence of a helper library", whose option A was "allow MIT-0 for this helper".
+  - `scripts/licence_policy.json`: one exception, package `cffi`, licence MIT-0, with its row in section 1d of the register. MIT-0 is not on the general allow-list. `pycparser` (BSD-3-Clause) needs nothing: its own metadata passes.
+  - `components/compliance/country_pack/requirements.txt` (new) holds the one pin, `cryptography==51.0.1`. `tests.yml`, `licences.yml` and `audit.yml` install or audit it, and a change to it starts all three.
+  - Still needed before the library ships: the licences of the OpenSSL and Rust crates bundled in the wheel are UNVERIFIED.
+
+Files: `trust_files.py`, `tests/test_record_verifier.py`, `tests/test_ed25519_verifier.py`, `docs/legal/licence-register.md`, `scripts/licence_policy.json`, `components/compliance/country_pack/requirements.txt` (new), `.github/workflows/tests.yml`, `licences.yml`, `audit.yml`, this log.
+
+Tests (Python 3.12.3, scratch environments outside the repo):
+- country pack suite with `cryptography` 51.0.1: 280 run, OK (279 before the change, OK);
+- the same without it: 280 run, 3 failures and 17 errors, from the same 7 tests as above, none skipped;
+- licence scan in a fresh environment built with the `licences.yml` install line (27 distributions): `check_licence_inventory.py`, the same with `--resolved`, and `check_licences.py` all OK;
+- controls in a scratch copy: without the `cffi` exception, `--resolved` refuses `cffi==2.1.1 (MIT-0)`; with it, another package under MIT-0 is still refused (exit 1 both times);
+- `pip-audit` 2.9.0 on the new file: no known vulnerabilities;
+- `scripts/tests/test_check_licence_inventory.py` and `test_check_licences.py`: 50 passed.
+
+Still open: a key whose y is on no curve point still loads, because that check is the library's; every signature under it is refused.
+
+Advisor calls in this round: 2 (before editing; before done).

@@ -8,8 +8,8 @@ from typing import Any, Mapping
 from .constants import (
     ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
-    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, TENANT_ID_PATTERN, UNVERIFIED_SECURITY_FIELDS,
-    USAGE_TOTAL,
+    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS, TENANT_ID_PATTERN,
+    UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -128,6 +128,29 @@ def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def ordinary_fields(fields: Mapping[str, Any], outcome: Mapping[str, Any], *, verified: bool) -> dict[str, Any]:
+    """Path R: the TX3 fields; without a verified caller, no identity or role field (#825 item 9). A security refusal is
+    never buffered (3, A11). The requester picks `idempotency_key`, so a malformed or oversized one becomes the #825 M2
+    placeholder: it must not keep a denial out of the audit."""
+    if not verified:
+        caller_fields(fields, allow=tuple(f for f in UNVERIFIED_SECURITY_FIELDS if f not in SECURITY_FIELDS))
+    out = caller_fields(fields, allow=INTENT_FIELDS)
+    _bound_idempotency_key(out)
+    out = dict(intent_fields(out), **outcome_fields(outcome))
+    for name in ("reason", "error_code"):
+        if out.get(name) in SECURITY_REFUSALS:
+            raise RecordRefused(f"{out[name]} is a security refusal: TX12 records it")
+    if out.get("reason") == UNKNOWN_AFTER_RESTART:
+        raise RecordRefused("unknown_after_restart is written by recovery only")
+    return out
+
+
+def _bound_idempotency_key(out: dict[str, Any]) -> None:
+    key = out.get("idempotency_key")
+    if key is not None and not _string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
+        out["idempotency_key"] = MALFORMED_PLACEHOLDER
+
+
 def _string_within(value: Any, cap: int) -> bool:
     """A string whose encoded JSON value (quotes and escapes included) is at most `cap` bytes."""
     try:
@@ -164,11 +187,10 @@ def security_fields(fields: Mapping[str, Any], *, verified: bool) -> dict[str, A
     out = caller_fields(fields, allow=allowed)
     if out.get("reason") is not None and not _string_within(out["reason"], SECURITY_REASON_MAX_BYTES):
         raise RecordRefused(f"reason must be a string of at most {SECURITY_REASON_MAX_BYTES} encoded bytes")
-    named, key = out.get("named_tenant_id"), out.get("idempotency_key")
+    named = out.get("named_tenant_id")
     if named is not None and not (isinstance(named, str) and re.fullmatch(TENANT_ID_PATTERN, named)):
         out["named_tenant_id"] = MALFORMED_PLACEHOLDER
-    if key is not None and not _string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
-        out["idempotency_key"] = MALFORMED_PLACEHOLDER
+    _bound_idempotency_key(out)
     intent_fields({k: v for k, v in out.items() if k in INTENT_FIELDS})
     return out
 

@@ -1,9 +1,9 @@
-"""PLT-028 slices 1, 2a and 2b-1: the gateway local audit spool (docs/specs/gateway-audit-spool.md, revision 2.3).
+"""PLT-028 slices 1, 2a, 2b-1 and 2b-2: the gateway local audit spool (docs/specs/gateway-audit-spool.md, revision 2.3).
 
 Standalone: not wired into `gateway.edge`; the PLT-024 audit sink and its refusals are unchanged. Before it is wired
 (README.md has the detail of each): recovery step 5; Q-910 and Q-911; the path S buckets and pre-lock check; the TX12
-caller's own code, count and page; path R and the buffer; the cap of 8 in flight; `writes_ready`; the `preauth` volume
-floor; the WAL size against the `preauth` cap; a signal for guard refusals; TX5, TX10,
+caller's own code, count and page; the 60 s aggregate loop; the calls that conditions 5 and 6 name; `writes_ready`; the
+`preauth` volume floor; the WAL size against the `preauth` cap; a signal for guard refusals; TX5, TX10,
 TX11 and recovery step 7.
 """
 from .compare import LocalSnapshot, StoreCheckpoint, compare_snapshot

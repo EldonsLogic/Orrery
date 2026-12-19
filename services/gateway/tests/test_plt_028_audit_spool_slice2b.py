@@ -1,4 +1,4 @@
-"""PLT-028 slice 2b-1: 5.1 admission for W, T, G and K, and the 5.3 physical guard (gateway-audit-spool.md 2.3).
+"""PLT-028 slice 2b-1: 5.1 admission for W, T, G, K and S, and the 5.3 physical guard (gateway-audit-spool.md 2.3).
 
 The numbers are the spec's own literals, never the package's constants. Usage is seeded on disk while the file serves
 (a restart would recompute it, 4.4 step 4).
@@ -20,6 +20,7 @@ from gateway.spool import admission  # noqa: E402
 
 FIELDS, TS, MIB = base.INTENT_FIELDS, base.TS, 1024**2
 OK = {"status": 200}
+REAL_MEASURE = admission._measure  # `setUp` patches it
 
 
 class Case(slice2a.Case):
@@ -98,6 +99,18 @@ class LimitTests(Case):
                 s.write_intent(f"last-{start}", "t1", FIELDS)
                 s.write_outcome(f"last-{start}", OK)
                 self.refused(s, "W", "tenant_limit", lambda: s.write_intent(f"over-{start}", "t1", FIELDS))
+
+    def test_security_refusal_stops_at_its_reserve_and_only_there(self) -> None:
+        """5.1 S: 1,024 (`preauth` 512) `security` units of all tenants; no other class counts (GLB-T100)."""
+        for s, limit in ((self.start(), 1_024), (self.preauth(), 512)):
+            with self.subTest(stream=s.stream):
+                others = [("*", c, 70_000) for c in ("ordinary", "write_through", "band")]
+                self.seed(("*", "security", limit - 1), *others, stream=s.stream)
+                s.write_security_refusal("s1", "t1", "caller_mismatch", {})
+                self.refused(s, "S", "file_limit",
+                             lambda: s.write_security_refusal("s2", "t2", "caller_mismatch", {}), "t2")
+                self.seed(stream=s.stream)
+                s.write_security_refusal("s2", "t2", "caller_mismatch", {})  # room again: the same id is recorded
 
     def test_aggregates_stop_at_the_rotation_slot_and_rotation_at_the_band(self) -> None:
         """5.1 G and K: 639 and 655 (`preauth` 240 and 256); the last 16 units serve key rotation only."""
@@ -206,7 +219,7 @@ class GuardTests(Case):
         self.assertEqual(s.refusal_counts()[(tenant, path, reason)], 1)
 
     def test_file_cap_and_volume_floor_per_path(self) -> None:
-        """5.3: 512 MiB (`preauth` 64 MiB); 64 MiB free for W and T, 16 MiB for G and K; 8 KiB per held open row."""
+        """5.3: 512 MiB (`preauth` 64 MiB); 64 MiB free for W and T, 16 MiB for G, K and S; 8 KiB per held open row."""
         tenant, preauth = self.start(), self.preauth()
         tenant.write_intent("held", "t1", FIELDS)  # H = 1 in the tenant file
         n = iter(range(100))
@@ -214,9 +227,13 @@ class GuardTests(Case):
             (tenant, "T", 64, 1, "t1", lambda: tenant.write_read_outcome(f"t{next(n)}", "t1", FIELDS, OK)),
             (tenant, "G", 16, 1, "t1", lambda: tenant.write_aggregate("t1", TS, TS, {})),
             (tenant, "K", 16, 1, "", lambda: tenant.rotate_key(f"k-{next(n)}")),
+            (tenant, "S", 16, 1, "t1",
+             lambda: tenant.write_security_refusal(f"s{next(n)}", "t1", "caller_mismatch", {})),
             (tenant, "W", 64, 1, "t1", lambda: tenant.write_intent(f"w{next(n)}", "t1", FIELDS)),
             (preauth, "G", 16, 0, "t1", lambda: preauth.write_aggregate("t1", TS, TS, {})),
             (preauth, "K", 16, 0, "", lambda: preauth.rotate_key(f"k-{next(n)}")),
+            (preauth, "S", 16, 0, "",
+             lambda: preauth.write_security_refusal(f"s{next(n)}", "", "caller_mismatch", {})),
         ]
         for s, path, floor, held, who, call in calls:
             with self.subTest(stream=s.stream, path=path):
@@ -259,13 +276,13 @@ class MeasureTests(Case):
         volume = mock.Mock(f_bavail=7, f_bfree=9, f_frsize=512, f_bsize=4096)
         with mock.patch.object(admission.os, "statvfs", return_value=volume):
             sizes = sum(Path(self.db + end).stat().st_size for end in ("", "-wal"))
-            self.assertEqual(admission._measure(self.db), (sizes, 7 * 512))
+            self.assertEqual(REAL_MEASURE(self.db), (sizes, 7 * 512))
             s.close()
             Path(self.db + "-wal").unlink(missing_ok=True)
-            self.assertEqual(admission._measure(self.db), (Path(self.db).stat().st_size, 7 * 512))
-        self.assertIsNone(admission._measure(self.db + ".absent"))
+            self.assertEqual(REAL_MEASURE(self.db), (Path(self.db).stat().st_size, 7 * 512))
+        self.assertIsNone(REAL_MEASURE(self.db + ".absent"))
         with mock.patch.object(admission.os, "statvfs", side_effect=PermissionError):
-            self.assertIsNone(admission._measure(self.db))
+            self.assertIsNone(REAL_MEASURE(self.db))
 
 
 if __name__ == "__main__":

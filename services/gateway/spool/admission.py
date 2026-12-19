@@ -1,10 +1,11 @@
-"""PLT-028 slice 2b-1: 5.1 limits for W, T, G and K and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
+"""PLT-028 slice 2b-1: 5.1 limits for W, T, G, K and S and the 5.3 physical guard (gateway-audit-spool.md revision 2.3).
 
 Every check runs inside the path's transaction (writer lock held, epoch checked) and reads `usage` there, so a
-`ROLLBACK` or a restart (4.4 step 4) leaves nothing to undo. The in-memory mirror of 5.2 step 1 is for R and S, which
-are checked without the writer lock; it comes with them, as does the `buffered` part of `ord`. Path O (TX2, TX6) never
-comes here. Not built: S (TX12, Q-910, Q-911), R, X, the 5.4 in-flight cap (a TX3 read counts from request start,
-which nothing reports yet) and `writes_ready` (4.8).
+`ROLLBACK` or a restart (4.4 step 4) leaves nothing to undo. Path O (TX2, TX6) never comes here.
+
+Not built, and needed before the spool is wired (README.md lists every condition): the in-memory mirror of 5.2 step 1,
+with which S is also checked before the writer lock, and the S buckets (3); R with the `buffered` part of `ord`; X; the
+5.4 in-flight cap (a TX3 read counts from request start, which nothing reports yet); `writes_ready` (4.8).
 """
 from __future__ import annotations
 
@@ -16,8 +17,8 @@ from typing import Any
 
 from .constants import (
     AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, FILE_CAP_BYTES, GUARD_REFRESH_SECONDS, INTENT_COST_UNITS,
-    READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS, UNIT_BYTES, USAGE_TOTAL, VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS,
-    WRITE_TENANT_UNITS,
+    READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS, SECURITY_RESERVE_UNITS, UNIT_BYTES, USAGE_TOTAL,
+    VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS, WRITE_TENANT_UNITS,
 )
 from .errors import AdmissionRefused, SpoolFull
 
@@ -46,6 +47,9 @@ def _over_limit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str
         if _units(conn, tenant_id, "write_through") + cost > tenant_limit:
             return "tenant_limit"
         return None
+    if path == "S":
+        used = _units(conn, USAGE_TOTAL, "security")
+        return "file_limit" if used + RECORD_UNITS > SECURITY_RESERVE_UNITS[stream] else None
     band = _units(conn, USAGE_TOTAL, "band") + RECORD_UNITS
     if path == "K":
         return "file_limit" if band > BAND_UNITS[stream] else None
@@ -68,7 +72,7 @@ class PhysicalGuard:
     """5.3: the measured sizes are read at most once per second, under the writer lock; `H` is read live.
 
     The volume floor should keep the reservations of every file free, but a `preauth` file sees only its own (0), so
-    its floor is short by 8 KiB for each open row of the `tenant` file (known limit, for the slice that joins them).
+    its floor is short by 8 KiB for each open row of the `tenant` file (a wiring condition, README.md).
     """
 
     def __init__(self, path: str, stream: str) -> None:

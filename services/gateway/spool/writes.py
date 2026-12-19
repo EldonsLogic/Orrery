@@ -1,8 +1,8 @@
 """PLT-028 slice 2a: TX3, TX4, TX7 and TX12 (docs/specs/gateway-audit-spool.md revision 2.3, section 3 and 4.5).
 
-Admission T, G and K (5.1, 5.3) runs first in TX3, TX4 and TX7; TX12 has none yet (S: Q-910, Q-911). Nothing here is
-wired into the edge gateway. Each transaction runs through `SpoolFile._transaction` (writer lock, epoch check,
-explicit `ROLLBACK`).
+Admission T, G, K and S (5.1, 5.3) runs first in TX3, TX4, TX7 and TX12; the S buckets (3) are not built. Nothing here
+is wired into the edge gateway (README.md lists the conditions). Each transaction runs
+through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
 """
 from __future__ import annotations
 
@@ -56,7 +56,13 @@ class SliceTwoWrites:
         """TX12: commit one `security` record before the refusal is sent (3, N5, A11). Returns its `seq`.
 
         `tenant`: the verified tenant. `preauth`: the host tenant if provisioned, else '' (section 2). The other tenant
-        a token, payload or target names goes in `named_tenant_id`, in the body only. Buckets and `R_s` are slice 2b.
+        a token, payload or target names goes in `named_tenant_id`, in the body only.
+
+        Admission S (5.1): `R_s` and the 5.3 guard; the buckets are not built. On any error from here
+        (`AdmissionRefused`, `SpoolFull`, not serving, an I/O error) the caller still sends the request's own refusal,
+        never the `code` of the exception (503), and pages `security_refusal_unrecorded` (3). Only an admission refusal
+        is in `refusal_counts()`, under its tenant; S counts go only into the platform aggregate (5.2 step 5).
+
         An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
         """
         if not isinstance(code, str) or code not in SECURITY_REFUSALS:
@@ -66,6 +72,7 @@ class SliceTwoWrites:
         record["error_code"] = code
 
         def tx12(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "S", tenant_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
 

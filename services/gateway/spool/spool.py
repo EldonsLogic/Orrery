@@ -1,8 +1,8 @@
 """PLT-028 slices 1, 2a and 2b-1: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
-TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G and K
-and the 5.3 guard (`admission.py`). Not built: the rest of 5 (R, S, X, the in-flight cap), the buffer and
+TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G, K
+and S and the 5.3 guard (`admission.py`). Not built: the rest of 5 (R, X, the S buckets, the in-flight cap), the buffer,
 TX9, TX5, TX10, TX11, the late file, recovery steps 5 and 7, the 4.8 markers and the store.
 This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """

@@ -1256,3 +1256,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #874 fix round 1: five of six items done, 234 spool tests passed per the fixer. Refusing a start without a store in production (L4) moves to the PR that wires the spool in, because it needs six edits in older tests; round 1 accepts that.
 - PLT-028 part 3: fix round 1 pushed to #874 at 1f2c66ee (documentation text and tests only). Next: the last fix-check by Claude Sonnet 5.5, then Eldon.
 - Coordinator 203 passed the soft context limit and hands over to 204; no child was running.
+- PLT-028 part 1: #864 merged at 47af0ea9. Recorded at that head: Eldon's approval and line-by-line review (34 items, 17:50Z, all accepted), RULES 42 PASS by Claude Sonnet 5.5 (15:14Z), all six required checks green; only the image scan, not required, was red.
+- Eldon approved #870 (PLT-028 part 2) at dc92b60d, 17:50Z, two Lows and two Infos, none holding; no line-by-line record yet. #868 is merged (17:50Z). #870 now points at main and next takes main in, which moves its head.

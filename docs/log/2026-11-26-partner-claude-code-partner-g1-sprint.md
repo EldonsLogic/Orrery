@@ -1310,3 +1310,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #886 (CMP-046 slice 1): round 1 by Claude Sonnet 5.5 posted at a3c2e21b, RULES 42 PASS, no Blocker or High, 3 Medium, 7 Low; fix round 1 delegated to Claude Opus 5.5. Its ADR point waits for the partner's answer on the UAE invoice facts.
 - #885: fix round 1 (Claude Sonnet 5.5) pushed at a39a8e8c; round 2 of 2 by Claude Opus 5.5 posted, no open Blocker, High or Medium, RULES 42 PASS; Eldon asked for approval and line-by-line.
 - #887 (ERP-017 slice 2, payment reminder) opened, stacked on #885; merged head a1f78694; round 1 by Claude Opus 5.5 runs.
+- #887: round 1 by Claude Opus 5.5 posted at a1f78694, APPROVE, RULES 42 PASS, 5 new Low; fix round 1 (Claude Sonnet 5.5) at 6484aca2; round 2 of 2 by Claude Opus 5.5 runs.
+- #886: fix round 1 (Claude Opus 5.5) at 0810127a; a line without VAT is now refused until its treatment is stated; nine points listed for the ADR by both founders; round 2 of 2 by Claude Sonnet 5.5 runs.

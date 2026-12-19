@@ -405,19 +405,31 @@ def enrol(identity, read=getpass.getpass, show=print, tty=interactive) -> bool:
     if not tty():
         show("Enrolment needs an interactive terminal (no pipe, log or redirect). Run the demo host in a terminal.")
         return False
-    start = identity.begin_enrolment()
-    show("Add the demo owner to your authenticator app (synthetic account, this terminal only):")
-    show(f"  secret: {start.secret}")
-    show(f"  or this otpauth URI: {start.uri}")
+    def secret():
+        start = identity.begin_enrolment()
+        show("Add the demo owner to your authenticator app (synthetic account, this terminal only):")
+        show(f"  secret: {start.secret}")
+        show(f"  or this otpauth URI: {start.uri}")
+
+    secret()
     for _ in range(5):
         try:
             identity.confirm_enrolment(read("Code from the app: ").strip())
             show("Enrolled. Approve, Ask for changes and Reject now ask for a fresh code from the app.")
             return True
         except IdentityError as exc:
-            if exc.code == "IDN-061":
+            if exc.code == "IDN-060":
+                show("That code did not match. Wait for the next code and try again.")
+            elif exc.code == "IDN-061":
+                show("Too many codes were tried. Start the demo host again later for a new secret.")
                 return False
-            show("That code did not match. Wait for the next code and try again.")
+            elif exc.code == "IDN-062":  # the secret's pending window (10 minutes) ran out: the real service dropped it
+                show("That secret expired before a code was confirmed. Here is a new one: replace the old demo account "
+                     "in your authenticator app.")
+                secret()
+            else:
+                show(f"Enrolment could not be confirmed ({exc.code}). Start the demo host again for a new secret.")
+                return False
         except (EOFError, KeyboardInterrupt):
             return False
     return False

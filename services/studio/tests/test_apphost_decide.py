@@ -328,3 +328,63 @@ def test_the_test_only_identity_parts_stay_inside_the_demo():
                     found[name].add("/".join(parts))
     assert all(found[name] <= allowed[name] for name in allowed), found
     assert found == allowed  # the scan sees the real imports, so an empty result cannot pass by accident
+
+
+def test_the_step_up_check_refuses_a_caller_who_is_no_longer_the_owner():
+    from identity import RoleInfo
+    idn, clock = enrolled()
+    claims = idn.session()
+    ticket = idn.grant(claims, fresh(idn, clock), "bp-1", "a" * 64)
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is True
+
+    class Clerk:
+        def roles_for(self, tenant_id, person_id):
+            return (RoleInfo("clerk", is_admin=False, functions=frozenset({"sales"})),)
+
+        def permissions_for(self, tenant_id, person_id):
+            return frozenset()
+
+    idn.idn.roles = Clerk()
+    assert idn.owner(claims) is False  # a live session, just not the owner's role
+    assert idn.available(claims, ticket, "bp-1", "a" * 64) is False
+
+
+def test_enrolment_accepts_a_correct_code_after_the_first_session_token_expired():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    idn.begin_enrolment()
+    clock.t -= 700  # bootstrap claims minted before their 600 s life, while the pending factor is still live
+    pair = idn.idn.issue_customer_token(idn.subject, idn.tenant, mfa_satisfied=True, auth_time=clock())
+    idn._boot = idn.idn.verify_customer_token(pair.access_token, idn.tenant)
+    clock.t += 700
+    idn.confirm_enrolment(code(idn, clock))
+    assert idn.ready is True
+
+
+def test_terminal_enrolment_offers_a_new_secret_when_the_first_one_expired():
+    clock = Clock()
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=clock)
+    lines, tries = [], []
+
+    def read(prompt):
+        tries.append(prompt)
+        if len(tries) == 1:
+            clock.t += 700  # the owner took longer than the pending window
+        return code(idn, clock)
+
+    assert apphost.enrol(idn, read=read, show=lines.append, tty=lambda: True) is True and idn.ready is True
+    assert sum("secret:" in x for x in lines) == 2 and any("expired" in x for x in lines)
+    assert not any("did not match" in x for x in lines)
+
+
+def test_terminal_enrolment_names_an_error_that_is_not_a_wrong_code(monkeypatch):
+    idn = DemoIdentity(apphost.TENANT, apphost.SUBJECT, clock=Clock())
+    lines = []
+
+    def broken(code):
+        raise IdentityError("IDN-064")
+
+    idn.begin_enrolment = lambda: type("S", (), {"secret": "S", "uri": "otpauth://x"})()
+    monkeypatch.setattr(idn, "confirm_enrolment", broken)
+    assert apphost.enrol(idn, read=lambda p: "123456", show=lines.append, tty=lambda: True) is False
+    assert any("IDN-064" in x for x in lines) and not any("did not match" in x for x in lines)

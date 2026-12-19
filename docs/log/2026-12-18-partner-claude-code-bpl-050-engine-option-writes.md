@@ -114,3 +114,7 @@ Eldon's review on head `3955dba` asked for changes: H1, M1, L1 to L3. Coordinato
   - The docstring of `test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_through_the_derived_reorder` is corrected. Its add + reorder inverse is the shape once option (a) lands, not what the compiler emits today. The add-without-reorder test now names the compiler's current shape. Its forced-open plan check is scoped with `monkeypatch.context()`, so `CHANGE_ENGINE_ENV` stays set.
   - Eldon asked for "a test that rolls back a compiler-emitted artifact". Under option (b) that artifact never applies on the engine, so there is nothing to roll back. `test_h1_on_the_engine_a_single_option_removal_...` pins the compiler's current shape, hand-built to match the read-only probe. A real rollback test of a compiler-emitted artifact belongs with option (a).
   - New tests this round: 5 functions, 7 cases.
+
+## Fix round 2 (Eldon line-by-line at eec15454, item 39; 2026-12-19)
+- Item 39: the stale comment in `adapter/engine.py` now says the option kinds run on the engine in dev and test only and `field.reorder` has no branch. Comment only, no behaviour change. All other 42 items were accepted at eec15454.
+- Fixer: Claude Opus 5.5 (coordinator 188), no advisor call. Tests: CI on the new head; none run locally for a comment.

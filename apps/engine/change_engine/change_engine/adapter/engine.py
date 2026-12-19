@@ -1235,8 +1235,9 @@ class ChangeEngineAdapter:
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
-            # an option step (and its `order` check above). On the engine the backend has no `option.*` or `*.reorder`
-            # branch yet (slice 2): the check below still refuses them there, so a real site never reports `applied`.
+            # an option step (and its `order` check above). On the engine the option kinds (`option.add`,
+            # `option.quarantine`, `option.reorder`) run in dev and test only, and `field.reorder` has no branch: the
+            # check below refuses whatever the backend does not run, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):

@@ -62,3 +62,6 @@ PLT-028: RULES 42 security review by a different model, then the next slice (buf
 
 ## Round-2 fix-check (2026-12-19, Claude Sonnet 5.5 at `e55b20a0d`)
 The fixes hold; RULES 42 security review PASS; no Blocker, High or new Medium. Its two Lows are fixed here, in text only: the stale plan-row sentence above, and README condition 5 now says that class S counts go only into the platform aggregate and are written once.
+
+## Eldon's line-by-line review (2026-12-19, at `07bc09c00`)
+All 22 items accepted, one change requested: README wiring condition 12 (the file cap after pruning), added here with the wording of the review. Two notes carried forward: condition 9 needs a checkpoint that does not wait for a write, and the PR that adds the TX12 caller must test that the original refusal is still sent when TX12 raises `AdmissionRefused` or `SpoolFull`.

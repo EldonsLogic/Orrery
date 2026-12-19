@@ -38,3 +38,11 @@ ERP-022: RULES 42 review of this change, then the partner's timed golden-path ru
 
 ## Added by the coordinator (Claude Opus 5.5)
 ADR-0134 (Proposed) from the builder's text, with its INDEX row. Follow-up inside this row: a "settings only" mode of `scripts/provision_tenant_site.py`, run after company setup, because the engine's `setup_complete` sets valuation back to FIFO.
+
+## Fix round 1 (PR #861, review by Claude Sonnet 5.5; fixes by Claude Opus 5.5)
+- M1: the run sheet (`docs/runbooks/erp-022-golden-path-run-sheet.md`) reads the ledger settings again after company setup and before opening stock. Its line on how the script sets them was out of date and is corrected.
+- M2: ADR-0134 says that refusal of other or unreadable values applies to new invoices, and that an unchanged foreign-currency draft can still be saved and submitted.
+- L3: tests added for a company given as a filter, for a failed settings step with correct output, and for the new connection before the read-back. Each check was removed in a scratch copy: the old tests passed, the new ones fail.
+- L1, L2, L4, L5: known limits in the PR description. L6 (size): no action.
+- No product code changed. `test_policy_enforcer.py` 17 passed, `test_erp_003_tenant_provisioning.py` 26 passed. No bench run in this round.
+- Still open in this row: a "settings only" step that company setup calls last.

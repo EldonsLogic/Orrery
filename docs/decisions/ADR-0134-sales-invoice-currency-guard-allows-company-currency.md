@@ -10,8 +10,9 @@ The Tier 0 currency guard treated every value on a new sales invoice as a change
 ## Decision
 - Without Accounts Manager, Finance Director or System Manager, a user may create a sales invoice only if its currency and its receivable account's currency equal the company's currency, and the rate is exactly 1.
 - The company's currency is read from the Company record in the database, not from the invoice, because a request can set the invoice's cached value.
-- Any other value, or one that cannot be read, is refused.
+- On a new invoice, any other value, or one that cannot be read, is refused.
 - On an existing invoice, a change of rate or of receivable account currency is refused. So is a change of currency or company that leaves the invoice outside the company's currency.
+- An existing invoice whose rate, currencies and company are unchanged is not refused by this guard. Such a user can therefore still save and submit a foreign-currency draft that a manager prepared. This was already so before this decision.
 
 ## Consequences
 - Site policies and the condition grammar do not change.

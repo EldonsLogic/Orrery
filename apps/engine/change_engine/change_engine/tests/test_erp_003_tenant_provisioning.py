@@ -684,9 +684,10 @@ class TestERP022LedgerSettings(unittest.TestCase):
 
     def test_provisioning_stops_unless_every_value_is_read_back(self):
         root_secret = "test-root-" + secrets.token_hex(8)
+        right = json.dumps({"ledger_settings": [list(row) for row in LEDGER_SETTINGS]})
         wrong = [list(row) for row in LEDGER_SETTINGS]
         wrong[0][2] = "FIFO"
-        for rc, out in ((1, f"boom {root_secret}"), (0, "OK"), (0, ""), (0, "[]"), (0, json.dumps({"ledger_settings": []})),
+        for rc, out in ((1, f"boom {root_secret}"), (1, right), (0, "OK"), (0, ""), (0, "[]"), (0, json.dumps({"ledger_settings": []})),
                         (0, json.dumps({"ledger_settings": wrong}))):
             with self.subTest(rc=rc, out=out):
                 def executor(cmd, env_overrides=None, rc=rc, out=out):
@@ -703,18 +704,19 @@ class TestERP022LedgerSettings(unittest.TestCase):
                 self.assertNotIn(root_secret, str(ctx.exception))
 
     def _run_program(self, singles, posted=(), commit_works=True, known=True):
-        """Run LEDGER_SETTINGS_PY against a stand-in frappe whose writes only survive a commit."""
+        """Run LEDGER_SETTINGS_PY against a stand-in frappe: a connection sees its own writes, only a commit keeps them."""
         stored, pending, destroyed = dict(singles), {}, []
 
         def sql(query, values=None):
             if "tabSingles" in query:
-                value = stored.get(tuple(values))
+                value = {**stored, **pending}.get(tuple(values))
                 return [] if value is None else [(value,)]
             return [(1,)] if any(f"`tab{doctype}`" in query for doctype in posted) else []
 
         def commit():
-            stored.update(pending if commit_works else {})
-            pending.clear()
+            if commit_works:
+                stored.update(pending)
+                pending.clear()
 
         db = types.SimpleNamespace(
             sql=sql, commit=commit, table_exists=lambda doctype: True,
@@ -748,8 +750,10 @@ class TestERP022LedgerSettings(unittest.TestCase):
                 self.assertIsNone(self._run_program(self.REQUIRED, posted=(doctype,))[2], "already right: nothing to change")
 
     def test_a_value_that_did_not_stick_or_is_unknown_to_the_engine_fails(self):
-        _, out, error = self._run_program(self.DEFAULTS, commit_works=False)
-        self.assertIn("did not stick", error)
+        # The writing connection still shows the new values here; only the read-back on a new connection finds the loss.
+        stored, out, error = self._run_program(self.DEFAULTS, commit_works=False)
+        self.assertIn("did not stick", error or "")
+        self.assertEqual(stored, self.DEFAULTS)
         self.assertEqual(out, "")
         stored, out, error = self._run_program(self.DEFAULTS, known=False)
         self.assertIn("unknown setting", error)

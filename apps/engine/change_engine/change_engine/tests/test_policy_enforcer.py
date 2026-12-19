@@ -585,6 +585,20 @@ class TestErp022OrdinaryClerkInvoice(unittest.TestCase):
                 self.assertTrue(self.blocked(_InvoiceDoc()))
                 self.assertFalse(self.blocked(_InvoiceDoc(), roles=("Accounts Manager",)))
 
+    def test_a_company_given_as_a_filter_is_refused_before_any_lookup(self):
+        # The engine accepts a filter in place of a name and returns the first company that matches it.
+        def filter_lookup(doctype, name, fieldname):
+            self.lookups.append((doctype, name, fieldname))
+            return "SAR"
+        runtime = SimpleNamespace(db=SimpleNamespace(get_value=filter_lookup))
+        with mock.patch.object(policy_enforcer, "frappe", runtime):
+            self.assertFalse(self.blocked(_InvoiceDoc()), "the same invoice with a company name passes")
+            self.lookups.clear()
+            for company in ({"default_currency": "SAR"}, [["default_currency", "=", "SAR"]]):
+                with self.subTest(company=company):
+                    self.assertTrue(self.blocked(_InvoiceDoc(company=company)))
+            self.assertEqual(self.lookups, [])
+
     def test_a_site_row_with_the_old_condition_never_replaces_the_built_in_guard(self):
         old = RuntimePolicy(policy_id=self.POLICY, doctype="Sales Invoice", policy_type=PolicyType.INVARIANT_GUARD,
                             condition_expr="is_field_changed('conversion_rate')", required_role="Nobody", active=True)

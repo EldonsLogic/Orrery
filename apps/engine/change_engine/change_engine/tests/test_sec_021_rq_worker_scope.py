@@ -1,14 +1,14 @@
-"""SEC-021 / R-032 slice 2a: the RQ Worker list and single read show a running job only by its exact `<site>::` id.
+"""SEC-021 / R-032 slice 2a (ADR-0099 section 4): RQ Worker data is withheld from tenants on all three read paths.
 
 Offline. The engine runtime is not installed here, so each test loads `change_engine.rq_worker_controller` against a
 stub upstream module that repeats the pinned upstream RQ Worker read path (frappe v15.131.0,
-frappe/core/doctype/rq_worker/rq_worker.py lines 39-66 and 83-91, commit 60bcacf2d515f87b31365c9c236740c1d9d938bb,
+frappe/core/doctype/rq_worker/rq_worker.py lines 39-66 and 83-110, commit 60bcacf2d515f87b31365c9c236740c1d9d938bb,
 https://raw.githubusercontent.com/frappe/frappe/60bcacf2d515f87b31365c9c236740c1d9d938bb/frappe/core/doctype/rq_worker/rq_worker.py,
-accessed 2026-12-18), its line-90 prefix check included, so the tests prove the override defeats that check.
+accessed 2026-12-18), its line-90 prefix check included, so the control test shows what the override withholds.
 The stubs live only inside each test (`patch.dict(sys.modules)`), so no other test file in the same run sees them.
 
-Workers are shared by every site on the bench: the list and the count are not per site. Only `current_job_id` is.
-Synthetic data only.
+Workers are shared by every site on the bench and no tenant owns them: the list has no rows, the count is 0 and a
+real worker's name answers as a missing one. Synthetic data only.
 """
 from __future__ import annotations
 
@@ -20,6 +20,17 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from werkzeug.exceptions import NotFound
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+
+from change_engine.api import route_guard
+from change_engine.tests.live_sec_004_bench_attacks import (
+    sec021_worker_by_id_routes,
+    sec021_worker_count_routes,
+    sec021_worker_list_routes,
+)
 
 ENGINE_PKG = Path(__file__).resolve().parents[1]
 CONTROLLER = "change_engine.rq_worker_controller"
@@ -67,7 +78,11 @@ def _stub_modules(state):
         current_job = worker.get_current_job_id()
         if current_job and not current_job.startswith(frappe.local.site):  # upstream line 90, unchanged
             current_job = None
-        return frappe._dict(name=worker.name, worker_name=worker.name, pid=worker.pid, current_job_id=current_job)
+        return frappe._dict(  # the shared fields upstream lines 93-110 return, reduced to synthetic values
+            name=worker.name, worker_name=worker.name, pid=worker.pid, current_job_id=current_job,
+            status="busy" if worker.get_current_job_id() else "idle", queue_type="short",
+            failed_job_count=3, utilization_percent=40.0,
+        )
 
     class Document:
         def __init__(self, name):
@@ -117,51 +132,76 @@ def _controller(site=SITE, jobs=()):
 
 
 ALL_JOBS = (OWN, OWN_ODD, *TWINS, None)
-EXPECTED = {OWN: OWN, OWN_ODD: OWN_ODD, None: None, **dict.fromkeys(TWINS)}
 
 
-class WorkerListScopeTests(unittest.TestCase):
-    def test_upstream_shows_the_prefix_twins_running_jobs(self):
-        """Control: the stub repeats the pinned leak, so the tests below would catch its return."""
+def _health_report_summary(workers):
+    """System Health Report `fetch_background_jobs` lines 165-179 at the pin: it sums and divides over the rows."""
+    summary = {}
+    for worker in workers:
+        summary.setdefault(worker.queue_type, []).append(worker)
+    return len(workers), [
+        (queue_type, len(rows), sum(w.failed_job_count for w in rows), sum(w.utilization_percent for w in rows) / len(rows))
+        for queue_type, rows in summary.items()
+    ]
+
+
+class UpstreamControlTests(unittest.TestCase):
+    def test_upstream_shows_shared_worker_data_and_the_twins_running_jobs(self):
+        """Control: the stub repeats the pinned upstream, so the tests below would catch any of it coming back."""
         with _controller(jobs=ALL_JOBS) as (_, upstream, _state):
-            shown = {row.current_job_id for row in upstream.get_list({})}
-        self.assertLessEqual(set(TWINS), shown)
+            rows = upstream.get_list({})
+            self.assertLessEqual(set(TWINS), {row.current_job_id for row in rows})  # line 90's prefix leak
+            self.assertEqual({row.status for row in rows}, {"busy", "idle"})
+            self.assertTrue(all(row.pid and row.name for row in rows))
+            self.assertEqual(upstream.get_count({}), len(ALL_JOBS) + 1)  # bench-wide, the pid-less worker included
+            self.assertEqual(upstream("w0").current_job_id, OWN)
 
-    def test_list_shows_only_this_sites_running_jobs(self):
-        with _controller(jobs=ALL_JOBS) as (module, _, _state):
-            rows = module.SiteScopedRQWorker.get_list({})
-        self.assertEqual([row.current_job_id for row in rows], [EXPECTED[job] for job in ALL_JOBS])
 
-    def test_list_keeps_every_worker_and_upstream_paging(self):
-        """Workers are shared by every site: none is dropped, only the foreign running job id is blanked."""
-        with _controller(jobs=ALL_JOBS) as (module, upstream, _state):
-            ours = module.SiteScopedRQWorker.get_list({"start": 1, "page_length": 3})
-            theirs = upstream.get_list({"start": 1, "page_length": 3})
-            self.assertEqual([row.name for row in ours], [row.name for row in theirs])
-            self.assertEqual(module.SiteScopedRQWorker.get_count({}), upstream.get_count({}))
+class WithheldTests(unittest.TestCase):
+    def test_list_has_no_rows_on_any_page(self):
+        for args in ({}, {"start": 1, "page_length": 3}, {"start": 0, "page_length": 0}):
+            with self.subTest(args=args), _controller(jobs=ALL_JOBS) as (module, _, state):
+                self.assertEqual(module.SiteScopedRQWorker.get_list(args), [])
+                self.assertEqual(state["upstream_reads"], 0)
 
-    def test_single_read_shows_only_this_sites_running_job(self):
-        with _controller(jobs=ALL_JOBS) as (module, _, _state):
-            for i, job in enumerate(ALL_JOBS):
-                with self.subTest(job=job):
-                    self.assertEqual(module.SiteScopedRQWorker(f"w{i}").current_job_id, EXPECTED[job])
+    def test_count_is_zero(self):
+        for jobs in ((), (None,), ALL_JOBS):
+            with self.subTest(jobs=jobs), _controller(jobs=jobs) as (module, _, state):
+                self.assertEqual(module.SiteScopedRQWorker.get_count({}), 0)
+                self.assertEqual(state["upstream_reads"], 0)
 
-    def test_single_read_of_a_missing_worker_stays_not_found(self):
-        with _controller(jobs=(OWN,)) as (module, _, _state):
+    def test_a_real_worker_answers_as_a_missing_one(self):
+        """Busy with this site's job, with a twin's job, or idle: the same exception as a name that does not exist."""
+        with _controller(jobs=ALL_JOBS) as (module, _, state):
             frappe = sys.modules["frappe"]
-            with self.assertRaises(frappe.DoesNotExistError):
-                module.SiteScopedRQWorker("no-such-worker")
+            answers = {}
+            for name in [f"w{i}" for i in range(len(ALL_JOBS))] + ["starting", "no-such-worker"]:
+                with self.subTest(worker=name), self.assertRaises(frappe.DoesNotExistError) as caught:
+                    module.SiteScopedRQWorker(name)
+                answers[name] = (type(caught.exception), caught.exception.args)
+            self.assertEqual(len(set(answers.values())), 1, answers)
+            self.assertEqual(state["upstream_reads"], 0)
 
-    def test_shorter_site_never_sees_the_longer_twins_job(self):
-        """Both directions of the `x` / `x.sa` pair: site `a` must not see `a.sa::`, and `a.sa` still sees it."""
-        with _controller(site="a", jobs=(OWN,)) as (module, _, _state):
-            self.assertIsNone(module.SiteScopedRQWorker.get_list({})[0].current_job_id)
-            self.assertIsNone(module.SiteScopedRQWorker("w0").current_job_id)
+    def test_shorter_site_sees_nothing_of_the_longer_twins_running_job(self):
+        """Site `a` against a job of `a.sa` (upstream line 90 would show it), and `a.sa` against its own job."""
+        for site in ("a", SITE):
+            with self.subTest(site=site), _controller(site=site, jobs=(OWN,)) as (module, _, _state):
+                frappe = sys.modules["frappe"]
+                self.assertEqual(module.SiteScopedRQWorker.get_list({}), [])
+                self.assertEqual(module.SiteScopedRQWorker.get_count({}), 0)
+                with self.assertRaises(frappe.DoesNotExistError):
+                    module.SiteScopedRQWorker("w0")
+
+    def test_system_health_report_summary_still_runs(self):
+        """The report reads the list with `get_all`; with no rows it reports no workers and divides by nothing."""
+        with _controller(jobs=ALL_JOBS) as (module, upstream, _state):
+            self.assertEqual(_health_report_summary(module.SiteScopedRQWorker.get_list({})), (0, []))
+            self.assertEqual(_health_report_summary(upstream.get_list({}))[0], len(ALL_JOBS))  # control
 
 
 class FailClosedTests(unittest.TestCase):
     def test_unreadable_site_refuses_before_upstream_runs(self):
-        """No site, an empty or non-string one, or one with `:` refuses, with the worker busy or idle."""
+        """No site, an empty or non-string one, or one with `:` refuses on all three paths, busy or idle."""
         for site in UNREADABLE_SITES:
             for jobs in ((None,), (OWN, *TWINS)):
                 with self.subTest(site=site, jobs=jobs), _controller(site=site, jobs=jobs) as (module, _, state):
@@ -169,8 +209,36 @@ class FailClosedTests(unittest.TestCase):
                     with self.assertRaises(frappe.PermissionError):
                         module.SiteScopedRQWorker.get_list({})
                     with self.assertRaises(frappe.PermissionError):
+                        module.SiteScopedRQWorker.get_count({})
+                    with self.assertRaises(frappe.PermissionError):
                         module.SiteScopedRQWorker("w0")
                     self.assertEqual(state["upstream_reads"], 0)
+
+
+class GuardOnTests(unittest.TestCase):
+    """Guard-on pair of the live guard-off routes: the real ERP-020 request hook, offline (no engine serves it here)."""
+
+    TOKEN = "t" * 48
+
+    def _through_the_guard(self, path, token):
+        """None when the guard lets the GET through, else its (status, body)."""
+        request = Request(EnvironBuilder(path=path, headers={route_guard.TOKEN_HEADER: token} if token else {}).get_environ())
+        frappe = mock.Mock(local=types.SimpleNamespace(request=request), form_dict=request.args.to_dict())
+        env = {route_guard.TOKEN_ENV: self.TOKEN}
+        with mock.patch.object(route_guard, "frappe", frappe), mock.patch.dict("os.environ", env):
+            try:
+                route_guard.enforce_internal_only()
+            except NotFound as refusal:
+                return refusal.response.status_code, refusal.response.get_data()
+        return None
+
+    def test_every_worker_route_gets_the_guards_plain_404(self):
+        self.assertIsNone(self._through_the_guard("/api/resource/Customer", self.TOKEN))  # control: guard lets it through
+        routes = sec021_worker_list_routes() + sec021_worker_count_routes() + sec021_worker_by_id_routes("w0")
+        for label, path in routes:
+            for token in (self.TOKEN, None):
+                with self.subTest(route=label, gateway_token=bool(token)):
+                    self.assertEqual(self._through_the_guard(path, token), (404, b"Not Found"))
 
 
 class HookTests(unittest.TestCase):
@@ -185,11 +253,14 @@ class HookTests(unittest.TestCase):
         with _controller() as (module, upstream, _state):
             self.assertTrue(issubclass(getattr(module, target.rsplit(".", 1)[1]), upstream))
 
-    def test_override_wraps_both_upstream_read_paths(self):
-        """Upstream list and single read both call `serialize_worker`; both must be overridden."""
+    def test_override_replaces_all_three_upstream_read_paths(self):
+        """By id, list and count (upstream lines 39-66) are each replaced; none calls back into upstream."""
         tree = ast.parse((ENGINE_PKG / "rq_worker_controller.py").read_text(encoding="utf-8"))
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SiteScopedRQWorker")
-        self.assertEqual({n.name for n in cls.body if isinstance(n, ast.FunctionDef)}, {"load_from_db", "get_list"})
+        methods = [n for n in cls.body if isinstance(n, ast.FunctionDef)]
+        self.assertEqual({n.name for n in methods}, {"load_from_db", "get_list", "get_count"})
+        names = {node.id for m in methods for node in ast.walk(m) if isinstance(node, ast.Name)}
+        self.assertFalse(names & {"super", "RQWorker", "get_workers", "serialize_worker"}, names)
 
 
 if __name__ == "__main__":

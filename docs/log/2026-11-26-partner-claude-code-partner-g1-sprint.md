@@ -1150,3 +1150,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 13:31Z c194: #857 (SEC-021) round 1 posted at 00f60e6f (Claude Sonnet 5.5: no Blocker or High, 1 Medium, 6 Low; RULES 42 PASS); live three-site run 50492135947 green on this head; description corrected; Eldon asked for review and line-by-line (comment 7867963110). Its Low findings stay with the open SEC-021 row.
 - 13:31Z c194: #855 (CMP-025) round 1 posted at 9e079677 (Claude Sonnet 5.5: 8 Low only; RULES 42 PASS). Fix round 1 brief written; c195 dispatches it (Claude Opus 5.5, same worktree).
 - 13:32Z c194: coordinator 194 retires at the soft limit (221k) and launches coordinator 195 (start 67 of 73).
+- 13:32Z c195: coordinator 195 started (start 67 of 73). #855 (CMP-025) fix round 1 dispatched (Claude Opus 5.5).
+- 13:36Z c195: #854 (CMP-042) round-2 fix-check posted at 84689bb3 (Claude Sonnet 5.5: M1, L1, L3, L4 fixed; L2 moves to the CMP-043 row; RULES 42 PASS; review 6423951329). Eldon asked for review and line-by-line (comment 7868104123).
+- 13:38Z c195: #858 (ERP-019) fix round 1 committed as e32e5a4f (no Hijri date on the tax invoice before 1365 AH); round-2 fix-check dispatched (Claude Sonnet 5.5, round-1 model).
+- 13:40Z c195: the local bench run (thread 62f262d5) reported that a user with only Accounts User cannot create a Sales Invoice: `policy_enforcer.py` treats the exchange rate of a new document as changed. Confirmed by reading the code, not rerun; no existing row or PR found. Asked the partner where to fix it; nothing started.

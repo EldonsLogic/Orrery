@@ -1373,11 +1373,12 @@
         "deny": "Denied"
       },
       "actions": {
-        "support.request": "Access requested",
-        "support.approve": "Approval attempt",
-        "support.granted": "Access granted",
-        "support.revoke": "Access revoked",
-        "support.access": "Tenant access check"
+        "support_request": "Access requested",
+        "support_approve": "Approval attempt",
+        "support_granted": "Access granted",
+        "support_revoke": "Access revoked",
+        "support_access": "Tenant access check",
+        "unknown": "Other action ({code})"
       }
     },
     "viewAudit": {

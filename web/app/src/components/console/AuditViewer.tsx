@@ -12,6 +12,9 @@ import { useViewAudit } from './useViewAudit';
 import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
+// Recorded action codes with a label. Message keys use `_`: next-intl reads a dot as nesting.
+const LABELLED = new Set(['support.request', 'support.approve', 'support.granted', 'support.revoke', 'support.access']);
+
 /** Grant and access events, read only. Support sees its own entries; wider roles see all. */
 export function AuditViewer() {
   const t = useTranslations('console.audit');
@@ -31,6 +34,8 @@ export function AuditViewer() {
         {label(v)}
       </option>
     ));
+  const actionLabel = (code: string) =>
+    LABELLED.has(code) ? t(`actions.${code.replace('.', '_')}`) : t('actions.unknown', { code });
   const tenantName = (id: string) => data.tenants.find((x) => x.tenantId === id)?.name ?? id;
   return (
     <section className={styles.page} aria-labelledby="audit-h">
@@ -49,7 +54,7 @@ export function AuditViewer() {
         </Select>
         <Select label={t('action')} value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="">{t('any')}</option>
-          {opts(distinct(visible.map((e) => e.action)), (v) => t(`actions.${v}`))}
+          {opts(distinct(visible.map((e) => e.action)), actionLabel)}
         </Select>
       </div>
       <div className={styles.tableWrap}>
@@ -61,7 +66,7 @@ export function AuditViewer() {
           empty={t('empty')}
           columns={[
             { key: 'at', header: t('col.at'), rowHeader: true, render: (e) => <bdi dir="ltr" className={styles.countdown}>{formatUtc(e.at)}</bdi> },
-            { key: 'action', header: t('col.action'), render: (e) => t(`actions.${e.action}`) },
+            { key: 'action', header: t('col.action'), render: (e) => actionLabel(e.action) },
             { key: 'decision', header: t('col.decision'), render: (e) => <Badge tone={e.decision === 'allow' ? 'success' : 'danger'}>{t(`decision.${e.decision}`)}</Badge> },
             { key: 'actor', header: t('col.actor'), render: (e) => <bdi dir="ltr" className={styles.mono}>{e.subject ?? '-'}</bdi> },
             { key: 'tenant', header: t('col.tenant'), render: (e) => (e.tenant ? <LangText text={tenantName(e.tenant)} /> : '-') },

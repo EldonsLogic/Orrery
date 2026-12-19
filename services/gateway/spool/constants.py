@@ -16,6 +16,9 @@ FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
+STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
+STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
+MARKER_RETRY_SECONDS = 5.0  # 6.5
 STREAMS = frozenset(FILE_NAMES)
 
 # Section 1 (P): pragmas set on every open, each read back. Value set, value expected on read-back.
@@ -42,6 +45,7 @@ CHAIN_ZERO = bytes(CHAIN_BYTES)
 K_CHAIN_LABEL = b"seshna.spool.chain.v1"
 K_MAC_LABEL = b"seshna.spool.rowmac.v1"
 OPEN_ROW_MAC_TAG = "open"
+SOURCE_MAC_TAG = "source"  # provisional: the spec names no key or tag for the source digest of section 3
 # Q-634: the field of a `key_rotation` body naming the new key. TX7 is slice 2; recovery step 4 reads it.
 KEY_ROTATION_NEW_KEY_FIELD = "new_key_id"
 
@@ -76,6 +80,14 @@ ORDINARY_FILE_UNITS = {  # R: 47,473; 7,424. The per-tenant share S_o equals S_w
 }
 BUFFER_RECORDS = 1024  # R: unflushed records per file, all tenants
 IN_FLIGHT_CAP = 8  # 5.4 (A8): write-through requests in flight per tenant, W and T together
+# Section 3 (P): TX12 per source (4 per 60 s, burst 4) and per file (8 per second, burst 8), the source table, the page
+# of unrecorded refusals, and the sources an aggregate names.
+SECURITY_SOURCE_BURST, SECURITY_SOURCE_INTERVAL_NS = 4, 60 * 10**9 // 4
+SECURITY_FILE_BURST, SECURITY_FILE_INTERVAL_NS = 8, 10**9 // 8
+SECURITY_SOURCE_TABLE = 4096
+UNRECORDED_PAGE_NS = 60 * 10**9
+AGGREGATE_SOURCES_MAX = 16
+AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
 VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | {path: 16 * 1024**2 for path in "GKS"}
 GUARD_REFRESH_SECONDS = 1.0

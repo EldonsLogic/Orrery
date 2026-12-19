@@ -170,7 +170,8 @@ class LimitTests(Case):
             s.close()
             self.raw().execute("UPDATE usage SET units = 1")  # recomputed at start, never trusted
             s = self.start()
-            self.assertEqual(self.usage(), {("t1", "write_through"): 6, ("*", "write_through"): 6})
+            self.assertEqual(self.usage(), {("t1", "write_through"): 6, ("*", "write_through"): 6,
+                                            ("t1", "band"): 1, ("*", "band"): 1})  # `close()` wrote the refusal above
             s.write_intent("a3", "t1", FIELDS)  # 9 units: exactly at the limit
             self.refused(s, "W", "tenant_limit", lambda: s.write_intent("a4", "t1", FIELDS))
 

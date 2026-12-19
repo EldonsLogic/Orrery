@@ -1,20 +1,21 @@
-"""PLT-028 slices 1, 2a, 2b-1 and 2b-2: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1, 2a and 2b-1 to 2b-3: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
 TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G, K
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
-mirror, the in-flight cap and the FIFO writer lock (`ledger.py`). Not built: the rest of 5 (X, the S buckets), the 60 s
-aggregate loop, TX5, TX10, TX11, the late file, recovery steps 5 and 7, the 4.8 markers and the store.
-This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
+mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
+(`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`). Not built: path X, TX5, TX10,
+TX11, the late file, recovery steps 5 and 7 and the store. This module is not wired into the edge gateway; the PLT-024
+in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import fcntl
-import json
 import os
 import sqlite3
 import threading
+import time
 from typing import Any, Callable, Mapping
 import urllib.parse
 import uuid
@@ -28,6 +29,7 @@ from .constants import (
 )
 
 from .admission import PhysicalGuard, admit
+from .aggregates import AggregateLoop
 from .buffer import BufferWrites
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, chain_next, open_row_mac
 from .ledger import FifoLock, Ledger
@@ -40,6 +42,8 @@ from .errors import (
     SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error,
 )
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
+from .security import SecurityBuckets, SecurityRefusals
+from .stops import WriteStops
 from .writes import SliceTwoWrites
 
 
@@ -58,7 +62,7 @@ def _present(path: str) -> bool:
     return True
 
 
-class SpoolFile(BufferWrites, SliceTwoWrites):
+class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -73,6 +77,13 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
         self._ledger = Ledger()
         self._flusher: threading.Thread | None = None
         self._stopping = False
+        self._buckets = SecurityBuckets()
+        self._source_key: bytes | None = None
+        self._unrecorded_paged_at: int | None = None
+        self._aggregated_at = time.monotonic()
+        self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
+        self._marker_tried_at = 0.0
+        self.guard_refusal: str | None = None  # condition 10: why path R, the strictest floor, is refused now
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
@@ -91,6 +102,7 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
         clock: Callable[[], str] = _utc_ms,
         pager: Callable[[str, str], None] | None = None,
         sqlite_version: tuple[int, ...] | None = None,
+        tenant_file: "SpoolFile | None" = None,
     ) -> "SpoolFile":
         if test_hook is not None and environment not in TEST_ENVIRONMENTS:
             raise SpoolStartRefused("test hooks are refused outside dev and test (ADR-0041 pattern)")
@@ -106,9 +118,11 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
         self.directory = os.fspath(directory)
         self.stream, self.instance_id = stream, instance_id
         self.path = os.path.join(self.directory, FILE_NAMES[stream])
-        self._guard = PhysicalGuard(self.path, stream)
+        # `preauth` only: the `tenant` file of this instance, whose open rows the volume floor must count (5.3).
+        self._guard = PhysicalGuard(self.path, stream, *([tenant_file.held_rows] if tenant_file is not None else []))
         self._ring = KeyRing(keys)
         self._hook, self._clock, self._pager = test_hook, clock, pager
+        self._window_start = clock()
         self._take_lock()  # step 1
         try:
             self._open()  # step 2 (and creation of a fresh file)
@@ -137,6 +151,7 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
         if _present(marker):
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
+        self._read_stop_markers()
         if self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME)):
             # The late file is slice 2; its presence means the last run failed closed (4.4 step 2, 7.4).
             self._fail_closed("late_file_present")
@@ -257,6 +272,7 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
         if result.status == VERIFY_FAILED:
             self._fail_closed(result.reason)
             return
+        self._ledger.unclosed = len(result.open_audit_ids)
         if result.status == VERIFY_KEY_MISSING:
             self.missing_keys = result.missing_keys
             self._set_state(STATE_KEY_MISSING, "key_missing:" + ",".join(result.missing_keys))
@@ -287,7 +303,8 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
                 if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
-        self._open_ids = ()
+        self._open_ids, self._ledger.unclosed = (), 0
+        self._source_key = self._ring.derived(self._head(self._conn)[2])[1]
         # Steps 5 and 7 (store comparison and reconcile) are slice 2: nothing is forwarded in slice 1.
         self._set_state(STATE_SERVING, "")
 
@@ -474,8 +491,14 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
             self._call_hook(f"{name}.after_commit")
             return result
 
-    def _admit(self, conn: sqlite3.Connection, path: str, tenant_id: str, audit_id: str | None = None) -> None:
-        admit(conn, path, self.stream, tenant_id, self._guard, self._ledger, audit_id)
+    def _admit(self, conn: sqlite3.Connection, path: str, tenant_id: str, audit_id: str | None = None,
+               source: str | None = None) -> None:
+        admit(conn, path, self.stream, tenant_id, self._guard, self._ledger, audit_id, source)
+
+    def held_rows(self) -> int:
+        """6.6: open rows, each holding the room of its outcome (4.3)."""
+        with self._ledger.mutex:
+            return self._ledger.held()
 
     def refusal_counts(self) -> dict[tuple[str, str, str], int]:
         """6.6: admission refusals since start, `(tenant, path, reason)`; in memory only, lost on a crash (5.2)."""
@@ -539,45 +562,13 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
             except sqlite3.Error:
                 pass
         if marker:
-            self._write_failed_marker(reason)
+            self._write_marker(FAILED_MARKER_SUFFIX, reason)
         self._page(state, reason)
         if buffer_page is not None:
             self._page(*buffer_page)
 
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
-
-    def _write_failed_marker(self, reason: str) -> None:
-        """`<name>.failed`: created exclusively, file and directory fsynced, reason and time only (section 1).
-
-        Any OSError on the way means the marker may not be durable: it pages `failed_marker_unwritten` and never
-        escapes (9 accepts a marker that could not be written; the 5 s retry of 6.5 is slice 2).
-        """
-        path = self.path + FAILED_MARKER_SUFFIX
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            return
-        except OSError as exc:
-            self._page("failed_marker_unwritten", f"{reason}: {exc}")
-            return
-        try:
-            try:
-                os.write(fd, json.dumps({"reason": reason, "time": self._clock()}).encode("utf-8"))
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            dfd = os.open(self.directory, os.O_RDONLY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-        except OSError as exc:
-            self._page("failed_marker_unwritten", f"{reason}: {exc}")
-
-    @property
-    def ready(self) -> bool:
-        return self.state == STATE_SERVING
 
     def local_snapshot(self):
         """6.2, on the writer connection (the read connection is slice 2)."""
@@ -621,9 +612,12 @@ class SpoolFile(BufferWrites, SliceTwoWrites):
                     self.state = STATE_CLOSED
                 lost = len(self._ledger.buffer) if self._lock_fd is not None else 0  # counted by the first close only
                 self.audit_drop_count += lost
+                counts = (self._ledger.refused - self._ledger.written).total() if self._lock_fd is not None else 0
             self._lock_fd = None
         if lost:
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were never written")
+        if counts:
+            self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
 
 
 def _classify(exc: BaseException) -> str:

@@ -57,3 +57,18 @@ Unknown.
 
 ## Next step
 Coordinator: commit, open the PR (Tier 3, tax document), get the different-model review, the RULES 42 review and Eldon's line-by-line record.
+
+## 2026-12-19: fix round 1 on PR #858 (Claude Opus 5.5, builder sub-agent, no commits)
+Findings from the round 1 review (Claude Sonnet 5.5). This replaces the open item above about the missing 1365 AH floor.
+
+- **Medium, fixed.** The tax invoice printed a Hijri date for 1343 to 1364 AH. It now omits the row before 1365 AH (Q-145), like the quote, purchase order and delivery note. The check and its one constant moved out of `branded_documents.py` into `_printable_hijri` in `bilingual_tax_invoice.py`; both callers use it and each keeps its own warning log. The Gregorian date still prints.
+- **Low, no code change (as briefed).** A numeric Hijri date copied from the page with Arabic digits carries invisible direction marks, and Hijri date entry refuses it. It fails closed, and the quote and purchase order already behave this way. Stated as a known limit in the PR.
+
+Tests: two new in `test_erp_016_branded_templates.py`, over both renderers, both modes and both digit systems. Before the floor (1945-12-04, 1930-05-05): the print equals the one with the row off, the Gregorian date is there, and one `calendar_range` warning without the date is logged. At and just above the floor (1945-12-05, 1945-12-06): the row prints.
+- `test_erp_016_branded_templates` 213 passed; `test_erp_037_review_lows` 28; `test_erp_007_bilingual_tax_invoice` 39, 1 skipped; `test_cmp_005_hijri_dates` 28, 1 skipped; `test_cmp_005_calendar` 3; `test_cmp_046_uae_tax_invoice` 66; `test_erp_017_branded_emails` 38; `test_erp_013_review_fixes` 81.
+- Red on the reviewed head (668385606): all 16 before-the-floor cases fail, nothing else. The at-the-floor test passes there too: it guards the boundary. Moving the floor to 1366 in a scratch copy fails it.
+- 432 renders compared with that head (plain and branded invoice as standard, simplified and neutral; quote, purchase order, delivery note; 8 dates from 1924 to 2077; row default, on, off; both digit systems): 400 identical. The other 32 are tax invoices dated before the floor that printed the row, and each now equals its row-off print.
+- Outside dev and test the branded invoice with the row on is still refused at every date tried, because of unreviewed Arabic labels. Before the floor the label it names is now `powered_by` instead of `hijri_month_names`.
+
+Not checked: PDF output, the real-bench suite, `check_lanes.py` (needs a commit range; CI runs it).
+Advisor: two calls (before the approach, before done).

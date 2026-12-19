@@ -1264,3 +1264,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #874 took in #870's head (14250117); 234 spool tests pass; Eldon asked for approval and the line-by-line record, after #870.
 - #876 opened (docs only, Tier 1): Q-901 records the partner's answer, review 1 governs where reviews 1 and 2 differ; Eldon still to agree.
 - PLT-028 part 4 (prune, late file, reconcile, step 7, leaving failed_closed) delegated to a Claude Opus 5.5 builder, first half only, in its own worktree.
+- #876 merged at df54146d (docs only, Tier 1, all checks green). #870 (0c9e2f10) and #874 (14250117) have all checks green and wait on Eldon.
+- 19:35Z: the part 4 builder stopped on an expired sign-in with its work uncommitted and untested; backup taken, a fresh Claude Opus 5.5 builder continues in the same worktree. Part 4 is now split into four PRs (2b-5 to 2b-8).

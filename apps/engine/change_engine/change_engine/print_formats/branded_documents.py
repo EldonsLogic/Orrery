@@ -36,6 +36,7 @@ from .bilingual_tax_invoice import (
     _is_uae_invoice,
     _is_uae_seller,
     _ltr,
+    _ltr_hijri,
     _render_party_card,
     _to_dec,
     prepare_tax_invoice_view,
@@ -506,12 +507,7 @@ def _hijri_rows(issue: str, locale: dict[str, Any] | None,
             raise
         _log.warning("Hijri date omitted from a commercial document print: %s", error.code)
         return []
-    value = localise_digits(hijri, number_system)
-    if number_system == "eastern_arabic":
-        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
-        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
-        value = value.replace("-", "\u200e-\u200e")
-    return [(_pair(label_key), _ltr(value))]
+    return [(_pair(label_key), _ltr_hijri(hijri, number_system))]
 
 
 @in_print_context

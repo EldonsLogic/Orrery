@@ -391,6 +391,19 @@ def _ltr(value: Any) -> str:
     return f'<bdi dir="ltr">{_esc(value)}</bdi>'
 
 
+def _ltr_hijri(hijri: str, number_system: str) -> str:
+    """A numeric Hijri date (ISO, Western digits) as printed: year, month, day in both digit systems.
+
+    The one direction handling for every document that prints a Hijri row (ERP-019).
+    """
+    value = localise_digits(hijri, number_system)
+    if number_system == "eastern_arabic":
+        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
+        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
+        value = value.replace("-", "\u200e-\u200e")
+    return _ltr(value)
+
+
 def _to_dec(val: Any, field_name: str) -> Decimal:
     if isinstance(val, Decimal):
         dec = val
@@ -816,7 +829,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
             ar_date = format_hijri(issue_date, language="ar", number_system=number_system)
             en_date = format_hijri(issue_date, language="en", number_system=number_system)
             hijri_html = (
-                _ltr(localise_digits(to_hijri(issue_date), number_system)) + '<br/>'
+                _ltr_hijri(to_hijri(issue_date), number_system) + '<br/>'
                 f'<bdi dir="rtl" lang="ar" data-review-status="{ar_date.review_status}" '
                 f'data-calendar-source="{ar_date.source}">{_esc(ar_date.text)}</bdi><br/>'
                 f'<bdi dir="ltr" lang="en">{_esc(en_date.text)}</bdi>'

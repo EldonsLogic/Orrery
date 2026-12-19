@@ -273,7 +273,8 @@ class HijriPrintTest(unittest.TestCase):
         # The legal Gregorian issue date keeps Western digits; only the Hijri line is localised.
         self.assertIn("2024-09-18", rendered)
         self.assertNotIn("٢٠٢٤-٠٩-١٨", rendered)
-        self.assertIn("١٤٤٦-٠٣-١٥", rendered)
+        # Left-to-right marks keep year-month-day on the right-to-left page (ERP-019).
+        self.assertIn("١٤٤٦\u200e-\u200e٠٣\u200e-\u200e١٥", rendered)
         self.assertIn("١٥ ربيع الأول ١٤٤٦", rendered)
         self.assertIn("١٥ Rabi&#x27; al-Awwal ١٤٤٦", rendered)
         self.assertIn('data-review-status="unreviewed"', rendered)

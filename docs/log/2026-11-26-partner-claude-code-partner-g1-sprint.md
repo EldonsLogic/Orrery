@@ -1206,3 +1206,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 14:57Z Asked the partner: raise the automatic restart cap from 73 to 83, or let the chain end. No answer yet.
 - 14:55Z #866 (INF-006) at ebd53c70: fix-check of the CI line posted (Claude Sonnet 5.5: PASS, RULES 42 PASS); Eldon asked for his review at the final head.
 - 14:57Z #815 (CMP-024) at abeb69ac: last fix round pushed with main merged in, fix-check posted (Claude Sonnet 5.5: PASS, 185 and 187 tests OK); Eldon asked for approval and line-by-line. CMP-025's owed edits wait for #815 and #854 to merge.
+- 15:04Z #864 (PLT-028) fix round 1 done (Claude Opus 5.5: 3 Medium and 3 Low fixed, 2 Low left as they are with reasons, 170 tests OK); commit and push running, round-2 fix-check running (Claude Sonnet 5.5). The part 2 builder was told about the new count reasons.
+- 15:08Z #853 (CE-SEC-021 slice 1) merged at head 77a32622 under RULES 10: Eldon's approval and line-by-line record at that head, RULES 42 PASS, 6 of 6 required checks green. CE-SEC-016 is done. #854 (CMP-042) approved by Eldon at 6b866011; it waits for his line-by-line record.
+- 15:08Z #815's red image scan read: only flaws already in #866's waiver list; the scan passes on #866.

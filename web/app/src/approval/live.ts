@@ -3,7 +3,7 @@
 import { demoToken, type LiveServices } from '../lib/live';
 import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
 
-export type LiveReview = { status: 'loading' | 'incomplete' | 'error' } | { status: 'review'; view: ReviewModel };
+export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel };
 
 const SECTIONS = ['summary', 'cost', 'gaps', 'simulation'];
 const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] as const;
@@ -24,7 +24,10 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
       credentials: 'omit',
       redirect: 'error',
     });
-    const body = res.ok ? ((await res.json()) as { status?: unknown; view?: unknown }) : null;
+    const body = (await res.json().catch(() => null)) as { status?: unknown; view?: unknown; error?: { code?: unknown } } | null;
+    // the host's owner session ended (a long pause): only restarting the host helps
+    if (res.status === 401 && body?.error?.code === 'session_expired') return { status: 'expired' };
+    if (!res.ok) return { status: 'error' };
     if (body?.status === 'incomplete') return { status: 'incomplete' };
     if (body?.status !== 'review' || !reviewShape(body.view)) return { status: 'error' };
     return { status: 'review', view: body.view };
@@ -34,7 +37,7 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
 }
 
 const CODE = /^[0-9]{6,8}$/;
-const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked)$/;
+const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked|session_expired)$/;
 
 /**
  * The port for the live screen. `code()` is the one-time code the owner typed from their authenticator app: it goes in
@@ -44,6 +47,7 @@ export function livePort(live: LiveServices, code: () => string): ApprovalPort {
   return {
     decide: async (req): Promise<DecisionResult> => {
       const otp = code().trim();
+      if (otp === '') return { ok: false, code: 'code_missing' };
       if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
       try {
         const res = await fetch(`${live.url}/v1/discovery/decision`, {

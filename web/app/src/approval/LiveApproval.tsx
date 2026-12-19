@@ -20,8 +20,6 @@ class Drawn extends Component<{ fallback: ReactNode; children: ReactNode }, { fa
   }
 }
 
-/** The host turns every decision off until the owner has enrolled an authenticator app at its terminal (ADR-0133). */
-const readOnly = (v: ReviewModel) => v.history.length === 0 && v.decisions.every((d) => !d.allowed);
 const goLiveBlocked = (v: ReviewModel) => {
   const gaps = v.sections.find((s) => s.id === 'gaps');
   return gaps && gaps.id === 'gaps' && typeof gaps.blocksProductionKey === 'string' ? gaps.blocksProductionKey : null;
@@ -60,14 +58,12 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   const failed = <Alert tone="danger" title={t('title')}>{t('live.error')}</Alert>;
   if (state.status === 'review') {
     const blocked = goLiveBlocked(state.view);
-    const off = readOnly(state.view);
     const say = (key: string) => (t.has(messagePath(key)) ? t(messagePath(key)) : t('ui.unknownLabel'));
     return (
       <Drawn fallback={failed}>
         <div className={styles.route}>
-          {off ? <Alert tone="info" title={t('live.readOnlyTitle')}>{t('live.readOnly')}</Alert> : null}
           {blocked ? <Alert tone="warning" role="status" title={say(blocked)} /> : null}
-          {off ? null : (
+          {state.view.canDecide ? (
             <TextField
               id="oa-step-up-code"
               label={t('live.code')}
@@ -82,7 +78,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
                 setCode(e.target.value);
               }}
             />
-          )}
+          ) : null}
           <OwnerApprovalView view={state.view} port={port} />
         </div>
       </Drawn>

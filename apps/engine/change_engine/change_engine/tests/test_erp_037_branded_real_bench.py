@@ -121,6 +121,22 @@ def _as_env(value: str | None):
             os.environ["CHANGE_ENGINE_ENV"] = before
 
 
+@contextlib.contextmanager
+def _before_the_discount_rule(needed: bool):
+    """ERP-030 part 2 (ADR-0135): a provisioned site refuses a new discount on the total including VAT. An invoice that
+    carries one was posted before the rule, so the rule is off while such an invoice is made, and back on after."""
+    switch = ("update `tabChange Engine Policy` set active=%s where site_id=%s "
+              "and policy_id='DISCOUNT_BEFORE_VAT_SALES_INVOICE'")
+    try:
+        if needed:
+            frappe.db.sql(switch, (0, frappe.local.site))
+        yield
+    finally:
+        if needed:
+            frappe.db.sql(switch, (1, frappe.local.site))
+            frappe.db.commit()
+
+
 def _leaf(doctype: str) -> str:
     return frappe.get_all(doctype, filters={"is_group": 0}, pluck="name", order_by="name asc", limit=1)[0]
 
@@ -258,10 +274,11 @@ class TestErp037BrandedRealBench(_sec005_bench.RealBenchTestCase):
             "taxes": [{"charge_type": "On Net Total", "account_head": self._vat_account, "rate": 15,
                        "description": "VAT 15%"}],
         })
-        doc.insert(ignore_permissions=True)
-        self._created.append(("Sales Invoice", doc.name))
-        doc.submit()
-        frappe.db.commit()
+        with _before_the_discount_rule(doc.apply_discount_on == "Grand Total"):
+            doc.insert(ignore_permissions=True)
+            self._created.append(("Sales Invoice", doc.name))
+            doc.submit()
+            frappe.db.commit()
         return frappe.get_doc("Sales Invoice", doc.name)
 
     def _assert_clean(self, doc: str, kind: str) -> None:

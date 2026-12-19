@@ -153,7 +153,7 @@ const CSV = 'customer_name,phone,vat_number\nSample Trading Co,+966500000001,300
 
 const appScreens: Screen[] = [
   inShell('shell home', 'ul[aria-labelledby="kpi-title"]', <ShellHome />),
-  inShell('shell home without access', '[role="status"], [role="alert"]', <ShellHome />, { session: as() }),
+  inShell('shell home without access', 'section[aria-labelledby="home-title"] > h1 + [role="status"]', <ShellHome />, { session: as() }),
   inShell('shell loading', '[role="status"]', <p />, { session: { status: 'loading' } }),
   inShell('shell signed out', 'a[href="/login/"]', <p />, { session: { status: 'signedOut' } }),
   inShell('shell session error', '[role="alert"] button', <p />, { session: { status: 'error' } }),
@@ -163,7 +163,7 @@ const appScreens: Screen[] = [
   inShell('record list in shell', 'table tbody tr', <RecordListScreen entityId="sales_order" />),
   inShell('record form in shell', '#record-form input', <RecordFormScreen entityId="customer" recordId="CUST-001" />),
   plain('record list skeleton', '[aria-busy="true"]', <RecordListSkeleton />),
-  plain('record list with no matches', 'input[type="search"]', <RecordList data={fixtureData} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzzz' }} />),
+  plain('record list with no matches', '[role="search"] + div > p + p + button', <RecordList data={fixtureData} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzzz' }} />),
   plain('record list denied', '[role="alert"]', <RecordList data={fixtureData} entityId="sales_order" caller={{ roleIds: [] }} />),
   plain('record new', '#record-form input', <RecordFormScreen entityId="customer" />),
   plain('record document with lines', '#record-details', <RecordFormScreen entityId="sales_order" recordId="SO-00001" />),
@@ -182,12 +182,12 @@ const appScreens: Screen[] = [
   chat('chat answer with sources', 'ol[aria-live] a', say('open sales orders')),
   chat('chat confirmation', '[aria-live="polite"][aria-atomic="false"] button', say('change the order date', 'act')),
   chat('chat approval waiting', '[data-kind="approval"] a', say('send it for approval')),
-  chat('chat clarifying question', '[aria-live="polite"][aria-atomic="false"] > *', say('ab')),
+  chat('chat clarifying question', '[aria-live="polite"][aria-atomic="false"] > [role="note"]', say('ab')),
   chat('chat error', '[role="alert"]', say('hello there'), () => [{ type: 'run_error', code: 'network' }]),
   plain('blueprint owner', '#bp-price table', <BlueprintView />),
   plain('blueprint approval step', '#bp-decision fieldset input', <BlueprintView />, { steps: () => click('#bp-decision button') }),
   plain('blueprint department view', '#bp-roles', <BlueprintView />, { session: as('sales_rep') }),
-  plain('blueprint without access', '[role="status"], [role="alert"]', <BlueprintView />, { session: as('nobody') }),
+  plain('blueprint without access', 'section[aria-labelledby="bp-title"] > h1 + [role="status"]', <BlueprintView />, { session: as('nobody') }),
   reports('report table', 'table tbody tr'),
   reports('report dashboard', 'section ul h3', { steps: () => click('nav li:nth-child(2) button') }),
   reports('reports none visible', '[role="status"], [role="alert"]', {}, () => fakePort([])),
@@ -217,7 +217,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       if (locale === 'ar') expect(arabic).toBeGreaterThan(10);
       else expect(latin).toBeGreaterThan(arabic);
       const res = await audit();
-      expect(res.passes.length).toBeGreaterThan(0);
+      expect(res.passes.length).toBeGreaterThan(3);
       expect(listed(res)).toEqual([]);
     } finally {
       act(() => root.unmount());

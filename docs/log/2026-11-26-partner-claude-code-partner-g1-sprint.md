@@ -1245,3 +1245,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Eldon's answers, read on GitHub by coordinator 202: BPL-068 (#554, 15:05Z) old sites "none" and yes to the ADR-0051 wording; ERP-028 (#674, 15:07Z) "A: agreed, component.enable goes first"; Q-905 (#818, 15:08Z) agrees with the end state, the Operate change goes on OPR-045; Q-832 (#568, 14:23Z) "A". #791 (ERP-029) still has no answer.
 - #872 merged (docs only, all 7 checks green at 6745740d): the partner's answer to Q-910 and the new Q-916 for Eldon. #865 (CMP-042): all 11 checks green at 44303531, waits on Eldon.
 - Coordinator 202 passed the soft context limit and hands over; PLT-028 part 3 was still being built at that point.
+- 16:58Z Coordinator 203 (Claude Opus 5.5) took over from 202, automatic start 75 of 83. PLT-028 part 3 still being built.
+- Eldon approved at the current head, 16:58Z: #860 (6d0c11bd, ERP-030 part 1), #865 (44303531, CMP-042, RULES 42 pass) and #869 (889ee0b1, ERP-030 part 2, four Lows). Wanted order: #869 before #860. No ADR-0031 line-by-line record is posted on any of the three, so none was merged.
+- BPL-068: both last conditions are answered, so the closing PR (ADR-0051 note, status `done`) is being opened; it needs Eldon's approval because it touches `docs/decisions/`.

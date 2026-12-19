@@ -9,8 +9,9 @@ Plan IDs: GOV-100
 Found why the `Merge bookkeeping` workflow ends in `startup_failure`: GitHub blocks `pull_request_target` in public repositories by default. The run page annotation says so, and the repo has no Actions policy (`GET /repos/EldonsLogic/Orrery/actions/policies` returned 0, read 2026-12-19). The fix is a repo setting that only Eldon can change.
 
 ## Findings
-- Every listed run since 2026-12-09 after 17:59 UTC is `startup_failure` (no runs listed 12-14 and 12-15).
-- The last `failure` runs before that carry the annotation that the job was not started because of a billing or spending limit problem.
+- Every run sampled since 2026-12-09 after 17:59 UTC is `startup_failure` (no runs listed 12-14 and 12-15).
+- The one earlier `failure` run checked (48368392338) was not started because of a billing or spending limit problem.
+- The checker run locally against PR heads 863, 870, 874, 877 and 878 executes and reports results.
 - Source: https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target (accessed 2026-12-19); policy schema: https://docs.github.com/en/rest/actions/policies (accessed 2026-12-19).
 
 ## Founder action (Eldon)

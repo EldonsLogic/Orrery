@@ -20,7 +20,7 @@ Web client fixes for the open findings of the PR #738 review (M1 to M4, L2, L4).
 
 ## Checks
 - vitest 91 files, 1611 tests pass; script tests 268 pass; typecheck and lint pass. No browser run; app build not run.
-- The new tests failed before the fix; the person, role and session version tests each fail with that field removed from the reset key.
+- Seven new tests failed before the fix; the person, role set and session version tests each fail with that field removed from the reset key.
 
 ## Not done
 - `NEXT_PUBLIC_LIVE_UPDATES` is absent from the deploy guard `LIVE_VARS` in web/app/next.config.mjs (a shared file, outside this change).
@@ -30,3 +30,7 @@ Unknown.
 
 ## Next step
 OPR-027: the service-side items on the row; add the flag to the deploy guard; wire screens to their ports.
+
+## Before the flag goes on
+- A retry after `permission_denied` connects with no cursor, so items already read come back as unread. Refreshing the token before it expires belongs to the live wiring.
+- A permanent failure (404 while the route is off, 400, 429) is retried every 60 s per tab, and `Retry-After` is ignored.

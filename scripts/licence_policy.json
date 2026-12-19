@@ -48,6 +48,7 @@
     "rfc3339-validator": {"licence": "MIT", "versions": ["0.1.4"]},
     "pip-audit": {"licence": "Apache-2.0", "versions": ["2.9.0"]},
     "fastapi": {"licence": "MIT", "versions": []},
+    "cryptography": {"licence": "Apache-2.0 OR BSD-3-Clause", "versions": ["51.0.1"]},
     "httpx": {"licence": "BSD-3-Clause", "versions": []}
   }
 }

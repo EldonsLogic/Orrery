@@ -28,3 +28,10 @@ Unknown.
 
 ## Next step
 - CMP-054 still lists the scheduler-side permanent mapping (was CMP-062); it can be ticked off there once this merges. The rest of CMP-047 (authoritative answer per forward request id, `fromVersion` compare-and-set on `check_upgrade`, `pin_changed` event) stays open.
+
+## Review round 1 (PR #843, CHANGES)
+- High 1 fixed: a refusal on a same-id retry of a `moving` or `unknown` record keeps it `unknown`, so a roll-back reads the pin (test: lost answer after landing, retry refused, roll-back moves the tenant back).
+- High 2 fixed: only `ROLLBACK_BLOCKING_CODES` (today `target_not_allowed`) refused permanently end a roll-back tenant `rollback_blocked`; caller, approval, input, request and unknown codes hold `rollback_failed` with `refusalCode` and a release retries (tests use the real registry's refusal shape).
+- Medium fixed: forward refusals, permanent or not, are retried after a release again (ADR-0093 section 10 runbook); the flag and code stay on the record and the hold audit.
+- Doc fixed: README hold reason after the window closes (`cohort_incomplete`) and the fix-and-release wording.
+- Checks: packupgrade suite 244 passed (14 of the new or changed tests failed first).

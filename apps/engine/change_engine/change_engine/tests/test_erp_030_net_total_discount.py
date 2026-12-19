@@ -8,9 +8,13 @@ the site with the rule, as any provisioned site. Synthetic data only.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 try:
@@ -18,6 +22,7 @@ try:
 except ImportError:
     frappe = None
 
+from change_engine import hooks
 from change_engine.adapter import frappe_backend as backend_module
 from change_engine.adapter.frappe_backend import (
     SALES_DISCOUNT_RULES,
@@ -28,6 +33,7 @@ from change_engine.adapter.frappe_backend import (
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
 from change_engine.guarded_apply.policy_enforcer import RuntimePolicyViolation, evaluate_condition_expr
 from change_engine.guarded_apply.policy_expression import validate_condition
+from change_engine.patches import erp_030_net_total_discount as patch_module
 
 # Import modules, not classes: a TestCase class bound by name here would be collected again.
 from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
@@ -42,6 +48,8 @@ COPY = json.loads(backend_module._DISCOUNT_COPY_PATH.read_text(encoding="utf-8")
 ENGINE_WORDS = ("frappe", "erpnext", "doctype", FIELD, "grand total", "net total")
 # What the engine answers a refused save with; the live class checks both values on the bench.
 HTTP_STATUS, EXC_TYPE = 417, "RuntimePolicyViolation"
+PATCH = "change_engine.patches.erp_030_net_total_discount"
+PATCH_FAILED = "ERP-030: the rule 'sales discounts before VAT only' could not be set on "
 NEW_FIELD = {"fieldname": "custom_erp030_probe", "label": "Probe", "fieldtype": "Data"}
 SITE_STATE = {
     "state": "ready", "site_class": "sandbox", "engine_target": {"adapter": "change_engine", "versionSet": "set-example"},
@@ -120,6 +128,34 @@ class TestSalesDiscountRuleOffline(unittest.TestCase):
         self.sim.make_property_setter = lambda args: None if args["property"] == "default" else make_property_setter(args)
         with self.assertRaises(FrappeBackendError):
             self._provision()
+
+    def test_a_missing_document_table_stops_before_anything_is_written(self) -> None:
+        site = self._provision()
+        site.rows["tabChange Engine Policy"].clear()
+        site.rows["tabProperty Setter"].clear()
+        self.sim.init(site="t-erp030.localhost")
+        site.table_columns.pop("tabDelivery Note")  # the third of the four: the first two must not be written either
+        with mock.patch.object(self.sim.db, "sql_ddl") as ddl, self.assertRaises(FrappeBackendError) as ctx:
+            backend_module.apply_sales_discount_rule(self.sim, "t-erp030.localhost")
+        self.assertIn("Delivery Note", str(ctx.exception.__cause__))
+        self.assertEqual((str(ctx.exception), ctx.exception.details), ("engine_unavailable", {}), "no engine detail")
+        ddl.assert_not_called()
+        self.assertEqual((site.rows["tabChange Engine Policy"], site.rows["tabProperty Setter"]), ({}, {}))
+
+    def test_installing_and_migrating_both_set_the_rule_and_a_migration_cannot_skip_it(self) -> None:
+        self.assertIn(f"{PATCH}.execute", hooks.after_install)
+        self.assertIn("change_engine.patches.erp_009_create_event_outbox.execute", hooks.after_install)
+        self.assertEqual(hooks.never_skip_patches, [PATCH])
+        lines = (backend_module.Path(hooks.__file__).parent / "patches.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(lines.index(PATCH), lines.index("[post_model_sync]"))
+
+    def test_the_patch_says_what_failed_where_and_why(self) -> None:
+        engine = SimpleNamespace(local=SimpleNamespace(site="t-erp030.localhost"),
+                                 db=SimpleNamespace(table_exists=lambda doctype: doctype != "Quotation"))
+        with mock.patch.dict(sys.modules, {"frappe": engine}), self.assertRaises(RuntimeError) as ctx:
+            patch_module.execute()
+        self.assertIn(f"{PATCH_FAILED}t-erp030.localhost.", str(ctx.exception))
+        self.assertIn("no table for Quotation", str(ctx.exception))
 
     def test_the_condition_refuses_a_real_discount_on_any_basis_but_net_total(self) -> None:
         none_given = ({}, {"discount_amount": 0.0}, {"discount_amount": None, "additional_discount_percentage": None},
@@ -358,6 +394,119 @@ class TestSalesDiscountRuleRealBench(_sec005_bench.RealBenchTestCase):
                 doc.apply_discount_on = NET
                 self.assertEqual(doc.save().submit().docstatus, 1)
         frappe.get_doc("Sales Order", order.name).save()  # a submitted order itself can still be updated
+
+    def test_a_credit_note_made_from_a_goods_return_of_an_old_delivery_is_refused(self) -> None:
+        """It names no original, so its own fields cannot tell it from a free-standing credit note with a new discount.
+        The credit note made from the invoice posts, with the amounts of the invoice."""
+        from erpnext.controllers.sales_and_purchase_return import make_return_doc
+        from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_invoice
+
+        def deliver_and_invoice():
+            delivery = self._doc("Delivery Note", discount_amount=10).insert().submit()
+            invoice = make_sales_invoice(delivery.name).insert().submit()
+            self.assertEqual(invoice.discount_amount, 10)
+            return delivery, invoice
+
+        def credit_note_from(goods_return):
+            credit = make_sales_invoice(goods_return.name)
+            credit.is_return = 1  # as the engine's own "Issue Credit Note" does
+            self.assertFalse(credit.return_against)
+            return credit
+
+        delivery, invoice = deliver_and_invoice()
+        self.assertEqual((delivery.apply_discount_on, invoice.apply_discount_on), (GRAND, GRAND))
+        # Before the rule the engine posts it: what is refused below is refused by the rule, not by the engine.
+        frappe.db.savepoint("erp030_before")
+        credit = credit_note_from(make_return_doc("Delivery Note", delivery.name).insert().submit()).insert().submit()
+        self.assertEqual((credit.docstatus, credit.apply_discount_on, credit.grand_total),
+                         (1, GRAND, -invoice.grand_total))
+        frappe.db.rollback(save_point="erp030_before")
+
+        self._apply_rule()
+        with_credit_note = make_return_doc("Delivery Note", delivery.name)
+        with_credit_note.issue_credit_note = 1
+        frappe.db.savepoint("erp030_auto")
+        with self.assertRaisesRegex(frappe.ValidationError, "Could not create Credit Note automatically"):
+            with_credit_note.insert().submit()
+        frappe.db.rollback(save_point="erp030_auto")
+
+        goods_return = make_return_doc("Delivery Note", delivery.name).insert().submit()  # the return itself posts
+        self._refused_and_undone(credit_note_from(goods_return).insert, "Sales Invoice")
+        free_standing = self._doc(**{FIELD: GRAND}, discount_amount=-10, is_return=1)
+        free_standing.items[0].qty = -3
+        self._refused_and_undone(free_standing.insert, "Sales Invoice")
+        credit = make_return_doc("Sales Invoice", invoice.name).insert().submit()
+        for field in ("net_total", "total_taxes_and_charges", "grand_total"):
+            self.assertEqual(credit.get(field), -invoice.get(field), field)
+
+        delivery, invoice = deliver_and_invoice()  # made under the rule: the engine's own way works
+        self.assertEqual(invoice.apply_discount_on, NET)
+        credit = credit_note_from(make_return_doc("Delivery Note", delivery.name).insert().submit()).insert().submit()
+        self.assertEqual((credit.docstatus, credit.grand_total), (1, -invoice.grand_total))
+
+    def test_amending_or_repeating_an_old_document_with_a_total_discount_is_refused(self) -> None:
+        invoice = self._old(discount_amount=10)
+        repeated = self._old(discount_amount=10)
+        # Off in the engine as shipped; a site that repeats invoices has switched it on.
+        frappe.make_property_setter({"doctype_or_field": "DocType", "doctype": "Sales Invoice",
+                                     "property": "allow_auto_repeat", "value": "1", "property_type": "Check"})
+        frappe.clear_cache(doctype="Sales Invoice")
+        auto_repeat = frappe.get_doc({"doctype": "Auto Repeat", "reference_doctype": "Sales Invoice",
+                                      "reference_document": repeated.name, "frequency": "Daily",
+                                      "start_date": frappe.utils.today()}).insert()
+        self.assertEqual(auto_repeat.make_new_document().apply_discount_on, GRAND, "before the rule it repeats")
+        self._apply_rule()
+        self.assertEqual(invoice.cancel().docstatus, 2)  # cancelling is not affected
+        for basis in (GRAND, NET):
+            amended = frappe.copy_doc(invoice)
+            amended.amended_from = invoice.name
+            if basis == GRAND:
+                self._refused_and_undone(amended.insert, "Sales Invoice")
+            else:
+                amended.apply_discount_on = NET
+                self.assertEqual(amended.insert().submit().docstatus, 1)
+        self._refused_and_undone(auto_repeat.make_new_document, "Sales Invoice")
+        count = frappe.db.count("Sales Invoice")
+        with mock.patch.object(type(auto_repeat), "notify_error_to_user"):  # an e-mail: the bench has no mail account
+            auto_repeat.create_documents()  # what the scheduler calls: it logs the refusal and, if the mail goes out, switches itself off
+        self.assertEqual((frappe.db.count("Sales Invoice"),
+                          frappe.db.get_value("Auto Repeat", auto_repeat.name, "disabled")), (count, 1))
+
+    def test_the_migration_patch_stops_on_a_failure_then_sets_the_rule_once(self) -> None:
+        """The engine's own patch runner on a site without the rule. It commits; the site ends with the rule."""
+        from frappe.modules import patch_handler
+
+        def run() -> None:
+            with contextlib.redirect_stdout(io.StringIO()):
+                patch_handler.run_all(skip_failing=True, patch_type=patch_handler.PatchType.post_model_sync)
+
+        def written():
+            return (frappe.db.sql("select count(*) from `tabChange Engine Policy Audit` where policy_id in %s",
+                                  (tuple(RULE_IDS.values()),)),
+                    frappe.db.sql("select name, value, creation, modified from `tabProperty Setter` where field_name = %s "
+                                  "and doc_type in %s order by name", (FIELD, tuple(RULE_IDS))),
+                    frappe.db.sql("select policy_id, revision, active, updated_at from `tabChange Engine Policy` "
+                                  "where policy_id in %s order by policy_id", (tuple(RULE_IDS.values()),)))
+
+        self.addCleanup(setattr, frappe.flags, "in_patch", frappe.flags.in_patch)
+        frappe.db.delete("Patch Log", {"patch": PATCH})
+        frappe.db.commit()
+        with mock.patch.object(backend_module.PolicyStore, "save_policy", side_effect=RuntimeError("store down")):
+            with self.assertRaises(RuntimeError) as ctx:  # although told to skip patches that fail
+                run()
+        self.assertIn(f"{PATCH_FAILED}{frappe.local.site}.", str(ctx.exception))
+        self.assertIn("store down", str(ctx.exception))
+        self.assertFalse(frappe.db.exists("Patch Log", {"patch": PATCH}), "it stays pending")
+        self.assertEqual(written()[1:], ((), ()), "nothing half-written")
+        run()
+        self._forget_cached_fields()
+        self.assertTrue(frappe.db.exists("Patch Log", {"patch": PATCH, "skipped": 0}))
+        first = written()
+        self.assertEqual((len(first[1]), len(first[2])), (4, 4))
+        self._refused_and_undone(self._doc(**{FIELD: GRAND}, discount_amount=10).insert, "Sales Invoice")
+        frappe.db.delete("Patch Log", {"patch": PATCH})
+        run()
+        self.assertEqual(written(), first, "a second run writes nothing")
 
     def test_data_import_and_the_cash_discount_are_refused_too(self) -> None:
         self._apply_rule()

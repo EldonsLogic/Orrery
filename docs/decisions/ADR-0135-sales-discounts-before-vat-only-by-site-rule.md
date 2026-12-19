@@ -32,6 +32,14 @@ The card proposed to remove the option "Grand Total" from the field. Tried on th
 - Through the gateway the user sees the general "invalid input" answer without the reason. The stored text in English and Arabic waits for a channel and for the native review.
 - Pricing rules, subscriptions and point-of-sale profiles that put a discount on the total produce invoices that are refused. Point-of-sale invoices themselves are not covered.
 
+## Note 2026-12-19: existing sites, and four points from Eldon's review of PR #869
+The decision above does not change.
+- Existing sites: the later change named in the decision is the migration patch `erp_030_net_total_discount`. It also runs when our app is installed, so sites made by the provisioning script have the rule from the start. A failure stops the migration, also when it is told to skip failing patches, and the patch stays pending. The column defaults may then already be changed: every new field on the four types is refused until a later migration succeeds.
+- The limit on credit notes is wider than stated above. The original may also have had a discount before VAT: its credit note can be switched to a discount on the total. The print check remains the guard.
+- A credit note made from a goods return names no original invoice, so the rule refuses it when the old delivery note had a discount on the total. If the return is told to issue its credit note itself, the whole return is refused. The rule cannot tell this credit note from a free-standing one with a new discount, so there is no exception. What works: post the return without that option, then make the credit note from the invoice.
+- Amending an old document with a discount on the total is refused until the discount is changed to before VAT. Cancelling it is not affected. Auto Repeat of such a document is refused too. With an outgoing mail account the engine logs the refusal and switches that repeat off. Without one, its notice by e-mail fails: the whole run is then undone, the other repeats of that run included, and the repeat stays on (the failing e-mail was seen on the bench, the undo is read from the engine's source).
+- A missing document table now stops the setup before anything is written. No product path or test makes a site without the accounting app. Only the development script can, with its `--apps` option (our app alone, or before the accounting app); both now stop at the install, on purpose.
+
 ## Alternatives rejected
 - Removing the option: see Context.
 - A built-in (Tier 0) guard: no site could switch it off, but it is code in the enforcer. It can replace the stored rule later.

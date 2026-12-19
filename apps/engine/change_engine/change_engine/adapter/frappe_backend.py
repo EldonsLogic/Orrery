@@ -170,7 +170,11 @@ _DISCOUNT_REFUSED = (
     "or additional_discount_percentage not in [None, 0, ''])"
 )
 # A credit note or goods return against an existing document repeats the discount that document was posted with. A stored
-# document carries the trimmed value, so only the exact old one is excepted.
+# document carries the trimmed value, so only the exact old one is excepted. The exception is wider than that: the rule
+# reads only the document it checks, never the original, so a credit note can also take a discount on the total when its
+# original had a discount before VAT, or none. The print check remains the guard there.
+# A credit note made from a goods return names no original (`return_against` is empty) and is refused with such a
+# discount: from its own fields it looks like a free-standing credit note with a new one.
 _DISCOUNT_REFUSED_UNLESS_RETURN = (
     f"{_DISCOUNT_REFUSED} and not "
     f"({_DISCOUNT_BASIS_FIELD} == 'Grand Total' and is_return == 1 and return_against not in [None, ''])"
@@ -191,8 +195,11 @@ def apply_sales_discount_rule(f: Any, site_name: str) -> None:
     Safe to run again: it writes only what is missing or different, and puts a changed or switched-off rule back.
     The caller commits. Any failure is raised, so a site is never reported ready without the rule.
     """
-    doctypes = [d for d in SALES_DISCOUNT_RULES if f.db.table_exists(d)]  # none without the accounting app
-    for doctype in doctypes:
+    missing = [d for d in SALES_DISCOUNT_RULES if not f.db.table_exists(d)]
+    if missing:  # before the first write. A site needs the accounting app, installed before this one.
+        raise FrappeBackendError("engine_unavailable", stage="execute") from LookupError(
+            f"no table for {', '.join(missing)}; the accounting app must be installed first")
+    for doctype in SALES_DISCOUNT_RULES:
         # First, because a table statement commits. The column's own default must follow the field's: otherwise the engine
         # changes it at the next added field, and the DDL gate refuses every new field on this type (storage_not_additive).
         column = f.db.sql(
@@ -207,7 +214,7 @@ def apply_sales_discount_rule(f: Any, site_name: str) -> None:
 
     copy = json.loads(_DISCOUNT_COPY_PATH.read_text(encoding="utf-8"))["strings"]["refusal"]
     store = PolicyStore(f)
-    for doctype in doctypes:
+    for doctype in SALES_DISCOUNT_RULES:
         def default() -> Any:
             return getattr(f.get_meta(doctype).get_field(_DISCOUNT_BASIS_FIELD), "default", None)
 
@@ -218,7 +225,8 @@ def apply_sales_discount_rule(f: Any, site_name: str) -> None:
             })
             f.clear_cache(doctype=doctype)
             if default() != _DISCOUNT_BASIS:
-                raise FrappeBackendError("engine_unavailable", stage="execute")
+                raise FrappeBackendError("engine_unavailable", stage="execute") from LookupError(
+                    f"the default of {doctype}.{_DISCOUNT_BASIS_FIELD} is still {default()!r}")
         wanted = {
             "policy_id": f"DISCOUNT_BEFORE_VAT_{doctype.upper().replace(' ', '_')}",
             "doctype": doctype,

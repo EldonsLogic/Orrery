@@ -742,7 +742,7 @@ def proof_2_reconciled_trading_transaction(
             ar_account=ar_acc,
         )
 
-        # Step 5: 10% Document Discount Variant (10 x 15.00 - 10% = 135.00)
+        # Step 5: 10% Document Discount Variant (10 x 15.00 - 10% = 135.00), before VAT: the only basis allowed (ADR-0135)
         so_disc = fr.get_doc(
             {
                 "doctype": "Sales Order",
@@ -753,7 +753,7 @@ def proof_2_reconciled_trading_transaction(
                 "currency": "SAR",
                 "selling_price_list": "Standard Selling",
                 "set_warehouse": wh_w1,
-                "apply_discount_on": "Grand Total",
+                "apply_discount_on": "Net Total",
                 "additional_discount_percentage": 10.0,
                 "items": [{"item_code": "ITEM-001", "qty": 10.0, "rate": 15.0, "warehouse": wh_w1}],
             }
@@ -771,7 +771,7 @@ def proof_2_reconciled_trading_transaction(
         si_disc.posting_time = "12:00:00"
         si_disc.set_posting_time = 1
         si_disc.update_stock = 0
-        si_disc.apply_discount_on = "Grand Total"
+        si_disc.apply_discount_on = "Net Total"
         si_disc.additional_discount_percentage = 10.0
         si_disc.insert(ignore_permissions=True)
         si_disc.submit()

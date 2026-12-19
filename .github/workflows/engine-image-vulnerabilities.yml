@@ -57,8 +57,9 @@ jobs:
         id: build
         run: |
           set -euo pipefail
+          base="$(jq -er .services.engine.build.args.ENGINE_BASE_IMAGE infra/dev/docker/engine-pins.json)"  # ERP-040
           for target in development headless; do
-            docker build --target "$target" --tag "engine-vuln-scan:$target" infra/dev/docker
+            docker build --build-arg "ENGINE_BASE_IMAGE=$base" --target "$target" --tag "engine-vuln-scan:$target" infra/dev/docker
           done
 
       # The scanner runs outside the checkout so that no scanner config file in the repo can narrow the scan.

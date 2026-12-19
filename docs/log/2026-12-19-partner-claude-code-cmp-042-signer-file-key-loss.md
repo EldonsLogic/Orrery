@@ -17,7 +17,7 @@ The last two parts of CMP-042: the signer file `trusted_signers.json` now ships,
 
 ## What was built
 - **Signer file.** It is in the shape `load_signers` already reads. The empty list is valid, so no person, e-mail, key or credential id is named or invented. With it, every record refuses `signoff_signer_unknown`, also in production with both assertions accepted. No verifier code changed.
-- **CMP39-T11.** The shared vectors' private key was discarded when they were made. The test loads that published version from files (trust file, signed index, bundle, signed record) through the real `Ed25519Verifier`, while every library call that makes or reads a private key raises. A second test shows what the load rests on: without the public key in the trust file it refuses `key_unknown`, and with the key marked revoked `key_revoked`.
+- **CMP39-T11.** The shared vectors' private key was discarded when they were made. The test loads that published version from files (trust file, signed index, bundle, signed record) through the real `Ed25519Verifier`, while the five usual calls that make or read a private key (`generate`, `from_private_bytes` and the PEM, DER and SSH loaders) raise. A second test shows what the load rests on: without the public key in the trust file it refuses `key_unknown`, and with the key marked revoked `key_revoked`.
 - **T08.** The refusal of a wrong `keyEnv` was tested for a record only; one index assertion is added.
 
 ## Tests and results
@@ -56,3 +56,8 @@ Unknown.
 
 ## Next step
 CMP-043, after #854 and this PR merge.
+
+## After round 1 (coordinator 200, Claude Opus 5.5)
+
+- #854 is merged, so `main` is merged in here and the PR now targets `main`. One conflict, in the plan rows CMP-042 to CMP-045: main's rows kept, with this PR's CMP-042 row (`done`).
+- Review L1: the T11 wording now names the five patched calls. L2: CMP-044 now names the events of CMP39-T02 and T43, including a refusal while reading the trust files. L3: CMP-043 now names the whole-store half of CMP39-T11.

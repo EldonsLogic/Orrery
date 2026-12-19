@@ -7,6 +7,7 @@ import { toolFor, usable } from '../../records/access';
 import { executable, summarizeChanges, type ActionModel } from '../../records/actions';
 import { buildActivity, buildLines, groupDigits, linkedName, splitTotals, type LinesModel, type TotalLine } from '../../records/detailModel';
 import { buildFormModel, type FormField } from '../../records/formModel';
+import { demoEntity } from '../../records/demoStore';
 import { pick } from '../../records/labels';
 import { submitAction, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
@@ -15,7 +16,7 @@ import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
 import styles from './Records.module.css';
 
-export type RecordFormProps = { data: RecordsData; entityId: string; caller: Caller; recordId?: string };
+export type RecordFormProps = { data: RecordsData; entityId: string; caller: Caller; recordId?: string; /** Workspace for the demo store (WEB-062). */ scope?: string };
 
 function Control({ f, value, onChange, t }: { f: FormField; value: string; onChange: (v: string) => void; t: (k: string) => string }) {
   const common = { label: f.label, required: f.required, disabled: f.readOnly, requiredMark: f.required ? t('required') : undefined };
@@ -93,7 +94,8 @@ function Totals({ totals, label }: { totals: ReadonlyArray<TotalLine>; label: st
   );
 }
 
-export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps) {
+export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFormProps) {
+  const td = useTranslations('records.demo');
   const t = useTranslations('records.form');
   const ta = useTranslations('records.actions');
   const locale = useLocale();
@@ -118,7 +120,7 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
   async function send(a: ActionModel) {
     setBusy(true);
     try {
-      setResult(await submitAction({ entityId, recordId, action: a, values }));
+      setResult(await submitAction({ entityId, recordId, action: a, values, scope }));
     } catch {
       setResult({ status: 'refused' });
     } finally {
@@ -126,6 +128,10 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
       setPending(null);
     }
   }
+  // A demo order takes one item and a quantity; its amounts are computed from the item's price.
+  const demoLine = !recordId && entityId === 'sales_order' && demoEntity(entityId);
+  const set = (id: string, v: string) => setValues({ ...values, [id]: v });
+  const created = !recordId && result?.status === 'saved_demo';
   const run = (a: ActionModel) => {
     if (!executable(a)) return; // needs approval: never executed here
     if (a.mode === 'confirm') setPending(a);
@@ -179,13 +185,20 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
         <div className={styles.headActions} role="group" aria-label={t('actionsLabel')}>
           {ordered.map(button)}
           {model.saveAction ? (
-            executable(model.saveAction) ? <Button type="submit" form="record-form" loading={busy}>{saveLabel}</Button> : button(model.saveAction)
+            executable(model.saveAction) ? <Button type="submit" form="record-form" loading={busy} disabled={created}>{saveLabel}</Button> : button(model.saveAction)
           ) : null}
         </div>
       </header>
 
       {model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
-      {result ? <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>{t(`result.${result.status}`)}</Alert> : null}
+      {result ? (
+        <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>
+          {t(`result.${result.status}`)}
+          {created && result.status === 'saved_demo' ? (
+            <> <a className={styles.cellLink} href={`/records/${entityId}/${result.recordId}/`}>{td('open', { id: result.recordId })}</a></>
+          ) : null}
+        </Alert>
+      ) : null}
 
       <div className={styles.detailGrid}>
         <div className={styles.detailMain}>
@@ -199,9 +212,19 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
                     <span className={styles.readValue}>{readValue(f)}</span>
                   </div>
                 ) : (
-                  <Control key={f.id} f={f} value={values[f.id] ?? ''} onChange={(v) => setValues({ ...values, [f.id]: v })} t={t} />
+                  <Control key={f.id} f={f} value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} t={t} />
                 ),
               )}
+              {demoLine ? (
+                <>
+                  <Select label={td('item')} required requiredMark={t('required')} value={values.demo_item ?? ''} onChange={(e) => set('demo_item', e.target.value)}>
+                    <option value="">{t('choose')}</option>
+                    {(data.rows.item ?? []).map((r) => <option key={r.id} value={r.id}>{`${r.id} - ${String(r.item_name)}`}</option>)}
+                  </Select>
+                  <TextField label={td('quantity')} name="demo_qty" type="number" numeric required requiredMark={t('required')} min={1} max={9999} step={1}
+                    value={values.demo_qty ?? ''} onChange={(e) => set('demo_qty', e.target.value)} />
+                </>
+              ) : null}
             </form>
           </Card>
           {lines.map((l, i) => (

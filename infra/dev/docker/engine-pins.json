@@ -1,7 +1,6 @@
 {
-  "x-about": "ERP-040: the one pin manifest of the dev engine stack. Compose takes the images under 'services' from here (extends), the Dockerfile reads the hrms pin, verify_dev_bench.py checks the running bench against it. The Dockerfile FROM line repeats base_image (the licence gate needs a literal; a test compares them). python and node are what base_image ships. frappe and erpnext ship without .git, so each 'tree' is the git tree id of 'commit' (git rev-parse <commit>^{tree}, from https://github.com/frappe/frappe and https://github.com/frappe/erpnext at the tag v<version>, accessed 2026-12-17; INF-006 moved the set to the v15.129.2 image). Change commit and tree together.",
+  "x-about": "ERP-040: the one pin manifest of the dev engine stack. Compose takes the images and the engine build argument under 'services' from here (extends), the Dockerfile builds FROM that argument, refuses a value that differs from this file and reads the hrms pin, the licence gate resolves the FROM here, verify_dev_bench.py checks the running bench against it. ENGINE_BASE_IMAGE is the base image; python and node are what it ships. frappe and erpnext ship without .git, so each 'tree' is the git tree id of 'commit' (git rev-parse <commit>^{tree}, from https://github.com/frappe/frappe and https://github.com/frappe/erpnext at the tag v<version>, accessed 2026-12-17; INF-006 moved the set to the v15.129.2 image). Change commit and tree together.",
   "x-pins": {
-    "base_image": "frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883",
     "apps": {
       "frappe": {
         "version": "15.131.0",
@@ -27,6 +26,13 @@
     }
   },
   "services": {
+    "engine": {
+      "build": {
+        "args": {
+          "ENGINE_BASE_IMAGE": "frappe/erpnext@sha256:b0f7ac10e470aa2450c8e6272773be5b35902d969f2bb6a8d9452f04c7d32883"
+        }
+      }
+    },
     "mariadb": {
       "image": "mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6"
     },

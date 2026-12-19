@@ -62,7 +62,8 @@ class ShippedSignerFileTests(VerifierCase):
 
 class KeyLossTests(VerifierCase):
     """CMP39-T11 (threat T07) for the verifier: the private half of the vectors' key was discarded when they were
-    made, so these are published versions whose key is lost. The whole store load is CMP-043's."""
+    made, so these are published versions whose key is lost. The five usual calls that make or read a private key
+    raise here; other library paths are not patched. The whole store load is CMP-043's."""
 
     def setUp(self) -> None:
         super().setUp()

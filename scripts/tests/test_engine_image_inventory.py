@@ -15,6 +15,7 @@ HELPER = ROOT / "scripts" / "engine_image_inventory.py"
 GATE = ROOT / "scripts" / "check_engine_image_licences.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "engine-image-licences.yml"
 BASE = "frappe/erpnext@sha256:abc"
+PINNED_BASE = "frappe/erpnext@sha256:" + "b" * 64
 
 REGISTER = """# Register
 
@@ -149,6 +150,15 @@ class ExtractionTests(Fixture):
         self.state["pullable"] = {BASE: self.state["images"].pop(BASE)}
         self.assertEqual(self.extract().returncode, 0)
 
+    def test_variable_base_is_read_from_the_manifest_beside_the_dockerfile(self):
+        self.dockerfile.write_text("ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE} AS bench\n", encoding="utf-8")
+        self.state["images"][PINNED_BASE] = ["sha:1"]
+        pins = {"services": {"engine": {"build": {"args": {"ENGINE_BASE_IMAGE": PINNED_BASE}}}}}
+        (self.temp / "engine-pins.json").write_text(json.dumps(pins), encoding="utf-8")
+        r = self.extract()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.out / "layers.txt").read_text().split(), [PINNED_BASE])
+
 
 class FailClosedTests(Fixture):
     def assert_fails(self, text):
@@ -182,6 +192,14 @@ class FailClosedTests(Fixture):
     def test_base_image_unavailable(self):
         del self.state["images"][BASE]
         self.assert_fails("pull denied")
+
+    def test_variable_base_without_a_manifest_beside_the_dockerfile(self):
+        self.dockerfile.write_text("ARG ENGINE_BASE_IMAGE\nFROM ${ENGINE_BASE_IMAGE}\n", encoding="utf-8")
+        self.assert_fails("cannot be read literally")
+
+    def test_default_hidden_by_a_lone_carriage_return(self):
+        self.dockerfile.write_bytes(f"FROM {BASE}\nARG A=1\rARG B=2\n".encode())
+        self.assert_fails("cannot be read literally")
 
     def test_variable_base_image(self):
         self.dockerfile.write_text("FROM ${BASE}\n", encoding="utf-8")

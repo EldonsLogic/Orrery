@@ -52,6 +52,27 @@ OPEN_ROW_UNITS = 2
 OPEN_ROW_RESERVED_UNITS = 1
 USAGE_TOTAL = "*"
 
+# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, G, K). Per stream, or
+# `tenant` only for W and T, which `preauth` never has.
+UNIT_BYTES = 8 * 1024
+FILE_CAP_BYTES = {"tenant": 512 * 1024**2, "preauth": 64 * 1024**2}  # 5.3 per-file cap; the units derive from it
+CAPACITY_UNITS = {stream: cap // UNIT_BYTES for stream, cap in FILE_CAP_BYTES.items()}  # U = 65,536; U_p = 8,192
+BAND_UNITS = {"tenant": CAPACITY_UNITS["tenant"] // 100, "preauth": 256}  # B = 655; path K may use all of it
+ROTATION_SLOT_UNITS = 16  # P: the last band units, for key rotation only
+AGGREGATE_BAND_UNITS = {stream: band - ROTATION_SLOT_UNITS for stream, band in BAND_UNITS.items()}  # G: 639, 240
+AGGREGATE_CAP = {"tenant": 8, "preauth": 64}  # A: unforwarded aggregates per tenant (or the platform)
+SECURITY_RESERVE_UNITS = 1024  # R_s of `tenant`; its own check (path S) is not built (Q-910, Q-911)
+TENANT_SHARE_UNITS = CAPACITY_UNITS["tenant"] // 5  # S_w = 13,107
+WRITE_HEADROOM_UNITS = 4096  # H_w: never used by path T
+INTENT_COST_UNITS = RECORD_UNITS + OPEN_ROW_UNITS  # W costs 3
+WRITE_FILE_UNITS = CAPACITY_UNITS["tenant"] - BAND_UNITS["tenant"] - SECURITY_RESERVE_UNITS  # W: 63,857
+WRITE_TENANT_UNITS = TENANT_SHARE_UNITS
+READ_FILE_UNITS = WRITE_FILE_UNITS - WRITE_HEADROOM_UNITS  # T: 59,761
+READ_TENANT_UNITS = TENANT_SHARE_UNITS - WRITE_HEADROOM_UNITS  # T: 9,011
+# Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
+VOLUME_FLOOR_BYTES = {"W": 64 * 1024**2, "T": 64 * 1024**2, "G": 16 * 1024**2, "K": 16 * 1024**2}
+GUARD_REFRESH_SECONDS = 1.0
+
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
 # Section 1 and D2: never written. `chain` is kept out of `body` (Q-634).

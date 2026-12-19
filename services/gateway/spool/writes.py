@@ -1,7 +1,8 @@
 """PLT-028 slice 2a: TX3, TX4, TX7 and TX12 (docs/specs/gateway-audit-spool.md revision 2.3, section 3 and 4.5).
 
-No 5.1 admission yet (W, T, G, K and S are slice 2b), as for TX1 in slice 1; nothing here is wired into the edge
-gateway. Each transaction runs through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
+Admission T, G and K (5.1, 5.3) runs first in TX3, TX4 and TX7; TX12 has none yet (S: Q-910, Q-911). Nothing here is
+wired into the edge gateway. Each transaction runs through `SpoolFile._transaction` (writer lock, epoch check,
+explicit `ROLLBACK`).
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ class SliceTwoWrites:
             raise RecordRefused("unknown_after_restart is written by recovery only")
 
         def tx3(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "T", tenant_id)
             rows.audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
@@ -43,9 +45,12 @@ class SliceTwoWrites:
             raise RecordRefused("the window start and end are required")
         record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)))
         record[AGGREGATE_COUNTS_FIELD] = rows.aggregate_counts(counts, tenant_id)
-        return self._transaction(
-            "tx4", lambda conn: self._append(conn, "aggregate", None, tenant_id, "band", record)
-        )
+
+        def tx4(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "G", tenant_id)
+            return self._append(conn, "aggregate", None, tenant_id, "band", record)
+
+        return self._transaction("tx4", tx4)
 
     def write_security_refusal(self, audit_id: str, tenant_id: str, code: str, fields: Mapping[str, Any]) -> int:
         """TX12: commit one `security` record before the refusal is sent (3, N5, A11). Returns its `seq`.
@@ -70,9 +75,10 @@ class SliceTwoWrites:
         """TX7 (4.5): a `key_rotation` record under the old key naming the new one, then `active_key_id = new`.
 
         Refused with nothing written, the file still serving, if the new key id is invalid, is already active, was
-        used before in this file (4.5 "a new key_id"; #814 item 4) or does not load. The new key is loaded fresh from
-        the provider, not the ring cache, before the writer lock is taken, so a slow secret store never holds up
-        writes (#814 L6). Rows under the old key keep verifying: the ring drops only a key with no committed row.
+        used before in this file (4.5 "a new key_id"; #814 item 4), does not load, or is over admission K (retry, 4.5).
+        The new key is loaded fresh from the provider, not the ring cache, before the writer lock is taken, so a slow
+        secret store never holds up writes (#814 L6). Rows under the old key keep verifying: the ring
+        drops only a key with no committed row.
         """
         if not key_id_ok(new_key_id):
             raise RecordRefused("the new key id is empty, not text or too long")
@@ -85,6 +91,7 @@ class SliceTwoWrites:
 
         def tx7(conn: sqlite3.Connection) -> int:
             nonlocal installed
+            self._admit(conn, "K", "")
             if new_key_id == self._head(conn)[2]:
                 raise RecordRefused("the new key is already active")
             if self._key_used(conn, new_key_id):

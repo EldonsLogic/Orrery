@@ -1,13 +1,14 @@
-"""PLT-028 slices 1 and 2a: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1, 2a and 2b-1: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
-TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`). Not built (slice 2b or later): admission
-and limits (5), the buffer and TX9, TX5, TX10, TX11, the late file, recovery steps 5 and 7, the 4.8 markers and the
-store.
+TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G and K
+and the 5.3 guard (`admission.py`). Not built: the rest of 5 (R, S, X, the in-flight cap), the buffer and
+TX9, TX5, TX10, TX11, the late file, recovery steps 5 and 7, the 4.8 markers and the store.
 This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -26,6 +27,7 @@ from .constants import (
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
 )
 
+from .admission import PhysicalGuard, admit
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, chain_next, open_row_mac
 from .recovery import (
     VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
@@ -71,6 +73,7 @@ class SpoolFile(SliceTwoWrites):
         self._writer_lock = threading.Lock()
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
+        self._refused: Counter[tuple[str, str, str]] = Counter()
 
     # ------------------------------------------------------------------ start
     @classmethod
@@ -101,6 +104,7 @@ class SpoolFile(SliceTwoWrites):
         self.directory = os.fspath(directory)
         self.stream, self.instance_id = stream, instance_id
         self.path = os.path.join(self.directory, FILE_NAMES[stream])
+        self._guard = PhysicalGuard(self.path, stream)
         self._ring = KeyRing(keys)
         self._hook, self._clock, self._pager = test_hook, clock, pager
         self._take_lock()  # step 1
@@ -295,12 +299,14 @@ class SpoolFile(SliceTwoWrites):
     def write_intent(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any]) -> int:
         """TX1: commit the write-through intent and its open row before the handler. Returns its `seq`.
 
-        Admission W (5.1) is slice 2. Any exception means 503 `audit_unavailable` and the handler is never called.
+        Admission W (5.1) first: over a limit or the 5.3 guard nothing is written. Any exception means 503
+        `audit_unavailable` and the handler is never called.
         """
         self._check_ids(audit_id, tenant_id)  # preauth is refused below, after these checks
         extra = rows.intent_fields(fields)
 
         def tx1(conn: sqlite3.Connection) -> int:
+            self._admit(conn, "W", tenant_id)
             rows.audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
             head_seq, head_chain, key_id = self._head(conn)
             seq = head_seq + 1
@@ -457,6 +463,14 @@ class SpoolFile(SliceTwoWrites):
                 raise SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
             self._call_hook(f"{name}.after_commit")
             return result
+
+    def _admit(self, conn: sqlite3.Connection, path: str, tenant_id: str) -> None:
+        admit(conn, path, self.stream, tenant_id, self._guard, self._refused)
+
+    def refusal_counts(self) -> dict[tuple[str, str, str], int]:
+        """6.6: admission refusals since start, `(tenant, path, reason)`; in memory only, lost on a crash (5.2)."""
+        with self._writer_lock:
+            return dict(self._refused)
 
     @staticmethod
     def _rollback(conn: sqlite3.Connection) -> None:

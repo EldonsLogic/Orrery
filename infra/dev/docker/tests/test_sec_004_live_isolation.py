@@ -20,9 +20,10 @@ REPO_ROOT = DOCKER_DIR.parents[2]
 if str(DOCKER_DIR) not in sys.path:
     sys.path.insert(0, str(DOCKER_DIR))
 
-import verify_tenant_isolation as iso  # noqa: E402
 from isolation import run_isolation_suite as suite  # noqa: E402
 from provision_tenant_site import DEFAULT_IN_SCOPE_APPS  # noqa: E402  (importable once the suite is)
+
+import verify_tenant_isolation as iso  # noqa: E402
 
 
 class TestTenantIsolationVerifier(unittest.TestCase):

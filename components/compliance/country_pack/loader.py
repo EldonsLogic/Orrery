@@ -33,6 +33,9 @@ PRODUCTION_EVIDENCE = frozenset({"verified_official", "secondary"})
 # Names some tz databases list that are not a zone a company can be in: `localtime` is whatever the server
 # happens to be set to, `posixrules` a default rule file and `Factory` a placeholder.
 _NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
+# A fiscal-year start must exist in every year. Every Umm al-Qura month has 29 days in some year, so a Hijri start
+# day above 29 is refused (partner decision 2026-12-10). A company_calendar test checks this against the pinned table.
+HIJRI_START_MAX_DAY = 29
 
 
 class CountryPackError(ValueError):
@@ -56,7 +59,15 @@ class PackValidationError(CountryPackError):
 
 
 class OverrideRejectedError(CountryPackError):
-    """Raised when company overrides target a locked/unknown path or violate constraints."""
+    """Raised when company overrides target a locked/unknown path or violate constraints.
+
+    `code` is a stable name for the refusals a caller may need to tell apart, else None: `invalid_locale_keys`,
+    `hijri_start_not_explicit`, `start_date_not_exist` (the names `company_calendar.fiscal_year` uses, CMP-025).
+    """
+
+    def __init__(self, message: str, errors: list[str] | None = None, code: str | None = None):
+        super().__init__(message, errors)
+        self.code = code
 
 
 @cache
@@ -379,9 +390,14 @@ def load_country_pack(
 def _flatten_override_paths(obj: dict[str, Any], prefix: str = "") -> list[str]:
     paths: list[str] = []
     for key, val in obj.items():
-        if not isinstance(key, str) or not key:
-            raise OverrideRejectedError("Override keys must be non-empty strings")
+        if type(key) is not str or not key:  # exact type: a str subclass could override the checks on it
+            raise OverrideRejectedError("Override keys must be non-empty strings", code="invalid_locale_keys")
         full = f"{prefix}.{key}" if prefix else key
+        if "." in key:
+            # It would pass the path checks as if nested, then merge as a key nothing reads (CMP-025).
+            raise OverrideRejectedError(
+                f"Override rejected: key '{key}' contains a dot; nest the setting instead", code="invalid_locale_keys"
+            )
         if isinstance(val, dict):
             if not val:
                 raise OverrideRejectedError(f"Empty override object at '{full}' is not allowed")
@@ -498,6 +514,33 @@ def _validate_merged_locale(
         errors.append(f"currency '{merged.get('currency')}' not in allowedCurrencies {allowed_cur}")
 
 
+def _check_fiscal_year_start(fiscal_year: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Refuse a Hijri year whose start the company did not choose, and a start that some year does not have (CMP-025).
+
+    `fiscal_year` is the merged setting, already checked by `_validate_merged_locale`.
+    """
+    month, day = fiscal_year["startMonth"], fiscal_year["startDay"]
+    if fiscal_year["type"] == "hijri":
+        # Q-888: no default start for any purpose, so the pack's start never counts as the company's choice. The
+        # type must be set with it: a month and day kept from a Gregorian year are not a Hijri start.
+        if not {"type", "startMonth", "startDay"} <= set(overrides.get("fiscalYear", {})):
+            raise OverrideRejectedError(
+                "fiscalYear: a hijri year needs the company's own type, startMonth and startDay",
+                code="hijri_start_not_explicit",
+            )
+        exists = day <= HIJRI_START_MAX_DAY
+    else:
+        try:
+            date(1, month, day)  # year 1 is not a leap year, so 29 February is refused too
+            exists = True
+        except ValueError:
+            exists = False
+    if not exists:
+        raise OverrideRejectedError(
+            f"fiscalYear: start month {month}, day {day} does not exist in every year", code="start_date_not_exist"
+        )
+
+
 def _apply_company_overrides(pack: dict[str, Any], company_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """Merge allowed company overrides onto a validated pack; fail closed on locked/unknown paths.
 
@@ -514,19 +557,24 @@ def _apply_company_overrides(pack: dict[str, Any], company_overrides: dict[str, 
     leaf_paths = _flatten_override_paths(overrides)
 
     rejected: list[str] = []
+    code: str | None = None
     for p in leaf_paths:
         if any(_path_overlaps(p, lk) for lk in locked):
             rejected.append(f"Override rejected: '{p}' is a locked setting")
+        elif p.split(".")[0] not in pack["localeDefaults"]:  # the schema's key list; a pack policy cannot widen it
+            rejected.append(f"Override rejected: '{p}' is not a locale setting")
+            code = "invalid_locale_keys"
         elif not any(p == ov or p.startswith(f"{ov}.") for ov in overridable):
             rejected.append(f"Override rejected: '{p}' is not in pack overridablePaths")
     if rejected:
-        raise OverrideRejectedError(rejected[0], errors=rejected)
+        raise OverrideRejectedError(rejected[0], errors=rejected, code=code)
 
     merged_locale = _deep_merge(pack["localeDefaults"], overrides)
     post_errors: list[str] = []
     _validate_merged_locale(merged_locale, pack, leaf_paths, post_errors)
     if post_errors:
         raise OverrideRejectedError(post_errors[0], errors=post_errors)
+    _check_fiscal_year_start(merged_locale["fiscalYear"], overrides)
 
     return {
         "packId": pack["packId"],

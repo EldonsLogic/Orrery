@@ -1204,3 +1204,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 14:51Z #867 merged at fa43d517: ERP-040 is done. #866 (INF-006): a CI fix (the waiver step installs pydantic) is being committed, with its fix-check running (Claude Sonnet 5.5).
 - 14:52Z Coordinator 199 retired, coordinator 200 live (Claude Opus 5.5, advisor Opus 5.5), start 72 of 73. #815 (CMP-024): fix for Eldon's Medium 1, Low 1 and Low 2 committed as 8a686b2f (Claude Opus 5.5), merge of main and push running; last fix-check running (Claude Sonnet 5.5).
 - 14:57Z Asked the partner: raise the automatic restart cap from 73 to 83, or let the chain end. No answer yet.
+- 14:55Z #866 (INF-006) at ebd53c70: fix-check of the CI line posted (Claude Sonnet 5.5: PASS, RULES 42 PASS); Eldon asked for his review at the final head.
+- 14:57Z #815 (CMP-024) at abeb69ac: last fix round pushed with main merged in, fix-check posted (Claude Sonnet 5.5: PASS, 185 and 187 tests OK); Eldon asked for approval and line-by-line. CMP-025's owed edits wait for #815 and #854 to merge.

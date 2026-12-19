@@ -18,13 +18,13 @@
       "reviewed": false
     },
     "quote_number": {
-      "en": "Quotation number",
-      "ar": "رقم عرض السعر",
+      "en": "Quote number",
+      "ar": "رقم العرض",
       "reviewed": false
     },
     "issue_date": {
-      "en": "Quotation date",
-      "ar": "تاريخ العرض",
+      "en": "Issue date",
+      "ar": "تاريخ الإصدار",
       "reviewed": false
     },
     "valid_until": {
@@ -33,8 +33,8 @@
       "reviewed": false
     },
     "amount": {
-      "en": "Quoted amount",
-      "ar": "قيمة العرض",
+      "en": "Grand total",
+      "ar": "الإجمالي النهائي",
       "reviewed": false
     },
     "not_tax_document": {

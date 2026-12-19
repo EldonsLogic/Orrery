@@ -4,8 +4,13 @@ pinning and the engine-name scan are those of ``branded_emails.py``.
 Renders only; nothing sends these. Each value is passed in as the document states it, and nothing
 is computed. A quote is not an invoice or a tax document, and its copy says so. A receipt states
 only what the posted payment says: it names no invoice and claims nothing about what is still owed.
-The renderer cannot see the document, so a caller must pass an issued quotation, or a submitted and
-not cancelled incoming payment.
+
+The renderer cannot see the document and has no clock, so the caller must:
+- pass an issued quotation, or a submitted and not cancelled incoming payment;
+- pass as ``amount`` the document's grand total including tax (for a receipt, the amount of the
+  payment), in the document's ``currency``;
+- pass as ``quote_number`` or ``receipt_number`` that document's own number, never other text;
+- refuse a ``payment_date`` in the future.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from typing import Any, Mapping
 from .branded_emails import (AMOUNT, CURRENCY, DATE, NAME, NUMBER, Layout, RenderedEmail, pin,
                              render_pinned)
 
+# A quote for 0.00 is allowed on purpose (a free offer), so it has no ``positive_amount``.
 QUOTE = pin(Layout(
     "etp_quote", 1,
     {"customer_name": NAME, "quote_number": NUMBER, "issue_date": DATE, "valid_until": DATE,

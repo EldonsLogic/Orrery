@@ -99,6 +99,7 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **pytest-xdist** | Parallel test workers in CI (GOV-049) | MIT | Test only. |
 | **pydantic** | Models in services | MIT | Library. |
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
+| **asyncpg** | PostgreSQL driver of the regional AI budget store (PLT-011, ADR-0138) | Apache-2.0 | Library, pinned 0.32.0; [LICENSE](https://raw.githubusercontent.com/MagicStack/asyncpg/v0.32.0/LICENSE) and PyPI `license_expression` read 2026-12-19. No further dependency on Python 3.11+. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
 | **werkzeug** | Engine guard tests (ERP-020) | BSD-3-Clause | Pinned 3.1.3. |
 | **fastapi** | HTTP routes of the Operate service and their tests (OPR-027) | MIT | Library; `License-Expression` of release 0.165.2, read 2026-12-06. Unpinned in CI, so the per-name licence applies. |

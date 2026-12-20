@@ -1,0 +1,352 @@
+"""Durable regional budget store on PostgreSQL (PLT-011, ADR-0138) behind the `BudgetStore` port.
+
+The rules live in SQL functions (`migrations/0001_budget_store.sql`): each port operation is one statement and so one
+transaction, so a gateway that dies or hangs never holds a lock or leaves half a write. This module only calls them,
+retries, and checks every answer. Every failure is `BudgetStoreUnavailable`, which the router turns into
+`budget_refused`/`meter_unavailable`; no driver text leaves this module.
+
+Retries are safe: the hold id, and an operation id for a commit or release, are made here once per call, and the
+database answers a repeat with the first result. `HoldNotFound` is raised only when the database says so, never for an
+unknown outcome, because the router then charges the cost again.
+
+asyncpg is imported on first use, so the gateway package works without it.
+"""
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import TimeoutError as FutureTimeout
+from datetime import datetime, timedelta
+import logging
+import math
+import os
+import ssl
+import sys
+import threading
+import time
+from typing import Any, Callable, Mapping, Sequence
+
+from .budget_store import (
+    Attribution,
+    AttributionSummary,
+    BudgetStore,
+    BudgetStoreUnavailable,
+    CommitOutcome,
+    Hold,
+    HoldNotFound,
+    OverrunAlert,
+    Spend,
+    _new_hold_id,
+)
+from .metering import LAYER_KINDS, BudgetLayer, BudgetRefusedError
+from .pricing import require_non_negative_int
+
+_log = logging.getLogger(__name__)
+_CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+# SQLSTATE classes where a repeat can succeed: connection, rollback (deadlock), resources, operator action; and 55P03
+# (lock timeout); and 25006 (read only), because a commit can meet a demoted primary. Anything else (a refused login, a
+# missing right, the wrong region) fails at once.
+_RETRY_STATES = ("08", "40", "53", "57", "55P03", "25006")
+# A login that can do more than run the seven functions is a deployment mistake: refuse to work with it. It may be a
+# member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
+# neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema.
+_ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
+                           UNION ALL SELECT 0::oid)  -- 0 is PUBLIC
+    SELECT EXISTS (SELECT FROM pg_roles r WHERE r.oid IN (SELECT oid FROM mine)
+            AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication))
+        OR EXISTS (SELECT FROM pg_roles r WHERE r.oid NOT IN (SELECT oid FROM mine) AND pg_has_role(r.oid, 'MEMBER'))
+        OR has_schema_privilege('gateway_budget', 'CREATE')
+        OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace = 'gateway_budget'::regnamespace AND (
+            c.relowner IN (SELECT oid FROM mine)
+            OR EXISTS (SELECT FROM aclexplode(c.relacl) a WHERE a.grantee IN (SELECT oid FROM mine))
+            OR EXISTS (SELECT FROM pg_attribute t, aclexplode(t.attacl) a
+                       WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
+        OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
+            AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve', 'commit_hold',
+                'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of'))"""
+_LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
+
+
+class _Database:
+    """A few connections on a private event loop thread, so the synchronous port gets a hard time limit."""
+
+    def __init__(self, connect_args: Callable[[], Mapping[str, Any]], attempt_timeout_s: float, size: int) -> None:
+        self._connect_args = connect_args
+        self._attempt_s = attempt_timeout_s
+        self._slots = asyncio.Semaphore(size)
+        self._idle: list[Any] = []
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._pid = 0
+        self._closed = False
+
+    def call(self, op: str, sql: str, args: Sequence[Any], deadline_s: float) -> list[Any]:
+        with self._lock:
+            if self._closed or (self._loop is not None and self._pid != os.getpid()):
+                raise BudgetStoreUnavailable("budget store is closed, or was opened before a fork")
+            if self._loop is None:
+                self._loop, self._pid = asyncio.new_event_loop(), os.getpid()
+                threading.Thread(target=self._loop.run_forever, name="budget-store", daemon=True).start()
+            future = asyncio.run_coroutine_threadsafe(self._run(op, sql, args, deadline_s), self._loop)
+        try:
+            return future.result(deadline_s + 1.0)  # the loop's own limit comes first; this one never depends on it
+        except FutureTimeout:
+            pass
+        finally:
+            future.cancel()
+        raise BudgetStoreUnavailable("budget store did not answer in time")
+
+    async def _run(self, op: str, sql: str, args: Sequence[Any], deadline_s: float) -> list[Any]:
+        end, pause = time.monotonic() + deadline_s, 0.05
+        while True:
+            try:
+                async with asyncio.timeout(min(self._attempt_s, max(0.0, end - time.monotonic()))):
+                    return await self._once(sql, args)
+            except Exception as exc:
+                # Name and code only: driver text can carry a host, a user or row values.
+                state = getattr(exc, "sqlstate", None)
+                failure = f"{type(exc).__name__}/{state}"
+                retry = (str(state).startswith(_RETRY_STATES) if state is not None
+                         else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
+                                                   BudgetStoreUnavailable)))
+            # Raised outside the except block, so the driver's error is not chained to ours.
+            if not retry or time.monotonic() + pause >= end:
+                _log.warning("budget store call failed: op=%s error=%s", op, failure)
+                raise BudgetStoreUnavailable("budget store unavailable")
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, 1.0)
+
+    async def _once(self, sql: str, args: Sequence[Any]) -> list[Any]:
+        async with self._slots:
+            conn = self._idle.pop() if self._idle else await self._connect()
+            try:
+                rows = await conn.fetch(sql, *args)
+            except BaseException:
+                conn.terminate()  # its state is unknown: never reused
+                self._drop_idle()  # after a database restart the others are dead too
+                raise
+            self._idle.append(conn)
+            return rows
+
+    async def _connect(self) -> Any:
+        import asyncpg
+
+        given = dict(await asyncio.to_thread(self._connect_args))
+        # Every value is explicit, so no environment variable or password file can point the store elsewhere.
+        if not set(given) <= _CONNECT_KEYS or not all(given.get(k) for k in ("host", "user", "password", "database")):
+            raise ValueError("connection settings need host, user, password and database")
+        tls = given.setdefault("ssl", False)
+        given.setdefault("port", 5432)
+        if not (given["host"] in _LOOPBACK or (isinstance(tls, ssl.SSLContext) and tls.check_hostname
+                                               and tls.verify_mode == ssl.CERT_REQUIRED)):
+            raise ValueError("a remote budget store needs TLS with a verified server name")
+        limit = str(max(1, int(self._attempt_s * 1000)))
+        conn = await asyncpg.connect(**given, server_settings={
+            # The server gives up when this client does, and a commit is on disk before it is reported.
+            "application_name": "gateway_budget", "statement_timeout": limit, "lock_timeout": limit,
+            "idle_in_transaction_session_timeout": limit, "client_connection_check_interval": "1000",
+            "synchronous_commit": "on", "default_transaction_isolation": "read committed"})
+        try:
+            too_much = await conn.fetchval(_ROLE_CHECK)
+        except BaseException:
+            conn.terminate()
+            raise
+        if too_much is not False:
+            conn.terminate()
+            raise BudgetStoreUnavailable("the budget store role has more rights than it may have")
+        return conn
+
+    def _drop_idle(self) -> None:
+        while self._idle:
+            self._idle.pop().terminate()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            if self._loop is not None and self._pid == os.getpid():
+                self._loop.call_soon_threadsafe(lambda: (self._drop_idle(), self._loop.stop()))
+
+
+class PostgresBudgetStore(BudgetStore):
+    """One region's store. Holds and spend survive a restart and are shared by every gateway process on it.
+
+    `region` must equal the region stamped in the database, checked on every call. `tenant_region` is the tenant
+    registry's lookup (never a request): a tenant of another region, or one the lookup cannot place, is refused.
+    Commit, release and `charge_unreserved` do not look it up: the call was placed in this region before it was sent,
+    and a registry outage must not lose paid spend. `connect_args` returns host, port, user, password, database and
+    ssl; it is called per connection, so a rotated password is picked up, and is never kept or logged. It must have a
+    time limit of its own: a call that hangs cannot be cancelled and keeps one of the loop's few helper threads.
+
+    A hold always has a TTL (contract section 6.3); `ttl_s=None` uses `default_ttl_s`. The hold TTL margin of the
+    router must cover `settle_deadline_s`, the longest time a commit may take. A commit is retried for longer than a
+    reservation because its money is already spent. `expires_at` on a hold is epoch seconds by the database's clock.
+    """
+
+    def __init__(self, *, region: str, connect_args: Callable[[], Mapping[str, Any]],
+                 tenant_region: Callable[[str], str | None], default_ttl_s: float, retention_s: float = 3600.0,
+                 attempt_timeout_s: float = 2.0, deadline_s: float = 4.0, settle_deadline_s: float = 15.0,
+                 max_connections: int = 8) -> None:
+        if sys.version_info < (3, 11):  # asyncio.timeout; without this every call would be refused, with no reason
+            raise RuntimeError("the PostgreSQL budget store needs Python 3.11 or later")
+        if not isinstance(region, str) or not region:
+            raise ValueError("region must be a non-empty string")
+        for value in (default_ttl_s, retention_s, attempt_timeout_s, deadline_s, settle_deadline_s):
+            _positive(value)
+        if settle_deadline_s > 60 or retention_s < 300:
+            # A record pruned while its operation is still being retried could be charged twice.
+            raise ValueError("settle_deadline_s must be at most 60 and retention_s at least 300")
+        self.region = region
+        self._tenant_region = tenant_region
+        self._default_ttl_s = default_ttl_s
+        self._retention = timedelta(seconds=retention_s)
+        self._deadline_s = deadline_s
+        self._settle_s = settle_deadline_s
+        self._db = _Database(connect_args, attempt_timeout_s, max_connections)
+
+    def close(self) -> None:
+        self._db.close()
+
+    def _check_tenant(self, tenant_id: str) -> None:
+        try:
+            region = self._tenant_region(tenant_id)
+        except Exception:
+            region = None
+        if region != self.region:
+            raise BudgetStoreUnavailable("the tenant does not belong to this budget store's region")
+
+    def _one(self, op: str, sql: str, args: Sequence[Any], deadline_s: float) -> Any:
+        rows = self._db.call(op, sql, (self.region, *args), deadline_s)
+        if len(rows) != 1:
+            raise _odd(op)
+        return rows[0]
+
+    def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
+                attribution: Attribution, ttl_s: float | None) -> Hold:
+        _amounts(cost_micro_usd, tokens)
+        ttl = _positive(self._default_ttl_s if ttl_s is None else ttl_s)
+        columns = _columns(layers)
+        self._check_tenant(tenant_id)
+        hold_id = _new_hold_id()
+        row = self._one("reserve", f"SELECT * FROM gateway_budget.reserve($1, $2, $3, {_LAYERS.format(4, 5, 6, 7)}, "
+                        "$8, $9, $10, $11, $12)",
+                        (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
+                         attribution.grant_id, timedelta(seconds=ttl)), self._deadline_s)
+        if row["status"] == "held" and row["hold_id"] == hold_id and isinstance(row["expires_at"], datetime):
+            return Hold(hold_id, tenant_id, cost_micro_usd, tokens, row["expires_at"].timestamp())
+        if (row["status"] != "exceeded" or row["scope"] not in columns[0]
+                or row["limit_kind"] not in ("cost_micro_usd", "total_tokens")):
+            raise _odd("reserve")
+        limit, current = _count("reserve", row["limit_value"]), _count("reserve", row["current_value"])
+        shared = row["scope"] == "platform"  # its cap and spend include other tenants
+        added = cost_micro_usd if row["limit_kind"] == "cost_micro_usd" else tokens
+        raise BudgetRefusedError(
+            f"{row['scope']} budget would be exceeded", reason="exceeded", scope=row["scope"], tenant_id=tenant_id,
+            limit_kind=row["limit_kind"], limit_value=0 if shared else limit, current_value=0 if shared else current,
+            projected_value=0 if shared else current + added)
+
+    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
+        _amounts(cost_micro_usd, tokens)
+        row = self._one("commit", "SELECT * FROM gateway_budget.commit_hold($1, $2, $3, $4, $5, $6)",
+                        (hold_id, tenant_id, _new_hold_id(), cost_micro_usd, tokens), self._settle_s)
+        if row["status"] == "not_found" and row["hold_id"] == hold_id:
+            raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
+        return _outcome("commit", row, hold_id, tenant_id, cost_micro_usd, tokens)
+
+    def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
+                          tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
+        _amounts(cost_micro_usd, tokens)
+        columns = _columns(layers)
+        hold_id = _new_hold_id()  # also the operation id, the same on every retry
+        try:
+            row = self._one("charge", "SELECT * FROM gateway_budget.charge_unreserved($1, $2, $3, "
+                            f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
+                            (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
+                             attribution.grant_id, late), self._settle_s)
+            return _outcome("charge", row, hold_id, tenant_id, cost_micro_usd, tokens)
+        except BudgetStoreUnavailable:
+            # The caller never learns this id, and an operator needs it to see whether the charge landed (README).
+            _log.error("budget store charge has no known outcome: id=%s", hold_id)
+            raise
+
+    def release(self, hold_id: str, *, tenant_id: str) -> bool:
+        row = self._one("release", "SELECT * FROM gateway_budget.release_hold($1, $2, $3, $4)",
+                        (hold_id, tenant_id, _new_hold_id()), self._deadline_s)
+        if not isinstance(row["released"], bool):
+            raise _odd("release")
+        return row["released"]
+
+    def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:
+        columns = _columns(layers)
+        self._check_tenant(tenant_id)
+        capped = [any(cap is not None for cap in column) for column in columns[2:]]
+        if not any(capped):
+            return None
+        row = self._one("headroom", f"SELECT * FROM gateway_budget.headroom($1, $2, {_LAYERS.format(3, 4, 5, 6)})",
+                        (tenant_id, *columns), self._deadline_s)
+        return Spend(*(_count("headroom", row[key]) if has_cap else -1
+                       for key, has_cap in zip(("cost", "tokens"), capped)))
+
+    def sweep(self) -> tuple[str, ...]:
+        """Housekeeping: caps do not depend on it. At most 1000 holds per call, so run it on a schedule."""
+        rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2)", (self.region, self._retention),
+                             self._deadline_s)
+        return tuple(row[0] for row in rows)
+
+    def attribution(self, tenant_id: str) -> AttributionSummary:
+        self._check_tenant(tenant_id)
+        rows = self._db.call("attribution", "SELECT * FROM gateway_budget.attribution_of($1, $2)",
+                             (self.region, tenant_id), self._deadline_s)
+        spent: dict[str, dict[str, Spend]] = {"agent": {}, "grant": {}}
+        held: dict[str, dict[str, Spend]] = {"agent": {}, "grant": {}}
+        for row in rows:
+            if row["dim"] not in spent or not isinstance(row["id"], str):
+                raise _odd("attribution")
+            if row["cost"] is not None:
+                spent[row["dim"]][row["id"]] = Spend(_count("attribution", row["cost"]),
+                                                     _count("attribution", row["tokens"]))
+            held[row["dim"]][row["id"]] = Spend(_count("attribution", row["held_cost"]),
+                                                _count("attribution", row["held_tokens"]))
+        return AttributionSummary(tenant_id, spent["agent"], spent["grant"], held["agent"], held["grant"])
+
+
+def _odd(op: str) -> BudgetStoreUnavailable:
+    _log.error("budget store gave an unexpected answer: op=%s", op)
+    return BudgetStoreUnavailable("budget store gave an unexpected answer")
+
+
+def _count(op: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _odd(op)
+    return value
+
+
+def _amounts(cost_micro_usd: object, tokens: object) -> None:
+    require_non_negative_int("cost_micro_usd", cost_micro_usd)
+    require_non_negative_int("tokens", tokens)
+
+
+def _positive(seconds: float) -> float:
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("a time in seconds must be a positive, finite number")
+    return seconds
+
+
+def _columns(layers: tuple[BudgetLayer, ...]) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+    kinds = [layer.kind for layer in layers]
+    if len(set(kinds)) != len(kinds) or not set(kinds) <= set(LAYER_KINDS):
+        raise ValueError("each budget layer kind may appear once, and must be a known kind")
+    return (kinds, [layer.layer_id for layer in layers], [layer.policy.max_cost_micro_usd for layer in layers],
+            [layer.policy.max_total_tokens for layer in layers])
+
+
+def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens: int) -> CommitOutcome:
+    late, over_cap = row["late"], row["platform_over_cap"]
+    if (row["status"] != "ok" or row["hold_id"] != hold_id or not isinstance(late, bool)
+            or not isinstance(over_cap, bool)):
+        raise _odd(op)
+    over = _count(op, row["over_cost"]), _count(op, row["over_tokens"])
+    if over[0] > cost or over[1] > tokens or (late and over != (cost, tokens)) or (over_cap and over == (0, 0)):
+        raise _odd(op)
+    kinds = (("overrun",) if over != (0, 0) else ()) + (("platform_over_cap",) if over_cap else ())
+    return CommitOutcome(hold_id, late, *over, tuple(OverrunAlert(kind, tenant_id, hold_id, *over, late)
+                                                     for kind in kinds))

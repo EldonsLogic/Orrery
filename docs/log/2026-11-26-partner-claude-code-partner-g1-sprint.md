@@ -1353,3 +1353,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #893: round 1 of 2 by Claude Sonnet 5.5 posted at 190e84f4: CHANGES, RULES 42 PASS, 1 High (python-tests red: a new test depends on the SQLite version), 2 Medium, 4 Low. Fix round 1 is not started; its brief is ready.
 - The defect found in #892 is graded Medium by that review and #892 may merge alone; it must be closed before the spool is wired. Eldon told, our hold on #892 lifted.
 - Coordinator 211 passed the soft context limit and retires. The automatic start cap (83 of 83) is used up and the partner has not answered the card of 22:16Z, so no successor is launched; the next coordinator starts by hand. No children are running.
+- Coordinator 212 started by hand by the partner (2026-12-20 11:42Z): show the open cards, then only close open PRs and do the reviews waiting on us. The ten open partner cards were sent again at the partner's request.
+- Eldon approved #860, #870, #877, #886, #888, #889 and #890 at their current heads (11:28Z to 11:42Z) and accepted merge 54b3d5ac on #870. Still missing on each Tier 3 PR: his own line-by-line record at that head; on #870 only for items 10, 19, 28 and 49 (asked 11:45Z). Nothing merged on a model's table alone.
+- #893 fix round 1 of 2 dispatched to Claude Opus 5.5 (security task). Reviewer stays Claude Sonnet 5.5.
+- Round-2 fix-checks of Eldon's new commits dispatched to the round-1 models, read-only: #879 (ba93edb0) and #880 (fcd0d30c) to Claude Haiku 5.5, #882 (40071f8f, with RULES 42) to Claude Sonnet 5.5.
+- Q-919 was used twice, by Eldon's #882 and by our #883. Ours becomes Q-928 (text only; ADR-0137 and the question list on #883). Next free number: Q-929.

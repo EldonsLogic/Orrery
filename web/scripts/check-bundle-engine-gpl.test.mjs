@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanText, scanName, scanDir, main, REQUIRED_DIRS } from './check-bundle-engine-gpl.mjs';
+import { scanText, scanName, scanDir, findApps, main, REQUIRED_DIRS } from './check-bundle-engine-gpl.mjs';
 
 const rules = (t) => scanText(t).map((x) => x.rule);
 
@@ -64,9 +64,15 @@ const sources = {
   'public/package.json': '{"name":"p"}', 'public/src/handler.mjs': 'export {};', 'public/messages/en.json': '{}',
   'storefront/package.json': '{"name":"s"}', 'storefront/src/service.mjs': 'export {};',
 };
+// The files are the web workspace; a key starting with ../ sits elsewhere in the repo.
 const run = (files) => {
-  const root = tree(files);
-  try { return main([], root); } finally { rmSync(root, { recursive: true, force: true }); }
+  const root = tree(Object.fromEntries(Object.entries(files).map(([rel, text]) => [join('web', rel), text])));
+  try { return main([], join(root, 'web')); } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
+const appRules = (files) => {
+  const root = tree(Object.fromEntries(Object.entries(files).map(([rel, text]) => [join('web', rel), text])));
+  try { return findApps(root).map((h) => h.rule); } finally { rmSync(root, { recursive: true, force: true }); }
 };
 
 test('public pages and storefront are required bundles, next to the two static exports', () => {
@@ -119,4 +125,56 @@ test('a missing lockfile fails closed', () => {
 });
 test('a text file too large to scan fails instead of being skipped', () => {
   assert.equal(run({ ...built, ...sources, 'app/out/big.js': 'a'.repeat(20 * 1024 * 1024 + 1) }), 1);
+});
+test('a mobile or desktop app anywhere in the repo fails until its bundle is scanned (ADR-0074 decision 3c)', () => {
+  for (const [rel, text] of [
+    ['../apps/mobile/package.json', '{"dependencies":{"react-native":"1"}}'],
+    ['../apps/mobile/package.json', '{"devDependencies":{"expo":"1"}}'],
+    ['../apps/desktop/package.json', '{"devDependencies":{"electron":"1"}}'],
+    ['../apps/mobile/package.json', '{"peerDependencies":{"react-native":"1"}}'],
+    ['../apps/desktop/package.json', '{"optionalDependencies":{"@tauri-apps/api":"1"}}'],
+    ['../mobile/pubspec.yaml', 'name: x'],
+    ['../desktop/src-tauri/tauri.conf.json', '{}'],
+    ['app/capacitor.config.ts', ''],
+    ['../mobile/ios/App.xcodeproj/project.pbxproj', ''],
+    ['../apps/mobile/package.json', '{"dependencies":{"@capacitor/core":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"@capacitor-community/sqlite":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"cordova-plugin-camera":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"nativescript":"1"}}'],
+    ['../apps/desktop/package.json', '{"devDependencies":{"electron-builder":"1"}}'],
+    ['../desktop/forge.config.js', ''],
+  ]) {
+    assert.deepEqual(appRules({ [rel]: text }), ['unscanned-app'], rel);
+    assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+  }
+});
+test('dist and out folders are searched too, next to a package.json or not', () => {
+  for (const rel of ['../tools/dist/mobile/pubspec.yaml', '../mobile/dist/ios/App.xcodeproj/project.pbxproj', '../mobile/out/android/app/src/main/AndroidManifest.xml']) {
+    assert.deepEqual(appRules({ '../mobile/package.json': '{}', '../tools/package.json': '{}', [rel]: '' }), ['unscanned-app'], rel);
+  }
+});
+test('a package.json that cannot be read is a named violation, not a crash', () => {
+  const bad = ['{ // comment\n}', 'null', '[{"expo":"1"}]', '{"dependencies":"expo"}', '{"devDependencies":["expo"]}', '{"peerDependencies":null}'];
+  for (const rel of ['../tools/x/package.json', 'public/package.json']) {
+    for (const text of bad) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, `${rel} ${text}`);
+  }
+  for (const text of bad) assert.deepEqual(appRules({ '../tools/x/package.json': text }), ['unreadable-package'], text);
+});
+test('a folder that cannot be read is a named violation, not a crash', { skip: process.platform === 'win32' || process.getuid() === 0 }, () => {
+  const root = tree({ 'locked/a.txt': '' });
+  try {
+    chmodSync(join(root, 'locked'), 0o000);
+    assert.deepEqual(findApps(root).map((h) => [h.file, h.rule]), [['locked', 'unreadable-folder']]);
+  } finally {
+    chmodSync(join(root, 'locked'), 0o700);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+test('installed packages and ordinary web packages are not mobile or desktop apps', () => {
+  assert.equal(run({
+    ...built, ...sources,
+    'app/package.json': '{"dependencies":{"react":"1","react-dom":"1"}}',
+    'node_modules/electron/package.json': '{"dependencies":{"electron":"1"}}',
+    '../.claude/worktrees/x/pubspec.yaml': '',
+  }), 0);
 });

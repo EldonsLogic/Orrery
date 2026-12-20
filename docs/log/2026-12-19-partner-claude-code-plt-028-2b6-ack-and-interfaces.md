@@ -36,3 +36,11 @@ Review: Claude Sonnet 5.5 at c183e7c2, no Blocker or High, one Medium, four Low.
 - L4 (slice2b5_tx11): each refused call must give exactly one platform event.
 - README 1: a missing id that the file knows as a read or under another tenant is announced `accepted` and then `failed`.
 - Tests: the ten `test_plt_028_*` suites, one at a time: 284 passed.
+
+## Line-by-line review of PR #890 by Eldon (2026-12-20)
+35 items read at 4532ff4a, three changes asked (items 2, 3 and 14). Fixes: Claude Opus 5.5.
+- Item 2: Q-614 carries Eldon's agreement to the addition of this slice.
+- Item 3: Q-925 is answered, option (a), by both founders (PR #890 comments 7886183757 and 7886228277). It is built in slice 2b-6c.
+- Item 14 (spool/reconcile.py): the platform security stream gets the operator id only if it is a string of at most 4,096 encoded bytes, and `-malformed-` otherwise, as for the reference. No call is refused for it, and no event is lost.
+- Tests: one new test in slice2b6. One assertion of `test_who_may_call` (slice2b5_tx11) changed: for an operator that is missing or has an id that is not a string, the event now says `-malformed-`. Those calls are still refused.
+- Test run: the ten `test_plt_028_*` suites, one at a time: 285 passed. Four breaks of the new bound in a scratch copy (removed, one byte less, one byte more, type check only) are each caught by the new test.

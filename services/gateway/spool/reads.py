@@ -12,14 +12,14 @@ from collections import Counter
 from contextlib import contextmanager
 import os
 import sqlite3
-from typing import Any, Callable, Iterator, NamedTuple
+from typing import Any, Callable, Iterator, NamedTuple, NoReturn
 import urllib.parse
 
 from .compare import LocalSnapshot
 from .constants import (
     BODY_MAX_BYTES, OPEN_ROW_UNITS, PRAGMAS, READ_BATCH_BYTES, READ_BATCH_RECORDS, RECORD_UNITS, STATE_CORRUPT,
-    STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, USAGE_TOTAL, WAL_TRUNCATE_RETRIES,
-    WAL_TRUNCATE_RETRY_SECONDS,
+    STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, USAGE_TOTAL, WAL_TRUNCATE_BUSY_TIMEOUT_MS,
+    WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS,
 )
 from .crypto import key_id_ok
 from .errors import EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
@@ -51,8 +51,7 @@ class ReadCalls:
         read-only, so closing it never checkpoints: the file may have failed meanwhile, and must then stay as it is
         (7.4)."""
         with self._read_lock:
-            if os.path.exists(self.path) and os.path.getsize(self.path) == 0:  # SQLite would delete its `-wal`
-                raise SpoolError("the database file is empty")
+            self._find_main_file()
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
@@ -63,6 +62,28 @@ class ReadCalls:
                 yield conn
             finally:
                 conn.close()
+
+    def _find_main_file(self) -> os.stat_result:
+        """Refuses a main file that is gone or smaller than one page, before SQLite opens it: SQLite deletes the `-wal`
+        of one of 0 or 1 byte, also on a read-only connection. By `stat` only: opening and closing the file here would
+        end the locks of the writer's connection."""
+        try:
+            found = os.stat(self.path)
+        except FileNotFoundError:
+            self._main_file_lost("gone")
+        except OSError as exc:
+            raise SpoolError(f"the database file: {type(exc).__name__}") from exc
+        if found.st_size < self._page_bytes:
+            self._main_file_lost(f"only {found.st_size} bytes long")
+        self._main_file_paged = False
+        return found
+
+    def _main_file_lost(self, how: str) -> NoReturn:
+        """Pages once, until the file is found whole again. The writer goes on: whether it should stop is Q-927 (5)."""
+        if not self._main_file_paged:
+            self._main_file_paged = True
+            self._page("main_file_lost", f"{self.stream}: {how}")
+        raise SpoolError(f"the database file is {how}")
 
     def _check_owner(self, conn: sqlite3.Connection) -> None:
         """A read opens the file by its path, and the writer keeps the one it opened first. If another file is there
@@ -179,7 +200,7 @@ class ReadCalls:
         rows: under `key_missing` the mirror is empty and start has not corrected `usage`. Buffered records are not in
         it: ask `buffered_units` first, and one that is flushed in between counts twice, never not at all."""
         def count(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
-            (kept,) = conn.execute("SELECT head_seq - pruned_through FROM checkpoint WHERE one = 1").fetchone()
+            (kept,) = conn.execute("SELECT (SELECT head_seq - pruned_through FROM checkpoint)").fetchone()
             rows = conn.execute("SELECT tenant_id, audit_class, count(*) FROM records GROUP BY 1, 2").fetchall()
             if sum(n for _, _, n in rows) != kept:
                 raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
@@ -228,7 +249,7 @@ class ReadCalls:
             raise SpoolError(f"the WAL is not truncated: {why}")
 
     def _truncate_once(self) -> str | None:
-        """None: done. Never waits for a reader (`busy_timeout` 0), because every write would wait too (5.4)."""
+        """None: done. Never waits for a reader, because every write would wait too (5.4)."""
         try:  # the file at the path is still this writer's: its own connection would not notice
             self._read("truncate_wal", lambda conn: None)
         except SpoolNotServing:
@@ -239,7 +260,13 @@ class ReadCalls:
             if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
                 raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
             try:
-                self._conn.execute("PRAGMA busy_timeout=0")
+                found = self._find_main_file()
+            except SpoolError as exc:
+                return str(exc)
+            if (found.st_dev, found.st_ino) != self._main_file_id:  # a copy has the same owner row
+                return "the database file was replaced"
+            try:
+                self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:
                     busy, log, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
                 finally:

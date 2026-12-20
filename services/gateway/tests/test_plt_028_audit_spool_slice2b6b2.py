@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import threading
@@ -19,8 +20,9 @@ import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b6b as slice2b6b  # noqa: E402
 
 from gateway.spool import SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
-from gateway.spool.errors import is_corrupt  # noqa: E402
+from gateway.spool import reads  # noqa: E402
 from gateway.spool.reads import ReadCalls  # noqa: E402
+from gateway.spool.spool import _under_one_page  # noqa: E402
 
 FIELDS, TS, OK = slice2b6b.FIELDS, slice2b6b.TS, slice2b6b.OK
 FakeKeys, FakeAuditStore, Case = slice2b6b.FakeKeys, slice2b6b.FakeAuditStore, slice2b6b.Case
@@ -121,6 +123,7 @@ class TruncateTests(Case):
             s.truncate_wal()
         self.assertEqual((len(self.slept), s.state), (10, "serving"))
         self.assertIn(("wal_not_truncated", "tenant: SQLITE_IOERR_WRITE"), s.pages)
+        self.assertEqual(real.execute("PRAGMA busy_timeout").fetchone(), (5000,))  # restored after an error too
         s._conn = checks._FailingConn(real, "PRAGMA wal_checkpoint", slice2a.CORRUPT)
         with self.assertRaises(SpoolNotServing):
             s.truncate_wal()
@@ -187,13 +190,38 @@ class TruncateTests(Case):
         with self.assertRaises(SpoolError):
             s.truncate_wal()
         self.assertEqual((len(self.slept), s.state, s.pages[-1]),
-                         (10, "serving", ("wal_not_truncated", "tenant: truncate_wal: SQLITE_CANTOPEN")))
+                         (10, "serving", ("wal_not_truncated", "tenant: the database file is gone")))
 
-    def test_a_file_that_stops_before_the_lock_is_taken(self) -> None:
+    def test_a_copy_in_place_of_the_file_is_not_truncated(self) -> None:
+        """Its owner row is the same, but the writer keeps the file it opened: a row that is only in the log would never
+        reach the copy. The call is refused, and nothing is stopped."""
         s = self.start()
-        with mock.patch.object(s, "_read", lambda *_: s.fail_closed("test")), self.assertRaises(SpoolNotServing):
+        self.fill_file(s, 2)
+        shutil.copy(self.db, self.db + ".copy")
+        os.replace(self.db + ".copy", self.db)
+        before = self.files()
+        with self.assertRaisesRegex(SpoolError, "replaced"):
             s.truncate_wal()
-        self.assertEqual((s.reason, self.slept), ("test", []))
+        self.assertTrue(self.files() == before)  # no diff of the bytes
+        self.assertEqual((len(self.slept), s.state, s.pages[-1]),
+                         (10, "serving", ("wal_not_truncated", "tenant: the database file was replaced")))
+
+    def test_what_changes_before_the_lock_is_taken(self) -> None:
+        """Between the owner check and the checkpoint: a file that stops, one that misses its key, and a main file that
+        is cut. The log stays as it is."""
+        for change, error, attempts in ((lambda s: s.fail_closed("test"), SpoolNotServing, 0),
+                                        (lambda s: s._set_state("key_missing", "test"), SpoolNotServing, 0),
+                                        (lambda s: os.truncate(self.db, 1), SpoolError, 10)):
+            self.clear()
+            self.slept.clear()
+            s = self.start()
+            self.fill_file(s, 2)
+            wal = Path(self.db + "-wal").read_bytes()
+            with mock.patch.object(s, "_read", lambda *_: change(s)), self.assertRaises(error):
+                s.truncate_wal()
+            self.assertEqual(len(self.slept), attempts)
+            self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+            s.close()
 
     def test_not_while_the_file_closes(self) -> None:
         s = self.start()
@@ -253,6 +281,12 @@ class UnitsTests(Case):
         with self.assertRaises(SpoolNotServing):
             s.units_per_tenant()
         self.assert_failed_closed(s, "units_per_tenant:seq_not_contiguous_with_checkpoint")
+        self.clear()
+        s = self.start()
+        self.raw().execute("DELETE FROM checkpoint")
+        with self.assertRaises(SpoolNotServing):
+            s.units_per_tenant()
+        self.assertEqual(s.state, "failed_closed")
 
 
 class LateRowsTests(Case):
@@ -294,7 +328,8 @@ class LateRowsTests(Case):
 class FileGoneTests(Case):
     def test_no_rows_come_out_of_a_file_that_is_gone_or_empty(self) -> None:
         """Round 2 of #892. The call fails, and the writer, which keeps the file it opened, goes on without a marker.
-        The WAL may hold the only copy of a record: SQLite deletes it when it opens an empty file, also read-only."""
+        The WAL may hold the only copy of a record: SQLite deletes it when it opens a main file of 0 or 1 byte, also
+        read-only. One byte under a page is refused too."""
         def move() -> None:
             os.rename(self.db, self.db + ".away")
 
@@ -303,7 +338,7 @@ class FileGoneTests(Case):
         patch.start()
         self.addCleanup(patch.stop)
         for how, replace in (("gone", move), ("empty", lambda: (move(), Path(self.db).touch())),
-                             ("cut", lambda: os.truncate(self.db, 0))):
+                             *((size, lambda n=size: os.truncate(self.db, n)) for size in (0, 1, 4095))):
             for name, (call, _) in calls.items():
                 with self.subTest(how=how, call=name):
                     self.clear()
@@ -317,13 +352,67 @@ class FileGoneTests(Case):
                     self.assertNotIsInstance(caught.exception, SpoolNotServing)
                     self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
                     self.assertEqual((s.state, list(Path(self.dir).glob("*.failed"))), ("serving", []))
+                    self.assertEqual([p[0] for p in s.pages].count("main_file_lost"), 1)  # also after 11 attempts
                     s.close()
+
+    def test_it_pages_once_until_the_file_is_back(self) -> None:
+        s = self.start()
+        for _ in range(2):
+            os.rename(self.db, self.db + ".away")
+            for _ in range(3):
+                self.assertRaises(SpoolError, s.units_per_tenant)
+            os.rename(self.db + ".away", self.db)
+            self.assertEqual(s.units_per_tenant(), {})
+        self.assertEqual([p for p in s.pages if p[0] != "spool_created"], [("main_file_lost", "tenant: gone")] * 2)
+
+    def test_a_file_that_cannot_be_looked_at(self) -> None:
+        """Any other error of the one `stat` is a `SpoolError` too, so the truncation tries again and pages."""
+        s = self.start()
+        with mock.patch.object(reads.os, "stat", side_effect=PermissionError), \
+                mock.patch.object(ReadCalls, "_truncate_wait", lambda *_: None):
+            self.assertRaisesRegex(SpoolError, "PermissionError", s.units_per_tenant)
+            self.assertRaisesRegex(SpoolError, "PermissionError", s.truncate_wal)
+        self.assertEqual((s.state, s.pages[-1]),
+                         ("serving", ("wal_not_truncated", "tenant: the database file: PermissionError")))
+
+    def test_a_start_leaves_the_log_of_a_cut_file_alone(self) -> None:
+        """7.3: the file is preserved. A fresh one is never that small: it has its first page before its first row."""
+        s = self.start()
+        self.assertEqual((os.path.getsize(self.db), s._page_bytes), (4096, 4096))
+        s.close()
+        for size in (0, 1, 4095):
+            with self.subTest(size=size):
+                self.clear()
+                s = self.start()
+                self.fill_file(s, 2)
+                wal = Path(self.db + "-wal").read_bytes()
+                s.close()
+                Path(self.db + "-wal").write_bytes(wal)  # as after a crash
+                os.truncate(self.db, size)
+                s = self.start()
+                self.assertEqual((s.state, s.reason), ("corrupt", "file_under_one_page"))
+                s.close()
+                self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+                self.assertEqual(os.path.getsize(self.db), size)
+
+    def test_the_page_size_is_the_files_own(self) -> None:
+        """A SQLite that is built with another default must not make a good file look cut."""
+        for page in (512, 1024, 65_536):
+            path = os.path.join(self.dir, f"{page}.db")
+            conn = sqlite3.connect(path, isolation_level=None)
+            conn.execute(f"PRAGMA page_size={page}")
+            conn.execute("PRAGMA journal_mode=WAL").fetchall()
+            self.assertEqual((os.path.getsize(path), _under_one_page(path)), (page, False))
+            conn.close()
+            os.truncate(path, page - 1)
+            self.assertTrue(_under_one_page(path))
 
 
 class CorruptFileTests(Case):
-    def test_a_corrupt_file_can_pass_every_check_of_the_start(self) -> None:
-        """Why `fail_closed` marks a corrupt file (README 18, Q-926 (6)): an index entry without its row. If a newer
-        SQLite finds it at start, this fails, and the reason for the marker can be looked at again."""
+    def test_an_index_entry_without_its_row(self) -> None:
+        """Why `fail_closed` marks a corrupt file (README 18, Q-926 (6)). Whether the start finds it depends on SQLite:
+        the `quick_check` of 3.45.1 does not, that of 3.50.4 does. Either way it stops the file: at the start, or at the
+        first read through the index."""
         s = self.start()
         self.fill_file(s, 2)
         s.close()
@@ -339,12 +428,17 @@ class CorruptFileTests(Case):
         conn.execute("PRAGMA writable_schema=ON")
         conn.execute("INSERT INTO sqlite_schema VALUES (?, ?, ?, ?, ?)", index)
         conn.close()
-        conn = self.raw()
-        self.assertEqual(conn.execute("PRAGMA quick_check").fetchall(), [("ok",)])
-        self.assertEqual(self.start().state, "serving")
-        with self.assertRaises(sqlite3.DatabaseError) as caught:
-            conn.execute("SELECT body FROM records INDEXED BY records_tenant WHERE tenant_id = 'ghost'").fetchall()
-        self.assertTrue(is_corrupt(caught.exception))
+        found = self.raw().execute("PRAGMA quick_check").fetchall() != [("ok",)]
+        s = self.start()
+        if found:  # not a skip: this is then the safe result
+            self.assertEqual((s.state, s.reason), ("corrupt", "quick_check"))
+            return
+        self.assertEqual(s.state, "serving")
+        with self.assertRaises(SpoolNotServing):
+            s._read("test", lambda conn: conn.execute(
+                "SELECT body FROM records INDEXED BY records_tenant WHERE tenant_id = 'ghost'").fetchall())
+        self.assertEqual(s.state, "corrupt")
+
 
 if __name__ == "__main__":
     unittest.main()

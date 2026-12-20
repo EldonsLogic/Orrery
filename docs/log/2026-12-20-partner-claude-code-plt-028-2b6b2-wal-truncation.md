@@ -25,3 +25,10 @@ Unknown.
 
 ## Next step
 PLT-028 slice 2b-6c: TX5 `apply_ack` with the memory of used ids and keys, after the answer to Q-925. `report_confirmed` with the 30 s alert (6.5) is in no slice yet.
+
+## Review round 1 of #893 (reviewer Claude Sonnet 5.5, fixes Claude Opus 5.5)
+- H1: the test of an index entry without its row asserts the safe result of either SQLite: 3.45.1 serves and stops at the first read through the index, 3.50.4 stops the file at start, as on the CI runner. The truncation itself does not notice this damage on 3.45.1.
+- M1: a main file smaller than one of its own pages is refused by every read, by the truncation and at start; the `-wal` stays as it is, byte for byte. A file of 2 bytes up to one byte under a page was served at start before, if the log held every page; it is now `corrupt`.
+- M2: `main_file_lost` pages once, until the file is whole again. Writes go on: Q-927 (5) is corrected and still open.
+- L1: one `stat`, every error is a `SpoolError`. L2: the truncation compares device and inode with the file opened at start; a copy written over the file in place is still not noticed. L3: two tests. L4: `WAL_TRUNCATE_BUSY_TIMEOUT_MS`. Info: a missing `checkpoint` row stops the file in `units_per_tenant`.
+- Files: spool/reads.py, spool.py, constants.py, README.md (18); the slice 2b-6b2 test; Q-926 (6) and Q-927 (5).

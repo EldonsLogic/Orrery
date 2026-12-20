@@ -66,6 +66,19 @@ def _present(path: str) -> bool:
     return True
 
 
+def _under_one_page(path: str) -> bool:
+    """The main file is smaller than one of its own pages (bytes 16 and 17 of its header; 1 means 65,536). SQLite makes
+    no such file, and opening one of 0 or 1 byte would empty its `-wal`. Only for `start`, before SQLite has the file:
+    closing this descriptor would end the locks that SQLite holds on it in this process."""
+    size = os.path.getsize(path)
+    try:
+        with open(path, "rb") as file:
+            page = int.from_bytes(file.read(18)[16:], "big")
+    except OSError:  # then SQLite cannot open it either, and says so
+        page = 0
+    return size < max(65_536 if page == 1 else page, 512)
+
+
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
                 ReadCalls, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
@@ -91,6 +104,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
         self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
+        self._page_bytes, self._main_file_id = 0, (0, 0)  # set when the file is opened
+        self._main_file_paged = False  # under `_read_lock`
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
@@ -211,8 +226,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         try:
             if fresh:  # created owner-only; SQLite gives -wal and -shm the database file's mode (L5)
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            elif os.path.getsize(self.path) == 0:
-                self._stop_writer(STATE_CORRUPT, "empty_file")
+            elif _under_one_page(self.path):
+                self._stop_writer(STATE_CORRUPT, "file_under_one_page")
                 return
             uri = "file:" + urllib.parse.quote(self.path) + "?mode=rw"
             conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
@@ -226,6 +241,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if fresh:
                 self._create(active_key_id)
                 self._created = True
+            (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
+            found = self._find_main_file()
+            self._main_file_id = found.st_dev, found.st_ino
             self._check_opened()
         except sqlite3.DatabaseError as exc:
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")

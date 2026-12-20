@@ -118,9 +118,24 @@ def _regional(meter: GatewayMeter, store, transport, *, region_of=lambda t: "r1"
                              alert_sink=alerts.append if alerts is not None else (lambda alert: None), **kw)
 
 
-class LocalStoreTests(unittest.TestCase):
+class StoreHooks:
+    """The only store-specific part of the port tests. `test_plt_011_postgres.py` overrides these three and runs every
+    test below that calls `self.store(...)` against PostgreSQL too."""
+
+    def store(self, **kw):
+        return LocalBudgetStore(**kw)
+
+    def totals(self, store, layer_key: tuple[str, ...]) -> tuple[list[int], list[int]]:
+        st = store._layers[layer_key]
+        return st.spent, st.held
+
+    def open_holds(self, store) -> int:
+        return sum(hs.state == "open" for hs in store._holds.values())
+
+
+class LocalStoreTests(StoreHooks, unittest.TestCase):
     def test_reservation_is_all_layers_or_none(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         tenant = _layer("tenant", "t_a", cost=1000)
         with self.assertRaises(BudgetRefusedError) as err:
             store.reserve("t_a", (tenant, _layer("session", "s1", cost=100)), cost_micro_usd=150, tokens=0,
@@ -131,7 +146,7 @@ class LocalStoreTests(unittest.TestCase):
                       attribution=Attribution(), ttl_s=None)
 
     def test_concurrent_reservations_cannot_jointly_cross_a_cap(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         layers = (_layer("tenant", "t_a", cost=100),)
         ok: list[str] = []
         lock = threading.Lock()
@@ -153,7 +168,7 @@ class LocalStoreTests(unittest.TestCase):
 
     def test_ttl_sweep_releases_an_open_hold_exactly_once(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         layers = (_layer("tenant", "t_a", cost=100),)
         hold = store.reserve("t_a", layers, cost_micro_usd=100, tokens=0, attribution=Attribution(), ttl_s=30)
         with self.assertRaises(BudgetRefusedError):
@@ -167,7 +182,7 @@ class LocalStoreTests(unittest.TestCase):
 
     def test_commit_past_ttl_is_late_without_an_explicit_sweep(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         hold = store.reserve("t_a", (_layer("tenant", "t_a", cost=100),), cost_micro_usd=10, tokens=0,
                              attribution=Attribution(), ttl_s=30)
         clock.now += 30
@@ -176,7 +191,7 @@ class LocalStoreTests(unittest.TestCase):
         self.assertEqual(outcome.overrun_cost_micro_usd, 10)
 
     def test_each_hold_ends_once(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         hold = store.reserve("t_a", (_layer("tenant", "t_a", cost=100),), cost_micro_usd=10, tokens=0,
                              attribution=Attribution(), ttl_s=None)
         store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=0)
@@ -185,7 +200,7 @@ class LocalStoreTests(unittest.TestCase):
         self.assertFalse(store.release(hold.hold_id, tenant_id="t_a"))
 
     def test_overrun_refuses_only_layers_over_their_cap(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         tenant = _layer("tenant", "t_a", cost=1000)
         hold = store.reserve("t_a", (tenant, _layer("session", "s1", cost=100)), cost_micro_usd=50, tokens=0,
                              attribution=Attribution(), ttl_s=None)
@@ -199,7 +214,7 @@ class LocalStoreTests(unittest.TestCase):
                       attribution=Attribution(), ttl_s=None)
 
     def test_one_tenants_platform_overrun_never_blocks_another_tenant(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         platform = _layer("platform", "platform", cost=1000)
         hold = store.reserve("t_a", (platform,), cost_micro_usd=500, tokens=0, attribution=Attribution(), ttl_s=None)
         # platform now at 1500 > 1000
@@ -216,13 +231,29 @@ class LocalStoreTests(unittest.TestCase):
         self.assertEqual([a.kind for a in store.alerts].count("platform_over_cap"), 1)
 
     def test_layers_below_platform_are_keyed_by_tenant(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         for tenant in ("t_a", "t_b"):
             store.reserve(tenant, (_layer("session", "same_session", cost=100), _layer("run", "same_run", cost=100)),
                           cost_micro_usd=100, tokens=0, attribution=Attribution(), ttl_s=None)
 
+    def test_amounts_must_be_whole_numbers(self) -> None:
+        store = self.store()
+        layers = (_layer("tenant", "t_a", cost=100),)
+        hold = store.reserve("t_a", layers, cost_micro_usd=10, tokens=0, attribution=Attribution(), ttl_s=30)
+        for cost, tokens in ((1.5, 0), (0, 1.5), (True, 0), (-1, 0), (0, -1), ("1", 0)):
+            with self.subTest(cost=cost, tokens=tokens):
+                for call in (
+                    lambda: store.reserve("t_a", layers, cost_micro_usd=cost, tokens=tokens,
+                                          attribution=Attribution(), ttl_s=30),
+                    lambda: store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=cost, tokens=tokens),
+                    lambda: store.charge_unreserved("t_a", layers, cost_micro_usd=cost, tokens=tokens,
+                                                    attribution=Attribution())):
+                    with self.assertRaises(ValueError):
+                        call()
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a")), ([0, 0], [10, 0]))
 
-class RouterBudgetTests(unittest.TestCase):
+
+class RouterBudgetTests(StoreHooks, unittest.TestCase):
     def test_store_unreachable_refuses_before_dispatch(self) -> None:
         class DownStore(LocalBudgetStore):
             def reserve(self, *a, **kw):
@@ -275,14 +306,14 @@ class RouterBudgetTests(unittest.TestCase):
             raise LookupError("registry down")
 
         for region_of in (lambda t: "r2", lambda t: None, lookup_fails):
-            router = _regional(_regional_meter(), LocalBudgetStore(), _transport(1, 1, calls), region_of=region_of)
+            router = _regional(_regional_meter(), self.store(), _transport(1, 1, calls), region_of=region_of)
             with self.assertRaises(BudgetRefusedError) as err:
                 router.execute(_ctx(), _req(1, 1))
             self.assertEqual(err.exception.reason, "meter_unavailable")
         self.assertEqual(calls, [])
 
     def test_regional_store_needs_a_ttl_that_covers_the_attempt_timeout(self) -> None:
-        stores = RegionalBudgetStores({"r1": LocalBudgetStore()}, lambda t: "r1")
+        stores = RegionalBudgetStores({"r1": self.store()}, lambda t: "r1")
         ok = dict(meter=_regional_meter(), routes=ROUTES, transport=_transport(1, 1), budget_stores=stores,
                   hold_ttl_s=35, max_attempt_timeout_s=10, ttl_margin_s=5, alert_sink=lambda alert: None,
                   input_framing_tokens=0)
@@ -297,7 +328,7 @@ class RouterBudgetTests(unittest.TestCase):
 
     def test_reply_after_ttl_release_is_committed_once_alerted_and_discarded(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         events: list = []
         alerts: list = []
 
@@ -320,7 +351,7 @@ class RouterBudgetTests(unittest.TestCase):
 
     def test_attribution_per_agent_and_grant_comes_from_the_verified_context(self) -> None:
         events: list = []
-        store = LocalBudgetStore()
+        store = self.store()
         router = _regional(_regional_meter(events), store, _transport(7, 3))
         ctx_g1 = _ctx(agent_id="agent_sales", grant_id="grant_1", run_id="run_1")
         # A body agent id must match the run token (slice 2: a different one is caller_mismatch); ids still come
@@ -377,7 +408,7 @@ class RouterBudgetTests(unittest.TestCase):
 
     def test_late_reply_without_a_sweeper_is_still_discarded(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         events: list = []
 
         def slow(route, req, ctx):
@@ -391,7 +422,7 @@ class RouterBudgetTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
 
     def test_unusable_response_after_dispatch_charges_the_hold_once(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         events: list = []
 
         def malformed(route, req, ctx):  # cached above input fails usage validation after dispatch
@@ -408,7 +439,7 @@ class RouterBudgetTests(unittest.TestCase):
         self.assertEqual(summary.held_by_agent, {"agent_x": Spend(0, 0)})
 
     def test_provider_not_reached_releases_the_hold(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         meter = _regional_meter()
         meter.set_tenant_budget("t_a", BudgetPolicy(max_cost_micro_usd=10))
 
@@ -437,11 +468,11 @@ class _SlowCap:
         return self._cap
 
 
-class FixRound1StoreTests(unittest.TestCase):
+class FixRound1StoreTests(StoreHooks, unittest.TestCase):
     """Security review round 1 on PR 732: store-level findings (M6, L1, L2)."""
 
     def test_the_store_lock_stops_concurrent_reservations_crossing_a_cap(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         layers = (BudgetLayer("tenant", "t_a", _SlowCap(100)),)
         ok: list[str] = []
 
@@ -461,14 +492,14 @@ class FixRound1StoreTests(unittest.TestCase):
 
     def test_reserve_sweeps_expired_holds_itself(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         layers = (_layer("tenant", "t_a", cost=100),)
         store.reserve("t_a", layers, cost_micro_usd=100, tokens=0, attribution=Attribution(), ttl_s=30)
         clock.now += 30  # nobody calls sweep()
         store.reserve("t_a", layers, cost_micro_usd=100, tokens=0, attribution=Attribution(), ttl_s=30)
 
     def test_platform_over_cap_is_alerted_once_across_overrunning_commits(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         platform = _layer("platform", "platform", cost=100)
         h_a = store.reserve("t_a", (platform,), cost_micro_usd=50, tokens=0, attribution=Attribution(), ttl_s=None)
         first = store.commit(h_a.hold_id, tenant_id="t_a", cost_micro_usd=150, tokens=0)
@@ -481,7 +512,7 @@ class FixRound1StoreTests(unittest.TestCase):
 
     def test_finished_holds_are_dropped_and_swept_holds_kept_for_a_late_commit(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         layers = (_layer("tenant", "t_a", cost=10**6),)
         for _ in range(100):
             h = store.reserve("t_a", layers, cost_micro_usd=1, tokens=0, attribution=Attribution(), ttl_s=30)
@@ -496,7 +527,7 @@ class FixRound1StoreTests(unittest.TestCase):
         self.assertEqual(len(store._holds), 0)
 
     def test_a_platform_refusal_carries_no_platform_totals(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         platform = _layer("platform", "platform", cost=1000)
         h = store.reserve("t_a", (platform,), cost_micro_usd=700, tokens=0, attribution=Attribution(), ttl_s=None)
         store.commit(h.hold_id, tenant_id="t_a", cost_micro_usd=700, tokens=0)
@@ -507,7 +538,7 @@ class FixRound1StoreTests(unittest.TestCase):
         self.assertNotIn("700", str(e))
 
 
-class FixRound1RouterTests(unittest.TestCase):
+class FixRound1RouterTests(StoreHooks, unittest.TestCase):
     """Security review round 1 on PR 732: router and layer findings (H1, H2, M1 to M6, L3, L4)."""
 
     def test_timeout_after_send_charges_the_hold_and_meters_once(self) -> None:
@@ -546,7 +577,7 @@ class FixRound1RouterTests(unittest.TestCase):
     def test_an_interrupt_propagates_untouched_and_its_hold_ends_at_the_ttl(self) -> None:
         # Review of PR 732 at 3b630f65 (item 2): the router catches Exception only, never BaseException.
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         events: list = []
 
         def interrupted(route, req, ctx):
@@ -556,14 +587,14 @@ class FixRound1RouterTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             router.execute(_ctx(), _req(5, 5))
         self.assertEqual(events, [])  # nothing metered or committed by the router
-        self.assertEqual([hs.state for hs in store._holds.values()], ["open"])  # still counted against the caps
+        self.assertEqual(self.open_holds(store), 1)  # still counted against the caps
         clock.now += 60
         self.assertEqual(len(store.sweep()), 1)
 
     def test_bad_fields_are_refused_before_anything_is_reserved_or_sent(self) -> None:
         events: list = []
         calls: list = []
-        store = LocalBudgetStore()
+        store = self.store()
         router = _regional(_regional_meter(events), store, _transport(5, 5, calls))
         bad = [
             (ModelCallRequest(tier="mid", purpose="nope", payload={}, estimated_input_tokens=5,
@@ -618,7 +649,7 @@ class FixRound1RouterTests(unittest.TestCase):
         meter.set_platform_budget(BIG)
         meter.set_tenant_budget("t_a", BIG)
         calls: list = []
-        router = _regional(meter, LocalBudgetStore(), _transport(1, 1, calls))
+        router = _regional(meter, self.store(), _transport(1, 1, calls))
         router.execute(_ctx("t_a"), _req(1, 1))
         with self.assertRaises(BudgetRefusedError) as err:
             router.execute(_ctx("t_b"), _req(1, 1))
@@ -662,7 +693,7 @@ class FixRound1RouterTests(unittest.TestCase):
             raise ConnectionError("event sink down")
 
         calls: list = []
-        store = LocalBudgetStore()
+        store = self.store()
         meter = GatewayMeter(price_book=PriceBook(tier_rates=UNIT_RATES), event_sink=sink_down,
                              default_budget=BIG, required_layers=frozenset({"platform", "tenant"}))
         meter.set_platform_budget(BIG)
@@ -694,7 +725,7 @@ class FixRound1RouterTests(unittest.TestCase):
 
     def test_an_unusable_late_reply_still_sends_its_overrun_alert(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         alerts: list = []
         events: list = []
 
@@ -720,13 +751,13 @@ class FixRound1RouterTests(unittest.TestCase):
         self.assertEqual([e["data"]["agent_id"] for e in events], [None, "agent_body"])
 
 
-class EldonReviewRound1Tests(unittest.TestCase):
+class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
     """Eldon's review of PR 732 at 3b630f65: repeat late commit, tenant-checked commit and release, random hold
     ids, pruning of finished holds, and a late reply whose pruned hold must not latch the store."""
 
     def test_a_late_hold_is_committed_once_only(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock)
+        store = self.store(clock=clock)
         tenant = _layer("tenant", "t_a", cost=1000)
         hold = store.reserve("t_a", (tenant,), cost_micro_usd=40, tokens=0, attribution=Attribution(), ttl_s=30)
         clock.now += 30
@@ -735,12 +766,12 @@ class EldonReviewRound1Tests(unittest.TestCase):
         for _ in range(2):  # the reviewer's repro: three commits of 40 recorded 120
             with self.assertRaises(HoldNotFound):
                 store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=40, tokens=0)
-        self.assertEqual(store._layers[("tenant", "t_a", "t_a")].spent, [40, 0])
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [40, 0])
         self.assertEqual([a.kind for a in store.alerts], ["overrun"])
         self.assertEqual(store.attribution("t_a").committed_by_agent, {})
 
     def test_commit_and_release_refuse_another_tenants_hold(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         tenant = _layer("tenant", "t_a", cost=1000)
         hold = store.reserve("t_a", (tenant,), cost_micro_usd=100, tokens=0, attribution=Attribution(), ttl_s=None)
         with self.assertRaises(HoldNotFound) as err:
@@ -749,13 +780,13 @@ class EldonReviewRound1Tests(unittest.TestCase):
             store.commit("hold_nope", tenant_id="t_b", cost_micro_usd=1, tokens=0)
         self.assertEqual(str(err.exception), str(err_unknown.exception))
         self.assertFalse(store.release(hold.hold_id, tenant_id="t_b"))
-        st = store._layers[("tenant", "t_a", "t_a")]
-        self.assertEqual((st.spent, st.held, store._holds[hold.hold_id].state), ([0, 0], [100, 0], "open"))
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a")), ([0, 0], [100, 0]))
+        self.assertEqual(self.open_holds(store), 1)
         self.assertEqual(store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=100, tokens=0).alerts, ())
-        self.assertEqual((st.spent, st.held), ([100, 0], [0, 0]))
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a")), ([100, 0], [0, 0]))
 
     def test_hold_ids_are_unguessable(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         ids = {store.reserve("t_a", (), cost_micro_usd=1, tokens=0, attribution=Attribution(), ttl_s=None).hold_id
                for _ in range(50)}
         ids.add(store.charge_unreserved("t_a", (), cost_micro_usd=1, tokens=0, attribution=Attribution()).hold_id)
@@ -766,7 +797,7 @@ class EldonReviewRound1Tests(unittest.TestCase):
 
     def test_swept_holds_are_pruned_by_count_and_by_age(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock, released_retention_s=100, max_released_holds=3)
+        store = self.store(clock=clock, released_retention_s=100, max_released_holds=3)
         layers = (_layer("tenant", "t_a", cost=10**6),)
         holds = [store.reserve("t_a", layers, cost_micro_usd=1, tokens=0, attribution=Attribution(), ttl_s=10)
                  for _ in range(5)]
@@ -780,7 +811,7 @@ class EldonReviewRound1Tests(unittest.TestCase):
         self.assertEqual(store._holds, {})  # the rest pruned by age
 
     def test_heap_entries_of_holds_ended_before_their_ttl_are_pruned(self) -> None:
-        store = LocalBudgetStore()
+        store = self.store()
         layers = (_layer("tenant", "t_a", cost=10**9),)
         for _ in range(1000):
             h = store.reserve("t_a", layers, cost_micro_usd=1, tokens=0, attribution=Attribution(), ttl_s=3600)
@@ -792,15 +823,15 @@ class EldonReviewRound1Tests(unittest.TestCase):
 
     def test_a_late_reply_after_its_hold_was_pruned_is_charged_without_latching_the_store(self) -> None:
         clock = FakeClock()
-        store = LocalBudgetStore(clock=clock, released_retention_s=1)
+        store = self.store(clock=clock, released_retention_s=300)
         alerts: list = []
         events: list = []
 
         def very_late(route, req, ctx):
             clock.now += 61
             store.sweep()  # released at its TTL (60)
-            clock.now += 5
-            store.sweep()  # pruned after its retention (1)
+            clock.now += 301
+            store.sweep()  # pruned after its retention (300)
             return ProviderResponse(output="late", input_tokens=5, output_tokens=5)
 
         meter = _regional_meter(events)
@@ -810,7 +841,7 @@ class EldonReviewRound1Tests(unittest.TestCase):
         self.assertFalse(err.exception.reservation_released)
         self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 10)])
         self.assertEqual(len(events), 1)
-        self.assertEqual(store._layers[("tenant", "t_a", "t_a")].spent, [10, 10])
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [10, 10])
         self.assertFalse(router.unsettled_charges(store))
         other = _regional(meter, store, _transport(1, 1))
         self.assertEqual(other.execute(_ctx("t_b"), _req(1, 1)).output, "ok:t_b")  # no latch for other tenants

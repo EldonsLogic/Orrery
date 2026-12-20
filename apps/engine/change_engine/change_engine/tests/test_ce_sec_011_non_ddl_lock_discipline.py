@@ -834,12 +834,14 @@ class TestR3FailedApplyIsRolledBackAndNeverMarkedCleanOverMutatedState(unittest.
 
 # ===========================================================================================
 class TestR4SiteResolverIsValidatedAndGuarded(unittest.TestCase):
-    def _raises(self, **kw):
+    def _raises(self, fields=None, **kw):
         from change_engine.adapter import FrappeBackendError
 
         with self.assertRaises(FrappeBackendError) as err:
             FrappeSiteResolver(**kw)
         self.assertEqual(err.exception.code, "invalid_request")
+        if fields is not None:
+            self.assertEqual(err.exception.details, {"fields": fields})
 
     def test_a_site_map_key_must_be_a_tenant_id(self):
         for key in ("alpha", "T_ALPHA", "t-alpha", "t_alpha_", "t_", "", "t_" + "a" * 70, 7, None):
@@ -851,6 +853,20 @@ class TestR4SiteResolverIsValidatedAndGuarded(unittest.TestCase):
         for value in ("", "  ", ".", 7, None):
             with self.subTest(value=value):
                 self._raises(site_map={"t_alpha": value})
+
+    def test_a_site_name_with_a_colon_is_refused(self):
+        """SEC-021 (ADR-0099 2.3): the engine names a job `<site>::<id>`, so site `acme` matches the jobs of a site named
+        `acme:` or `acme::x`. No site name holds a `:`, mapped or built from the default domain."""
+        for value in ("acme:", ":acme", "acme:::x", "acme::x.localhost", "a:b.example.test", "alpha.example.test:8000",
+                      "t-alpha.localhost:8000", " acme: ", "acme:."):
+            with self.subTest(value=value):
+                self._raises(fields=["/site_map"], site_map={"t_alpha": value})
+                self._raises(fields=["/site_map"], site_map={"t_beta": "beta.example.test", "t_alpha": value})
+        for domain in ("localhost:8000", ":", "a::b"):
+            with self.subTest(default_domain=domain):
+                self._raises(fields=["/default_domain"], default_domain=domain)
+        self.assertEqual(FrappeSiteResolver(site_map={"t_alpha": "acme.example.test"}).resolve("t_alpha"),
+                         "acme.example.test")
 
     def test_a_site_map_value_may_not_collide_with_another_tenants_default_site(self):
         self._raises(site_map={"t_alpha": "t-beta.localhost"})

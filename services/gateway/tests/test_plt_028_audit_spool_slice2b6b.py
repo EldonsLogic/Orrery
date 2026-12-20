@@ -19,8 +19,8 @@ import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b5 as step7  # noqa: E402
 
-from gateway.spool import RecordRefused, SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
-from gateway.spool import reads, stops  # noqa: E402
+from gateway.spool import PlatformOperator, RecordRefused, SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
+from gateway.spool import constants, reads, stops  # noqa: E402
 
 FIELDS, TS, OK, WAIT = base.INTENT_FIELDS, base.TS, {"status": 200}, step7.WAIT
 FakeKeys, FakeAuditStore, at = base.FakeKeys, step7.FakeAuditStore, step7.slice2b4.at
@@ -112,6 +112,21 @@ class ReadBatchTests(Case):
                 s.read_batch(*args)
         self.assertEqual(s.state, "serving")
 
+    def test_a_hole_is_damage(self) -> None:
+        """Step 4 saw every row, and TX5 deletes only from the start, with `pruned_through`: a row that is missing after
+        it was lost. In the middle, at the start, and at the end, where the batch would only be shorter."""
+        for gone, args in ((3, (0,)), (1, (0,)), (5, (0,)), (5, (4,)), (3, (0, 3)), (3, (2, 1))):
+            with self.subTest(gone=gone, args=args):
+                self.clear()
+                s = self.start(store=FakeAuditStore())
+                self.fill_file(s, 5)
+                self.raw().execute("DELETE FROM records WHERE seq = ?", (gone,))
+                self.assertEqual(len(s.read_batch(0, 2)) if gone > 2 else 2, 2)  # not reached yet
+                with self.assertRaises(SpoolNotServing):
+                    s.read_batch(*args)
+                self.assert_failed_closed(s, "read_batch:seq_not_contiguous_with_checkpoint")
+                s.close()
+
     def test_only_while_the_file_may_forward(self) -> None:
         """4.4, 4.8: not before steps 5 and 7, not after a mismatch, and not if one comes during the read."""
         s = self.start()
@@ -187,7 +202,66 @@ class EveryReadTests(Case):
                     with self.during(s, raises(error)), self.assertRaises(SpoolError):
                         call(s)
                     self.assertEqual(s.state, state)
+                    if state == "failed_closed":
+                        self.assertEqual(s.reason, f"{name}:text_not_utf8")
                     s.close()
+
+    def test_text_that_is_not_utf8_stops_the_file(self) -> None:
+        """A real damaged row, not a raised error: 7.4, and the marker names the check."""
+        s = self.start(store=FakeAuditStore())
+        self.fill_file(s, 1)
+        self.raw().execute("UPDATE records SET tenant_id = CAST(x'ff' AS TEXT)")
+        with self.assertRaises(SpoolNotServing):
+            s.read_batch(0)
+        self.assert_failed_closed(s, "read_batch:text_not_utf8")
+        self.assertEqual(json.loads(Path(self.db + ".failed").read_text())["reason"], "read_batch:text_not_utf8")
+
+    def test_the_file_of_another_writer_is_not_read(self) -> None:
+        """A read opens by path: instance, stream and epoch are compared. No marker: it would stop that file's owner."""
+        for change in ("instance_id = 'gw-OTHER'", "stream = 'preauth'", "epoch = epoch + 1"):
+            for name, (call, _) in CALLS.items():
+                with self.subTest(change=change, call=name):
+                    self.clear()
+                    s = self.start(store=FakeAuditStore())
+                    self.fill_file(s, 2)
+                    self.raw().execute(f"UPDATE owner SET {change}")
+                    self.assertRaises(SpoolNotServing, call, s)
+                    self.assertEqual((s.state, s.reason), ("fenced", "read_owner_differs"))
+                    self.assertFalse(Path(self.db + ".failed").exists())
+                    s.close()
+
+    def test_after_close_nothing_is_stopped(self) -> None:
+        """`close()` during the read: a marker written now would stop the next owner. A closed `key_missing` file keeps
+        that state, so the state alone does not tell."""
+        def damaged(s: SpoolFile) -> None:
+            s.close()
+            raise reads._Fail("text_not_utf8")
+
+        def swapped(s: SpoolFile) -> None:
+            with mock.patch.object(s, "epoch", 99):
+                s._check_owner(self.raw())
+
+        self.start().close()
+        for event, state in ((damaged, "key_missing"), (lambda s: (s.close(), swapped(s)), "key_missing")):
+            s = self.start(FakeKeys(unloadable=("k1",)))
+            pages = len(s.pages)
+            with self.during(s, lambda: event(s)), self.assertRaises(SpoolNotServing):
+                s.key_dependents("k1")
+            self.assertEqual((s.state, len(s.pages), Path(self.db + ".failed").exists()), (state, pages, False))
+
+    def test_one_transaction_with_every_pragma(self) -> None:
+        """6.2, 6.4: a row that is committed between two statements of one read is not seen. Section 1: the pragmas."""
+        s, seen = self.start(), []
+
+        def read(conn: sqlite3.Connection) -> None:
+            seen.extend(conn.execute(f"PRAGMA {name}").fetchone()[0] for name, _, _ in constants.PRAGMAS)
+            seen.append(conn.execute("SELECT count(*) FROM records").fetchone()[0])
+            self.refuse(s, "between")
+            seen.append(conn.execute("SELECT count(*) FROM records").fetchone()[0])
+
+        s._read("test", read)
+        self.assertEqual(seen, [expected for _, _, expected in constants.PRAGMAS] + [0, 0])
+        self.assertEqual(len(self.records()), 1)
 
     def test_one_read_only_connection_that_leaves_a_failed_file_alone(self) -> None:
         """1, 7.4: one at a time, closed at the end also on an error."""
@@ -244,6 +318,60 @@ class AccessorTests(Case):
         s.flush_batch()
         self.assertEqual([json.loads(r["body"])["ts"][14:16] for r in self.records()], ["09", "05"])
         self.assertEqual(s.oldest_unforwarded_ts(), "2026-12-17T00:05:00.000Z")
+        now[0] = "2026-12-17T00:01:00.000Z"
+        self.put(s, "b")
+        real = s._read
+
+        def read(*args, **kw):
+            result = real(*args, **kw)
+            s.flush_batch()  # after the file was read: only the buffer, if it was looked at before, has the record
+            return result
+
+        with mock.patch.object(s, "_read", read):
+            self.assertEqual(s.oldest_unforwarded_ts(), now[0])
+        self.assertEqual((len(self.records()), len(s._ledger.buffer)), (3, 0))
+
+    def test_every_kind_of_record_has_a_ts(self) -> None:
+        """Else the check below would stop a good file: TX1, TX2, TX3, TX4, TX6, TX7, TX9, TX11 and TX12."""
+        s = self.start()
+        s.write_intent("open", "t1", FIELDS)
+        s.close()
+        s = self.start(store=FakeAuditStore(held=[step7.held("lost")]), platform_stream=lambda *_: None)  # TX6
+        s.reconcile_missing(["lost"], operator=PlatformOperator("op", True, True), reference="INC-1")
+        self.get(self.ended7)
+        self.assertEqual(s.stop_reasons(), ())
+        s.write_intent("w", "t1", FIELDS)
+        s.write_outcome("w", OK)
+        s.write_read_outcome("read", "t1", FIELDS, OK)
+        s.write_aggregate("t1", TS, TS, {"R": {"over_share": 3}})
+        self.refuse(s)
+        self.put(s, "a")
+        s.flush_batch()
+        s.rotate_key("k2")
+        kinds = {(r["phase"], r["audit_class"]) for r in self.records()}
+        self.assertEqual(kinds, {("intent", "write_through"), ("outcome", "write_through"), ("outcome", "security"),
+                                 ("outcome", "ordinary"), ("reconcile", "write_through"), ("aggregate", "band"),
+                                 ("key_rotation", "band")})
+        self.assertEqual((s.oldest_unforwarded_ts(), s.state), (TS, "serving"))
+        self.assertEqual(len(s.read_batch(0)), len(self.records()))
+
+    def test_rows_without_a_ts_are_never_nothing_waiting(self) -> None:
+        for sql in ("UPDATE records SET body = CAST('{}' AS BLOB)", "DELETE FROM records",
+                    "UPDATE records SET body = CAST('{\"ts\":7}' AS BLOB) WHERE seq = 2"):
+            with self.subTest(sql=sql):
+                self.clear()
+                s = self.start()
+                self.fill_file(s, 2)
+                self.raw().execute(sql)
+                with self.assertRaises(SpoolNotServing):
+                    s.oldest_unforwarded_ts()
+                self.assert_failed_closed(s, "oldest_unforwarded_ts:rows_or_ts_missing")
+                s.close()
+        self.clear()
+        s = self.start()
+        self.fill_file(s, 3)
+        self.prune(3)  # as TX5: nothing waits, and that is no hole
+        self.assertIsNone(s.oldest_unforwarded_ts())
 
 
 class FailClosedTests(Case):
@@ -259,6 +387,7 @@ class FailClosedTests(Case):
             self.assertIn(("failed_closed", "receipt_chain"), s.pages)
             s.fail_closed("again")
             self.assertEqual((s.state, s.reason), ("failed_closed", "receipt_chain"))
+            self.assertIn(("fail_closed_after_stop", "tenant: failed_closed: again"), s.pages)
             s.close()
             self.assertEqual(self.start().state, "failed_closed")
 
@@ -298,12 +427,26 @@ class FailClosedTests(Case):
                 s.close()
 
     def test_a_file_that_already_stopped(self) -> None:
-        """A corrupt one stays corrupt and gets the marker. One that this writer no longer owns gets none: it would stop
-        the next owner."""
+        """7.3: a corrupt one stays corrupt, also at the next start, where `quick_check` finds nothing here; `.failed`
+        would send it to the exit that destroys it (7.4). One that this writer no longer owns gets no marker: it would
+        stop the next owner."""
         s = self.start()
         s._stop_writer("corrupt", "test")
         s.fail_closed("late")
-        self.assertEqual((s.state, s.reason, Path(self.db + ".failed").exists()), ("corrupt", "test", True))
+        self.assertEqual((s.state, s.reason, Path(self.db + ".failed").exists()), ("corrupt", "test", False))
+        self.assertEqual(json.loads(Path(self.db + ".corrupt").read_text()), {"reason": "late", "time": TS})
+        self.assertIn(("fail_closed_after_stop", "tenant: corrupt: late"), s.pages)
+        for _ in range(2):
+            s.close()
+            kept = Path(self.db).read_bytes()
+            s = self.start()
+            self.assertEqual((s.state, s.reason, s.ready), ("corrupt", "corrupt_marker_present", False))
+            self.assertEqual(Path(self.db).read_bytes(), kept)
+            s.fail_closed("again")
+            self.assertFalse(Path(self.db + ".failed").exists())
+        Path(self.db + ".failed").touch()  # with both, the one that keeps the file wins
+        s.close()
+        self.assertEqual(self.start().state, "corrupt")
         for end in (SpoolFile.close, lambda s: s._stop_writer("fenced", "test"),
                     lambda s: (s._stop_writer("corrupt", "test"), s.close())):
             s.close()
@@ -328,6 +471,13 @@ class FailClosedTests(Case):
         s._retry_markers()
         self.assertEqual((s.ready, s._ledger.unwritten_markers), (False, {}))
         self.assert_failed_closed(s, "test")
+        s.close()
+        self.clear()
+        s = self.start()
+        s._stop_writer("corrupt", "test")
+        with mock.patch.object(stops.os, "fsync", side_effect=OSError("read-only")):
+            s.fail_closed("late")
+        self.assertEqual([p[0] for p in s.pages][-2:], ["corrupt_marker_unwritten", "fail_closed_after_stop"])
 
 
 if __name__ == "__main__":

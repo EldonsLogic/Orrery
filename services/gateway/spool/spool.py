@@ -6,7 +6,8 @@ and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
 (`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls
-(`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
+(`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge gateway; the
+PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ import urllib.parse
 import uuid
 
 from .constants import (
-    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES, KEY_ID_MAX_BYTES,
-    LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
+    KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
     PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
@@ -186,8 +187,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._lock_fd = fd
 
     def _open(self) -> None:
-        marker = self.path + FAILED_MARKER_SUFFIX
-        if _present(marker):
+        if _present(self.path + CORRUPT_MARKER_SUFFIX):  # first; `quick_check` may find nothing
+            self._stop_writer(STATE_CORRUPT, "corrupt_marker_present")
+            return
+        if _present(self.path + FAILED_MARKER_SUFFIX):
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
         self._read_stop_markers()
@@ -330,11 +333,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _start_failed(self, step: str, exc: Exception) -> None:
         """7.3: CORRUPT or NOTADB makes the file corrupt; any other error is a local-volume failure (#789 L17)."""
-        name = getattr(exc, "sqlite_errorname", "") or type(exc).__name__
         if is_corrupt(exc):
-            self._stop_writer(STATE_CORRUPT, f"{step}:{name}")
+            self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
         else:
-            self._fail_closed(f"{step}:{name}")
+            self._fail_closed(f"{step}:{_classify(exc)}")
 
     def _step6(self) -> None:
         for audit_id in self._open_ids:  # in seq order

@@ -12,8 +12,8 @@ import time
 
 from . import rows
 from .constants import (
-    FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, STATE_FENCED,
-    STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
+    CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS,
+    STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
 )
 from .errors import SpoolNotServing
 
@@ -52,9 +52,12 @@ class WriteStops:
 
     def fail_closed(self, reason: str) -> None:
         """6.5, for PLT-032: the file takes nothing more, also after a restart: the `.failed` marker is durable before
-        this returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s. The call is
-        never refused for its reason: one that is not text, or too long, is replaced. A file that has already stopped
-        keeps its state and gets the marker, now or never: the flusher may have ended, so nothing retries it.
+        this returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s. The call
+        is never refused for its reason: one that is not text, or too long, is replaced.
+
+        A file that has already stopped keeps its state, pages, and gets its marker now or never: the flusher may have
+        ended, so nothing retries it. A corrupt file gets `.corrupt` and never `.failed`: it stays corrupt at the next
+        start (7.3), and the exit of 7.4, which destroys a file, is not for it.
 
         Raises if this writer does not own the file any more (closed or fenced): the marker would stop the next owner.
         """
@@ -65,8 +68,10 @@ class WriteStops:
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
             if self.state in (STATE_SERVING, STATE_KEY_MISSING):
                 self._fail_closed(reason)
-            else:
-                self._write_marker(FAILED_MARKER_SUFFIX, reason)
+                return
+            state = self.state
+            self._write_marker(CORRUPT_MARKER_SUFFIX if state == STATE_CORRUPT else FAILED_MARKER_SUFFIX, reason)
+        self._page("fail_closed_after_stop", f"{self.stream}: {state}: {reason}")
 
     def _hold_stop(self, reason: str) -> None:
         """With the writer lock held. The caller pages."""
@@ -139,7 +144,7 @@ class WriteStops:
                 ledger.unwritten_markers[suffix] = reason
             self._marker_tried_at = _monotonic()
             if first:
-                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else "failed"
+                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else suffix[1:]  # failed, corrupt
                 self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
             return
         with ledger.mutex:

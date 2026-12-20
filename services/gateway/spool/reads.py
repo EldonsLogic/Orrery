@@ -1,9 +1,9 @@
 """PLT-028 slice 2b-6b: the read calls of section 6 (gateway-audit-spool.md 2.3: 1, 4.5, 5.4, 6.2, 6.4 and 6.6).
 
 A read call opens the file's one read connection for its own duration, under `_read_lock`. It takes the writer
-lock only to stop a file that it finds damaged. Order of the locks: `stream_guard`, `_read_lock`, the writer lock, the
-mutex. So nothing that holds the writer lock may read here. No read call takes `stream_guard`: PLT-032 holds it around
-them (6.1).
+lock only to stop a file that it finds damaged, or not its own. Order of the locks: `stream_guard`, `_read_lock`, the
+writer lock, the mutex. So nothing that holds the writer lock may read here. No read call takes `stream_guard`: PLT-032
+holds it around them (6.1).
 """
 from __future__ import annotations
 
@@ -13,9 +13,12 @@ from typing import Any, Callable, Iterator, NamedTuple
 import urllib.parse
 
 from .compare import LocalSnapshot
-from .constants import BODY_MAX_BYTES, READ_BATCH_BYTES, READ_BATCH_RECORDS, STATE_KEY_MISSING, STATE_SERVING
+from .constants import (
+    BODY_MAX_BYTES, READ_BATCH_BYTES, READ_BATCH_RECORDS, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING,
+    STATE_STARTING,
+)
 from .crypto import key_id_ok
-from .errors import RecordRefused, SpoolError, SpoolNotServing, is_corrupt
+from .errors import EpochFenced, RecordRefused, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import _Fail, strict_text
 from .store import read_snapshot
 
@@ -38,32 +41,46 @@ class ReadCalls:
 
     @contextmanager
     def _read_connection(self) -> Iterator[sqlite3.Connection]:
-        """The read connection (1), open only while it is used. It is read-only, so closing it never checkpoints: the
-        file may have failed meanwhile, and must then stay as it is (7.4)."""
+        """The read connection (1), open only while it is used, in one read transaction of this writer's own file. It is
+        read-only, so closing it never checkpoints: the file may have failed meanwhile, and must then stay as it is
+        (7.4)."""
         with self._read_lock:
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
+                conn.execute("BEGIN")
+                self._check_owner(conn)
                 yield conn
             finally:
                 conn.close()
 
+    def _check_owner(self, conn: sqlite3.Connection) -> None:
+        """A read opens the file by its path, and the writer keeps the one it opened first. If another file is there
+        now, this writer stops as in TX0 fencing: without a marker, which would stop that file's owner."""
+        owner = conn.execute("SELECT instance_id, stream, epoch FROM owner WHERE one = 1").fetchone()
+        if owner == (self.instance_id, self.stream, self.epoch):
+            return
+        with self._writer_lock:
+            if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_writer(STATE_FENCED, "read_owner_differs")
+        raise EpochFenced(f"{self.stream}: the file that was read is not this writer's")
+
     def _read(self, name: str, fn: Callable[[sqlite3.Connection], Any], *, key_missing: bool = False,
               forward: bool = False) -> Any:
         """One read transaction. The state is checked again after it: the file may have stopped meanwhile, also on the
-        COMMIT of a row that was read. Only a corrupt or tampered file makes a read take the writer lock, to stop it."""
+        COMMIT of a row that was read. Only a corrupt or tampered file, or one of another writer, makes a read take the
+        writer lock, to stop it. After `close()` nothing is stopped: the marker would stop the next owner."""
         self._check_readable(key_missing, forward)
         try:
             with self._read_connection() as conn:
-                conn.execute("BEGIN")
                 result = fn(conn)
         except (sqlite3.Error, _Fail) as exc:
             if not isinstance(exc, _Fail) and not is_corrupt(exc):
                 raise SpoolError(f"{name}: {getattr(exc, 'sqlite_errorname', type(exc).__name__)}") from exc
             with self._writer_lock:
-                if self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                if self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
                     self._start_failed(name, exc)
             raise SpoolNotServing(f"{self.stream} spool is {self.state}") from exc
         self._check_readable(key_missing, forward)
@@ -86,7 +103,7 @@ class ReadCalls:
 
         The spec's two numbers are the defaults and also the most a call may ask for. `max_bytes` counts the bodies, and
         is at least one largest body. An `after_seq` that this file has pruned past, or has not reached, is refused: the
-        caller would skip rows, or wait for ever.
+        caller would skip rows, or wait for ever. TX5 prunes only from the start, so a hole after it is damage.
         """
         for name, value, low, high in (("max_records", max_records, 1, READ_BATCH_RECORDS),
                                        ("max_bytes", max_bytes, BODY_MAX_BYTES, READ_BATCH_BYTES)):
@@ -97,22 +114,27 @@ class ReadCalls:
             pruned, head = conn.execute("SELECT pruned_through, head_seq FROM checkpoint WHERE one = 1").fetchone()
             if type(after_seq) is not int or not pruned <= after_seq <= head:
                 raise RecordRefused(f"after_seq must be an integer from {pruned} to {head}")
+            end = min(head, after_seq + max_records)
             batch, used = [], 0
             for row in conn.execute(f"SELECT {', '.join(SpoolRecord._fields)} FROM records WHERE seq > ? "
                                     "ORDER BY seq LIMIT ?", (after_seq, max_records)):
                 record = SpoolRecord(*row)
+                if record.seq != after_seq + len(batch) + 1:
+                    raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
                 used += len(record.body)
                 if used > max_bytes:
-                    break
+                    return batch
                 batch.append(record)
+            if after_seq + len(batch) != end:
+                raise _Fail("seq_not_contiguous_with_checkpoint")
             return batch
 
         return self._read("read_batch", read, forward=True)
 
     def key_dependents(self, key_id: str) -> int:
         """4.5, `deps(k)` of this file: its rows under the key, plus 1 if it is the active key. The caller adds up every
-        file. It also answers under `key_missing`. It raises where it cannot count, and that is never a 0: in a file that
-        has stopped or is closed, and while there is a late file, whose rows are not counted here (TX10)."""
+        file. It also answers under `key_missing`. It raises where it cannot count, and that is never a 0: in a file
+        that has stopped or is closed, and while there is a late file, whose rows are not counted here (TX10)."""
         if not key_id_ok(key_id):
             raise RecordRefused("the key id is empty, not text or too long")
 
@@ -121,16 +143,25 @@ class ReadCalls:
                 raise SpoolError("the rows of the late file cannot be counted")
             return conn.execute(
                 "SELECT (SELECT count(*) FROM records WHERE key_id = :key) + (SELECT count(*) FROM open_intents "
-                "WHERE key_id = :key) + (SELECT count(*) FROM checkpoint WHERE active_key_id = :key)", {"key": key_id}
-            ).fetchone()[0]
+                "WHERE key_id = :key) + (SELECT count(*) FROM checkpoint WHERE active_key_id = :key)",
+                {"key": key_id}).fetchone()[0]
 
         return self._read("key_dependents", count, key_missing=True)
 
     def oldest_unforwarded_ts(self) -> str | None:
         """6.6: the smallest `ts` of a record that is kept here, buffered ones included; None without any. Not the `ts`
-        of the first row: a record that waited in the buffer is older than its `seq` says."""
+        of the first row: a record that waited in the buffer is older than its `seq` says. The spool puts a `ts` in
+        every body, so a row that is gone or has none is damage, never "nothing waits"."""
+        def oldest(conn: sqlite3.Connection) -> str | None:
+            kept, dated, ts = conn.execute(
+                "SELECT (SELECT head_seq - pruned_through FROM checkpoint), "
+                "count(*) FILTER (WHERE json_type(CAST(body AS TEXT), '$.ts') = 'text'), "
+                "min(json_extract(CAST(body AS TEXT), '$.ts')) FROM records").fetchone()
+            if dated != kept:
+                raise _Fail("rows_or_ts_missing")
+            return ts
+
         with self._ledger.mutex:  # before the file: a record flushed in between is then seen twice, never missed
             waiting = [record.ts for record in self._ledger.buffer]
-        (stored,) = self._read("oldest_unforwarded_ts", lambda conn: conn.execute(
-            "SELECT min(json_extract(CAST(body AS TEXT), '$.ts')) FROM records").fetchone(), key_missing=True)
+        stored = self._read("oldest_unforwarded_ts", oldest, key_missing=True)
         return min([*waiting, *([stored] if stored is not None else [])], default=None)

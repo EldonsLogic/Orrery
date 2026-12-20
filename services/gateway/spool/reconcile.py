@@ -49,16 +49,12 @@ def missing_intents(listed: Iterable[Intent], local: Iterable[Intent], above_h0:
 
 
 def read_local(conn: sqlite3.Connection, h0: int) -> tuple[set[Intent], set[Intent], set[Intent]]:
-    """The last three arguments of `missing_intents`, in one read transaction. The outcome of a read (TX3) closes no
-    write: under an id that was used twice it would hide a write which the store holds open."""
-    conn.execute("BEGIN")
-    try:
-        intents = conn.execute("SELECT audit_id, tenant_id, seq FROM records WHERE phase = 'intent' "
-                               "UNION ALL SELECT audit_id, tenant_id, seq FROM open_intents").fetchall()
-        closed = conn.execute("SELECT audit_id, tenant_id FROM records WHERE phase IN ('outcome', 'reconcile') "
-                              "AND audit_class = 'write_through' AND instr(body, ?) = 0", (_READ_OUTCOME,)).fetchall()
-    finally:
-        conn.execute("ROLLBACK")
+    """The last three arguments of `missing_intents`, in the caller's read transaction. The outcome of a read (TX3)
+    closes no write: under an id that was used twice it would hide a write which the store holds open."""
+    intents = conn.execute("SELECT audit_id, tenant_id, seq FROM records WHERE phase = 'intent' "
+                           "UNION ALL SELECT audit_id, tenant_id, seq FROM open_intents").fetchall()
+    closed = conn.execute("SELECT audit_id, tenant_id FROM records WHERE phase IN ('outcome', 'reconcile') "
+                          "AND audit_class = 'write_through' AND instr(body, ?) = 0", (_READ_OUTCOME,)).fetchall()
     return ({(a, t) for a, t, seq in intents if seq <= h0}, {(a, t) for a, t, seq in intents if seq > h0}, set(closed))
 
 

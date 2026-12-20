@@ -16,6 +16,8 @@ FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
+# (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
+CORRUPT_MARKER_SUFFIX = ".corrupt"
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5

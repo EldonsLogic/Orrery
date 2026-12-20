@@ -27,3 +27,12 @@ Unknown.
 
 ## Next step
 PLT-028 slice 2b-6b, second half: the WAL truncation. Then slice 2b-6c: TX5 `apply_ack` with the memory of used ids and keys, after the answer to Q-925. `report_confirmed` with the 30 s alert (6.5) is in no slice of the split yet.
+
+## Round 1 of the review of PR #892 (Claude Sonnet 5.5; fixes by Claude Opus 5.5)
+Approve, RULES 42 pass, one Medium and seven Low. All are answered in code, tests or documents:
+- M1: `fail_closed` on a corrupt file writes `<name>.corrupt`, not `.failed`, and pages. It stays corrupt at each start. No marker at all was tried (SQLite 3.45.1) and dropped: a file with an index entry that has no row passed `quick_check` and step 4 and served again, until SQLite reported `SQLITE_CORRUPT` once more.
+- L1: every read, that of recovery step 7 included, compares instance, stream and epoch in its own transaction. A difference stops the writer as `fenced`, without a marker.
+- L2: a read writes no marker after `close()`. L3: a hole in `seq`, or a row without a `ts`, is damage. L5: the reason names the failed check, in step 7 too.
+- L4: README 18 says what a reason may hold. L6: tests for the three guards and the pragmas. L7: the four long lines.
+- Q-926: point 6 corrected, points 8 and 9 new.
+- Files also touched: services/gateway/tests/test_plt_028_audit_spool_slice2b5.py (step 7 and the owner check).

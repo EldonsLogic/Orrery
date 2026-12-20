@@ -25,27 +25,36 @@ const SOURCE_DIRS = ['public', 'storefront'];
 export const REQUIRED_DIRS = ['app/out', 'marketing/out', ...SOURCE_DIRS];
 const OPTIONAL_DIRS = ['../mobile/dist', '../desktop/dist'];
 
-const APP_FILE = /^(capacitor\.config\.(ts|js|json)|tauri\.conf\.json5?|pubspec\.yaml|AndroidManifest\.xml|electron-builder\.(ya?ml|json5?)|.*\.xcodeproj)$/;
-const APP_DEP = /^(react-native|expo|electron|cordova(-.*)?|nativescript|@nativescript\/.*|@capacitor\/.*|@tauri-apps\/.*)$/;
+const APP_FILE = /^(capacitor\.config\.(ts|js|json)|tauri\.conf\.json5?|pubspec\.yaml|AndroidManifest\.xml|electron-builder\.(ya?ml|json5?)|forge\.config\.(ts|js|cjs|mjs)|.*\.xcodeproj)$/;
+const APP_DEP = /^(react-native|expo|electron(-builder)?|cordova(-.*)?|nativescript|@nativescript\/.*|@capacitor(-community)?\/.*|@tauri-apps\/.*)$/;
 const NOT_OURS = /^(node_modules|\.git|\.claude|\.next|\.venv)$/;
-const BUILD_OUTPUT = /^(out|dist)$/; // skipped only next to a package.json
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 
-// null when the manifest is not a JSON object, so callers report it by name.
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// null unless the manifest and each of its dependency fields are JSON objects, so callers report it by name.
 function readPackage(file) {
   try {
     const pkg = JSON.parse(readFileSync(file, 'utf8'));
-    return pkg && typeof pkg === 'object' ? pkg : null;
+    return isObject(pkg) && DEP_FIELDS.every((k) => pkg[k] === undefined || isObject(pkg[k])) ? pkg : null;
   } catch {
     return null;
   }
 }
 
-const unreadable = (file) => ({ file, rule: 'unreadable-package', msg: 'package.json is not valid JSON, so its dependencies cannot be checked' });
+const unreadable = (file) => ({ file, rule: 'unreadable-package', msg: 'cannot be read as a package.json object, so its dependencies cannot be checked' });
 
 export function findApps(root, dir = root) {
   const out = [];
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (NOT_OURS.test(e.name) || (BUILD_OUTPUT.test(e.name) && existsSync(join(dir, 'package.json')))) continue;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    const file = relative(root, dir).replaceAll('\\', '/') || '.';
+    return [{ file, rule: 'unreadable-folder', msg: `folder cannot be read (${err.code}), so it cannot be checked for apps` }];
+  }
+  for (const e of entries) {
+    if (NOT_OURS.test(e.name)) continue;
     const p = join(dir, e.name);
     let marker = APP_FILE.test(e.name) ? e.name : undefined;
     if (e.name === 'package.json') {
@@ -54,10 +63,10 @@ export function findApps(root, dir = root) {
         out.push(unreadable(relative(root, p).replaceAll('\\', '/')));
         continue;
       }
-      marker = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }).find((n) => APP_DEP.test(n));
+      marker = DEP_FIELDS.flatMap((k) => Object.keys(pkg[k] ?? {})).find((n) => APP_DEP.test(n));
     }
     if (marker) {
-      out.push({ file: relative(root, p).replaceAll('\\', '/'), rule: 'unscanned-app', msg: `mobile or desktop app (${marker}) whose bundle is not scanned` });
+      out.push({ file: relative(root, p).replaceAll('\\', '/'), rule: 'unscanned-app', msg: `mobile or desktop app (${marker}) whose bundle is not scanned; scan its bundle in the web job and replace this assertion in the same PR (ADR-0136)` });
     } else if (e.isDirectory()) out.push(...findApps(root, p));
   }
   return out;

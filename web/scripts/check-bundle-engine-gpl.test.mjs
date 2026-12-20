@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanText, scanName, scanDir, main, REQUIRED_DIRS } from './check-bundle-engine-gpl.mjs';
+import { scanText, scanName, scanDir, findApps, main, REQUIRED_DIRS } from './check-bundle-engine-gpl.mjs';
 
 const rules = (t) => scanText(t).map((x) => x.rule);
 
@@ -70,6 +70,11 @@ const run = (files) => {
   try { return main([], join(root, 'web')); } finally { rmSync(root, { recursive: true, force: true }); }
 };
 
+const appRules = (files) => {
+  const root = tree(Object.fromEntries(Object.entries(files).map(([rel, text]) => [join('web', rel), text])));
+  try { return findApps(root).map((h) => h.rule); } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
 test('public pages and storefront are required bundles, next to the two static exports', () => {
   assert.deepEqual(REQUIRED_DIRS, ['app/out', 'marketing/out', 'public', 'storefront']);
   assert.equal(run({ ...built, ...sources }), 0);
@@ -132,15 +137,37 @@ test('a mobile or desktop app anywhere in the repo fails until its bundle is sca
     ['../desktop/src-tauri/tauri.conf.json', '{}'],
     ['app/capacitor.config.ts', ''],
     ['../mobile/ios/App.xcodeproj/project.pbxproj', ''],
-  ]) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+    ['../apps/mobile/package.json', '{"dependencies":{"@capacitor/core":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"@capacitor-community/sqlite":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"cordova-plugin-camera":"1"}}'],
+    ['../apps/mobile/package.json', '{"dependencies":{"nativescript":"1"}}'],
+    ['../apps/desktop/package.json', '{"devDependencies":{"electron-builder":"1"}}'],
+    ['../desktop/forge.config.js', ''],
+  ]) {
+    assert.deepEqual(appRules({ [rel]: text }), ['unscanned-app'], rel);
+    assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+  }
 });
-test('a dist or out folder is skipped only as the build output of a package', () => {
-  assert.equal(run({ ...built, ...sources, '../tools/dist/mobile/pubspec.yaml': '' }), 1);
-  assert.equal(run({ ...built, ...sources, '../pkg/package.json': '{}', '../pkg/dist/pubspec.yaml': '' }), 0);
+test('dist and out folders are searched too, next to a package.json or not', () => {
+  for (const rel of ['../tools/dist/mobile/pubspec.yaml', '../mobile/dist/ios/App.xcodeproj/project.pbxproj', '../mobile/out/android/app/src/main/AndroidManifest.xml']) {
+    assert.deepEqual(appRules({ '../mobile/package.json': '{}', '../tools/package.json': '{}', [rel]: '' }), ['unscanned-app'], rel);
+  }
 });
 test('a package.json that cannot be read is a named violation, not a crash', () => {
+  const bad = ['{ // comment\n}', 'null', '[{"expo":"1"}]', '{"dependencies":"expo"}', '{"devDependencies":["expo"]}', '{"peerDependencies":null}'];
   for (const rel of ['../tools/x/package.json', 'public/package.json']) {
-    for (const text of ['{ // comment\n}', 'null']) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, rel);
+    for (const text of bad) assert.equal(run({ ...built, ...sources, [rel]: text }), 1, `${rel} ${text}`);
+  }
+  for (const text of bad) assert.deepEqual(appRules({ '../tools/x/package.json': text }), ['unreadable-package'], text);
+});
+test('a folder that cannot be read is a named violation, not a crash', { skip: process.platform === 'win32' || process.getuid() === 0 }, () => {
+  const root = tree({ 'locked/a.txt': '' });
+  try {
+    chmodSync(join(root, 'locked'), 0o000);
+    assert.deepEqual(findApps(root).map((h) => [h.file, h.rule]), [['locked', 'unreadable-folder']]);
+  } finally {
+    chmodSync(join(root, 'locked'), 0o700);
+    rmSync(root, { recursive: true, force: true });
   }
 });
 test('installed packages and ordinary web packages are not mobile or desktop apps', () => {

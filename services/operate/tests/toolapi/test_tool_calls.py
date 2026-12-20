@@ -497,6 +497,11 @@ def test_tainted_human_move_on_ledger_entity_refused(tmp_path):
     {"id": "reject_request", "kind": "cancel"}, {"id": "approve_cancellation", "kind": "cancel"},
     {"id": "decline_order", "kind": "cancel"}, {"id": "sign_off_and_close", "kind": "advance"},
     {"id": "confirmCancel", "kind": "cancel"},
+    # #882 item 26: third-person and -ing forms decide an approval too
+    {"id": "approves_po"}, {"id": "approving"}, {"id": "authorises_payment"}, {"id": "authorizing_payment"},
+    {"id": "accepts_quote"}, {"id": "confirms_order"}, {"id": "confirming_order"}, {"id": "releases_hold"},
+    {"id": "rejects_claim"}, {"id": "rejecting"}, {"id": "declines_order"}, {"id": "denies_claim"},
+    {"id": "denying"}, {"id": "signs_off"}, {"id": "signsOff"}, {"id": "signing_off"},
 ])
 def test_move_refusals(tmp_path, patch):
     m = move(**{k: v for k, v in patch.items() if k != "approval"})
@@ -524,7 +529,10 @@ def test_cancel_after_approval_refused_until_approval_store(tmp_path, tid, agent
 
 @pytest.mark.parametrize("tid,kind", [("cancel_draft", "cancel_draft"), ("deliver", "advance")])
 def test_other_moves_still_run_next_to_a_refused_cancel(tmp_path, tid, kind):
-    svc, eng, _ = wf(tmp_path, [move(tid, kind=kind), move("cancel_approved", kind="cancel", risk_class="R2")])
+    # the generator gives cancel_draft only to a move out of the initial state
+    first = "initial" if kind == "cancel_draft" else "normal"
+    svc, eng, _ = wf(tmp_path, [move(tid, kind=kind, from_state_kind=first),
+                                move("cancel_approved", kind="cancel", risk_class="R2")])
     assert svc.call(wreq(tid))["status"] == "ok" and len(eng.calls) == 1
 
 
@@ -617,7 +625,14 @@ def test_generated_cancel_verbs_refused_without_workflow(tmp_path, agent):
 @pytest.mark.parametrize("tid,to", [("revoke_order", "done"), ("abort_order", "done"), ("terminate_order", "done"),
                                     ("close_lost", "done"), ("finish", "revoked"), ("finish", "closed_lost"),
                                     ("finish", "terminated"), ("RevokeOrder", "done"), ("lose_deal", "done"),
-                                    ("revocation", "done"), ("finish", None)])
+                                    ("revocation", "done"), ("finish", None),
+                                    # #882 item 27: every form of cancel, and -s and -ing forms of the other words
+                                    ("cancels_order", "stopped"), ("cancelling_order", "stopped"),
+                                    ("canceling_order", "stopped"), ("order_cancellation", "stopped"),
+                                    ("cancel_order", "stopped"), ("finish", "cancels"), ("finish", "cancellation"),
+                                    ("finish", "cancellations"), ("finish", "cancelled"), ("revokes_order", "done"),
+                                    ("aborts_order", "done"), ("terminates_order", "done"), ("loses_deal", "done"),
+                                    ("mark_losing", "done")])
 @pytest.mark.parametrize("agent", [False, True])
 def test_moves_that_end_a_document_refused(tmp_path, tid, to, agent):
     svc, eng, auth = wf(tmp_path, [move(tid, to=to)])
@@ -1015,19 +1030,54 @@ from pathlib import Path
 from toolapi import generate_tool_api
 from toolapi.calls import EngineRefused
 
+# #882 item 33 (option C): a move out of a state where an approval is decided is itself an approval decision
+@pytest.mark.parametrize("tid,to", [("finish", "approved"), ("process", "ordered"), ("move_on", "draft")])
+@pytest.mark.parametrize("decider", [{"kind": "approve"}, {"kind": "reject"}, {"declared_kind": "approve"},
+                                     {"declared_kind": "reject"}, {"approval_step": True}, {"approval_step": None}])
+@pytest.mark.parametrize("agent", [False, True])
+def test_neutral_move_out_of_an_approval_state_refused(tmp_path, tid, to, decider, agent):
+    sibling = move("approve_po", **{"from": "pending_approval", "to": "approved", **decider})
+    svc, eng, auth = wf(tmp_path, [move(tid, **{"from": "pending_approval", "to": to}), sibling])
+    assert code(svc.call(wreq(tid, agent_class=agent))) == "approval_required" and eng.calls == []
+    assert ("call", "u1") in auth.seen  # the authorizer still decides before the refusal is disclosed
+
+
+@pytest.mark.parametrize("frm", [None, ["pending_approval"], 3])
+def test_decider_with_unreadable_from_refuses_every_move(tmp_path, frm):
+    svc, eng, _ = wf(tmp_path, [move("finish", **{"from": "approved", "to": "closed"}),
+                                move("approve_po", kind="approve", **{"from": frm, "to": "approved"})])
+    assert code(svc.call(wreq("finish"))) == "approval_required" and eng.calls == []
+
+
+def test_neutral_move_out_of_another_state_still_runs(tmp_path):
+    sibling = move("approve_po", kind="approve", **{"from": "pending_approval", "to": "approved"})
+    svc, eng, _ = wf(tmp_path, [move("finish", **{"from": "approved", "to": "closed"}), sibling])
+    assert svc.call(wreq("finish"))["status"] == "ok" and len(eng.calls) == 1
+
+
+def test_transition_tool_not_narrowed_stays_gated(tmp_path, monkeypatch):
+    # #882 item 24: the gate counts a transition tool as narrowed only when narrowing returned a move
+    import toolapi.calls as calls
+    monkeypatch.setattr(calls, "narrow_transition", lambda tool, arguments: (None, None))
+    svc, eng, _ = wf(tmp_path, [move()], risk="R1")
+    assert code(svc.call(wreq())) == "approval_required" and eng.calls == []
+
+
 ROOT = Path(__file__).resolve().parents[4]
 SETS = {"distribution": ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json",
         "minimal": ROOT / "contracts/examples/blueprint-trading-minimal.json"}
 RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
-DECIDING = re.compile(r"(^|_)(approve|approval|authori[sz]e|accept|confirm|release|signoff|sign_off|reject|decline|deny)(_|$)")
-ENDING = re.compile(r"(^|_)(revok\w*|revocation|abort\w*|terminat\w*|lost|lose)(_|$)")
+DECIDING = re.compile(r"(^|_)(approv(e|es|ing)|approval|authori[sz](e|es|ing)|accept(s|ing)?|confirm(s|ing)?|releas(e|es|ing)"
+                      r"|signoff|sign(s|ing)?_off|reject(s|ing)?|declin(e|es|ing)|den(y|ies|ying))(_|$)")
+ENDING = re.compile(r"(^|_)(cancel\w*|revok\w*|revocation|abort\w*|terminat\w*|lost|los(e|es|ing))(_|$)")
 
 
 def expected_allow(t, agent, tainted, tid=None):
     """Independent statement of the rule (not the code's _gate). A transition call is judged on its own move: no guard,
     an advance, reversal or cancel_draft (a cancel after approval waits for the approval store, #882 M3) that is no
     approval step, not declared or named as an approve or reject, not named or headed to revoke, abort, terminate or
-    lost out of a non-initial state; a cancel verb tool never runs (#882 fix 2);
+    lost (any form, cancel included) out of a non-initial state, and no move out of a state an approve, reject or
+    approval-step move of the same tool leaves (#882 item 33); a cancel verb tool never runs (#882 fix 2);
     its own risk and approval, and the stricter agent flags of tool and move. Taint is judged on the riskier of the move
     and its tool (Q-919 interim)."""
     risk = RANK.get(t.get("risk_class"), 4)
@@ -1039,7 +1089,10 @@ def expected_allow(t, agent, tainted, tid=None):
         if (appr.get("per_transition") is not True or m["guards"] or m["approval_step"]
                 or m["kind"] not in ("advance", "reversal", "cancel_draft")
                 or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())
-                or (m["from_state_kind"] != "initial" and ENDING.search(f"{tid}_{m['to']}".lower()))):
+                or (m["from_state_kind"] != "initial" and ENDING.search(f"{tid}_{m['to']}".lower()))
+                or any(x["from"] == m["from"] and (x["kind"] in ("approve", "reject") or x["approval_step"]
+                                                   or x["declared_kind"] in ("approve", "reject"))
+                       for x in t["transitions"])):
             return False
         risk, creatable = RANK[m["risk_class"]], creatable and m["agent_creatable"] is True
         taint_risk = max(risk, taint_risk)

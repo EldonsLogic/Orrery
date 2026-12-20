@@ -285,8 +285,9 @@ class ToolCallService:
         fields = sorted(set(_schema_fields(tool, req.arguments)) | set(quantity_violations(tool, req.arguments)))
         if fields:
             return _err("invalid_arguments", fields=fields)
-        narrowed, whole_risk = "transitions" in tool, _risk(tool)
+        whole_risk = _risk(tool)
         move, refusal = narrow_transition(tool, req.arguments)
+        narrowed = "transitions" in tool and move is not None  # set before `tool` is replaced by the move (#882 item 24)
         if refusal == "invalid_arguments":
             return _err(refusal, fields=["/transition_id"])
         tool = move if move is not None else tool  # a move that cannot be narrowed is authorised on the whole tool

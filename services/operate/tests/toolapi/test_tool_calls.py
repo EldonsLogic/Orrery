@@ -551,6 +551,113 @@ def test_generated_other_moves_unchanged(tmp_path, name, tid):
     assert r["status"] == "ok" and len(eng.calls) == 1
 
 
+# #882 fix 2 (partner "3. A" and Eldon 2026-12-20: a cancel needs its own approval): the other cancel paths
+def _cancel_verb(name="sales_order.cancel", action="cancel", risk="R2"):
+    t = tool(name, risk=risk, props={})
+    t["requires"] = {"permission": {"entity": "sales_order", "action": action}, "roles": ["sales_rep"],
+                     "scopes_by_role": {"sales_rep": None}}
+    return t
+
+
+@pytest.mark.parametrize("name,action", [("sales_order.cancel", "cancel"), ("purchase_order.cancel", "cancel"),
+                                         ("sales_quote.cancel", "cancel"), ("sales_order.Cancel ", "submit"),
+                                         ("sales_order.withdraw", " CANCEL"), ("sales_order.cancel", None)])
+@pytest.mark.parametrize("risk", ["R1", "R2"])
+@pytest.mark.parametrize("agent", [False, True])
+def test_cancel_verb_tool_refused_until_approval_store(tmp_path, name, action, risk, agent):
+    eng, auth = Engine(), Auth()
+    t = _cancel_verb(name, action, risk)
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "c")), engine=eng, authorizer=auth, audit=Audit())
+    assert code(svc.call(req(tool=name, arguments={}, agent_class=agent))) == "approval_required" and eng.calls == []
+    assert ("call", "u1") in auth.seen  # the authorizer decides before the refusal is disclosed
+
+
+def test_cancel_verb_refusal_hidden_from_a_caller_the_authorizer_denies(tmp_path):
+    eng = Engine()
+    svc = ToolCallService([_cancel_verb()], store=DedupStore(str(tmp_path / "c")), engine=eng,
+                          authorizer=Auth(allow=False), audit=Audit())
+    assert code(svc.call(req(tool="sales_order.cancel", arguments={}))) == "permission_denied" and eng.calls == []
+
+
+@pytest.mark.parametrize("name,action", [("sales_order.submit", "submit"), ("sales_order.update", "update"),
+                                         ("sales_order.cancellation_note", "update")])
+def test_other_verb_tools_still_run(tmp_path, name, action):
+    eng = Engine()
+    svc = ToolCallService([_cancel_verb(name, action, "R1")], store=DedupStore(str(tmp_path / "c")), engine=eng,
+                          authorizer=Auth(), audit=Audit())
+    assert svc.call(req(tool=name, arguments={}))["status"] == "ok" and len(eng.calls) == 1
+
+
+def _variant_tools(edit):
+    import json
+    from pathlib import Path
+    from toolapi import generate_tool_api
+    bp = json.loads((Path(__file__).resolve().parents[4] / "services/blueprint/fixtures/trading-distribution.blueprint.json").read_text())
+    edit(bp)
+    res = generate_tool_api(bp)
+    assert res.ok, res.errors
+    return {t["name"]: t for t in res.tools}
+
+
+@pytest.mark.parametrize("agent", [False, True])
+def test_generated_cancel_verbs_refused_without_workflow(tmp_path, agent):
+    # an order with no workflow gets `<entity>.cancel` (R2); the quote has one on the shipped fixture
+    def drop(bp):
+        bp["workflows"] = [w for w in bp["workflows"] if w["entity"] not in ("sales_order", "purchase_order")]
+    tools = _variant_tools(drop)
+    for name in ("sales_order.cancel", "purchase_order.cancel", "sales_quote.cancel"):
+        t = dict(tools[name], input_schema={"type": "object", "additionalProperties": False, "properties": {}})
+        eng = Engine()
+        svc = ToolCallService([t], store=DedupStore(str(tmp_path / name)), engine=eng, authorizer=Auth(), audit=Audit())
+        r = svc.call(req(tool=name, arguments={}, role_ids=tuple(t["requires"]["roles"]), agent_class=agent))
+        assert code(r) in (("approval_required", "permission_denied") if agent else ("approval_required",)), name
+        assert eng.calls == [], name
+
+
+@pytest.mark.parametrize("tid,to", [("revoke_order", "done"), ("abort_order", "done"), ("terminate_order", "done"),
+                                    ("close_lost", "done"), ("finish", "revoked"), ("finish", "closed_lost"),
+                                    ("finish", "terminated"), ("RevokeOrder", "done"), ("lose_deal", "done"),
+                                    ("revocation", "done"), ("finish", None)])
+@pytest.mark.parametrize("agent", [False, True])
+def test_moves_that_end_a_document_refused(tmp_path, tid, to, agent):
+    svc, eng, auth = wf(tmp_path, [move(tid, to=to)])
+    assert code(svc.call(wreq(tid, agent_class=agent))) == "approval_required" and eng.calls == []
+    assert ("call", "u1") in auth.seen
+
+
+@pytest.mark.parametrize("tid,to", [("abort_draft", "aborted"), ("close_lost", "closed_lost")])
+def test_ending_a_draft_still_runs(tmp_path, tid, to):
+    # out of the initial state it is a draft discard, the same as cancel_draft
+    svc, eng, _ = wf(tmp_path, [move(tid, to=to, from_state_kind="initial")])
+    assert svc.call(wreq(tid))["status"] == "ok" and len(eng.calls) == 1
+
+
+@pytest.mark.parametrize("tid", ["close_po", "deliver", "terminal_check", "closeout"])
+def test_normal_completion_moves_still_run(tmp_path, tid):
+    svc, eng, _ = wf(tmp_path, [move(tid, to="closed")])
+    assert svc.call(wreq(tid))["status"] == "ok" and len(eng.calls) == 1
+
+
+@pytest.mark.parametrize("new_id", ["revoke_order", "abort_order", "terminate_order", "close_lost"])
+def test_generated_renamed_cancel_refused(tmp_path, new_id):
+    # the reviewer's probe: `cancelled` renamed `revoked` and the move renamed; the generator classes it an advance (R1)
+    def rename(bp):
+        w = next(x for x in bp["workflows"] if x["entity"] == "sales_order")
+        for s in w["states"]:
+            if s["id"] == "cancelled":
+                s["id"] = "revoked"
+        for t in w["transitions"]:
+            t["to"] = "revoked" if t["to"] == "cancelled" else t["to"]
+            t["id"] = new_id if t["id"] == "cancel_approved" else t["id"]
+    t = _variant_tools(rename)["sales_order.transition"]
+    (m,) = [x for x in t["transitions"] if x["id"] == new_id]
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / new_id)), engine=eng, authorizer=Auth(), audit=Audit())
+    r = svc.call(req(tool=t["name"], arguments={"id": "SO-1", "transition_id": new_id, "expected_version": 1},
+                     role_ids=tuple(m["allowed_roles"])))
+    assert code(r) == "approval_required" and eng.calls == []
+
+
 @pytest.mark.parametrize("bad", [["R2"], {"R2": 1}, None, 2])
 def test_malformed_tool_risk_fails_closed_with_its_code(tmp_path, bad):
     svc, eng, _ = wf(tmp_path, [move()], risk=bad)
@@ -689,7 +796,11 @@ def test_audit_names_the_move_and_its_risk_class(tmp_path):
     started = [r for r in audit.records if r["status"] == "started"]
     assert [(r["transition_id"], r["risk_class"]) for r in started] == [("deliver", "R1"), ("ship", "R2")]
     assert code(svc.call(wreq("nope", idempotency_key="01JQK000030000000000000000"))) == "invalid_arguments"
-    assert audit.records[-1]["transition_id"] == "nope" and audit.records[-1]["risk_class"] == "R2"  # no match: the tool's
+    # no match: no caller text in the audit, and the tool's class (#882 L2)
+    assert audit.records[-1]["transition_id"] is None and audit.records[-1]["risk_class"] == "R2"
+    raw = "Fahad 0501234567 salary 9000"
+    assert code(svc.call(wreq(raw, idempotency_key="01JQK000040000000000000000"))) == "invalid_arguments"
+    assert all(raw not in str(r) for r in audit.records)
 
 
 def test_split_r4_tool_refused(tmp_path):
@@ -909,12 +1020,14 @@ SETS = {"distribution": ROOT / "services/blueprint/fixtures/trading-distribution
         "minimal": ROOT / "contracts/examples/blueprint-trading-minimal.json"}
 RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 DECIDING = re.compile(r"(^|_)(approve|approval|authori[sz]e|accept|confirm|release|signoff|sign_off|reject|decline|deny)(_|$)")
+ENDING = re.compile(r"(^|_)(revok\w*|revocation|abort\w*|terminat\w*|lost|lose)(_|$)")
 
 
 def expected_allow(t, agent, tainted, tid=None):
     """Independent statement of the rule (not the code's _gate). A transition call is judged on its own move: no guard,
     an advance, reversal or cancel_draft (a cancel after approval waits for the approval store, #882 M3) that is no
-    approval step, not declared or named as an approve or reject,
+    approval step, not declared or named as an approve or reject, not named or headed to revoke, abort, terminate or
+    lost out of a non-initial state; a cancel verb tool never runs (#882 fix 2);
     its own risk and approval, and the stricter agent flags of tool and move. Taint is judged on the riskier of the move
     and its tool (Q-919 interim)."""
     risk = RANK.get(t.get("risk_class"), 4)
@@ -925,11 +1038,14 @@ def expected_allow(t, agent, tainted, tid=None):
         (m,) = [x for x in t["transitions"] if x["id"] == tid]
         if (appr.get("per_transition") is not True or m["guards"] or m["approval_step"]
                 or m["kind"] not in ("advance", "reversal", "cancel_draft")
-                or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())):
+                or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())
+                or (m["from_state_kind"] != "initial" and ENDING.search(f"{tid}_{m['to']}".lower()))):
             return False
         risk, creatable = RANK[m["risk_class"]], creatable and m["agent_creatable"] is True
         taint_risk = max(risk, taint_risk)
         appr = dict(m["approval"], agent_required=appr["agent_required"] or m["approval"]["agent_required"])
+    elif t["name"].endswith(".cancel") or t["requires"]["permission"]["action"] == "cancel":
+        return False  # a cancel verb needs a person's approval (#882 fix 2)
     effect = any(v is not False for v in eff.values()) or t["name"].endswith(".export")  # export is egress (Q-900)
     if agent and not creatable:
         return False

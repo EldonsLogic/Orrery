@@ -15,7 +15,12 @@ Refused in this slice (the call service has no record reader and no approval sto
   names the state the move leaves, not a decision, so `reopen_rejected` is judged by its kind;
 - a move of kind `cancel`: it cancels a document after its draft state (an approved sales order, an ordered purchase
   order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). Draft discards (`cancel_draft`) still
-  run; reversals are rated at least R3 by the generator, so the risk gate refuses them.
+  run; reversals are rated at least R3 by the generator, so the risk gate refuses them;
+- a move that ends a document under another word (revoke, abort, terminate, lost, in its id or its `to` state) out of
+  any state but the initial one: a model-drafted Blueprint may name a cancel that way, and the generator would class it
+  an advance (#882 fix 2). From the initial state it is a draft discard and runs, as `cancel_draft` does;
+- a cancel verb tool (`<entity>.cancel`, or permission action cancel), made for an entity with no workflow: the same
+  rule as a cancel move (#882 fix 2, partner and Eldon 2026-12-20).
 
 Order (contract section 4: the role check comes before approval): lookup and role narrowing first; a move refused for
 its guard, kind or approval still comes back narrowed with the refusal, so the call service asks the authorizer before it
@@ -33,6 +38,10 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 _MOVES = ("advance", "reversal", "cancel_draft")
 _DECIDING = {"approve", "approval", "authorise", "authorize", "accept", "confirm", "release", "signoff",
              "reject", "decline", "deny"}
+# words that end a document without the cancel tokens the generator knows (#882 fix 2); exact tokens, so `terminal`,
+# `close` and `closeout` stay normal completions
+_ENDING = {"revoke", "revoked", "revoking", "revocation", "abort", "aborted", "aborting", "terminate", "terminated",
+           "terminating", "termination", "lost", "lose"}
 
 
 def _strs(v) -> list | None:
@@ -49,15 +58,31 @@ def deciding_words(tid: str) -> bool:
     return bool(set(toks) & _DECIDING) or any((a, b) == ("sign", "off") for a, b in zip(toks, toks[1:]))
 
 
+def ends_document(tid: str, to) -> bool:
+    """True when a move id or its `to` state holds an ending word; a `to` that is not text counts as one (fail closed)."""
+    return not isinstance(to, str) or bool((set(tokens(tid)) | set(tokens(to))) & _ENDING)
+
+
+def cancel_verb(tool: dict) -> bool:
+    """True for a cancel verb tool: its name ends in `.cancel` or its permission action is cancel (either is enough)."""
+    name = tool.get("name")
+    req = tool.get("requires")
+    perm = req.get("permission") if isinstance(req, dict) else None
+    action = perm.get("action") if isinstance(perm, dict) else None
+    return ((isinstance(name, str) and name.strip().lower().endswith(".cancel"))
+            or (isinstance(action, str) and action.strip().lower() == "cancel"))
+
+
 def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | None]:
     """(narrowed tool, None) when the move may go on to the gate; (narrowed tool, "approval_required") when the move is
     refused for its guard, kind or approval (the authorizer still decides first); (None, error code) when the move
-    cannot be found or narrowed. A tool without `transitions` comes back unchanged unless its approval says per-transition."""
+    cannot be found or narrowed. A tool without `transitions` comes back unchanged, refused when its approval says per-transition
+    or it is a cancel verb."""
     appr = tool.get("approval")
     if "transitions" not in tool:
         if isinstance(appr, dict) and "per_transition" in appr and appr["per_transition"] is not False:
             return None, "approval_required"  # says per-transition but carries no moves: never judged at tool level
-        return tool, None
+        return tool, ("approval_required" if cancel_verb(tool) else None)
     tid = arguments.get("transition_id")
     if not isinstance(tid, str):
         return None, "invalid_arguments"
@@ -103,6 +128,7 @@ def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | N
     if isinstance(sbr, dict):
         out["requires"]["scopes_by_role"] = {r: s for r, s in sbr.items() if r in roles}
     if (e.get("guards") != [] or e.get("kind") not in _MOVES or e.get("approval_step") is not False
-            or e.get("declared_kind") in ("approve", "reject") or deciding_words(tid)):
+            or e.get("declared_kind") in ("approve", "reject") or deciding_words(tid)
+            or (e.get("from_state_kind") != "initial" and ends_document(tid, e.get("to")))):
         return out, "approval_required"
     return out, None

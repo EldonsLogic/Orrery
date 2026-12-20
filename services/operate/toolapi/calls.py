@@ -120,14 +120,17 @@ def _jsonable(v):
 
 def _move_fields(tool, arguments) -> dict:
     """Which move a workflow call named and the risk class it was judged at (contract section 8, redacted arguments):
-    the move's own class when the id matches exactly one entry, else the tool's. Ids and classes only, never values."""
+    the move's id and own class when the id matches exactly one entry, else no id and the tool's class. Ids and
+    classes only, never caller text (#882 L2)."""
     rc = (tool or {}).get("risk_class") if isinstance(tool, dict) else None
     entries = (tool or {}).get("transitions") if isinstance(tool, dict) else None
     if not isinstance(entries, list):
         return {"transition_id": None, "risk_class": rc}
     tid = arguments.get("transition_id") if isinstance(arguments, dict) else None
     hits = [e for e in entries if isinstance(e, dict) and isinstance(tid, str) and e.get("id") == tid]
-    return {"transition_id": tid, "risk_class": hits[0].get("risk_class") if len(hits) == 1 else rc}
+    if len(hits) != 1:
+        return {"transition_id": None, "risk_class": rc}
+    return {"transition_id": tid, "risk_class": hits[0].get("risk_class")}
 
 
 def _risk(tool) -> int:

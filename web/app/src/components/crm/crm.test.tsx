@@ -145,6 +145,12 @@ describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
     const css = readFileSync(join(__dirname, 'Crm.module.css'), 'utf8');
     expect(css).toMatch(/@container \(width < 36rem\) \{[^@]*\.secondary \{\s*display: none;/);
   });
+  it('wraps the leads table on a phone and hides none of its columns', () => {
+    const out = render(locale, <LeadList allowed rows={leads} />);
+    expect(out).toMatch(/<div class="[^"]*_fit_[^"]*"[^>]*><table/);
+    expect(out.match(/<th scope="col"/g)).toHaveLength(3);
+    expect(out).not.toMatch(/class="[^"]*secondary/);
+  });
   it('shows empty states', () => {
     expect(render(locale, <Pipeline allowed rows={[]} />)).toContain(t.pipeline.empty);
     expect(render(locale, <LeadList allowed rows={[]} />)).toContain(t.leads.empty);

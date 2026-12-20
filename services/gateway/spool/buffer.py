@@ -151,6 +151,7 @@ class BufferWrites:
         delay, failing = FLUSH_INTERVAL_SECONDS, False
         while self._flusher_wait(delay, failing):
             self._retry_markers()
+            self._alert_undecided()
             try:
                 self.flush_batch()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer

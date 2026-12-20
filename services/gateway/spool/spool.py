@@ -1,12 +1,12 @@
-"""PLT-028 slices 1, 2a and 2b-1 to 2b-3: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1, 2a and 2b-1 to 2b-4: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
 TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G, K
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
-(`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`). Not built: path X, TX5, TX10,
-TX11, the late file, recovery steps 5 and 7 and the store. This module is not wired into the edge gateway; the PLT-024
-in-memory audit sink is unchanged.
+(`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
+(`store.py`). Not built: path X, TX5, TX10, TX11, the late file, recovery step 7 and a real store. This module is not
+wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from .errors import (
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .security import SecurityBuckets, SecurityRefusals
 from .stops import WriteStops
+from .store import AuditStore, StoreComparison, read_snapshot
 from .writes import SliceTwoWrites
 
 
@@ -62,7 +63,7 @@ def _present(path: str) -> bool:
     return True
 
 
-class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, SliceTwoWrites):
+class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -84,6 +85,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
         self._marker_tried_at = 0.0
+        self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
+        self._store: AuditStore | None = None
+        self._created = False  # this run made the file
+        self._compared = False  # step 5 passed; set under the mutex
+        self._store_failure = "no answer"
+        self._undecided_since = 0.0
+        self._undecided_sent: set[str] = set()
         self.guard_refusal: str | None = None  # condition 10: why path R, the first to be refused, is refused now
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
         self._hook: Callable[[str], None] | None = None
@@ -104,7 +112,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         pager: Callable[[str, str], None] | None = None,
         sqlite_version: tuple[int, ...] | None = None,
         tenant_file: "SpoolFile | None" = None,
+        store: AuditStore | None = None,
     ) -> "SpoolFile":
+        """Recovery steps 1 to 6 (4.4). Without `store` step 5 never runs: the file serves as with a store that never
+        answers, so the wiring must pass one."""
         if test_hook is not None and environment not in TEST_ENVIRONMENTS:
             raise SpoolStartRefused("test hooks are refused outside dev and test (ADR-0041 pattern)")
         if sqlite_version is not None and environment not in TEST_ENVIRONMENTS:
@@ -129,7 +140,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         self.path = os.path.join(self.directory, FILE_NAMES[stream])
         # `preauth` only: the `tenant` file of this instance, whose open rows the volume floor must count (5.3).
         self._guard = PhysicalGuard(self.path, stream, *([tenant_file.held_rows] if tenant_file is not None else []))
-        self._ring = KeyRing(keys)
+        self._ring, self._store = KeyRing(keys), store
         self._hook, self._clock, self._pager = test_hook, clock, pager
         self._window_start = clock()
         self._take_lock()  # step 1
@@ -140,7 +151,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
             if self.state == STATE_STARTING:
                 self._step4()
             if self.state == STATE_STARTING:
+                self._step5()
+            if self.state == STATE_STARTING:
                 self._step6()
+            self._start_deferred_step5()
         except BaseException:
             self.close()
             raise
@@ -192,6 +206,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
             self._set_pragmas()
             if fresh:
                 self._create(active_key_id)
+                self._created = True
             self._check_opened()
         except sqlite3.DatabaseError as exc:
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
@@ -319,7 +334,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
         except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17)
             self._start_failed("source_key", exc)
             return
-        # Steps 5 and 7 (store comparison and reconcile) are slice 2: nothing is forwarded in slice 1.
+        # Step 7 (reconcile) is not built: the file serves as if the store did not answer it, and forwards nothing.
         self._set_state(STATE_SERVING, "")
 
     @staticmethod
@@ -586,22 +601,15 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Slice
 
     def local_snapshot(self):
         """6.2, on the writer connection (the read connection is slice 2)."""
-        from .compare import LocalSnapshot
-
         with self._writer_lock:
             if self.state != STATE_SERVING or self._conn is None:  # 4.7 assumes step 4 passed (L4)
                 raise SpoolNotServing(self.state)
             conn = self._conn
             conn.execute("BEGIN")
             try:
-                pt, pc, hs, hc, prv = conn.execute(
-                    "SELECT pruned_through, pruned_chain, head_seq, head_chain, prune_receipt_version "
-                    "FROM checkpoint WHERE one = 1"
-                ).fetchone()
-                chains = dict(conn.execute("SELECT seq, chain FROM records WHERE seq > ? AND seq <= ?", (pt, hs)))
+                return read_snapshot(conn)
             finally:
                 conn.execute("ROLLBACK")
-        return LocalSnapshot(pt, pc, hs, hc, chains, prv)
 
     def close(self) -> None:
         """Flush what is buffered for at most 30 s, then close. Records left over are paged and counted as dropped:

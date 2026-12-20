@@ -13,17 +13,17 @@ PR #882 fix 2: the Tool API call service now refuses the other cancel paths (can
 - services/operate/toolapi/calls.py: `_move_fields` records `transition_id` only when it matches exactly one move entry, else null (no caller text in the audit, #882 L2).
 - services/operate/tests/toolapi/test_tool_calls.py: tests written first (synthetic and generated: no-workflow fixture variant, renamed-cancel fixture variant, authorizer order, draft discard exemption, normal completions, audit raw-text check); the sweep's independent rule states both rules. 7 mutations of the new rules, 7 caught.
 - services/operate/README.md, docs/PLAN.md (OPR-021 row): rules recorded; the chat runtime `runtime/allowlist.py` still classes `cancel_approved` as propose, so confirmed moves must go through `ToolCallService` when the approval store or port lands (#882 L3).
-- docs/open-questions.md: Q-925, the permanent fix for ending words belongs in the generator or the Blueprint contract (ADR).
+- docs/open-questions.md: Q-930, the permanent fix for ending words belongs in the generator or the Blueprint contract (ADR).
 
 ## Corrections to the earlier log
 `docs/log/2026-12-20-eldon-claude-code-opr-021-m3-order-cancels.md` says `close_po` goes from ordered to closed. It goes from received to closed: normal completion after receipt, not a cancel, and it keeps running.
 
 ## Decisions
 - Cancel needs its own approval (partner "3. A" on #882, Eldon 2026-12-20): every cancel path is refused with `approval_required` until the approval store exists, for humans and agents.
-- The ending words are applied in the call service only. Adding them to the generator's word and state lists changes generated kinds and risk classes (Tool API contract and action-policy table), which needs an ADR: left as Q-925. A word outside the list still passes as an advance.
+- The ending words are applied in the call service only. Adding them to the generator's word and state lists changes generated kinds and risk classes (Tool API contract and action-policy table), which needs an ADR: left as Q-930. A word outside the list still passes as an advance.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Founder line-by-line review of #882 (Tier 3). Q-925 with the approval-store work.
+Founder line-by-line review of #882 (Tier 3). Q-930 with the approval-store work.

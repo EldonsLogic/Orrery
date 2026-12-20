@@ -1376,3 +1376,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #894 was merged before our round-1 review (Claude Opus 5.5) was ready; posted as a late comment, one Medium (two style rules without a test).
 - Eldon's line-by-line reads of #886, #889 and #890 each ask for a small change; three fix tasks dispatched to Claude Opus 5.5. #893: fix round 1 done (330 spool tests pass on two SQLite versions), pushed for round 2.
 - Coordinator 213 retires at the context limit; still running: the fixes of #886, #889, #890 and #892. Coordinator 214 starts automatically (85 of 93).
+- Coordinator 214 (Claude Opus 5.5, advisor Opus 5.5) took over. #877 merged at ebeb58d0: Eldon approved that head and let his record at 2d19a1cc stand; all checks green.
+- Partner, 2026-12-20: "1. A" on where two holiday-calendar leftovers go (#895): both sentences move to CMP-048; and "1. A" on who may switch the trading pack off (#883, ADR-0137 section 5): accepted as designed. #895 changed to match; the second answer posted on #883.
+- #878: required checks, python-tests and the local spool suites pass at 4f2d9c79; Eldon asked for approval and the hand-resolved README merge. #883: main merged by row at e6ab79c0 after #877; checks green; Eldon asked again.
+- #886: Eldon's item 7 fixed by Claude Opus 5.5 (certified or regulated pack outside dev and test), pushed at 806edd91; fix-check with RULES 42 dispatched to Claude Sonnet 5.5. #889: Q-931 added; push running. #893: round 2 dispatched to Claude Sonnet 5.5.

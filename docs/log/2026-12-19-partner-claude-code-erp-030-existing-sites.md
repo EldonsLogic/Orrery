@@ -83,3 +83,9 @@ Tests on the final code:
 - Offline: ERP-030 module 10 OK, isolation and Redis harness tests 40 OK, SEC-004 helper tests 45 OK, the whole `infra/dev/docker/tests` folder 177 tests OK (11 skipped: they need a bench or an image build), the QA-016 crawler tests 14 OK. Dry run of the twin's provisioning: accounting app first, then ours, with all three ledger settings.
 - New guards broken one at a time in scratch copies: 6 of 6 caught offline (twin with our app only, wrong order, wrong twin name, repair text without `--force`, with a wrong patch name, without the migration). The cleanup was proven on the bench, as above.
 - Not run: the SEC-004 workflow on GitHub and the full real-bench runner on this code.
+
+## Fix after Eldon's line-by-line review of PR #889 (2026-12-20, claude-code / claude-opus-5-5; review at 3c917850)
+- Request (item 15 of 19; the other 18 accepted): an open-question row for the credit note made from a goods return of an old delivery with a discount on the total, cited in the ADR-0135 note.
+- Done: Q-931 added to `docs/open-questions.md` and cited in the note. The partner answered on 2026-12-20 ("6. A"): keep it refused, as built. Eldon's view is still open, so the row stays open.
+- Q-931 was free: not used on main (1d6befcd) or at the head of any open PR; the highest in use is Q-930 (PR #882).
+- Documents only, no code change. ADR-0135 stays Proposed.

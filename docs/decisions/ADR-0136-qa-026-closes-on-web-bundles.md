@@ -1,8 +1,8 @@
 # ADR-0136: QA-026 closes on the web bundles; mobile and desktop apps are guarded by an absence check
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: Eldon's decision of 2026-12-19 (narrow QA-026 to the web bundles and mark it done). Partner: pending. Accepted by both founders on merge.
+Approved by: Eldon's decision of 2026-12-19 (narrow QA-026 to the web bundles and mark it done). And the partner (sayegh9), 2026-12-20, verbatim "2. A" (approve ADR-0136), given in the partner's session and relayed on PR #879 by the partner's coordinator. Accepted on merge.
 
 ## Context
 [ADR-0074](ADR-0074-gpl-boundary-research-and-narrow-counsel.md) decision 3c lets a rule whose surface does not exist count as enforced through a check that asserts the surface is absent, and keeps the rule's plan row open until the surface exists and is checked. QA-026 (rule 2) covers web, mobile and desktop bundles. The web bundles are checked by the required `web` job. [ADR-0022](ADR-0022-web-stack.md) says a native mobile app is not needed before G3; it does not name desktop apps, and Eldon's decision of 2026-12-19 treats both as G3 or later. So under 3c a G1 row would stay open until then.

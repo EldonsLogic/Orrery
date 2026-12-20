@@ -1371,3 +1371,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #883: fix round 2 finished (Claude Opus 5.5, documents only), push queued; the fix-check with RULES 42 goes to Claude Sonnet 5.5.
 - #874: merge of main pushed at b5710299, PR now targets main. merge-bookkeeping is red for the hand-resolved spool README only; Eldon's acceptance is asked once the other checks and the local suites are green.
 - #895: pr-log-gate is red because CMP-014 and CMP-016 carry a market tag and their text changed without an Accepted ADR. Not bypassed; asked the partner where the two sentences go.
+- #874 merged at b5710299: Eldon approved it, accepted the hand-resolved README merge and let his record at 14250117 stand; seven local spool suites passed at the head. #878 now targets main; its merge of main and local suites are queued.
+- #883: fix-check by Claude Sonnet 5.5 posted at 67b7e0ac (PASS, RULES 42 PASS); main merged by row at 9fae87a6, all checks green; Eldon asked for approval and line-by-line. #877: main merged by row at ebeb58d0; Eldon approved it there and let his record stand; it waits for python-tests only.
+- #894 was merged before our round-1 review (Claude Opus 5.5) was ready; posted as a late comment, one Medium (two style rules without a test).
+- Eldon's line-by-line reads of #886, #889 and #890 each ask for a small change; three fix tasks dispatched to Claude Opus 5.5. #893: fix round 1 done (330 spool tests pass on two SQLite versions), pushed for round 2.
+- Coordinator 213 retires at the context limit; still running: the fixes of #886, #889, #890 and #892. Coordinator 214 starts automatically (85 of 93).

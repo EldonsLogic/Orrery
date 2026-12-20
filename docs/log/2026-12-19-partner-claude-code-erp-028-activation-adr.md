@@ -38,3 +38,10 @@ Founder acceptance, Eldon's line-by-line record and a RULES 42 review by a diffe
 
 ## Question number changed (2026-12-20, coordinator 212)
 - The question this log calls Q-919 (who may switch the pack on) is now Q-928. Eldon's PR #882 uses Q-919 for another question. Only the number changed; no rule in ADR-0137 changed.
+
+## Fix round 2 (2026-12-20, Claude Opus 5.5)
+Eldon's side reviewed e242bf29 (Claude Sonnet 5.5, APPROVE; M1, L1 to L5). Text only. Each finding was checked against the code; none was wrong.
+- M1: a change of digest or certification level counts like a version change, and section 8 gates it while rows exist. How a row moves is open: Q-929 (both founders), with a recommendation, not decided.
+- L1 (and N1 of our own round 2): the repair uses a native save and covers only this operation id with phase `execute`. L2: enable writes the operation id, phase and previous values before the setting, and an undo writes its phase last. L3: the person is re-checked after the lock. L4: the ADR says that disable checks no permission of the person, and why. L5: binary key columns. N2 and N3 are fixed too.
+- Q-930 was not needed: contract 4.2 already lets an agent or system caller apply on a sandbox site, and disable only takes access away.
+- Q-928 answered by the partner on 2026-12-20, card 11, verbatim "11. A": support staff may not switch the pack on; the customer's own person does it. The card did not name system or agent callers, so refusing them stays a proposal. Eldon's acceptance of ADR-0137 is still open.

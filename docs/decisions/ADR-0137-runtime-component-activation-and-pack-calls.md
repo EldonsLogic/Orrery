@@ -26,6 +26,8 @@ Partner, 2026-12-19, card 9 "Five rules for switching on the trading features", 
 
 Our reading of F4: it answers question 8 of the slice plan, which is about the `create_*` calls and their record keys. We apply it to those calls only.
 
+Partner, 2026-12-20, card 11 "May our support staff switch the trading pack on for a customer?", answer "11. A". Option A as the card worded it: "no, the customer's own person does it. It then always runs with that person's permissions." (Q-928). The card did not name system or agent callers.
+
 Eldon, 2026-12-19T15:07:27Z on #674: "A: agreed, `component.enable` goes first (ERP-028)." This covers the order only (F1).
 
 Eldon's condition on #827 item 5: this ADR lists "host clears the native message log" and "Pricing Rule concurrency control" as activation preconditions. See section 8.
@@ -38,7 +40,7 @@ Everything else below is a **proposal**.
 - F3: in the production environment only `sales.trading_distribution` is allowed for now. The other 15 ids in the initial-build example, and `sales.price_list`, stay refused. So **every production initial build that lists them stays blocked**; this ADR does not lift that.
 - Proposal: a registry in code maps a component id to its handler, exact version, manifest digest and **trusted certification level** (the level in the manifest with that digest). It changes only by a reviewed code change. Plan and `execute_step` both decide by kind **and** id. An id not in the registry is `unsupported_step_kind`, at plan and again before any session.
 - Proposal: an enable **or disable** step is accepted only if `subject.id`, the last pointer segment and `definition.id` are the same, so the document cannot drop one id while the row switches off another. Enable also needs that id in the artifact's `components` at the registered version and digest. Disable does not, because the target revision no longer lists the component. Today nothing checks this: `_judge` compares ids for entities only (`adapter/engine.py:1348`), and contract 4.4 says nothing ties steps to components.
-- Proposal: `component.configure` is refused for the trading pack everywhere, since it has no parameters. A version change is refused until a later decision covers upgrades. That includes disable and then enable at another version: if a row exists, enabled or disabled, enable needs the version and digest the row holds. So the registered version must not change while any tenant has a row, unless that decision exists.
+- Proposal: `component.configure` is refused for the trading pack everywhere, since it has no parameters. A version change is refused until a later decision covers upgrades. **A change of digest or certification level counts like a version change**, also at the same version: the digest covers the whole manifest, its level and `reviewedBy` included (ADR-0106 item 1). That includes disable and then enable: if a row exists, enabled or disabled, enable needs the version and digest the row holds. So once the registry's digest changes, every pack call and every enable for an older row is refused, and so is undoing or rolling back a disable. Only disable still works. How a row moves is open (**Q-929**); section 8 gates the change until then.
 - Proposal: an **initial build** (`blueprint.base` is null) that enables the pack is refused at plan with `unsupported_step_kind`. At phase 2 the person may have no engine user or role yet, and the whole build would end `failed_clean`. The pack is switched on by a later artifact. A compiler rule that leaves the pack out of an initial build is Eldon's to decide; without it such a build is refused, not half-run.
 - Proposal: in dev and test, other ids keep today's no-op, so the shared conformance cases do not move.
 - The site-class gate stays: a production site takes only `certified` or `regulated` components (`adapter/engine.py:58`), and the pack is `tested`. But that gate trusts the level written in the artifact, which is the sender's claim: it stops a mistake, not a forgery (`adapter/engine.py:926-927`, contract 4.4). Proposal: for a registered id, plan and execute also check the registry's trusted level against the site's class. Both levels must be allowed. So an artifact that calls the `tested` pack `certified` is refused on a production site.
@@ -58,9 +60,15 @@ Everything else below is a **proposal**.
 
 ### 4. Enable
 - F2: the native write runs as the applying person's own engine user through `_execute_as_caller` (`adapter/frappe_backend.py:2321`), never Administrator, and our code passes no permission bypass. Saving Selling Settings also makes the engine's own hooks write display settings (Property Setters) with their own bypass; the saving person does not choose those values (read in a 15.131.0 copy; UNVERIFIED on 15.126.0, S8). The apply caller, operation id and resolved version are passed in by the adapter; `execute_step` does not receive them today (`:779`).
-- Proposal, following from that mechanism and not part of the partner's answer: only a caller of kind `user` can switch the pack on (`resolve_frappe_user`, `:2300`). **Support with a grant (production site) and `system` or agent callers (sandbox site) are refused**, although they may apply other changes. Q-928 asks whether support should ever have a way.
+- Only a caller of kind `user` can switch the pack on (`resolve_frappe_user`, `:2300`). **Support is refused, also with a grant:** that is the partner's answer on card 11 (Q-928), no longer only a proposal. **`system` and agent callers (sandbox site) are refused too:** the card did not name them, so that stays a proposal that follows from the mechanism. All of them may apply other changes.
 - Proposal: a wrong caller kind is refused with `permission_denied` before the operation starts. Missing write permission on Selling Settings is found in `check_ready`, so the run ends `failed_clean` with no step run. `check_ready` gets no caller today (`adapter/engine.py:2017-2020`); S5b passes it. The permission is checked even when there is nothing to change, and again at the write.
-- In **one** engine transaction, enable locks the activation row first (inserting it as `disabled` if absent), then sets `editable_price_list_rate` to 0 (no write if already 0), then sets the row to `enabled`. Disable and pack calls take the same order: row first.
+- In **one** engine transaction, enable:
+  1. locks the activation row (inserting it as `disabled` if absent), re-checks the person as in section 6, and reads the row and the setting;
+  2. if something must change, writes to the row the operation id, artifact, step number, phase `execute` and the previous state and setting, with the state still unchanged;
+  3. sets `editable_price_list_rate` to 0 by a native save (no write if already 0);
+  4. sets the row to `enabled` last.
+
+  So if a native hook ever commits part-way (UNVERIFIED, S8), the row already shows which operation touched the setting and what it was before. Disable and pack calls also lock the row first.
 - Enabling again when the row is `enabled` and the setting is 0 writes nothing, and the row keeps its old operation id. If someone had loosened the setting, enable puts it back to 0 and the row takes the new id.
 - The person needs the native role first (ERP-008), so enable comes in an artifact after the initial build (section 1).
 
@@ -69,23 +77,25 @@ Everything else below is a **proposal**.
 - **Stays:** all native records and their effect. Price lists, prices, discounts, credit limits and commission rates keep working, and manual rate editing stays off. The interface must not suggest otherwise.
 - Read-back of earlier calls still works. Switching on again follows section 4 in full.
 - **Enforcing layer, as Eldon's lock asks:** disable has no native write. The activation row, checked before admission and again inside the call's transaction, enforces it.
-- Disabling a pack that has no row, or is already `disabled`, writes nothing. Disable needs no native permission; the apply authorisation covers it. It is accepted for the registered id at any version, so switching off always works.
+- Disabling a pack that has no row, or is already `disabled`, writes nothing. It is accepted for the registered id at any version, so switching off always works.
+- **Disable checks no permission of the person (proposal).** The same holds for rolling back an enable, which is a disable. Only the apply rule of contract 4.2 applies, and it looks at the kind of caller (`adapter/engine.py:857-862`): a user, or support with a grant, on a production site; also an agent or system caller on a sandbox site. Reason: disable has no native write for the engine to check, it only takes access away, and switching off must always work. So a user without write permission on Selling Settings can switch the pack off, if the control plane lets them apply. F2 is about switching on; we do not read it as covering this. An agent or system caller can therefore stop the pack on a sandbox, as it can apply other changes there, but cannot switch it on again (section 4).
 - A later disable or rollback leaves the setting at 0, because loosening a price control must be a person's own choice.
 
-**Undoing a step in the same run (compensation, proposal).** Undoing an enable is itself a `component.disable` step (`adapter/engine.py:2172-2173`), and the backend cannot tell the two apart today. So the adapter passes the phase (`execute` or `compensate`) with the caller and operation id.
-- **Undo an enable that changed something** (the row carries this operation id): put back the previous setting and the previous row state, as the same person, in one transaction, and mark the row `compensate`.
+**Undoing a step in the same run (compensation, proposal).** Undoing an enable is itself a `component.disable` step (`adapter/engine.py:2157-2163` with a stored inverse, `:2172-2173` without), and the backend cannot tell the two apart today. So the adapter passes the phase (`execute` or `compensate`) with the caller and operation id.
+- **Undo an enable that changed something** (the row carries this operation id): put back the previous setting and the previous row state, as the same person, in one transaction.
 - **Undo a step that changed nothing** (the row carries another id, or there is no row): the backend writes nothing. So a repeated enable leaves the pack on, and a repeated disable is never turned into an enable.
-- **Undo a disable that changed something:** this is an enable, under all of section 4. If the caller may not enable (support, system, or a person without the native permission), the run ends `recovery_required` and the pack stays off. Support may therefore disable, but cannot undo it.
+- **Undo a disable that changed something:** this is an enable, under the caller and permission rules of section 4. If the caller may not enable (support, system, or a person without the native permission), the run ends `recovery_required` and the pack stays off. Support may therefore disable, but cannot undo it.
+- **Every undo that writes** keeps the operation id and the previous values already on the row (it does not write them again), and writes `compensate` last.
 - **Proof:** the export hash covers neither the row nor the setting, so a wrong undo could still report `compensated`. The backend must re-read both after the commit and raise if either differs from what it meant to leave. Any such error, or an export hash that differs, ends `recovery_required`.
 
 ### 6. Pack calls
 - The call runs as the submitting person (`adapter/engine.py:570-574`), with no elevated path. No policy row means no call. Enforcing price lists is part of enable only, not a separate call.
 - **Order inside one engine transaction (proposal):**
-  1. Roll back any open transaction (never commit it), then lock the activation row as the first statement, with a bounded wait. Check the row, the registry and the site state (section 3).
+  1. Roll back any open transaction (never commit it), then lock the activation row as the first statement, with a bounded wait. Check the row, the registry and the site state (section 3). Then read again, from the database, that the person's engine user is still enabled; if not, roll back and refuse with `permission_denied`. The check in `resolve_frappe_user` (`adapter/frappe_backend.py:2316`) runs before the wait, and member sync does not take this lock. S8 also checks that a role removed during the wait is seen (UNVERIFIED). A change after this point does not stop a running call.
   2. Insert an operation row as `started`.
   3. Check target revisions, then run the one pack method.
   4. Set the operation row to `done` with the record id, then commit. Only then return.
-- **Operation identity (proposal):** the operation row is unique on `(tenant, submitter, idempotency key)`, compared exactly (case-sensitive), and holds the action id, request id and payload hash, and after the call the record id. It holds no customer values beyond the record id. For a Price List that id is the name the customer chose, so a privacy review must count it as customer data.
+- **Operation identity (proposal):** the operation row is unique on `(tenant, submitter, idempotency key)`, compared byte for byte, and holds the action id, request id and payload hash, and after the call the record id. It holds no customer values beyond the record id. For a Price List that id is the name the customer chose, so a privacy review must count it as customer data. The three key columns are binary (`VARBINARY`, UTF-8 bytes). A case-sensitive text column is not enough: where a collation ignores trailing spaces, a unique index treats `k` and `k ` as one key ([MariaDB, VARCHAR](https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar), accessed 2026-12-20), while the admission store keeps them apart. A binary column compares by byte value ([MariaDB, VARBINARY](https://mariadb.com/docs/server/reference/data-types/string-data-types/varbinary), accessed 2026-12-20); on our engine this is UNVERIFIED until S8.
 - **Where it commits:** in the same engine transaction as the native write, through `frappe.db`. It cannot live in the operation store, which has its own connection (`adapter/mariadb_store.py:107-130`).
 - This departs from the slice plan, which suggested finding the effect by its natural key. ERP-029 accepts `applied` only with the exact request id and payload hash (`guarded_apply/action_outcome_reconciler.py:317-335`). A matching price list cannot prove which request made it.
 - Q-310 keeps "direct database writes" forbidden. We read that as business records; the adapter already writes its own state table this way (`adapter/frappe_backend.py:563-601`). Both readings are possible, Eldon answered Q-310, and S6 depends on it, so **Q-920** asks him. S5a's activation row needs the same answer.
@@ -110,6 +120,7 @@ Both tracks are ADR-0028 class 2 (configuration). Nothing is ever retried automa
 | Error before commit, rollback proven by re-reading the row and setting | nothing written by this step | earlier steps compensated (note below) |
 | Error, rollback not proven | unclear | `recovery_required` |
 | Worker dies before commit | neither setting nor row changed | `recovery_required` when the lease expires |
+| A native hook commits part-way, then an error or a worker death (UNVERIFIED, S8) | the row carries this operation id; the setting may have changed; the state has not | `recovery_required` |
 | **Worker dies after commit, before the step journal** (`adapter/engine.py:2087`) | setting and row both changed; the row carries this operation id | `recovery_required` |
 | Worker dies after the journal, before the outcome | as above, and the journal lists the step | `recovery_required` |
 | Worker dies while undoing, before that commit | still as the step left it: this operation id, phase `execute` | `recovery_required` |
@@ -121,11 +132,15 @@ Note: the adapter compensates only when the error says `side_effect_free` (`adap
 
 | Row | Meaning |
 |---|---|
-| This operation id, phase `execute` | the step took effect and was not undone; the state says whether the pack is on |
+| This operation id, phase `execute` | the step took effect, or stopped part-way, and was not fully undone. Compare the state and the live setting with the previous values on the row; the state says whether the pack is on |
 | This operation id, phase `compensate` | the step took effect and was undone |
-| Another id, or no row | this operation left nothing here: it never ran, was rolled back, or was an enable that changed nothing |
+| Another id, or no row | this operation left nothing here: it never ran, was rolled back, or was an enable or disable that changed nothing |
 
-**Repair:** the operator follows `docs/runbooks/adapter-recovery-required.md`. The site may be cleared only when the row and the setting are also back as they were before this operation. If a row was left `enabled`, two people set the row and the setting back to the previous values the row holds, in one transaction, and record it. If it was left `disabled` by an unfinished disable, they do the same only with the agreement of a person who may switch the pack on (proposal); otherwise the site stays blocked. S7 adds these steps to the runbook, because `export_config` shows neither value. While the site is blocked, pack calls are refused.
+**Repair:** the operator follows `docs/runbooks/adapter-recovery-required.md`. The site may be cleared only when the row and the setting are also back as they were before this operation. Only a row with **this operation id and phase `execute`** is repaired; with phase `compensate` it is already back, and another id is not this operation's. The artifact and step number on the row say which step it was:
+- **An enable:** two people set the row and the setting back to the previous values the row holds, in one transaction, mark the row `compensate` last, and record it. The setting goes back through a **native save** of Selling Settings, never a direct table write, so that the engine's hooks also put the display settings back (UNVERIFIED, S8). It passes no permission bypass; S7 names whose engine user saves it (proposal).
+- **A disable:** they do the same, only with the agreement of a person who may switch the pack on (proposal); otherwise the site stays blocked.
+
+S7 adds these steps to the runbook, because `export_config` shows neither value. While the site is blocked, pack calls are refused.
 
 **Pack calls**
 
@@ -158,28 +173,31 @@ Before any customer can make a pack call, also: the pack is certified for produc
 
 Until then dev and test run the real handler for the trading id. A sandbox-class site on a production host is refused like any other, since Eldon's lock follows the environment.
 
+**Before the registry's version, digest or level changes while rows exist**, in any environment, dev and test included: an upgrade or re-pin rule is decided (Q-929) and built. Certifying the pack is such a change, because its manifest says `tested` with no reviewer today. So this gate comes before the certification named above.
+
 ## Which tests prove each rule
 Names are from the slice plan; **new** marks one this ADR adds.
 
 | Rule | Basis | Tests |
 |---|---|---|
-| Per-id refusal | F3 + proposal | S4: `test_unknown_component_enable_refused_in_production_at_plan`, `test_unknown_component_refused_before_session`, `test_registered_component_accepted_only_by_id_not_by_kind`, `test_subject_id_pointer_mismatch_refused`; new `test_version_or_digest_not_registered_refused`, `test_disable_id_mismatch_refused`, `test_false_certified_claim_refused_on_production_site`, `test_initial_build_with_pack_refused_at_plan`, `test_enable_at_other_version_after_disable_refused` |
+| Per-id refusal | F3 + proposal | S4: `test_unknown_component_enable_refused_in_production_at_plan`, `test_unknown_component_refused_before_session`, `test_registered_component_accepted_only_by_id_not_by_kind`, `test_subject_id_pointer_mismatch_refused`; new `test_version_or_digest_not_registered_refused`, `test_disable_id_mismatch_refused`, `test_false_certified_claim_refused_on_production_site`, `test_initial_build_with_pack_refused_at_plan`, `test_enable_at_other_version_after_disable_refused`, `test_enable_at_other_digest_refused_while_row_exists` |
 | Capabilities | proposal | S4: `test_capabilities_do_not_advertise_component_kinds_in_production`; new `test_capabilities_match_plan_for_every_component_kind` |
-| Tenant scope, when a call may run | proposal | S5a: `test_state_row_keyed_by_tenant`, `test_other_tenant_row_invisible`; S6: new `test_call_refused_while_site_applying_after_enable_commit`, `test_call_refused_on_digest_mismatch` |
-| Caller's permissions | F2 + proposal (support, system and agent refusal) | S5b: `test_enable_runs_without_elevation`, `test_enable_refused_when_approver_lacks_settings_write`; new `test_enable_refused_for_support_system_and_agent`; S6: `test_handler_runs_as_caller_never_administrator`; S8: `test_native_caller_without_permission_denied_no_write` |
-| Disable, compensation | proposal | S5b: `test_disable_leaves_native_records`, `test_pack_call_refused_after_disable`; new `test_compensated_enable_restores_previous_setting`, `test_compensation_mismatch_ends_recovery_required`, `test_undo_of_unchanged_enable_leaves_pack_on`, `test_undo_of_disable_by_support_ends_recovery_required`, `test_disable_waits_for_running_call` |
-| Operation identity | proposal | S6: `test_readback_applied_for_matching_record` (by operation row), `test_readback_pending_on_mismatch`, `test_same_key_second_call_no_second_effect`; new `test_native_write_and_operation_row_commit_together`, `test_late_commit_refused_after_key_closed`, `test_key_not_closed_before_deadline`, `test_closed_key_reads_not_applied` |
+| Tenant scope, when a call may run | proposal | S5a: `test_state_row_keyed_by_tenant`, `test_other_tenant_row_invisible`; S6: new `test_call_refused_while_site_applying_after_enable_commit`, `test_call_refused_on_digest_mismatch`, `test_call_refused_when_user_disabled_during_lock_wait` |
+| Caller's permissions | F2, card 11 (support refusal) + proposal (system and agent refusal) | S5b: `test_enable_runs_without_elevation`, `test_enable_refused_when_approver_lacks_settings_write`; new `test_enable_refused_for_support_system_and_agent`; S6: `test_handler_runs_as_caller_never_administrator`; S8: `test_native_caller_without_permission_denied_no_write` |
+| Disable, compensation | proposal | S5b: `test_disable_leaves_native_records`, `test_pack_call_refused_after_disable`; new `test_compensated_enable_restores_previous_setting`, `test_compensation_mismatch_ends_recovery_required`, `test_undo_of_unchanged_enable_leaves_pack_on`, `test_undo_of_disable_by_support_ends_recovery_required`, `test_disable_waits_for_running_call`, `test_disable_needs_no_native_permission`, `test_enable_writes_row_identity_before_setting`, `test_undo_marks_compensate_last` |
+| Operation identity | proposal | S6: `test_readback_applied_for_matching_record` (by operation row), `test_readback_pending_on_mismatch`, `test_same_key_second_call_no_second_effect`; new `test_native_write_and_operation_row_commit_together`, `test_late_commit_refused_after_key_closed`, `test_key_not_closed_before_deadline`, `test_closed_key_reads_not_applied`, `test_keys_differing_only_by_trailing_space_are_distinct` (again on the bench, S8) |
 | Refusals reach the caller | proposal | S6: new `test_trading_refusal_recorded_failed_and_not_retryable`, `test_refusal_without_rollback_proof_stays_unknown` |
 | Conflict | F4 (`create_*`) + proposal (`set_*`) | S1 (merged): `test_item_price_rate_conflict_refused_no_write` and the other S1 tests; new `test_set_call_refused_on_stale_revision` |
 | Hidden duplicates | F5 + proposal | new `test_volume_discount_refused_when_rules_not_all_visible` (user permission on Company, on Item, owner-only, shared-only, unreadable); S8: `test_native_item_price_hidden_duplicate_blocked_by_native_check` |
 | Concurrency | proposal | S8: `test_native_concurrent_volume_discounts_outcome_recorded`, changed to require one rule and one refusal; the list of other writers (section 8) is a recorded check, not a test |
-| Recovery | ADR-0028 + proposal | S7: the `test_enable_crash_*`, `test_disable_crash_*` and `test_call_*` cases, one per table line, with two changed: a worker death at any point in an apply ends `recovery_required`, and the same key on a pack call is refused, not answered from store; new `test_enable_crash_during_compensation`, `test_enable_crash_after_compensation` |
+| Recovery | ADR-0028 + proposal | S7: the `test_enable_crash_*`, `test_disable_crash_*` and `test_call_*` cases, one per table line, with two changed: a worker death at any point in an apply ends `recovery_required`, and the same key on a pack call is refused, not answered from store; new `test_enable_crash_during_compensation`, `test_enable_crash_after_compensation`, `test_enable_part_way_commit_ends_recovery_required` |
 | Message log | Eldon, #827 | new `test_native_message_log_empty_after_call`, for success and each refusal (S6, S8) |
 | Production last | proposal | `test_production_registry_accepts_trading_only`, moved to the change that adds the entry |
 
 ## Eldon's half (named, not decided here)
 - Contract wording: what `component.*` does, the caller rule for enable (4.2), any id list in capabilities, and the code and field for a `TRD-*` refusal.
 - A compiler rule that keeps the pack out of an initial build (section 1).
+- Q-929, with the partner: how an existing activation moves to a new version or digest.
 - Q-920, and whether the pack-only lock meets his concurrency condition.
 - The lock, or the pack calls, for his planned `price_list.update` and `customer.update` tools.
 - Action-policy rows (SEC-019) for price list, item price, volume discount, credit limit, commission rate and sales team. ADR-0027 makes "setting or changing a limit" a human floor action. That sentence is about limits on agent autonomy; applying it to a customer's credit limit is our reading (the pack README reads it the same way), so his row must settle it.

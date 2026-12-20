@@ -19,6 +19,9 @@ FAILED_MARKER_SUFFIX = ".failed"
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5
+# 4.4 (P): the one attempt of step 5 at start, then its retries and signals while the store has not answered.
+STORE_START_TIMEOUT_SECONDS, STORE_RETRY_SECONDS = 2.0, 5.0
+STORE_ALERT_SECONDS, STORE_PAGE_SECONDS = 60.0, 300.0
 STREAMS = frozenset(FILE_NAMES)
 
 # Section 1 (P): pragmas set on every open, each read back. Value set, value expected on read-back.
@@ -153,7 +156,7 @@ MALFORMED_PLACEHOLDER = "-malformed-"
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.
 TEST_ENVIRONMENTS = frozenset({"dev", "development", "test"})
 
-# File states (sections 4.4, 4.8, 7.3, 7.4). Slice 1 has no `waiting_store` transitions (steps 5 and 7).
+# File states (sections 4.4, 4.8, 7.3, 7.4). `waiting_store` is not one: such a file is `serving` (`store.py`).
 STATE_STARTING = "starting"
 STATE_SERVING = "serving"
 STATE_KEY_MISSING = "key_missing"

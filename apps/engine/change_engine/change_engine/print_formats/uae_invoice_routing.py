@@ -12,8 +12,8 @@ is computed here (ADR-0031):
   mark by itself, so that mark alone is not a statement;
 * the TRN pattern and the standard VAT rate come from the AE country pack. The pack carries no
   rate yet, so an invoice with a standard-rated line is refused until it does;
-* outside dev and test the pack's ``templateRef`` must name this layout: that reference is the
-  release switch of ADR-0125 item 6.
+* outside dev and test the pack's status must be one the pack loader accepts in production, and its
+  ``templateRef`` must name this layout: that reference is the release switch of ADR-0125 item 6.
 """
 
 from __future__ import annotations
@@ -47,6 +47,9 @@ from .uae_tax_invoice import (
 _ZERO = Decimal(0)
 TEMPLATE_REF = f"apps/engine/change_engine/change_engine/print_formats/uae_tax_invoice.py#{KIND}"
 _AE_PACK = Path("components/compliance/country_pack/packs/ae/0.1.0/pack.json")
+# The pack loader's PRODUCTION_STATUSES (CMP-034). Its module cannot be imported here: it needs the
+# JSON Schema library, which the bench does not have. A test keeps the two sets equal.
+_PRODUCTION_STATUSES = frozenset({"certified", "regulated"})
 _COMPONENTS_ROOT_VAR = "PLATFORM_COMPONENTS_ROOT"  # as in change_engine.compliance
 
 # Sales Invoice fields that state what Art. 59 needs and the engine does not hold. Each answer is
@@ -124,6 +127,9 @@ def _standard_rate(pack: Mapping[str, Any]) -> Decimal | None:
 def _released(pack: Mapping[str, Any]) -> bool:
     if os.environ.get(ENGINE_ENV_VAR, "").strip().lower() in REVIEW_EXEMPT_ENVS:
         return True
+    status = pack.get("status")
+    if not isinstance(status, str) or status not in _PRODUCTION_STATUSES:
+        return False
     return any(t.get("kind") == "tax_invoice" and t.get("templateRef") == TEMPLATE_REF
                for t in pack["printFormats"]["templates"])
 

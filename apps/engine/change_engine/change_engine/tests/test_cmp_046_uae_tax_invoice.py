@@ -6,6 +6,7 @@ Source: Cabinet Decision No. 52 of 2017, Art. 59, Ministry of Finance consolidat
 
 from __future__ import annotations
 
+import ast
 import copy
 import functools
 import json
@@ -1092,7 +1093,8 @@ class TestThePackFileIsChecked(unittest.TestCase):
 
 
 class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):
-    """ADR-0125 item 6: the shipped pack opens nothing; its ``templateRef`` is the switch."""
+    """ADR-0125 item 6: the shipped pack opens nothing. Outside dev and test the pack needs
+    a production status, as in the pack loader, and a ``templateRef`` that names the layout."""
 
     def test_the_shipped_pack_is_found_and_carries_no_rate_yet(self):
         routing._load_ae_pack.cache_clear()
@@ -1103,17 +1105,53 @@ class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):
         self.assertEqual(caught.exception.codes, ("uae_standard_rate_unavailable",))
 
     def test_production_needs_the_pack_to_name_the_layout_and_the_arabic_review(self):
-        named = _pack()
-        named["printFormats"]["templates"][0]["templateRef"] = routing.TEMPLATE_REF
-        for pack, error in ((_pack(), routing.UaeInvoiceNotPrintable),
-                            (named, UnreviewedArabicLabelError)):
-            with self.subTest(error=error.__name__), \
-                    mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "production"}), \
-                    mock.patch.object(routing, "_load_ae_pack", return_value=pack), \
-                    self.assertRaises(error) as caught:
-                render_frappe_sales_invoice_html(_posted(), frappe_module=_Site())
-            if error is routing.UaeInvoiceNotPrintable:
-                self.assertEqual(caught.exception.codes, ("uae_tax_invoice_not_released",))
+        for status in ("certified", "regulated"):
+            for named, error in ((False, routing.UaeInvoiceNotPrintable),
+                                 (True, UnreviewedArabicLabelError)):
+                with self.subTest(status=status, named=named):
+                    self._assert_production_refuses(self._pack_with(status, named=named), error)
+
+    def test_production_refuses_every_other_pack_status(self):
+        schema = json.loads((_AE_PACK.parents[3] / "pack.schema.json").read_text(encoding="utf-8"))
+        known = schema["properties"]["status"]["enum"]
+        self.assertLessEqual({"draft", "tested", "reviewed", "certified", "regulated"}, set(known))
+        missing = self._pack_with("certified")
+        del missing["status"]
+        refused = [self._pack_with(status) for status in (
+            *(s for s in known if s not in ("certified", "regulated")),
+            "approved", "Certified", " certified", "", None, True, 1, ["certified"],
+            {"certified": True})]
+        for pack in (missing, *refused):
+            with self.subTest(status=pack.get("status", "missing")):
+                self._assert_production_refuses(pack, routing.UaeInvoiceNotPrintable)
+
+    def test_the_production_statuses_are_the_pack_loaders(self):
+        # Read from its source: importing the loader needs a library the bench does not have.
+        tree = ast.parse((_AE_PACK.parents[3] / "loader.py").read_text(encoding="utf-8"))
+        values = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and [getattr(t, "id", None) for t in node.targets] == ["PRODUCTION_STATUSES"]]
+        self.assertEqual([ast.literal_eval(value.args[0]) for value in values],
+                         [set(routing._PRODUCTION_STATUSES)])
+
+    @staticmethod
+    def _pack_with(status, *, named=True) -> dict:
+        pack = {**_pack(), "status": status}
+        if named:
+            pack["printFormats"]["templates"][0]["templateRef"] = routing.TEMPLATE_REF
+        return pack
+
+    def _assert_production_refuses(self, pack, error) -> None:
+        """In production, and where the environment is unknown or not set."""
+        for env in ("production", "staging", None):
+            with self.subTest(env=env), mock.patch.dict(os.environ), \
+                    mock.patch.object(routing, "_load_ae_pack", return_value=pack):
+                os.environ.pop("CHANGE_ENGINE_ENV", None)
+                if env:
+                    os.environ["CHANGE_ENGINE_ENV"] = env
+                with self.assertRaises(error) as caught:
+                    render_frappe_sales_invoice_html(_posted(), frappe_module=_Site())
+                if error is routing.UaeInvoiceNotPrintable:
+                    self.assertEqual(caught.exception.codes, ("uae_tax_invoice_not_released",))
 
     def test_the_reference_names_this_layout(self):
         path, _, kind = routing.TEMPLATE_REF.partition("#")

@@ -46,3 +46,12 @@ Unknown.
 
 ## Next step
 CMP-046 slice 2: install the invoice fields (needs `hooks.py` and `patches.txt`, held by ERP-030), and put the standard VAT rate in the AE pack and its schema with an official source.
+
+## Line-by-line review, one change (2026-12-20)
+Eldon's line-by-line review at 0810127a accepted 20 of 21 items and asked for one change (item 7): outside dev and test, the pack status must also be `certified` or `regulated`, as the pack loader requires. Built by Claude Opus 5.5.
+- `uae_invoice_routing.py`: the release check refuses every other status, also a missing one or one that is not text, with the existing code `uae_tax_invoice_not_released`. The `templateRef` check stays; both are needed.
+- The loader's own set cannot be imported: its module needs the JSON Schema library, which the engine image does not have. The router holds the two names, and a test reads the loader's source and fails if the two sets differ.
+- Tests: the named test now covers both accepted statuses with and without the layout reference. New tests cover every other schema status, a missing status and unusable values, in production, in an unknown environment and with none set.
+- `docs/compliance/uae-tax-invoice.md`: the refusal table, the pack read note and points 2 and 5 of the ADR list. The router still does not repeat the loader's other production checks (evidence status, test-only mark, certification records, companion manifest). They stay on the ADR list.
+- Checks: 100 tests OK. 14 deliberate breaks in a scratch copy (13 of the release check, 1 of the loader's own set) were all caught. No live engine bench was run.
+- Next: a fix-check and a fresh RULES 42 security review by a different model at the new commit, then Eldon's record for it.

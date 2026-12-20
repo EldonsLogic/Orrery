@@ -12,7 +12,10 @@ Refused in this slice (the call service has no record reader and no approval sto
   counts as one when its `kind` or its Blueprint `declared_kind` is approve or reject, or when its id holds a deciding
   word (approve, approval, authorise, accept, confirm, release, sign off, reject, decline, deny), because on a plain
   entity a cancel outranks an approve or reject and wins the kind. Limit: a past-tense word (`approved`, `rejected`)
-  names the state the move leaves, not a decision, so `cancel_approved` is judged as the cancel it is.
+  names the state the move leaves, not a decision, so `reopen_rejected` is judged by its kind;
+- a move of kind `cancel`: it cancels a document after its draft state (an approved sales order, an ordered purchase
+  order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). Draft discards (`cancel_draft`) still
+  run; reversals are rated at least R3 by the generator, so the risk gate refuses them.
 
 Order (contract section 4: the role check comes before approval): lookup and role narrowing first; a move refused for
 its guard, kind or approval still comes back narrowed with the refusal, so the call service asks the authorizer before it
@@ -25,7 +28,9 @@ import copy
 from .classify import tokens
 
 _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
-_MOVES = ("advance", "cancel", "reversal", "cancel_draft")  # approve and reject decide an approval: refused here
+# approve and reject decide an approval; a cancel (leaving a state after the draft, such as approved or ordered) needs
+# approval (#882 M3, Eldon 2026-12-20): all three are refused here until the approval store exists
+_MOVES = ("advance", "reversal", "cancel_draft")
 _DECIDING = {"approve", "approval", "authorise", "authorize", "accept", "confirm", "release", "signoff",
              "reject", "decline", "deny"}
 

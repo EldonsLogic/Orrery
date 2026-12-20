@@ -506,11 +506,49 @@ def test_move_refusals(tmp_path, patch):
     assert code(svc.call(wreq(m["id"]))) == "approval_required" and eng.calls == []
 
 
-@pytest.mark.parametrize("tid", ["cancel_approved", "reopen_rejected", "close_confirmed"])
+@pytest.mark.parametrize("tid", ["advance_approved", "reopen_rejected", "close_confirmed"])
 def test_past_tense_names_the_state_not_a_decision(tmp_path, tid):
     # the stated limit of the name rule: a past-tense word names the state the move leaves
-    svc, eng, _ = wf(tmp_path, [move(tid, kind="cancel")])
+    svc, eng, _ = wf(tmp_path, [move(tid)])
     assert svc.call(wreq(tid))["status"] == "ok"
+
+
+@pytest.mark.parametrize("tid", ["cancel_approved", "cancel_po_ordered", "cancel"])
+@pytest.mark.parametrize("agent", [False, True])
+def test_cancel_after_approval_refused_until_approval_store(tmp_path, tid, agent):
+    # #882 M3, Eldon 2026-12-20: a cancel out of an approved or ordered state needs approval; no store yet, so refused
+    svc, eng, auth = wf(tmp_path, [move(tid, kind="cancel", risk_class="R2", from_state_kind="normal", to="cancelled")])
+    assert code(svc.call(wreq(tid, agent_class=agent))) == "approval_required" and eng.calls == []
+    assert ("call", "u1") in auth.seen  # the authorizer still decides before the refusal is disclosed
+
+
+@pytest.mark.parametrize("tid,kind", [("cancel_draft", "cancel_draft"), ("deliver", "advance")])
+def test_other_moves_still_run_next_to_a_refused_cancel(tmp_path, tid, kind):
+    svc, eng, _ = wf(tmp_path, [move(tid, kind=kind), move("cancel_approved", kind="cancel", risk_class="R2")])
+    assert svc.call(wreq(tid))["status"] == "ok" and len(eng.calls) == 1
+
+
+@pytest.mark.parametrize("name,tid", [("sales_order.transition", "cancel_approved"),
+                                      ("purchase_order.transition", "cancel_po_ordered")])
+@pytest.mark.parametrize("agent", [False, True])
+def test_generated_order_cancels_refused(tmp_path, name, tid, agent):
+    # the real template: a clean caller holding the move's role is refused
+    svc, eng = _generated(tmp_path, name)
+    (m,) = [x for x in svc._tools[name]["transitions"] if x["id"] == tid]
+    assert m["kind"] == "cancel" and m["risk_class"] == "R2"  # rated R2 by the generator; the call service refuses
+    r = svc.call(req(tool=name, arguments={"id": "SO-1", "transition_id": tid, "expected_version": 1},
+                     role_ids=tuple(m["allowed_roles"]), agent_class=agent))
+    assert code(r) in (("approval_required", "permission_denied") if agent else ("approval_required",))
+    assert eng.calls == []
+
+
+@pytest.mark.parametrize("name,tid", [("sales_order.transition", "cancel_draft"),
+                                      ("purchase_order.transition", "cancel_po_draft"),
+                                      ("purchase_order.transition", "close_po")])
+def test_generated_other_moves_unchanged(tmp_path, name, tid):
+    svc, eng = _generated(tmp_path, name)
+    r = svc.call(req(tool=name, arguments={"id": "SO-1", "transition_id": tid, "expected_version": 1}))
+    assert r["status"] == "ok" and len(eng.calls) == 1
 
 
 @pytest.mark.parametrize("bad", [["R2"], {"R2": 1}, None, 2])
@@ -607,7 +645,7 @@ class RoleAuth(Auth):
 
 
 def test_role_checking_authorizer_keeps_move_roles(tmp_path):
-    t = wf_tool([move(), move("ship", kind="cancel", risk_class="R2", allowed_roles=["owner"])])
+    t = wf_tool([move(), move("ship", kind="advance", risk_class="R2", allowed_roles=["owner"])])
     eng, auth = Engine(), RoleAuth()
     svc = ToolCallService([t], store=DedupStore(str(tmp_path / "r")), engine=eng, authorizer=auth, audit=Audit())
     assert code(svc.call(wreq("ship", role_ids=("sales_rep",)))) == "permission_denied" and eng.calls == []
@@ -643,7 +681,7 @@ def test_agent_move_refused_when_the_tool_is_not_agent_creatable(tmp_path):
 
 def test_audit_names_the_move_and_its_risk_class(tmp_path):
     audit, eng = Audit(), Engine()
-    t = wf_tool([move(), move("ship", kind="cancel", risk_class="R2")])
+    t = wf_tool([move(), move("ship", kind="advance", risk_class="R2")])
     svc = ToolCallService([t], store=DedupStore(str(tmp_path / "m")), engine=eng, authorizer=Auth(), audit=audit)
     assert svc.call(wreq())["status"] == "ok" and svc.call(wreq("ship", idempotency_key=KEY2))["status"] == "ok"
     done = [r for r in audit.records if r["status"] == "ok"]
@@ -679,7 +717,7 @@ def _generated(tmp_path, name):
     ("credit_note.submit", False, False, "approval_required"),
     ("sales_invoice.transition", True, False, "approval_required"),  # Q-104: R3 once its R4 moves are split out
     ("sales_invoice.transition", False, False, "approval_required"),
-    ("sales_invoice.transition_cancel_invoice", True, False, "permission_denied"),  # R4: never agent-creatable
+    ("sales_invoice.transition_cancel_invoice", True, False, "approval_required"),  # a cancel: refused for its kind (M3)
     ("sales_invoice.transition_cancel_invoice", False, False, "approval_required"),
     ("sales_invoice.create", False, True, "approval_required"),
     ("payment.create", False, True, "approval_required"),
@@ -875,7 +913,8 @@ DECIDING = re.compile(r"(^|_)(approve|approval|authori[sz]e|accept|confirm|relea
 
 def expected_allow(t, agent, tainted, tid=None):
     """Independent statement of the rule (not the code's _gate). A transition call is judged on its own move: no guard,
-    an advance, cancel, reversal or cancel_draft that is no approval step, not declared or named as an approve or reject,
+    an advance, reversal or cancel_draft (a cancel after approval waits for the approval store, #882 M3) that is no
+    approval step, not declared or named as an approve or reject,
     its own risk and approval, and the stricter agent flags of tool and move. Taint is judged on the riskier of the move
     and its tool (Q-919 interim)."""
     risk = RANK.get(t.get("risk_class"), 4)
@@ -885,7 +924,7 @@ def expected_allow(t, agent, tainted, tid=None):
     if "transitions" in t:
         (m,) = [x for x in t["transitions"] if x["id"] == tid]
         if (appr.get("per_transition") is not True or m["guards"] or m["approval_step"]
-                or m["kind"] not in ("advance", "cancel", "reversal", "cancel_draft")
+                or m["kind"] not in ("advance", "reversal", "cancel_draft")
                 or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())):
             return False
         risk, creatable = RANK[m["risk_class"]], creatable and m["agent_creatable"] is True

@@ -6,17 +6,20 @@
 services:
   # The engine answers HTTP through raw_engine_wsgi.py: same gunicorn settings as the dev
   # entrypoint's `start` (--chdir is relative to the image WORKDIR, the bench root), but without the ERP-020 before_request hook (see that file for why).
+  # SEC-021: a second gunicorn, its own process tree, serves the same sites on 8001 with the guard on, by the headless
+  # stack's command (docker-compose.headless.yml). If it stops, its port answers nothing and the guard-on tests fail.
   engine:
     command:
-      - gunicorn
-      - --chdir=sites
-      - --bind=0.0.0.0:8000
-      - --threads=4
-      - --workers=2
-      - --worker-class=gthread
-      - --worker-tmp-dir=/dev/shm
-      - --timeout=120
-      - raw_engine_wsgi:application
+      - sh
+      - -c
+      - >-
+        (python3 -m change_engine.api.route_guard &&
+        exec gunicorn --chdir=sites --bind=0.0.0.0:8001 --threads=4 --workers=2
+        --worker-class=gthread --worker-tmp-dir=/dev/shm --timeout=120 change_engine.wsgi:application) &
+        exec gunicorn --chdir=sites --bind=0.0.0.0:8000 --threads=4 --workers=2
+        --worker-class=gthread --worker-tmp-dir=/dev/shm --timeout=120 raw_engine_wsgi:application
+    ports:
+      - "127.0.0.1:${GUARDED_PORT:-18405}:8001"
     environment:
       - SEC004_RAW_ENGINE=1
       - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-}

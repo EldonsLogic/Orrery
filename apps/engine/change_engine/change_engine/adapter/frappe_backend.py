@@ -16,6 +16,7 @@ import json
 import os
 import re
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 
@@ -45,6 +46,8 @@ from change_engine.guarded_apply.property_setter_engine import (
 )
 from change_engine.guarded_apply.report_engine import execute_report_deployment
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
+from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
+from change_engine.guarded_apply.policy_store import PolicyStore
 from change_engine.guarded_apply.schema_reconciler import (
     DeploymentIntentConflictError,
     DurableEvidenceError,
@@ -153,6 +156,85 @@ def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
     return kind in ENGINE_STEP_KINDS or (production is False and (kind in ENGINE_NO_WRITE_KINDS or kind in ENGINE_OPTION_KINDS))
 
 
+# ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
+# "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
+# orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
+# any other basis than exactly "Net Total": the engine takes every other value as "including VAT", and trims the value
+# only after the rule has run, so a rule that names "Grand Total" is passed by "Grand Total ".
+_DISCOUNT_BASIS_FIELD = "apply_discount_on"
+_DISCOUNT_BASIS = "Net Total"
+# The percentage counts by itself: on an unknown basis the engine works the amount out as 0, stores the percentage, and
+# a credit note made from that document then takes the real discount off the total.
+_DISCOUNT_REFUSED = (
+    f"{_DISCOUNT_BASIS_FIELD} != '{_DISCOUNT_BASIS}' and (discount_amount not in [None, 0, ''] "
+    "or additional_discount_percentage not in [None, 0, ''])"
+)
+# A credit note or goods return against an existing document repeats the discount that document was posted with. A stored
+# document carries the trimmed value, so only the exact old one is excepted.
+_DISCOUNT_REFUSED_UNLESS_RETURN = (
+    f"{_DISCOUNT_REFUSED} and not "
+    f"({_DISCOUNT_BASIS_FIELD} == 'Grand Total' and is_return == 1 and return_against not in [None, ''])"
+)
+# Only the types that have returns get the exception: a request could set `is_return` on any document.
+SALES_DISCOUNT_RULES: dict[str, str] = {
+    "Quotation": _DISCOUNT_REFUSED,
+    "Sales Order": _DISCOUNT_REFUSED,
+    "Delivery Note": _DISCOUNT_REFUSED_UNLESS_RETURN,
+    "Sales Invoice": _DISCOUNT_REFUSED_UNLESS_RETURN,
+}
+_DISCOUNT_COPY_PATH = Path(__file__).resolve().parents[1] / "i18n" / "sales_discount_rule.json"
+
+
+def apply_sales_discount_rule(f: Any, site_name: str) -> None:
+    """Set the discount default and store the rule for each sales document type (ERP-030). No arithmetic changes.
+
+    Safe to run again: it writes only what is missing or different, and puts a changed or switched-off rule back.
+    The caller commits. Any failure is raised, so a site is never reported ready without the rule.
+    """
+    doctypes = [d for d in SALES_DISCOUNT_RULES if f.db.table_exists(d)]  # none without the accounting app
+    for doctype in doctypes:
+        # First, because a table statement commits. The column's own default must follow the field's: otherwise the engine
+        # changes it at the next added field, and the DDL gate refuses every new field on this type (storage_not_additive).
+        column = f.db.sql(
+            "SELECT column_name, column_type, column_default FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s",
+            (f"tab{doctype}", _DISCOUNT_BASIS_FIELD),
+        )
+        if not column or str(column[0][2]).strip("'") != _DISCOUNT_BASIS:
+            f.db.sql_ddl(
+                f"ALTER TABLE `tab{doctype}` ALTER COLUMN `{_DISCOUNT_BASIS_FIELD}` SET DEFAULT '{_DISCOUNT_BASIS}'"
+            )
+
+    copy = json.loads(_DISCOUNT_COPY_PATH.read_text(encoding="utf-8"))["strings"]["refusal"]
+    store = PolicyStore(f)
+    for doctype in doctypes:
+        def default() -> Any:
+            return getattr(f.get_meta(doctype).get_field(_DISCOUNT_BASIS_FIELD), "default", None)
+
+        if default() != _DISCOUNT_BASIS:
+            f.make_property_setter({
+                "doctype": doctype, "fieldname": _DISCOUNT_BASIS_FIELD, "property": "default",
+                "value": _DISCOUNT_BASIS, "property_type": "Text",
+            })
+            f.clear_cache(doctype=doctype)
+            if default() != _DISCOUNT_BASIS:
+                raise FrappeBackendError("engine_unavailable", stage="execute")
+        wanted = {
+            "policy_id": f"DISCOUNT_BEFORE_VAT_{doctype.upper().replace(' ', '_')}",
+            "doctype": doctype,
+            "policy_type": PolicyType.FIELD_CONSTRAINT.value,
+            "target_field": _DISCOUNT_BASIS_FIELD,
+            "condition_expr": SALES_DISCOUNT_RULES[doctype],
+            "required_role": None,
+            "error_message": f"{copy['en']}\n{copy['ar']}",
+            "active": True,
+            "stage": "validate",  # runs on save and on submit, after the engine has worked out the discount amount
+        }
+        stored = store.get_policy(wanted["policy_id"], site_id=site_name)
+        if stored is None or any(getattr(stored, key) != value for key, value in wanted.items()):
+            store.save_policy(RuntimePolicy(**wanted), site_id=site_name)
+
+
 class FrappeBackendError(Exception):
     """Sanitized adapter-facing error raised by FrappeRuntimeBackend (never leaks engine details)."""
 
@@ -183,11 +265,14 @@ class FrappeSiteResolver:
         self.default_domain = default_domain
         seen_sites: dict[str, str] = {}
         default = str(default_domain).strip().rstrip(".").lower()
+        # ADR-0099 2.3 (SEC-021): no site name holds a ":", the engine's job id separator. Checked on the raw value.
+        if ":" in str(default_domain):
+            raise FrappeBackendError("invalid_request", {"fields": ["/default_domain"]}, stage="validate")
         for tid, site in self.site_map.items():
             # Every key is a tenant id and every value a site name no other tenant resolves to (CE-SEC-011): one
             # that equals another, unmapped tenant's default ``<slug>.<default_domain>`` would put two tenants on
             # one site.
-            if not is_valid_tenant_id(tid) or not isinstance(site, str):
+            if not is_valid_tenant_id(tid) or not isinstance(site, str) or ":" in site:
                 raise FrappeBackendError("invalid_request", {"fields": ["/site_map"]}, stage="validate")
             norm_site = site.strip().rstrip(".").lower()
             if not norm_site or norm_site in seen_sites and seen_sites[norm_site] != tid:
@@ -447,6 +532,9 @@ class FrappeRuntimeBackend:
                             )
                 except Exception:
                     pass
+
+            # ERP-030: discounts before VAT only. Not swallowed like the block above: a failure stops provisioning.
+            apply_sales_discount_rule(f, _site_name)
 
             if hasattr(f.db, "commit"):
                 f.db.commit()

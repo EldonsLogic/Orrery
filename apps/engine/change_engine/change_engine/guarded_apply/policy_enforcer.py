@@ -7,6 +7,7 @@ Implements Frappe Document Lifecycle policy checks:
 """
 
 from dataclasses import dataclass, field, asdict
+from decimal import Decimal
 from enum import Enum
 import re
 from typing import Any, Callable, Dict, List, Optional, Set, Union
@@ -206,6 +207,52 @@ def evaluate_condition_expr(expr: str, doc: Any, user_roles: Optional[List[str]]
     )
 
 
+def _company_currency(company: Any) -> Optional[str]:
+    """The company's own currency from its stored record, never from the document. None if it cannot be read."""
+    if not isinstance(company, str) or not company:
+        return None
+    try:
+        currency = frappe.db.get_value("Company", company, "default_currency")
+    except Exception:
+        return None
+    return currency if isinstance(currency, str) and currency else None
+
+
+def _is_invoice_in_company_currency(doc: Any) -> bool:
+    """True only if the invoice and its receivable account are in the company's own currency at a rate of exactly 1."""
+    company_currency = _company_currency(_read_field(doc, "company"))
+    rate = _read_field(doc, "conversion_rate")
+    return (
+        company_currency is not None
+        and _read_field(doc, "currency") == company_currency
+        and _read_field(doc, "party_account_currency") == company_currency
+        and isinstance(rate, (int, float, Decimal)) and not isinstance(rate, bool) and rate == 1
+    )
+
+
+def _sales_invoice_currency_override(policy: "RuntimePolicy", doc: Any, user_roles: Optional[List[str]]) -> bool:
+    """ERP-022: does this save set or change a Sales Invoice exchange rate or currency?
+
+    On a new document every field counts as changed, so the stored condition alone also caught the ordinary
+    invoice in company currency. A new invoice now triggers unless it is exactly that. On an existing invoice the
+    stored condition is unchanged, and an edit of the currency or the company that leaves the invoice in a foreign
+    currency triggers too: the engine then keeps the old rate of 1, so neither guarded field would change.
+    """
+    is_new = getattr(type(doc), "is_new", None)  # from the class: a request can shadow the attribute on the document
+    if callable(is_new) and is_new(doc):
+        return not _is_invoice_in_company_currency(doc)
+    if evaluate_condition_expr(policy.condition_expr, doc, user_roles):
+        return True
+    return (is_field_changed(doc, "currency") or is_field_changed(doc, "company")) and not _is_invoice_in_company_currency(doc)
+
+
+# Built-in Tier 0 policies whose trigger needs a server-side fact the condition grammar cannot express. Keyed by id:
+# site policies can never take a Tier 0 id, so no stored or caller-supplied policy reaches this table.
+_BUILT_IN_TRIGGERS: Dict[str, Callable[["RuntimePolicy", Any, Optional[List[str]]], bool]] = {
+    "TIER0_SI_CURRENCY_OVERRIDE": _sales_invoice_currency_override,
+}
+
+
 def normalize_stage(stage: Optional[str]) -> Optional[str]:
     """Normalizes lifecycle stage string across Frappe aliases."""
     if not stage:
@@ -320,7 +367,8 @@ class RuntimePolicyCatalog:
             )
         )
 
-        # Tier 0 Invariant: Sales Invoice Currency Override Authorization
+        # Tier 0 Invariant: Sales Invoice Currency Override Authorization. The condition covers existing invoices;
+        # _sales_invoice_currency_override adds the new-invoice and company-currency checks (ERP-022).
         self._register_default(
             RuntimePolicy(
                 policy_id="TIER0_SI_CURRENCY_OVERRIDE",
@@ -462,7 +510,11 @@ class RuntimePolicyCatalog:
         condition_triggered = False
         if policy.condition_expr:
             try:
-                condition_triggered = evaluate_condition_expr(policy.condition_expr, doc, user_roles)
+                built_in = _BUILT_IN_TRIGGERS.get(policy.policy_id)
+                condition_triggered = (
+                    built_in(policy, doc, user_roles) if built_in
+                    else evaluate_condition_expr(policy.condition_expr, doc, user_roles)
+                )
             except Exception:
                 return False  # A condition that cannot be evaluated safely is a violation (fail closed)
         else:

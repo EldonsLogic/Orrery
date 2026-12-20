@@ -1362,3 +1362,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Answers posted on #879, #882, #888, #889 and #890. CMP-024 closing PR opened on coordination-74.
 - #879 and #880: round-2 fix-checks by Claude Haiku 5.5 posted, APPROVE at ba93edb0 and fcd0d30c.
 - Eldon approved #885 at a39a8e8c (two Lows go to the sending slice) and #883 at e242bf29 (one Medium: certifying the pack would strand existing rows). Fix round 2 of 2 on #883 dispatched to Claude Opus 5.5; Eldon asked to hold his line-by-line for the new head.
+- #870 merged at 048d1774 (Eldon accepted items 10, 19, 28 and 49 himself at 11:54Z). He also agreed Q-925: A on #890. #882: round-2 fix-check by Claude Sonnet 5.5 posted, APPROVE at 443cf15b, RULES 42 PASS.
+- #874: main merged in after #870, one hand-resolved conflict in the spool README (condition 6 main's text, condition 7 the branch's); push and local suites queued behind the timing tests. #895 opened (CMP-024 closed with the approved wording). New from Eldon, not reviewed yet: #894 (WEB-029).
+- Coordinator 212 retires near the hard context limit; still running: the #893 and #883 fix rounds. Coordinator 213 starts automatically (84 of 93).

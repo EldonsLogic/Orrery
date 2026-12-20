@@ -127,6 +127,25 @@ class ReadBatchTests(Case):
                 self.assert_failed_closed(s, "read_batch:seq_not_contiguous_with_checkpoint")
                 s.close()
 
+    def test_columns_that_differ_from_the_body_are_damage(self) -> None:
+        """1, 4.4 step 4, without a key: PLT-032 routes by the columns, so a changed one must never leave here. A row
+        past the batch is checked when it is asked for."""
+        for change, failed in (("tenant_id = 't9'", "record_binding:2:tenant_id"),
+                               ("audit_class = 'security'", "record_binding:2:audit_class"),
+                               ("body = CAST('not json' AS BLOB)", "record_body_not_canonical:2"),
+                               ("body = CAST(replace(CAST(body AS TEXT), 'gw-', 'gx-') AS BLOB)",
+                                "record_binding:2:instance_or_stream")):
+            with self.subTest(change=change):
+                self.clear()
+                s = self.start(store=FakeAuditStore())
+                self.fill_file(s, 3)
+                self.raw().execute(f"UPDATE records SET {change} WHERE seq = 2")
+                self.assertEqual(len(s.read_batch(0, 1)), 1)
+                with self.assertRaises(SpoolNotServing):
+                    s.read_batch(0)
+                self.assert_failed_closed(s, f"read_batch:{failed}")
+                s.close()
+
     def test_only_while_the_file_may_forward(self) -> None:
         """4.4, 4.8: not before steps 5 and 7, not after a mismatch, and not if one comes during the read."""
         s = self.start()
@@ -357,7 +376,8 @@ class AccessorTests(Case):
 
     def test_rows_without_a_ts_are_never_nothing_waiting(self) -> None:
         for sql in ("UPDATE records SET body = CAST('{}' AS BLOB)", "DELETE FROM records",
-                    "UPDATE records SET body = CAST('{\"ts\":7}' AS BLOB) WHERE seq = 2"):
+                    "UPDATE records SET body = CAST('{\"ts\":7}' AS BLOB) WHERE seq = 2",
+                    "UPDATE records SET body = CAST('not json' AS BLOB) WHERE seq = 2"):
             with self.subTest(sql=sql):
                 self.clear()
                 s = self.start()
@@ -457,6 +477,81 @@ class FailClosedTests(Case):
             with self.assertRaises(SpoolNotServing):
                 s.fail_closed("late")
             self.assertEqual((s.state, Path(self.db + ".failed").exists()), (state, False))
+
+    def test_the_file_of_another_instance_gets_no_marker(self) -> None:
+        """It is refused now and at each start with this id, and serves its owner again."""
+        self.start().close()
+        s = self.start(instance_id="gw-OTHER")
+        self.assertEqual((s.state, s.reason), ("corrupt", "owner_instance_or_stream"))
+        with self.assertRaises(SpoolNotServing):
+            s.fail_closed("late")
+        self.assertEqual((s.state, s.ready, s._ledger.unwritten_markers), ("corrupt", False, {}))
+        self.assertIn(("fail_closed_after_stop", "tenant: corrupt: late"), s.pages)
+        s.close()
+        self.assertEqual(self.start(instance_id="gw-OTHER").state, "corrupt")
+        self.spools[-1].close()
+        self.assertEqual(self.start().state, "serving")
+
+    def test_a_marker_that_fails_once_is_retried_by_the_running_flusher(self) -> None:
+        """6.5, review M1: also in a file that had stopped before, where the flusher has nothing left to flush. The real
+        thread, and only the first open of the marker fails."""
+        missing = FakeKeys(unloadable=("k1",))
+        cases = (  # keys, what stopped the file before, the call, its marker, the state and reasons after a restart
+            (missing, None, lambda s: s.fail_closed("test"), ".failed", "failed_closed", ()),
+            (missing, None, lambda s: s.stop_write_through("store_mismatch"), ".wt_stopped.store_mismatch", "serving",
+             ("store_mismatch",)),
+            (None, "corrupt", lambda s: s.fail_closed("test"), ".corrupt", "corrupt", ()),
+            (None, "failed_closed", lambda s: s.fail_closed("test"), ".failed", "failed_closed", ()))
+        for keys, stopped, call, suffix, state, reasons in cases:
+            with self.subTest(suffix=suffix, stopped=stopped):
+                self.clear()
+                self.start().close()
+                s = self.start(keys)
+                if stopped:
+                    s._stop_writer(stopped, "test")
+                idle, opened, real_wait, real_open = threading.Event(), [], s._flusher_wait, stops.os.open
+
+                def wait(delay: float, failing: bool) -> bool:
+                    if failing:  # it has found the file stopped
+                        idle.set()
+                    return real_wait(delay, failing)
+
+                def open_(path, *args, **kw):
+                    if str(path).endswith(suffix):
+                        opened.append(stops.time.monotonic())
+                        if len(opened) == 1:
+                            raise OSError("read-only")
+                    return real_open(path, *args, **kw)
+
+                s._flusher_wait = wait
+                with mock.patch.object(stops, "MARKER_RETRY_SECONDS", 0.5):
+                    s.start_flusher()
+                    self.assertTrue(idle.wait(WAIT))
+                    written = threading.Event()
+                    real_sync = s._sync_directory
+                    s._sync_directory = lambda: (real_sync(), written.set())
+                    with mock.patch.object(stops.os, "open", open_):
+                        call(s)
+                        self.assertEqual((s.ready, Path(self.db + suffix).exists()), (False, False))
+                        self.assertTrue(written.wait(WAIT), "no retry")
+                    s.close()
+                self.assertFalse(s._flusher.is_alive())
+                self.assertEqual((len(opened), s._ledger.unwritten_markers), (2, {}))
+                self.assertGreaterEqual(opened[1] - opened[0], 0.5)
+                s = self.start()
+                self.assertEqual((s.state, s.stop_reasons()), (state, reasons))
+                s.close()
+
+    def test_the_retry_comes_5_seconds_after_the_failure(self) -> None:
+        """Not at the next turn of a 5 s wait that had begun before it: that could be 10 s."""
+        s = self.start()
+        with mock.patch.object(stops, "_monotonic", lambda: 103.0):
+            self.assertEqual(s._marker_wait(), 5.0)
+            s._ledger.unwritten_markers[".failed"] = "test"
+            for tried, expected in ((103.0, 5.0), (100.0, 2.0), (90.0, 0.0)):
+                s._marker_tried_at = tried
+                self.assertEqual(s._marker_wait(), expected)
+        s._ledger.unwritten_markers.clear()
 
     def test_a_marker_that_cannot_be_written(self) -> None:
         """6.5: it returns not ready, pages once, and the retry writes it."""

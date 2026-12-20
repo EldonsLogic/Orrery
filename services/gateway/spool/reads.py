@@ -19,7 +19,7 @@ from .constants import (
 )
 from .crypto import key_id_ok
 from .errors import EpochFenced, RecordRefused, SpoolError, SpoolNotServing, is_corrupt
-from .recovery import _Fail, strict_text
+from .recovery import _Fail, _check_record_binding, strict_text
 from .store import read_snapshot
 
 
@@ -103,7 +103,8 @@ class ReadCalls:
 
         The spec's two numbers are the defaults and also the most a call may ask for. `max_bytes` counts the bodies, and
         is at least one largest body. An `after_seq` that this file has pruned past, or has not reached, is refused: the
-        caller would skip rows, or wait for ever. TX5 prunes only from the start, so a hole after it is damage.
+        caller would skip rows, or wait for ever. TX5 prunes only from the start, so a hole after it is damage. So is a
+        row whose columns differ from its body, as in step 4. `chain` needs a key and is not checked here.
         """
         for name, value, low, high in (("max_records", max_records, 1, READ_BATCH_RECORDS),
                                        ("max_bytes", max_bytes, BODY_MAX_BYTES, READ_BATCH_BYTES)):
@@ -124,6 +125,7 @@ class ReadCalls:
                 used += len(record.body)
                 if used > max_bytes:
                     return batch
+                _check_record_binding(record._asdict(), self.instance_id, self.stream)
                 batch.append(record)
             if after_seq + len(batch) != end:
                 raise _Fail("seq_not_contiguous_with_checkpoint")
@@ -151,12 +153,13 @@ class ReadCalls:
     def oldest_unforwarded_ts(self) -> str | None:
         """6.6: the smallest `ts` of a record that is kept here, buffered ones included; None without any. Not the `ts`
         of the first row: a record that waited in the buffer is older than its `seq` says. The spool puts a `ts` in
-        every body, so a row that is gone or has none is damage, never "nothing waits"."""
+        every body, so a row that is gone, has none or is not JSON is damage, never "nothing waits"."""
         def oldest(conn: sqlite3.Connection) -> str | None:
             kept, dated, ts = conn.execute(
                 "SELECT (SELECT head_seq - pruned_through FROM checkpoint), "
-                "count(*) FILTER (WHERE json_type(CAST(body AS TEXT), '$.ts') = 'text'), "
-                "min(json_extract(CAST(body AS TEXT), '$.ts')) FROM records").fetchone()
+                "count(*) FILTER (WHERE json_type(doc, '$.ts') = 'text'), min(json_extract(doc, '$.ts')) "
+                "FROM (SELECT CASE WHEN json_valid(CAST(body AS TEXT)) THEN CAST(body AS TEXT) END AS doc FROM records)"
+            ).fetchone()
             if dated != kept:
                 raise _Fail("rows_or_ts_missing")
             return ts

@@ -24,7 +24,7 @@ import uuid
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
     KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
-    PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
+    OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
 )
@@ -284,7 +284,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         if owner is None or owner[2] != SCHEMA_VERSION:
             self._stop_writer(STATE_CORRUPT, "schema_version")
         elif owner[0] != self.instance_id or owner[1] != self.stream:
-            self._stop_writer(STATE_CORRUPT, "owner_instance_or_stream")
+            self._stop_writer(STATE_CORRUPT, OWNER_DIFFERS)
 
     def _tx0(self) -> None:
         conn = self._conn

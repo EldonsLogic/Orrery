@@ -8,43 +8,70 @@ the narrowed copy. All checks fail closed; nothing here can widen what the tool 
 
 Refused in this slice (the call service has no record reader and no approval store):
 - a move with any guard: guards are evaluated by code on the record, and this service has no record reader yet;
-- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store.
+- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store. A move
+  counts as one when its `kind` or its Blueprint `declared_kind` is approve or reject, or when its id holds a deciding
+  word (approve, approval, authorise, accept, confirm, release, sign off, reject, decline, deny), because on a plain
+  entity a cancel outranks an approve or reject and wins the kind. Limit: a past-tense word (`approved`, `rejected`)
+  names the state the move leaves, not a decision, so `cancel_approved` is judged as the cancel it is.
+
+Order (contract section 4: the role check comes before approval): lookup and role narrowing first; a move refused for
+its guard, kind or approval still comes back narrowed with the refusal, so the call service asks the authorizer before it
+discloses that refusal.
 """
 from __future__ import annotations
 
 import copy
 
+from .classify import tokens
+
 _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 _MOVES = ("advance", "cancel", "reversal", "cancel_draft")  # approve and reject decide an approval: refused here
+_DECIDING = {"approve", "approval", "authorise", "authorize", "accept", "confirm", "release", "signoff",
+             "reject", "decline", "deny"}
 
 
 def _strs(v) -> list | None:
     return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
 
 
+def _rank(v) -> int | None:
+    return _RANK.get(v) if isinstance(v, str) else None
+
+
+def deciding_words(tid: str) -> bool:
+    """True when a move id holds a word that decides an approval (verb forms; past tense names a state)."""
+    toks = tokens(tid)
+    return bool(set(toks) & _DECIDING) or any((a, b) == ("sign", "off") for a, b in zip(toks, toks[1:]))
+
+
 def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | None]:
-    """(narrowed tool, None), or (None, error code). A tool without `transitions` comes back unchanged."""
+    """(narrowed tool, None) when the move may go on to the gate; (narrowed tool, "approval_required") when the move is
+    refused for its guard, kind or approval (the authorizer still decides first); (None, error code) when the move
+    cannot be found or narrowed. A tool without `transitions` comes back unchanged unless its approval says per-transition."""
+    appr = tool.get("approval")
     if "transitions" not in tool:
+        if isinstance(appr, dict) and "per_transition" in appr and appr["per_transition"] is not False:
+            return None, "approval_required"  # says per-transition but carries no moves: never judged at tool level
         return tool, None
     tid = arguments.get("transition_id")
     if not isinstance(tid, str):
         return None, "invalid_arguments"
-    appr = tool.get("approval")
     entries = tool.get("transitions")
     if not isinstance(appr, dict) or appr.get("per_transition") is not True or not isinstance(entries, list):
         return None, "approval_required"  # not a per-transition tool: the whole tool stays gated
-    hits = [e for e in entries if isinstance(e, dict) and e.get("id") == tid]
-    if len(hits) != 1 or not all(isinstance(e, dict) for e in entries):
+    if not all(isinstance(e, dict) for e in entries):
+        return None, "approval_required"
+    hits = [e for e in entries if e.get("id") == tid]
+    if len(hits) != 1:
         return None, "approval_required"
     e = hits[0]
-    risk = e.get("risk_class")
-    if risk not in _RANK or _RANK[risk] > _RANK.get(tool.get("risk_class"), -1):
-        return None, "approval_required"  # an entry never rates above its tool; an unknown tool risk refuses
-    if e.get("guards") != [] or e.get("kind") not in _MOVES or e.get("approval_step") is not False:
-        return None, "approval_required"
+    risk, tool_risk = _rank(e.get("risk_class")), _rank(tool.get("risk_class"))
+    if risk is None or tool_risk is None or risk > tool_risk:
+        return None, "approval_required"  # an entry never rates above its tool; an unknown risk refuses
     eappr = e.get("approval")
-    if not isinstance(eappr, dict):
-        return None, "approval_required"
+    frm = e.get("from")
+    if not isinstance(eappr, dict) or not isinstance(frm, str) or not frm:
+        return None, "approval_required"  # the engine port checks `from` (README, port duties): it must be there
     req = tool.get("requires")
     tool_roles, move_roles = _strs((req or {}).get("roles") if isinstance(req, dict) else None), _strs(e.get("allowed_roles"))
     if tool_roles is None or move_roles is None:
@@ -52,9 +79,12 @@ def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | N
     roles = sorted(set(tool_roles) & set(move_roles))
     if not roles:
         return None, "permission_denied"
+    sbr = req.get("scopes_by_role")
+    if "scopes_by_role" in req and not isinstance(sbr, dict):
+        return None, "permission_denied"  # a scope map that cannot be filtered is never passed on whole
     out = copy.deepcopy(tool)
     out["transitions"] = [copy.deepcopy(e)]
-    out["risk_class"] = risk
+    out["risk_class"] = e["risk_class"]
     out["agent_creatable"] = tool.get("agent_creatable") is True and e.get("agent_creatable") is True
     narrowed = copy.deepcopy(eappr)
     # stricter of the two (Q-918): the tool-level flag is always true on transition tools today, so agent moves stay gated
@@ -65,7 +95,9 @@ def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | N
     tid_schema = ((out.get("input_schema") or {}).get("properties") or {}).get("transition_id")
     if isinstance(tid_schema, dict) and "enum" in tid_schema:
         tid_schema["enum"] = [tid]  # the engine and authorizer see only this move
-    sbr = out["requires"].get("scopes_by_role")
     if isinstance(sbr, dict):
         out["requires"]["scopes_by_role"] = {r: s for r, s in sbr.items() if r in roles}
+    if (e.get("guards") != [] or e.get("kind") not in _MOVES or e.get("approval_step") is not False
+            or e.get("declared_kind") in ("approve", "reject") or deciding_words(tid)):
+        return out, "approval_required"
     return out, None

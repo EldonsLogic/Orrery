@@ -23,3 +23,12 @@ Unknown.
 
 ## Next step
 OPR-021: Q-157 and Q-162 wiring after OPR-004; guard evaluation for guarded moves.
+
+## Round 1 fixes (review on #882: 0 Blocker, 0 High, 5 Medium, 6 Low; Claude Opus 5.5)
+- M1: approve and reject moves are also refused by `declared_kind` and by a deciding word in the id (`reject_request`, `approve_cancellation`); stated limit: a past-tense word (`cancel_approved`) names a state and is judged by its kind. Tests added.
+- M2: both port duties written into the `calls.py` docstring, the README and the OPR-004 row (authorizer checks `requires.roles`; engine port checks `from` and `expected_version`); role-checking authorizer test; a move without a `from` is refused.
+- M3: founder decision on `cancel_approved` and `cancel_po_ordered` at R2 without approval; not decided here, reported to Eldon.
+- M4: open question Q-919 beside Q-918 (a contract sentence on an auth rule needs an ADR); interim (a): taint on a move is judged on the riskier of move and tool.
+- M5: the started and terminal audit records carry `transition_id` and the `risk_class` the call was judged at.
+- L1 README; L2 a move refusal is disclosed only after the authorizer allows (it sees the narrowed move, or the whole tool when the move cannot be narrowed); L3 a list or dict risk class refuses with `approval_required`, never `internal_error`; L4 tool-false move-true agent test, sweep states role narrowing, the guarded, deciding and R3/R4 check runs real calls; L5 dedup across a tool rename noted as still open on the OPR-021 row (ADR-0128 overstated this slice); L6 `per_transition` with no moves and a non-dict `scopes_by_role` refused.
+- Checks: service tests, 11 of 11 mutations caught on the new rules, check_docs, check_repo_hygiene, check_plan_independence.

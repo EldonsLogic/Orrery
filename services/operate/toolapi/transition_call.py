@@ -39,16 +39,17 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 # approval (#882 M3, Eldon 2026-12-20): all three are refused here until the approval store exists
 _MOVES = ("advance", "reversal", "cancel_draft")
 # base, -s and -ing forms (#882 item 26); `sign off` is matched as its two tokens in `deciding_words`
-_DECIDING = {"approve", "approves", "approving", "approval", "authorise", "authorises", "authorising", "authorize",
-             "authorizes", "authorizing", "accept", "accepts", "accepting", "confirm", "confirms", "confirming",
-             "release", "releases", "releasing", "signoff", "reject", "rejects", "rejecting", "decline", "declines",
-             "declining", "deny", "denies", "denying"}
+_DECIDING = {"approve", "approves", "approving", "approval", "approvals", "authorise", "authorises", "authorising",
+             "authorize", "authorizes", "authorizing", "accept", "accepts", "accepting", "confirm", "confirms",
+             "confirming", "release", "releases", "releasing", "signoff", "reject", "rejects", "rejecting", "decline",
+             "declines", "declining", "deny", "denies", "denying"}
 _SIGN_OFF = {("sign", "off"), ("signs", "off"), ("signing", "off")}
 # words that end a document: every form of cancel (the generator knows only cancel, cancelled and canceled) and the
 # other ending words (#882 fix 2, item 27); exact tokens, so `terminal`, `close` and `closeout` stay normal completions
 _ENDING = {"cancel", "cancels", "cancelled", "canceled", "cancelling", "canceling", "cancellation", "cancellations",
-           "revoke", "revokes", "revoked", "revoking", "revocation", "abort", "aborts", "aborted", "aborting",
-           "terminate", "terminates", "terminated", "terminating", "termination", "lost", "lose", "loses", "losing"}
+           "cancelation", "cancelations", "revoke", "revokes", "revoked", "revoking", "revocation", "revocations",
+           "abort", "aborts", "aborted", "aborting", "terminate", "terminates", "terminated", "terminating",
+           "termination", "terminations", "lost", "lose", "loses", "losing"}
 
 
 def _strs(v) -> list | None:
@@ -76,7 +77,7 @@ def decides_from(entries: list, frm: str) -> bool:
     a move whose `from` is not text counts as leaving every state (fail closed)."""
     return any((x.get("from") == frm or not isinstance(x.get("from"), str))
                and (x.get("kind") in ("approve", "reject") or x.get("declared_kind") in ("approve", "reject")
-                    or x.get("approval_step") is not False) for x in entries)
+                    or x.get("approval_step") is not False or deciding_words(str(x.get("id")))) for x in entries)
 
 
 def cancel_verb(tool: dict) -> bool:

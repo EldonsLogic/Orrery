@@ -502,6 +502,7 @@ def test_tainted_human_move_on_ledger_entity_refused(tmp_path):
     {"id": "accepts_quote"}, {"id": "confirms_order"}, {"id": "confirming_order"}, {"id": "releases_hold"},
     {"id": "rejects_claim"}, {"id": "rejecting"}, {"id": "declines_order"}, {"id": "denies_claim"},
     {"id": "denying"}, {"id": "signs_off"}, {"id": "signsOff"}, {"id": "signing_off"},
+    {"id": "approvals_complete"},  # #882 fix 4: the -s form of approval
 ])
 def test_move_refusals(tmp_path, patch):
     m = move(**{k: v for k, v in patch.items() if k != "approval"})
@@ -632,7 +633,10 @@ def test_generated_cancel_verbs_refused_without_workflow(tmp_path, agent):
                                     ("cancel_order", "stopped"), ("finish", "cancels"), ("finish", "cancellation"),
                                     ("finish", "cancellations"), ("finish", "cancelled"), ("revokes_order", "done"),
                                     ("aborts_order", "done"), ("terminates_order", "done"), ("loses_deal", "done"),
-                                    ("mark_losing", "done")])
+                                    ("mark_losing", "done"),
+                                    # #882 fix 4: the one-l spelling of cancelation and the -s noun forms
+                                    ("cancelation_order", "stopped"), ("order_cancelations", "stopped"),
+                                    ("finish", "cancelation"), ("revocations", "done"), ("order_terminations", "done")])
 @pytest.mark.parametrize("agent", [False, True])
 def test_moves_that_end_a_document_refused(tmp_path, tid, to, agent):
     svc, eng, auth = wf(tmp_path, [move(tid, to=to)])
@@ -1033,10 +1037,12 @@ from toolapi.calls import EngineRefused
 # #882 item 33 (option C): a move out of a state where an approval is decided is itself an approval decision
 @pytest.mark.parametrize("tid,to", [("finish", "approved"), ("process", "ordered"), ("move_on", "draft")])
 @pytest.mark.parametrize("decider", [{"kind": "approve"}, {"kind": "reject"}, {"declared_kind": "approve"},
-                                     {"declared_kind": "reject"}, {"approval_step": True}, {"approval_step": None}])
+                                     {"declared_kind": "reject"}, {"approval_step": True}, {"approval_step": None},
+                                     {"id": "accepts_quote"}])  # #882 fix 4: deciding by its word only
 @pytest.mark.parametrize("agent", [False, True])
 def test_neutral_move_out_of_an_approval_state_refused(tmp_path, tid, to, decider, agent):
-    sibling = move("approve_po", **{"from": "pending_approval", "to": "approved", **decider})
+    sibling = move(decider.get("id", "approve_po"),
+                   **{"from": "pending_approval", "to": "approved", **{k: v for k, v in decider.items() if k != "id"}})
     svc, eng, auth = wf(tmp_path, [move(tid, **{"from": "pending_approval", "to": to}), sibling])
     assert code(svc.call(wreq(tid, agent_class=agent))) == "approval_required" and eng.calls == []
     assert ("call", "u1") in auth.seen  # the authorizer still decides before the refusal is disclosed
@@ -1067,9 +1073,9 @@ ROOT = Path(__file__).resolve().parents[4]
 SETS = {"distribution": ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json",
         "minimal": ROOT / "contracts/examples/blueprint-trading-minimal.json"}
 RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
-DECIDING = re.compile(r"(^|_)(approv(e|es|ing)|approval|authori[sz](e|es|ing)|accept(s|ing)?|confirm(s|ing)?|releas(e|es|ing)"
+DECIDING = re.compile(r"(^|_)(approv(e|es|ing)|approvals?|authori[sz](e|es|ing)|accept(s|ing)?|confirm(s|ing)?|releas(e|es|ing)"
                       r"|signoff|sign(s|ing)?_off|reject(s|ing)?|declin(e|es|ing)|den(y|ies|ying))(_|$)")
-ENDING = re.compile(r"(^|_)(cancel\w*|revok\w*|revocation|abort\w*|terminat\w*|lost|los(e|es|ing))(_|$)")
+ENDING = re.compile(r"(^|_)(cancel\w*|revok\w*|revocations?|abort\w*|terminat\w*|lost|los(e|es|ing))(_|$)")
 
 
 def expected_allow(t, agent, tainted, tid=None):
@@ -1091,7 +1097,8 @@ def expected_allow(t, agent, tainted, tid=None):
                 or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())
                 or (m["from_state_kind"] != "initial" and ENDING.search(f"{tid}_{m['to']}".lower()))
                 or any(x["from"] == m["from"] and (x["kind"] in ("approve", "reject") or x["approval_step"]
-                                                   or x["declared_kind"] in ("approve", "reject"))
+                                                   or x["declared_kind"] in ("approve", "reject")
+                                                   or DECIDING.search(x["id"].lower()))
                        for x in t["transitions"])):
             return False
         risk, creatable = RANK[m["risk_class"]], creatable and m["agent_creatable"] is True

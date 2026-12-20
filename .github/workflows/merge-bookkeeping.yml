@@ -5,7 +5,11 @@ name: Merge bookkeeping
 # main, so a PR cannot edit the job. It never checks out or runs PR code: the working tree is
 # main's tip, main's checker runs, and the PR's commits are fetched as git objects only (git reads
 # them as data; merge drivers and filters need git config, which a PR cannot set). No secrets;
-# the token is read-only and is used only for that fetch (the repo is private).
+# the token is read-only and is used only for that fetch.
+# Repo setting this needs: GitHub blocks pull_request_target in public repositories by default, and
+# the run then ends in startup_failure with no jobs. An Actions policy (Settings > Actions >
+# Policies) targeting only this file must allow the event. Do not switch the trigger to
+# pull_request: a PR could then edit the job that checks it.
 on:
   pull_request_target:
     branches: [main]

@@ -16,7 +16,7 @@ import styles from './UpdatesView.module.css';
 
 /** A stream the server ended normally (its deadline) is reopened after this long, resuming from the cursor. */
 export const RESUME_MS = 3000;
-/** Streams that end with nothing received back off, doubling up to this. */
+/** Failed streams, and streams that end with nothing received, back off, doubling up to this. */
 export const MAX_RESUME_MS = 60_000;
 /** A failed stream is reopened quietly; the list warns after this many failures in a row. */
 export const WARN_AFTER = 3;
@@ -72,7 +72,9 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
   useEffect(() => {
     if (state.status !== 'closed' && state.status !== 'error') return;
     const b = backoff.current;
-    b.quick = state.cursor === b.cursor ? b.quick + 1 : 0; // nothing arrived on that stream: wait longer
+    // A failure waits longer each time, whatever it sent; a normal end waits longer only if it sent nothing.
+    if (state.status === 'error') b.quick = state.failures - 1;
+    else b.quick = state.cursor === b.cursor ? b.quick + 1 : 0;
     b.cursor = state.cursor;
     const delay = Math.min(RESUME_MS * 2 ** b.quick, MAX_RESUME_MS);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,7 +92,8 @@ export function UpdatesProvider({ port, enabled = true, children }: { port?: Upd
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', reopen);
     };
-  }, [client, state.status, state.cursor]);
+    // failures: a port that ends inside open() leaves the status at error, and the next reopen still has to be set.
+  }, [client, state.status, state.cursor, state.failures]);
 
   const feed = useMemo<Feed>(
     () => ({ ready: identity !== null, state, retry: client.connect, read, markAllRead: () => setRead(new Set(client.getState().items)) }),

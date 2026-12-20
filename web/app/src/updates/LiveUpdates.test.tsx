@@ -7,7 +7,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { fixtureSession, type SessionClaims, type SessionState, type SwitchWorkspaceHandler } from '../lib/session';
-import type { UpdatesRequest } from './client';
+import { HEALTHY_MS, type UpdatesPort, type UpdatesRequest } from './client';
 import { useSession } from '../components/shell/SessionProvider';
 import { createFakeFeed, note, ping, started } from './fake';
 import { LiveUpdates, MAX_RESUME_MS, RESUME_MS, WARN_AFTER } from './LiveUpdates';
@@ -250,11 +250,76 @@ describe('LiveUpdates reopen after a failure', () => {
     expect(host!.textContent).toContain(t.error); // still warning while that attempt connects
     act(() => {
       feed.emit(started());
+      vi.advanceTimersByTime(HEALTHY_MS);
       feed.emit(ping('c1.p'));
     });
     expect(host!.textContent).not.toContain(t.error);
     fail(feed);
     expect(host!.textContent).not.toContain(t.error); // the count started again
+  });
+
+  it('streams that fail soon after a heartbeat still back off and warn', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    for (let i = 1; i <= WARN_AFTER; i++) {
+      act(() => {
+        feed.emit(started());
+        feed.emit(ping(`c1.p${i}`)); // a new cursor on every stream
+      });
+      fail(feed);
+      const delay = RESUME_MS * 2 ** (i - 1);
+      act(() => vi.advanceTimersByTime(delay - 1));
+      expect(feed.requests).toHaveLength(i);
+      act(() => vi.advanceTimersByTime(1));
+      expect(feed.requests).toHaveLength(i + 1);
+    }
+    expect(host!.textContent).toContain(t.error);
+  });
+
+  it('a stream that stayed up reopens after the first delay again', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    fail(feed);
+    wait();
+    fail(feed);
+    wait();
+    act(() => {
+      feed.emit(started());
+      vi.advanceTimersByTime(HEALTHY_MS);
+      feed.emit(ping('c1.p'));
+    });
+    fail(feed);
+    act(() => vi.advanceTimersByTime(RESUME_MS));
+    expect(feed.requests).toHaveLength(4);
+  });
+
+  it('cancels a pending reopen when unmounted', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    fail(feed);
+    act(() => root!.unmount());
+    root = null;
+    wait();
+    expect(feed.requests).toHaveLength(1);
+  });
+
+  it('keeps retrying a port whose open ends the stream at once', () => {
+    vi.useFakeTimers();
+    let opens = 0;
+    const port: UpdatesPort = {
+      open(_request, on) {
+        opens += 1;
+        on.end('failed');
+        return () => {};
+      },
+    };
+    mount(port as ReturnType<typeof createFakeFeed>);
+    for (let i = 0; i < 4; i++) wait();
+    expect(opens).toBe(5);
+    expect(host!.textContent).toContain(t.error);
   });
 
   it('an error frame also reopens', () => {

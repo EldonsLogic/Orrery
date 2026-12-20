@@ -34,3 +34,10 @@ OPR-027: the service-side items on the row; add the flag to the deploy guard; wi
 ## Before the flag goes on
 - A retry after `permission_denied` connects with no cursor, so items already read come back as unread. Refreshing the token before it expires belongs to the live wiring.
 - A permanent failure (404 while the route is off, 400, 429) is retried every 60 s per tab, and `Retry-After` is ignored.
+
+## Round 1 review fixes (2026-12-20, claude-code, Sonnet 5.5)
+- M-1, M-2: a stream is healthy when it runs to its end or still delivers `HEALTHY_MS` (10 s) after its start. Only a healthy stream resets the failure count and allows the `permission_denied` retry again. This replaces the two Decisions above about what resets them.
+- A failed stream backs off by the failure count, whatever it sent. A normal end keeps its rule: longer only when nothing arrived.
+- L-1, L-2: tests for the reset on `live.update` and for the unmount timer cleanup. L-3: the reopen also reruns on the failure count, so a port that ends inside `open()` keeps retrying.
+- `NEXT_PUBLIC_LIVE_UPDATES` is now in `LIVE_VARS`, which closes the item under Not done.
+- Server note, open for the live wiring: `updates.py` maps any verifier error mid-stream to 401, so an identity outage reads as lost access (fail-closed).

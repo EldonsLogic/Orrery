@@ -1,8 +1,8 @@
 # ADR-0134: The sales invoice currency guard allows an ordinary company-currency invoice
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending. The partner chose to fix the fault now, with a security review (2026-12-19, "1. A"); this text still needs both founders, and Eldon's line-by-line review (Tier 3)
+Approved by: the partner, 2026-12-19 16:36Z ("A" on its decision card); and Eldon, 2026-12-19, in his line-by-line review on PR #861 ("I accept ADR-0134 as written.")
 
 ## Context
 The Tier 0 currency guard treated every value on a new sales invoice as a change. A user with only the Accounts User role could therefore create no sales invoice at all, not even in the company's own currency.

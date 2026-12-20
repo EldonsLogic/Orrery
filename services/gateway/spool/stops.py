@@ -1,0 +1,100 @@
+"""PLT-028 slices 2b-3 and 2b-4: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
+(gateway-audit-spool.md 2.3, sections 1, 4.4 step 2, 4.8 and 6.5).
+
+Recovery step 5 sets `store_mismatch` (`store.py`). Not built: step 7, which sets and ends `intents_missing`, and
+PLT-032, which also sets `store_mismatch`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from .constants import MARKER_RETRY_SECONDS, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS
+
+_monotonic = time.monotonic
+
+
+class WriteStops:
+    """Mixed into `SpoolFile`."""
+
+    @property
+    def ready(self) -> bool:
+        """False: a local-volume failure, or a marker that could not be written (6.5, N8). In the `tenant` file it
+        means the instance refuses everything. A missing key does not clear it: that stops write-through only, and
+        sign-in, reads and ordinary records are served and counted (4.4 step 4, 4.8, A3)."""
+        return self.state in (STATE_SERVING, STATE_KEY_MISSING) and not self._ledger.unwritten_markers
+
+    @property
+    def writes_ready(self) -> bool:
+        """4.8: cleared while any reason holds, `key_missing` included. Per file: the wiring must ask both files."""
+        return self.ready and self.state == STATE_SERVING and not self._ledger.stop_reasons
+
+    def stop_reasons(self) -> tuple[str, ...]:
+        """6.6: the 4.8 reasons that hold now."""
+        with self._ledger.mutex:
+            missing = {"key_missing"} if self.state == STATE_KEY_MISSING else set()
+            return tuple(sorted(self._ledger.stop_reasons | missing))
+
+    def stop_write_through(self, reason: str) -> None:
+        """6.5: W, T and new reads are refused from here on, also after a restart: the marker is durable before this
+        returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s."""
+        if reason not in STOP_REASONS:
+            raise ValueError(f"{reason!r} is not a reason with a marker")
+        with self._writer_lock:
+            self._hold_stop(reason)
+        self._page("write_through_stopped", f"{self.stream}: {reason}")
+
+    def _hold_stop(self, reason: str) -> None:
+        """With the writer lock held. The caller pages."""
+        with self._ledger.mutex:
+            self._ledger.stop_reasons.add(reason)
+        self._write_marker(STOP_MARKER_INFIX + reason, reason)
+
+    def _read_stop_markers(self) -> None:
+        """4.4 step 2: the reason of each marker holds from the start; an unknown one stops write-through too."""
+        prefix = os.path.basename(self.path) + STOP_MARKER_INFIX
+        found = {name[len(prefix):] for name in os.listdir(self.directory) if name.startswith(prefix)}
+        if found:
+            with self._ledger.mutex:
+                self._ledger.stop_reasons |= found
+            self._page("write_through_stopped", f"{self.stream}: marker {', '.join(sorted(found))}")
+
+    def _write_marker(self, suffix: str, reason: str) -> None:
+        """Created exclusively, file and directory fsynced, reason and time only (section 1). An OSError means it may
+        not be durable: it pages once, never escapes, and the marker is retried."""
+        ledger = self._ledger
+        try:
+            try:
+                fd = os.open(self.path + suffix, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:  # its name is what counts; a retry still has to sync the directory
+                pass
+            else:
+                try:
+                    os.write(fd, json.dumps({"reason": reason, "time": self._clock()}).encode("utf-8"))
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            dfd = os.open(self.directory, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError as exc:
+            with ledger.mutex:
+                first = suffix not in ledger.unwritten_markers
+                ledger.unwritten_markers[suffix] = reason
+            self._marker_tried_at = _monotonic()
+            if first:
+                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else "failed"
+                self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
+            return
+        with ledger.mutex:
+            ledger.unwritten_markers.pop(suffix, None)
+
+    def _retry_markers(self) -> None:
+        if not self._ledger.unwritten_markers or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
+            return
+        with self._writer_lock:
+            for suffix, reason in list(self._ledger.unwritten_markers.items()):
+                self._write_marker(suffix, reason)

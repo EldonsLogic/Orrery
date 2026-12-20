@@ -534,6 +534,10 @@ class TestErp022OrdinaryClerkInvoice(unittest.TestCase):
         self.assertFalse(self.blocked(_InvoiceDoc(stored={})))
         # As before this change: a manager's foreign-currency draft saved again without a currency edit.
         self.assertFalse(self.blocked(_InvoiceDoc(stored={"currency": "USD", "conversion_rate": 3.75})))
+        # The preview's reading of plain values never applies to a save, whatever form docstatus or the name has.
+        for fields in ({"docstatus": "0"}, {"docstatus": 0, "name": ""}):
+            stored = {"currency": "USD", "conversion_rate": 3.75, **fields}
+            self.assertFalse(self.blocked(_InvoiceDoc(stored=stored)))
 
     def test_clerk_is_refused_every_other_new_invoice_and_managers_are_not(self):
         cases = {f"rate {rate!r}": {"conversion_rate": rate} for rate in
@@ -598,6 +602,29 @@ class TestErp022OrdinaryClerkInvoice(unittest.TestCase):
                 with self.subTest(company=company):
                     self.assertTrue(self.blocked(_InvoiceDoc(company=company)))
             self.assertEqual(self.lookups, [])
+
+    def test_a_preview_of_a_new_invoice_answers_what_saving_it_would(self):
+        ordinary = {"company": "Riyadh Co", "currency": "SAR", "conversion_rate": 1, "party_account_currency": "SAR"}
+        foreign = {**ordinary, "currency": "USD", "conversion_rate": 3.75, "party_account_currency": "USD"}
+
+        def refused(doc, role="Accounts User", stage="validate"):
+            return self.POLICY in evaluate_document_policies("Sales Invoice", doc, stage, user_roles=[role])["violated_policies"]
+        for doc in (ordinary, {**ordinary, "docstatus": "0"}, {**ordinary, "name": ""}):
+            self.assertFalse(refused(doc))
+        for name, doc in (("foreign", foreign), ("foreign at rate 1", {**foreign, "conversion_rate": 1}),
+                          ("docstatus 0", {**foreign, "docstatus": 0}), ("docstatus as text", {**foreign, "docstatus": "0"}),
+                          ("empty name", {**foreign, "name": ""}),
+                          ("temporary name from a form", {**foreign, "name": "new-1", "__islocal": 1}),
+                          ("account currency left out", {k: v for k, v in ordinary.items() if k != "party_account_currency"})):
+            with self.subTest(name):
+                self.assertTrue(refused(doc))
+                self.assertFalse(refused(doc, role="Accounts Manager"))
+        # Saving a manager's foreign draft again unchanged is allowed (ADR-0134), so its preview is too.
+        self.assertFalse(refused({**foreign, "name": "SINV-0001"}))
+        self.assertFalse(refused({**foreign, "name": "SINV-0001", "docstatus": "0"}))
+        # A submitted invoice is never new, with or without a name: refused as before.
+        for role, expected in (("Accounts User", True), ("Accounts Manager", False)):
+            self.assertEqual(refused({**ordinary, "docstatus": 1}, role, "update_after_submit"), expected)
 
     def test_a_site_row_with_the_old_condition_never_replaces_the_built_in_guard(self):
         old = RuntimePolicy(policy_id=self.POLICY, doctype="Sales Invoice", policy_type=PolicyType.INVARIANT_GUARD,

@@ -36,13 +36,13 @@ WAIT = 30  # a bound for a broken build only: every wait below ends on an event
 class Case(slice2b.Case):
     def start(self, *a, **kw) -> SpoolFile:
         s = super().start(*a, **kw)
-        if s.ready:
+        if s.state == "serving":
             s.flush_batch()  # the guard's first reading, as `start_flusher` takes it
         return s
 
     def preauth(self, *a, **kw) -> SpoolFile:
         s = super().preauth(*a, **kw)
-        if s.ready:
+        if s.state == "serving":
             s.flush_batch()
         return s
 
@@ -514,7 +514,7 @@ class FlusherTests(Case):
             self.put(s, "a2")
             s.close()
         self.assertFalse(s._flusher.is_alive())
-        self.assertEqual((self.ids(), s.audit_drop_count, s.state), (["a1", "a2"], 0, "closed"))
+        self.assertEqual((self.ids(), s.audit_drop_count, s.state), (["a1", "a2", None], 0, "closed"))  # None: the aggregate of the count above
 
     def test_256_waiting_records_end_the_wait(self) -> None:
         s = self.start()
@@ -577,7 +577,7 @@ class FlusherTests(Case):
                 self.assertEqual(s.state, "serving")
                 self.counted(s, "stopping")
                 s.close()
-                self.assertEqual((self.ids(s.stream), s.audit_drop_count), (["a1"], 0))
+                self.assertEqual((self.ids(s.stream), s.audit_drop_count), (["a1", None], 0))
                 self.assertNotIn("buffered_records_lost", [e for e, _ in s.pages])
 
     def test_close_retries_for_30_seconds_then_reports_the_rest(self) -> None:

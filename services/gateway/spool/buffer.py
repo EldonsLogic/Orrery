@@ -1,8 +1,8 @@
 """PLT-028 slice 2b-2: path R, the in-memory buffer, TX9 and the in-flight cap of reads (gateway-audit-spool.md 2.3,
 sections 3, 4.1, 5.1, 5.2 and 5.4).
 
-Not built: TX10, so the buffer of a failed `tenant` file stays in memory and pages; the sign-in window of 4.6; the 60 s
-aggregate loop that writes the counts (5.2 step 5). README.md lists every condition.
+Not built: TX10, so the buffer of a failed `tenant` file stays in memory and pages; the sign-in window of 4.6.
+README.md lists every condition.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from . import rows
 from .admission import ordinary_refusal
 from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
-    RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
+    MARKER_RETRY_SECONDS, RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
 )
 from .errors import AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing
 from .ledger import Buffered
@@ -97,7 +97,7 @@ class BufferWrites:
         def tx9(conn: sqlite3.Connection) -> int:
             with ledger.mutex:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
-            reason = self._guard.refusal(conn, "R")
+            reason = self.guard_refusal = self._guard.refusal(conn, "R")
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
             written = []
@@ -114,13 +114,19 @@ class BufferWrites:
             def settle() -> None:
                 ledger.dequeue(len(batch))
                 for tenant_id in written:
-                    ledger.add_units(tenant_id, "ordinary", 1)
+                    ledger.add_units(tenant_id, "ordinary", RECORD_UNITS)
                 self.audit_drop_count += len(duplicates)
 
             ledger.on_commit(settle)
             return len(batch)
 
-        flushed = self._transaction("tx9", tx9)
+        before = self.guard_refusal
+        try:
+            flushed = self._transaction("tx9", tx9)
+        finally:
+            if self.guard_refusal != before:  # condition 10: no other path refuses on the guard while R does not
+                self._page("guard_refusing" if self.guard_refusal else "guard_recovered",
+                           f"{self.stream}: {self.guard_refusal or before}")
         for audit_id in duplicates:
             self._page("buffered_record_dropped", f"{self.stream}: audit_id {audit_id!r} is already in this file")
         return flushed
@@ -144,10 +150,14 @@ class BufferWrites:
     def _run_flusher(self) -> None:
         delay, failing = FLUSH_INTERVAL_SECONDS, False
         while self._flusher_wait(delay, failing):
+            self._retry_markers()
+            self._alert_undecided()
             try:
                 self.flush_batch()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer
-                return
+                if not self._ledger.unwritten_markers:
+                    return
+                delay, failing = MARKER_RETRY_SECONDS, True
             except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
                 if not failing:
                     self._page("buffer_flush_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
@@ -155,6 +165,13 @@ class BufferWrites:
                 failing = True
             else:
                 delay, failing = FLUSH_INTERVAL_SECONDS, False
+            # Also after a failed flush: TX4 has a lower floor than TX9 (5.3), and a crash loses unwritten counts.
+            try:
+                self._write_due_aggregates()
+            except SpoolNotServing:  # the next flush finds it
+                pass
+            except Exception as exc:  # noqa: BLE001 - the counts stay; tried again after 60 s
+                self._page("aggregates_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
 
     def _flusher_wait(self, delay: float, failing: bool) -> bool:
         """False: stop. A full batch ends the wait early, except during the backoff."""
@@ -165,7 +182,7 @@ class BufferWrites:
             return not self._stopping
 
     def _stop_flusher_and_drain(self) -> None:
-        """Graceful shutdown (4.1, 7.2): stop the thread, then flush for at most 30 s."""
+        """Graceful shutdown (4.1, 7.2): stop the thread, flush for at most 30 s, then write the last refusal counts."""
         with self._ledger.mutex:
             self._stopping = True
             self._ledger.mutex.notify_all()
@@ -178,6 +195,10 @@ class BufferWrites:
             except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
                 _sleep(min(delay, max(0.0, deadline - _monotonic())))
                 delay = _next_delay(delay)
+        try:
+            self.write_aggregates()  # tried once
+        except Exception:  # noqa: BLE001 - `close()` goes on, and pages the counts that are left
+            pass
 
     def _settle_buffer_of_stopped_file(self) -> tuple[str, str] | None:
         """4.1, with the buffer mutex held, as the file stops: `preauth` folds its buffer into the counters; `tenant`
@@ -204,7 +225,8 @@ class BufferWrites:
         with self._ledger.mutex:
             if self.state != STATE_SERVING:
                 raise SpoolNotServing(f"tenant spool is {self.state}")
-            reason = self._ledger.claim(audit_id, tenant_id, "T")
+            reason = "write_through_stopped" if self._ledger.stop_reasons else \
+                self._ledger.claim(audit_id, tenant_id, "T")
             if reason is not None:
                 self._ledger.refused[(tenant_id, "T", reason)] += 1
                 raise AdmissionRefused("T", reason)

@@ -21,6 +21,7 @@ if str(DOCKER_DIR) not in sys.path:
     sys.path.insert(0, str(DOCKER_DIR))
 
 import verify_tenant_isolation as iso  # noqa: E402
+from test_inf_015_redis_auth import STACKS, resolve  # noqa: E402
 
 
 class TestTenantIsolationVerifier(unittest.TestCase):
@@ -169,6 +170,35 @@ class TestTenantIsolationVerifier(unittest.TestCase):
         self.assertFalse(bad["passed"])
         self.assertFalse(bad["http_host_and_token"]["checks"]["token_a_rejected_on_host_b"])
         self.assertFalse(bad["http_host_and_token"]["checks"]["low_role_a_rejected_on_host_b"])
+
+
+class TestGuardedServer(unittest.TestCase):
+    """SEC-021: the isolation bench also serves its sites with the ERP-020 guard on, as the headless stack does."""
+
+    def test_overlay_serves_the_guard_next_to_the_raw_engine(self) -> None:
+        cfg = {name: resolve(STACKS[name], "r" * 32)["services"]["engine"] for name in ("isolation", "headless")}
+        guarded, raw = " ".join(cfg["isolation"]["command"]).replace("$$", "$").split(" & ")
+        headless = " ".join(cfg["headless"]["command"]).replace("$$", "$")
+        self.assertEqual(guarded.replace("(", "").replace(")", ""),
+                         headless.replace("$HOME/frappe-bench/sites", "sites").replace('"', "").replace(":8000", ":8001"))
+        self.assertTrue(raw.startswith("exec gunicorn") and raw.endswith("raw_engine_wsgi:application"), raw)
+        self.assertEqual({(p["host_ip"], p["target"], p["published"]) for p in cfg["isolation"]["ports"]},
+                         {("127.0.0.1", 8000, "18000"), ("127.0.0.1", 8001, "18405")})
+        self.assertEqual(cfg["isolation"]["environment"]["ENGINE_INTERNAL_TOKEN"], "t" * 48)
+
+    def test_runner_mints_the_token_and_refuses_a_shared_port(self) -> None:
+        script = DOCKER_DIR / "isolation/run_isolation_suite.py"
+        shared, same = "not shared with other benches", "needs its own port"
+        for port, guarded, message in ((18404, 18404, same), (8000, 18405, shared), (18404, 8000, shared),
+                                       (18221, None, shared)):
+            with self.subTest(port=port, guarded=guarded):
+                cmd = [sys.executable, str(script), "--project", "sec004-ports", "--port", str(port)]
+                cmd += [] if guarded is None else ["--guarded-port", str(guarded)]
+                # No docker on PATH: a missing check fails here and can never start a bench.
+                res = subprocess.run(cmd, env=dict(os.environ, PATH=""), capture_output=True, text=True, timeout=20)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(message, res.stderr)
+        self.assertRegex(script.read_text(encoding="utf-8"), r"ENGINE_INTERNAL_TOKEN=secrets\.token_urlsafe\(32\)")
 
 
 if __name__ == "__main__":

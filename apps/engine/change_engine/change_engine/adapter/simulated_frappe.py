@@ -151,6 +151,13 @@ for _builtin in ("Delivery Note", "Delivery Note Item", "Supplier", "Price List"
                  "Purchase Order Item", "Purchase Receipt", "Purchase Receipt Item", "Purchase Invoice", "Purchase Invoice Item"):
     _CORE_DOCTYPES.setdefault(_builtin, {"issingle": 0, "fields": [], "perms": {"System Manager": {"read": 1, "write": 1, "create": 1}}})
 
+# ERP-030: the sales documents carry the engine's discount basis with its shipped default.
+for _selling in ("Quotation", "Sales Order", "Delivery Note", "Sales Invoice"):
+    _CORE_DOCTYPES.setdefault(_selling, {"issingle": 0, "fields": [], "perms": {"System Manager": {"read": 1, "write": 1, "create": 1}}})
+    _CORE_DOCTYPES[_selling]["fields"].append(
+        {"fieldname": "apply_discount_on", "fieldtype": "Select", "permlevel": 0, "default": "Grand Total",
+         "options": "\nGrand Total\nNet Total"})
+
 # BPL-068: the line types are child (table) types on the engine (istable=1, shipped ERPNext JSON); meta carries the flag.
 for _child in ("Sales Order Item", "Sales Invoice Item", "Delivery Note Item", "Purchase Order Item", "Purchase Receipt Item",
                "Purchase Invoice Item"):
@@ -247,7 +254,7 @@ class SimulatedSiteDB:
             cols = _std_columns()
             for f in spec.get("fields", []):
                 ftype = _FIELDTYPE_TO_SQL.get(f["fieldtype"], "varchar(140)")
-                cols.append(SimulatedColumnDesc(f["fieldname"], ftype))
+                cols.append(SimulatedColumnDesc(f["fieldname"], ftype, default=f.get("default")))
             self.table_columns[tbl] = cols
             self.rows.setdefault(tbl, {})
         for extra_tbl in (
@@ -263,6 +270,8 @@ class SimulatedSiteDB:
             "tabEmail Queue",
             "tabChange Engine Audit",
             "tabChange Engine Blueprint State",
+            "tabChange Engine Policy",
+            "tabChange Engine Policy Audit",
         ):
             self.table_columns.setdefault(extra_tbl, _std_columns())
             self.rows.setdefault(extra_tbl, {})
@@ -615,6 +624,21 @@ class SimulatedFrappeDB:
             if q_upper.startswith("DELETE FROM"):
                 tbl.clear()
                 return ()
+
+        alter = re.match(r"ALTER TABLE `([^`]+)` ALTER COLUMN `([^`]+)` SET DEFAULT '([^']*)'$", q)  # ERP-030
+        if alter:
+            next(c for c in site.table_columns[alter[1]] if c.name == alter[2])["default"] = f"'{alter[3]}'"
+            return ()
+
+        if "`TABCHANGE ENGINE POLICY" in q_upper:  # ERP-030: the stored site rules and their audit (policy_store.py)
+            if q_upper.startswith("INSERT INTO"):
+                tbl, columns = re.match(r"INSERT INTO `([^`]+)` \(([^)]+)\)", q, flags=re.IGNORECASE).groups()
+                row = dict(zip([c.strip() for c in columns.split(",")], p, strict=True))
+                site.rows[tbl][row["name"]] = row
+                return ()
+            if "WHERE SITE_ID = %S AND POLICY_ID = %S" in q_upper:
+                return [copy.deepcopy(r) for r in site.rows["tabChange Engine Policy"].values()
+                        if (r["site_id"], r["policy_id"]) == p]
 
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)

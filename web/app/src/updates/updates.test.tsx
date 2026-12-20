@@ -1,9 +1,9 @@
 // OPR-027: web client for notification.new and live.update, on a fake feed. Everything on the wire is untrusted.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
-import { createUpdatesClient, MAX_ITEMS, type EndReason } from './client';
+import { createUpdatesClient, HEALTHY_MS, MAX_ITEMS, type EndReason } from './client';
 import { createFakeFeed, fixtureFrames, live, note, ping, started } from './fake';
 import { UpdatesView } from './UpdatesView';
 import { KINDS, parseFrame, SURFACES, type Surface } from './wire';
@@ -129,14 +129,62 @@ describe('client', () => {
     expect(client.getState()).toMatchObject({ status: 'error', items: [] });
     expect(JSON.stringify(client.getState())).not.toContain('secret');
   });
-  it.each([
-    ['a refused connection', (feed: ReturnType<typeof createFakeFeed>) => feed.end('denied')],
-    ['a revocation mid-stream', (feed: ReturnType<typeof createFakeFeed>) => feed.emit({ type: 'RUN_ERROR', message: 'x', code: 'permission_denied' })],
-  ])('clears what it holds when access ends by %s', (_what, revoke) => {
+  const deny = { type: 'RUN_ERROR', message: 'x', code: 'permission_denied' };
+  it('clears what it holds when the connection is refused, and does not retry', () => {
     const { feed, client } = open();
     [started(), note('n1', 'c1.a')].forEach(feed.emit);
-    revoke(feed);
+    feed.end('denied');
     expect(client.getState()).toMatchObject({ status: 'denied', items: [], cursor: null });
+    expect(feed.requests).toHaveLength(1);
+  });
+  // The token the stream opened with can expire during it: one fresh connect tells that from lost access.
+  it('clears at once on a revocation mid-stream, then tries one fresh connect', () => {
+    const { feed, client } = open();
+    [started(), note('n1', 'c1.a'), deny].forEach(feed.emit);
+    expect(client.getState()).toMatchObject({ status: 'connecting', items: [], cursor: null });
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+    [started(), ping('c1.b'), deny].forEach(feed.emit);
+    expect(client.getState()).toMatchObject({ status: 'denied', items: [], cursor: null });
+    expect(feed.requests).toHaveLength(2);
+  });
+  it('allows that retry again only after a stream has run to its end', () => {
+    const { feed, client } = open();
+    [started(), deny, started(), { type: 'RUN_FINISHED' }].forEach(feed.emit);
+    client.connect();
+    [started(), deny].forEach(feed.emit);
+    expect(client.getState().status).toBe('connecting');
+    expect(feed.requests).toHaveLength(4);
+  });
+  it.each([
+    ['a heartbeat', ping('c1.p')],
+    ['a live update', live('c1.p')],
+    ['an item', note('n1', 'c1.p')],
+  ])('%s clears the failures and allows the denial retry only once the stream has stayed up', (_what, frame) => {
+    vi.useFakeTimers();
+    const { feed, client } = open();
+    [started(), deny].forEach(feed.emit); // the one retry is used
+    feed.end('failed');
+    client.connect();
+    [started(), frame].forEach(feed.emit);
+    vi.advanceTimersByTime(HEALTHY_MS - 1);
+    feed.emit(frame);
+    expect(client.getState().failures).toBe(1);
+    vi.advanceTimersByTime(1);
+    feed.emit(frame);
+    expect(client.getState().failures).toBe(0);
+    feed.end('failed'); // a cut stream after that: the next expiry still gets its retry
+    client.connect();
+    [started(), deny].forEach(feed.emit);
+    expect(client.getState().status).toBe('connecting');
+    vi.useRealTimers();
+  });
+  it('a stream that only just started does not allow the denial retry again', () => {
+    const { feed, client } = open();
+    [started(), deny, started(), ping('c1.p')].forEach(feed.emit);
+    feed.end('failed');
+    client.connect();
+    [started(), deny].forEach(feed.emit);
+    expect(client.getState().status).toBe('denied');
   });
   it('ignores a closed connection', () => {
     const { feed, client } = open();

@@ -46,7 +46,14 @@ app_license = "TBD"  # see docs/legal/checklist.md (licence decision pending)
 # before app model synchronization invokes document validation hooks.
 before_install = "change_engine.patches.ce_sec_003_create_policy_tables.execute"
 
-after_install = "change_engine.patches.erp_009_create_event_outbox.execute"
+after_install = [
+    "change_engine.patches.erp_009_create_event_outbox.execute",
+    "change_engine.patches.erp_030_net_total_discount.execute",
+]
+
+# ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. This one always stops it.
+# Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.
+never_skip_patches = ["change_engine.patches.erp_030_net_total_discount"]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal
 # allowlist (Desk, /login, website routes and unlisted API calls all get a plain 404).

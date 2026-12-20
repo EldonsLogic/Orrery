@@ -1,7 +1,8 @@
-"""PLT-028 slice 2b-3: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
+"""PLT-028 slices 2b-3 and 2b-4: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
 (gateway-audit-spool.md 2.3, sections 1, 4.4 step 2, 4.8 and 6.5).
 
-Not built: who sets a reason (recovery steps 5 and 7, PLT-032) and the exit of `intents_missing` (step 7).
+Recovery step 5 sets `store_mismatch` (`store.py`). Not built: step 7, which sets and ends `intents_missing`, and
+PLT-032, which also sets `store_mismatch`.
 """
 from __future__ import annotations
 
@@ -41,10 +42,14 @@ class WriteStops:
         if reason not in STOP_REASONS:
             raise ValueError(f"{reason!r} is not a reason with a marker")
         with self._writer_lock:
-            with self._ledger.mutex:
-                self._ledger.stop_reasons.add(reason)
-            self._write_marker(STOP_MARKER_INFIX + reason, reason)
+            self._hold_stop(reason)
         self._page("write_through_stopped", f"{self.stream}: {reason}")
+
+    def _hold_stop(self, reason: str) -> None:
+        """With the writer lock held. The caller pages."""
+        with self._ledger.mutex:
+            self._ledger.stop_reasons.add(reason)
+        self._write_marker(STOP_MARKER_INFIX + reason, reason)
 
     def _read_stop_markers(self) -> None:
         """4.4 step 2: the reason of each marker holds from the start; an unknown one stops write-through too."""

@@ -1,4 +1,4 @@
-"""PLT-028 slices 2b-3 to 2b-5: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
+"""PLT-028 slices 2b-3 to 2b-6b: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
 (gateway-audit-spool.md 2.3, sections 1, 4.4 step 2, 4.8 and 6.5).
 
 Recovery step 5 sets `store_mismatch` (`store.py`), and step 7 sets and ends `intents_missing` (`reconcile.py`). Not
@@ -10,7 +10,12 @@ import json
 import os
 import time
 
-from .constants import MARKER_RETRY_SECONDS, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS
+from . import rows
+from .constants import (
+    FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, STATE_FENCED,
+    STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
+)
+from .errors import SpoolNotServing
 
 _monotonic = time.monotonic
 
@@ -44,6 +49,24 @@ class WriteStops:
         with self._writer_lock:
             self._hold_stop(reason)
         self._page("write_through_stopped", f"{self.stream}: {reason}")
+
+    def fail_closed(self, reason: str) -> None:
+        """6.5, for PLT-032: the file takes nothing more, also after a restart: the `.failed` marker is durable before
+        this returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s. The call is
+        never refused for its reason: one that is not text, or too long, is replaced. A file that has already stopped
+        keeps its state and gets the marker, now or never: the flusher may have ended, so nothing retries it.
+
+        Raises if this writer does not own the file any more (closed or fenced): the marker would stop the next owner.
+        """
+        if not reason or not rows.string_within(reason, FAIL_REASON_MAX_BYTES):
+            reason = MALFORMED_PLACEHOLDER
+        with self._writer_lock:
+            if self._lock_fd is None or self.state == STATE_FENCED:
+                raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+            if self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._fail_closed(reason)
+            else:
+                self._write_marker(FAILED_MARKER_SUFFIX, reason)
 
     def _hold_stop(self, reason: str) -> None:
         """With the writer lock held. The caller pages."""

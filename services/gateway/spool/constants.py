@@ -102,6 +102,10 @@ FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
 
+# Section 6.4: the defaults, and here also the most a caller may ask for.
+READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2
+FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
+
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
 # Section 1 and D2: never written. `chain` is kept out of `body` (Q-634).

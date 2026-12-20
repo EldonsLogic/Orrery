@@ -1,0 +1,29 @@
+# Session log: plt-028-2b6b-read-calls
+
+Date: 2026-12-20
+Author: partner
+Tool and model: claude-code, Claude Opus 5.5
+Plan IDs: PLT-028
+
+## Summary
+Audit spool slice 2b-6b, the second of three parts of slice 2b-6: the read calls of section 6 that the forwarder (PLT-032) and the key checks will use, and a public `fail_closed`. No record is deleted and nothing is wired into the gateway.
+
+## Files touched
+- services/gateway/spool/reads.py: new; `read_batch`, `local_snapshot`, `key_dependents`, `oldest_unforwarded_ts` on a read-only connection
+- services/gateway/spool/stops.py: public `fail_closed`
+- services/gateway/spool/spool.py, reconcile.py: `local_snapshot` left the writer connection; step 7 uses the same read connection
+- services/gateway/spool/constants.py, __init__.py: the numbers of 6.4, one provisional bound, `SpoolRecord`
+- services/gateway/spool/README.md: conditions 1, 9, 11 and 17 (the wording points left from round 2 of PR #890) and 18 (new)
+- services/gateway/tests/test_plt_028_audit_spool_slice2b6b.py: new
+- docs/open-questions.md: Q-614 names Q-910; Q-926 is new
+
+## Decisions
+- No ADR. The points that the spec leaves open are in Q-926; the refusing side is built for each.
+- A read opens its connection for one call (under 1 ms measured here), so a file that stops has no read connection to clean up.
+- Split in two for size. The second half is the WAL truncation (3, M6). It was written and tested together with this half, then taken out; nothing needs it before TX5 deletes rows.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+PLT-028 slice 2b-6b, second half: the WAL truncation. Then slice 2b-6c: TX5 `apply_ack` with the memory of used ids and keys, after the answer to Q-925. `report_confirmed` with the 30 s alert (6.5) is in no slice of the split yet.

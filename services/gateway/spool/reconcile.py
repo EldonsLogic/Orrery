@@ -10,7 +10,6 @@ from dataclasses import dataclass
 import sqlite3
 import threading
 from typing import Any, Iterable, Mapping, Sequence
-import urllib.parse
 
 from . import rows
 from .constants import (
@@ -18,7 +17,7 @@ from .constants import (
     MISSING_PAGE_IDS, READ_OUTCOME_FIELD, RECOVERY_SEQ_BOUND, STATE_SERVING, STATE_STARTING, STORE_RETRY_SECONDS,
 )
 from .errors import BodyTooLarge, RecordRefused, SpoolError, SpoolNotServing, SpoolStartRefused, is_corrupt
-from .recovery import _Fail, strict_text
+from .recovery import _Fail
 from .store import INTENTS_MISSING, MISMATCH, StoreOpenIntent
 
 Intent = tuple[str, str]  # (audit_id, tenant_id): an outcome of another tenant never accounts for an intent
@@ -179,15 +178,9 @@ class Reconcile:
         return set(tenants.items())
 
     def _read_step7(self) -> tuple[set[Intent], set[Intent], set[Intent]]:
-        """On a read connection of its own (1, 4.4), so no write waits for it. It is read-only, so closing it
-        never checkpoints: the file may have failed meanwhile, and must then stay as it is (7.4)."""
-        conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True, isolation_level=None)
-        try:
-            conn.text_factory = strict_text
-            self._set_pragmas(conn)
+        """On the read connection (1, 4.4), so no write waits for it."""
+        with self._read_connection() as conn:
             return read_local(conn, self._h0)
-        finally:
-            conn.close()
 
     def _settle_step7(self, missing: Mapping[str, str], allow: str) -> None:
         ended = None

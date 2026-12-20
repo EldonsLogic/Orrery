@@ -48,9 +48,9 @@ Each pack declares `overridesPolicy`:
 - `constraints`: optional guardrails (`fiscalYearLocked`, `allowedFiscalYearTypes`, `allowedCurrencies`, `allowedTimezones`).
 
 Merge semantics:
-1. **Default-deny:** Any override key matching `lockedPaths` or absent from `overridablePaths` is **rejected** (`OverrideRejectedError`), never silently ignored.
+1. **Default-deny:** Any override key matching `lockedPaths` or absent from `overridablePaths` is **rejected** (`OverrideRejectedError`), never silently ignored. A key that holds a dot, at any depth, and a top-level key that is neither a `localeDefaults` key nor a locked path are refused with code `invalid_locale_keys` (CMP-025); an empty object is refused with `invalid_company_locale` instead.
 2. **Deep merge for objects, whole replacement for scalars/lists:** Matches Blueprint locale resolution (`services/blueprint/validator/defaults.py`).
-3. **Post-merge invariants:** Resolved `timezone` must be a valid IANA zone (`zoneinfo`), `workDays` and `weekendDays` must be disjoint, `workingTime.hours.from < workingTime.hours.to`, non-overlapping `fixed_dates` reduced periods, valid `holidays.overrides` actions (`add`, `remove`, `move`), and constraint compliance.
+3. **Post-merge invariants:** Resolved `timezone` must be a valid IANA zone (`zoneinfo`), `workDays` and `weekendDays` must be disjoint, `workingTime.hours.from < workingTime.hours.to`, non-overlapping `fixed_dates` reduced periods, valid `holidays.overrides` actions (`add`, `remove`, `move`), and constraint compliance. On the fiscal year, a Hijri fiscal year needs the company's own `type`, `startMonth` and `startDay` (Q-888), and a fiscal-year start must exist in every year.
 4. **Unknown country or missing pack:** Fails closed (`UnknownCountryError` / `PackNotFoundError`). No silent fallback to another country or hardcoded defaults.
 
 ## 4. Selection by Blueprint company profile

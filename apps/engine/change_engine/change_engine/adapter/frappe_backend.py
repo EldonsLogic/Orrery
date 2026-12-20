@@ -265,11 +265,14 @@ class FrappeSiteResolver:
         self.default_domain = default_domain
         seen_sites: dict[str, str] = {}
         default = str(default_domain).strip().rstrip(".").lower()
+        # ADR-0099 2.3 (SEC-021): no site name holds a ":", the engine's job id separator. Checked on the raw value.
+        if ":" in str(default_domain):
+            raise FrappeBackendError("invalid_request", {"fields": ["/default_domain"]}, stage="validate")
         for tid, site in self.site_map.items():
             # Every key is a tenant id and every value a site name no other tenant resolves to (CE-SEC-011): one
             # that equals another, unmapped tenant's default ``<slug>.<default_domain>`` would put two tenants on
             # one site.
-            if not is_valid_tenant_id(tid) or not isinstance(site, str):
+            if not is_valid_tenant_id(tid) or not isinstance(site, str) or ":" in site:
                 raise FrappeBackendError("invalid_request", {"fields": ["/site_map"]}, stage="validate")
             norm_site = site.strip().rstrip(".").lower()
             if not norm_site or norm_site in seen_sites and seen_sites[norm_site] != tid:

@@ -35,3 +35,6 @@ Unknown.
 
 ## Next step
 Founder acceptance, Eldon's line-by-line record and a RULES 42 review by a different model. Then S2b and S4 (ERP-028). The number is ADR-0137 because open PR #879 uses ADR-0136; the PLT-011 decision takes the next free one.
+
+## Question number changed (2026-12-20, coordinator 212)
+- The question this log calls Q-919 (who may switch the pack on) is now Q-928. Eldon's PR #882 uses Q-919 for another question. Only the number changed; no rule in ADR-0137 changed.

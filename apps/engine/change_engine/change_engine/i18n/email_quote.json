@@ -1,0 +1,51 @@
+{
+  "about": "ERP-017 quotation email copy. 'reviewed' is the native Arabic review of that string (ADR-0033); an unreviewed Arabic string renders only in dev and test. Editing a string changes the pinned template hash.",
+  "template_id": "quote",
+  "strings": {
+    "subject": {
+      "en": "Quotation from $brand_name",
+      "ar": "عرض سعر من $brand_name",
+      "reviewed": false
+    },
+    "greeting": {
+      "en": "Hello $customer_name,",
+      "ar": "مرحباً $customer_name،",
+      "reviewed": false
+    },
+    "intro": {
+      "en": "Here is our price quotation for you. The details are below.",
+      "ar": "إليكم عرض السعر الخاص بكم، وتجدون تفاصيله أدناه.",
+      "reviewed": false
+    },
+    "quote_number": {
+      "en": "Quote number",
+      "ar": "رقم العرض",
+      "reviewed": false
+    },
+    "issue_date": {
+      "en": "Issue date",
+      "ar": "تاريخ الإصدار",
+      "reviewed": false
+    },
+    "valid_until": {
+      "en": "Valid until",
+      "ar": "صالح حتى",
+      "reviewed": false
+    },
+    "amount": {
+      "en": "Grand total",
+      "ar": "الإجمالي النهائي",
+      "reviewed": false
+    },
+    "not_tax_document": {
+      "en": "This quotation is not an invoice and not a tax document.",
+      "ar": "عرض السعر هذا ليس فاتورة وليس مستنداً ضريبياً.",
+      "reviewed": false
+    },
+    "closing": {
+      "en": "Regards,",
+      "ar": "مع التحية،",
+      "reviewed": false
+    }
+  }
+}

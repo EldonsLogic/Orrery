@@ -115,6 +115,7 @@
 
 .columnHead {
   display: grid;
+  justify-items: start; /* the stage total stays under its name in Arabic too */
   gap: var(--space-0_5);
 }
 
@@ -193,4 +194,46 @@
 
 .subject {
   flex: 1 1 calc(var(--space-8) * 3);
+}
+
+/* The pipeline, leads and record screens (WEB-029): the page header of the inbox and projects screens. */
+.screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-inline-size: 0;
+  max-inline-size: 72rem;
+}
+
+.screenHead {
+  display: grid;
+  gap: var(--space-0_5);
+  padding-block-end: var(--space-3);
+  border-block-end: var(--hairline);
+}
+
+.screenTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h1-fluid);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
+  overflow-wrap: anywhere;
+}
+
+:lang(ar) .screenTitle {
+  line-height: var(--text-h1-line-ar);
+}
+
+/* Phones: the tables wrap to the screen. Customer and lost reason stay on the opportunity record. */
+@container (width < 36rem) {
+  .fit :is(th, td) {
+    min-inline-size: 0;
+    padding-inline: var(--space-1);
+    white-space: normal;
+  }
+
+  .secondary {
+    display: none;
+  }
 }

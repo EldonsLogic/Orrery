@@ -5,15 +5,14 @@ number is exact. W and T add the buffered records to `ord` and take an in-flight
 the in-memory mirror are one step under the buffer mutex, so path R, which reads only the mirror and takes no writer
 lock, cannot pass a limit together with them. Path O (TX2, TX6) never comes here.
 
-Not built, and needed before the spool is wired (README.md lists every condition): the S check before the writer lock
-and the S buckets (3); X; `writes_ready` (4.8).
+S was already checked once, with its buckets, before the writer lock (`security.py`). Not built: X.
 """
 from __future__ import annotations
 
 import os
 import sqlite3
 import time
-from typing import Any
+from typing import Any, Callable
 
 from .constants import (
     AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, BUFFER_RECORDS, FILE_CAP_BYTES, GUARD_REFRESH_SECONDS,
@@ -24,26 +23,29 @@ from .errors import AdmissionRefused, RecordRefused, SpoolFull
 from .ledger import Ledger
 
 # The `usage` class each path adds to.
-PATH_CLASS = {"W": "write_through", "T": "write_through", "S": "security", "G": "band", "K": "band"}
+PATH_CLASS = {"W": "write_through", "T": "write_through", "G": "band", "K": "band"}
 
 
 def admit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str, guard: "PhysicalGuard",
-          ledger: Ledger, audit_id: str | None = None) -> None:
-    """5.2 steps 2 to 4: the floor, the 5.1 row, the 5.4 cap, then the raise of the mirror (undone on `ROLLBACK`).
-    A refusal adds 1 to `ledger.refused[(tenant, path, reason)]`."""
-    full = guard.refusal(conn, path)
+          ledger: Ledger, audit_id: str | None = None, source: str | None = None) -> None:
+    """5.2 steps 2 to 4: `writes_ready` (W and T), the floor, the 5.1 row, the 5.4 cap, then the raise of the mirror
+    (undone on `ROLLBACK`). A refusal adds 1 to `ledger.refused[(tenant, path, reason)]`."""
+    stopped = path in ("W", "T") and bool(ledger.stop_reasons)  # changes only under the writer lock, held here
+    full = None if stopped else guard.refusal(conn, path)
     with ledger.mutex:
-        reason = full or _over_limit(conn, path, stream, tenant_id, len(ledger.buffer))
+        reason = "write_through_stopped" if stopped else (
+            full or _over_limit(conn, path, stream, tenant_id, len(ledger.buffer)))
         if reason is None and path in ("W", "T"):
             reason = ledger.claim_in_transaction(audit_id, tenant_id, path)
         if reason is None:
             if audit_id in ledger.buffer_ids:  # S: the id of a record that TX9 has not written yet
                 raise RecordRefused(f"audit_id {audit_id!r} is already in use")
-            ledger.raise_units(tenant_id, PATH_CLASS[path], INTENT_COST_UNITS if path == "W" else RECORD_UNITS)
+            if path != "S":  # S took its unit before the writer lock
+                ledger.raise_units(tenant_id, PATH_CLASS[path], INTENT_COST_UNITS if path == "W" else RECORD_UNITS)
             return
-        ledger.refused[(tenant_id, path, reason)] += 1
+        ledger.count(tenant_id, path, reason, source)
     if full:
-        raise SpoolFull(f"{path}: {reason}")  # 7.2: the guard behaves as SQLITE_FULL
+        raise SpoolFull(f"{path}: {reason}", counted=True)  # 7.2: the guard behaves as SQLITE_FULL
     raise AdmissionRefused(path, reason)
 
 
@@ -101,12 +103,12 @@ def _units(conn: sqlite3.Connection, tenant_id: str, audit_class: str) -> int:
 class PhysicalGuard:
     """5.3: the measured sizes are read at most once per second, under the writer lock; `H` is read live.
 
-    The volume floor should keep the reservations of every file free, but a `preauth` file sees only its own (0), so
-    its floor is short by 8 KiB for each open row of the `tenant` file (a wiring condition, README.md).
+    The file cap counts this file's own held rows (`preauth`: none); the volume floor keeps the reservations of every
+    file free, so `held_elsewhere` gives a `preauth` file the open rows of the `tenant` file.
     """
 
-    def __init__(self, path: str, stream: str) -> None:
-        self._path, self._cap = path, FILE_CAP_BYTES[stream]
+    def __init__(self, path: str, stream: str, held_elsewhere: Callable[[], int] = lambda: 0) -> None:
+        self._path, self._cap, self._held_elsewhere = path, FILE_CAP_BYTES[stream], held_elsewhere
         self._read_at: float | None = None
         self._reading: tuple[int, int] | None = None
 
@@ -124,7 +126,7 @@ class PhysicalGuard:
         size, free = self._reading
         if size + UNIT_BYTES * held > self._cap:
             return "file_cap"
-        if free < UNIT_BYTES * held + VOLUME_FLOOR_BYTES[path]:
+        if free < UNIT_BYTES * (held + self._held_elsewhere()) + VOLUME_FLOOR_BYTES[path]:
             return "volume_floor"
         return None
 

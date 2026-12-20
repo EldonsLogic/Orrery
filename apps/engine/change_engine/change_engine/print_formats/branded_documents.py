@@ -23,7 +23,7 @@ import re
 from datetime import date
 from typing import Any, Mapping
 
-from change_engine.i18n.hijri import HijriDateError, display_enabled, localise_digits, to_hijri
+from change_engine.i18n.hijri import HijriDateError, display_enabled, localise_digits
 
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
@@ -36,6 +36,8 @@ from .bilingual_tax_invoice import (
     _is_uae_invoice,
     _is_uae_seller,
     _ltr,
+    _ltr_hijri,
+    _printable_hijri,
     _render_party_card,
     _to_dec,
     prepare_tax_invoice_view,
@@ -66,9 +68,6 @@ _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
 # approved status stays unreviewed copy (ADR-0033) and prints only in dev and test (ERP-037).
 _HIJRI_REVIEW_STATUS_RE = re.compile(r'data-review-status="([^"]*)"')
 _HIJRI_APPROVED_STATUS = "reviewed"
-# Q-145: no Hijri date before 1365 AH until the pinned table is confirmed (the holiday calendar's
-# floor too). The converter itself refuses dates past the end of its table (1500 AH).
-_HIJRI_MIN_YEAR = 1365
 _log = logging.getLogger(__name__)
 
 
@@ -498,20 +497,13 @@ def _hijri_rows(issue: str, locale: dict[str, Any] | None,
     if not enabled:
         return []
     try:
-        hijri = to_hijri(issue)
-        if int(hijri[:4]) < _HIJRI_MIN_YEAR:
-            raise HijriDateError("calendar_range")
+        hijri = _printable_hijri(issue)
     except HijriDateError as error:
         if error.code not in ("calendar_unavailable", "calendar_range"):
             raise
         _log.warning("Hijri date omitted from a commercial document print: %s", error.code)
         return []
-    value = localise_digits(hijri, number_system)
-    if number_system == "eastern_arabic":
-        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
-        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
-        value = value.replace("-", "\u200e-\u200e")
-    return [(_pair(label_key), _ltr(value))]
+    return [(_pair(label_key), _ltr_hijri(hijri, number_system))]
 
 
 @in_print_context

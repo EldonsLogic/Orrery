@@ -10,6 +10,7 @@ class SpoolError(Exception):
     """A spool write failed; the request gets 503 `audit_unavailable` (TX1) or retries (TX2)."""
 
     code = "audit_unavailable"
+    counted = False  # True if admission already added this refusal to the counters
 
 
 class SpoolStartRefused(SpoolError):
@@ -47,6 +48,8 @@ class BodyTooLarge(SpoolError):
 class AdmissionRefused(SpoolError):
     """A 5.1 limit would be passed: rolled back, nothing written, the file keeps serving (5.2 step 3)."""
 
+    counted = True
+
     def __init__(self, path: str, reason: str) -> None:
         super().__init__(f"{path}: {reason}")
         self.path, self.reason = path, reason
@@ -54,7 +57,11 @@ class AdmissionRefused(SpoolError):
 
 class SpoolFull(SpoolError):
     """SQLITE_FULL or the 5.3 guard: rolled back, the file keeps serving (7.2); 7.4 makes only an I/O
-    error on COMMIT fail closed."""
+    error on COMMIT fail closed. `counted`: the guard, whose refusals are counted; a real SQLITE_FULL is not."""
+
+    def __init__(self, message: str, *, counted: bool = False) -> None:
+        super().__init__(message)
+        self.counted = counted
 
 
 class RecordRefused(SpoolError):

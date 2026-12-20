@@ -41,8 +41,10 @@ function Money({ value }: { value: string }) {
 function Blocked({ title, message }: { title: ReactNode; message: 'denied' | 'notFound' }) {
   const { t } = useText();
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>{title}</h1>
+    <div className={styles.screen}>
+      <header className={styles.screenHead}>
+        <h1 className={styles.screenTitle}>{title}</h1>
+      </header>
       <Alert tone="warning">{t(message)}</Alert>
     </div>
   );
@@ -52,7 +54,7 @@ function Frame({ allowed, section, title, subtitle, children }: { allowed: boole
   const { t } = useText();
   if (!allowed) return <Blocked title={title} message="denied" />;
   return (
-    <div className={styles.page}>
+    <div className={styles.screen}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
         {([['pipeline', '/crm/'], ['leads', '/crm/leads/']] as const).map(([id, href]) => (
           <Link key={id} href={href} className={styles.tab} aria-current={id === section ? 'page' : undefined}>
@@ -60,8 +62,8 @@ function Frame({ allowed, section, title, subtitle, children }: { allowed: boole
           </Link>
         ))}
       </nav>
-      <header className={styles.head}>
-        <h1 className={styles.title}>{title}</h1>
+      <header className={styles.screenHead}>
+        <h1 className={styles.screenTitle}>{title}</h1>
         <p className={styles.muted}>{subtitle}</p>
       </header>
       {children}
@@ -117,12 +119,13 @@ export function Pipeline({ allowed, rows }: { allowed: boolean; rows: readonly O
           </div>
           {closed.length > 0 && (
             <Table
+              className={styles.fit}
               caption={t('outcomes.title')}
               columns={[
                 { key: 'title', header: t('fields.opportunity'), rowHeader: true, wrap: true, render: (o: Opportunity) => <Link href={`/crm/opportunities/${o.id}/`} className={styles.link}><Data>{o.title}</Data></Link> },
-                { key: 'customer', header: t('fields.customer'), wrap: true, render: (o: Opportunity) => <Data>{o.customer}</Data> },
+                { key: 'customer', header: t('fields.customer'), wrap: true, className: styles.secondary, render: (o: Opportunity) => <Data>{o.customer}</Data> },
                 { key: 'outcome', header: t('fields.outcome'), render: (o: Opportunity) => <Badge tone={kindOf(o) === 'won' ? 'success' : 'danger'}><Data>{label(crm.stages, o.stageId)}</Data></Badge> },
-                { key: 'reason', header: t('fields.lostReason'), render: (o: Opportunity) => (o.lostReasonId ? <Data>{label(crm.lostReasons, o.lostReasonId)}</Data> : null) },
+                { key: 'reason', header: t('fields.lostReason'), className: styles.secondary, render: (o: Opportunity) => (o.lostReasonId ? <Data>{label(crm.lostReasons, o.lostReasonId)}</Data> : null) },
                 { key: 'value', header: t('fields.value'), numeric: true, render: (o: Opportunity) => <Money value={o.value} /> },
               ]}
               rows={closed}
@@ -140,6 +143,7 @@ export function LeadList({ allowed, rows }: { allowed: boolean; rows: readonly L
   return (
     <Frame allowed={allowed} section="leads" title={t('leads.title')} subtitle={t('sampleNotice')}>
       <Table
+        className={styles.fit}
         caption={t('leads.title')}
         captionHidden
         columns={[

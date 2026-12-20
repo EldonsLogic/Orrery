@@ -11,7 +11,7 @@ from collections import Counter, deque
 import threading
 from typing import Any, Callable, Mapping, NamedTuple
 
-from .constants import IN_FLIGHT_CAP, USAGE_TOTAL
+from .constants import IN_FLIGHT_CAP, SECURITY_SOURCE_TABLE, USAGE_TOTAL
 from .errors import RecordRefused
 
 
@@ -71,7 +71,12 @@ class Ledger:
         self.buffer_ids: set[str] = set()
         self.buffered: Counter[str] = Counter()  # units per tenant; `len(buffer)` is the file total
         self.in_flight: dict[str, tuple[str, str]] = {}  # audit_id: (tenant, path W or T), 5.4
-        self.refused: Counter[tuple[str, str, str]] = Counter()
+        self.unclosed = 0  # open rows found at start and not closed, as under `key_missing`
+        self.refused: Counter[tuple[str, str, str]] = Counter()  # (tenant, path, reason), since start
+        self.written: Counter[tuple[str, str, str]] = Counter()  # the part of `refused` that aggregates recorded
+        self.sources: Counter[tuple[str, str]] = Counter()  # S counts not yet written, by (tenant, source digest)
+        self.stop_reasons: set[str] = set()  # 4.8
+        self.unwritten_markers: dict[str, str] = {}  # suffix: reason
         self._undo: list[Callable[[], Any]] = []
         self._settle: list[Callable[[], Any]] = []
 
@@ -98,10 +103,18 @@ class Ledger:
     def add_units(self, tenant_id: str, audit_class: str, delta: int) -> None:
         for tenant in (tenant_id, USAGE_TOTAL):
             self.units[(tenant, audit_class)] += delta
+            if not self.units[(tenant, audit_class)]:
+                del self.units[(tenant, audit_class)]  # as a `usage` row that reaches 0 (2)
 
     def raise_units(self, tenant_id: str, audit_class: str, units: int) -> None:
         self.add_units(tenant_id, audit_class, units)
         self._undo.append(lambda: self.add_units(tenant_id, audit_class, -units))
+
+    def count(self, tenant_id: str, path: str, reason: str, source: str | None = None) -> None:
+        """One refusal. Sources beyond the table's size are not kept apart: they count in the aggregate's `other`."""
+        self.refused[(tenant_id, path, reason)] += 1
+        if source is not None and ((tenant_id, source) in self.sources or len(self.sources) < SECURITY_SOURCE_TABLE):
+            self.sources[(tenant_id, source)] += 1
 
     def claim(self, audit_id: str, tenant_id: str, path: str) -> str | None:
         """5.4: take one of the tenant's 8 places, or return the refusal reason. A place is freed by the outcome."""
@@ -121,8 +134,8 @@ class Ledger:
         return reason
 
     def held(self) -> int:
-        """Open rows: every one belongs to a write in flight, because start closes the rest before it serves (4.4)."""
-        return sum(path == "W" for _, path in self.in_flight.values())
+        """Open rows: each belongs to a write in flight, or was found at start and not closed."""
+        return self.unclosed + sum(path == "W" for _, path in self.in_flight.values())
 
     def enqueue(self, record: Buffered) -> None:
         self.buffer.append(record)

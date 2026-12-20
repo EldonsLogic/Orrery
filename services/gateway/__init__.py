@@ -1,4 +1,5 @@
 """AI model gateway package (PLT-025, PLT-011): token & micro-USD cost metering, budget holds and tier routing."""
+from .budget_postgres import PostgresBudgetStore
 from .budget_store import (
     Attribution,
     AttributionSummary,
@@ -89,6 +90,7 @@ __all__ = [
     "ModelCallResult",
     "ModelRate",
     "ModelRoute",
+    "PostgresBudgetStore",
     "PriceBook",
     "ProviderNotReached",
     "ProviderResponse",

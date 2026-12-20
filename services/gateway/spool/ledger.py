@@ -76,6 +76,7 @@ class Ledger:
         self.written: Counter[tuple[str, str, str]] = Counter()  # the part of `refused` that aggregates recorded
         self.sources: Counter[tuple[str, str]] = Counter()  # S counts not yet written, by (tenant, source digest)
         self.stop_reasons: set[str] = set()  # 4.8
+        self.reconciled: set[str] = set()  # audit_ids with a `reconcile` record
         self.unwritten_markers: dict[str, str] = {}  # suffix: reason
         self._undo: list[Callable[[], Any]] = []
         self._settle: list[Callable[[], Any]] = []

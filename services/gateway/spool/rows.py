@@ -42,8 +42,8 @@ def audit_id_unused(conn: sqlite3.Connection, audit_id: str) -> None:
     """TX1, TX3 and TX12: an `audit_id` already in `records` or `open_intents` would make step 4 (or a later TX2) fail
     the file closed (#825 M1).
 
-    Only `intent` and `outcome` rows are searched (the index's phases); no code writes a `reconcile` row yet. TX11
-    (which writes `reconcile`) and pruning (which removes rows from both tables) must revisit this check (#825 item 6).
+    Only `intent` and `outcome` rows are searched (the index's phases); `SpoolFile._audit_id_unused` adds the ids with a
+    `reconcile` record. Pruning, which removes rows from both tables, must revisit this check (#825 item 6).
     """
     if conn.execute(AUDIT_ID_USED_SQL, (audit_id, audit_id)).fetchone():
         raise RecordRefused(f"audit_id {audit_id!r} is already in this file")

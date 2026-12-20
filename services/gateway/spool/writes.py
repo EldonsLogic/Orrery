@@ -34,7 +34,7 @@ class SliceTwoWrites:
 
         def tx3(conn: sqlite3.Connection) -> int:
             self._admit(conn, "T", tenant_id, audit_id)
-            rows.audit_id_unused(conn, audit_id)
+            self._audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
         try:
@@ -91,7 +91,7 @@ class SliceTwoWrites:
         def tx12(conn: sqlite3.Connection) -> int:
             self._admit(conn, "S", tenant_id, audit_id, source)
             self._ledger.on_commit(lambda: committed.append(True))
-            rows.audit_id_unused(conn, audit_id)
+            self._audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
 
         try:

@@ -1,12 +1,12 @@
-"""PLT-028 slices 1, 2a and 2b-1 to 2b-4: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1, 2a and 2b-1 to 2b-5: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
 TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G, K
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
-(`store.py`). Not built: path X, TX5, TX10, TX11, the late file, recovery step 7 and a real store. This module is not
-wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
+(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`). Not built: TX5, TX10, the late file and a real
+store. This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from .errors import (
     SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error,
 )
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
+from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
 from .stops import WriteStops
 from .store import AuditStore, StoreComparison, read_snapshot
@@ -63,7 +64,8 @@ def _present(path: str) -> bool:
     return True
 
 
-class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, SliceTwoWrites):
+class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
+                SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -89,6 +91,12 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
+        self._reconciled = False  # step 7 had an answer, whatever it found; set under the mutex
+        self._h0 = 0  # 4.4 step 6: the head after recovery, fixed for this run
+        self._missing: dict[str, str] = {}  # audit_id: tenant; changes under both locks
+        self._undeleted_stops: set[str] = set()  # ended, but the marker is still there; writer lock
+        self._step7_wanted, self._deferred_running = 0, False  # under the mutex
+        self._platform_stream: Callable[[str, Mapping[str, Any]], None] | None = None
         self._store_failure = "no answer"
         self._undecided_since = 0.0
         self._undecided_sent: set[str] = set()
@@ -113,9 +121,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         sqlite_version: tuple[int, ...] | None = None,
         tenant_file: "SpoolFile | None" = None,
         store: AuditStore | None = None,
+        platform_stream: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> "SpoolFile":
-        """Recovery steps 1 to 6 (4.4). Without `store` step 5 never runs: the file serves as with a store that never
-        answers, so the wiring must pass one."""
+        """Recovery steps 1 to 7 (4.4). Without `store` steps 5 and 7 never run: the file serves as with a store that
+        never answers, so the wiring must pass one. `platform_stream(event, fields)` takes the calls of
+        `reconcile_missing` (6.8), raises if it did not, and without it every such call is refused."""
         if test_hook is not None and environment not in TEST_ENVIRONMENTS:
             raise SpoolStartRefused("test hooks are refused outside dev and test (ADR-0041 pattern)")
         if sqlite_version is not None and environment not in TEST_ENVIRONMENTS:
@@ -142,6 +152,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._guard = PhysicalGuard(self.path, stream, *([tenant_file.held_rows] if tenant_file is not None else []))
         self._ring, self._store = KeyRing(keys), store
         self._hook, self._clock, self._pager = test_hook, clock, pager
+        self._platform_stream = platform_stream
         self._window_start = clock()
         self._take_lock()  # step 1
         try:
@@ -154,7 +165,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._step5()
             if self.state == STATE_STARTING:
                 self._step6()
-            self._start_deferred_step5()
+            if self._compared:  # 4.4: with the store up the file serves after step 7
+                self._step7(STATE_STARTING)
+            if self.state == STATE_STARTING:
+                self._set_state(STATE_SERVING, "")
+            self._start_deferred()
         except BaseException:
             self.close()
             raise
@@ -203,7 +218,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolStartRefused("Python 3.12 or later is needed (SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)")
             conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             conn.text_factory = strict_text
-            self._set_pragmas()
+            self._set_pragmas(conn)
             if fresh:
                 self._create(active_key_id)
                 self._created = True
@@ -213,8 +228,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         except _Fail as exc:
             self._stop_writer(STATE_CORRUPT, str(exc))
 
-    def _set_pragmas(self) -> None:
-        conn = self._conn
+    @staticmethod
+    def _set_pragmas(conn: sqlite3.Connection) -> None:
         for name, value, expected in PRAGMAS:
             conn.execute(f"PRAGMA {name}={value}").fetchall()
         for name, _, expected in PRAGMAS:
@@ -306,6 +321,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 return
             self._page("usage_mismatch_rewritten", self.stream)
         self._open_ids = result.open_audit_ids
+        self._ledger.reconciled.update(result.reconciled_ids)
         self._ledger.units.update(result.usage)  # the mirror starts as the recomputed usage (5.2 step 1)
 
     def _start_failed(self, step: str, exc: Exception) -> None:
@@ -330,12 +346,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 return
         self._open_ids, self._ledger.unclosed = (), 0
         try:  # step 4 loaded the active key, so only the read can fail
-            self._source_key = self._ring.derived(self._head(self._conn)[2])[1]
+            self._h0, _, key_id = self._head(self._conn)
+            self._source_key = self._ring.derived(key_id)[1]
         except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17)
             self._start_failed("source_key", exc)
-            return
-        # Step 7 (reconcile) is not built: the file serves as if the store did not answer it, and forwards nothing.
-        self._set_state(STATE_SERVING, "")
 
     @staticmethod
     def _recovery_outcome(intent: Mapping[str, Any]) -> dict[str, Any]:
@@ -356,7 +370,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
         def tx1(conn: sqlite3.Connection) -> int:
             self._admit(conn, "W", tenant_id, audit_id)
-            rows.audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
+            self._audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
             head_seq, head_chain, key_id = self._head(conn)
             seq = head_seq + 1
             intent = dict(extra, **self._spool_fields(seq, key_id, "intent", audit_id, tenant_id))

@@ -27,7 +27,8 @@ FakeKeys, FakeAuditStore, at = base.FakeKeys, step7.FakeAuditStore, step7.slice2
 CALLS = {  # every read call, and the state besides `serving` in which it answers
     "local_snapshot": (lambda s: s.local_snapshot(), False), "read_batch": (lambda s: s.read_batch(0), False),
     "key_dependents": (lambda s: s.key_dependents("k1"), True),
-    "oldest_unforwarded_ts": (lambda s: s.oldest_unforwarded_ts(), True)}
+    "oldest_unforwarded_ts": (lambda s: s.oldest_unforwarded_ts(), True),
+    "units_per_tenant": (lambda s: s.units_per_tenant(), True)}
 
 
 class Case(step7.Case):
@@ -159,8 +160,9 @@ class EveryReadTests(Case):
         before = seen[:]
         with s.stream_guard, s._writer_lock:
             after = [self.in_thread(lambda c=call: c(s)) for call, _ in CALLS.values()]
-        self.assertEqual([before[0].head_seq, before[1], *before[2:]], [0, [], 1, None])
-        self.assertEqual([after[0].head_seq, len(after[1]), *after[2:]], [1, 1, 2, TS])
+        self.assertEqual([before[0].head_seq, before[1], *before[2:]], [0, [], 1, None, {}])
+        self.assertEqual([after[0].head_seq, len(after[1]), *after[2:]], [1, 1, 2, TS,
+                         {("t1", "security"): 1, ("*", "security"): 1}])
         self.assertEqual(after[0].chain_at, {1: self.chains()[1]})
 
     def test_in_which_states(self) -> None:

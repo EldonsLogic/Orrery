@@ -5,7 +5,7 @@ Standalone: not wired into `gateway.edge`; the PLT-024 audit sink and its refusa
 to 8 and 10 name; the WAL size against the `preauth` cap (9); TX5, TX10 and the other parts of condition 11; the file
 cap after pruning (12); the spec owner's answers on one tenant filling the buffer (13), an ordinary record over
 4,096 bytes (14) and the volume floor of TX9 (15); the operator and platform stream of `reconcile_missing` (16);
-who makes an `audit_id` (17); and the callers of the read calls and `fail_closed` (18).
+who makes an `audit_id` (17); and the callers of the read calls, `fail_closed` and `truncate_wal` (18).
 """
 from .compare import LocalSnapshot, StoreCheckpoint, compare_snapshot
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, lp, open_row_mac

@@ -1,4 +1,5 @@
-"""PLT-028 slice 2b-6b: the read calls of section 6 (gateway-audit-spool.md 2.3: 1, 4.5, 5.4, 6.2, 6.4 and 6.6).
+"""PLT-028 slice 2b-6b: the read calls and accessors of section 6 and the WAL truncation (gateway-audit-spool.md 2.3: 1,
+3, 4.5, 5.4, 6.2, 6.4 and 6.6).
 
 A read call opens the file's one read connection for its own duration, under `_read_lock`. It takes the writer
 lock only to stop a file that it finds damaged, or not its own. Order of the locks: `stream_guard`, `_read_lock`, the
@@ -7,20 +8,25 @@ holds it around them (6.1).
 """
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager
+import os
 import sqlite3
 from typing import Any, Callable, Iterator, NamedTuple
 import urllib.parse
 
 from .compare import LocalSnapshot
 from .constants import (
-    BODY_MAX_BYTES, READ_BATCH_BYTES, READ_BATCH_RECORDS, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING,
-    STATE_STARTING,
+    BODY_MAX_BYTES, OPEN_ROW_UNITS, PRAGMAS, READ_BATCH_BYTES, READ_BATCH_RECORDS, RECORD_UNITS, STATE_CORRUPT,
+    STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, USAGE_TOTAL, WAL_TRUNCATE_RETRIES,
+    WAL_TRUNCATE_RETRY_SECONDS,
 )
 from .crypto import key_id_ok
-from .errors import EpochFenced, RecordRefused, SpoolError, SpoolNotServing, is_corrupt
+from .errors import EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import _Fail, strict_text
 from .store import read_snapshot
+
+_BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]
 
 
 class SpoolRecord(NamedTuple):
@@ -45,6 +51,8 @@ class ReadCalls:
         read-only, so closing it never checkpoints: the file may have failed meanwhile, and must then stay as it is
         (7.4)."""
         with self._read_lock:
+            if os.path.exists(self.path) and os.path.getsize(self.path) == 0:  # SQLite would delete its `-wal`
+                raise SpoolError("the database file is empty")
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
@@ -165,3 +173,86 @@ class ReadCalls:
             waiting = [record.ts for record in self._ledger.buffer]
         stored = self._read("oldest_unforwarded_ts", oldest, key_missing=True)
         return min([*waiting, *([stored] if stored is not None else [])], default=None)
+
+    def units_per_tenant(self) -> dict[tuple[str, str], int]:
+        """6.6: `(tenant_id, audit_class)`: units, as `usage` defines them (2), with the `'*'` totals. Counted from the
+        rows: under `key_missing` the mirror is empty and start has not corrected `usage`. Buffered records are not in
+        it: ask `buffered_units` first, and one that is flushed in between counts twice, never not at all."""
+        def count(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
+            (kept,) = conn.execute("SELECT head_seq - pruned_through FROM checkpoint WHERE one = 1").fetchone()
+            rows = conn.execute("SELECT tenant_id, audit_class, count(*) FROM records GROUP BY 1, 2").fetchall()
+            if sum(n for _, _, n in rows) != kept:
+                raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
+            units: Counter[tuple[str, str]] = Counter()
+            costs = [(tenant, audit_class, n * RECORD_UNITS) for tenant, audit_class, n in rows]
+            costs += [(tenant, "write_through", n * OPEN_ROW_UNITS) for tenant, n in conn.execute(
+                "SELECT tenant_id, count(*) FROM open_intents GROUP BY 1")]
+            for tenant_id, audit_class, n in costs:
+                units[(tenant_id, audit_class)] += n
+                units[(USAGE_TOTAL, audit_class)] += n
+            return dict(units)
+
+        return self._read("units_per_tenant", count, key_missing=True)
+
+    def late_rows(self) -> int:
+        """6.6: the rows of the late file, which holds rows of the `tenant` file only (1). It is not built (TX10): 0
+        while there is none, and an error while there is one, or where nobody can tell. It also answers in a file that
+        has failed, which is when late rows are written."""
+        if self._lock_fd is None or self.state == STATE_FENCED:  # the directory may be another writer's now
+            raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+        if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
+            raise SpoolError("the rows of the late file cannot be counted")
+        try:
+            os.stat(self.path)  # without the volume every file looks absent
+        except OSError as exc:
+            raise SpoolError(f"late_rows: {type(exc).__name__}") from exc
+        return 0
+
+    # ------------------------------------------------------------------ M6
+    def truncate_wal(self) -> None:
+        """Section 3, M6: empty the WAL, so that it keeps no bytes of rows that were deleted. Returns only after the
+        result `(busy = 0, log = 0)`; otherwise 10 more attempts, 1 s apart, then it pages and raises.
+
+        It says nothing about a drain: the caller checks that the rows are gone first. It holds `stream_guard`
+        throughout, so never call it with that held; the writer lock is free between the attempts.
+        """
+        with self.stream_guard:
+            why = self._truncate_once()
+            for _ in range(WAL_TRUNCATE_RETRIES):
+                if why is None:
+                    return
+                self._truncate_wait(WAL_TRUNCATE_RETRY_SECONDS)
+                why = self._truncate_once()
+        if why is not None:
+            self._page("wal_not_truncated", f"{self.stream}: {why}")
+            raise SpoolError(f"the WAL is not truncated: {why}")
+
+    def _truncate_once(self) -> str | None:
+        """None: done. Never waits for a reader (`busy_timeout` 0), because every write would wait too (5.4)."""
+        try:  # the file at the path is still this writer's: its own connection would not notice
+            self._read("truncate_wal", lambda conn: None)
+        except SpoolNotServing:
+            raise
+        except SpoolError as exc:
+            return str(exc)
+        with self._read_lock, self._writer_lock:  # no read connection is open
+            if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
+                raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
+            try:
+                self._conn.execute("PRAGMA busy_timeout=0")
+                try:
+                    busy, log, _ = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                finally:
+                    self._conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT}")
+            except sqlite3.Error as exc:
+                name = getattr(exc, "sqlite_errorname", type(exc).__name__)
+                if is_corrupt(exc):
+                    self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
+                    raise SpoolCorrupt(f"truncate_wal: {name}") from exc
+                return name
+        return None if (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
+
+    def _truncate_wait(self, seconds: float) -> None:
+        """`close()` ends it early. A file that stopped is seen when it ends. The next attempt then raises."""
+        with self._ledger.mutex:
+            self._ledger.mutex.wait_for(lambda: self._stopping or self.state != STATE_SERVING, seconds)

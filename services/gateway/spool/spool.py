@@ -5,9 +5,9 @@ TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
-(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls
-(`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge gateway; the
-PLT-024 in-memory audit sink is unchanged.
+(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls and the WAL
+truncation (`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge
+gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 

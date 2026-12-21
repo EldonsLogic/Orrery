@@ -5,7 +5,7 @@ Date: 2026-11-04. Status: RECOMMENDATION. The founder said launch country can wa
 ## Launch country: KSA first for customers
 Reasons (evidence in research files):
 - **Demand is forced and dated.** ZATCA Phase 2 now reaches essentially all VAT-registered firms; Wave 25 (SAR 187,500 threshold, integration by 2027-02-01) pulls small firms in (03-regulations; 02-market §1.5, SECONDARY).
-- **Bigger target pool.** ~109k KSA vs ~58k UAE firms with 10-200 staff (ESTIMATE, 02 §1.3). The UAE count is the weaker number.
+- **Bigger target pool.** ~109k KSA vs ~51.5k UAE firms with 10-200 staff (ESTIMATE, 02, update of 2026-12-21). The UAE count is the weaker number.
 - **Arabic matters more.** Owners in KSA are more likely to want Arabic-first; our differentiator is weakest in English-first Dubai.
 - **ZATCA reuse exists** (ERPGulf MIT app, 04 §4.5). UAE has no open-source e-invoicing app and needs an accredited provider partner anyway.
 - **Investor fit.** Raed, Sanabil/500, STV, Shorooq are mostly Riyadh/Dubai; Raed led Wafeq (05-investors).

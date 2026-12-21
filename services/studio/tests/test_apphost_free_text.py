@@ -243,3 +243,9 @@ def test_without_the_flag_nothing_changes_and_labels_match():
     assert srv.deps.runtime.talk is None and srv.deps.runtime.model_id == "demo-deterministic"
     srv.server_close()
     assert set(apphost.LABELS["en"]) == set(apphost.LABELS["ar"])
+
+
+def test_usual_settings_before_the_required_answers_asks_for_what_is_missing_without_the_ai(host, ai):
+    say(host, "hello")
+    reply = say(host, "usual settings")
+    assert "1/34" in reply and ai.calls == [] and session(host).answers == {}

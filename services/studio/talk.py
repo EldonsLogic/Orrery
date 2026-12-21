@@ -67,9 +67,10 @@ class Talk:
         if waiting and (answer := plain_yes_no(text)) is not None:
             self._settle(s, answer)
             return [words["saved" if answer else "removed"]]
-        if not waiting and self.can_finish(s) and _norm(text) == _norm(words["usual_reply"]):
-            self.iv.use_defaults(s)
-            return []
+        if not waiting and _norm(text) == _norm(words["usual_reply"]):
+            if self.can_finish(s):
+                self.iv.use_defaults(s)
+            return []  # a required answer is missing: its question is asked again
         q = self.iv.catalog.get(s.current) if s.current else None
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)

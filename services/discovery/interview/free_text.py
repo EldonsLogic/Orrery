@@ -32,6 +32,11 @@ _MULTIPLIERS = {w: n for n, words in {
 _WHOLE = {w: n for n, words in {
     2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان", 100: "ميه مئه مائه", 200: "ميتين مئتين مئتان مائتين",
     2000: "الفين الفان"}.items() for w in words.split()}
+# Payment terms are kept in days: a month is 30 and a week is 7.
+_PERIODS = {w: n for n, words in {30: "month months شهر شهور اشهر", 7: "week weeks اسبوع اسابيع"}.items() for w in words.split()}
+_ONE_PERIOD = {"month", "week", "شهر", "اسبوع"}
+_TWO_PERIODS = {"شهرين": 60, "شهران": 60, "اسبوعين": 14, "اسبوعان": 14}
+_TERMS = ("q_customer_terms", "q_supplier_terms")
 _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/ ]{2,23}")
 _VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
@@ -84,10 +89,29 @@ def number_values(text: str) -> set:
     return out
 
 
+def day_values(text: str) -> set:
+    """Every period the text states, in days. "2 months" is 60 and never 2."""
+    toks, out, rest = _words(text), set(), []
+    for t in toks:
+        if t in _TWO_PERIODS:
+            out.add(_TWO_PERIODS[t])
+        elif t in _PERIODS:
+            before = number_values(rest[-1]) if rest else set()
+            if before:
+                rest.pop()
+                out |= {n * _PERIODS[t] for n in before}
+            elif t in _ONE_PERIOD:
+                out.add(_PERIODS[t])
+        else:
+            rest.append(t)
+    return out | number_values(" ".join(rest))
+
+
 def _within(part: str, whole: str) -> bool:
-    """`part` is in `whole` on word boundaries, whatever the case, digits or punctuation."""
-    p = _norm(part)
-    return bool(p) and f" {p} " in f" {_norm(whole)} "
+    """`part` is in `whole` on word boundaries, whatever the case, digits or punctuation. The Arabic "and" is written
+    joined to the next word, so a part may start just after it."""
+    p, w = _norm(part), f" {_norm(whole)} "
+    return bool(p) and (f" {p} " in w or f" و{p} " in w)
 
 
 def _in_band(band: str, quote: str) -> bool:
@@ -103,7 +127,8 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     if q.type == "text":
         return all(_within(str(v), quote) for v in values.values())
     if q.type in ("integer", "number"):
-        return all(float(v) in number_values(quote) for v in values.values())
+        have = day_values(quote) if q.id in _TERMS else number_values(quote)
+        return all(float(v) in have for v in values.values())
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)
     read = parse_deterministic(q, quote)

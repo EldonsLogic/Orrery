@@ -6,6 +6,7 @@ import pytest
 from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy
 from interview import Interviewer, Session, load_catalog
+from interview.extract import parse_deterministic
 from interview.free_text import number_values, tell
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -164,3 +165,44 @@ def test_number_values(text, want):
 
 def test_a_multiplier_is_never_lost():
     assert 75 not in number_values("75 ألف") and 80 not in number_values("80 k")
+
+
+def _kept(iv, text, *facts):
+    s = iv.start("s-real", "ar")
+    port = type("P", (), {"extract": lambda self, r: {"facts": [{"qid": q, "values": {iv.catalog.get(q).keys[0]: v},
+                                                                "quote": w} for q, v, w in facts], "other_requests": []}})()
+    tell(iv, s, text, port)
+    return {q: next(iter(a["values"].values())) for q, a in s.answers.items()}
+
+
+def test_a_quote_may_drop_the_arabic_and_that_is_joined_to_its_first_word(iv):
+    text = "عندنا فرعين و٤٠ موظف وننقل البضاعة بين المستودعات"
+    assert _kept(iv, text, ("q_size_band", "25-49", "٤٠ موظف"), ("q_stock_transfers", True, "ننقل البضاعة")) == {
+        "q_size_band": "25-49", "q_stock_transfers": True}
+    assert _kept(iv, "عندنا ١٤٠ موظف", ("q_size_band", "25-49", "٤٠ موظف")) == {}  # still whole words
+
+
+@pytest.mark.parametrize("words,days", [("after two months", 60), ("within a month", 30), ("in 2 weeks", 14),
+                                        ("بعد شهرين", 60), ("بعد شهر", 30), ("خلال ٣ اشهر", 90), ("خلال اسبوعين", 14),
+                                        ("30 days", 30), ("sixty", 60)])
+def test_payment_terms_in_weeks_or_months_are_kept_in_days(iv, words, days):
+    text = f"Customers pay {words}"
+    assert _kept(iv, text, ("q_customer_terms", days, words)) == {"q_customer_terms": days}
+
+
+@pytest.mark.parametrize("words,wrong", [("after 2 months", 2), ("after 2 weeks", 2), ("30 days", 900)])
+def test_payment_terms_never_lose_or_invent_their_unit(iv, words, wrong):
+    assert _kept(iv, f"Customers pay {words}", ("q_customer_terms", wrong, words)) == {}
+
+
+def test_a_choice_is_read_from_whole_words_only(iv):
+    q = iv.catalog.get("q_country")
+    assert parse_deterministic(q, "a wholesaler in Cairo") is None  # "sa" inside a word is not Saudi Arabia
+    assert parse_deterministic(q, "Egypt") == {"country": "eg"} == parse_deterministic(q, "في مصر")
+    assert parse_deterministic(q, "SA") == {"country": "sa"}
+    for text, code in (("UAE", "ae"), ("the Emirates", "ae"), ("Saudi", "sa"), ("KSA", "sa"), ("في السعودية", "sa"),
+                       ("الإمارات", "ae"), ("بالإمارات", "ae"), ("قطر", "qa")):
+        assert parse_deterministic(q, text) == {"country": code}, text
+    unit = iv.catalog.get("q_default_unit")
+    assert parse_deterministic(unit, "by cartons") == {"q_default_unit": "carton"} == parse_deterministic(unit, "بالكرتون")
+    assert _kept(iv, "We're a wholesaler in Cairo", ("q_country", "eg", "a wholesaler in Cairo")) == {"q_country": "eg"}

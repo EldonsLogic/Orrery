@@ -71,6 +71,17 @@ def numbers(text: str) -> list:
     return out
 
 
+# Everyday names of a country, beside the full label and the code of the question list.
+_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات")}
+
+
+def _names(label: Any, n: str) -> bool:
+    """The label stands in `n` as whole words ("wholesaler" does not name "sa"); an English plural and the Arabic
+    prefixes for and, in, by, for, as and the are allowed."""
+    x = _norm(str(label))
+    return bool(x) and re.search(rf"(?:^| )[\u0648\u0641\u0628\u0644\u0643]{{0,2}}(?:\u0627\u0644)?{re.escape(x)}s?(?: |$)", n) is not None
+
+
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
     n = _norm(text)
@@ -81,7 +92,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             return {q.keys[0]: yes}
     elif q.type == "choice":
         hits = [v for v, labels in q.options
-                if any(_norm(str(x)) and _norm(str(x)) in n for x in (v, labels.get("ar", ""), labels.get("en", "")))]
+                if any(_names(x, n) for x in (v, labels.get("ar", ""), labels.get("en", ""), *_ALSO.get(v, ())))]
         if len(hits) == 1:
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):

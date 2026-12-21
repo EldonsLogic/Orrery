@@ -37,6 +37,7 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
+from interview.apply_answers import apply_answers  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -110,7 +111,7 @@ class DiscoveryRuntime:
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
             if prompt is None:
-                blueprint, refused, error = self._build(session)
+                blueprint, refused, error, held = self._build(session)
                 if refused:  # ask that question again rather than promise a draft that cannot be built
                     session.answers.pop(refused, None)
                     session.retries.pop(refused, None)
@@ -121,6 +122,9 @@ class DiscoveryRuntime:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
+                    if held:
+                        questions = [self.interviewer.catalog.get(q).text[lang] for q in held]
+                        parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
             if prompt is not None:
                 parts.append(words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
@@ -131,24 +135,28 @@ class DiscoveryRuntime:
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
 
     def _build(self, session) -> tuple:
-        """(blueprint, question, error): (draft, None, "") when it builds; (None, question to ask again, the refusal
-        text) when an answer is refused; (None, None, "") when it cannot be built and no question is named."""
+        """(blueprint, question, error, held): (draft, None, "", questions whose answer still needs a person) when it
+        builds; (None, question to ask again, the refusal text, ()) when an answer is refused; (None, None, "", ())
+        when it cannot be built and no question is named."""
         data = self.interviewer.draft_input(session)
         if not data["ready"]:  # an answer the interview took but the instantiator refuses (e.g. a 150-character name)
             named = [(q, e) for e in data["validation_errors"] if (q := self._question_for(e))]
-            return (None, *named[0]) if named else (None, None, "")
+            return (None, *named[0], ()) if named else (None, None, "", ())
         try:
             stamp = self._stamps.setdefault(session.id, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
             blueprint = instantiate(TEMPLATE, data["answers"], now=stamp)
         except InstantiationError as exc:
             question = self._question_for(str(exc))
-            return None, question, str(exc) if question else ""
+            return None, question, str(exc) if question else "", ()
+        # defaults are left out: the template already holds them
+        result = apply_answers(blueprint, {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]})
+        blueprint = result.blueprint
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
         if ENGINE_NAME.search(text) or any("\ud800" <= ch <= "\udfff" for ch in text):
-            return None, "q_company_name", ""
-        return blueprint, None, ""
+            return None, "q_company_name", "", ()
+        return blueprint, None, "", result.held
 
     def _question_for(self, error: str):
         """The question whose answer key an instantiator error names, or None."""
@@ -160,7 +168,7 @@ class DiscoveryRuntime:
             session, _ = self._sessions.get((p.tenant_id, p.subject), (None, None))
             if session is None or session.state != "complete":
                 return {"status": "incomplete"}
-            blueprint, _refused, _error = self._build(session)
+            blueprint, _refused, _error, _held = self._build(session)
         return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
 
     def _deciding(self) -> bool:

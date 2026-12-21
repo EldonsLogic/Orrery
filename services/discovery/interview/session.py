@@ -11,8 +11,9 @@ STATES = ("asking", "complete")
 STATUSES = ("confirmed", "proposed", "default")
 SOURCES = ("owner", "document", "template")
 FLAG_KINDS = ("contradiction", "uncertain", "injection_suspected", "extraction_rejected",
-              "ungrounded", "cross_check", "budget")
+              "ungrounded", "cross_check", "budget", "outside_request")
 MAX_FLAGS = 200
+MAX_QUOTE = 300  # the owner's words kept beside an answer
 
 
 class SessionInvalid(ValueError):
@@ -25,7 +26,7 @@ class Session:
     language: str = "en"
     state: str = "asking"
     current: Optional[str] = None
-    answers: dict = field(default_factory=dict)   # qid -> {"values", "source", "status", "doc"?}
+    answers: dict = field(default_factory=dict)   # qid -> {"values", "source", "status", "doc"?, "quote"?}
     pending: dict = field(default_factory=dict)   # qid -> new values awaiting a contradiction decision
     flags: list = field(default_factory=list)     # {"kind", "qid", "detail", "turn"}
     retries: dict = field(default_factory=dict)   # qid -> failed attempts
@@ -59,7 +60,8 @@ class Session:
                         or a.get("source") not in SOURCES:
                     raise SessionInvalid(f"bad answer record {qid!r}")
                 answers[qid] = {"values": validate_values(q, a.get("values")), "source": a["source"],
-                                "status": a["status"], **({"doc": str(a["doc"])[:80]} if a.get("doc") else {})}
+                                "status": a["status"], **({"doc": str(a["doc"])[:80]} if a.get("doc") else {}),
+                                **({"quote": str(a["quote"])[:MAX_QUOTE]} if a.get("quote") else {})}
             pending = {}
             for qid, v in (d.get("pending") or {}).items():
                 q = catalog.get(qid)

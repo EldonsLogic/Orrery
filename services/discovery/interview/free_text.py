@@ -1,0 +1,184 @@
+"""One owner message, several answers (WEB-062). The model only points at facts; this code decides what is kept.
+
+Every fact must come with the owner's own words (`quote`), found in the message, and its value must follow from those
+words. What passes is stored as `proposed`: it reaches no draft until the owner says yes. The model's reply is
+untrusted data, like the message itself. Nothing here calls a provider: the port is injected."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from connectors.sanitise import comparison_copy
+
+from .catalog import Question, ValueRejected, validate_values
+from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, parse_deterministic
+from .session import MAX_QUOTE, Session
+
+MAX_FACTS, MAX_OTHER = 60, 5
+
+_UNITS = {w: n for n, words in {
+    1: "one single واحد واحده", 2: "two اثنان اثنين اتنين", 3: "three ثلاثه ثلاث تلاته تلات",
+    4: "four اربعه اربع", 5: "five خمسه خمس", 6: "six سته ست", 7: "seven سبعه سبع", 8: "eight ثمانيه ثماني تمانيه تمن",
+    9: "nine تسعه تسع", 10: "ten عشره عشر", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
+    16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen"}.items() for w in words.split()}
+_TENS = {w: n for n, words in {
+    20: "twenty عشرين عشرون", 30: "thirty ثلاثين ثلاثون تلاتين", 40: "forty اربعين اربعون", 50: "fifty خمسين خمسون",
+    60: "sixty ستين ستون", 70: "seventy سبعين سبعون", 80: "eighty ثمانين ثمانون تمانين",
+    90: "ninety تسعين تسعون"}.items() for w in words.split()}
+_MULTIPLIERS = {w: n for n, words in {
+    100: "hundred", 1000: "k thousand الف الاف تلاف", 10 ** 6: "m mn million مليون ملايين"}.items() for w in words.split()}
+# A whole number in one word: the Arabic dual ("فرعين" is two branches) and the round hundreds and thousands.
+_WHOLE = {w: n for n, words in {
+    2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان", 100: "ميه مئه مائه", 200: "ميتين مئتين مئتان مائتين",
+    2000: "الفين الفان"}.items() for w in words.split()}
+_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
+_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/ ]{2,23}")
+_VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
+_VAT_NUMBER = re.compile(r"(?<!\d)\d{15}(?!\d)")
+
+
+@dataclass
+class TellResult:
+    understood: list = field(default_factory=list)      # question ids now proposed, in catalogue order
+    changed: list = field(default_factory=list)         # confirmed answers the owner now states differently
+    other_requests: list = field(default_factory=list)  # the owner's words for things that are not this job
+    dropped: int = 0                                    # facts the model gave that the message does not support
+    suspicious: bool = False                            # the message holds instruction-like text
+    failed: bool = False                                # no usable reply: ask one question at a time
+
+
+def _words(text: str) -> list:
+    # "ة" and "ه" are typed interchangeably, and so are "ى" and "ي"
+    return _TOKEN.findall(comparison_copy(text).replace("ة", "ه").replace("ى", "ي"))
+
+
+def _digits(token: str) -> Optional[float]:
+    return float(token.replace(",", "")) if token[0].isdigit() else None
+
+
+def number_values(text: str) -> set:
+    """Every number the text states, in digits or words. A number followed by "thousand" is only the product, so a
+    value that lost its multiplier is never found."""
+    toks, out, i = _words(text), set(), 0
+    while i < len(toks):
+        t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
+        n, i = _digits(t), i + 1
+        if n is None:
+            n = _WHOLE.get(t, _WHOLE.get(bare))
+        if n is None and t in _TENS:
+            n = _TENS[t]
+            if i < len(toks) and t.isascii() and _UNITS.get(toks[i], 99) < 10:  # "twenty five"
+                n, i = n + _UNITS[toks[i]], i + 1
+        if n is None and (t in _UNITS or bare in _UNITS):
+            n = _UNITS.get(t, _UNITS.get(bare))
+            if i < len(toks) and toks[i][:1] == "و" and toks[i][1:] in _TENS:  # "خمسه واربعين"
+                n, i = n + _TENS[toks[i][1:]], i + 1
+        if n is None and bare in _TENS:
+            n = _TENS[bare]
+        if n is None:
+            continue
+        while i < len(toks) and toks[i] in _MULTIPLIERS:
+            n, i = n * _MULTIPLIERS[toks[i]], i + 1
+        out.add(round(n, 6))
+    return out
+
+
+def _within(part: str, whole: str) -> bool:
+    """`part` is in `whole` on word boundaries, whatever the case, digits or punctuation."""
+    p = _norm(part)
+    return bool(p) and f" {p} " in f" {_norm(whole)} "
+
+
+def _in_band(band: str, quote: str) -> bool:
+    lo, _, hi = band.rstrip("+").partition("-")
+    return any(int(lo) <= n <= (int(hi) if hi else float("inf")) for n in number_values(quote))
+
+
+def supported(q: Question, values: dict, quote: str, text: str) -> bool:
+    """The value follows from the quoted words. A choice or a yes/no that code cannot read is left to the owner's own
+    confirmation; one that contradicts what code can read is refused."""
+    if q.type == "text_pair":  # the names may be quoted apart
+        return all(_within(str(v), text) for v in values.values())
+    if q.type == "text":
+        return all(_within(str(v), quote) for v in values.values())
+    if q.type in ("integer", "number"):
+        return all(float(v) in number_values(quote) for v in values.values())
+    if q.id == "q_size_band":
+        return _in_band(next(iter(values.values())), quote)
+    read = parse_deterministic(q, quote)
+    return read is None or read == values
+
+
+def _registration_facts(s: Session, catalog, text: str) -> list:
+    """Company registration and VAT numbers are read here: the model never sees them (the caller masks them)."""
+    q = catalog.get(s.current) if s.current else None
+    code = text.strip()
+    if q and q.id in ("q_cr_number", "q_vat_number") and _CODE.fullmatch(code) and sum(c.isdigit() for c in code) >= 5:
+        return [{"qid": q.id, "values": {q.keys[0]: code}, "quote": code}]
+    found = _VAT_NUMBER.findall(text)
+    if len(set(found)) == 1 and _VAT_WORD.search(comparison_copy(text)):
+        return [{"qid": "q_vat_number", "values": {"vat_number": found[0]}, "quote": found[0]}]
+    return []
+
+
+def _checked(catalog, item: Any, text: str) -> tuple:
+    """(question, values, quote) of one fact, or ValueRejected."""
+    if not isinstance(item, dict) or set(item) != {"qid", "values", "quote"}:
+        raise ValueRejected("fact shape")
+    q = catalog.get(item["qid"]) if isinstance(item["qid"], str) else None
+    quote = item["quote"]
+    if q is None or not isinstance(quote, str) or len(quote) > MAX_QUOTE or not _within(quote, text):
+        raise ValueRejected("unknown question, or a quote the owner did not write")
+    values = validate_values(q, item["values"])
+    if not supported(q, values, quote, text):
+        raise ValueRejected("the quoted words do not support the value")
+    return q, values, " ".join(quote.split())
+
+
+def tell(iv, s: Session, owner_text: str, port) -> TellResult:
+    """Read one free-form owner message with `port`. Never raises for a bad reply: `failed` says so instead."""
+    text, hits = clean_untrusted(owner_text, MAX_OWNER_TEXT)
+    out = TellResult(suspicious=bool(hits))
+    iv.begin_turn(s)
+    if hits:
+        s.flag("injection_suspected", None, "instruction-like text in owner message: " + ",".join(sorted({h[0] for h in hits})))
+    if not text.strip():
+        return out
+    s.language = detect_language(text, s.language)
+    facts = _registration_facts(s, iv.catalog, text)
+    if not facts:
+        reply = iv.call_port(s, port, {
+            "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": text,
+            "asked": s.current, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions]})
+        if (not isinstance(reply, dict) or set(reply) != {"facts", "other_requests"}
+                or any(not isinstance(v, list) for v in reply.values())):
+            out.failed = True
+            return out
+        facts = reply["facts"][:MAX_FACTS]
+        for words in reply["other_requests"][:MAX_OTHER]:
+            if isinstance(words, str) and len(words) <= MAX_QUOTE and _within(words, text):
+                s.flag("outside_request", None, words)
+                out.other_requests.append(words)
+    kept: dict = {}
+    for item in facts:
+        try:
+            q, values, quote = _checked(iv.catalog, item, text)
+        except (ValueRejected, OverflowError) as e:
+            out.dropped += 1
+            s.flag("ungrounded", None, f"fact dropped: {e}")
+            continue
+        kept.setdefault(q.id, []).append((q, values, quote))
+    for q in iv.catalog.questions:
+        found = kept.get(q.id, [])
+        if len({repr(sorted(v.items())) for _, v, _ in found}) > 1:  # two values: ask rather than choose
+            out.dropped += len(found)
+            s.flag("ungrounded", q.id, "two values for one question; both dropped")
+        elif found:
+            _, values, quote = found[0]
+            if iv.propose(s, q, values, quote):
+                out.understood.append(q.id)
+            elif q.id in s.pending:
+                out.changed.append(q.id)
+    iv.advance(s)
+    return out

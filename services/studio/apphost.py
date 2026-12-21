@@ -1,4 +1,4 @@
-"""Loopback demo host for the app's chat and Blueprint screens (WEB-062). Synthetic data only, no model calls.
+"""Loopback demo host for the app's chat and Blueprint screens (WEB-062). Synthetic data only; an AI reads free text only with --ai.
 
 `python3 -m services.studio.apphost` from the repo root. It serves the OPR-020 agent stream over the Discovery interview and the
 resulting Blueprint draft and its owner review to one synthetic owner who holds the token printed at start, and the report routes over synthetic
@@ -46,6 +46,7 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .review import owner_view  # noqa: E402
+from .talk import Talk  # noqa: E402
 
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -79,8 +80,11 @@ class DiscoveryRuntime:
     prompt_version = "none"
     reports_approvals = True
 
-    def __init__(self, identity=None):
+    def __init__(self, identity=None, ai=None):
         self.interviewer = Interviewer(load_catalog(), NamePort())
+        self.talk = Talk(self.interviewer, ai) if ai else None  # None: one question at a time
+        if ai:
+            self.model_id, self.prompt_version = ai.model_id, ai.prompt_version
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
         # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
@@ -90,6 +94,14 @@ class DiscoveryRuntime:
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
+        text = "\n\n".join(self._turn(ctx))
+        mid = f"m-{ctx.run_id}"[:128]
+        yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
+        yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": text}
+        yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
+
+    def _turn(self, ctx) -> list:
+        """One owner message in, the paragraphs of the reply out."""
         p = ctx.principal
         if OWNER not in p.role_ids:
             raise AuthFailure(403)
@@ -102,7 +114,13 @@ class DiscoveryRuntime:
             if session is None:
                 session = self.interviewer.start(uuid.uuid4().hex, lang)
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
-                parts.append(words["resume"])
+                fresh = self.talk and not session.answers
+                parts.append(words["tell" if fresh else "resume"])
+                if fresh:
+                    self._sessions[key] = (session, ctx.thread_id)
+                    return parts
+            elif self.talk:
+                parts += self.talk.reply(session, ctx.user_text, words)
             elif session.state != "complete":
                 asked = session.current
                 if asked not in self.interviewer.answer(session, ctx.user_text).accepted and session.current == asked:
@@ -110,6 +128,9 @@ class DiscoveryRuntime:
             self._sessions[key] = (session, ctx.thread_id)
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
+            waiting = self.talk.summary(session, lang, words) if self.talk else []
+            if waiting:  # nothing else is asked until the owner has checked these
+                return parts + waiting
             if prompt is None:
                 blueprint, refused, error, held = self._build(session)
                 if refused:  # ask that question again rather than promise a draft that cannot be built
@@ -125,14 +146,16 @@ class DiscoveryRuntime:
                     if held:
                         questions = [self.interviewer.catalog.get(q).text[lang] for q in held]
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
+                    noted = self.talk.noted(session) if self.talk else []
+                    if noted:
+                        parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
             if prompt is not None:
                 parts.append(words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
                     parts.append(words["options"].format(options=" · ".join(label for _, label in prompt.options)))
-        mid = f"m-{ctx.run_id}"[:128]
-        yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
-        yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": "\n\n".join(parts)}
-        yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
+                if self.talk and self.talk.can_finish(session):
+                    parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
+        return parts
 
     def _build(self, session) -> tuple:
         """(blueprint, question, error, held): (draft, None, "", questions whose answer still needs a person) when it
@@ -387,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = "", origin: str = APP_ORIGIN,
-                identity=None):
+                identity=None, ai=None):
     if host not in ("127.0.0.1", "localhost"):
         raise StudioConfigError("refusing to bind beyond loopback")
     if len(token) < MIN_TOKEN:
@@ -399,7 +422,7 @@ def make_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT, token: str = 
     if srv.server_address[0] != "127.0.0.1":  # what the socket really bound, not the name asked for
         srv.server_close()
         raise StudioConfigError("refusing to bind beyond loopback")
-    runtime = DiscoveryRuntime(identity)
+    runtime = DiscoveryRuntime(identity, ai)
     srv.reports = DemoReports(TENANT, SUBJECT, OWNER)
     srv.deps = Dependencies(verifier=_Verifier(token), runtime=runtime, approvals=_Approvals(),
                             auditor=Auditor([], runtime),
@@ -411,15 +434,25 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="services.studio.apphost", description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--origin", default=APP_ORIGIN, help="origin of the running web app")
+    ap.add_argument("--ai", action="store_true", help="let an AI read free-form answers (made-up data only; it costs money)")
+    ap.add_argument("--ai-cap-usd", type=float, default=2.0, help="most the AI may cost until this host stops (default 2)")
     args = ap.parse_args(argv)
+    ai = None
+    if args.ai:
+        from .demo_ai import MAX_CAP_USD, connect  # only here: the host runs without the AI library
+        if not 0 < args.ai_cap_usd <= MAX_CAP_USD:
+            ap.error(f"--ai-cap-usd must be above 0 and at most {MAX_CAP_USD:g}")
+        ai = connect(TENANT, SUBJECT, args.ai_cap_usd)
     token = os.environ.get("DEMO_TOKEN") or secrets.token_urlsafe(32)
     identity = DemoIdentity(TENANT, SUBJECT)
-    srv = make_server(port=args.port, token=token, origin=args.origin, identity=identity)
+    srv = make_server(port=args.port, token=token, origin=args.origin, identity=identity, ai=ai)
     if not enrol(identity):
         srv.server_close()
         print("Enrolment failed: the demo host stops. Start it again for a new secret.")
         return 1
     print(f"Demo host on http://127.0.0.1:{srv.server_address[1]} (synthetic data only).")
+    if ai:
+        print(f"The AI reads what you type in the chat. Type made-up details only. It stops at {ai.cap_usd:.2f} US dollars.")
     print(f"Start the app with:\n  NEXT_PUBLIC_SERVICES_URL=http://127.0.0.1:{srv.server_address[1]} "
           f"NEXT_PUBLIC_DEMO_TOKEN={token} pnpm dev")
     try:
@@ -428,6 +461,8 @@ def main(argv=None) -> int:
         pass
     finally:
         srv.server_close()
+        if ai:
+            print("AI use: {} calls, about {:.3f} US dollars.".format(*ai.spent()))
     return 0
 
 

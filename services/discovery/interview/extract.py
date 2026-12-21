@@ -42,6 +42,20 @@ def _norm(text: str) -> str:
     return " ".join(_WORD.findall(comparison_copy(text).replace("'", "").replace("\u2019", "")))
 
 
+_FILLER = {"thats", "that", "is", "it", "all", "please", "thanks", "thank", "you", "هذا", "كله", "شكرا"}
+
+
+def plain_yes_no(text: str) -> Optional[bool]:
+    """True or False when the whole message is a yes or a no ("yes, that's right"); None for anything more, so
+    "no, 3 branches" is a correction and not a refusal."""
+    toks = [t for t in _norm(text).split() if t not in _FILLER]
+    if toks and all(t in YES or t in ("right", "صحيح", "مضبوط") for t in toks):
+        return True
+    if toks and all(t in NO for t in toks):
+        return False
+    return None
+
+
 def is_unknown(text: str) -> bool:
     n = _norm(text)
     return any(p in n for p in UNKNOWN)

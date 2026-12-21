@@ -16,7 +16,7 @@ const src = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 describe('home hero, option B', () => {
   it('has the new English headline, subhead and call to action', () => {
     expect(homeEn.hero.line1).toBe('Bring sales, stock and accounts together.');
-    expect(homeEn.hero.description).toBe('Seshna is designed for owner-led companies with 10–100 employees. Explore how your team could manage daily work in one system, in Arabic or English.');
+    expect(homeEn.hero.description).toBe('Seshna is designed for owner-led companies with 10–200 employees. Explore how your team could manage daily work in one system, in Arabic or English.');
     expect(homeEn.hero.cta).toBe('See how it works');
     expect(homeEn.hero.secondary).toBe('See daily operations');
     expect(homeEn.hero.cta).not.toMatch(/[→←]/);
@@ -25,7 +25,7 @@ describe('home hero, option B', () => {
 
   it('has the new Arabic headline, subhead and call to action', () => {
     expect(homeAr.hero.line1).toBe('مبيعاتك ومخزونك وحساباتك في مكان واحد.');
-    expect(homeAr.hero.description).toBe('صُمّم Seshna للشركات التي يديرها أصحابها ويعمل بها من 10 إلى 100 موظف. اكتشف كيف يمكن لفريقك إدارة العمل اليومي من نظام واحد، بالعربية أو الإنجليزية.');
+    expect(homeAr.hero.description).toBe('صُمّم Seshna للشركات التي يديرها أصحابها ويعمل بها من 10 إلى 200 موظف. اكتشف كيف يمكن لفريقك إدارة العمل اليومي من نظام واحد، بالعربية أو الإنجليزية.');
     expect(homeAr.hero.cta).toBe('شاهد كيف يعمل');
     expect(homeAr.hero.secondary).toBe('شاهد سير العمل اليومي');
     expect(homeAr.hero.cta).not.toMatch(/[→←]/);

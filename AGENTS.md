@@ -3,7 +3,7 @@
 Canonical for all tools (Claude, Codex, Antigravity, others). Two founders work in parallel on different AI models; the repo is the shared memory.
 
 ## Product in four lines
-An AI-native business platform for owner-led companies (10-100 staff) in the Middle East: Saudi Arabia, the UAE, Egypt and Qatar (four phase-1 operating markets, no fixed launch order, ADR-0024).
+An AI-native business platform for owner-led companies (10-200 staff) in the Middle East: Saudi Arabia, the UAE, Egypt and Qatar (four phase-1 operating markets, no fixed launch order, ADR-0024).
 One chat, Arabic or English: interview the owner, draft a Blueprint, assemble an ERP from vetted components, simulate a month, go live, then run it.
 Five parts: Discovery, Blueprint and Library (the spine), ERP Runtime (Frappe + ERPNext), Operate, Platform. Four contracts in `/contracts`.
 We are a product company, not a software house. The product is named **Seshna** (seshna.com), always in Latin letters, never in Arabic script ([ADR-0066](docs/decisions/ADR-0066-final-name-seshna-and-nuqta-s-mark.md)); trademark clearance (LEG-008) is still open. The repo stays `EldonsLogic/Orrery` until GOV-002 renames it.

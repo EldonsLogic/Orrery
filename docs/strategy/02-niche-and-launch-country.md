@@ -20,7 +20,7 @@ Recommended setup (pending lawyer): operate from a UAE entity, sell to KSA firms
 
 Flip triggers: Pilot A and 3 warm leads are UAE; ZATCA tooling cost exceeds the spike estimate; counsel says KSA presence is mandatory before first revenue.
 
-## Niche: trading and distribution firms, 10-100 staff (lead hypothesis)
+## Niche: trading and distribution firms, 10-200 staff (lead hypothesis)
 Profile: wholesale/import-export/distribution, 1-5 branches, credit sales, inventory, multi-currency purchases, VAT, WhatsApp-driven ordering.
 
 Why (02 §Five implications, all hypotheses until interviews):

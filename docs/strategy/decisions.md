@@ -62,3 +62,8 @@ Newest at the bottom. Format: date, decision, why, alternatives rejected, impact
 
 ## Update 2026-11-07 (founder, ADR-0024)
 The launch order in this file (KSA first, UAE second, Egypt third) is superseded: phase 1 operates in KSA, UAE, Egypt and Qatar with no fixed order, because the founder's first leads are in Qatar and the founders also want Egypt in phase 1. The niche (trading and distribution) stays a lead hypothesis and the first template, not a restriction: later templates follow the leads. Qatar and Egypt facts are research needed.
+
+## 2026-12-21: Target company size is 10 to 200 staff
+- **Decision (Eldon):** we build for and sell to owner-led companies of 10 to 200 staff. This replaces the 10-100 band in D-P2-3; the first niche (trading and distribution) stays.
+- **Why:** it matches the investor material (Eldon, 2026-12-02) and the band the market sizing already counts (docs/research/02-market-and-customer.md section 1.3), so the ~167,000 estimate is unchanged.
+- **Open:** no interview has covered a company of 101 to 200 staff, and rules that start above 100 staff have not been checked. Earlier reviews, logs and interview records keep the band they used.

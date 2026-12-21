@@ -7,7 +7,7 @@ from typing import Any, Optional, Protocol
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
 from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, clean_untrusted, detect_language, grounded, is_unknown,
                       parse_deterministic)
-from .session import Session
+from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
 # Defaults that name a rule of the template or country pack rather than a value to send to the instantiator.
@@ -16,6 +16,11 @@ SENTINELS = {"country_pack"}
 
 class InterviewError(ValueError):
     """Misuse of the API (wrong question, finished session, over budget). Not an owner-facing message."""
+
+
+def _cut(words: str) -> str:
+    """The owner's words kept beside an answer; an ellipsis shows where a long message was cut."""
+    return words if len(words) <= MAX_QUOTE else words[:MAX_QUOTE - 1] + "…"
 
 
 class ExtractionPort(Protocol):
@@ -129,7 +134,7 @@ class Interviewer:
             else:
                 if not confident:
                     s.flag("uncertain", q.id, "low confidence; the owner must confirm")
-                if self._store(s, q, values, "owner", "confirmed" if confident else "proposed", None):
+                if self._store(s, q, values, "owner", "confirmed" if confident else "proposed", None, text.strip()):
                     accepted.append(q.id)
         self._cross_checks(s)
         self._advance(s)
@@ -236,24 +241,26 @@ class Interviewer:
         return TurnResult(self.prompt(s), accepted, s.flags[mark:], s.state == "complete")
 
     # ------------------------------------------------------------------ storing and review
-    def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str]) -> bool:
+    def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
+               quote: str = "") -> bool:
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
+            s.said.pop(q.id, None)
+            if quote:
+                s.said[q.id] = _cut(quote)
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
             return False
-        s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {})}
+        s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
+                           **({"quote": _cut(quote)} if quote else {})}
         s.retries.pop(q.id, None)
         return True
 
     def propose(self, s: Session, q: Question, values: dict, quote: str) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
-        if not self._store(s, q, values, "owner", "proposed", None):
-            return False
-        s.answers[q.id]["quote"] = quote
-        return True
+        return self._store(s, q, values, "owner", "proposed", None, quote)
 
     def confirm(self, s: Session, qid: str) -> None:
         a = s.answers.get(qid)
@@ -273,9 +280,9 @@ class Interviewer:
     def resolve_contradiction(self, s: Session, qid: str, keep_new: bool) -> None:
         if qid not in s.pending:
             raise InterviewError("no open contradiction for that question")
-        new = s.pending.pop(qid)
+        new, words = s.pending.pop(qid), s.said.pop(qid, None)
         if keep_new:
-            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed"}
+            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **({"quote": words} if words else {})}
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:

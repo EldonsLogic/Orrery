@@ -32,6 +32,7 @@ class Session:
     retries: dict = field(default_factory=dict)   # qid -> failed attempts
     turns: int = 0
     port_calls: int = 0
+    said: dict = field(default_factory=dict)      # qid -> the owner's words behind a pending value
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
         if len(self.flags) < MAX_FLAGS:
@@ -39,7 +40,7 @@ class Session:
 
     def to_dict(self) -> dict:
         return copy.deepcopy({"id": self.id, "language": self.language, "state": self.state,
-                              "current": self.current, "answers": self.answers, "pending": self.pending,
+                              "current": self.current, "answers": self.answers, "pending": self.pending, "said": self.said,
                               "flags": self.flags, "retries": self.retries, "turns": self.turns,
                               "port_calls": self.port_calls})
 
@@ -74,13 +75,14 @@ class Session:
                 raise SessionInvalid("bad flags")
             flags = [{"kind": f["kind"], "qid": f.get("qid"), "detail": str(f.get("detail", ""))[:200],
                       "turn": int(f.get("turn", 0))} for f in flags]
+            said = {str(k): str(v)[:MAX_QUOTE] for k, v in (d.get("said") or {}).items() if k in pending}
             retries = {str(k): int(v) for k, v in (d.get("retries") or {}).items() if catalog.get(str(k))}
             turns, calls = int(d.get("turns", 0)), int(d.get("port_calls", 0))
             if turns < 0 or calls < 0:
                 raise SessionInvalid("negative counters")
         except (ValueRejected, TypeError, ValueError, AttributeError) as e:
             raise SessionInvalid(str(e)) from e
-        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls)
+        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said)
 
 
 class InMemoryStore:

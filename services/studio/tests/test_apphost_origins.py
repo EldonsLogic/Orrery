@@ -1,0 +1,142 @@
+"""WEB-062: each line of the plan shows the owner's words, or that it is assumed. The AI is scripted: no provider."""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from services.studio import apphost  # first: it puts the interview packages on the path
+from interview import Interviewer, load_catalog
+from interview.apply_answers import apply_answers
+from interview.session import MAX_QUOTE, Session
+from services.studio.origins import READ, STATUSES, origins
+from test_apphost import draft, review, say
+from test_apphost_free_text import FACTS, STORY, ai, host, session  # noqa: F401
+
+CATALOG = load_catalog()
+
+
+def rows(srv):
+    return {r["id"]: r for r in draft(srv)[1]["origins"]}
+
+
+def finish(srv):
+    for text in ("hello", STORY, "yes", "usual settings"):
+        say(srv, text)
+
+
+def test_a_line_shows_the_owners_words_and_the_rest_is_assumed(host):  # noqa: F811
+    finish(host)
+    got = rows(host)
+    for qid, _values, quote in FACTS:
+        assert (got[qid]["status"], got[qid]["quote"]) == ("said", quote)
+    assert got["q_sales_order_threshold"]["value"]["en"] == "75,000"
+    assert got["q_country"]["value"] == {"en": "United Arab Emirates", "ar": "الإمارات العربية المتحدة"}
+    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "100,000", "ar": "100,000"}}
+    assert got["q_cr_number"] == {"id": "q_cr_number", "status": "missing", "value": None}
+    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] is None  # the country decides
+    assert "q_vat_filing" not in got  # not registered for VAT: the plan has no such line
+
+
+def test_the_review_carries_the_same_lines_and_the_plan_is_unchanged(host):  # noqa: F811
+    finish(host)
+    _, shown = review(host)
+    _, body = draft(host)
+    assert shown["origins"] == body["origins"] and shown["canCorrect"] is body["canCorrect"] is True
+    assert "Orders above 75,000" not in str(body["blueprint"]) and "origins" not in body["blueprint"]
+
+
+def test_a_correction_after_the_draft_turns_an_assumed_line_into_the_owners_words(host, ai):  # noqa: F811
+    finish(host)
+    words = "Purchases over 20,000 need two approvals"
+    ai.on(words, [("q_po_threshold", {"q_po_threshold": 20000}, words)])
+    say(host, words)
+    say(host, "yes")
+    row = rows(host)["q_po_threshold"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "20,000", words)
+
+
+def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811
+    finish(host)
+    ai.on("Make it 60 days", [("q_customer_terms", {"q_customer_terms": 60}, "Make it 60 days")])
+    say(host, "Make it 60 days")
+    say(host, "yes")
+    row = rows(host)["q_customer_terms"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "60", "Make it 60 days")
+
+
+def test_the_engine_name_in_the_owners_words_is_left_out(host):  # noqa: F811
+    finish(host)
+    session(host).answers["q_branches"]["quote"] = "2 branches in ERP" + "Next"
+    row = rows(host)["q_branches"]
+    assert row["status"] == "said" and "quote" not in row
+
+
+ANSWERS = {  # every question the interview can put in the plan, answered away from the usual setting
+    "q_size_band": "25-49", "q_finance_department": False, "q_sales_order_threshold": 7000, "q_discount_threshold": 5,
+    "q_po_threshold": 9000, "q_sales_approver": "owner", "q_quotes": False, "q_customer_terms": 45,
+    "q_credit_limits": False, "q_supplier_terms": 15, "q_default_unit": "kg", "q_reorder_levels": False,
+    "q_stock_transfers": False, "q_price_lists": False, "q_prices_include_vat": True, "q_vat_filing": "quarterly",
+    "q_hijri_display": False, "q_delivery_notes": True, "q_credit_notes": True, "q_purchase_orders": True,
+    "q_goods_receipts": True, "q_stock_tracking": True, "q_einvoice_environment": "sandbox"}
+COMPANY = {"q_company_name": {"name_en": "Al Noor", "name_ar": "النور"}, "q_country": {"country": "sa"},
+           "q_languages": {"languages": ["en", "ar"]}, "q_currency": {"currency": "USD"},
+           "q_cr_number": {"cr_number": "1010123456"}, "q_branches": {"branches": 3},
+           "q_vat_registered": {"vat_registered": True}, "q_vat_number": {"vat_number": "300012345600003"}}
+
+
+def plan(answers):
+    bp = apphost.instantiate(apphost.TEMPLATE, {k: v for a in COMPANY.values() for k, v in a.items()},
+                             now="2026-12-21T00:00:00Z")
+    return apply_answers(bp, answers)
+
+
+def said(answers):
+    s = Session("s", state="complete")
+    for qid, values in {**COMPANY, **{q: {q: v} for q, v in answers.items()}}.items():
+        s.answers[qid] = {"values": values, "source": "owner", "status": "confirmed", "quote": "my words"}
+    return s
+
+
+def test_every_question_is_read_from_the_plan():
+    assert set(READ) == {q.id for q in CATALOG.questions}
+    result = plan(ANSWERS)
+    got = {r["id"]: r for r in origins(CATALOG, said(ANSWERS), result.blueprint, result.held)}
+    assert result.held == () and {q: got[q]["status"] for q in {**ANSWERS, **COMPANY}} == dict.fromkeys({**ANSWERS, **COMPANY}, "said")
+    assert got["q_sales_order_threshold"]["value"]["en"] == "USD 7,000" and got["q_discount_threshold"]["value"]["en"] == "5%"
+    assert got["q_warehouses"]["status"] == "assumed" and "Branch 3 warehouse" in got["q_warehouses"]["value"]["en"]
+    assert {r["status"] for r in got.values()} <= set(STATUSES)
+
+
+@pytest.mark.parametrize("qid", sorted(ANSWERS))
+def test_a_line_the_plan_does_not_hold_is_never_shown_as_said(qid):
+    """The plan is built without this answer: the line must say that a person is needed, not repeat the answer."""
+    template = plan({}).blueprint
+    row = {r["id"]: r for r in origins(CATALOG, said({qid: ANSWERS[qid]}), template, ())}[qid]
+    in_plan = apply_answers(template, {qid: ANSWERS[qid]}).blueprint == template
+    assert row["status"] == ("said" if in_plan else "held")
+
+
+def test_an_answer_kept_for_a_person_is_marked_and_the_plan_is_not_modified():
+    answers = {"q_stock_tracking": False, "q_sales_approver": "accountant"}
+    result = plan(answers)
+    before = copy.deepcopy(result.blueprint)
+    got = {r["id"]: r for r in origins(CATALOG, said(answers), result.blueprint, result.held)}
+    assert result.blueprint == before
+    assert got["q_stock_tracking"] == {"id": "q_stock_tracking", "status": "held", "quote": "my words",
+                                       "value": {"en": "Yes", "ar": "نعم"}}
+    assert got["q_sales_approver"]["value"]["en"] == "General manager"
+
+
+def test_one_question_at_a_time_keeps_the_typed_answer_and_a_long_one_shows_its_cut():
+    iv = Interviewer(CATALOG)
+    s = iv.start("s", "en")
+    iv.answer(s, "4 branches", "q_branches")
+    assert s.answers["q_branches"]["quote"] == "4 branches"
+    iv.answer(s, "5 branches", "q_branches")
+    s = Session.from_dict(s.to_dict(), CATALOG)  # the words behind an open change survive a save
+    iv.resolve_contradiction(s, "q_branches", True)
+    assert s.answers["q_branches"] == {"values": {"branches": 5}, "source": "owner", "status": "confirmed", "quote": "5 branches"}
+    q = CATALOG.get("q_quotes")
+    iv.propose(s, q, {"q_quotes": True}, "y" * 400)
+    assert len(s.answers["q_quotes"]["quote"]) == MAX_QUOTE and s.answers["q_quotes"]["quote"].endswith("…")

@@ -45,6 +45,7 @@ from owner_approval.errors import OwnerApprovalError  # noqa: E402
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
+from .origins import origins  # noqa: E402
 from .review import owner_view  # noqa: E402
 from .talk import Talk  # noqa: E402
 
@@ -191,8 +192,11 @@ class DiscoveryRuntime:
             session, _ = self._sessions.get((p.tenant_id, p.subject), (None, None))
             if session is None or session.state != "complete":
                 return {"status": "incomplete"}
-            blueprint, _refused, _error, _held = self._build(session)
-        return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
+            blueprint, _refused, _error, held = self._build(session)
+            if not blueprint:
+                return {"status": "incomplete"}
+            return {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
+                    "origins": origins(self.interviewer.catalog, session, blueprint, held)}
 
     def _deciding(self) -> bool:
         return self.identity is not None and self.identity.ready is True
@@ -214,10 +218,11 @@ class DiscoveryRuntime:
         draft = self.draft(p)
         if draft["status"] != "draft":
             return draft
+        beside = {"status": "review", "origins": draft["origins"], "canCorrect": draft["canCorrect"]}
         if not self._deciding():
-            return {"status": "review", "view": owner_view(draft["blueprint"], p)}
+            return {**beside, "view": owner_view(draft["blueprint"], p)}
         with self._deciding_lock:
-            return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
+            return {**beside, "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
@@ -373,11 +378,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _decision(self, host):
         # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
-        if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
-            return self._json(403, {"error": {"code": "forbidden"}})
-        raw = self._body()
+        raw = self._body()  # read before refusing: closing on an unread body can drop the answer
         if raw is None:
             return
+        if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
+            return self._json(403, {"error": {"code": "forbidden"}})
         try:
             body = json.loads(raw)
         except (ValueError, UnicodeDecodeError, RecursionError):
@@ -394,10 +399,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/discovery/decision":
             return self._decision(host)
         if path == "/v1/reports/run":
+            raw = self._body()
+            if raw is None:
+                return
             if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
                 return self._json(403, {"error": {"code": "forbidden"}})
-            raw = self._body()
-            return None if raw is None else self._reports(host, "POST", raw)
+            return self._reports(host, "POST", raw)
         if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
         raw = self._body()

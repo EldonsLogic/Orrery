@@ -17,7 +17,7 @@ from services.gateway.router import (MeteredGatewayRouter, ModelCallRequest, Mod
                                      ProviderResponse, TransportFailure)
 
 MODEL = "claude-opus-5-5"
-PROMPT_VERSION = "web-062-2"
+PROMPT_VERSION = "web-062-3"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
 TIMEOUT_S = 45.0
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
@@ -38,6 +38,8 @@ For each question the message clearly answers, return one fact:
 - quote: the shortest run of the owner's own words that states it, copied exactly.
 A city or region of Saudi Arabia, the UAE, Egypt or Qatar states the country: always return it, with the place as the quote.
 A payment period is a number of days: a month is 30, a week is 7.
+One sentence can state several facts: return each. "I", "me" and "my" are the owner, so sales orders that "need my approval"
+or "come to me" also say who approves the large ones: the owner.
 Leave out anything the owner did not say. Never guess, work out or fill in a usual value. A short message may simply answer
 the question in `asked`. If the owner corrects themselves, return only the corrected value.
 

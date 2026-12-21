@@ -1,0 +1,56 @@
+# ADR-0140: A public, made-up-data copy of the interview demo for championship judges
+
+Status: Proposed
+Owner: eldon
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Nothing is put online before all three.
+
+## Context
+Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
+the event ends. Today the interview, the plan and the approval run only on a founder's machine: Q-896 (the page holds a
+token), ADR-0133 (test-only sign-in parts) and ADR-0139 (AI use) each allow local use only. The gateway sign-in that a
+customer-facing host needs does not exist yet.
+
+## Decision
+A second, separate host, `services/studio/online.py`. The local host (`apphost.py`) keeps its loopback lock.
+
+1. **Purpose and data.** One made-up-data demo behind one shared login. No customer, no pilot, no real data. The screen says
+   so, says that an AI service reads the messages, and says when answers are deleted. It is switched off when the event ends.
+2. **Spaces.** Each browser that signs in gets its own space with its own tenant id, interview, plan, approval and AI limit.
+   A space is one runtime object; nothing is looked up across spaces.
+3. **Sign-in (exception to Q-896).** A long shared passcode opens a space. The browser holds a random `__Host-` cookie:
+   HttpOnly, Secure, SameSite=Strict. The database holds only its SHA-256. The page never holds a token. Every POST needs our own
+   Origin. The screens and the service share one origin, so there is no cross-origin access.
+4. **Approval (extends ADR-0133 beyond loopback, for this host only).** The real identity and MFA services still demand a
+   fresh code for each decision, accept each code once and lock after repeated wrong codes. The code is shown to the signed-in
+   judge in a box marked "Test phone", with the words "In real use, this code is only on the owner's phone". It shows how
+   approval works; it does not prove who approves. The test-only signer, stores and box protect only made-up data here.
+5. **AI (extends ADR-0139 beyond this machine, for this host only).** The same adapter, metered router, masking and prompt.
+   A stored ledger reserves the worst-case cost of each call before it is sent: 0.50 US dollars per space, 3 per day and 50 in
+   total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
+6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the draft's creation time,
+   counts and AI cost. Stored answers are untrusted and pass the interview's own validation when read. A space is deleted 30 days
+   after its last visit; "Start again" deletes its answers at once. Host backups last 7 more days. Approvals are not
+   stored: after a restart the plan asks to be approved again.
+7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
+8. **Limits.** Message length, messages per space and day, new spaces per day, sign-in failures per source, one message at a
+   time per space.
+9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode.
+10. **Where.** One small container in Frankfurt, deployed by hand from reviewed code on `main`. Made-up data may be hosted
+    abroad (ADR-0018 item 5). The AI key and the passcode live only in the host's secret store.
+
+## Alternatives rejected
+- Wait for the gateway sign-in: it will not exist before the deadline.
+- The judge's own authenticator app: stronger, but it adds a phone and an app to a ten-minute visit.
+- No approval step online: judges could not finish the task, and the owner's approval is the point of the product.
+- Opening the local host to the internet: it has one owner, one lock and a token in the page.
+- Several server processes: the approval state is in memory, so one process serves everyone.
+
+## Consequences
+- This is not a production path and no template for one. A customer-facing host still needs the gateway, durable identity and
+  approval stores, a real signer, a data processing agreement and regional AI routes.
+- Before going online: the AI library's dependencies and `gunicorn` get their licence review, and the host's client address
+  header is checked, because the sign-in limit counts failures by that address.
+- When the event ends: delete the host, its disk, the AI key and the passcode.
+
+## Supersedes
+none

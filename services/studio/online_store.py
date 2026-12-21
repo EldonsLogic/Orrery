@@ -1,0 +1,146 @@
+"""Storage of the online judge demo (WEB-062, ADR-0140): spaces, their answers and the AI spending ledger, in SQLite.
+
+One process and one connection, every statement under one lock. A cookie is stored only as its SHA-256. Nothing here is
+logged. Stored answers are untrusted: the caller reads them through `Session.from_dict`."""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Optional
+
+DAY = 86_400
+
+
+class LimitReached(Exception):
+    """A daily limit is used up."""
+
+
+class SpendRefused(Exception):
+    """This AI call could pass a spending limit, so it is not sent."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    space_micro_usd: int = 500_000
+    day_micro_usd: int = 3_000_000
+    total_micro_usd: int = 50_000_000
+    messages_per_day: int = 60      # one space
+    new_spaces_per_day: int = 200
+    keep_days: int = 30
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class Store:
+    def __init__(self, path: str, limits: Limits = Limits(), clock=time.time):
+        self.limits, self._clock, self._lock = limits, clock, threading.RLock()
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._db.execute("PRAGMA secure_delete = ON")  # deleted answers are overwritten, not only unlinked
+        self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
+                seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
+                micro_usd INTEGER NOT NULL);""")
+
+    def _now(self) -> int:
+        return int(self._clock())
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # ----- spaces ------------------------------------------------------------------------------------------------
+    def open_space(self) -> tuple:
+        """(space id, cookie value) of a new space. The cookie value exists only in this return value."""
+        now = self._now()
+        sid, token = secrets.token_hex(12), secrets.token_urlsafe(32)
+        with self._lock:
+            row = self._db.execute("SELECT count FROM opened WHERE day = ?", (now // DAY,)).fetchone()
+            if row and row[0] >= self.limits.new_spaces_per_day:
+                raise LimitReached()
+            self._db.execute("INSERT INTO opened VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1", (now // DAY,))
+            self._db.execute("INSERT INTO spaces (id, token, created, seen) VALUES (?, ?, ?, ?)", (sid, _hash(token), now, now))
+        return sid, token
+
+    def space_of(self, token: Any) -> Optional[str]:
+        if not isinstance(token, str) or not 20 <= len(token) <= 100 or not token.isascii():
+            return None
+        now = self._now()
+        with self._lock:
+            row = self._db.execute("SELECT id FROM spaces WHERE token = ? AND seen > ?",
+                                   (_hash(token), now - self.limits.keep_days * DAY)).fetchone()
+            if row is None:
+                return None
+            self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))
+            return row[0]
+
+    def count_message(self, sid: str) -> None:
+        """Counts one message of the space, or raises LimitReached."""
+        today = self._now() // DAY
+        with self._lock:
+            done = self._db.execute(
+                "UPDATE spaces SET messages = CASE WHEN day = ? THEN messages + 1 ELSE 1 END, day = ? "
+                "WHERE id = ? AND (day <> ? OR messages < ?)", (today, today, sid, today, self.limits.messages_per_day))
+            if done.rowcount != 1:
+                raise LimitReached()
+
+    def save(self, sid: str, answers: dict, stamp: Optional[str]) -> None:
+        with self._lock:
+            self._db.execute("UPDATE spaces SET answers = ?, stamp = ? WHERE id = ?",
+                             (json.dumps(answers, ensure_ascii=True), stamp, sid))
+
+    def load(self, sid: str) -> tuple:
+        """(answers or None, creation time of the draft or None)."""
+        with self._lock:
+            row = self._db.execute("SELECT answers, stamp FROM spaces WHERE id = ?", (sid,)).fetchone()
+        try:
+            return (json.loads(row[0]) if row and row[0] else None), (row[1] if row else None)
+        except ValueError:
+            return None, None
+
+    def erase(self, sid: str) -> None:
+        """Deletes the answers at once. The counts and the AI cost stay, so starting again does not reset a limit."""
+        with self._lock:
+            self._db.execute("UPDATE spaces SET answers = NULL, stamp = NULL WHERE id = ?", (sid,))
+
+    def purge(self) -> list:
+        """Deletes spaces not seen for `keep_days`; the ids deleted."""
+        cut = self._now() - self.limits.keep_days * DAY
+        with self._lock:
+            gone = [r[0] for r in self._db.execute("SELECT id FROM spaces WHERE seen <= ?", (cut,))]
+            self._db.execute("DELETE FROM spaces WHERE seen <= ?", (cut,))
+        return gone
+
+    # ----- AI spending -------------------------------------------------------------------------------------------
+    def spent(self, sid: Optional[str] = None) -> int:
+        sql, args = "SELECT COALESCE(SUM(micro_usd), 0) FROM spend", ()
+        with self._lock:
+            return self._db.execute(sql + (" WHERE space = ?" if sid else ""), (sid,) if sid else args).fetchone()[0]
+
+    def hold(self, sid: str, worst: int) -> int:
+        """Charges the most one call can cost before it is sent, so calls at the same time, or a crash, cannot pass a
+        limit. `settle` corrects it afterwards; a hold that is never settled stays charged."""
+        if type(worst) is not int or worst <= 0:
+            raise SpendRefused()
+        today = self._now() // DAY
+        with self._lock:
+            space, day, total = self._db.execute(
+                "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
+                "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
+                (sid, today)).fetchone()
+            lim = self.limits
+            if space + worst > lim.space_micro_usd or day + worst > lim.day_micro_usd or total + worst > lim.total_micro_usd:
+                raise SpendRefused()
+            return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+
+    def settle(self, hold: int, cost: int) -> None:
+        with self._lock:
+            self._db.execute("UPDATE spend SET micro_usd = ? WHERE id = ?", (cost, hold))

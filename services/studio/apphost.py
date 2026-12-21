@@ -47,7 +47,7 @@ from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .origins import origins  # noqa: E402
 from .review import owner_view  # noqa: E402
-from .talk import Talk  # noqa: E402
+from .talk import SHORT, Talk  # noqa: E402
 
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -80,6 +80,7 @@ class DiscoveryRuntime:
     model_id = "demo-deterministic"  # no model is called; the audit event requires a trace
     prompt_version = "none"
     reports_approvals = True
+    labels = LABELS
 
     def __init__(self, identity=None, ai=None):
         self.interviewer = Interviewer(load_catalog(), NamePort())
@@ -107,15 +108,16 @@ class DiscoveryRuntime:
         if OWNER not in p.role_ids:
             raise AuthFailure(403)
         lang = "ar" if ctx.locale == "ar" else "en"
-        words = LABELS[lang]
+        words = self.labels[lang]
         with self._lock:
             key = (p.tenant_id, p.subject)
             session, thread = self._sessions.get(key, (None, None))
             parts = []
             if session is None:
                 session = self.interviewer.start(uuid.uuid4().hex, lang)
-            if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
-                fresh = self.talk and not session.answers
+            fresh = self.talk and not session.answers
+            # the first message of a chat is a greeting, never an answer, unless it already tells the story
+            if thread != ctx.thread_id and not (fresh and len(ctx.user_text.split()) > SHORT):
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)

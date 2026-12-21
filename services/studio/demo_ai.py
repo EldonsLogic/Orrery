@@ -152,8 +152,8 @@ SETUP = """The AI could not be started: {why}
 Then start the demo host again, or leave out --ai to answer one question at a time."""
 
 
-def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
-    """A ready connection, or SystemExit with the steps to fix it. The check reads the model's details: it costs nothing."""
+def provider():
+    """The router's transport, or SystemExit with the steps to fix it. The check reads the model's details: it costs nothing."""
     try:
         import anthropic
     except ImportError:
@@ -163,4 +163,8 @@ def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
         client.models.retrieve(MODEL)
     except Exception as e:  # noqa: BLE001 - the type only: a message could hold request details
         raise SystemExit(SETUP.format(why=f"sign-in or connection failed ({type(e).__name__}).")) from None
-    return DemoAI(transport(client, anthropic), tenant, subject, cap_usd)
+    return transport(client, anthropic)
+
+
+def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
+    return DemoAI(provider(), tenant, subject, cap_usd)

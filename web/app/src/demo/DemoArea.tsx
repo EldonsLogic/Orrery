@@ -1,0 +1,88 @@
+'use client';
+
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
+import { AppShell } from '../components/shell/AppShell';
+import { SessionProvider } from '../components/shell/SessionProvider';
+import { LoadingMark } from '../components/marks/LoadingMark';
+import { Alert, Button } from '../ui';
+import type { SessionState } from '../lib/session';
+import { demoRestart, demoSession } from './api';
+import styles from './Demo.module.css';
+
+// What the screens read to draw themselves for an owner. It grants nothing: the service decides from the cookie alone.
+const OWNER: SessionState = {
+  status: 'ready',
+  displayName: '',
+  claims: { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 },
+  memberships: [{ tenantId: 'demo', name: '', status: 'active' }],
+};
+
+/** The line above every demo screen: made-up details only, where to get help, and Start again (asked once more first). */
+export function DemoNotice() {
+  const t = useTranslations('demo');
+  const [step, setStep] = useState<'closed' | 'ask' | 'busy' | 'error'>('closed');
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (step === 'ask') keep.current?.focus();
+  }, [step]);
+  const restart = async () => {
+    setStep('busy');
+    if (await demoRestart()) window.location.assign('/chat/');
+    else setStep('error');
+  };
+  return (
+    <div className={styles.notice}>
+      <div className={styles.words}>
+        <p>{t('notice')}</p>
+        <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
+      </div>
+      {step === 'closed' ? (
+        <Button variant="secondary" size="sm" onClick={() => setStep('ask')}>
+          {t('restart.open')}
+        </Button>
+      ) : (
+        <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
+          <p id="demo-restart" role={step === 'error' ? 'alert' : undefined}>
+            {t(step === 'error' ? 'restart.error' : 'restart.ask')}
+          </p>
+          <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void restart()}>
+            {t('restart.yes')}
+          </Button>
+          <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => setStep('closed')}>
+            {t('restart.no')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The signed-in area of the online judge demo (ADR-0140): a visitor without a session goes to the sign-in page. */
+export function DemoArea({ brand, children }: { brand: ReactNode; children: ReactNode }) {
+  const t = useTranslations('demo');
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    const abort = new AbortController();
+    void demoSession(abort.signal).then((s) => {
+      if (abort.signal.aborted) return;
+      if (s && !s.signedIn) window.location.replace('/demo/');
+      else setState(s ? 'ready' : 'error');
+    });
+    return () => abort.abort();
+  }, []);
+  if (state !== 'ready') {
+    return (
+      <main className={styles.loading}>
+        {state === 'loading' ? <LoadingMark label={t('loading')} /> : <Alert tone="danger" title={t('error')} />}
+      </main>
+    );
+  }
+  return (
+    <SessionProvider initial={OWNER}>
+      <AppShell brand={brand} demoNotice={<DemoNotice />}>
+        {children}
+      </AppShell>
+    </SessionProvider>
+  );
+}

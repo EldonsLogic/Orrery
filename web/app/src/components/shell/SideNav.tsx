@@ -9,7 +9,7 @@ import { fixtureHomes } from '../../departments/fixture';
 import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
-import { liveServices } from '../../lib/live';
+import { liveServices, onlineDemo } from '../../lib/live';
 import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
@@ -51,7 +51,13 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
-  const sections = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
+  const demo = onlineDemo();
+  // The online judge demo has three working screens and lists only those (ADR-0140).
+  const sections = demo ? [{ id: 'workspace' as const, items: [
+    { id: 'chat', label: t('chat'), href: '/chat/' },
+    { id: 'blueprint', label: t('blueprint'), href: '/blueprint/' },
+    { id: 'approval', label: t('approval'), href: '/approval/' },
+  ] as NavItem[] }] : buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [
       { id: 'chat', label: t('chat'), href: '/chat/' },
@@ -70,7 +76,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
-  const hasRecords = sections.some((s) => s.id === 'records');
+  const hasRecords = demo || sections.some((s) => (s.id as string) === 'records');
   // The plan status: the current build stage, or "Live" once every stage is done.
   const step = stageProgress(buildState);
   const live = step >= BUILD_STAGES.length;

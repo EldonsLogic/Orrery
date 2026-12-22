@@ -146,12 +146,14 @@ describe('approval page in live mode', () => {
 
   it.each(['en', 'ar'] as const)('asks for a one-time code when the host allows decisions (%s)', async (locale) => {
     vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
-    const text = await mount(locale);
+    await mount(locale);
     const m = messages[locale].ownerApproval;
-    expect(text).toContain(m.live.code);
+    expect(host!.querySelector('#oa-step-up-code')).toBeNull(); // the code is short-lived: asked for beside the send button
+    await act(async () => [...host!.querySelectorAll<HTMLButtonElement>('button')].find((b) => !b.disabled)!.click());
+    expect(host!.textContent).toContain(m.live.code);
     const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code');
     expect(field?.getAttribute('autocomplete')).toBe('one-time-code');
-    expect([...host!.querySelectorAll('button')].some((b) => !b.disabled)).toBe(true);
+    expect(field!.compareDocumentPosition([...host!.querySelectorAll('button')].at(-1)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([

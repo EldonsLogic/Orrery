@@ -97,6 +97,7 @@ class Space(DiscoveryRuntime):
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
+        self.last = ""  # Seshna's latest reply, shown when the judge comes back to the chat page
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
             try:
@@ -105,6 +106,7 @@ class Space(DiscoveryRuntime):
                 log("saved_answers_refused", space=sid[:8])
             else:
                 self._sessions[(self.tenant, SUBJECT)] = (session, saved.get("thread"))
+                self.last = saved["last"] if isinstance(saved.get("last"), str) else ""
                 if isinstance(stamp, str):
                     self._stamps[session.id] = stamp
 
@@ -113,7 +115,9 @@ class Space(DiscoveryRuntime):
         session, _ = self._sessions.get(key, (None, None))
         if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
             self._sessions[key] = (session, ctx.thread_id)
-        return super()._turn(ctx)
+        parts = super()._turn(ctx)
+        self.last = "\n\n".join(parts)
+        return parts
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):
@@ -123,7 +127,7 @@ class Space(DiscoveryRuntime):
     def _save(self) -> None:
         session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
         if session is not None:
-            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread}, self._stamps.get(session.id))
+            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last}, self._stamps.get(session.id))
 
     def stream(self, raw: bytes, language: str) -> tuple:
         """(status, headers, body) of one message. The answers are saved before the reply leaves."""
@@ -325,7 +329,10 @@ class App:
         return self._json(200, {"signedIn": True}, [("Set-Cookie", cookie)])
 
     def _session(self, env) -> tuple:
-        return self._json(200, {"signedIn": self._sid(env) is not None})
+        sid = self._sid(env)
+        if sid is None:
+            return self._json(200, {"signedIn": False})
+        return self._json(200, {"signedIn": True, "last": self.spaces.get(sid).last})
 
     def _hold(self, space: Space) -> None:
         if not space.busy.acquire(blocking=False):

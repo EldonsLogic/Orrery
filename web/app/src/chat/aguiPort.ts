@@ -17,7 +17,8 @@ export const AGENT_STREAM_PATH = '/v1/agent/stream';
 export type AguiPortOptions = {
   /** Gateway origin plus path, e.g. `${base}${AGENT_STREAM_PATH}`. The tenant comes from the token, never from here. */
   url: string;
-  getToken: () => string | Promise<string>;
+  /** Left out only for the online demo (ADR-0140): same origin, the session cookie says who asks. */
+  getToken?: () => string | Promise<string>;
   locale?: () => string;
   fetch?: typeof fetch;
   newId?: () => string;
@@ -82,20 +83,20 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
       });
       let res: Response | null = null;
       for (let attempt = 0; ; attempt++) {
-        const token = await opts.getToken();
+        const token = await opts.getToken?.();
         arm();
         res = await doFetch(opts.url, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
             accept: 'text/event-stream',
-            authorization: `Bearer ${token}`,
+            ...(opts.getToken ? { authorization: `Bearer ${token}` } : {}),
             'accept-language': opts.locale?.() ?? 'en',
           },
           body,
           signal: abort.signal,
           cache: 'no-store',
-          credentials: 'omit',
+          credentials: opts.getToken ? 'omit' : 'same-origin',
           redirect: 'error',
         });
         if (!RETRYABLE.has(res.status) || waitOf(res) !== undefined || attempt >= maxRetries) break;

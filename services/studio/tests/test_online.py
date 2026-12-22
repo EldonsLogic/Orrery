@@ -170,8 +170,11 @@ def test_answers_survive_a_restart_and_the_conversation_goes_on(make):
     assert "Saved." in a.say("yes")  # the same open page: the message is not lost
     a.say("usual settings")
     before = a.call("GET", "/v1/discovery/draft").json
+    last = a.call("GET", "/v1/demo/session").json["last"]
+    assert "Your plan is ready" in last
     a.app = make(Provider())
     assert a.call("GET", "/v1/discovery/draft").json == before  # the same plan, to the second
+    assert a.call("GET", "/v1/demo/session").json == {"signedIn": True, "last": last}
 
 
 def test_a_message_after_leaving_the_chat_page_is_read(make):
@@ -195,6 +198,7 @@ def test_start_again_deletes_the_answers_and_the_approval_but_not_the_limits(mak
     sid = a.app._sid({"HTTP_COOKIE": a.cookie})
     spent = a.app.store.spent(sid)
     assert spent > 0 and a.call("POST", "/v1/demo/restart", {}).status == 200
+    assert a.call("GET", "/v1/demo/session").json == {"signedIn": True, "last": ""}
     assert a.app.store.load(sid) == (None, None) and a.app.store.spent(sid) == spent
     assert a.call("GET", "/v1/discovery/draft").json == {"status": "incomplete"}
 

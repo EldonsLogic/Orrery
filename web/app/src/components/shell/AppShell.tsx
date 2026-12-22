@@ -23,7 +23,8 @@ import styles from './Shell.module.css';
  * Top bar, side navigation (a drawer on narrow screens), skip link and the single main landmark. Pages inside render no <main>.
  * The top bar, navigation and the phone "Ask Seshna" dock are glass chrome (styles/foundation.css); content stays solid.
  */
-export function AppShell({ children, brand, updatesPort }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort }) {
+export function AppShell({ children, brand, updatesPort, demoNotice }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort; /** Set only by the online judge demo (ADR-0140): its notice, and a top bar without the sample account. */ demoNotice?: ReactNode }) {
+  const demo = demoNotice !== undefined;
   const t = useTranslations('shell');
   const pathname = usePathname() ?? '';
   const { session, switchFailed, dismissError, retry } = useSession();
@@ -148,7 +149,7 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
   const { claims, memberships, displayName } = session;
   const noWorkspace = !memberships.some((m) => m.status === 'active');
   return (
-    <UpdatesProvider port={updatesPort} enabled={!noWorkspace}>
+    <UpdatesProvider port={updatesPort} enabled={!noWorkspace && !demo}>
       <div className={styles.root}>
         {skip}
         <header className={styles.topBar}>
@@ -164,14 +165,14 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
             <span className={styles.switcherLabel}>{t('nav.toggle')}</span>
           </button>
           {brand ? (
-            <Link href="/home/" className={styles.brand} aria-label={t('nav.home')}>
+            <Link href={demo ? '/chat/' : '/home/'} className={styles.brand} aria-label={demo ? t('nav.chat') : t('nav.home')}>
               {brand}
             </Link>
           ) : null}
-          <WorkspaceSwitcher claims={claims} memberships={memberships} />
-          <UnreadLink />
-          <LanguageSwitch />
-          <UserMenu displayName={displayName} claims={claims} />
+          {demo ? <span className={styles.demoGap} /> : <WorkspaceSwitcher claims={claims} memberships={memberships} />}
+          {demo ? null : <UnreadLink />}
+          <LanguageSwitch always={demo} />
+          {demo ? null : <UserMenu displayName={displayName} claims={claims} />}
         </header>
         <div className={styles.body}>
           <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
@@ -198,6 +199,7 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
             </div>
           </div>
           <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} inert={drawer}>
+            {demoNotice}
             {switchFailed ? (
               <Alert tone="danger" title={t('workspace.failedTitle')}>
                 <p>{t('workspace.failedBody')}</p>

@@ -524,6 +524,10 @@
   margin-inline: auto;
 }
 
+.demoGap {
+  flex: 1 1 auto;
+}
+
 .stateMain {
   display: grid;
   place-items: center;

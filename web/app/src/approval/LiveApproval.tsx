@@ -7,6 +7,7 @@ import { Alert, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
 import { PlanOrigins } from '../components/origins/PlanOrigins';
 import styles from '../components/approval/Approval.module.css';
+import { TestPhone } from '../demo/TestPhone';
 import type { LiveServices } from '../lib/live';
 import { messagePath } from './labels';
 import { fetchReview, livePort, type LiveReview } from './live';
@@ -32,56 +33,62 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   const [state, setState] = useState<LiveReview>({ status: 'loading' });
   const [code, setCode] = useState('');
   const codeRef = useRef('');
-  const { url, token } = services;
+  const { url, token, online } = services;
+  const td = useTranslations('demo');
+  const [decided, setDecided] = useState(0); // the test phone shows its next code after each decision
   const load = useCallback((signal?: AbortSignal) => {
-    void fetchReview({ url, token }, signal).then((s) => {
+    void fetchReview({ url, token, online }, signal).then((s) => {
       if (!signal?.aborted) setState(s);
     });
-  }, [url, token]);
+  }, [url, token, online]);
   useEffect(() => {
     const abort = new AbortController();
     load(abort.signal);
     return () => abort.abort();
   }, [load]);
   const port = useMemo<ApprovalPort>(() => {
-    const inner = livePort({ url, token }, () => codeRef.current);
+    const inner = livePort({ url, token, online }, () => codeRef.current);
     return {
       decide: async (req) => {
         const res = await inner.decide(req);
         codeRef.current = '';  // a code is good for one decision only
         setCode('');
+        setDecided((n) => n + 1);
         if (res.ok) load();
         return res;
       },
     };
-  }, [url, token, load]);
+  }, [url, token, online, load]);
 
-  const failed = <Alert tone="danger" title={t('title')}>{t('live.error')}</Alert>;
+  const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
   if (state.status === 'review') {
     const blocked = goLiveBlocked(state.view);
     const say = (key: string) => (t.has(messagePath(key)) ? t(messagePath(key)) : t('ui.unknownLabel'));
+    const stepUp = (
+      <>
+        {online ? <TestPhone decided={decided} /> : null}
+        <TextField
+          id="oa-step-up-code"
+          label={online ? td('phone.field') : t('live.code')}
+          hint={t('live.codeHint')}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={8}
+          dir="ltr"
+          value={code}
+          onChange={(e) => {
+            codeRef.current = e.target.value;
+            setCode(e.target.value);
+          }}
+        />
+      </>
+    );
     return (
       <Drawn fallback={failed}>
         <div className={styles.route}>
           <Alert tone="info" role="status" title={t('live.examples')} />
           {blocked ? <Alert tone="warning" role="status" title={say(blocked)} /> : null}
-          {state.view.canDecide ? (
-            <TextField
-              id="oa-step-up-code"
-              label={t('live.code')}
-              hint={t('live.codeHint')}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={8}
-              dir="ltr"
-              value={code}
-              onChange={(e) => {
-                codeRef.current = e.target.value;
-                setCode(e.target.value);
-              }}
-            />
-          ) : null}
-          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} />
+          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} stepUp={stepUp} />
         </div>
       </Drawn>
     );
@@ -89,7 +96,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   if (state.status === 'error') return failed;
   return (
     <Alert tone="info" title={t('title')}>
-      {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
+      {online && state.status === 'expired' ? td('error') : t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>
   );
 }

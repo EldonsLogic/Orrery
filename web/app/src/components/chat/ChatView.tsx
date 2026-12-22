@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
 import { createAguiPort, AGENT_STREAM_PATH } from '../../chat/aguiPort';
 import { createFixturePort } from '../../chat/fixture';
-import { demoToken, liveServices } from '../../lib/live';
+import { demoToken, liveServices, onlineDemo } from '../../lib/live';
+import { demoSession } from '../../demo/api';
 import { useSession } from '../shell/SessionProvider';
 import { ChatScreen } from './ChatScreen';
 
@@ -20,8 +21,18 @@ export function ChatView() {
   localeRef.current = locale;
   const port = useMemo(() => {
     const live = liveServices();
+    if (live?.online) return createAguiPort({ url: AGENT_STREAM_PATH, locale: () => localeRef.current });
     return live ? createAguiPort({ url: `${live.url}${AGENT_STREAM_PATH}`, getToken: () => demoToken(live), locale: () => localeRef.current }) : createFixturePort();
   }, []);
-  if (session.status !== 'ready') return null;
-  return <ChatScreen port={port} roles={session.claims.roles} />;
+  const online = onlineDemo();
+  // Online, the page opens on Seshna's latest reply, so a judge who comes back sees the question that is waiting.
+  const [opening, setOpening] = useState<string | null>(online ? null : '');
+  useEffect(() => {
+    if (!online) return;
+    const abort = new AbortController();
+    void demoSession(abort.signal).then((s) => !abort.signal.aborted && setOpening(s?.last ?? ''));
+    return () => abort.abort();
+  }, [online]);
+  if (session.status !== 'ready' || opening === null) return null;
+  return <ChatScreen port={port} roles={session.claims.roles} demo={online ? { opening } : undefined} />;
 }

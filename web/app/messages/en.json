@@ -2357,7 +2357,7 @@
       "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
-      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
       "examples": "The list of covered items and the prices are examples."
     }
   },
@@ -2883,6 +2883,50 @@
     "languages": {
       "ar": "العربية",
       "en": "English"
+    }
+  },
+  "demo": {
+    "signIn": {
+      "title": "Try Seshna",
+      "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "passcode": "Passcode",
+      "passcodeHint": "It came with the link.",
+      "submit": "Open the demo",
+      "submitting": "Opening the demo",
+      "errorTitle": "The demo did not open",
+      "error": {
+        "wrong_passcode": "That passcode is not right. Copy it again from the instructions.",
+        "too_many_tries": "Too many wrong passcodes. Wait 15 minutes, then try again.",
+        "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
+        "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      }
+    },
+    "notice": "Demo. Use made-up details only: an AI service reads your messages.",
+    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "restart": {
+      "open": "Start again",
+      "ask": "Delete your answers and plan, and start again?",
+      "yes": "Delete and start again",
+      "no": "Keep them",
+      "error": "That did not work. Wait a few seconds, then try again."
+    },
+    "loading": "Opening the demo",
+    "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
+    "chat": {
+      "title": "Tell me about the company",
+      "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
+      "example": "Use Khalid's example",
+      "exampleText": "We're Khalid Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "placeholder": "Write your message"
+    },
+    "phone": {
+      "title": "Test phone",
+      "body": "In real use, this code is only on the owner's phone. It is shown here so you can try the approval, so it does not prove who approves.",
+      "label": "Code now",
+      "next": "New code in {seconds, plural, one {# second} other {# seconds}}.",
+      "used": "This code was used.",
+      "error": "The code could not be loaded. Reload this page.",
+      "field": "Code from the test phone"
     }
   }
 }

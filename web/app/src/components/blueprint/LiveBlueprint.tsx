@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Alert } from '../../ui';
 import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
-import { demoToken, type LiveServices } from '../../lib/live';
+import { access, type LiveServices } from '../../lib/live';
 import { parseOrigins, type Origins } from '../../blueprint/origins';
 import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
@@ -21,10 +21,9 @@ const draftShape = (b: unknown): b is Blueprint =>
 export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Promise<State> {
   try {
     const res = await fetch(`${live.url}/v1/discovery/draft`, {
-      headers: { authorization: `Bearer ${await demoToken(live)}` },
+      ...(await access(live)),
       signal,
       cache: 'no-store',
-      credentials: 'omit',
       redirect: 'error',
     });
     const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown }) : null;
@@ -39,16 +38,18 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
 /** The draft the interview produced (WEB-062). Read-only: no price, gaps or decision until those services are connected. */
 export function LiveBlueprint({ services, roles, locale }: { services: LiveServices; roles: ReadonlyArray<string>; locale: string }) {
   const t = useTranslations('blueprint');
+  const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
-  const { url, token } = services;
+  const { url, token, online } = services;
   useEffect(() => {
     const abort = new AbortController();
-    void fetchDraft({ url, token }, abort.signal).then((s) => {
+    void fetchDraft({ url, token, online }, abort.signal).then((s) => {
       if (!abort.signal.aborted) setState(s);
     });
     return () => abort.abort();
-  }, [url, token]);
+  }, [url, token, online]);
 
+  const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
   if (state.status === 'draft') {
     try {
       return (
@@ -59,11 +60,12 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
         />
       );
     } catch {
-      return <Alert tone="danger" title={t('title')}>{t('live.error')}</Alert>; // a malformed draft is not shown
+      return failed; // a malformed draft is not shown
     }
   }
+  if (state.status === 'error') return failed;
   return (
-    <Alert tone={state.status === 'error' ? 'danger' : 'info'} title={t('title')}>
+    <Alert tone="info" title={t('title')}>
       {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>
   );

@@ -12,7 +12,12 @@ import { Composer } from './Composer';
 import { ActivityList, brand, MessageList, Thinking } from './Messages';
 import styles from './Chat.module.css';
 
-export type ChatScreenProps = { port: ChatPort; roles: ReadonlyArray<string> };
+export type ChatScreenProps = {
+  port: ChatPort;
+  roles: ReadonlyArray<string>;
+  /** The online judge demo: the interview only, opening on Seshna's latest reply ('' when there is none). */
+  demo?: { opening: string };
+};
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -21,8 +26,9 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
  * column (the chat measure), Seshna turns at full width with the mark, the person's turns as a pill at the end side, and
  * the composer docked at the bottom in glass.
  */
-export function ChatScreen({ port, roles }: ChatScreenProps) {
+export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   const t = useTranslations('chat');
+  const td = useTranslations('demo');
   const { state, wait, send, cancel, respond, setMode } = useChat(port);
   const running = state.run !== 'idle';
   const keys = suggestionKeys(roles);
@@ -51,7 +57,9 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
     window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
   }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey]);
 
-  const empty = state.messages.length === 0 && !running;
+  const messages = demo?.opening ? [{ id: 'opening', role: 'assistant' as const, text: demo.opening, streaming: false }, ...state.messages] : state.messages;
+  const empty = messages.length === 0 && !running;
+  const prompts = demo ? [{ key: 'example', label: td('chat.example'), text: td('chat.exampleText') }] : keys.map((k) => ({ key: k, label: t(`suggestions.${k}`), text: t(`suggestions.${k}`) }));
   return (
     <section aria-labelledby="chat-title" className={styles.page}>
       <h1 id="chat-title" className={styles.srOnly}>
@@ -61,20 +69,20 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {empty ? (
           <div className={styles.empty}>
             <Mark upper="solid" lower="solid" size={32} />
-            <h2 className={styles.emptyTitle}>{t('empty.title')}</h2>
-            <p className={styles.emptyIntro}>{t.rich('empty.intro', { brand })}</p>
+            <h2 className={styles.emptyTitle}>{demo ? td('chat.title') : t('empty.title')}</h2>
+            <p className={styles.emptyIntro}>{demo ? td('chat.intro') : t.rich('empty.intro', { brand })}</p>
             <ul className={styles.prompts} aria-label={t('empty.suggestions')}>
-              {keys.map((k) => (
-                <li key={k}>
-                  <button type="button" className={styles.prompt} onClick={() => send(t(`suggestions.${k}`))}>
-                    {t(`suggestions.${k}`)}
+              {prompts.map((p) => (
+                <li key={p.key}>
+                  <button type="button" className={styles.prompt} onClick={() => send(p.text)}>
+                    {p.label}
                   </button>
                 </li>
               ))}
             </ul>
           </div>
         ) : (
-          <MessageList messages={state.messages} />
+          <MessageList messages={messages} />
         )}
         {/* Approvals stay listed from earlier turns, so they come before the live run and its confirmation. */}
         {state.approvals.map((a) => (
@@ -99,7 +107,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
       </div>
       <div className={styles.dock}>
-        <Composer ref={input} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
+        <Composer ref={input} demo={demo !== undefined} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>
     </section>
   );

@@ -1,0 +1,329 @@
+"""WEB-062, ADR-0140: the online judge demo over WSGI. The provider is a fake: no test calls one."""
+from __future__ import annotations
+
+import io
+import json
+import threading
+from types import SimpleNamespace as NS
+
+import pytest
+
+from services.gateway.router import ProviderNotReached, ProviderResponse, TransportFailure
+from services.studio import online
+from services.studio.demo_ai import MODEL
+from services.studio.online_store import Limits, Store
+from services.studio.server import StudioConfigError
+
+ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
+STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval."
+FACTS = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", "ae", "in Dubai"),
+         ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval")]
+
+
+class Provider:
+    """Answers STORY-like messages; `fail` raises instead; `gate` holds the call open."""
+
+    def __init__(self):
+        self.calls, self.fail, self.gate, self.inside = [], None, None, threading.Event()
+
+    def __call__(self, route, request, ctx):
+        self.calls.append(request.payload["user"])
+        self.inside.set()
+        if self.gate:
+            assert self.gate.wait(10)
+        if self.fail:
+            raise self.fail
+        said = json.loads(request.payload["user"])["message"]
+        facts = [{"question": q, "value": v, "value_ar": "", "quote": w} for q, v, w in FACTS if w in said]
+        return ProviderResponse(output=json.dumps({"facts": facts, "other_requests": []}), model_id=MODEL,
+                                input_tokens=2000, output_tokens=500)
+
+
+@pytest.fixture()
+def static(tmp_path):
+    root = tmp_path / "out"
+    for page in ("demo", "chat", "blueprint", "approval", "payroll"):
+        (root / page).mkdir(parents=True)
+        (root / page / "index.html").write_text(page)
+    (root / "_next" / "static").mkdir(parents=True)
+    (root / "_next" / "static" / "a.js").write_text("1")
+    (root / "secret.txt").write_text("x")
+    (tmp_path / "outside.txt").write_text("outside")
+    return root
+
+
+@pytest.fixture()
+def make(tmp_path, static):
+    def build(send=None, limits=Limits(), db="d.sqlite"):
+        return online.App(origin=ORIGIN, passcode=PASS, store=Store(str(tmp_path / db), limits), static=static, send=send)
+    return build
+
+
+class Browser:
+    def __init__(self, app, ip="203.0.113.9"):
+        self.app, self.cookie, self.ip, self.thread = app, "", ip, "t-1"
+
+    def call(self, method, path, body=None, **env):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
+        e = {"REQUEST_METHOD": method, "PATH_INFO": path, "HTTP_HOST": "demo.example.test", "REMOTE_ADDR": self.ip,
+             "CONTENT_LENGTH": str(len(raw)), "CONTENT_TYPE": "application/json", "wsgi.input": io.BytesIO(raw),
+             "HTTP_COOKIE": self.cookie, **({"HTTP_ORIGIN": ORIGIN} if method == "POST" else {}), **env}
+        got = {}
+        out = b"".join(self.app({k: v for k, v in e.items() if v is not None},
+                                lambda s, h: got.update(status=int(s[:3]), headers=dict(h))))
+        if "Set-Cookie" in got["headers"]:
+            self.cookie = got["headers"]["Set-Cookie"].split(";")[0]
+        kind = got["headers"].get("Content-Type", "")
+        return NS(status=got["status"], headers=got["headers"], raw=out, json=json.loads(out) if "json" in kind else None)
+
+    def sign_in(self):
+        assert self.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 200
+        return self
+
+    def send(self, text, **env):
+        return self.call("POST", "/v1/agent/stream", {"threadId": self.thread, "runId": "r", "messages": [
+            {"id": "m", "role": "user", "content": text}]}, **env)
+
+    def say(self, text):
+        r = self.send(text)
+        assert r.status == 200, r.raw
+        return "".join(json.loads(line[6:]).get("delta", "") for line in r.raw.decode().splitlines() if line.startswith("data: "))
+
+    def to_plan(self):
+        self.say(STORY)
+        self.say("yes")
+        return self.say("usual settings")
+
+    def approve(self, code=None):
+        view = self.call("GET", "/v1/discovery/review").json["view"]
+        return self.call("POST", "/v1/discovery/decision", {
+            "decision": "approve", "reason": "agree", "note": "",
+            "seenBlueprintDigest": view["blueprintDigest"], "seenQuoteDigest": view["quoteDigest"],
+            "confirmations": [c["key"] for c in view["confirmations"]], "code": code or self.call("GET", "/v1/demo/phone").json["code"]})
+
+
+def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
+    b = Browser(make(Provider())).sign_in()
+    assert "Your plan is ready" in b.to_plan()
+    assert b.call("GET", "/v1/discovery/draft").json["blueprint"]["company"]["legalName"]["en"] == "Al Noor Trading"
+    assert b.approve(code="000000").status == 403
+    code = b.call("GET", "/v1/demo/phone").json["code"]
+    r = b.approve(code)
+    assert r.status == 200 and r.json["ok"] is True
+    assert b.call("GET", "/v1/demo/phone").json["code"] is None  # used once
+
+
+def test_nothing_is_served_without_signing_in(make):
+    b = Browser(make(Provider()))
+    assert b.call("GET", "/v1/demo/session").json == {"signedIn": False}
+    for method, path in (("GET", "/v1/discovery/draft"), ("GET", "/v1/discovery/review"), ("GET", "/v1/demo/phone"),
+                         ("POST", "/v1/demo/restart"), ("POST", "/v1/discovery/decision"), ("POST", "/v1/agent/stream")):
+        assert b.call(method, path, {} if method == "POST" else None).status == 401, path
+    b.cookie = f"{online.COOKIE}={'x' * 43}"
+    assert b.call("GET", "/v1/discovery/draft").status == 401
+
+
+def test_the_cookie_is_locked_down_and_a_second_sign_in_keeps_the_space(make):
+    app = make()
+    b = Browser(app)
+    r = b.call("POST", "/v1/demo/sign-in", {"passcode": f" {PASS} "})
+    cookie = r.headers["Set-Cookie"]
+    assert cookie.startswith("__Host-") and all(x in cookie for x in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/;"))
+    assert "Set-Cookie" not in b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).headers
+
+
+def test_wrong_passcodes_are_limited_per_address(make):
+    app = make()
+    b = Browser(app)
+    for bad in [None, 5, "", "x" * 500, *["wrong"] * (online.TRIES - 4)]:
+        assert b.call("POST", "/v1/demo/sign-in", {"passcode": bad}).status == 403
+    r = b.call("POST", "/v1/demo/sign-in", {"passcode": PASS})
+    assert r.status == 429 and int(r.headers["Retry-After"]) > 0
+    Browser(app, "203.0.113.10").sign_in()
+
+
+def test_two_judges_never_see_each_other(make):
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    a.to_plan()
+    assert b.call("GET", "/v1/discovery/draft").json == {"status": "incomplete"}
+    b.thread = a.thread  # the same thread id in another space is another conversation
+    assert "Al Noor" not in b.say("hello")
+    b.to_plan()
+    assert a.approve().status == 200
+    states = [x.call("GET", "/v1/discovery/review").json["view"]["history"] for x in (a, b)]
+    assert states[0] and not states[1]
+
+
+def test_a_code_from_another_space_approves_nothing(make):
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    a.to_plan()
+    assert a.approve(b.call("GET", "/v1/demo/phone").json["code"]).status == 403
+
+
+def test_answers_survive_a_restart_and_the_conversation_goes_on(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say(STORY)
+    a.app.store.close()
+    a.app = make(Provider())
+    assert "Saved." in a.say("yes")  # the same open page: the message is not lost
+    a.say("usual settings")
+    before = a.call("GET", "/v1/discovery/draft").json
+    a.app = make(Provider())
+    assert a.call("GET", "/v1/discovery/draft").json == before  # the same plan, to the second
+
+
+def test_a_message_after_leaving_the_chat_page_is_read(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say(STORY)
+    a.thread = "t-2"
+    assert "Saved." in a.say("yes")
+
+
+def test_damaged_saved_answers_start_a_new_interview(make):
+    a = Browser(make(Provider())).sign_in()
+    sid = a.app._sid({"HTTP_COOKIE": a.cookie})
+    a.app.store.save(sid, {"session": {"id": "x", "language": "en", "state": "asking", "answers": {"nope": 1}}}, None)
+    assert "in your own words" in a.say("hello")
+
+
+def test_start_again_deletes_the_answers_and_the_approval_but_not_the_limits(make):
+    a = Browser(make(Provider())).sign_in()
+    a.to_plan()
+    a.approve()
+    sid = a.app._sid({"HTTP_COOKIE": a.cookie})
+    spent = a.app.store.spent(sid)
+    assert spent > 0 and a.call("POST", "/v1/demo/restart", {}).status == 200
+    assert a.app.store.load(sid) == (None, None) and a.app.store.spent(sid) == spent
+    assert a.call("GET", "/v1/discovery/draft").json == {"status": "incomplete"}
+
+
+def test_one_judges_slow_message_does_not_hold_up_another(make):
+    slow = Provider()
+    app = make(slow)
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    slow.gate = threading.Event()
+    got = []
+    t = threading.Thread(target=lambda: got.append(a.say(STORY)))
+    t.start()
+    assert slow.inside.wait(10)
+    assert "in your own words" in b.say("hello")
+    assert a.send("again").status == 429 and a.call("POST", "/v1/demo/restart", {}).status == 429
+    slow.gate.set()
+    t.join(10)
+    assert "Al Noor Trading" in got[0]
+
+
+@pytest.mark.parametrize("limits", [Limits(space_micro_usd=1), Limits(day_micro_usd=1), Limits(total_micro_usd=1)])
+def test_at_a_spending_limit_the_provider_is_not_called_and_the_interview_goes_on(make, limits):
+    p = Provider()
+    b = Browser(make(p, limits)).sign_in()
+    b.say("hello")
+    reply = b.say(STORY)
+    assert p.calls == [] and "one question at a time" in reply and "1/34" in reply
+
+
+def test_a_failed_call_stays_charged_unless_the_provider_was_never_reached(make):
+    p = Provider()
+    b = Browser(make(p)).sign_in()
+    p.fail = ProviderNotReached("rate limited")
+    b.say(STORY)
+    assert b.app.store.spent() == 0
+    p.fail = TransportFailure("cut off")
+    b.say(STORY)
+    assert b.app.store.spent() > 100_000
+
+
+def test_a_normal_call_is_charged_what_it_cost(make):
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    assert b.app.store.spent() == 2000 * 4 + 500 * 20
+
+
+def test_without_an_ai_the_interview_still_works(make):
+    b = Browser(make()).sign_in()
+    b.say("hello")
+    assert "1/34" in b.say(STORY)
+    assert "2/34" in b.say("Al Noor Trading")
+
+
+def test_message_limits(make):
+    b = Browser(make(Provider(), Limits(messages_per_day=1))).sign_in()
+    assert b.send("x" * 2001).status == 413
+    b.say("hello")
+    r = b.send("again")
+    assert r.status == 429 and r.json["error"]["code"] == "daily_limit"
+
+
+def test_a_full_day_opens_no_more_spaces(make):
+    app = make(limits=Limits(new_spaces_per_day=1))
+    Browser(app).sign_in()
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 503
+
+
+def test_other_origins_and_hosts_are_refused(make):
+    b = Browser(make(Provider())).sign_in()
+    for origin in (None, "null", "https://evil.test", ORIGIN + ".evil.test"):
+        assert b.send("hello", HTTP_ORIGIN=origin).status == 403
+        assert b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}, HTTP_ORIGIN=origin).status == 403
+    assert b.call("GET", "/v1/demo/phone", HTTP_SEC_FETCH_SITE="cross-site").status == 403
+    assert b.call("GET", "/v1/demo/phone", HTTP_ORIGIN="https://evil.test").status == 403
+    assert b.call("GET", "/chat/", HTTP_HOST="evil.test").status == 421
+    assert "Access-Control-Allow-Origin" not in b.call("GET", "/v1/demo/session").headers
+
+
+def test_only_the_demo_pages_are_served(make):
+    b = Browser(make())
+    for page in online.PAGES:
+        r = b.call("GET", f"/{page}/")
+        assert r.status == 200 and r.raw == page.encode() and "default-src 'self'" in r.headers["Content-Security-Policy"]
+    assert b.call("GET", "/_next/static/a.js").status == 200
+    assert b.call("GET", "/chat").headers["Location"] == "/chat/"
+    for path in ("/", "/payroll/", "/secret.txt", "/login/", "/demo/../payroll/", "/demo/../../outside.txt", "//evil.test/"):
+        r = b.call("GET", path)
+        assert (r.status, r.headers.get("Location")) == (302, "/demo/"), path
+    for path in ("/_next/../secret.txt", "/_next/../../outside.txt", "/_next/none.js"):
+        assert b.call("GET", path).status in (302, 404) and b"x" != b.call("GET", path).raw
+    assert b.call("POST", "/chat/", {}).status == 405
+
+
+def test_the_engine_name_never_leaves(make, monkeypatch):
+    b = Browser(make(Provider())).sign_in()
+    monkeypatch.setattr(online.Space, "draft", lambda self, p: {"status": "ERPNext"})
+    r = b.call("GET", "/v1/discovery/draft")
+    assert r.status == 500 and b"ERPNext" not in r.raw
+    monkeypatch.setattr(online.Space, "stream", lambda self, raw, lang: (200, (), b"data: Frappe"))
+    assert b.send("hello").status == 500
+
+
+def test_logs_hold_no_words_codes_or_secrets(make, capfd):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    b.approve()
+    b.call("POST", "/v1/demo/sign-in", {"passcode": "guess-secret"})
+    err = capfd.readouterr().err
+    assert '"event": "message"' in err and '"event": "decision"' in err
+    for secret in ("Al Noor", "75,000", "75000", PASS, "guess-secret", b.cookie.split("=")[1]):
+        assert secret not in err
+
+
+def test_an_ended_phone_session_is_rebuilt(make, monkeypatch):
+    from services.studio.apphost import SessionExpired
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    first = b.app.spaces.get(b.app._sid({"HTTP_COOKIE": b.cookie}))
+    monkeypatch.setattr(first, "_session", lambda: (_ for _ in ()).throw(SessionExpired()))
+    assert b.call("GET", "/v1/discovery/review").json["status"] == "review"
+    assert b.approve().status == 200
+
+
+def test_unsafe_settings_stop_the_host(static):
+    ok = dict(origin=ORIGIN, passcode=PASS, store=Store(":memory:"), static=static)
+    for bad in ({"origin": "http://demo.example.test"}, {"origin": ORIGIN + "/x"}, {"passcode": "short"}, {"static": static / "chat"}):
+        with pytest.raises(StudioConfigError):
+            online.App(**{**ok, **bad})
+
+
+def test_health_works_under_any_host_name(make):
+    assert Browser(make()).call("GET", "/healthz", HTTP_HOST="10.0.0.1").json == {"ok": True}

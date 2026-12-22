@@ -1,0 +1,450 @@
+"""The online copy of the interview demo for championship judges (WEB-062, ADR-0140). Made-up data only.
+
+A WSGI app: `gunicorn --workers 1 --threads 16 "services.studio.online:create_app()"`. One process only, because the
+approvals live in memory. Judges share one passcode; each browser gets its own space with its own interview, approval,
+test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
+
+Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_DB, DEMO_STATIC, ANTHROPIC_API_KEY (without it the interview
+asks one question at a time) and DEMO_IP_HEADER (the header in which the host's proxy puts the client address)."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import mimetypes
+import os
+import secrets
+import sys
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import _paths as P
+from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
+from .demo_ai import RATE, DemoAI, transport
+from .demo_phone import TestPhone
+from .online_store import DAY, Limits, LimitReached, SpendRefused, Store
+from .server import ENGINE_NAME, StudioConfigError
+
+from agui.audit import Auditor  # noqa: E402  (apphost put services/operate on the path)
+from agui.core import Dependencies, handle_request  # noqa: E402
+from agui.errors import InputRejected  # noqa: E402
+from agui.ports import Principal  # noqa: E402
+from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
+from interview.session import Session, SessionInvalid  # noqa: E402
+
+from services.gateway.pricing import compute_call_cost  # noqa: E402
+from services.gateway.router import ProviderNotReached  # noqa: E402
+
+COOKIE = "__Host-seshna-demo"
+MIN_PASSCODE, MAX_MESSAGE = 20, 2000
+PAGES = ("demo", "chat", "blueprint", "approval")
+ASSET_DIRS = ("_next", "icons", "fonts", "brand")
+MAX_RUNTIMES = 200
+TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes
+FRAMING = 1000  # tokens the provider adds around our text
+ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
+WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in LABELS}
+
+
+def log(event: str, **fields) -> None:
+    """Event names, counts and error types only: never a message, name, code, cookie or passcode."""
+    print(json.dumps({"t": int(time.time()), "event": event, **fields}), file=sys.stderr, flush=True)
+
+
+def ledger(store: Store, sid: str, send):
+    """The provider transport behind the stored spending limits: the worst case is charged before the call."""
+    def call(route, request, ctx):
+        size = len(json.dumps(request.payload, ensure_ascii=False).encode("utf-8")) + FRAMING  # a token is a byte or more
+        worst = compute_call_cost(RATE, input_tokens=size, output_tokens=request.max_output_tokens).cost_micro_usd
+        try:
+            hold = store.hold(sid, worst)
+        except SpendRefused:
+            log("ai_limit", space=sid[:8])
+            raise ProviderNotReached("spending limit") from None
+        try:
+            r = send(route, request, ctx)
+        except ProviderNotReached:
+            store.settle(hold, 0)
+            raise
+        store.settle(hold, compute_call_cost(RATE, input_tokens=r.input_tokens, output_tokens=r.output_tokens,
+                                             cached_tokens=r.cached_tokens).cost_micro_usd)
+        return r  # any other failure leaves the worst case charged
+    return call
+
+
+class _NoAI:
+    model_id, prompt_version = "none", "none"
+
+    def extract(self, request):
+        raise RuntimeError("no AI connection")
+
+
+class Space(DiscoveryRuntime):
+    """One judge's interview, plan, approval and test phone. Built from the stored answers after a restart."""
+
+    labels = WORDS
+
+    def __init__(self, store: Store, sid: str, send):
+        self.sid, self.store, self.tenant = sid, store, f"tnt_demo_{sid}"
+        self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
+        ai = DemoAI(ledger(store, sid, send), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        super().__init__(TestPhone(self.tenant, SUBJECT), ai)
+        self.busy = threading.Lock()  # one message, decision or restart at a time
+        self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
+        self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
+                                 resolve_tenant=lambda _host: self.tenant)
+        saved, stamp = store.load(sid)
+        if isinstance(saved, dict):
+            try:
+                session = Session.from_dict(saved.get("session"), self.interviewer.catalog)
+            except (SessionInvalid, ValueError, TypeError, AttributeError):
+                log("saved_answers_refused", space=sid[:8])
+            else:
+                self._sessions[(self.tenant, SUBJECT)] = (session, saved.get("thread"))
+                if isinstance(stamp, str):
+                    self._stamps[session.id] = stamp
+
+    def _turn(self, ctx) -> list:
+        key = (self.tenant, SUBJECT)
+        session, _ = self._sessions.get(key, (None, None))
+        if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
+            self._sessions[key] = (session, ctx.thread_id)
+        return super()._turn(ctx)
+
+    def verify(self, token, tenant_id):
+        if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):
+            raise PermissionError("invalid token")
+        return self.principal
+
+    def _save(self) -> None:
+        session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
+        if session is not None:
+            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread}, self._stamps.get(session.id))
+
+    def stream(self, raw: bytes, language: str) -> tuple:
+        """(status, headers, body) of one message. The answers are saved before the reply leaves."""
+        res = handle_request(self.deps, method="POST", body=raw, host="space",
+                             headers={"authorization": f"Bearer {self._token}", "accept-language": language})
+        body = b"".join(res.body)
+        self._save()
+        return res.status, res.headers, body
+
+
+class Spaces:
+    def __init__(self, store: Store, send):
+        self.store, self._send = store, send
+        self._open: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, sid: str) -> Space:
+        with self._lock:
+            space = self._open.pop(sid, None) or Space(self.store, sid, self._send)
+            self._open[sid] = space
+            for old in list(self._open)[:-MAX_RUNTIMES]:
+                if not self._open[old].busy.locked():
+                    del self._open[old]
+            return space
+
+    def drop(self, sid: str) -> None:
+        with self._lock:
+            self._open.pop(sid, None)
+
+
+class Tries:
+    """Wrong passcodes per client address."""
+
+    def __init__(self, clock=time.time):
+        self._clock, self._seen, self._lock = clock, OrderedDict(), threading.Lock()
+
+    def blocked(self, source: str) -> bool:
+        with self._lock:
+            count, since = self._seen.get(source, (0, 0))
+            return count >= TRIES and self._clock() - since < TRY_WINDOW
+
+    def failed(self, source: str) -> None:
+        with self._lock:
+            count, since = self._seen.pop(source, (0, self._clock()))
+            if self._clock() - since >= TRY_WINDOW:
+                count, since = 0, self._clock()
+            self._seen[source] = (count + 1, since)
+            while len(self._seen) > 10_000:
+                self._seen.popitem(last=False)
+
+
+class Refused(Exception):
+    def __init__(self, status: int, code: str, retry_after: int = 0):
+        super().__init__(code)
+        self.status, self.code, self.retry_after = status, code, retry_after
+
+
+REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+           404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 413: "Content Too Large",
+           421: "Misdirected Request", 429: "Too Many Requests", 500: "Internal Server Error",
+           503: "Service Unavailable"}
+
+
+class App:
+    def __init__(self, *, origin: str, passcode: str, store: Store, static: Path, send=None, ip_header: str = "",
+                 clock=time.time):
+        url = urlsplit(origin)
+        local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
+        if not (url.scheme == "https" or local) or not url.netloc or origin != f"{url.scheme}://{url.netloc}":
+            raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
+        if len(passcode) < MIN_PASSCODE:
+            raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
+        self.origin, self.host = origin, url.netloc
+        self._passcode = hashlib.sha256(passcode.encode("utf-8")).digest()
+        self.store, self.static = store, Path(static).resolve()
+        if not (self.static / "demo" / "index.html").is_file():
+            raise StudioConfigError("DEMO_STATIC has no demo page: build the screens first")
+        self.spaces, self.tries, self._clock = Spaces(store, send), Tries(clock), clock
+        self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
+        self._purged = 0.0
+        self._csp = page_policy()
+
+    # ----- WSGI --------------------------------------------------------------------------------------------------
+    def __call__(self, env, start_response):
+        try:
+            status, headers, body = self._route(env)
+        except Refused as r:
+            status, headers, body = self._json(r.status, {"error": {"code": r.code}})
+            if r.retry_after:
+                headers.append(("Retry-After", str(r.retry_after)))
+        except Exception as exc:  # fail closed, no detail on the wire
+            log("error", type=type(exc).__name__)
+            status, headers, body = self._json(500, {"error": {"code": "internal_error"}})
+        headers += [("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
+                    ("Referrer-Policy", "no-referrer"), ("X-Robots-Tag", "noindex, nofollow"),
+                    ("Strict-Transport-Security", "max-age=31536000")]
+        start_response(f"{status} {REASONS.get(status, 'Error')}", headers)
+        return [b"" if env.get("REQUEST_METHOD") == "HEAD" else body]
+
+    def _json(self, status: int, payload: dict, extra=()) -> tuple:
+        text = json.dumps(payload, ensure_ascii=True, allow_nan=False)
+        if ENGINE_NAME.search(text):  # fail closed: the engine is invisible (ADR-0016)
+            log("engine_name_blocked")
+            status, text = 500, '{"error": {"code": "internal_error"}}'
+        return status, [("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store"), *extra], \
+            text.encode("ascii")
+
+    def _route(self, env) -> tuple:
+        method, path = env.get("REQUEST_METHOD", ""), env.get("PATH_INFO") or "/"
+        self._purge()
+        if path == "/healthz":  # the platform asks by its own host name
+            self.store.spent()
+            return self._json(200, {"ok": True})
+        if env.get("HTTP_HOST") != self.host:
+            raise Refused(421, "invalid_request")
+        if not path.startswith("/v1/"):
+            if method not in ("GET", "HEAD"):
+                raise Refused(405, "invalid_request")
+            return self._page(path)
+        route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
+                 ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
+                 ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
+                 ("GET", "/v1/discovery/draft"): self._draft, ("GET", "/v1/discovery/review"): self._review,
+                 }.get((method, path))
+        if route is None:
+            raise Refused(404, "not_found")
+        # another site's page can neither send a request here nor learn anything from one
+        if env.get("HTTP_ORIGIN", self.origin if method == "GET" else None) != self.origin \
+                or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin":
+            raise Refused(403, "forbidden")
+        return route(env)
+
+    def _purge(self) -> None:
+        now = self._clock()
+        if now - self._purged >= 3600:
+            self._purged = now
+            for sid in self.store.purge():
+                self.spaces.drop(sid)
+
+    # ----- request parts -----------------------------------------------------------------------------------------
+    @staticmethod
+    def _body(env) -> bytes:
+        length = (env.get("CONTENT_LENGTH") or "").strip()
+        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
+            raise Refused(413, "invalid_request")
+        return env["wsgi.input"].read(int(length))
+
+    def _object(self, env) -> dict:
+        if (env.get("CONTENT_TYPE") or "").split(";")[0].strip().lower() != "application/json":
+            raise Refused(400, "invalid_request")
+        try:
+            body = json.loads(self._body(env))
+        except (ValueError, RecursionError):
+            body = None
+        if type(body) is not dict:
+            raise Refused(400, "invalid_request")
+        return body
+
+    def _sid(self, env):
+        found = [v for k, _, v in (c.strip().partition("=") for c in env.get("HTTP_COOKIE", "").split(";")) if k == COOKIE]
+        return self.store.space_of(found[0]) if len(found) == 1 else None
+
+    def _space(self, env) -> Space:
+        sid = self._sid(env)
+        if sid is None:
+            raise Refused(401, "signed_out")
+        return self.spaces.get(sid)
+
+    def _source(self, env) -> str:
+        for raw in (env.get(self._ip_key, "") if self._ip_key else "", env.get("REMOTE_ADDR", "")):
+            try:
+                ip = ipaddress.ip_address(raw.strip())
+            except ValueError:
+                continue
+            return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else str(ip)
+        return "unknown"
+
+    # ----- routes ------------------------------------------------------------------------------------------------
+    def _sign_in(self, env) -> tuple:
+        source = self._source(env)
+        if self.tries.blocked(source):
+            raise Refused(429, "too_many_tries", TRY_WINDOW)
+        given = self._object(env).get("passcode")
+        good = type(given) is str and len(given) <= 200 and hmac.compare_digest(
+            hashlib.sha256(given.strip().encode("utf-8", "surrogatepass")).digest(), self._passcode)
+        if not good:
+            self.tries.failed(source)
+            log("sign_in_refused")
+            raise Refused(403, "wrong_passcode")
+        if self._sid(env):
+            return self._json(200, {"signedIn": True})
+        try:
+            sid, token = self.store.open_space()
+        except LimitReached:
+            log("space_limit")
+            raise Refused(503, "full_today") from None
+        log("space_opened", space=sid[:8])
+        cookie = f"{COOKIE}={token}; Path=/; Max-Age={self.store.limits.keep_days * DAY}; Secure; HttpOnly; SameSite=Strict"
+        return self._json(200, {"signedIn": True}, [("Set-Cookie", cookie)])
+
+    def _session(self, env) -> tuple:
+        return self._json(200, {"signedIn": self._sid(env) is not None})
+
+    def _hold(self, space: Space) -> None:
+        if not space.busy.acquire(blocking=False):
+            raise Refused(429, "busy", 2)
+
+    def _stream(self, env) -> tuple:
+        space, raw = self._space(env), self._body(env)
+        try:
+            text = parse_run_input(raw).user_text
+        except InputRejected as exc:
+            raise Refused(exc.status, "invalid_request") from None
+        if len(text) > MAX_MESSAGE:
+            raise Refused(413, "message_too_long")
+        self._hold(space)
+        try:
+            try:
+                self.store.count_message(space.sid)
+            except LimitReached:
+                log("message_limit", space=space.sid[:8])
+                raise Refused(429, "daily_limit", 300) from None
+            began, cost = time.monotonic(), self.store.spent(space.sid)
+            status, headers, body = space.stream(raw, env.get("HTTP_ACCEPT_LANGUAGE", ""))
+            log("message", space=space.sid[:8], status=status, ms=round((time.monotonic() - began) * 1000),
+                micro_usd=self.store.spent(space.sid) - cost)
+        finally:
+            space.busy.release()
+        if ENGINE_NAME.search(body.decode("utf-8", "replace")):
+            log("engine_name_blocked")
+            raise Refused(500, "internal_error")
+        return status, [(k.title(), v) for k, v in headers if k.lower() != "cache-control"] + [("Cache-Control", "no-store")], body
+
+    def _fresh(self, env, call):
+        """`call(space)`. When the test phone's session has ended, the space is rebuilt once from its stored answers."""
+        space = self._space(env)
+        try:
+            return call(space)
+        except SessionExpired:
+            self.spaces.drop(space.sid)
+            return call(self._space(env))
+
+    def _draft(self, env) -> tuple:
+        space = self._space(env)
+        return self._json(200, space.draft(space.principal))
+
+    def _review(self, env) -> tuple:
+        return self._json(200, self._fresh(env, lambda s: s.review(s.principal)))
+
+    def _phone(self, env) -> tuple:
+        return self._json(200, self._space(env).identity.code())
+
+    def _decision(self, env) -> tuple:
+        self._space(env)  # signed in before the body is read
+        body = self._object(env)
+
+        def decide(space):
+            self._hold(space)
+            try:
+                status, payload = space.decision(space.principal, body)
+            finally:
+                space.busy.release()
+            log("decision", space=space.sid[:8], status=status)
+            return status, payload
+        return self._json(*self._fresh(env, decide))
+
+    def _restart(self, env) -> tuple:
+        space = self._space(env)
+        self._hold(space)
+        try:
+            self.store.erase(space.sid)
+            self.spaces.drop(space.sid)
+        finally:
+            space.busy.release()
+        log("restarted", space=space.sid[:8])
+        return self._json(200, {"ok": True})
+
+    # ----- the screens -------------------------------------------------------------------------------------------
+    def _page(self, path: str) -> tuple:
+        parts = path.split("/")[1:]
+        top = parts[0]
+        inside = top in PAGES or (top in ASSET_DIRS and len(parts) > 1) or path == "/manifest.webmanifest"
+        if inside and not any(p in (".", "..") or "\\" in p or "\0" in p or p.startswith(".") for p in parts):
+            if path.endswith("/") or "." not in parts[-1]:
+                if not path.endswith("/"):
+                    return 302, [("Location", path + "/"), ("Cache-Control", "no-store")], b""
+                parts = [*parts[:-1], "index.html"]
+            file = self.static.joinpath(*parts).resolve()
+            if file.is_relative_to(self.static) and file.is_file():
+                kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+                if kind.startswith("text/") or kind == "application/javascript":
+                    kind += "; charset=utf-8"
+                keep = "public, max-age=31536000, immutable" if path.startswith("/_next/static/") else "no-cache"
+                return 200, [("Content-Type", kind), ("Cache-Control", keep), ("Content-Security-Policy", self._csp),
+                             ("X-Frame-Options", "DENY")], file.read_bytes()
+            if top not in PAGES:
+                raise Refused(404, "not_found")
+        return 302, [("Location", "/demo/"), ("Cache-Control", "no-store")], b""
+
+
+def page_policy() -> str:
+    """The Content-Security-Policy the screens already ship with (web/app/vercel.json), so the two cannot drift."""
+    rules = json.loads((P.REPO / "web" / "app" / "vercel.json").read_text(encoding="utf-8"))["headers"]
+    found = [h["value"] for r in rules if "fonts.googleapis" not in json.dumps(r) for h in r["headers"]
+             if h["key"] == "Content-Security-Policy"]
+    if len(found) != 1:
+        raise StudioConfigError("one page policy expected in web/app/vercel.json")
+    return found[0]
+
+
+def create_app() -> App:
+    env = os.environ
+    missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
+    if missing:
+        raise StudioConfigError("missing settings: " + ", ".join(missing))
+    send = None
+    if env.get("ANTHROPIC_API_KEY"):
+        import anthropic  # only with a key: the interview also runs without the AI library
+        from .demo_ai import TIMEOUT_S
+        send = transport(anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S), anthropic)
+    app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], store=Store(env["DEMO_DB"], Limits()),
+              static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""))
+    log("started", ai=send is not None, ip_header=bool(env.get("DEMO_IP_HEADER")))
+    return app

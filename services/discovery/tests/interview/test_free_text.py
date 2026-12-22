@@ -206,3 +206,18 @@ def test_a_choice_is_read_from_whole_words_only(iv):
     unit = iv.catalog.get("q_default_unit")
     assert parse_deterministic(unit, "by cartons") == {"q_default_unit": "carton"} == parse_deterministic(unit, "بالكرتون")
     assert _kept(iv, "We're a wholesaler in Cairo", ("q_country", "eg", "a wholesaler in Cairo")) == {"q_country": "eg"}
+
+
+def test_a_finished_interview_with_usual_settings_loads_again():
+    catalog = load_catalog()
+    iv = Interviewer(catalog, None)
+    s = iv.start("s", "en")
+    iv.use_defaults(s)
+    assert s.answers["q_vat_filing"]["values"] == {"q_vat_filing": "country_pack"}
+    row = json.loads(json.dumps(s.to_dict()))
+    assert Session.from_dict(row, catalog).to_dict() == s.to_dict()
+    for change in ({"status": "confirmed"}, {"source": "owner"}, {"values": {"q_vat_filing": "other"}}):
+        bad = json.loads(json.dumps(row))
+        bad["answers"]["q_vat_filing"].update(change)  # the marker stays refused as a typed answer
+        with pytest.raises(ValueError):
+            Session.from_dict(bad, catalog)

@@ -1,0 +1,10 @@
+{
+  "en": {
+    "done": "Your plan is ready. Open Blueprint in the menu to read it, then Owner approval to approve it.",
+    "incomplete": "The plan is missing some answers. Press Start again and describe the business once more."
+  },
+  "ar": {
+    "done": "خطتك جاهزة. افتح «المخطط» من القائمة لقراءتها، ثم «اعتماد المالك» لاعتمادها.",
+    "incomplete": "تنقص الخطة بعض الإجابات. اضغط «ابدأ من جديد» وصف الشركة مرة أخرى."
+  }
+}

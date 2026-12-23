@@ -6,7 +6,7 @@ Seshna is a working model of your business that you can run forward. The brand m
 
 - **Idea.** A precise, living model of the business: built from vetted parts, tested on a full month, then run and improved through conversation.
 - **Promise.** An ERP that fits how you already work, proven before go-live, in Arabic or English.
-- **Audience.** Owners of businesses with 10 to 200 staff in Saudi Arabia, the UAE, Egypt and Qatar (ADR-0024). Time-poor, distrust slow, complicated or generic software, care about ZATCA compliance, accuracy and control.
+- **Audience.** Owners of businesses with 10 to 200 staff, in any sector, in Saudi Arabia, the UAE, Egypt and Qatar (ADR-0024). Time-poor, distrust slow, complicated or generic software, care about ZATCA compliance, accuracy and control.
 - **Personality.** Direct, confident, exact. Never hyped, cute or technical for show.
 
 | | Corporate ERP (SAP, Oracle, Odoo) | Cheap accounting apps | Seshna |

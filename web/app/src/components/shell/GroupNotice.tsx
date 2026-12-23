@@ -14,11 +14,11 @@ export function GroupNotice() {
   const t = useTranslations('shell.group');
   const page = demoPageOf(usePathname() ?? '');
   if (!page?.group || page.group === 'plan') return null;
-  const console = page.path === 'console';
+  const staff = page.path === 'console';
   return (
     <p className={styles.groupNotice}>
-      <span>{t(`notice.${console ? 'console' : page.group}`)}</span>
-      {console ? (
+      <span>{t(`notice.${staff ? 'console' : page.group}`)}</span>
+      {staff ? (
         <Link href="/chat/" className={styles.groupBack}>
           {t('back')}
         </Link>

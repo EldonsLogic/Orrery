@@ -58,8 +58,8 @@ export function DemoNotice() {
   );
 }
 
-/** The signed-in area of the online judge demo (ADR-0141): a visitor without a session goes to the sign-in page. */
-export function DemoArea({ brand, children }: { brand: ReactNode; children: ReactNode }) {
+/** Shows what is inside only to a signed-in visitor (ADR-0141); a visitor without a session goes to the sign-in page. */
+export function DemoGate({ children }: { children: ReactNode }) {
   const t = useTranslations('demo');
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   useEffect(() => {
@@ -71,18 +71,23 @@ export function DemoArea({ brand, children }: { brand: ReactNode; children: Reac
     });
     return () => abort.abort();
   }, []);
-  if (state !== 'ready') {
-    return (
-      <main className={styles.loading}>
-        {state === 'loading' ? <LoadingMark label={t('loading')} /> : <Alert tone="danger" title={t('error')} />}
-      </main>
-    );
-  }
+  if (state === 'ready') return children;
   return (
-    <SessionProvider initial={OWNER}>
-      <AppShell brand={brand} demoNotice={<DemoNotice />}>
-        {children}
-      </AppShell>
-    </SessionProvider>
+    <main className={styles.loading}>
+      {state === 'loading' ? <LoadingMark label={t('loading')} /> : <Alert tone="danger" title={t('error')} />}
+    </main>
+  );
+}
+
+/** The product's own screens inside the online judge demo, with its notice. */
+export function DemoArea({ brand, children }: { brand: ReactNode; children: ReactNode }) {
+  return (
+    <DemoGate>
+      <SessionProvider initial={OWNER}>
+        <AppShell brand={brand} demoNotice={<DemoNotice />}>
+          {children}
+        </AppShell>
+      </SessionProvider>
+    </DemoGate>
   );
 }

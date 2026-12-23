@@ -68,6 +68,8 @@ After the approval, `POST /v1/discovery/try` says who must approve a sales order
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
 
+**Practice company (`practice/`).** `practise(blueprint, month)` builds an approved plan on the in-memory stand-in and runs a made-up month (`services/datasets/plan_month.py`) through the plan's own tool list with the real simulator. It returns the build steps by kind, the checks, what was left out, the month's figures and what waits for a person. `release(blueprint, month, approved_ids)` gives the same month with exactly those items released. Code only: no AI, network, clock, file write or environment switch, and no team review, go-live or build state. It is no evidence about a real system, and every part of the output says so (`standIn`, `realSystemBuilt`). Each call makes its own objects and keeps nothing. A plan or month it can't use raises `PracticeError`; show `body()`, log `where`.
+
 ### The container
 
 `docker build -f services/studio/Dockerfile .` from the repo root builds the screens and the service into one image. The host builds it from the repo; no secret goes into the build. It listens on `PORT` (8080 unless the host sets it), runs without root and keeps its database at `/data/demo.sqlite`, so mount a disk at `/data` that user 10001 may write to. One instance only.

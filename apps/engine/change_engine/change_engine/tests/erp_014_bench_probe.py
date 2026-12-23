@@ -116,6 +116,8 @@ def _invoice(fr, c, case, lines):
         "doctype": "Sales Invoice", "company": case["company"], "customer": c["customer"], "currency": c["currency"],
         "selling_price_list": c["price_list"], "posting_date": "2026-02-10", "set_posting_time": 1,
         "posting_time": "10:00:00", "ignore_pricing_rule": 1, "update_stock": 0, "items": rows,
+        "custom_uae_supply_date": "2026-02-10", "custom_uae_reverse_charge": "No",  # CMP-046: asked at posting (UAE)
+        "custom_uae_implementing_state_supply": "No",
         **({"apply_discount_on": "Net Total", "additional_discount_percentage": pct} if pct else {}),
         "taxes": [{"charge_type": "On Net Total", "account_head": c["vat_account"], "rate": c["vat"],
                    "description": f"VAT {c['vat']}%"}],

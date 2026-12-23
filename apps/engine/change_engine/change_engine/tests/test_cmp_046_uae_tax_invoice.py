@@ -741,7 +741,7 @@ class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ routing the installed print
-_STATED = {"custom_supply_date": "2026-12-08", "custom_buyer_vat_registered": "Yes",
+_STATED = {"custom_uae_supply_date": "2026-12-08", "custom_uae_buyer_vat_registered": "Yes",
            "custom_uae_reverse_charge": "No", "custom_uae_raised_by_buyer": "No",
            "custom_uae_agent_supply": "No", "custom_uae_implementing_state_supply": "No"}
 
@@ -869,11 +869,11 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                         _posted(currency=currency), _Site(country)))
 
     def test_each_unstated_fact_is_refused(self):
-        codes = {"custom_supply_date": "uae_supply_date_missing",
-                 "custom_buyer_vat_registered": "uae_buyer_registration_missing"}
+        codes = {"custom_uae_supply_date": "uae_supply_date_missing",
+                 "custom_uae_buyer_vat_registered": "uae_buyer_registration_missing"}
         for field in _STATED:
             # 0 and False are what an unticked box holds: nobody's answer (never a "No").
-            unstated = (None, "") if field == "custom_supply_date" else (
+            unstated = (None, "") if field == "custom_uae_supply_date" else (
                 None, "", 0, 1, False, True, "0", "no", "Maybe")
             for value in unstated:
                 with self.subTest(field=field, value=value):
@@ -900,7 +900,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
     def test_credit_and_debit_notes_are_refused_as_notes(self):
         for field in ("is_return", "is_debit_note"):
             with self.subTest(field=field):
-                self.assertEqual(self._codes(_posted(**{field: 1}, custom_supply_date=None)),
+                self.assertEqual(self._codes(_posted(**{field: 1}, custom_uae_supply_date=None)),
                                  ("uae_tax_note_unsupported",))
 
     def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
@@ -911,14 +911,14 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
 
     def test_the_stated_registration_must_agree_with_the_trn(self):
         self.assertEqual(self._codes(_posted(tax_id=None)), ("uae_buyer_trn_missing",))
-        self.assertEqual(self._codes(_posted(custom_buyer_vat_registered="No")),
+        self.assertEqual(self._codes(_posted(custom_uae_buyer_vat_registered="No")),
                          ("uae_buyer_trn_unexpected",))
-        doc = self._print(_posted(custom_buyer_vat_registered="No", tax_id=None))
+        doc = self._print(_posted(custom_uae_buyer_vat_registered="No", tax_id=None))
         self.assertEqual(verify_locked_layout(doc, KIND), [])
 
     def test_a_party_without_a_name_address_or_valid_trn_is_refused(self):
         nobody = {"customer": None, "customer_name": None, "tax_id": None,
-                  "customer_address": None, "custom_buyer_vat_registered": "No"}
+                  "customer_address": None, "custom_uae_buyer_vat_registered": "No"}
         for changes in (nobody, {"customer_address": None},
                         {"customer": None, "customer_name": None}):
             with self.subTest(changes=changes):
@@ -1012,7 +1012,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
         self._print(_posted(taxes=[_record(rate=5.0, included_in_print_rate=0)]))
 
     def test_an_unreadable_supply_date_is_refused(self):
-        self.assertEqual(self._codes(_posted(custom_supply_date="08/12/2026")),
+        self.assertEqual(self._codes(_posted(custom_uae_supply_date="08/12/2026")),
                          ("uae_supply_date_invalid",))
 
     def test_terms_and_a_stated_amendment_reason_are_refused_not_dropped(self):

@@ -117,7 +117,15 @@
       "uae_buyer_raised_invoice_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة صادرة عن المشتري.", "en": "An invoice raised by the buyer cannot print yet.", "reviewed": false},
       "uae_agent_invoice_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة صادرة عن وكيل.", "en": "An invoice issued by an agent cannot print yet.", "reviewed": false},
       "uae_implementing_state_supply_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة توريد في دولة مطبقة.", "en": "An invoice for a supply in an Implementing State cannot print yet.", "reviewed": false},
-      "uae_tax_invoice_supplier_not_in_uae": {"ar": "يجب أن تكون دولة الشركة هي الإمارات العربية المتحدة.", "en": "The company's country must be the United Arab Emirates.", "reviewed": false}
+      "uae_tax_invoice_supplier_not_in_uae": {"ar": "يجب أن تكون دولة الشركة هي الإمارات العربية المتحدة.", "en": "The company's country must be the United Arab Emirates.", "reviewed": false},
+      "uae_field_supply_date": {"ar": "تاريخ التوريد", "en": "Date of supply", "reviewed": false},
+      "uae_field_buyer_vat_registered": {"ar": "العميل مسجل لضريبة القيمة المضافة", "en": "Customer registered for VAT", "reviewed": false},
+      "uae_field_reverse_charge": {"ar": "تطبق آلية الاحتساب العكسي", "en": "Reverse charge applies", "reviewed": false},
+      "uae_field_raised_by_buyer": {"ar": "فاتورة صادرة من المشتري", "en": "Invoice raised by the buyer", "reviewed": false},
+      "uae_field_agent_supply": {"ar": "توريد بواسطة وكيل", "en": "Supply made by an agent", "reviewed": false},
+      "uae_field_implementing_state_supply": {"ar": "توريد يعامل على أنه تم في دولة مطبقة", "en": "Supply treated as made in an Implementing State", "reviewed": false},
+      "uae_supply_date_after_issue": {"ar": "لا يمكن أن يكون تاريخ التوريد بعد تاريخ الفاتورة.", "en": "The date of supply cannot be later than the invoice date.", "reviewed": false},
+      "uae_invoice_facts_not_installed": {"ar": "حقول الفاتورة الضريبية لدولة الإمارات غير مثبتة على هذا الموقع. اطلب من المسؤول تحديث الموقع.", "en": "The UAE tax invoice fields are not installed on this site. Ask an administrator to update the site.", "reviewed": false}
     }
   }
 }

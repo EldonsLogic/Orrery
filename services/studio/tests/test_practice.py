@@ -1,0 +1,473 @@
+"""QA-009: the practice build and the test month an approved plan drives. Every expected figure is worked out by hand."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+
+import pytest
+
+from studio_testlib import REPO
+
+for _sub in ("services/discovery", "services/discovery/templates"):
+    if str(REPO / _sub) not in sys.path:
+        sys.path.append(str(REPO / _sub))
+
+from services.datasets.plan_month import sample_month  # noqa: E402
+from services.studio import practice  # noqa: E402
+from services.studio.practice import PracticeError, build, month as month_mod, practise, release  # noqa: E402
+from services.studio.server import ENGINE_NAME  # noqa: E402
+from build_state.canon import content_digest  # noqa: E402
+from build_state.machine import BuildStateMachine  # noqa: E402
+from instantiate import instantiate  # noqa: E402
+from interview.apply_answers import apply_answers  # noqa: E402
+
+TEMPLATE = REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
+HELD = ["SO-1", "INV-1", "BILL-1", "INV-2", "BILL-2", "PAY-1"]   # in the order of the month
+
+
+def plan(limit="75000", country="ae", currency="AED", branches=1, **answers):
+    company = {"name_en": "Al Noor Trading", "name_ar": "النور للتجارة", "country": country, "currency": currency,
+               "branches": branches, **answers}
+    if country == "sa" and answers.get("vat_registered"):   # the validator asks a registered Saudi company for its number
+        company["vat_number"] = "300000000000003"
+    done = apply_answers(instantiate(TEMPLATE, company, now="2026-12-24T00:00:00Z"),
+                         {"q_sales_order_threshold": limit, "q_sales_approver": "owner"})
+    assert not done.held
+    return done.blueprint
+
+
+def line(item, quantity, unit_price):
+    return {"item": item, "quantity": quantity, "unit_price": unit_price}
+
+
+def small_month(currency="AED", tax=("ZERO", "0")):
+    """Two invoices, two supplier bills, one part payment and two orders, in the shape of datasets.plan_month."""
+    def party(i, en, ar):
+        return {"id": i, "name": {"en": en, "ar": ar}}
+    return {"period": ["2026-10-01", "2026-10-31"], "currency": currency, "tax": {"code": tax[0], "rate": tax[1]},
+            "customers": [party("CUST-1", "Paper Kite Stores", "متاجر الطائرة الورقية"), party("CUST-2", "Quiet Lantern Market", "سوق الفانوس الهادئ")],
+            "suppliers": [party("SUP-1", "Three Lanterns Supply", "توريدات الفوانيس الثلاثة")],
+            "items": [party("ITEM-1", "Rice 5 kg", "أرز ٥ كجم"), party("ITEM-2", "Tea box", "علبة شاي")],
+            "documents": {
+                "sales_order": [
+                    {"id": "SO-1", "date": "2026-10-03", "party": "CUST-1", "lines": [line("ITEM-1", "640", "125.00")]},
+                    {"id": "SO-2", "date": "2026-10-04", "party": "CUST-2", "lines": [line("ITEM-1", "560", "125.00")]}],
+                "sales_invoice": [
+                    {"id": "INV-1", "date": "2026-10-05", "due_date": "2026-11-04", "party": "CUST-1",
+                     "lines": [line("ITEM-1", "10", "120.00")]},
+                    {"id": "INV-2", "date": "2026-10-12", "due_date": "2026-11-11", "party": "CUST-2",
+                     "lines": [line("ITEM-1", "3", "250.50"), line("ITEM-2", "2", "99.95")]}],
+                "purchase_invoice": [
+                    {"id": "BILL-1", "date": "2026-10-08", "party": "SUP-1", "lines": [line("ITEM-1", "100", "40.00")]},
+                    {"id": "BILL-2", "date": "2026-10-20", "party": "SUP-1", "lines": [line("ITEM-2", "20", "80.25")]}],
+                "payment": [
+                    {"id": "PAY-1", "date": "2026-10-20", "party": "CUST-1", "against": "INV-1", "amount": "500.00"}]}}
+
+
+def rows(result):
+    return {r["metric"]: (r["expected"], r["actual"], r["status"]) for r in result["month"]["rows"]}
+
+
+@pytest.fixture(scope="module")
+def done():
+    return practise(plan(), small_month())
+
+
+# ---- the build
+def test_the_plan_becomes_84_steps_and_every_check_passes(done):
+    b = done["build"]
+    assert b["stepCount"] == 84 and b["checks"] == {"total": 108, "passed": 108}
+    assert sum(s["count"] for s in b["steps"]) == 84
+    assert {s["kind"]: s["count"] for s in b["steps"]}["entity.add"] == len(plan()["entities"]) == 24
+    assert b["tools"] == {"total": 91, "readOnly": 31, "needPerson": 15}
+    assert all(s["label"]["en"] and s["label"]["ar"] and s["label"] != build.OTHER_STEPS for s in b["steps"])
+
+
+def test_the_sample_company_with_two_branches_has_two_more_steps():
+    b = practise(plan(branches=2), small_month())["build"]   # one more branch, one more warehouse
+    assert b["stepCount"] == 86 and b["checks"] == {"total": 110, "passed": 110}
+
+
+def test_the_field_the_stand_in_cannot_hold_is_named(done):
+    assert len(done["build"]["leftOut"]) == 1
+    assert "Supplier invoice" in done["build"]["leftOut"][0]["en"] and "Invoice scan" in done["build"]["leftOut"][0]["en"]
+    assert "صورة الفاتورة" in done["build"]["leftOut"][0]["ar"]
+
+
+def test_the_mapping_is_the_one_the_rehearsal_uses():
+    fixture = REPO / "evals/tests/fixtures/engine-mapping-interview-template.json"
+    assert json.loads(build.MAPPING.read_text(encoding="utf-8")) == json.loads(fixture.read_text(encoding="utf-8"))
+
+
+def test_the_digest_is_the_one_the_owner_approved(done):
+    assert done["planDigest"] == content_digest(plan())
+
+
+# ---- the month
+def test_sales_and_purchases_match_and_every_posting_and_the_large_order_wait(done):
+    got = rows(done)
+    assert got["sales_net"] == ("2151.40", "2151.40", "match") and got["purchases_net"] == ("5605.00", "5605.00", "match")
+    assert got["vat_output"] == ("0.00", "0.00", "match")
+    assert got["receivables"] == ("1651.40", None, "blocked_by_approval")
+    assert got["payables"] == ("5605.00", None, "blocked_by_approval")
+    assert done["month"]["documents"] == 5 and done["month"]["verdict"] == "pass_with_warnings"
+    assert done["month"]["warnings"] == [] and done["month"]["verdictLabel"]["en"].endswith("The rest wait for a person.")
+    assert [(h["id"], h["kind"], h["party"], h["amount"]) for h in done["held"]] == [
+        ("SO-1", "sales_order", "CUST-1", "80000.00"), ("INV-1", "sales_invoice", "CUST-1", "1200.00"), ("BILL-1", "purchase_invoice", "SUP-1", "4000.00"),
+        ("INV-2", "sales_invoice", "CUST-2", "951.40"), ("BILL-2", "purchase_invoice", "SUP-1", "1605.00"),
+        ("PAY-1", "payment_in", "CUST-1", "500.00")]
+    assert done["held"][0]["partyName"] == {"en": "Paper Kite Stores", "ar": "متاجر الطائرة الورقية"} and done["held"][0]["currency"] == "AED"
+    assert done["held"][0]["reason"]["en"] == "Large sales order approval" and [a["en"] for a in done["held"][0]["approvers"]] == ["Owner"]
+
+
+def test_what_the_month_does_not_test_is_said(done):
+    said = done["month"]["notTested"]
+    assert said[0]["en"].startswith("Orders: checked") and said[1]["en"].startswith("Due dates") and done["month"]["orders"] == 2
+
+
+def order(ident, quantity, price="125.00", party="CUST-1", **more):
+    return {"id": ident, "date": "2026-10-03", "party": party, "lines": [line("ITEM-1", quantity, price)], **more}
+
+
+def test_orders_wait_only_above_the_plans_own_limits():
+    m = small_month()
+    m["documents"]["sales_order"] = [order("AT", "600"), order("OVER", "601"), order("TEN", "1", discount_percent="10"),
+                                     order("ELEVEN", "1", discount_percent="11"), order("BOTH", "800", discount_percent="20")]
+    m["documents"]["purchase_order"] = [order("PO-AT", "800", party="SUP-1"), order("PO-OVER", "801", party="SUP-1")]
+    out = practise(plan(), m)
+    held = {h["id"]: h for h in out["held"] if h["kind"].endswith("order")}
+    assert list(held) == ["OVER", "ELEVEN", "BOTH", "PO-OVER"] and out["month"]["orders"] == 7
+    assert held["ELEVEN"]["amount"] == "111.25" and held["ELEVEN"]["reason"]["en"] == "Discount approval"
+    assert held["BOTH"]["amount"] == "80000.00" and held["BOTH"]["reason"]["en"] == "Large sales order approval; Discount approval"
+    assert [a["en"] for a in held["PO-OVER"]["approvers"]] == ["General manager", "Owner"]
+    out = release(plan(), m, ["PO-OVER", "OVER"])
+    assert [h["id"] for h in out["held"]][:2] == ["ELEVEN", "BOTH"] and out["month"]["rows"][0]["status"] == "blocked_by_approval"
+    vat = small_month(tax=("VAT", "0.05"))
+    vat["documents"]["sales_order"] = [order("AT", "600")]   # 75,000 and 5% VAT is above the limit
+    assert practise(plan(vat_registered=True), vat)["held"][0]["amount"] == "78750.00"
+
+
+def test_a_rule_this_code_cannot_read_holds_the_order():
+    bp = plan()
+    rule = bp["approvals"][0]
+    for conditions in ([{"field": "delivery_date", "op": "is_set"}], [{**rule["conditions"][0], "op": "neq", "value": 2}], []):
+        rule["conditions"] = conditions
+        assert month_mod._rules_met(bp, "sales_order", 100, "AED", Decimal(0)) == [rule]
+    for limit, met in (({"value": {"amount": "0.99", "currency": "AED"}}, True), ({"money": {"amount": "1.00", "currency": "AED"}}, False),
+                       ({"money": {"amount": "1.00", "currency": "USD"}}, True), ({"value": "ten"}, True), ({"value": "NaN"}, True), ({"value": "1e999999"}, True), ({"value": True}, True), ({}, True)):
+        rule["conditions"] = [{"field": "total_amount", "op": "gt", **limit}]
+        assert bool(month_mod._rules_met(bp, "sales_order", 100, "AED", Decimal(0))) is met, limit
+    rule["conditions"] = [{"field": "total_amount", "op": "lt", "value": "1.00"}]
+    assert month_mod._rules_met(bp, "sales_order", 100, "AED", Decimal(0)) == []
+
+
+def test_releasing_all_makes_receivables_and_payables_compare():
+    out = release(plan(), small_month(), HELD)
+    got = rows(out)
+    assert got["receivables"] == ("1651.40", "1651.40", "match") and got["payables"] == ("5605.00", "5605.00", "match")
+    assert out["held"] == [] and out["released"] == HELD and out["month"]["verdict"] == "pass" and out["month"]["warnings"] == []
+
+
+def test_releasing_one_changes_only_that_one(done):
+    out = release(plan(), small_month(), ["BILL-1"])
+    assert out["held"] == [h for h in done["held"] if h["id"] != "BILL-1"] and out["released"] == ["BILL-1"]
+    assert out["month"] == done["month"] and out["planDigest"] == done["planDigest"]   # the other bill still holds payables
+
+
+def test_releasing_the_two_bills_compares_payables_only():
+    got = rows(release(plan(), small_month(), ["BILL-2", "BILL-1"]))
+    assert got["payables"] == ("5605.00", "5605.00", "match") and got["receivables"][2] == "blocked_by_approval"
+
+
+def test_releasing_nothing_is_the_same_month(done):
+    out = release(plan(), small_month(), [])
+    assert (out["month"], out["held"], out["released"]) == (done["month"], done["held"], [])
+
+
+@pytest.mark.parametrize("ids", [["INV-9"], ["INV-1", "SO-2"], ["INV-1", "INV-1"], [["INV-1"]], [None], "INV-1", None, {"INV-1": 1},
+                                 ["INV-1"] * 5000, ["sample:sales_invoice:INV-1"], ["SIM-SALES_INVOICE-00001"]])
+def test_an_id_that_is_not_waiting_is_refused(ids):
+    with pytest.raises(PracticeError) as e:
+        release(plan(), small_month(), ids)
+    assert e.value.code == "PRACTICE-RELEASE"
+
+
+def test_vat_is_rounded_once_for_the_whole_invoice():
+    """The product's invoice rule: 60.00 + 47.57 (951.40 x 5%). Rounded line by line it would be 47.58."""
+    bp, m = plan(vat_registered=True), small_month(tax=("VAT", "0.05"))
+    got = rows(practise(bp, m))
+    assert got["vat_output"] == ("107.57", "107.57", "match") and got["vat_input"] == ("280.25", "280.25", "match")
+    got = rows(release(bp, m, ["INV-1", "INV-2", "PAY-1", "BILL-1", "BILL-2"]))
+    assert got["receivables"] == ("1758.97", "1758.97", "match") and got["payables"] == ("5885.25", "5885.25", "match")
+
+
+def test_an_invoice_paid_in_full_with_its_vat_is_no_overpayment():
+    m = small_month(tax=("VAT", "0.05"))
+    m["documents"]["payment"][0].update(against="INV-2", party="CUST-2", amount="998.97")   # 951.40 + 47.57
+    out = release(plan(vat_registered=True), m, HELD)
+    assert rows(out)["receivables"] == ("1260.00", "1260.00", "match") and out["month"]["warnings"] == [] and out["month"]["verdict"] == "pass"
+    m["documents"]["payment"][0]["amount"] = "998.98"
+    out = practise(plan(vat_registered=True), m)
+    assert [(w["label"]["en"], w["documents"]) for w in out["month"]["warnings"]] == [("A payment exceeds its invoice", ["INV-2", "PAY-1"])]
+    assert out["month"]["verdictLabel"]["en"] == "Passed with warnings"
+
+
+def test_a_very_large_limit_still_works():
+    m = small_month()
+    m["documents"]["sales_order"] = [order("HUGE", "999999999999", "999.99")]
+    assert practise(plan(limit="999999999999"), m)["held"][0]["amount"] == "999989999999000.01"
+
+
+def test_prices_that_include_vat_hold_it_inside():
+    """1200.00 holds 57.14 and 951.40 holds 45.30; the bills 4000.00 and 1605.00 hold 190.48 and 76.43."""
+    bp, m = plan(vat_registered=True), small_month(tax=("VAT", "0.05"))
+    bp["compliance"]["vat"]["pricesIncludeVat"] = True
+    out = release(bp, m, ["INV-1", "INV-2", "PAY-1", "BILL-1", "BILL-2"])
+    assert rows(out) == {"sales_net": ("2048.96", "2048.96", "match"), "vat_output": ("102.44", "102.44", "match"),
+                         "purchases_net": ("5338.09", "5338.09", "match"), "vat_input": ("266.91", "266.91", "match"),
+                         "receivables": ("1651.40", "1651.40", "match"), "payables": ("5605.00", "5605.00", "match")}
+    assert release(bp, {**m, "prices_include_vat": True}, ["INV-1", "INV-2", "PAY-1", "BILL-1", "BILL-2"]) == out
+    with pytest.raises(PracticeError):
+        practise(bp, {**m, "prices_include_vat": False})   # the month was made for another plan
+    assert practise(bp, m)["held"][1]["amount"] == "1200.00" and [h["id"] for h in out["held"]] == ["SO-1"]
+
+
+def test_vat_half_way_rounds_up():
+    assert [month_mod._vat(n, Decimal("0.05"), False) for n in (9, 10, 30, 29)] == [0, 1, 2, 1]
+    assert [month_mod._vat(n, Decimal("0.05"), True) for n in (0, 10, 11, 105, 210)] == [0, 0, 1, 5, 10]
+
+
+@pytest.mark.parametrize("vat", ["not registered", "registered", "prices include VAT"])
+@pytest.mark.parametrize("country,currency", [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")])
+@pytest.mark.parametrize("limit", ["75000", "50000"])
+def test_the_real_sample_month_agrees_to_the_last_minor_unit(country, currency, vat, limit):
+    bp = plan(limit=limit, country=country, currency=currency, branches=2, vat_registered=vat != "not registered" and country != "qa")
+    if vat == "prices include VAT":
+        bp["compliance"]["vat"]["pricesIncludeVat"] = True
+    m = sample_month(bp)
+    first = practise(bp, m)
+    waiting = [h["id"] for h in first["held"]]
+    out = release(bp, m, waiting)
+    assert {r["status"] for r in out["month"]["rows"]} == {"match"} and out["month"]["verdict"] == "pass" and out["held"] == []
+    assert {r["status"] for r in first["month"]["rows"]} == {"match", "blocked_by_approval"} and first["month"]["warnings"] == []
+    kinds = [h["kind"] for h in first["held"]]
+    assert kinds.count("sales_order") == 2 and kinds.count("purchase_order") == 1   # above the amount, above the discount
+    assert kinds.count("sales_invoice") == len(m["documents"]["sales_invoice"]) and kinds.count("purchase_invoice") == 3
+
+
+def test_a_payment_to_a_supplier_is_made_against_the_bill():
+    m = small_month()
+    m["documents"]["payment"].append({"id": "PAY-2", "date": "2026-10-25", "party": "SUP-1", "against": "BILL-1", "amount": "1000"})
+    out = release(plan(), m, HELD + ["PAY-2"])
+    assert rows(out)["payables"] == ("4605.00", "4605.00", "match") and rows(out)["receivables"][2] == "match"
+
+
+def test_a_stand_in_that_loses_a_line_is_caught(monkeypatch):
+    """The comparison must be able to fail: the stand-in drops each document's second line."""
+    real = month_mod.SimulatedPort._create
+    monkeypatch.setattr(month_mod.SimulatedPort, "_create",
+                        lambda self, kind, m, args: real(self, kind, m, {**args, **({"lines": args["lines"][:1]} if "lines" in args else {})}))
+    out = practise(plan(), small_month())
+    assert rows(out)["sales_net"] == ("2151.40", "1951.50", "mismatch") and out["month"]["verdict"] == "blocked"
+    assert any(w["severity"] == "blocking" for w in out["month"]["warnings"])
+
+
+@pytest.mark.parametrize("country,currency", [("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")])
+def test_the_other_three_countries_build_and_run(country, currency):
+    bp = plan(country=country, currency=currency)
+    vat = bp["compliance"]["vat"]["registered"]
+    out = practise(bp, small_month(currency, ("VAT", "0.15") if vat else ("ZERO", "0")))
+    c = out["build"]["checks"]
+    assert c["total"] == c["passed"] > 0 and rows(out)["sales_net"][2] == "match" and len(out["held"]) == 6
+
+
+def test_a_plan_with_another_limit_holds_another_order(done):
+    out = practise(plan(limit="50000"), small_month())
+    assert [h["id"] for h in out["held"]][:2] == ["SO-1", "SO-2"] and [h["id"] for h in done["held"]][:2] == ["SO-1", "INV-1"]
+    assert out["planDigest"] != done["planDigest"] and out["build"] == done["build"] and out["month"] == done["month"]
+
+
+# ---- what it says about itself
+def strings(x):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield k
+            yield from strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from strings(v)
+    elif isinstance(x, str):
+        yield x
+
+
+def test_every_part_says_that_it_ran_on_a_stand_in(done):
+    for out in (done, release(plan(), small_month(), HELD)):
+        for part in (out, out["month"], *([out["build"]] if "build" in out else [])):
+            assert part["standIn"] is True and part["realSystemBuilt"] is False
+        assert out["notices"]["company"]["en"] == "Sample records for your plan. No real system has been built."
+    assert done["build"]["teamCheck"] == "skipped"
+    text = "\n".join(strings(done))
+    assert not ENGINE_NAME.search(text) and not re.search(r"\b(live|go-live|done|certified|in production|team_reviewed)\b", text, re.I)
+    assert not re.search(r"SIM-[A-Z]|art_[0-9a-f]|sha256:|t_practice", text)   # nothing that looks like a record of a real system
+
+
+def test_all_text_is_in_both_languages_and_no_number_is_a_float(done):
+    def walk(x):
+        assert not isinstance(x, float)
+        if isinstance(x, dict):
+            if "en" in x or "ar" in x:
+                assert set(x) == {"en", "ar"} and x["en"].strip() and re.search(r"[\u0600-\u06ff]", x["ar"]), x
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk({k: v for k, v in done.items()})
+    assert json.loads(json.dumps(done, ensure_ascii=False)) == done
+    assert all(Decimal(h["amount"]) > 0 for h in done["held"])
+
+
+def test_a_plan_that_holds_the_engines_name_gives_no_output():
+    m = small_month()
+    m["customers"][0]["name"]["en"] = "ERP" + "Next Stores"
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), m)
+    assert e.value.code == "PRACTICE-TEXT" and not ENGINE_NAME.search(json.dumps(e.value.body()))
+
+
+# ---- safety
+def test_no_real_engine_no_network_no_files_and_no_gate(monkeypatch, tmp_path, done):
+    def never(*a, **k):
+        raise AssertionError("not allowed in a practice run")
+    monkeypatch.setenv("STUDIO_ENGINE", "no_such_module:factory")
+    monkeypatch.setenv("ADAPTER_HARNESS", "no_such_module:factory")
+    monkeypatch.setattr(BuildStateMachine, "__init__", never)
+    monkeypatch.setattr(socket.socket, "connect", never)
+    import builtins
+    import io
+    real = io.open
+
+    def read_only(file, mode="r", *a, **k):
+        assert not set(mode) & set("wax+"), file
+        return real(file, mode, *a, **k)
+    monkeypatch.setattr(builtins, "open", read_only)
+    monkeypatch.setattr(io, "open", read_only)
+    assert practise(plan(), small_month()) == done
+
+
+def test_the_inputs_are_not_changed():
+    bp, m = plan(), small_month()
+    before = copy.deepcopy((bp, m))
+    release(bp, m, HELD)
+    practise(bp, m)
+    assert (bp, m) == before
+
+
+def test_many_at_once_agree_and_do_not_mix(done):
+    other = small_month()
+    other["documents"]["sales_invoice"][0]["lines"][0]["unit_price"] = "220.00"
+    jobs = [small_month() if n % 2 else other for n in range(16)]
+    with ThreadPoolExecutor(16) as pool:
+        out = list(pool.map(lambda m: practise(plan(), m), jobs))
+    assert all(o == done for o in out[1::2])
+    assert all(rows(o)["sales_net"] == ("3151.40", "3151.40", "match") and o == out[0] for o in out[0::2])
+
+
+def test_no_module_of_the_practice_run_keeps_state():
+    for module in (practice, build, month_mod):
+        assert not [n for n, v in vars(module).items() if not n.startswith("__") and type(v) in (list, set)]
+
+
+def _drop(m, *path):
+    for p in path[:-1]:
+        m = m[p]
+    del m[path[-1]]
+
+
+BAD_MONTHS = {
+    "not an object": lambda m: [],
+    "other currency": lambda m: m.update(currency="SAR"),
+    "tax without registration": lambda m: m.update(tax={"code": "VAT", "rate": "0.05"}),
+    "unknown tax": lambda m: m.update(tax={"code": "GST", "rate": "0"}),
+    "price as a float": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price=1.5),
+    "price as a number": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price=120),
+    "price with three decimals": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price="1.005"),
+    "price below zero": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price="-1"),
+    "price not a number": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price="NaN"),
+    "digits in another script": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(unit_price="١٢٠"),
+    "an invoice too large to add up": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(quantity="9" * 13),
+    "huge quantity": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(quantity="9" * 30),
+    "part of a fils": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(quantity="0.333", unit_price="0.10"),
+    "a discount on an invoice": lambda m: m["documents"]["sales_invoice"][0].update(discount_percent="5"),
+    "more than all off": lambda m: m["documents"]["sales_order"][0].update(discount_percent="101"),
+    "VAT inside, not yes or no": lambda m: m.update(prices_include_vat="yes"),
+    "nothing paid": lambda m: m["documents"]["payment"][0].update(amount="0"),
+    "unknown customer": lambda m: m["documents"]["sales_invoice"][0].update(party="CUST-9"),
+    "a supplier who buys": lambda m: m["documents"]["sales_invoice"][0].update(party="SUP-1"),
+    "unknown item": lambda m: m["documents"]["sales_invoice"][0]["lines"][0].update(item="ITEM-9"),
+    "unknown kind": lambda m: m["documents"].update(ledger_entry=[]),
+    "id used twice": lambda m: m["documents"]["payment"][0].update(id="INV-1"),
+    "odd id": lambda m: m["documents"]["sales_invoice"][0].update(id="INV 1\n"),
+    "no lines": lambda m: m["documents"]["sales_invoice"][0].update(lines=[]),
+    "no date": lambda m: _drop(m, "documents", "sales_invoice", 0, "date"),
+    "date outside the month": lambda m: m["documents"]["sales_invoice"][0].update(date="2026-11-01"),
+    "not a date": lambda m: m["documents"]["sales_invoice"][0].update(date="5 October"),
+    "period backwards": lambda m: m.update(period=["2026-10-31", "2026-10-01"]),
+    "a whole year": lambda m: m.update(period=["2026-01-01", "2026-12-31"]),
+    "paid against nothing": lambda m: m["documents"]["payment"][0].update(against="INV-9"),
+    "paid by someone else": lambda m: m["documents"]["payment"][0].update(party="CUST-2"),
+    "no name": lambda m: _drop(m, "customers", 0, "name", "ar"),
+    "no invoices": lambda m: m.update(documents={}),
+    "too many documents": lambda m: m["documents"].update(sales_order=[dict(m["documents"]["sales_order"][0], id=f"SO-{n}") for n in range(400)]),
+    "too many lines": lambda m: m["documents"]["sales_invoice"][0].update(lines=[line("ITEM-1", "1", "1")] * 101),
+    "too much text": lambda m: m["customers"][0]["name"].update(en="x" * 500),
+    "too large": lambda m: m.update(notes=["x" * 19000] * 60),
+}
+
+
+@pytest.mark.parametrize("name", BAD_MONTHS)
+def test_a_month_it_cannot_run_is_refused_before_anything_is_built(name, monkeypatch):
+    monkeypatch.setattr(build.PracticeSession, "__init__", lambda *a: pytest.fail("built"))
+    m = small_month()
+    changed = BAD_MONTHS[name](m)
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), m if changed is None else changed)
+    assert e.value.code == "PRACTICE-MONTH" and e.value.where.startswith("month")
+
+
+def deep(n):
+    x = {}
+    for _ in range(n):
+        x = {"a": x}
+    return x
+
+
+@pytest.mark.parametrize("change", [lambda bp: None, lambda bp: [], lambda bp: {}, lambda bp: bp.pop("roles") and bp, lambda bp: {**bp, "x": deep(5000)},
+                                    lambda bp: {**bp, "meta": {**bp["meta"], "note": "x" * 300_000}}, lambda bp: {**bp, "n": 1.5},
+                                    lambda bp: {**bp, "components": bp["components"][:-1] + [{"id": "core.unknown", "versionRange": "^1.0.0"}]},
+                                    lambda bp: bp.pop("approvals") and bp, lambda bp: {**bp, "approvals": [{"id": "x"}]},
+                                    lambda bp: {**bp, "entities": bp["entities"][:3]}, lambda bp: {**bp, "company": {"locale": []}}])
+def test_a_plan_it_cannot_build_gives_a_plain_error(change):
+    with pytest.raises(PracticeError) as e:
+        practise(change(plan()), small_month())
+    body = e.value.body()
+    assert e.value.code == "PRACTICE-PLAN" and set(body["error"]["message"]) == {"en", "ar"} and body["ok"] is False
+    assert not re.search(r"Traceback|Error\(|CMP-|STUDIO-", json.dumps(body))
+
+
+def test_the_size_of_a_plan_has_its_own_limit():
+    bp = plan()
+    bp["notes"] = ["x" * 19_000] * 14
+    with pytest.raises(PracticeError) as e:
+        practise(bp, small_month())
+    assert e.value.where == "plan: size"
+
+
+def test_the_largest_plan_of_the_interview_is_accepted():
+    out = practise(plan(branches=50), small_month())
+    assert out["build"]["stepCount"] == 84 + 2 * 49 and out["build"]["checks"]["passed"] == out["build"]["checks"]["total"]

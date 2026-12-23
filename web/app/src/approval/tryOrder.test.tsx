@@ -73,8 +73,8 @@ describe('Try your plan', () => {
     const sent = f.mock.calls.at(-1)!;
     expect(sent[0]).toBe('/v1/discovery/try');
     expect(sent[1]).toMatchObject({ method: 'POST', credentials: 'same-origin', body: '{"kind":"sales_order","amount":"80,000"}' });
-    expect(plain()).toContain('AED 80,000');
-    expect(plain()).toContain('AED 75,000');
+    expect(plain()).toContain('AED\u00a080,000');
+    expect(plain()).toContain('AED\u00a075,000');
     expect(plain()).toContain(manager[locale]);
     expect(plain()).toContain(owner[locale]);
     expect(plain()).toContain('48');
@@ -92,7 +92,7 @@ describe('Try your plan', () => {
     serve(approvedView, 200, { ...waits, amount: '10', steps: [] });
     await mount('en');
     await ask('10');
-    expect(plain()).toContain('A sales order of AED 10 needs no approval.');
+    expect(plain()).toContain('A sales order of AED\u00a010 needs no approval.');
     const field = host.querySelector<HTMLInputElement>('form input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '99999');
@@ -137,16 +137,16 @@ describe('Try your plan', () => {
     await ask('120,000');
     expect(f.mock.calls.at(-1)![1]).toMatchObject({ body: '{"kind":"purchase_order","amount":"120,000"}' });
     expect([...host.querySelectorAll('ol li')].map((x) => x.textContent!.replace(/[\u2068\u2069]/g, '').trim())).toEqual([manager[locale], owner[locale]]);
-    expect(plain()).toContain(locale === 'en' ? 'A purchase order of AED 120,000 needs these approvals, in this order:' : 'أمر شراء بمبلغ AED 120,000 يحتاج إلى هذه الموافقات بالترتيب:');
+    expect(plain()).toContain(locale === 'en' ? 'A purchase order of AED\u00a0120,000 needs these approvals, in this order:' : 'أمر شراء بمبلغ AED\u00a0120,000 يحتاج إلى هذه الموافقات بالترتيب:');
   });
 
   it('another question clears the number and the answer', async () => {
     serve(approvedView, 200, waits);
     await mount('en');
     await ask('80,000');
-    expect(plain()).toContain('AED 75,000');
+    expect(plain()).toContain('AED\u00a075,000');
     await choose('purchase_order');
-    expect(plain()).not.toContain('AED 75,000');
+    expect(plain()).not.toContain('AED\u00a075,000');
     expect(host.querySelector<HTMLInputElement>('form input')!.value).toBe('');
   });
 

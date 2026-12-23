@@ -25,7 +25,7 @@ export function TryPlan({ services, origins = null }: { services: LiveServices; 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TryAnswer | TryError | null>(null);
   const name = (n: { en: string; ar: string }) => isolate(locale === 'ar' ? n.ar : n.en);
-  const amount = (r: TryAnswer, v: string) => isolate(r.kind === 'discount' ? `${v}%` : r.currency ? `${r.currency} ${v}` : v);
+  const amount = (r: TryAnswer, v: string) => isolate(r.kind === 'discount' ? `${v}%` : r.currency ? `${r.currency}\u00a0${v}` : v); // the currency never wraps away from its number
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;

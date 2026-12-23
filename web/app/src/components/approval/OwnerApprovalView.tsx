@@ -465,7 +465,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
             {view.decisions.map((d) => (
               <Button
                 key={d.key}
-                variant={d.key === 'approve' ? 'primary' : d.key === 'reject' ? 'danger' : 'secondary'}
+                // Once a decision's form is open, its send button is the one main button.
+                variant={d.key === 'reject' ? 'danger' : d.key === 'approve' && !deciding ? 'primary' : 'secondary'}
                 disabled={!d.allowed || stale || sending}
                 aria-pressed={choice === d.key}
                 onClick={() => pickChoice(d.key)}

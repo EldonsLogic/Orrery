@@ -4,7 +4,8 @@ slow visitor in the container's place? Run it from a founder's computer against 
     python3 services/studio/check_proxy.py https://demo.example.com
 
 1. Three slow visitors, each slower than the container allows (worker.py, BODY_SECONDS in online.py). Only a proxy that
-   receives whole requests and takes whole replies gives them an answer.
+   receives whole requests gives the slow senders an answer. It cannot show that replies are buffered: check that in the
+   host's settings (README).
 2. Many slow visitors of each kind at once: /healthz must keep answering quickly.
 
 It signs in with a wrong passcode once and reads public files; it changes nothing. Standard library only."""
@@ -165,7 +166,8 @@ def check(url: str, say=print) -> bool:
         problem = stays_up(site, first, VISITORS)
         good = good and not problem
         say(f"{'FAIL' if problem else 'pass'}  {VISITORS} {name} at once: {problem or '/healthz stayed quick'}")
-    say("PASS: the proxy waits for slow visitors." if good else "FAIL: do not open the demo at this address.")
+    say("PASS: the proxy waits for slow requests. Now check response buffering, the connection cap and the container's own "
+        "address by hand (README)." if good else "FAIL: do not open the demo at this address.")
     return good
 
 

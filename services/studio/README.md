@@ -109,17 +109,21 @@ address judges open:
 python3 services/studio/check_proxy.py https://demo.example.com
 ```
 
-It takes about two minutes and must end with `PASS`. First three visitors are slower than the container allows (headers over 10
-seconds, a body over 25, a reply first read after 40): only a proxy that waits in the container's place gives them an answer. Then
-160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2 seconds every time. It uses one wrong
-passcode of the 10 an address may type.
-- `FAIL` on a slow visitor: the proxy passes requests or replies on as they arrive, or its own time limit is shorter than the
-  check. Look in its settings for request and response buffering. Do not open the demo until the check passes.
-- `FAIL` only on the 160, with `/healthz answered 429` or `503`, or too few connections opened: this may be the proxy's own cap
-  refusing your computer. Run the check again while a second computer on another network runs the same command with `--watch`,
-  which follows `/healthz` for five minutes. That one must say `PASS`.
-- It cannot see two things: look up the connection cap in the host's settings, and try the container's own address, if it has
-  one, from outside; it must not answer.
+It takes about two minutes and must end with `PASS`. First, two visitors send their request more slowly than the container
+allows (headers over 10 seconds, a body over 25): only a proxy that receives whole requests gets them an answer. A third reads
+a reply after 40 seconds. Then 160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2
+seconds every time. It uses one wrong passcode of the 10 an address may type.
+- `FAIL` on a slow visitor: the proxy passes requests on as they arrive, or its own time limit is shorter than the check. Look
+  in its settings for request and response buffering. Do not open the demo until the check passes.
+- `FAIL` on the slow body only: first look in the log for `visitor_address_unreadable`; if it is there, fix `DEMO_IP_HEADER`.
+- `FAIL` only on the 160, with `/healthz answered 429` or `503`, or too few connections opened: this may be the proxy's own
+  cap refusing your computer. Run the check again while a second computer on another network runs the same command with
+  `--watch`, which follows `/healthz` for five minutes. That one must say `PASS`. If it does, and the three slow visitors
+  passed, the demo may open.
+- It cannot see three things, so check them by hand: response buffering is on in the host's settings (the demo's files are
+  small enough that the reply lines pass without it); the connection cap, in the host's settings; and the container's own
+  address, if it has one, tried from outside, must not answer. If the host cannot do these, use another host or put your own
+  proxy in front.
 
 ### Judges who share one address
 

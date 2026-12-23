@@ -1,5 +1,5 @@
 {
-  "about": "ERP-030: the labels of the bilingual tax invoice (ERP-007) and of the branded documents (ERP-016, ERP-025, CMP-046), read by change_engine.i18n.document_label_catalogue. 'reviewed' is the native Arabic review (ADR-0033): a 'documents' label with reviewed false prints only in dev and test. The four invoice groups print without that gate, so they may hold only reviewed true; it records how the code has treated them since ERP-007, not a new review. Approving a 'documents' label is changing its flag to true.",
+  "about": "ERP-030: the labels of the bilingual tax invoice (ERP-007) and of the branded documents (ERP-016, ERP-025, CMP-046), read by change_engine.i18n.document_label_catalogue. 'reviewed' is the native Arabic review (ADR-0033): a 'documents' label with reviewed false prints only in dev and test. The four invoice groups print without that gate, so they may hold only reviewed true; it records how the code has treated them since ERP-007, not a new review. Approving a 'documents' label is changing its flag to true and naming its key in NATIVE_APPROVED in tests/test_erp_030_label_catalogue.py, in one Tier 3 PR (ADR-0140).",
   "groups": {
     "invoice": {
       "seller": {"ar": "المورّد / البائع", "en": "Seller", "reviewed": true},

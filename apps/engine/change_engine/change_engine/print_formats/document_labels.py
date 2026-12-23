@@ -36,7 +36,8 @@ class UnreviewedArabicLabelError(RuntimeError):
 
 # ERP-030: the labels and their review flags are read from the i18n catalogue
 # (i18n/document_labels.json, group "documents"), not written here. Approving a label is
-# changing its "reviewed" flag there to true.
+# changing its "reviewed" flag there to true and naming its key in NATIVE_APPROVED in
+# tests/test_erp_030_label_catalogue.py (ADR-0140).
 DOCUMENT_LABELS: dict[str, tuple[str, str]] = document_label_catalogue.labels("documents")
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = document_label_catalogue.unreviewed("documents")

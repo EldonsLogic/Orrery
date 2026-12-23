@@ -6,7 +6,12 @@ the rendered HTML of each document that reads them; every document is bilingual,
 hash covers both languages. The renders use the brand token values of that commit, frozen here,
 so a token change (docs/brand, another lane) never touches this test. Fixtures come from the
 documents' own test modules (this lane): when one of them or a layout changes on purpose, its
-render hash here is renewed in that change; a catalogue edit alone must never need a new hash.
+render hash here is renewed in that change. A wording edit in the catalogue renews the hashes it
+moves, on purpose, in a Tier 3 PR (ADR-0140). A native approval of a ``documents`` label changes
+no hash here: it is the flag in the catalogue plus the key's name in ``NATIVE_APPROVED`` below.
+The label hashes sort keys (``_language``), so they pin words, not order; the order of the
+ungated groups is pinned by the loader (``UNGATED_KEYS``), and what prints is pinned by the
+render hashes.
 """
 
 from __future__ import annotations
@@ -63,7 +68,11 @@ LABEL_HASHES = {
     "DOCUMENT_LABELS": ("sha256:3e6f0f2d63df5296b1a367751a8aafa575c2707e3ff79cee6aade8f9619ac1e2",
                         "sha256:a0b2f4d181f22153d39786c5df034a0a466770be6db8804f88e98633aec137a9"),
 }
-UNREVIEWED_HASH = "sha256:b0a19ccee9b2559b74fa6753a042734af1e174f4c2d94d4da1ca739aa38c3cbe"
+# Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559).
+DOCUMENT_KEYS_HASH = "sha256:b0a19ccee9b2559b74fa6753a042734af1e174f4c2d94d4da1ca739aa38c3cbe"
+# "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
+# catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
+NATIVE_APPROVED: frozenset[str] = frozenset()
 
 
 def _credit_note() -> dict:
@@ -125,8 +134,10 @@ class TestTheMoveChangesNoByte(unittest.TestCase):
                 self.assertEqual(_language(current[name], 1), english)
 
     def test_the_same_labels_wait_for_the_native_review(self):
-        self.assertEqual(_sha(json.dumps(sorted(dl.UNREVIEWED_ARABIC_LABELS))), UNREVIEWED_HASH)
-        self.assertEqual(dl.UNREVIEWED_ARABIC_LABELS, frozenset(dl.DOCUMENT_LABELS))
+        self.assertEqual(_sha(json.dumps(sorted(dl.DOCUMENT_LABELS))), DOCUMENT_KEYS_HASH)
+        self.assertLessEqual(NATIVE_APPROVED, frozenset(dl.DOCUMENT_LABELS))
+        self.assertEqual(dl.UNREVIEWED_ARABIC_LABELS,
+                         frozenset(dl.DOCUMENT_LABELS) - NATIVE_APPROVED)
 
     def test_the_two_fallbacks_kept_their_words(self):
         self.assertEqual(bti._FALLBACK_LABELS, {
@@ -182,10 +193,60 @@ class TestTheCatalogueFailsClosed(unittest.TestCase):
         self._refused(lambda d: d["groups"]["documents"].update(
             seller={"ar": "x", "en": "x", "reviewed": False}), "both invoice and documents")
 
+    def test_the_shipped_ungated_keys_are_the_pinned_ones(self):
+        groups = _catalogue()["groups"]
+        for group, keys in cat.UNGATED_KEYS.items():
+            with self.subTest(group):
+                self.assertEqual(tuple(groups[group]), keys)
+        self.assertEqual(set(cat.UNGATED_KEYS), set(cat.UNGATED_GROUPS))
+        self.assertEqual({tuple(k.split(".")) for k in cat.UNGATED_KEYS["invoice_titles"]},
+                         set(bti._DOC_TITLES))
+
+    def test_a_renamed_missing_extra_or_moved_ungated_key_is_refused(self):
+        def rename(group, old, new):
+            def mutate(d):
+                d["groups"][group] = {(new if k == old else k): v
+                                      for k, v in d["groups"][group].items()}
+            return mutate
+
+        def swap_first_two(group):
+            def mutate(d):
+                items = list(d["groups"][group].items())
+                items[0], items[1] = items[1], items[0]
+                d["groups"][group] = dict(items)
+            return mutate
+
+        entry = {"ar": "x", "en": "x", "reviewed": True}
+        cases = {
+            "renamed title": rename("invoice_titles", "zatca_sa.tax_invoice", "zatca_sa.tax_invoic"),
+            "missing VAT category S": lambda d: d["groups"]["vat_categories"].pop("S"),
+            "missing VAT category E": lambda d: d["groups"]["vat_categories"].pop("E"),
+            "missing fallback": lambda d: d["groups"]["invoice_fallbacks"].pop("party_unspecified"),
+            "missing invoice label": lambda d: d["groups"]["invoice"].pop("qr_caption"),
+            "extra title": lambda d: d["groups"]["invoice_titles"].update(
+                {"neutral.tax_invoice": entry}),
+            "extra VAT category": lambda d: d["groups"]["vat_categories"].update(X=entry),
+            "renamed invoice label": rename("invoice", "vat_number", "trn"),
+            "reordered titles": swap_first_two("invoice_titles"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                self._refused(mutate, "pinned keys")
+
+    def test_an_invisible_or_control_character_is_refused(self):
+        for char in ("\u202e", "\u200f", "\u200b", "\ufeff", "\x00", "\n"):
+            for group, key in (("invoice_titles", "zatca_sa.tax_invoice"),
+                               ("documents", "quote_title")):
+                for lang in ("ar", "en"):
+                    with self.subTest(char=repr(char), group=group, lang=lang):
+                        self._refused(lambda d: d["groups"][group][key].update(
+                            {lang: d["groups"][group][key][lang] + char}), "invisible")
+
     def test_a_duplicate_key_in_the_file_is_refused(self):
         text = cat.CATALOGUE_PATH.read_text(encoding="utf-8")
-        line = '      "quote_title": {"ar": "عرض سعر", "en": "Quotation", "reviewed": false},\n'
-        self.assertIn(line, text)
+        # The quote_title line found by its key, so approving that label leaves this test alone.
+        line = next(ln for ln in text.splitlines(keepends=True)
+                    if ln.lstrip().startswith('"quote_title":'))
         with tempfile.TemporaryDirectory() as tmp:
             doubled = Path(tmp) / "document_labels.json"
             doubled.write_text(text.replace(line, line + line), encoding="utf-8")

@@ -31,3 +31,11 @@ Unknown.
 
 ## Next step
 - ERP-030 footer: after the native review of "مدعوم من المنصة", swap the ERP-007 footer to the `powered_by` label and set the CMP-005 test step to the test environment (outside this session's paths). Then the row can be set done.
+
+## Fix round 1 (coordinator 218 and 219; fixer Claude Opus 5.5)
+Findings from two round-1 reviews at 7fe2852a: ours (Claude Sonnet 5.5) and Eldon's side (Claude Sonnet 5.6).
+- CI: `test_erp_030_label_catalogue.py` gets its own step in `.github/workflows/tests.yml` (after CMP-046, same `PYTHONPATH`), so `python-tests` no longer stops at the unmapped-test check and the hashes run in CI. On a copy, each of five single-label edits and a renamed title, a deleted `S` and a deleted `E` fails that command.
+- Loader: pins the exact keys, in order, of the four groups printed without the review gate (30 invoice labels, 6 titles, 2 fallbacks, S/Z/E/O); refuses Unicode Cf and Cc in any label (none shipped). Comment on those groups reworded: the flag must be true and records no native review. Docstring says what a bad file does on the engine (read from Frappe 15.126.0 in a local engine image): every Jinja render on the site fails until it is fixed; nothing prints with wrong words.
+- Test: an approval is the flag plus the key in `NATIVE_APPROVED`; the duplicate-key test finds its line by key. No pinned label or render hash changed.
+- Docs: ADR-0140 (Proposed) records the partner's PR 709 answer and the guards for legal wording in data; INDEX line; Q-933 asks the partner whether the plain invoice's labels need a native review on record (not answered).
+- No printed word, amount, VAT or rounding code changed; no review flag changed.

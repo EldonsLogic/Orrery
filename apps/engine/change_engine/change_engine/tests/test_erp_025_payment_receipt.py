@@ -9,12 +9,14 @@ from __future__ import annotations
 import os
 import re
 import unittest
+from datetime import date, datetime
 from decimal import Decimal
 from unittest import mock
 
 from change_engine.print_formats import UNREVIEWED_ARABIC_LABELS, LockedLayoutViolation
 from change_engine.print_formats import document_labels
 from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+from change_engine.print_formats.document_text import MAX_TEXT, DocumentTextError, clean_text
 from change_engine.print_formats.payment_receipt import (
     PAYMENT_RECEIPT_SPEC,
     PaymentReceiptRefused,
@@ -59,9 +61,17 @@ def _receipt() -> dict:
     }
 
 
+TODAY = date(2026, 12, 24)
+
+
+def _render(data, **kwargs) -> str:
+    kwargs.setdefault("site_today", TODAY)
+    return render_branded_payment_receipt_html(data, **kwargs)
+
+
 def _code(test: unittest.TestCase, data: dict) -> str:
     with test.assertRaises(PaymentReceiptRefused) as caught:
-        render_branded_payment_receipt_html(data)
+        _render(data)
     return caught.exception.code
 
 
@@ -71,7 +81,7 @@ def _regions(doc: str) -> list[str]:
 
 class TestPaymentReceiptPrints(unittest.TestCase):
     def _doc(self, data=None, **kwargs) -> str:
-        doc = render_branded_payment_receipt_html(data or _receipt(), **kwargs)
+        doc = _render(data or _receipt(), **kwargs)
         self.assertEqual(verify_payment_receipt_layout(doc), [])
         return doc
 
@@ -194,12 +204,12 @@ class TestPaymentReceiptRefusals(unittest.TestCase):
             with self.subTest(changes=changes):
                 self._refused("receipt_invalid", **changes)
         with self.assertRaises(PaymentReceiptRefused) as caught:
-            render_branded_payment_receipt_html(["not", "a", "mapping"])
+            _render(["not", "a", "mapping"])
         self.assertEqual(caught.exception.code, "receipt_invalid")
 
     def test_refusals_are_value_errors_with_the_code_first(self):
         with self.assertRaises(ValueError) as caught:
-            render_branded_payment_receipt_html({**_receipt(), "docstatus": 2})
+            _render({**_receipt(), "docstatus": 2})
         self.assertTrue(str(caught.exception).startswith("receipt_not_posted: "))
 
     def test_a_tampered_layout_is_refused(self):
@@ -207,7 +217,7 @@ class TestPaymentReceiptRefusals(unittest.TestCase):
 
         with mock.patch.object(payment_receipt, "_note_region", lambda: ""), \
                 self.assertRaises(LockedLayoutViolation):
-            render_branded_payment_receipt_html(_receipt())
+            _render(_receipt())
 
 
 class TestPaymentReceiptLabels(unittest.TestCase):
@@ -219,7 +229,7 @@ class TestPaymentReceiptLabels(unittest.TestCase):
             with self.subTest(env=value), \
                     mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": value}), \
                     self.assertRaises(UnreviewedArabicLabelError):
-                render_branded_payment_receipt_html(_receipt())
+                _render(_receipt())
 
     def test_each_new_label_alone_is_refused_until_reviewed(self):
         env = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
@@ -229,8 +239,185 @@ class TestPaymentReceiptLabels(unittest.TestCase):
                     mock.patch.object(document_labels, "UNREVIEWED_ARABIC_LABELS",
                                       frozenset({label})), \
                     self.assertRaises(UnreviewedArabicLabelError) as caught:
-                render_branded_payment_receipt_html(_receipt())
+                _render(_receipt())
             self.assertEqual(caught.exception.key, label)
+
+
+# Every free-text field the receipt takes from the record, as a path into the payload.
+TEXT_FIELDS = (
+    ("name",), ("mode_of_payment",), ("reference_no",),
+    *((party, key) for party in ("seller", "customer")
+      for key in ("name", "name_ar", "vat_number", "cr_number", "buyer_id_type", "buyer_id_value")),
+    *((party, "address", key) for party in ("seller", "customer")
+      for key in ("building_no", "street", "district", "city", "postal_code", "country_code",
+                  "street_ar", "district_ar", "city_ar")),
+)
+DATE_FIELDS = (("posting_date",), ("reference_date",))
+PRINTABLE_HOSTILE = ("<script>alert(1)</script>", '"><img src=//x>')
+REFUSED = ("TRX\u202e321", "Cash\u200b", {"a": 1}, ["a"], True, 12345, 1.5, "x" * 5000, "   ")
+
+
+def _full() -> dict:
+    data = _receipt()
+    address = {"building_no": "12", "street": "King Road", "district": "Olaya", "city": "Riyadh",
+               "postal_code": "12211", "country_code": "SA", "street_ar": "طريق الملك",
+               "district_ar": "العليا", "city_ar": "الرياض"}
+    for party in ("seller", "customer"):
+        data[party].update(cr_number="1010000000", buyer_id_type="CRN",
+                           buyer_id_value="1010000001", address=dict(address))
+    data["seller"]["vat_number"] = "300000000000003"
+    data["customer"]["vat_number"] = "300000000000004"
+    return data
+
+
+def _set(data: dict, path: tuple, value) -> dict:
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    return data
+
+
+class TestPaymentReceiptText(unittest.TestCase):
+    """M1, M2: free text is plain text, escaped, capped; refusals never echo the value."""
+
+    def test_the_full_record_prints(self):
+        self.assertEqual(verify_payment_receipt_layout(_render(_full())), [])
+
+    def test_markup_in_any_text_field_prints_escaped_and_the_layout_holds(self):
+        for path in TEXT_FIELDS:
+            for value in PRINTABLE_HOSTILE:
+                with self.subTest(path=path, value=value):
+                    doc = _render(_set(_full(), path, value))
+                    self.assertEqual(verify_payment_receipt_layout(doc), [])
+                    self.assertNotIn("<script", doc)
+                    self.assertNotIn("<img", doc)
+                    self.assertIn("&lt;", doc)
+
+    def test_number_and_method_are_escaped_where_they_print(self):
+        data = _full()
+        data.update(name="<b>N1</b>", mode_of_payment="<i>M1</i>")
+        doc = _render(data)
+        self.assertIn("<title>سند قبض / Payment Receipt — &lt;b&gt;N1&lt;/b&gt;</title>", doc)
+        self.assertIn("&lt;i&gt;M1&lt;/i&gt;", doc)
+        self.assertNotIn("<b>", doc)
+        self.assertNotIn("<i>", doc)
+
+    def test_bidi_invisible_non_text_and_long_values_are_refused_in_every_field(self):
+        for path in TEXT_FIELDS + DATE_FIELDS:
+            for value in REFUSED:
+                with self.subTest(path=path, value=repr(value)[:20]):
+                    with self.assertRaises(PaymentReceiptRefused) as caught:
+                        _render(_set(_full(), path, value))
+                    self.assertEqual(caught.exception.code, "receipt_invalid")
+                    self.assertLess(len(str(caught.exception)), 200)
+                    if isinstance(value, str) and value.strip():
+                        self.assertNotIn(value, str(caught.exception))
+
+    def test_markup_in_a_date_is_refused_without_echoing_it(self):
+        for path in DATE_FIELDS:
+            for value in PRINTABLE_HOSTILE:
+                with self.subTest(path=path, value=value):
+                    with self.assertRaises(PaymentReceiptRefused) as caught:
+                        _render(_set(_full(), path, value))
+                    self.assertEqual(caught.exception.code, "receipt_invalid")
+                    self.assertNotIn(value, str(caught.exception))
+
+    def test_dates_are_trimmed_by_the_text_rule_then_read_strictly(self):
+        doc = _render({**_receipt(), "posting_date": " 2026-12-20 ",
+                       "reference_date": "2026-12-19 "})
+        self.assertIn('<bdi dir="ltr">2026-12-20</bdi>', doc)
+        self.assertIn('<bdi dir="ltr">2026-12-19</bdi>', doc)
+        for value in ("٢٠٢٦-١٢-٢٠", "2026-12-20T00:00", "20261220"):
+            with self.subTest(value=value):
+                self.assertEqual(_code(self, {**_receipt(), "posting_date": value}),
+                                 "receipt_invalid")
+
+    def test_absent_optional_text_prints_a_dash(self):
+        for value in (None, ""):
+            data = _receipt()
+            data.update(mode_of_payment=value, reference_no=value, reference_date=value)
+            with self.subTest(value=value):
+                doc = _render(data)
+                self.assertEqual(
+                    doc.count('<td class="meta-value"><bdi dir="ltr">-</bdi></td>'), 3)
+
+    def test_a_party_that_is_not_a_mapping_or_has_a_bad_address_is_refused(self):
+        for party in ("seller", "customer"):
+            for value in ("Gulf", ["Gulf"], {"name_ar": "الخليج"}):
+                with self.subTest(party=party, value=value):
+                    self.assertEqual(_code(self, _set(_full(), (party,), value)),
+                                     "receipt_invalid")
+            with self.subTest(party=party, address="text"):
+                self.assertEqual(_code(self, _set(_full(), (party, "address"), "Riyadh")),
+                                 "receipt_invalid")
+
+    def test_refusal_reasons_carry_no_caller_text(self):
+        hostile = "<script>" + "y" * 300
+        for changes in ({"paid_from_account_currency": hostile,
+                         "paid_to_account_currency": hostile},
+                        {"paid_amount": hostile, "received_amount": hostile}):
+            with self.subTest(changes=list(changes)):
+                with self.assertRaises(PaymentReceiptRefused) as caught:
+                    _render({**_receipt(), **changes})
+                self.assertNotIn("<script>", str(caught.exception))
+                self.assertLess(len(str(caught.exception)), 200)
+
+
+class TestDocumentTextHelper(unittest.TestCase):
+    """The shared rule, equal to the customer statement's ``_text`` and the ERP-017 email set."""
+
+    def test_plain_text_is_stripped_and_kept(self):
+        self.assertEqual(clean_text("f", "  Gulf <Office>  "), "Gulf <Office>")
+        self.assertEqual(clean_text("f", "x" * 140), "x" * 140)
+        self.assertEqual(clean_text("f", "النخلة"), "النخلة")
+
+    def test_refusals_name_the_field_only(self):
+        cases = {
+            "f is required and must be text": (None, "", "  ", 1, True, {"a": 1}, ["a"], b"x"),
+            "f contains control, invisible or bidi characters": (
+                "a\u202eb", "a\u200bb", "a\u200cb", "a\u200db", "a\u2066b", "a\x00b",
+                "a\nb", "a\u2028b", "a\u2029b", "a\ue000b", "a\u3164b", "a\ufe0fb",
+                "a\U000e0041b", "a\u0378b"),
+            "f is longer than 140": ("x" * 141, "x" * 5000),
+        }
+        for reason, values in cases.items():
+            for value in values:
+                with self.subTest(value=repr(value)[:20]):
+                    with self.assertRaises(DocumentTextError) as caught:
+                        clean_text("f", value)
+                    self.assertEqual(str(caught.exception), reason)
+                    self.assertIsInstance(caught.exception, ValueError)
+
+    def test_the_cap_is_the_callers(self):
+        self.assertEqual(clean_text("f", "abcd", max_len=4), "abcd")
+        with self.assertRaises(DocumentTextError):
+            clean_text("f", "abcde", max_len=4)
+        self.assertEqual(MAX_TEXT, 140)
+
+
+class TestPaymentDateNotInTheFuture(unittest.TestCase):
+    """L2: the caller passes the site's today; the renderer never reads a clock."""
+
+    def test_today_prints_and_tomorrow_is_refused(self):
+        self.assertIn("2026-12-24", _render({**_receipt(), "posting_date": "2026-12-24"}))
+        with self.assertRaises(PaymentReceiptRefused) as caught:
+            _render({**_receipt(), "posting_date": "2026-12-25"})
+        self.assertEqual(caught.exception.code, "receipt_date_in_future")
+        self.assertEqual(_code(self, {**_receipt(), "posting_date": "2099-01-01"}),
+                         "receipt_date_in_future")
+
+    def test_a_post_dated_bank_reference_still_prints(self):
+        self.assertIn("2027-01-15", _render({**_receipt(), "reference_date": "2027-01-15"}))
+
+    def test_site_today_is_required_and_must_be_a_plain_date(self):
+        with self.assertRaises(TypeError):
+            render_branded_payment_receipt_html(_receipt())
+        for value in (None, "2026-12-24", datetime(2026, 12, 24, 9, 0), 20261224):
+            with self.subTest(value=value):
+                with self.assertRaises(PaymentReceiptRefused) as caught:
+                    _render(_receipt(), site_today=value)
+                self.assertEqual(caught.exception.code, "receipt_site_today_required")
 
 
 _DROP = object()

@@ -38,3 +38,13 @@ ERP-025: the statement once its founder card is answered; then PDF output; then 
 ## Coordinator's additions (coordinator 221, Claude Opus 5.6)
 - The two needed edits outside the builder's files are made as written in the result: the three catalogue hash pins in `test_erp_030_label_catalogue.py` (66 labels plus the 8 receipt labels) and the new test file in the tests.yml step for branded templates.
 - Not made: the optional registry entry and export (they come with the wiring slice).
+
+## Fix round 1 (review of head 161a5d2eb by Claude Sonnet 5.5; builder Claude Opus 5.5)
+- M1: new `print_formats/document_text.py` with `clean_text(where, value, max_len=140)` and `DocumentTextError`: the customer statement's `_text` rule, with the ERP-017 email character set imported from `branded_emails.py` (text only, not blank; refuses Cc, Cf, Cs, Co, Cn, Zl, Zp and the other invisible characters; zero-width joiners refused too; length cap; the reason names the field, never the value). The receipt runs it on the number, method, reference, both dates and every text field of both party cards (name, name_ar, vat_number, cr_number, buyer_id_type, buyer_id_value and the 9 address fields the shared card prints) before the shared card renders; the shared card itself is unchanged. Code `receipt_invalid`.
+- Optional text: only a missing key, None or "" prints a dash; whitespace only, a bool, a number, a list or a dict is refused.
+- M2: new tests put `<script>`, `"><img src=//x`, U+202E, U+200B, a dict, a list, a bool, numbers, whitespace and 5,000 characters into every field, checked against the layout verifier.
+- L2: `site_today` is a required keyword argument (no neighbour takes a date; the email module leaves the check to its caller). A missing one is a TypeError; None, text or a datetime is refused with `receipt_site_today_required`; a payment dated after it with `receipt_date_in_future`. A later bank reference date still prints (post-dated cheque).
+- L1, L3: docstring corrected (the verifier checks the `dir` and `lang` attributes only; override characters are refused by the text rule) and the wiring duties listed (customer card is the record's party; where `site_today` comes from). Refusal reasons for currency and amount no longer carry the caller's value.
+- L4 (shared `_to_dec` accepts `"1_000"`, `"+5"`, Arabic-Indic digits): left as is, named as a follow-up.
+- Tests: receipt 34, with ERP-030 catalogue and ERP-017 emails and reminder 113 OK. Mutation run: 21 of 21 caught, including both survivors of the review. The statement's tests (29) pass with its `_text` replaced by the helper in a scratch copy.
+- Checks: check_docs 0 errors, scan_secrets 0 hits, hygiene OK, plan independence OK.

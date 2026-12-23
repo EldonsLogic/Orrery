@@ -58,6 +58,23 @@
   cursor: progress;
 }
 
+/* Element opacity fades the focus ring too (WCAG 1.4.11 asks 3:1). While a faded button holds focus,
+   draw the same fade as a veil inside its border, so the ring outside stays at full strength.
+   The veil is the page background: a button on another surface takes that tint while focused. */
+.root:is([aria-disabled='true'], [aria-busy='true']:disabled):focus-visible {
+  opacity: 1;
+}
+
+.root:is([aria-disabled='true'], [aria-busy='true']:disabled):focus-visible::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--border-width));
+  border-radius: inherit;
+  background: var(--color-background);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 .sm {
   --button-size: var(--control-sm);
   --button-icon: var(--icon-sm);

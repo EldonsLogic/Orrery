@@ -78,6 +78,19 @@ describe('Button', () => {
   it('idle button has no aria-busy', () => {
     expect(html(<Button>Go</Button>)).not.toContain('aria-busy');
   });
+  it('keeps the focus ring at full strength on a faded button, with the same fade drawn inside it', () => {
+    const css = readFileSync(join(__dirname, 'Button.module.css'), 'utf8');
+    const faded = ".root:is([aria-disabled='true'], [aria-busy='true']:disabled):focus-visible";
+    const rule = (selector: string) => css.split(`${selector} {`)[1]?.split('}')[0] ?? '';
+    // Element opacity fades the outline with the button, so the focused state takes it back.
+    expect(rule(faded)).toContain('opacity: 1;');
+    const veil = rule(`${faded}::before`);
+    expect(veil).toContain('background: var(--color-background);');
+    expect(veil).toContain('opacity: 0.5;');
+    expect(veil).toContain('inset: calc(-1 * var(--border-width));');
+    // Later in the file than the fade it overrides.
+    expect(css.indexOf(faded)).toBeGreaterThan(css.indexOf(".root[aria-disabled='true'] {"));
+  });
 });
 
 describe('Alert, Badge, Spinner', () => {

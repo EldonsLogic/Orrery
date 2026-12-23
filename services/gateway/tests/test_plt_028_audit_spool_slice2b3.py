@@ -766,6 +766,7 @@ class StopTests(Case):
         with mock.patch.object(stops.os, "open", side_effect=OSError("read-only")):
             s._fail_closed("test")
         self.assertFalse(os.path.exists(self.db + ".failed"))
+        s._marker_tried_at = 98.0  # on the fake clock below: soon after a boot the real one is under 95 s
         waits = []
 
         def wait(delay: float, failing: bool) -> bool:

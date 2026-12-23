@@ -16,7 +16,7 @@ const owner = { en: 'Owner', ar: 'المالك' };
 const waits = { ok: true, kind: 'sales_order', amount: '80,000', currency: 'AED', limit: '75,000', steps: [{ role: manager, hours: 48, then: owner }], rules: [{ en: 'Large sales order approval', ar: 'اعتماد أوامر البيع الكبيرة' }] };
 const discount = { ...waits, kind: 'discount', amount: '12', limit: '10', steps: [{ role: owner, hours: null, then: null }], rules: [{ en: 'Discount approval', ar: 'اعتماد الخصم' }] };
 const purchase = { ...waits, kind: 'purchase_order', amount: '120,000', limit: '100,000', steps: [manager, owner].map((role) => ({ role, hours: null, then: null })), rules: [{ en: 'Large purchase order approval', ar: 'اعتماد أوامر الشراء الكبيرة' }] };
-const approvedView = { ...fixtureReview, canDecide: false, state: { value: 'approved', labelKey: 'oa.build.owner_approved' },
+const approvedView = { ...fixtureReview, canDecide: false, buildState: 'owner_approved', buildStateKey: 'oa.build.owner_approved', state: { value: 'approved', labelKey: 'oa.state.approved' },
   decisions: fixtureReview.decisions.map((d) => ({ ...d, allowed: false })), blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
 
 let root: Root | null = null;

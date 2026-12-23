@@ -6,5 +6,10 @@
   "ar": {
     "done": "خطتك جاهزة. افتح «مخطط الأعمال» من القائمة لقراءتها، ثم «موافقة المالك» لاعتمادها.",
     "incomplete": "تنقص الخطة بعض الإجابات. اضغط «ابدأ من جديد» وصِف الشركة مرة أخرى."
+  },
+  "alert": {
+    "day": "Seshna judge demo: today's AI spending limit is reached. The interview goes on without it, one question at a time. It resets at midnight UTC.",
+    "total": "Seshna judge demo: the total AI spending limit for the event is reached. The interview goes on without it, one question at a time. It does not reset by itself.",
+    "spaces": "Seshna judge demo: the limit on new visitors for today is reached. New judges see \"full for today\" until midnight UTC."
   }
 }

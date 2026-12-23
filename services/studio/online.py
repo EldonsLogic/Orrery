@@ -6,7 +6,8 @@ test phone and AI limit. Nothing is looked up across spaces, and the page never 
 
 Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_SECRET (32 random characters or more, known to nobody),
 DEMO_DB, DEMO_STATIC, DEMO_IP_HEADER (the header in which the host's proxy puts the client address; required on a public
-address) and ANTHROPIC_API_KEY (without it the interview asks one question at a time)."""
+address), ANTHROPIC_API_KEY (without it the interview asks one question at a time) and DEMO_ALERT_URL (where one founder
+hears that a limit is reached, see notify.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -28,6 +29,7 @@ from . import _paths as P
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, transport
 from .demo_phone import TestPhone
+from .notify import Notifier, webhook
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
@@ -54,7 +56,7 @@ BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 FRAMING = 1000  # tokens the provider adds around our text
 ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
-WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in LABELS}
+WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in ("en", "ar")}
 
 
 def log(event: str, **fields) -> None:
@@ -62,15 +64,17 @@ def log(event: str, **fields) -> None:
     print(json.dumps({"t": int(time.time()), "event": event, **fields}), file=sys.stderr, flush=True)
 
 
-def ledger(store: Store, sid: str, send):
+def ledger(store: Store, sid: str, send, notify):
     """The provider transport behind the stored spending limits: the worst case is charged before the call."""
     def call(route, request, ctx):
         size = len(json.dumps(request.payload, ensure_ascii=False).encode("utf-8")) + FRAMING  # a token is a byte or more
         worst = compute_call_cost(RATE, input_tokens=size, output_tokens=request.max_output_tokens).cost_micro_usd
         try:
             hold = store.hold(sid, worst)
-        except SpendRefused:
-            log("ai_limit", space=sid[:8])
+        except SpendRefused as exc:
+            log("ai_limit", space=sid[:8], limit=exc.limit)
+            if exc.limit in ("day", "total"):  # one judge's own share is no news
+                notify.limit(exc.limit)
             raise ProviderNotReached("spending limit") from None
         try:
             r = send(route, request, ctx)
@@ -95,10 +99,10 @@ class Space(DiscoveryRuntime):
 
     labels = WORDS
 
-    def __init__(self, store: Store, sid: str, send, keyed):
+    def __init__(self, store: Store, sid: str, send, keyed, notify):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
-        ai = DemoAI(ledger(store, sid, send), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        ai = DemoAI(ledger(store, sid, send, notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self.busy = threading.Lock()  # one message, decision or restart at a time
         self.closed = False  # dropped: a request that still holds this object must not save its answers back
@@ -190,14 +194,14 @@ class Space(DiscoveryRuntime):
 
 
 class Spaces:
-    def __init__(self, store: Store, send, keyed):
-        self.store, self._send, self._keyed = store, send, keyed
+    def __init__(self, store: Store, send, keyed, notify):
+        self.store, self._send, self._keyed, self._notify = store, send, keyed, notify
         self._open: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, sid: str) -> Space:
         with self._lock:
-            space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed)
+            space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed, self._notify)
             self._open[sid] = space
             for old in list(self._open)[:-MAX_RUNTIMES]:
                 if self._open[old].busy.acquire(blocking=False):  # never while it is answering; then for good
@@ -253,7 +257,7 @@ REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: 
 
 class App:
     def __init__(self, *, origin: str, passcode: str, secret: str, store: Store, static: Path, send=None, ip_header: str = "",
-                 clock=time.time):
+                 clock=time.time, alert=None):
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
         if not (url.scheme == "https" or local) or not url.netloc or origin != f"{url.scheme}://{url.netloc}":
@@ -268,7 +272,8 @@ class App:
         store.gate = self._keyed("passcode", passcode)
         if not (self.static / "demo" / "index.html").is_file():
             raise StudioConfigError("DEMO_STATIC has no demo page: build the screens first")
-        self.spaces, self.tries, self._clock = Spaces(store, send, self._keyed), Tries(clock), clock
+        self.notify = Notifier(store, alert, log)
+        self.spaces, self.tries, self._clock = Spaces(store, send, self._keyed, self.notify), Tries(clock), clock
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp = page_policy()
@@ -409,6 +414,7 @@ class App:
             raise Refused(503, "full_here") from None
         except LimitReached:
             log("space_limit")
+            self.notify.limit("spaces")
             raise Refused(503, "full_today") from None
         log("space_opened", space=sid[:8])
         cookie = f"{COOKIE}={token}; Path=/; Max-Age={self.store.limits.keep_days * DAY}; Secure; HttpOnly; SameSite=Strict"
@@ -547,6 +553,7 @@ def create_app() -> App:
         from .demo_ai import TIMEOUT_S
         send = transport(anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S), anthropic)
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
-              static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""))
-    log("started", ai=send is not None, ip_header=bool(env.get("DEMO_IP_HEADER")))
+              static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
+              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None)
+    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=bool(env.get("DEMO_IP_HEADER")))
     return app

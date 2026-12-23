@@ -25,7 +25,11 @@ class SourceLimitReached(LimitReached):
 
 
 class SpendRefused(Exception):
-    """This AI call could pass a spending limit, so it is not sent."""
+    """This AI call could pass a spending limit, so it is not sent. `limit` names which one."""
+
+    def __init__(self, limit: str = ""):
+        super().__init__(limit)
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, source));
+            CREATE TABLE IF NOT EXISTS alerts (day INTEGER NOT NULL, kind TEXT NOT NULL, tries INTEGER NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
                 micro_usd INTEGER NOT NULL);""")
 
@@ -156,10 +162,24 @@ class Store:
                 "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
                 (sid, today)).fetchone()
             lim = self.limits
-            if space + worst > lim.space_micro_usd or source + worst > lim.source_micro_usd \
-                    or day + worst > lim.day_micro_usd or total + worst > lim.total_micro_usd:
-                raise SpendRefused()
+            for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
+                                     ("source", source, lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
+                if used + worst > most:
+                    raise SpendRefused(name)
             return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+
+    # ----- alerts ------------------------------------------------------------------------------------------------
+    def claim_alert(self, kind: str, tries: int) -> bool:
+        """True when today's message about this limit is still to be sent, and counts the try."""
+        today = self._now() // DAY
+        with self._lock:
+            return self._db.execute(
+                "INSERT INTO alerts (day, kind, tries) VALUES (?, ?, 1) ON CONFLICT(day, kind) DO UPDATE SET tries = tries + 1 "
+                "WHERE sent = 0 AND tries < ?", (today, kind, tries)).rowcount == 1
+
+    def alert_sent(self, kind: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE alerts SET sent = 1 WHERE day = ? AND kind = ?", (self._now() // DAY, kind))
 
     def settle(self, hold: int, cost: int) -> None:
         with self._lock:

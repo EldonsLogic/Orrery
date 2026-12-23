@@ -1,0 +1,254 @@
+"""Tenant-branded bilingual payment receipt HTML (ERP-025 slice 4).
+
+Prints one posted incoming payment from a customer, built like the delivery note on the shared
+page shell, stylesheet, header, party cards and footer. The payload carries the engine's own
+payment fields (``name``, ``docstatus``, ``payment_type``, ``party_type``, ``posting_date``,
+``paid_amount``, ``received_amount``, ``paid_from_account_currency``,
+``paid_to_account_currency``, ``mode_of_payment``, ``reference_no``, ``reference_date``,
+``deductions``, ``taxes``, ``total_taxes_and_charges``, ``difference_amount``) plus the
+``seller`` and ``customer`` party cards. Field names are those of the engine's payment doctype in
+a local copy of its source; that they match the pinned engine version is UNVERIFIED until the
+wiring slice reads a real record.
+
+Like the receipt email (ERP-017) it states only what the posted payment says: the amount, its
+currency, the method and the reference. It names no invoice and says nothing about what is still
+owed or how the payment was applied (Q-840, Q-843 leave that open). Nothing is computed or
+converted (ADR-0031): ``paid_amount`` is printed as given, and it must equal ``received_amount`` in
+the same currency. Every case the receipt cannot show correctly is refused with a stable code
+(``PaymentReceiptRefused.code``), never printed half right.
+
+The locked layout spec is ``PAYMENT_RECEIPT_SPEC`` here; registering it in
+``document_layout.DOCUMENT_KINDS`` is left to the owner of that file. Its own labels are
+UNREVIEWED Arabic (ADR-0033, ADR-0140), so outside dev and test every receipt is refused.
+The caller loads the record with the reader's own rights and passes only what it loaded.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any, Mapping
+
+from .bilingual_tax_invoice import _esc, _ltr, _render_party_card
+from .brand_tokens import resolve_document_branding
+from .branded_documents import (
+    _bi,
+    _check_party,
+    _footer_region,
+    _header_region,
+    _hijri_rows,
+    _meta_rows,
+    _need,
+    _pair,
+    _parse_date,
+    _party_region,
+    _title_rows,
+)
+from .document_layout import (
+    LockedLayoutViolation,
+    _ar,
+    _Spec,
+    _verify,
+    render_document_shell,
+    render_token_block,
+)
+from .document_reconciliation import (
+    CURRENCY_PLACES,
+    _number,
+    format_amount,
+    in_print_context,
+    on_grid,
+    snapshot_document,
+)
+
+_KIND = "payment_receipt"
+_POSTED = 1
+_INCOMING = "Receive"
+_CUSTOMER = "Customer"
+
+PAYMENT_RECEIPT_SPEC = _Spec(
+    ("header", "seller", "buyer", "payment", "note", "footer"),
+    {
+        "header": _ar("receipt_number", "payment_date"),
+        "seller": _ar("seller"),
+        "buyer": _ar("customer"),
+        "payment": _ar("amount_received", "currency", "payment_method"),
+        "note": _ar("receipt_not_tax_invoice"),
+    },
+)
+
+
+class PaymentReceiptRefused(ValueError):
+    """The payment cannot print as a correct receipt; ``code`` is stable, the reason is not."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(f"{code}: {reason}")
+        self.code = code
+
+
+def verify_payment_receipt_layout(document_html: str) -> list[str]:
+    """Every deviation from the locked payment receipt layout (empty means compliant)."""
+    try:
+        return _verify(document_html, _KIND, PAYMENT_RECEIPT_SPEC)
+    except RecursionError:  # hostile nesting depth: fail closed
+        return ["document is nested too deeply to verify"]
+
+
+def _refuse_unshowable(data: Mapping[str, Any]) -> None:
+    """Refuse a record that is not a posted customer receipt, or that a receipt would misstate."""
+    status = data.get("docstatus")
+    if type(status) is not int or status != _POSTED:
+        raise PaymentReceiptRefused("receipt_not_posted", "only a submitted, not cancelled "
+                                    "payment prints as a receipt")
+    if data.get("payment_type") != _INCOMING:
+        raise PaymentReceiptRefused("receipt_not_incoming", "only an incoming payment prints")
+    if data.get("party_type") != _CUSTOMER:
+        raise PaymentReceiptRefused("receipt_payer_not_customer", "the payer must be a customer")
+    if data.get("paid_from_account_currency") != data.get("paid_to_account_currency"):
+        raise PaymentReceiptRefused("receipt_currency_conversion_unsupported",
+                                    "the payment converts between currencies")
+    if data.get("deductions") not in (None, []):
+        raise PaymentReceiptRefused("receipt_deductions_unsupported",
+                                    "the payment has deductions")
+    if data.get("taxes") not in (None, []) or _nonzero(data.get("total_taxes_and_charges")):
+        raise PaymentReceiptRefused("receipt_taxes_unsupported", "the payment carries taxes")
+    if _nonzero(data.get("difference_amount")):
+        raise PaymentReceiptRefused("receipt_difference_unsupported",
+                                    "the payment has a difference amount")
+
+
+def _nonzero(raw: Any) -> bool:
+    """True for anything but an absent value or an exact zero (a float zero counts as zero)."""
+    if raw is None or raw == "":
+        return False
+    if type(raw) is float:
+        return raw != 0.0
+    errors: list[str] = []
+    value = _number(raw, "amount", errors)
+    return errors != [] or value != 0
+
+
+def _amount(data: Mapping[str, Any]) -> tuple[Decimal, str, int]:
+    """The posted amount, its currency and minor units, checked; nothing is rounded or converted."""
+    currency = data.get("paid_from_account_currency")
+    if not isinstance(currency, str) or currency not in CURRENCY_PLACES:
+        raise PaymentReceiptRefused("receipt_currency_unsupported",
+                                    f"currency {currency!r} is not supported")
+    errors: list[str] = []
+    paid = _number(data.get("paid_amount"), "paid_amount", errors)
+    received = _number(data.get("received_amount"), "received_amount", errors)
+    if paid is None:
+        raise PaymentReceiptRefused("receipt_invalid", "; ".join(errors))
+    if received is None or received != paid:
+        raise PaymentReceiptRefused("receipt_amounts_disagree",
+                                    "received_amount does not equal paid_amount")
+    if paid <= 0:
+        raise PaymentReceiptRefused("receipt_amount_not_positive", "the amount must be positive")
+    places = CURRENCY_PLACES[currency]
+    if not on_grid(paid, places):
+        raise PaymentReceiptRefused("receipt_amount_off_grid",
+                                    f"the amount has more than {places} decimals for {currency}")
+    return paid, currency, places
+
+
+def _text_or_dash(data: Mapping[str, Any], key: str) -> str:
+    value = str(data.get(key) or "").strip()
+    return _ltr(value or "-")
+
+
+def _payment_region(amount: str, currency: str, data: Mapping[str, Any]) -> str:
+    ar, en = _pair("amount_received")
+    method = str(data.get("mode_of_payment") or "").strip()
+    rows = _meta_rows([
+        (_pair("currency"), _ltr(currency)),
+        (_pair("payment_method"), _esc(method) if method else _ltr("-")),
+        (_pair("payment_reference"), _text_or_dash(data, "reference_no")),
+        (_pair("reference_date"), _text_or_dash(data, "reference_date")),
+    ])
+    return (
+        '<div class="summary-section" data-locked-region="payment">'
+        '<div class="summary-totals-cell summary-wide"><table class="totals-table">'
+        f'<tr class="grand-row"><th class="tot-ar">{_esc(ar)}</th>'
+        f'<td class="tot-val">{_ltr(f"{amount} {currency}")}</td>'
+        f'<th class="tot-en">{_esc(en)}</th></tr></table>'
+        f'<table class="meta-table">{rows}</table></div></div>'
+    )
+
+
+def _note_region() -> str:
+    return (
+        '<div class="notes-box" data-locked-region="note">'
+        f'<div class="bi-row">{_bi("receipt_not_tax_invoice")}</div></div>'
+    )
+
+
+def _validate(data: Mapping[str, Any]) -> tuple[str, str]:
+    errors: list[str] = []
+    number = _need(data, "name", errors)
+    posted = _need(data, "posting_date", errors)
+    _parse_date(posted, "posting_date", errors)
+    reference_date = str(data.get("reference_date") or "").strip()
+    _parse_date(reference_date, "reference_date", errors)
+    for party in ("seller", "customer"):
+        _check_party(data, party, errors)
+    if errors:
+        raise PaymentReceiptRefused("receipt_invalid", "; ".join(errors))
+    return number, posted
+
+
+@in_print_context
+def render_branded_payment_receipt_html(
+    payment_data: Mapping[str, Any],
+    *,
+    branding: Any = None,
+    entitlements: Mapping[str, Any] | None = None,
+    locale: dict[str, Any] | None = None,
+    compliance_profile: dict[str, Any] | None = None,
+) -> str:
+    """Tenant-branded bilingual receipt for one posted customer payment, or a refusal.
+
+    ``locale`` and ``compliance_profile`` turn on the Hijri payment date (ERP-019), as on the
+    other documents. Raises ``PaymentReceiptRefused`` (a ``ValueError``) with a stable code.
+    """
+    brand = resolve_document_branding(branding, entitlements=entitlements)
+    try:
+        data = snapshot_document(payment_data)
+    except ValueError as exc:
+        raise PaymentReceiptRefused("receipt_invalid", str(exc)) from None
+    _refuse_unshowable(data)
+    number, posted = _validate(data)
+    paid, currency, places = _amount(data)
+
+    title = _pair("payment_receipt_title")
+    meta = [
+        (_pair("receipt_number"), _ltr(number)),
+        (_pair("payment_date"), _ltr(posted)),
+        *_hijri_rows(posted, locale, compliance_profile),
+    ]
+    body = (
+        _header_region(brand, _title_rows(title, ""), _meta_rows(meta))
+        + '<div class="parties-grid">'
+        + _party_region("seller", _render_party_card(*_pair("seller"), data["seller"]))
+        + _party_region("buyer", _render_party_card(*_pair("customer"), data["customer"]))
+        + "</div>"
+        + _payment_region(format_amount(paid, places), currency, data)
+        + _note_region()
+        + _footer_region(brand, number)
+    )
+    document = render_document_shell(
+        kind=_KIND,
+        title_html=f"{_esc(title[0])} / {_esc(title[1])} — {_esc(number)}",
+        token_block=render_token_block(brand.primary_color, brand.accent_color),
+        body_html=body,
+    )
+    problems = verify_payment_receipt_layout(document)
+    if problems:
+        raise LockedLayoutViolation(problems)
+    return document
+
+
+__all__ = [
+    "PAYMENT_RECEIPT_SPEC",
+    "PaymentReceiptRefused",
+    "render_branded_payment_receipt_html",
+    "verify_payment_receipt_layout",
+]

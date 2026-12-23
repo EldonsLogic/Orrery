@@ -240,7 +240,7 @@ describe('approval page in live mode', () => {
   });
 
   it.each([
-    ['en', 'AED 2,000 a month, planned'], ['ar', '2,000 درهم إماراتي شهريًا (سعر مخطط له)'],
+    ['en', 'AED 2,000 a month, planned'], ['ar', '\u2066AED\u00a02,000\u2069 شهريًا (سعر مخطط له)'],
   ] as const)('shows the planned price and no other amount (%s)', async (locale, price) => {
     const sections = fixtureReview.sections.map((s) => (s.id === 'cost' ? { id: 'cost', labelKey: s.labelKey, plannedKey: 'oa.cost.planned' } : s));
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));

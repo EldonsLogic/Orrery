@@ -2146,8 +2146,10 @@
       "passes": "If there is no answer in {hours, plural, one {# hour} other {# hours}}, it passes to: {role}.",
       "limit": "Your plan asks for approval above {limit}.",
       "rule": "The line of your plan that decides this: <link>{rules}</link>.",
-      "assumed": "You did not talk about this in the chat, so the plan uses usual settings:",
-      "change": "To change them, say so in the chat. A changed plan needs a new approval.",
+      "assumed": "{count, plural, one {You did not talk about this in the chat, so the plan uses a usual setting:} other {You did not talk about these in the chat, so the plan uses usual settings:}}",
+      "change": "{count, plural, one {To change it, say so in the chat.} other {To change them, say so in the chat.}} A changed plan needs a new approval.",
+      "held": "You said something different about this, and the plan does not hold it yet. A person has to add it:",
+      "heldLine": "{line}: you said “{quote}”",
       "notBuilt": "No system has been built yet. This only shows what your approved plan says: no order is created and nobody is asked.",
       "error": {
         "amount": "Type a number above zero, for example 80,000.",
@@ -2313,7 +2315,7 @@
       "changes_requested": "Changes were requested to your plan",
       "means": "Nothing will be built from this version.",
       "next": "You can decide again when there is a new version of the plan.",
-      "nextChat": "To change the plan, say in the chat what should be different. That makes a new version, and you decide on it here."
+      "nextChat": "To change the plan, say in the chat what should be different. When that changes the plan, you get a new version to decide on here. The chat cannot change everything yet."
     },
     "title": "Approve your plan",
     "intro": "Read this page, then choose. Nothing goes live from here.",
@@ -3120,7 +3122,16 @@
       "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
       "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
       "hidden": "[hidden]",
-      "placeholder": "Write your message"
+      "placeholder": "Write your message",
+      "next": {
+        "label": "What you can do next",
+        "confirm": "Yes, that's right",
+        "usual": "Use the usual settings",
+        "usualReply": "usual settings",
+        "plan": "Read your plan",
+        "approval": "Go to your decision",
+        "try": "Try your plan"
+      }
     },
     "phone": {
       "title": "Test phone",

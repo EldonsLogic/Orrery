@@ -16,7 +16,7 @@ const owner = { en: 'Owner', ar: 'المالك' };
 const waits = { ok: true, kind: 'sales_order', amount: '80,000', currency: 'AED', limit: '75,000', steps: [{ role: manager, hours: 48, then: owner }], rules: [{ en: 'Large sales order approval', ar: 'اعتماد أوامر البيع الكبيرة' }] };
 const discount = { ...waits, kind: 'discount', amount: '12', limit: '10', steps: [{ role: owner, hours: null, then: null }], rules: [{ en: 'Discount approval', ar: 'اعتماد الخصم' }] };
 const purchase = { ...waits, kind: 'purchase_order', amount: '120,000', limit: '100,000', steps: [manager, owner].map((role) => ({ role, hours: null, then: null })), rules: [{ en: 'Large purchase order approval', ar: 'اعتماد أوامر الشراء الكبيرة' }] };
-const approvedView = { ...fixtureReview, canDecide: false, state: { value: 'approved', labelKey: 'oa.state.approved' },
+const approvedView = { ...fixtureReview, canDecide: false, state: { value: 'approved', labelKey: 'oa.build.owner_approved' },
   decisions: fixtureReview.decisions.map((d) => ({ ...d, allowed: false })), blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
 
 let root: Root | null = null;
@@ -66,7 +66,7 @@ describe('Try your plan', () => {
     const f = serve(approvedView, 200, waits);
     await mount(locale);
     const m = messages[locale].ownerApproval;
-    expect(plain()).toContain(m.state.approved);
+    expect(plain()).toContain(m.build.owner_approved);
     expect(plain()).toContain(m.try.notBuilt);
     expect(plain()).not.toContain(m.ui.blockers);
     await ask('80,000');
@@ -168,16 +168,29 @@ describe('Try your plan', () => {
       await mount('en');
       await ask('80,000');
       const said = host.querySelector('[role="status"]')!.textContent!;
-      expect(said).toContain(messages.en.ownerApproval.try.assumed);
+      expect(said).toContain('so the plan uses a usual setting:'); // one line
       expect(said).toContain(`${lines.q_sales_approver}: General manager`);
       expect(said).not.toContain(lines.q_sales_order_threshold); // they said this one
-      expect(said).toContain(messages.en.ownerApproval.try.change);
+      expect(said).toContain('To change it, say so in the chat. A changed plan needs a new approval.');
+      expect(said).not.toContain(messages.en.ownerApproval.try.held);
+    });
+    it.each(['en', 'ar'] as const)('says so when the visitor said something the plan does not hold (%s)', async (l) => {
+      const m = messages[l].ownerApproval.try;
+      const held = { ...line('q_sales_order_threshold', 'held', 'AED 100,000'), quote: 'orders above 200,000.50 need me' };
+      serve(approvedView, 200, waits, { origins: [held, line('q_po_threshold', 'held', 'AED 100,000')], canCorrect: true });
+      await mount(l);
+      await ask('80,000');
+      const said = host.querySelector('[role="status"]')!.textContent!;
+      expect(said).toContain(m.held);
+      expect(said).toContain(messages[l].planOrigins.line.q_sales_order_threshold);
+      expect(said).toContain('orders above 200,000.50 need me');
+      expect(said).not.toContain(messages[l].planOrigins.line.q_po_threshold); // of another question
     });
     it('leaves the approver out when nobody has to approve, and says nothing when all was said', async () => {
       serve(approvedView, 200, { ...waits, steps: [] }, { origins, canCorrect: true });
       await mount('en');
       await ask('10');
-      expect(host.querySelector('[role="status"]')!.textContent).not.toContain(messages.en.ownerApproval.try.assumed);
+      expect(host.querySelector('[role="status"]')!.textContent).not.toMatch(/usual setting/);
     });
     it('does not send the visitor to a chat that takes no corrections', async () => {
       serve(approvedView, 200, purchase, { origins, canCorrect: false });

@@ -174,3 +174,10 @@ def test_a_rule_without_conditions_applies_to_every_order():
     del bp["approvals"][2]["conditions"]
     got = tried(bp, 1, "purchase_order")
     assert (len(got["steps"]), got["limit"], len(got["rules"])) == (2, None, 1)
+
+
+def test_the_limit_shown_comes_from_a_rule_on_that_number_alone():
+    bp = plan(q_sales_order_threshold=50000)
+    rule = next(r for r in bp["approvals"] if any(c["field"] == "discount_percent" for c in r["conditions"]))
+    rule["conditions"].append({"field": "total_amount", "op": "gt", "value": 1000})
+    assert tried(bp, "80,000")["limit"] == "50,000"

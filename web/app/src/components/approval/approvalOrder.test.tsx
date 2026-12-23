@@ -210,7 +210,9 @@ describe('an approved plan', () => {
     mount(approvedPlan, l, { origins, approved: <h2>Next</h2> });
     expect(host.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
     for (const gone of [m.title, m.intro, m.gaps.blocks_production, m.step_up_notice, m.ui.blockers, m.ui.actions, m.ui.glance, messages[l].planOrigins.approving]) expect(host.textContent).not.toContain(gone);
-    for (const kept of [m.notice.not_live, m.notice.not_order, m.state.approved, m.gaps.blocks_production_short, m.ui.glanceApproved]) expect(host.textContent).toContain(kept);
+    for (const kept of [m.notice.not_live, m.notice.not_order, m.build.owner_approved, m.gaps.blocks_production_short, m.ui.glanceApproved]) expect(host.textContent).toContain(kept);
+    expect(host.querySelector('header')!.textContent!.split(m.build.owner_approved)).toHaveLength(2); // said once
+    expect(host.querySelector('header')!.textContent).not.toContain(m.state.approved);
     expect(host.querySelectorAll('button, a[href="#oa-decide"]')).toHaveLength(0);
     expect(before([...host.querySelectorAll('h2')].find((h) => h.textContent === 'Next')!, at('oa-glance'))).toBe(true); // what to do next comes first
     expect(document.activeElement).toBe(document.body); // opening the page moves no focus
@@ -257,6 +259,11 @@ describe('what the owner knows before Send', () => {
     expect(needs).toContain(m.gap.short.platform.approvals);
     expect(needs).toContain('platform.other'); // no words for it: still named
     expect(needs).not.toContain(m.gap.short.platform.roles); // partly covered does not keep the plan back
+    act(() => root?.unmount());
+    host.remove();
+    const legal = { ...row('vat.return', 'partial'), kindKey: 'oa.gap.kind.vat' };
+    mount(withSections({ gaps: { ...gaps, items: [...gaps.items, legal] } }), l, { origins });
+    expect(plain(glance())).toContain('vat.return'); // a legal part does, even when partly covered
   });
   it('counts what does not fit in the sentence on what is missing, and leaves the sentences out where nothing is', () => {
     const items = Array.from({ length: 7 }, (_, i) => ({ kindKey: 'oa.gap.kind.report', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref: `r${i}` }));
@@ -363,6 +370,7 @@ describe('after a rejection or a request for changes', () => {
   it('says the same when the page is opened again, without moving the focus', () => {
     mount(settled('rejected'), 'en', { origins: { ...origins, canCorrect: false } });
     expect(host.querySelector('h1')!.textContent).toBe(T.after.rejected);
+    expect(host.querySelector('header')!.textContent).toBe(`${T.after.rejected}${T.after.means}`); // no badge says anything else
     expect(at('oa-decide').textContent).toBe(T.after.title);
     expect(host.textContent).toContain(T.after.next);
     expect(host.textContent).not.toContain(T.after.nextChat); // this host takes no corrections in the chat

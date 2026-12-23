@@ -35,6 +35,7 @@ type Props = {
 /** The part of the page each confirmation is about. */
 const READ: Record<string, string> = { summary: 'summary', quote: 'cost', gaps: 'gaps' };
 /** The longest part last, so price and gaps are not below it. */
+const LEGAL_KINDS: ReadonlySet<string> = new Set(['compliance', 'vat', 'payroll', 'wps'].map((k) => `oa.gap.kind.${k}`)); // RIGID_KINDS in services/discovery/gap_kinds.py
 const ORDER = ['cost', 'gaps', 'simulation', 'summary'];
 /** Two decisions close this version of the plan: only another version can be approved after them. */
 const CLOSES = { reject: 'rejected', request_changes: 'changes_requested' } as const;
@@ -65,6 +66,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   };
   const loc = (l: Loc) => (locale === 'ar' ? l.ar || l.en : l.en || l.ar) + (l.cut ? ` ${t('ui.cut')}` : '');
   const list = (items: ReadonlyArray<string>) => joinList(items, locale);
+  /** Names with a number each: in Arabic a comma reads better between them than the word "and" on every one. */
+  const tally = (items: ReadonlyArray<string>) => (locale === 'ar' ? items.join('، ') : list(items));
   const block = parseBuildBlock(view.buildBlock);
   // an item id is `kind:ref`: show the localized gap kind and the ref isolated (WEB-052); an id with no known kind shows whole, isolated
   const itemParts = (id: string) => {
@@ -308,14 +311,15 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   // The view's own sentence invites a decision on the draft, so an approved plan gets it without that part.
   const notLive = (s: GapsSection, short: boolean) =>
     !s.blocksProductionKey ? null : short && s.blocksProductionKey === 'oa.gaps.blocks_production' ? t('gaps.blocks_production_short') : say(s.blocksProductionKey);
-  /** What keeps the plan from going live, by name: a part that is only partly covered counts when nothing else does. */
+  /** What keeps the plan from going live, by name. A part that is only partly covered counts when it is a legal one
+   *  (`_blocks_row` in services/discovery/owner_approval/sections.py), or when nothing else does. */
   const missing = (s: GapsSection) => {
-    const open = s.items.filter((g) => g.status !== 'partial');
+    const open = s.items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
     const rows = open.length > 0 ? open : s.items;
     if (!s.blocksProductionKey || rows.length === 0) return null;
     const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', g.ref) ?? `${say(g.kindKey)}: ${isolate(g.ref)}${g.cut ? ` ${t('ui.cut')}` : ''}`);
     const more = rows.length - names.length + s.moreItems;
-    return t('glance.needs', { items: list(more > 0 ? [...names, t('glance.others', { count: more })] : names) });
+    return t('glance.needs', { items: more > 0 ? tally([...names, t('glance.others', { count: more })]) : list(names) });
   };
   const gaps = (s: GapsSection) => (
     <>
@@ -357,7 +361,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   );
   /** One part of the plan in a line or two: what the owner should know of it before deciding. */
   const inShort = (s: ReviewModel['sections'][number]) =>
-    s.id === 'summary' ? list(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
+    s.id === 'summary' ? tally(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
       : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
       : s.id === 'simulation' ? <>{say(s.introKey)}<p className={styles.muted}>{say(s.noticeKey)}</p></>
       : <>{t('ui.gapCounts', s.counts)}{[notLive(s, true), missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
@@ -376,7 +380,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
           <div>
             <dt><a href="#oa-origins">{to('title')}</a></dt>
             <dd>
-              {origins === null ? to('unavailable') : list(originCounts.filter(([, n]) => n > 0).map(([k, n]) => t(`glance.${k}`, { count: n })))}
+              {origins === null ? to('unavailable') : tally(originCounts.filter(([, n]) => n > 0).map(([k, n]) => t(`glance.${k}`, { count: n })))}
               {aboutOrigins ? <p className={styles.muted}>{aboutOrigins}</p> : null}
             </dd>
           </div>
@@ -428,10 +432,12 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       <header className={styles.header}>
         <h1 id="oa-title" ref={next || closed ? result : undefined} tabIndex={-1} className={styles.title}>{settled ? t(`after.${settled}`) : isApproved ? t('ui.approvedTitle') : say(view.titleKey)}</h1>
         <p className={styles.muted}>{settled ? t('after.means') : isApproved ? `${say(view.evidenceNoticeKey)} ${say(view.commitNoticeKey)}` : say(view.introKey)}</p>
-        <p className={styles.badges}>
-          {settled ? null : <><Badge tone={isApproved ? 'success' : 'neutral'} icon={isApproved ? <Icon name="statusDone" /> : undefined}>{say(view.state.labelKey)}</Badge> </>}
-          <Badge tone="neutral">{isApproved && !mine && view.buildStateKey === 'oa.build.owner_approved' ? t('ui.approvedByOther') : say(view.buildStateKey)}</Badge>
-        </p>
+        {settled ? null : (
+          <p className={styles.badges}>
+            {isApproved ? null : <><Badge tone="neutral">{say(view.state.labelKey)}</Badge> </>}
+            <Badge tone={isApproved ? 'success' : 'neutral'} icon={isApproved ? <Icon name="statusDone" /> : undefined}>{isApproved && !mine && view.buildStateKey === 'oa.build.owner_approved' ? t('ui.approvedByOther') : say(view.buildStateKey)}</Badge>
+          </p>
+        )}
         {back ? <div className={styles.toDecision}>{back}</div> : null}
       </header>
       {next ?? afterwards}

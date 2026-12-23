@@ -97,7 +97,8 @@ def try_order(bp: dict, asked: Asked) -> dict:
         fields = {f for f, _, _ in conditions}
         if field in fields or not fields:
             about.append(_names(rule))
-            limits += [limit for f, op, limit in conditions if (f, op) == (field, "gt")]
+            if fields <= {field}:  # a rule on more than the number asked about has no limit of its own to show
+                limits += [limit for _, op, limit in conditions if op == "gt"]
         elif not fields <= set(known):
             continue
         if not all(_HOLDS[op](known[f], limit) for f, op, limit in conditions if f in known):

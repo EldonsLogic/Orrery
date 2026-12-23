@@ -41,8 +41,12 @@ export function TryPlan({ services, origins = null }: { services: LiveServices; 
     if (result !== null && !busy && lost) (typeof result === 'string' ? field : send).current?.focus();
   }, [result, busy]);
   const shown = result !== null && typeof result === 'object' ? result : null;
-  const usual = shown && shown.rules.length > 0
-    ? LINES[shown.kind].filter((id) => id !== 'q_sales_approver' || shown.steps.length > 0).flatMap((id) => origins?.rows.filter((r) => r.id === id && r.status === 'assumed') ?? []) : [];
+  // The lines of the plan behind this answer that did not come from the visitor's words, or not yet as they said them.
+  const behind = (status: 'assumed' | 'held') => shown && shown.rules.length > 0
+    ? LINES[shown.kind].filter((id) => id !== 'q_sales_approver' || shown.steps.length > 0).flatMap((id) => origins?.rows.filter((r) => r.id === id && r.status === status) ?? []) : [];
+  const usual = behind('assumed');
+  const held = behind('held');
+  const lineName = (id: string) => to(`line.${id}` as 'line.q_po_threshold');
   return (
     <Card as="section" className={styles.next} aria-labelledby="try-plan-title">
       <h2 id="try-plan-title" className={styles.sectionTitle}>{t('title')}</h2>
@@ -97,11 +101,19 @@ export function TryPlan({ services, origins = null }: { services: LiveServices; 
             </p>
             {usual.length > 0 ? (
               <>
-                <p className={styles.muted}>{t('assumed')}</p>
+                <p className={styles.muted}>{t('assumed', { count: usual.length })}</p>
                 <ul className={styles.list}>
-                  {usual.map((r) => <li key={r.id}>{to(`line.${r.id}` as 'line.q_po_threshold')}: <bdi>{pick(r.value ?? { en: '', ar: '' }, locale, '')}</bdi></li>)}
+                  {usual.map((r) => <li key={r.id}>{lineName(r.id)}: <bdi>{pick(r.value ?? { en: '', ar: '' }, locale, '')}</bdi></li>)}
                 </ul>
-                {origins?.canCorrect ? <p className={styles.muted}>{t('change')}</p> : null}
+                {origins?.canCorrect ? <p className={styles.muted}>{t('change', { count: usual.length })}</p> : null}
+              </>
+            ) : null}
+            {held.length > 0 ? (
+              <>
+                <p>{t('held')}</p>
+                <ul className={styles.list}>
+                  {held.map((r) => <li key={r.id}>{r.quote ? t('heldLine', { line: lineName(r.id), quote: isolate(r.quote) }) : lineName(r.id)}</li>)}
+                </ul>
               </>
             ) : null}
           </>

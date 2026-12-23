@@ -74,6 +74,11 @@ for (const locale of ['en', 'ar'] as const) {
     expect(busy!.closest('[aria-live="polite"]')).toBeTruthy();
     await act(async () => { await pending[0]!(); });
     expect(announced(h, locale)!.closest('[aria-live="polite"]')).toBeTruthy();
+    // A second refresh takes the message away while it reads, so it is announced again.
+    await act(async () => button.click());
+    expect(announced(h, locale)).toBeUndefined();
+    await act(async () => { await pending[1]!(); });
+    expect(announced(h, locale)).toBeTruthy();
   });
 }
 

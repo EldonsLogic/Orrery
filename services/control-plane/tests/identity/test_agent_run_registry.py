@@ -298,6 +298,7 @@ def test_token_carries_no_tools_or_permissions():
 def test_run_ids_are_used_once_and_an_end_is_final():
     w, _ = _world()
     w.runs.end("t-a", "run_1", RunStatus.CANCELLED)
+    assert w.runs.get_run("t-a", "run_1").version == 2  # an end raises the version
     w.runs.end("t-a", "run_1", RunStatus.FINISHED)
     assert w.runs.get_run("t-a", "run_1").status is RunStatus.CANCELLED
     assert w.runs.claim_mint("t-a", "run_1", 2) is False

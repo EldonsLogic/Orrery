@@ -1414,3 +1414,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #901 round 1 at 1a64e310: Claude Opus 5.5, APPROVE posted, two Lows on the tests; tests not run by the reviewer.
 - #890: over-long operator id now refused (Claude Opus 5.5, 2c0535e0b); PR points at main, main merged (0a735dc46, Claude Opus 5.6; one conflict in open-questions, rows of both sides kept); ten PLT-028 suites, 287 passed; pushed. Check by Claude Sonnet 5.5 dispatched, Eldon not asked yet.
 - Partner, verbatim: "from now on, make sure any new seshna coordinator starts with default model as opus 5.6 extra high". Set in the T3 project default and the coordinator's own files.
+- #887 MERGED 19:43Z at b24b8484 (Eldon: approved, 2 items accepted, hand merge a1f78694 accepted). The `dates` order guard (#885 item 9) goes in the sending slice of ERP-017.
+- #883 MERGED 19:44Z at 82d9f372 (Eldon: approved, 11 items accepted, three notes for slices S5b, S7 and S9). ADR-0137 stays Proposed.
+- Partner on "accept the trading pack design (ADR-0137)?", verbatim: "A" (accept). Posted on #883; Eldon asked for his yes.
+- #890 at 0a735dc4: check by Claude Sonnet 5.5, no Blocker, High or Medium, RULES 42 PASS; posted, Eldon asked once. `merge-bookkeeping` is red: the coordinator sorted the kept open-questions rows by number instead of using scripts/merge_bookkeeping.py; no row lost or changed; Eldon asked to accept it as a hand merge.
+- Not done: #892 and #893 merge-down, #898 round 2, #902 round 1, #903 (licence-scan red). Coordinator 216 hands over to 217 at the context limit.

@@ -66,6 +66,29 @@ describe('crm fixture follows the BPL-052 contract', () => {
   });
 });
 
+/** Text matched as written inside a regular expression. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const css = () => readFileSync(join(__dirname, 'Crm.module.css'), 'utf8');
+const containerRules = (below: string, source = css()) => source.split(`@container (width < ${below}) {`).slice(1).map((block) => block.split('\n}')[0]).join('\n');
+
+describe('crm layout rules', () => {
+  it('reads every block at the same width', () => {
+    const two = '@container (width < 36rem) {\n  .a {}\n}\n.x {}\n@container (width < 36rem) {\n  .b {}\n}\n';
+    expect(containerRules('36rem', two)).toContain('.a {}');
+    expect(containerRules('36rem', two)).toContain('.b {}');
+    expect(containerRules('36rem', two)).not.toContain('.x {}');
+  });
+  it('wraps a fitted table up to the width the won and lost table needs', () => {
+    expect(containerRules('48rem')).toMatch(/\.fit :is\(th, td\) \{[^}]*min-inline-size: 0;[^}]*white-space: normal;/);
+  });
+  it('tightens the edge cells too, so the table fits a 320px screen in Arabic', () => {
+    expect(containerRules('48rem')).toMatch(/\.fit :is\(th, td\):is\(:first-child, :last-child\) \{\s*padding-inline: var\(--space-1\);/);
+  });
+  it('keeps the stage total under the stage name', () => {
+    expect(css()).toMatch(/^\.columnHead \{[^}]*justify-items: start;/m);
+  });
+});
+
 describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).crm;
   const open = opportunities.find((o) => o.state === 'quotation')!;
@@ -142,8 +165,22 @@ describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
     const out = render(locale, <Pipeline allowed rows={opportunities} />);
     const hidden = [...out.matchAll(/<th scope="col" class="[^"]*secondary[^"]*">([^<]*)</g)].map((m) => m[1]);
     expect(hidden).toEqual([t.fields.customer, t.fields.lostReason]);
-    const css = readFileSync(join(__dirname, 'Crm.module.css'), 'utf8');
-    expect(css).toMatch(/@container \(width < 36rem\) \{[^@]*\.secondary \{\s*display: none;/);
+    expect(containerRules('36rem')).toMatch(/\.secondary \{\s*display: none;/);
+    const record = render(locale, <OpportunityRecord allowed hidden={oppAsOwner} id={lost.id} />);
+    expect(record).toContain(t.fields.customer);
+    expect(record).toContain(`<bdi>${lost.customer}</bdi>`);
+    expect(record).toContain(t.fields.lostReason);
+    expect(record).toContain(crm.lostReasons.find((r) => r.id === lost.lostReasonId)!.labels[locale]);
+  });
+  it('keeps the customer in view under the title on a phone', () => {
+    const out = render(locale, <Pipeline allowed rows={opportunities} />);
+    const rows = [...out.matchAll(/<th scope="row"[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1]);
+    const closed = opportunities.filter((o) => !openStages.some((s) => s.id === o.stageId));
+    expect(rows).toHaveLength(closed.length);
+    closed.forEach((o, i) => expect(rows[i]).toMatch(new RegExp(`<span class="[^"]*phoneOnly[^"]*"><bdi>${literal(o.customer)}</bdi></span>`)));
+    // Shown only where the customer column is gone, so it is never there twice.
+    expect(css()).toMatch(/^\.phoneOnly \{\s*display: none;/m);
+    expect(containerRules('36rem')).toMatch(/\.phoneOnly \{\s*display: block;/);
   });
   it('wraps the leads table on a phone and hides none of its columns', () => {
     const out = render(locale, <LeadList allowed rows={leads} />);

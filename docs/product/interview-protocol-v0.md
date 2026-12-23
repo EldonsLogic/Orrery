@@ -9,7 +9,7 @@ This is the script and rulebook interviewers use for the 25-interview plan in [.
 **Arabic status.** Every Arabic string in this file is `unreviewed` (ADR-0033): written by a model, not yet read by a native Arabic speaker. Do not use a string with a participant until a native speaker has reviewed it; until then interview in English or in the interviewer's own words. Each Arabic cell ends with the tag `(unreviewed)` so the status survives copy and paste. Style: Modern Standard Arabic, Gulf-friendly, addressing the participant as أنت, no heavy dialect ([../brand/06-voice-tone.md](../brand/06-voice-tone.md)). Dialect notes are in section 9.
 
 ## 1. Purpose and what we must learn
-We are testing whether a chat-built ERP for owner-led firms (10-100 staff) in the Middle East solves a pain people already pay to fix. We are not selling. Ten learning goals, each with the question IDs that cover it (section 5):
+We are testing whether a chat-built ERP for owner-led firms (10-200 staff) in the Middle East solves a pain people already pay to fix. We are not selling. Ten learning goals, each with the question IDs that cover it (section 5):
 
 | # | We must learn | Why it matters | Question IDs |
 |---|---|---|---|

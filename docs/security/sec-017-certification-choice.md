@@ -17,7 +17,7 @@ Labels: **READ** (page fetched and read 2026-12-17, or read earlier in the repo 
 
 ## 2. Options
 
-| Option | What it is | Who issues it | Fit for our buyers (owner-led, 10-100 staff, four markets) | Label |
+| Option | What it is | Who issues it | Fit for our buyers (owner-led, 10-200 staff, four markets) | Label |
 |---|---|---|---|---|
 | ISO/IEC 27001:2022 | Requirements for an ISMS with risk assessment and treatment; any size and sector; certification is optional and done by accredited certification bodies; all of clauses 4 to 10 apply to claim conformity | Accredited certification body | Internationally recognised; the regional regimes below are ISMS-style, so the same system is reused | UNVERIFIED (iso.org returned 403; snippets of [iso.org/standard/27001](https://www.iso.org/standard/27001) and [iso.org/standard/82875.html](https://www.iso.org/standard/82875.html)) |
 | SOC 2 (Type 1 or Type 2) | An assurance report by a CPA on controls relevant to security, availability, processing integrity, confidentiality or privacy, against the AICPA Trust Services Criteria; Type 2 also tests operating effectiveness over a period | CPA firm, under AICPA standards | Recognised by US buyers; an attestation report, not a certification; no regional regulator found that names it | READ in part ([AICPA SOC 2 topic page](https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2)); Type 1 and 2 difference UNVERIFIED ([AICPA SOC 2 guide listing](https://www.aicpa-cima.com/cpe-learning/publication/soc-2-reporting-on-an-examination-of-controls-at-a-service-organization-relevant-to-security-availability-processing-integrity-confidentiality-or-privacy), snippet) |

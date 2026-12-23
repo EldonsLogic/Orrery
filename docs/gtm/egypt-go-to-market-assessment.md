@@ -6,7 +6,7 @@ Owner: eldon
 Egypt is a phase-1 market with no fixed launch order ([ADR-0024](../decisions/ADR-0024-four-phase-1-markets.md)). This is a desk assessment, not a decision. Access date for every source: 2026-11-19. Labels: **VERIFIED** = primary page read in full on the access date; **UNVERIFIED** = search snippet, vendor, press or secondary source (the primary page was not read, or the fetch failed). Short paraphrases only. Regulation facts come from [../compliance/egypt-research.md](../compliance/egypt-research.md) (CMP-027), where only the ETA SDK pages are VERIFIED. Not legal, tax or investment advice. No pricing figures and no dates for our own plans appear here; price hypotheses stay in [../strategy/07-pricing.md](../strategy/07-pricing.md).
 
 ## 1. Bottom line
-- Demand signal is real but unquantified for our band: the e-invoice mandate is live and tied to a small-business tax regime, but we have no verified count of 10-100 staff firms and no interview evidence from Egyptian owners.
+- Demand signal is real but unquantified for our band: the e-invoice mandate is live and tied to a small-business tax regime, but we have no verified count of 10-200 staff firms and no interview evidence from Egyptian owners.
 - The biggest blockers are not demand: the data-protection permit question (section 6), per-tenant e-invoice signing custody (section 5) and currency risk (section 4).
 - Recommendation: GO for research and 8 to 10 Egyptian interviews now; NO-GO for building the Egypt pack beyond CMP-028 research until the criteria in section 11 are met.
 
@@ -19,7 +19,7 @@ Egypt is a phase-1 market with no fixed launch order ([ADR-0024](../decisions/AD
 | 2.4 | MSME Law 152 of 2020 defines size by annual turnover (and capital for new industrial firms), not by staff count; amendments reported with conflicting new thresholds; unclear which are in force. MSMEDA is the state agency. | https://eg.andersen.com/wp-content/uploads/2026/06/Law-No.-152-of-2020.pdf ; https://en.amwalalghad.com/?p=225404 | UNVERIFIED |
 | 2.5 | The CAPMAS census portal holds the 2017/18 employee-size tables (primary source to read next). | https://censusinfo.capmas.gov.eg/Metadata-en-v4.2/index.php/catalog/405/download/842 | UNVERIFIED (not read) |
 
-Reading: most firms are micro and informal; our 10-100 staff owner-led band is a thin slice, and the share that is formal, VAT-registered and sells on credit is smaller still. SAM cannot be stated without the census tables and ETA taxpayer counts. Sector split (trade, manufacturing, services) not obtained.
+Reading: most firms are micro and informal; our 10-200 staff owner-led band is a thin slice, and the share that is formal, VAT-registered and sells on credit is smaller still. SAM cannot be stated without the census tables and ETA taxpayer counts. Sector split (trade, manufacturing, services) not obtained.
 
 ## 3. Software adoption, ERP incumbents and substitutes
 No independent SME ERP adoption rate was found. Market-size pages found were vendor or research-house marketing (one reports a USD billion figure for cloud ERP for SMEs, method unknown; not used here).
@@ -68,7 +68,7 @@ Effect, if the permit reading holds: hosting outside Egypt and any foreign model
 ## 8. ICP hypotheses and niche template
 | ICP | Profile | Why | Template fit | Evidence needed |
 |---|---|---|---|---|
-| A (lead) | Trading and distribution, 10-100 staff, VAT-registered, 1-5 branches, sells on credit, cheque and bank-transfer collections | Matches the first template ([../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)); high invoice volume under e-invoicing | Trading and distribution template | Interviews: current tool, pain, willingness to pay in EGP |
+| A (lead) | Trading and distribution, 10-200 staff, VAT-registered, 1-5 branches, sells on credit, cheque and bank-transfer collections | Matches the first template ([../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)); high invoice volume under e-invoicing | Trading and distribution template | Interviews: current tool, pain, willingness to pay in EGP |
 | B | Light manufacturers and food producers, 20-100 staff | Large manufacturing share in Egyptian SMEs (UNVERIFIED, not sourced) | Needs BOM and costing depth; not in seed | Sector count; component gap review |
 | C | Service firms with payroll-heavy staff (contractors, facility management) | Labour Law 14 of 2025 and insurance rates add pain (CMP-027 section 4, UNVERIFIED) | Payroll component is weak in the seed | Payroll formats verified |
 | Rejected for now | Retail and F&B point of sale, clinics | POS-first and regulated; e-receipt integration scope open (CMP-027 1.6) | none | n/a |
@@ -122,8 +122,8 @@ L1. Which firms in our band must issue e-invoices and e-receipts today, and what
 L2. Is the small-business simplified regime tied to e-invoicing, and which turnover limits apply now?
 L3. Is the VAT registration threshold now EGP 250,000 or still EGP 500,000?
 L4. Is hosting abroad, or a foreign AI call with personal data, allowed without a permit? Which Egyptian cloud regions are usable?
-L5. Typical B2B credit terms and cheque use for 10-100 staff firms; how common are post-dated cheques?
+L5. Typical B2B credit terms and cheque use for 10-200 staff firms; how common are post-dated cheques?
 L6. Which accounting and ERP tools do accountants recommend and why; what would make them recommend a new one?
 L7. Typical annual spend for software and accountant fees in our band, and what is acceptable to quote in EGP?
 L8. Is Arabic required on invoices, and do owners expect Egyptian dialect in a chat?
-L9. What is the real count of formal firms with 10-100 staff by sector (CAPMAS, ETA, MSMEDA)?
+L9. What is the real count of formal firms with 10-200 staff by sector (CAPMAS, ETA, MSMEDA)?

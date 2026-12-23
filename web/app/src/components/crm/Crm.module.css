@@ -225,15 +225,30 @@
   line-height: var(--text-h1-line-ar);
 }
 
-/* Phones: the tables wrap to the screen. Customer and lost reason stay on the opportunity record. */
-@container (width < 36rem) {
+.phoneOnly {
+  display: none;
+}
+
+/* The won and lost table needs about 43rem on one line: below 48rem the tables wrap to their frame. */
+@container (width < 48rem) {
   .fit :is(th, td) {
     min-inline-size: 0;
-    padding-inline: var(--space-1);
     white-space: normal;
   }
 
+  .fit :is(th, td),
+  .fit :is(th, td):is(:first-child, :last-child) {
+    padding-inline: var(--space-1);
+  }
+}
+
+/* Phones: the customer moves under the title and the lost reason stays on the opportunity record. */
+@container (width < 36rem) {
   .secondary {
     display: none;
+  }
+
+  .phoneOnly {
+    display: block;
   }
 }

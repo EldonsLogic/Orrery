@@ -8,7 +8,7 @@ Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFI
 Question numbers are the scope's numbers, copied unchanged. Where the answer can differ, ask per market; each question is placed under one heading below and appears once.
 
 ## 1. Our facts and planned design
-We are an early-stage company: no entity, no customer, no customer data yet. We sell a chat-driven business platform (software as a service, SaaS) to owner-led companies of 10 to 100 staff in KSA, UAE, Egypt and Qatar, in Arabic and English. Ledger, tax, e-invoice and payroll maths are deterministic code; AI drafts and a human approves. ([scope](counsel-scope-of-work.md) section 1; [ADR-0024](../decisions/ADR-0024-four-phase-1-markets.md))
+We are an early-stage company: no entity, no customer, no customer data yet. We sell a chat-driven business operating system (software as a service, SaaS) to owner-led companies of 10 to 200 staff in KSA, UAE, Egypt and Qatar, in Arabic and English. Ledger, tax, e-invoice and payroll maths are deterministic code; AI drafts and a human approves. ([scope](counsel-scope-of-work.md) section 1; [ADR-0024](../decisions/ADR-0024-four-phase-1-markets.md))
 
 | # | Fact or planned design (internal) | Source |
 |---|---|---|

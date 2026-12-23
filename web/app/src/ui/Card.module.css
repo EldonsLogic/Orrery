@@ -2,6 +2,7 @@
   box-sizing: border-box;
   padding: var(--space-2);
   background: var(--color-surface);
+  --button-backdrop: var(--color-surface);
   color: var(--color-text);
   border: var(--hairline);
   border-radius: var(--radius-md);

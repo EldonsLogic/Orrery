@@ -23,6 +23,7 @@ RUN pip install --no-cache-dir --only-binary=:all: --no-deps -r /tmp/requirement
 COPY contracts contracts
 COPY services services
 COPY components/compliance components/compliance
+COPY docs/brand/tokens docs/brand/tokens
 COPY web/app/messages web/app/messages
 COPY web/app/vercel.json web/app/vercel.json
 COPY web/app/demo-pages.json web/app/demo-pages.json

@@ -1,5 +1,8 @@
-"""WEB-062: static checks of the online demo's container file. Docker is never started here."""
+"""WEB-062: checks of the online demo's container file. Docker is never started here."""
 import re
+import shutil
+import subprocess
+import sys
 
 from services.studio import _paths as P
 
@@ -32,3 +35,58 @@ def test_every_package_has_one_exact_version():
     assert lines and all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9.]*", x) for x in lines)
     ai = (HERE / "requirements-ai.txt").read_text(encoding="utf-8")
     assert next(x for x in lines if x.startswith("anthropic==")) in ai
+
+
+def _matches(pattern: str, path: str) -> bool:
+    """One line of the ignore file, the way Docker reads it: `*` stays inside a folder, `**` does not, a folder is all in it."""
+    words = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
+    rule = "".join(words.get(x, re.escape(x)) for x in re.split(r"(\*\*/|\*\*|\*)", pattern.strip("/")))
+    return re.fullmatch(rule + "(/.*)?", path) is not None
+
+
+def container_files() -> list:
+    """The repo's own files the running image gets: its COPY lines, without what the ignore file leaves out."""
+    rules = [x for x in (HERE / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"]
+    last = max(i for i, s in enumerate(STEPS) if s.startswith("FROM"))
+    copied = [s.split()[1] for s in STEPS[last:] if s.startswith("COPY") and "--from" not in s]
+    found = []
+    for file in (f for c in copied for f in ([P.REPO / c] if (P.REPO / c).is_file() else (P.REPO / c).rglob("*")) if f.is_file()):
+        path, out = file.relative_to(P.REPO).as_posix(), False
+        for rule in rules:  # the last line that names the file decides
+            if _matches(rule.lstrip("!"), path):
+                out = rule[0] != "!"
+        if not out:
+            found.append(path)
+    return found
+
+
+JUDGE = """
+import pathlib, sys
+sys.path[:0] = [sys.argv[1]]
+sys.path.append(sys.argv[2])
+import test_online as T
+import traceback
+from services.studio import online
+online.log = lambda event, **more: traceback.print_exc() if event == "error" else None  # the test shows what is missing
+assert online.__file__.startswith(sys.argv[1])
+page = pathlib.Path("out/demo/index.html")
+page.parent.mkdir(parents=True)
+page.write_text("x")
+b = T.Browser(online.App(origin=T.ORIGIN, passcode=T.PASS, secret=T.HOST_KEY, store=T.Store("db", T.Limits()),
+                         static=pathlib.Path("out").resolve(), send=T.Provider())).sign_in()
+b.to_plan()
+assert b.approve().status == 200
+assert b.call("GET", "/v1/demo/practice").status == 200
+"""
+
+
+def test_the_judges_whole_path_runs_on_the_containers_files_alone(tmp_path):
+    """A file the service reads and the image does not hold shows up here, not in front of a judge."""
+    app = tmp_path.resolve() / "app"
+    files = container_files()
+    assert not [f for f in files if "/tests/" in f and not f.endswith("/identity/mfa_helpers.py")]
+    for f in files:
+        (app / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(P.REPO / f, app / f)
+    ran = subprocess.run([sys.executable, "-B", "-c", JUDGE, str(app), str(HERE / "tests")], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, ran.stderr[-2000:]

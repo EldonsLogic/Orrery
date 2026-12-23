@@ -63,3 +63,15 @@ Checks: services/studio and services/discovery 1,806 passed, 5 expected failures
 Not checked: Docker, Linux, a real host or proxy, a real webhook, the real AI after these changes. Without gunicorn installed, as in the studio job on CI, the slow-visitor test is skipped and only the command's settings are checked.
 Known limits: three visitors at different addresses who have the passcode can still use up a day's AI budget; the interview then goes on without it. The chat still brings back only the latest reply after a page change.
 Next: the checks on the real host listed in `services/studio/README.md`.
+
+## Continued: the independent check of the N1 to N7 fixes (M1, M2 and the Lows)
+The check found the code fixes hold. Its open points:
+- M1, confirmed: the README's proxy check passed with no proxy. `services/studio/check_proxy.py` replaces it: three visitors slower than the container allows, then 160 open connections of each kind while `/healthz` must answer within 2 seconds. Against the container's own command without a proxy every step fails; behind a small test proxy that takes in whole requests and replies it passes. Both cases are tests.
+- M2, confirmed by measuring again (macOS, localhost, no proxy, one burst): 160 unfinished headers 50 s, 64 slow bodies 60 s, 64 unread 20 MB replies 98 s. `worker.py`, the README and ADR-0140 item 8 now say so and require a proxy that buffers requests and replies, caps connections and is the only way in.
+- An unread reply logs one line, `reply_not_read`; it was a full traceback (52 in the same measurement).
+- A sign-in refused because of our own fault says so in Arabic and English.
+- Judges who share one address can be refused together after 100 wrong passcodes: in the README with what to do before the event. The limit is unchanged.
+
+Checks: services/studio and services/discovery 1,808 passed, 5 expected failures; web 1,670; web lint and types, docs and hygiene checks ok. In one parallel run two tests in `test_apphost_decide.py` failed with a connection reset; alone (three times) and in the full serial run they passed. That file was not changed.
+Not checked: a real host or proxy, Linux, Docker; a native reader for the new Arabic line.
+Left: CI does not install gunicorn, so the slow-visitor and proxy-check tests are skipped there. It needs `gunicorn==27.0.1` in the studio install step of `.github/workflows/tests.yml`.

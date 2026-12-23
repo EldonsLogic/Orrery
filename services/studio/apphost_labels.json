@@ -7,6 +7,7 @@
     "refused": "That answer cannot be used in a draft. Please answer this question again.",
     "refused_name_length": "Use a company name of at most {max} characters.",
     "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu. To read it on the owner approval screen, go to /approval/.",
+    "held_why_q_price_lists": "Quotes need a price list, so price lists stay in the draft.",
     "held": "These answers are recorded but are not in the draft yet. A person will go through them with you:",
     "incomplete": "The questions are finished but the draft is missing required answers. Restart the demo host and try again."
   },
@@ -18,6 +19,7 @@
     "refused": "لا يمكن استخدام هذه الإجابة في المسودة. أجب عن هذا السؤال مرة أخرى.",
     "refused_name_length": "استخدم اسم شركة لا يزيد على {max} حرفًا.",
     "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة. ولقراءتها في شاشة اعتماد المالك، افتح ‎/approval/‎.",
+    "held_why_q_price_lists": "عروض الأسعار تحتاج إلى قائمة أسعار، لذلك تبقى قوائم الأسعار في المسودة.",
     "held": "سجّلنا هذه الإجابات لكنها ليست في المسودة بعد، وسيراجعها معك أحد أعضاء الفريق:",
     "incomplete": "انتهت الأسئلة لكن تنقص المسودة إجابات مطلوبة. أعد تشغيل خادم العرض وحاول مرة أخرى."
   }

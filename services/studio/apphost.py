@@ -123,7 +123,7 @@ class DiscoveryRuntime:
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
                     if held:
-                        questions = [self.interviewer.catalog.get(q).text[lang] for q in held]
+                        questions = [" ".join([self.interviewer.catalog.get(q).text[lang], words.get(f"held_why_{q}", "")]).strip() for q in held]
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
             if prompt is not None:
                 parts.append(words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))

@@ -4,8 +4,9 @@ It behaves like the Tool API gateway in front of a tenant, as far as the simulat
 lookup, role pre-check, R3 and R4 parked (`pending_approval`), idempotency (same key and arguments: stored
 result, `replayed: true`; other arguments: `idempotency_conflict`), documents in draft or posted state, tax
 from the tenant's tax rates rounded once per document and tax code (half away from zero, as the product does),
-moving-average stock valuation on posting, aging on posted documents. It models behaviour only; nothing here is evidence about the real engine (UNVERIFIED until the
-gateway-backed port runs against a real tenant). Fault hooks let the tests prove the runner fails closed.
+moving-average stock valuation on posting, aging on posted documents. It models behaviour only; nothing here is
+evidence about the real engine (UNVERIFIED until the gateway-backed port runs against a real tenant). Fault hooks let
+the tests prove the runner fails closed.
 """
 from __future__ import annotations
 
@@ -82,7 +83,8 @@ class SimulatedPort:
             if "qty" in ln and "unit_price" in ln:
                 net = to_minor(ln["qty"] * ln["unit_price"], currency)
                 ln["net_minor"] = net
-                # Rounded on the document's running net, so the lines add up to the document's tax rounded once (ADR-0033).
+                # Rounded on the document's running net, so the lines add up to the document's tax rounded once (the
+                # engine's default: ADR-0125, ERP-014 tests), half away from zero (ADR-0033).
                 sofar, due = taxed.get(code, (0, 0))
                 taxed[code] = (sofar + net, round_half_up(Decimal(sofar + net) * rate))
                 ln["tax_minor"] = taxed[code][1] - due

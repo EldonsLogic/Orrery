@@ -15,16 +15,21 @@ __all__ = ["PracticeError", "practise", "release"]
 
 
 def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
-    plan, digest = check_plan(blueprint)
-    tools = make_tools(plan)   # first: it runs the plan validator, so the rest may read the plan freely
-    sample = check_month(month, plan)
-    view, held, released = run_month(plan, sample, tools, digest, approved)
-    out = {**STAND_IN, "notices": NOTICES, "planDigest": digest}
-    if with_build:
-        out["build"] = build_plan(plan, tools)
-    else:
-        out["released"] = released
-    return checked_output({**out, "month": view, "held": held})
+    plan, digest = check_plan(blueprint)   # first: it runs the plan validator, so the rest may read the plan freely
+    try:
+        tools = make_tools(plan)
+        sample = check_month(month, plan)
+        view, held, released = run_month(plan, sample, tools, digest, approved)
+        out = {**STAND_IN, "notices": NOTICES, "planDigest": digest}
+        if with_build:
+            out["build"] = build_plan(plan, tools)
+        else:
+            out["released"] = released
+        return checked_output({**out, "month": view, "held": held})
+    except PracticeError:
+        raise
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:   # a plan the validator lets through and this code can't use
+        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from exc
 
 
 def practise(blueprint: dict, month: dict) -> dict:

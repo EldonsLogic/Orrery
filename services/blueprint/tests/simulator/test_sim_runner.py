@@ -97,8 +97,9 @@ def test_post_approved_posts_one_held_draft_and_refuses_everything_else():
 
 
 def test_the_stand_in_rounds_vat_once_per_document_and_tax_code():
-    """The product's rule (ADR-0033), worked out by hand. Net 751.50 + 199.90 = 951.40, x 15% = 142.71; line by line it is
-    112.725 -> 112.73 and 29.985 -> 29.99, together 142.72. A second code on the document is rounded by itself."""
+    """The product's rule (ADR-0125, ERP-014 tests), worked out by hand. Net 751.50 + 199.90 = 951.40, x 15% = 142.71;
+    line by line it is 112.725 -> 112.73 and 29.985 -> 29.99, together 142.72. A second code on the document is rounded
+    by itself."""
     port = h.port(rounds_each_line=False)
     made = port._create("sales_invoice", port.mapping["sales_invoice"], {
         "posting_date": "2026-03-05", "customer": "C-1", "lines": [

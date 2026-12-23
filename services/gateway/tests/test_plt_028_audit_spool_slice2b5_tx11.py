@@ -109,7 +109,8 @@ class ReconcileMissingTests(Tx11Case):
                 self.events.clear()
                 self.nothing_written(s, operator=operator)
                 self.assertEqual(self.events, [("reconcile_missing", {
-                    "operator": getattr(operator, "operator_id", None), "audit_ids": ("lost1",), "reference": "INC-1",
+                    "operator": operator.operator_id if isinstance(getattr(operator, "operator_id", None), str)
+                    else "-malformed-", "audit_ids": ("lost1",), "reference": "INC-1",
                     "result": "refused", "detail": why, "instance_id": INSTANCE, "stream": "tenant", "ts": TS})])
         self.events.clear()
         self.call(s, "lost1")
@@ -133,15 +134,20 @@ class ReconcileMissingTests(Tx11Case):
     def test_what_may_be_reconciled(self) -> None:
         """TX11: only ids on the list of the last step 7 run, each once, whole call or nothing."""
         s = self.lost()
+
+        def refused(ids=("lost1",), **kw) -> None:
+            """6.8: the platform hears of each call once, as refused, before it could be accepted."""
+            self.events.clear()
+            self.nothing_written(s, ids, **kw)
+            self.assertEqual([r for r, _ in self.results()], ["refused"])
+
         for ids in ((), "lost1", {"lost1"}, None, (7,), ([],), ("lost1", "lost1"), ("lost1", "other"), ("after",)):
             with self.subTest(ids=ids):
-                self.nothing_written(s, ids)
-                self.assertEqual(self.results()[-1][0], "refused")
-        for reference in ("", None, 7):
-            self.nothing_written(s, reference=reference)
-        self.nothing_written(s, reference="x" * 4_096, error=BodyTooLarge)  # 1: refused, not cut
-        self.nothing_written(s, reference="\ud800")
-        self.assertEqual(self.results()[-2:], [("accepted", ""), ("failed", "RecordRefused")])
+                refused(ids)
+        for reference in ("", None, 7, "\ud800"):
+            with self.subTest(reference=reference):
+                refused(reference=reference)
+        refused(reference="x" * 4_096, error=BodyTooLarge)  # 1: refused, not cut
         with self.assertRaises(RecordRefused):  # a later step 7 took it off the list after the call was accepted
             s._transaction("tx11", lambda conn: s._tx11(conn, ["gone"], "x"))
         s.close()
@@ -347,6 +353,7 @@ def _child(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     with base.roomy_volume():
         SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=base.FakeKeys(), environment="test",

@@ -52,9 +52,10 @@ class WriteStops:
         self._undeleted_stops.discard(reason)  # or the retry would delete the marker written now
         self._write_marker(STOP_MARKER_INFIX + reason, reason)
 
-    def _release_stop(self, reason: str) -> None:
+    def _release_stop(self, reason: str) -> tuple[str, str] | None:
         """4.8, the exit at step 7, with the writer lock held: delete the marker, fsync the directory, then end the
-        reason. On an error the reason holds, so `writes_ready` stays cleared; it pages once and is retried (N8)."""
+        reason. On an error the reason holds, so `writes_ready` stays cleared; it pages once and is retried (N8).
+        Returns the page, if any: the caller sends it without the lock, so that a slow pager holds up no write."""
         suffix = STOP_MARKER_INFIX + reason
         with self._ledger.mutex:  # a marker still to be written is not wanted any more
             self._ledger.unwritten_markers.pop(suffix, None)
@@ -67,15 +68,15 @@ class WriteStops:
             self._sync_directory()
         except OSError as exc:
             self._marker_tried_at = _monotonic()
-            if reason not in self._undeleted_stops:
-                self._undeleted_stops.add(reason)
-                self._page("stop_marker_undeleted", f"{self.stream}: {reason}: {exc}")
-            return
+            if reason in self._undeleted_stops:
+                return None
+            self._undeleted_stops.add(reason)
+            return "stop_marker_undeleted", f"{self.stream}: {reason}: {exc}"
         self._call_hook(f"{reason}.after_delete")
         self._undeleted_stops.discard(reason)
         with self._ledger.mutex:
             self._ledger.stop_reasons.discard(reason)
-        self._page("write_through_stop_ended", f"{self.stream}: {reason}")
+        return "write_through_stop_ended", f"{self.stream}: {reason}"
 
     def _sync_directory(self) -> None:
         fd = os.open(self.directory, os.O_RDONLY)
@@ -125,9 +126,11 @@ class WriteStops:
         if not (self._ledger.unwritten_markers or self._undeleted_stops) \
                 or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
             return
+        pages = []
         with self._writer_lock:
             for suffix, reason in list(self._ledger.unwritten_markers.items()):
                 self._write_marker(suffix, reason)
             if self.state == STATE_SERVING:
-                for reason in list(self._undeleted_stops):
-                    self._release_stop(reason)
+                pages = [self._release_stop(reason) for reason in list(self._undeleted_stops)]
+        for page in filter(None, pages):
+            self._page(*page)

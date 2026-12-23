@@ -59,3 +59,8 @@ Coordinator 219; fixes by Claude Opus 5.5, to be checked by Claude Sonnet 5.5. Q
 - Change 3: README condition 18 says not to wire before #893.
 - Change 4: Q-926 (10), word for word; the row now says "ten points" instead of "nine".
 - Each new test fails without its change (run on a copy). All 316 spool tests pass.
+
+## CI failure at 0d78ac0b: one test (2026-12-23)
+Coordinator 219, Claude Opus 5.6. Test only, no package code changed.
+- `test_the_flusher_also_retries_the_marker_of_a_failed_file` (slice2b3) failed in CI and passed locally. It sets the time of the last marker attempt with the real clock and then reads a fake clock at 100 s. The real clock counts from the boot, so on a runner that is up for under 95 s the attempt looked more than 5 s old and the first wait was 0 instead of 0.2 s. It shows since change 2 looks at the marker's time in the first wait too. The product is right: a marker whose 5 s have passed is retried at once.
+- The test now sets the time of the attempt on the fake clock. With an old value (50 s) it fails exactly as in CI.

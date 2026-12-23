@@ -8,6 +8,8 @@ from channels.models import CHANNELS, Binding, Consent, Outbound, SendResult
 
 
 class FakeAdapter:
+    follows_redirects = False
+
     def __init__(self, channel: str):
         if channel not in CHANNELS:
             raise ValueError("unknown channel")
@@ -85,6 +87,19 @@ class MemoryTenantSettings:
 
     def push_enabled(self, tenant_id: str) -> bool:
         return tenant_id in self._push
+
+
+class MemorySendGuards:
+    """Platform-wide send guards; a test sets `hosts` or `seconds` to bad data, or replaces a method to make it fail."""
+
+    def __init__(self, hosts, seconds=5.0):
+        self.hosts, self.seconds = hosts, seconds
+
+    def push_hosts(self):
+        return self.hosts
+
+    def send_seconds(self, channel: str):
+        return self.seconds
 
 
 class MemoryBudgetStore:

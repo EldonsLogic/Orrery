@@ -1,18 +1,33 @@
 """Ports of the channel service (OPR-015). Everything external is injected; no provider calls live here."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Protocol
 
 from .models import Binding, Consent, Outbound, SendResult
 
 
 class ChannelAdapter(Protocol):
+    """`follows_redirects` must be the literal False, else the service refuses the adapter: a redirect would leave the
+    checked host, so a 3xx answer is a failure. It is a declaration; each real adapter proves it with a test against a
+    redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS."""
     channel: str
+    follows_redirects: bool
 
     def send(self, message: Outbound) -> SendResult:
-        """Raises on any failure. It must return or raise within a bounded time (placeholder 10 seconds): the claim
-        and the caller wait on it, so a real adapter sets its own connect and read timeouts."""
+        """Raises on any failure, and TimeoutError when the provider's answer did not come in time (the message may be
+        out). The service runs it on its own thread and stops waiting after `SendGuards.send_seconds`; a real adapter
+        sets shorter connect and read timeouts, so that thread ends too. It sends once: no retry of its own."""
         ...
+
+
+class SendGuards(Protocol):
+    """Platform-wide guard settings from stored, reviewed configuration, read for every send. No tenant, user or
+    notification value is passed in or can change the answer. A missing, faulty or malformed answer refuses."""
+
+    def push_hosts(self) -> Collection[str]: ...  # exact lower-case host names: no wildcard, port, IP or punycode
+
+    def send_seconds(self, channel: str) -> float: ...  # above 0, at most `service.MAX_SEND_SECONDS`
 
 
 class ConsentStore(Protocol):
@@ -25,6 +40,9 @@ class ConsentStore(Protocol):
 
 
 class BindingStore(Protocol):
+    """`address` is the address itself, opened by the store when it is kept sealed (design section 5): an https push
+    endpoint, or a phone number in E.164. The service refuses any other form."""
+
     def get(self, tenant_id: str, user_id: str, channel: str) -> Binding | None: ...
 
 
@@ -62,16 +80,17 @@ any send; once a send was attempted the claim is kept (at most once)."""
 class AuditSink(Protocol):
     """Writes one audit event. It must raise on any failure; a return value of False is also treated as a failure.
     Any other return value means written. It must return or raise within a bounded time (placeholder 2 seconds):
-    a row after a send is retried up to `audit_retries` times inside `notify`."""
+    a row after a send is retried up to `audit_retries` times inside `notify`. A late answer writes its row from the
+    send thread, so the sink, the alert and `BudgetStore.charge` must be safe to call from several threads."""
 
     def __call__(self, event: dict) -> object: ...
 
 
 class AuditAlert(Protocol):
-    """Raised when an audit row written after a send attempt (`sent`, `adapter_failed`, `spend_record_failed`) could
-    not be written after every retry. `event` is {"event": "channel.audit_lost", "reason": "audit_row_lost",
-    "tries": n, "row": <the lost row>}; the row holds ids, codes and a content hash only, never the text or the
-    address, so the receiver (on-call page, durable queue) can replay it into the audit store. It returns the literal
+    """Raised when an audit row written after a send attempt (`sent`, `sent_late`, `outcome_unknown`,
+    `adapter_failed`, `spend_record_failed`) could not be written after every retry.
+    `event` is {"event": "channel.audit_lost", "reason": "audit_row_lost", "tries": n, "row": <the lost row>};
+    the row holds ids, codes and a content hash only, never the text or the address, so the receiver (on-call page, durable queue) can replay it into the audit store. It returns the literal
     True only once the row is durably handed over; any other return or an exception counts as a failure and the
     service then logs at CRITICAL level. It must not be the audit sink itself. Like the audit sink, it must return
     or raise within a bounded time (placeholder 2 seconds), because it runs after the send, inside `notify`."""

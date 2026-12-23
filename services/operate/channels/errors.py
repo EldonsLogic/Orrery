@@ -10,16 +10,24 @@ TABLE = frozenset({
     "budget_exhausted", "lint_failed", "template_unavailable", "adapter_failed", "store_unavailable",
     "audit_unavailable", "invalid_notification", "duplicate",
 })
+# A send that passed its time limit. It is no refusal, so it is outside TABLE: the message may be out. Its web text is
+# still owed under `channels.errors.outcome_unknown`; no screen may show it as "not sent".
+OUTCOME_UNKNOWN = "outcome_unknown"
+# Why a guard refused, for the audit row only: a fixed word, never the address or a part of it.
+DETAILS = frozenset({"address_format", "push_host", "push_hosts_unreadable", "send_limit_unreadable",
+                     "redirects_not_refused", "sends_overdue"})
 
 
 class ChannelFailure(Exception):
-    """A refusal expressed as a code from `TABLE`; an unknown code becomes `invalid_notification`."""
+    """A refusal expressed as a code from `TABLE`; an unknown code becomes `invalid_notification`. `detail` is one of
+    `DETAILS` or None."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: str | None = None):
         super().__init__(code)
         self.code = code if code in TABLE else "invalid_notification"
+        self.detail = detail if detail in DETAILS else None
 
 
 def render(code: str) -> dict:
-    code = code if code in TABLE else "invalid_notification"
+    code = code if code in TABLE or code == OUTCOME_UNKNOWN else "invalid_notification"
     return {"code": code, "message_key": f"channels.errors.{code}"}

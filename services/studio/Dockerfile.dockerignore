@@ -1,0 +1,20 @@
+# Only what the image needs, and never a secret, a database or a local build
+**
+!contracts/**
+!services/**
+!components/compliance/**
+!docs/brand/**
+!web/**
+**/.env
+**/.env.*
+**/*.sqlite*
+**/*.pem
+**/*.key
+**/__pycache__
+**/node_modules
+**/.next
+**/.vercel
+**/tests
+**/*.test.*
+web/app/out
+web/marketing/out

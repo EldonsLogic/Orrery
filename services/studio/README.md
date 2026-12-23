@@ -60,6 +60,28 @@ Open questions are numbered in [`__init__.py`](__init__.py). In short: the first
 gunicorn --workers 1 --threads 16 "services.studio.online:create_app()"
 ```
 
-After the approval, `POST /v1/discovery/try` (`{"amount": "80,000"}`) says who must approve a sales order of that amount. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space remembers the digest of the approved plan, so any changed answer needs a new approval.
+After the approval, `POST /v1/discovery/try` (`{"amount": "80,000"}`) says who must approve a sales order of that amount. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space keeps a mark of the approved plan and price, keyed with `DEMO_SECRET`, so any changed answer needs a new approval.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
+
+### The container
+
+`docker build -f services/studio/Dockerfile .` from the repo root builds the screens and the service into one image. The host builds it from the repo; no secret goes into the build. It listens on `PORT` (8080 unless the host sets it), runs without root and keeps its database at `/data/demo.sqlite`, so mount a disk at `/data` that user 10001 may write to. One instance only.
+
+| Setting | Secret | Value |
+|---|---|---|
+| `DEMO_ORIGIN` | no | the exact address judges open, for example `https://demo.example.com`, without a path |
+| `DEMO_PASSCODE` | yes | 20 characters or more; a new one ends every session |
+| `DEMO_SECRET` | yes | 32 random characters or more, given to nobody; a new one ends every session and approval |
+| `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. The last entry counts. Check on the real host that two networks give two different last entries, and that a header sent by the visitor does not change it |
+| `ANTHROPIC_API_KEY` | yes | a key used for this demo only, with its own monthly spending limit at the provider |
+| `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today). Try it once by hand before the event |
+
+`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI, alerts and the address header are on.
+
+### Is it up?
+
+`GET /healthz` answers `200 {"ok": true}` when the process runs and its database can be read, and anything else when not. It needs no sign-in and shows nothing about judges.
+- **Host health check:** path `/healthz`.
+- **Uptime monitor (any free one):** `https://<the demo address>/healthz`, every 5 minutes or faster, alert after two failures in a row, expect status 200 and the text `"ok": true`, message to a founder's phone or email.
+- **A second monitor** on `https://<the demo address>/demo/`, expecting status 200, notices missing screens.

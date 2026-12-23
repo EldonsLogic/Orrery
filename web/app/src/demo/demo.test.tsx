@@ -10,6 +10,8 @@ import { createAguiPort } from '../chat/aguiPort';
 import { createFakePort } from '../chat/fake';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
+import { fixtureBlueprint } from '../blueprint/fixture';
+import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { SideNav } from '../components/shell/SideNav';
 import { demoConversation, demoPhone, demoRestart, demoSession, demoSignIn, MAX_TURNS } from './api';
@@ -197,6 +199,22 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
     expect(host.querySelector(`[aria-label="${d.chat.next.label}"]`)!.childElementCount).toBe(0);
     expect(host.textContent).toContain(asked);
+  });
+
+  it.each([
+    ['while the decision is open', ['plan', 'approval'], 1],
+    ['not once approved', ['try', 'plan'], 0],
+    ['not once rejected or sent back', ['plan'], 0],
+    ['not when the service cannot say', [], 0],
+  ])('ends the plan page with a link to the decision %s', async (_, next, links) => {
+    const f = vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/next') ? { next } : { status: 'draft', blueprint: fixtureBlueprint })));
+    vi.stubGlobal('fetch', f);
+    await mount(<LiveBlueprint services={{ url: '', token: '', online: true }} roles={['owner']} locale={locale} />, locale);
+    await vi.waitFor(() => expect(f.mock.calls.map((c) => c[0])).toContain('/v1/demo/next'));
+    await act(async () => undefined);
+    const found = [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.startsWith('/approval'));
+    expect(found.map((a) => a.textContent)).toEqual(Array(links).fill(d.chat.next.approval));
+    if (links) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it('asks once more before Start again deletes anything', async () => {

@@ -41,7 +41,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -332,6 +332,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
             </section>
           ))}
           {p ? <PriceSection p={p} n={num(lead + view.sections.length)} /> : null}
+          {after}
         </div>
       </div>
     </div>

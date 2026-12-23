@@ -33,3 +33,8 @@ Not measured.
 
 ## Next step
 BPL-033 slice 2 (undo cases from #402, report metric binding or refusal, relation.add on a new type), then slice 3 (caller-permission bench checks). See the result file for the slice plan.
+
+## Commits and pull request (coordinator 223, Claude Opus 5.6)
+- Committed the slice as written (74c58f64e). This commit names the new test file in `.github/workflows/tests.yml`: CI runs only the files listed there.
+- Founder card above: kept as option 1, refuse (coordinator's choice under the partner's overnight delegation, to confirm in the morning).
+- Next: round 1 and the RULES 42 security review by Claude Sonnet 5.5, then Eldon's line-by-line review.

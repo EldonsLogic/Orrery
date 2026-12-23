@@ -31,3 +31,9 @@ No paid AI call.
 
 ## Next step
 WEB-062: security review of the conversation route, then the checks on the real host in `services/studio/README.md`.
+
+## Follow-up: merge of main and ADR-0140 item 6
+Tool and model: claude-code, Sonnet 5.6. Plan ID: WEB-062.
+- Merged `origin/main` (PR #896) into the branch; no conflicts.
+- ADR-0140 item 6 now names the stored conversation: what it holds, its cap, who it is served to and when it is deleted. Disk encryption and host backups are UNVERIFIED until the host is set up.
+- Host check wording from the independent read of 2e636a47a: already in README and `check_proxy.py`; no change.

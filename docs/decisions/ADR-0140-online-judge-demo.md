@@ -27,15 +27,19 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
 5. **AI (extends ADR-0139 beyond this machine, for this host only).** The same adapter, metered router, masking and prompt.
    A stored ledger reserves the worst-case cost of each call before it is sent: 0.25 US dollars per space, 1 for all spaces
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
-6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the draft's creation time,
-   counts and AI cost. Stored answers are untrusted and pass the interview's own validation when read. Phone numbers,
-   e-mails, IBANs and long numbers are masked before storing, in the owner's quoted words and in typed answers such as the
-   company name; company registration and VAT numbers stay, because their questions ask for them. A space is deleted 30 days
-   after its last visit; "Start again" deletes its answers at once. Host backups last 7 more days. The sealed approval log is
-   in memory only. What is stored is a mark: a digest of this space, the approved plan and the planned price, keyed with the
-   host's secret. After a restart the screen shows exactly that plan as approved; a changed answer or price needs a new
-   approval, and a mark written into the database without the secret does not count. The mark shows how the product
-   behaves; it is not evidence of who approved.
+6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the visitor's
+   conversation, the draft's creation time, counts and AI cost. Disk encryption and backups are host settings, UNVERIFIED
+   until the host is set up. The conversation is both sides of the chat. `GET /v1/demo/conversation` serves it back to the
+   space's own cookie, so it shows again after a page change or a reload. It holds the latest 100 messages, at most 40,000
+   characters in all; older ones are dropped, and a message that names the engine is left out. Stored answers are untrusted
+   and pass the interview's own validation when read. Phone numbers, e-mails, IBANs and long numbers are masked before
+   storing, in the conversation, in the owner's quoted words and in typed answers such as the company name; company
+   registration and VAT numbers stay in their answers, because those questions ask for them. A space, with its answers and
+   conversation, is deleted 30 days after its last visit; "Start again" deletes both at once. Host backups last 7 more days.
+   The sealed approval log is in memory only. What is stored is a mark: a digest of this space, the approved plan and the
+   planned price, keyed with the host's secret. After a restart the screen shows exactly that plan as approved; a changed
+   answer or price needs a new approval, and a mark written into the database without the secret does not count. The mark
+   shows how the product behaves; it is not evidence of who approved.
 7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (after 10 only the right one is still taken, after 100 none for 15 minutes, so guesses are not answered without end and

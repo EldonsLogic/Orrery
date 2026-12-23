@@ -1437,3 +1437,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #892 `python-tests` was red once: `test_edge_gateway.py:424` looks for the text "abc" in the whole answer, and the random `audit_id` contained "abc". Not caused by #892. The job runs again; the test gets a fix in the next gateway PR.
 - #893: the zero-filled-file fix is committed (9a52a9f3); merging #892's branch down with the same three-commit method, then all spool tests.
 - ERP-030: committing the label catalogue and opening its PR (Tier 3; the plain invoice's labels stay "reviewed", the partner is asked).
+- Opened #907 (ERP-030, document labels in one catalogue, Tier 3; author Claude Opus 5.5) and delegated its round 1 to Claude Sonnet 5.5.
+- #892: the check by Claude Sonnet 5.5 is posted (PASS, RULES 42 PASS at fca84acb); `python-tests` passes on the second run; Eldon asked at 20:26Z for approval, his line-by-line read and the size.
+- Posted for Eldon: #902 APPROVE at 99dd5e0b (Claude Sonnet 5.5, RULES 42 PASS; one Medium is a founder decision: who may discard a draft that waits for approval), #906 APPROVE at 27764e96 (Claude Opus 5.5, two Lows). #898 moved after our approval: a short check by Claude Sonnet 5.5 is running.
+- #893: zero-filled-file fix in, #892's branch merged down in three commits, 338 spool tests in 12 files OK, pushed at 918ebb34. A short check by Claude Sonnet 5.5 comes next, then Eldon.
+- Delegated 20:32Z: PLT-028 slice 2b-6c (pruning, the used ids of Q-925) to a builder on Claude Opus 5.5, worktree plt-028-2b6c, stacked on #893; paths services/gateway/spool, its tests, one edge test, the spool spec.
+- #907 round 1 posted (Claude Sonnet 5.5): changes needed. One High: the new test file is not in the CI workflow, so it does not run there. RULES 42 PASS. Fix round 1 goes to Claude Opus 5.5 next. PLT-028, ERP-030.
+- Coordinator 218 hands over to 219 at the context limit.

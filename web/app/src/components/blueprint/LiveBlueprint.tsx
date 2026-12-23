@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert } from '../../ui';
 import { buildBlueprintView } from '../../blueprint/summary';
@@ -10,6 +10,7 @@ import { access, type LiveServices } from '../../lib/live';
 import { parseOrigins, type Origins } from '../../blueprint/origins';
 import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
+import styles from './Blueprint.module.css';
 
 type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null };
 
@@ -53,7 +54,14 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
     return () => abort.abort();
   }, [url, token, online]);
 
-  const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
+  // Before there is a plan to draw, the page still has its heading.
+  const titled = (notice: ReactNode) => (
+    <div className={styles.page}>
+      <h1 className={styles.title}>{t('title')}</h1>
+      {notice}
+    </div>
+  );
+  const failed = titled(<Alert tone="danger">{online ? td('error') : t('live.error')}</Alert>);
   if (state.status === 'draft') {
     try {
       return (
@@ -69,9 +77,9 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
     }
   }
   if (state.status === 'error') return failed;
-  return (
-    <Alert tone="info" title={t('title')}>
+  return titled(
+    <Alert tone="info">
       {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
-    </Alert>
+    </Alert>,
   );
 }

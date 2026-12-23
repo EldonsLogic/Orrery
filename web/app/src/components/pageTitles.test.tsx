@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+// WEB-062: a page keeps its own title after a full load, and has its main heading before there is anything to show.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import { messages } from '../i18n';
+import { LiveApproval } from '../approval/LiveApproval';
+import { LiveBlueprint } from './blueprint/LiveBlueprint';
+import { composeTitle, RouteTitle } from './RouteTitle';
+
+const path = vi.hoisted(() => ({ now: '/approval/' }));
+vi.mock('next/navigation', () => ({ usePathname: () => path.now }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  document.head.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+async function mount(ui: React.ReactNode, locale: 'ar' | 'en') {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]}>{ui}</NextIntlClientProvider>));
+  return host;
+}
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+describe('page title', () => {
+  it.each([['/approval/', 'approval'], ['/blueprint/', 'blueprint']] as const)('stays on %s when the document puts the default one back', async (url, route) => {
+    for (const locale of ['en', 'ar'] as const) {
+      path.now = url;
+      document.head.innerHTML = '<title>Seshna</title>';
+      await mount(<RouteTitle />, locale);
+      const wanted = composeTitle((messages[locale].pwa.pageTitle as Record<string, string>)[route]!, messages[locale].pwa.name);
+      expect(document.title).toBe(wanted);
+      document.querySelector('title')!.textContent = 'Seshna'; // what loading does: the built page's own title again
+      await settle();
+      expect(document.title).toBe(wanted);
+      document.head.innerHTML = '<title>Seshna</title>'; // or a new element in its place
+      await settle();
+      expect(document.title).toBe(wanted);
+      act(() => root!.unmount());
+      root = null;
+    }
+  });
+  it('leaves a title alone on a page it has no name for', async () => {
+    path.now = '/preview/';
+    document.head.innerHTML = '<title>Seshna</title>';
+    await mount(<RouteTitle />, 'en');
+    document.title = 'Its own';
+    await settle();
+    expect(document.title).toBe('Its own');
+  });
+});
+
+describe('main heading before the interview is done', () => {
+  const services = { url: 'http://127.0.0.1:8787', token: 't'.repeat(32) };
+  const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+  it.each([
+    ['incomplete', 200, { status: 'incomplete' }],
+    ['error', 500, {}],
+  ] as const)('is on the plan and approval pages, once (%s)', async (_state, status, body) => {
+    for (const locale of ['en', 'ar'] as const) {
+      for (const [ui, title] of [
+        [<LiveBlueprint key="b" services={services} roles={['owner']} locale={locale} />, messages[locale].blueprint.title],
+        [<LiveApproval key="a" services={services} />, messages[locale].ownerApproval.title],
+      ] as const) {
+        answer(status, body);
+        const el = await mount(ui, locale);
+        await settle();
+        expect([...el.querySelectorAll('h1')].map((h) => h.textContent)).toEqual([title]);
+        expect(el.textContent!.split(title)).toHaveLength(2);
+        act(() => root!.unmount());
+        root = null;
+        el.remove();
+      }
+    }
+  });
+});

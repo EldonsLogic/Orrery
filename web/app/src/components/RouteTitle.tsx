@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval'] as const;
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {
@@ -18,7 +18,16 @@ export function RouteTitle() {
   const first = (usePathname() ?? '').split('/').filter(Boolean)[0];
   const route = ROUTES.find((r) => r === first);
   useEffect(() => {
-    document.title = composeTitle(route ? t(`pageTitle.${route}`) : null, t('name'));
+    const title = composeTitle(route ? t(`pageTitle.${route}`) : null, t('name'));
+    const apply = () => {
+      if (document.title !== title) document.title = title;
+    };
+    apply();
+    if (!route) return; // such a page may set a title of its own
+    // While a page loads, the built document's own title can arrive after this one, so it is set again.
+    const watch = new MutationObserver(apply);
+    watch.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => watch.disconnect();
   }, [route, t]);
   return null;
 }

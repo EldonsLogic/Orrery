@@ -5,6 +5,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useTranslations } from 'next-intl';
 import { Alert, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
+import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
 import type { LiveServices } from '../lib/live';
 import { TryPlan } from './TryPlan';
@@ -65,7 +66,14 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     };
   }, [url, token, online, load, refresh]);
 
-  const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
+  // Before there is a plan to decide on, the page still has its heading.
+  const titled = (notice: ReactNode) => (
+    <div className={styles.route}>
+      <h1 className={styles.title}>{t('title')}</h1>
+      {notice}
+    </div>
+  );
+  const failed = titled(<Alert tone="danger">{online ? td('error') : t('live.error')}</Alert>);
   if (state.status === 'review') {
     const stepUp = (
       <>
@@ -93,9 +101,9 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
   }
   if (state.status === 'error') return failed;
-  return (
-    <Alert tone="info" title={t('title')}>
+  return titled(
+    <Alert tone="info">
       {online && state.status === 'expired' ? td('error') : t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
-    </Alert>
+    </Alert>,
   );
 }

@@ -294,6 +294,30 @@ def test_a_failing_store_read_on_the_first_backlog_is_not_swallowed():
         feed_for(Down()).read_page(SALES, ALL, None, 10)
 
 
+def test_an_audit_event_of_another_tenant_is_passed_on_to_the_tenant_gate():
+    store = MemoryStore()
+    noise(store, 1, tenant="t_other")
+    foreign = store.read("t_other")
+
+    class Leaky:
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            return foreign
+
+        def last_sequence(self, tenant_id):
+            return 1
+
+    assert [n.tenant_id for n in feed_for(Leaky()).read(SALES, ALL, None, 10)] == ["t_other"]
+
+
+def test_the_backwards_read_stops_once_the_window_is_full(monkeypatch):
+    store, reads = MemoryStore(), []
+    for i in range(20):
+        emit(store, "card", rid=str(i))
+    real = store.read
+    monkeypatch.setattr(store, "read", lambda *a, **kw: reads.append(kw) or real(*a, **kw))
+    assert len(feed_for(store, window=4, page=2).read(SALES, ALL, None, 10)) == 4 and len(reads) == 2
+
+
 # -- through the stream -----------------------------------------------------------------------------------------
 def test_stream_over_the_feed_delivers(make):
     deps, _ = make()

@@ -40,7 +40,10 @@ AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stam
 
 
 class TenantEventReader(Protocol):
-    """The two reads the feed needs from the event store (`evstream.MemoryStore` has both)."""
+    """The two reads the feed needs from the event store (`evstream.MemoryStore` has both).
+
+    `read` must return up to `min(page, 1000)` events when that many exist; a lower cap leaves holes in the first
+    backlog."""
 
     def read(self, tenant_id: str, after_sequence: int = 0, limit: int = 100) -> list: ...
 

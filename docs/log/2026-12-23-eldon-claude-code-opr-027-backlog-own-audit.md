@@ -28,3 +28,12 @@ Unknown.
 
 ## Next step
 Open the PR for this branch when the open-PR cap allows (Tier 2 suggested), with cross-model review (OPR-027).
+
+## Review and fixes
+- Independent review by Claude Opus 5.6 at 5ca7ea1: APPROVE, Tier 2, no blocking defect, three Lows.
+- L1 fixed: tests for the tenant check in `_own_audit` and for the stop when the window is full. Each fails with its
+  guarded line removed; the line was restored.
+- L2 fixed: `TenantEventReader` docstring states the read size the first backlog needs.
+- L3, no code change, for the load measurement ADR-0097 item 8 asks for: about ten times the work per first
+  connection, and more audit events than the look-back bound still hide older notifications (same tenant only).
+- services/operate/tests on Python 3.12: 3911 passed, 1 skipped; memory tests 174 passed. No Docker or bench run.

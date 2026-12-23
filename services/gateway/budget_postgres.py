@@ -146,7 +146,9 @@ class _Database:
         if not (given["host"] in _LOOPBACK or (isinstance(tls, ssl.SSLContext) and tls.check_hostname
                                                and tls.verify_mode == ssl.CERT_REQUIRED)):
             raise ValueError("a remote budget store needs TLS with a verified server name")
-        limit = str(max(1, int(self._attempt_s * 1000)))
+        # Below our own time limit, so the server ends a blocked statement first with a SQLSTATE (57014 or 55P03)
+        # and the other idle connections are kept (Eldon's #915 change 2).
+        limit = str(max(1, int(self._attempt_s * 750)))
         conn = await asyncpg.connect(**given, server_settings={
             # The server gives up when this client does, and a commit is on disk before it is reported.
             "application_name": "gateway_budget", "statement_timeout": limit, "lock_timeout": limit,
@@ -361,9 +363,10 @@ def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens:
             or not isinstance(over_cap, bool)):
         raise _odd(op)
     over = _count(op, row["over_cost"]), _count(op, row["over_tokens"])
-    # A late commit of a sent hold overruns only by what exceeds its estimate (Q-923), so `late` no longer means the
-    # whole cost is overrun.
-    if over[0] > cost or over[1] > tokens or (over_cap and over == (0, 0)):
+    # A late commit of a sent hold overruns only by what exceeds its estimate (Q-923), so for a commit `late` no longer
+    # means the whole cost is overrun. A late charge without a hold still is (#915 change 3).
+    if (over[0] > cost or over[1] > tokens or (op == "charge" and late and over != (cost, tokens))
+            or (over_cap and over == (0, 0))):
         raise _odd(op)
     kinds = (("overrun",) if over != (0, 0) or late else ()) + (("platform_over_cap",) if over_cap else ())
     return CommitOutcome(hold_id, late, *over, tuple(OverrunAlert(kind, tenant_id, hold_id, *over, late)

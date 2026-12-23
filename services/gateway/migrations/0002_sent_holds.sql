@@ -1,12 +1,13 @@
--- PLT-011, ADR-0138 decision 4, Q-923 (partner 2026-12-20, option A): a hold whose call was sent to a provider is
+-- PLT-011, ADR-0138 decision 4, Q-923 (both founders 2026-12-20, option A): a hold whose call was sent to a provider is
 -- charged its estimate when it expires; one never sent still ends free. Run after 0001 by an administrator, stopping
 -- at the first error (psql -v ON_ERROR_STOP=1). It refuses a database that is not at version 1.
 -- The gateway marks a hold sent before it calls the provider. The mark sets that hold's hold_layer rows to never
 -- expire (the hold row keeps the real TTL), so a sent hold keeps counting at its estimate after its TTL with no
 -- change to current_use, until a commit corrects it to the actual cost or sweep charges the estimate once. A late
 -- commit of a sent hold adds actual minus whatever was already charged, so it never counts twice.
--- The seven existing functions keep their names, arguments and results, so their grants stay and an older gateway
--- still works here (it marks nothing, so its holds end free as before).
+-- The seven existing functions keep their names, arguments and results, so their grants stay. An older gateway
+-- refuses this database, because its login may run a function that gateway does not know: stop every gateway of the
+-- region first.
 BEGIN;
 DO $$ BEGIN
   IF to_regnamespace('gateway_budget') IS NULL THEN
@@ -28,15 +29,24 @@ INSERT INTO gateway_budget.schema_version (version) VALUES (2);
 -- When the call left. On an 'expired' hold it means the estimate was charged.
 ALTER TABLE gateway_budget.hold ADD COLUMN sent_at timestamptz;
 
--- Locks only its own hold row. False: the hold may not be sent (ended, past its TTL and never marked, or another
--- tenant's). A repeat of a mark that landed answers true, even past the TTL, so a lost reply never strands a call.
+-- False: the hold may not be sent (ended, past its TTL and never marked, or another tenant's). A repeat of a mark that
+-- landed answers true, even past the TTL, so a lost reply never strands a call. A first mark locks the hold row, then
+-- its layers in the fixed order (as a commit does), and only then reads the clock: a reservation that judged the hold
+-- expired has already committed, so the mark refuses; one that comes later waits and sees it sent (#915 L1).
 CREATE FUNCTION gateway_budget.mark_sent(p_region text, p_hold_id text, p_tenant text, OUT marked boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
-DECLARE h gateway_budget.hold;
+DECLARE h gateway_budget.hold; l record; v_found boolean;
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
   SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id AND x.tenant_id = p_tenant FOR UPDATE;
-  marked := FOUND AND h.state = 'open' AND (h.sent_at IS NOT NULL OR h.expires_at > clock_timestamp());
+  v_found := FOUND;  -- the PERFORMs below reset FOUND
+  IF v_found AND h.state = 'open' AND h.sent_at IS NULL THEN
+    FOR l IN SELECT * FROM gateway_budget.hold_layer x WHERE x.hold_id = p_hold_id
+             ORDER BY gateway_budget.lock_rank(x.kind) LOOP
+      PERFORM gateway_budget.lock_layer(l.kind, l.owner_id, l.layer_id);
+    END LOOP;
+  END IF;
+  marked := v_found AND h.state = 'open' AND (h.sent_at IS NOT NULL OR h.expires_at > clock_timestamp());
   IF marked AND h.sent_at IS NULL THEN
     UPDATE gateway_budget.hold_layer y SET expires_at = 'infinity' WHERE y.hold_id = p_hold_id;
     UPDATE gateway_budget.hold x SET sent_at = clock_timestamp() WHERE x.hold_id = p_hold_id;

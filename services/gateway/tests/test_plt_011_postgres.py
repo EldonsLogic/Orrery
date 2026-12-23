@@ -550,7 +550,7 @@ class ConnectionTests(PgCase):
                     "client_connection_check_interval", "synchronous_commit", "default_transaction_isolation")}
             finally:
                 await conn.close()
-        self.assertEqual(asyncio.run(settings(self.open(attempt_timeout_s=1.5))), {
+        self.assertEqual(asyncio.run(settings(self.open(attempt_timeout_s=2.0))), {
             "statement_timeout": "1500ms", "lock_timeout": "1500ms", "idle_in_transaction_session_timeout": "1500ms",
             "client_connection_check_interval": "1s", "synchronous_commit": "on",
             "default_transaction_isolation": "read committed"})
@@ -568,6 +568,30 @@ class ConnectionTests(PgCase):
                         "gateway_budget.hold WHERE $1 <> ''")
         commit.join()
         self.assertTrue(outcome[0].late)  # the clock is read once the locks are held, as a reservation judges it
+
+    def test_a_first_mark_reads_the_clock_only_once_the_layers_are_locked(self) -> None:
+        # #915 L1: a reservation that judged the hold expired holds the layers until it commits, so a mark that waited
+        # for them must refuse; it may not raise the hold's room after another reservation used it.
+        store = self.open(attempt_timeout_s=10, deadline_s=20)
+        hold = self.hold(store, ttl_s=1.5)
+        errors: list = []
+
+        def mark() -> None:
+            try:
+                store.mark_sent(hold.hold_id, tenant_id="t_a")
+            except HoldNotFound as exc:
+                errors.append(exc)
+        marking = threading.Thread(target=mark)
+        with DB.lock("tenant"):
+            marking.start()
+            DB.wait_blocked()
+            DB.wait_for("the hold expired", "SELECT bool_and(expires_at <= clock_timestamp()) FROM "
+                        "gateway_budget.hold WHERE $1 <> ''")
+        marking.join()
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(DB.count("sent_at IS NOT NULL"), 0)
+        store.sweep()
+        self.assertEqual(DB.totals("tenant", "t_a", "t_a"), ([0, 0], [0, 0]))  # never sent: it ends free
 
     def test_an_unreachable_store_refuses_before_dispatch(self) -> None:
         port = self.proxy.port
@@ -850,6 +874,9 @@ class IsolationTests(PgCase):
                    "current_value": 1}
         done = {"status": "ok", "hold_id": "hold_1", "late": False, "over_cost": 0, "over_tokens": 0,
                 "platform_over_cap": False}
+        late_charge = {**done, "late": True, "over_cost": 5, "over_tokens": 1}
+        charge = lambda: store.charge_unreserved("t_a", TENANT, cost_micro_usd=5, tokens=1,  # noqa: E731
+                                                 attribution=WHO, late=True)
         commit = lambda: store.commit("hold_1", tenant_id="t_a", cost_micro_usd=5, tokens=1)  # noqa: E731
         cases = [(lambda: self.hold(store), held, [{"status": None}, {"status": "HELD"}, {"hold_id": "hold_2"},
                                                    {"expires_at": None}]),
@@ -858,6 +885,7 @@ class IsolationTests(PgCase):
                  (commit, done, [{"status": "okay"}, {"hold_id": "x"}, {"late": None}, {"late": 1}, {"over_cost": 6},
                                  {"over_cost": 1.0}, {"over_tokens": True},
                                  {"platform_over_cap": True}, {"status": "not_found", "hold_id": None}]),
+                 (charge, late_charge, [{"over_cost": 0, "over_tokens": 0}, {"over_cost": 4}]),
                  (lambda: store.mark_sent("hold_1", tenant_id="t_a"), {"marked": True}, [{"marked": None},
                                                                                          {"marked": 1}]),
                  (lambda: store.release("hold_1", tenant_id="t_a"), {"released": True}, [{"released": None},
@@ -870,6 +898,8 @@ class IsolationTests(PgCase):
                     with self.subTest(rows=rows), mock.patch.object(store._db, "call", lambda *a: rows):
                         with self.assertRaises(BudgetStoreUnavailable):
                             call()
+            with mock.patch.object(store._db, "call", lambda *a: [late_charge]):
+                self.assertEqual(charge().overrun_cost_micro_usd, 5)  # the base answer itself is a yes
 
 
 class SqlGuardTests(PgCase):

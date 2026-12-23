@@ -112,9 +112,9 @@ class BudgetStore(ABC):
     @abstractmethod
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
-        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or a late reply whose
-        TTL-released hold was pruned, `late=True`): no cap check, the whole amount is overrun over a zero hold, so
-        later reservations see it."""
+        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or, with `late=True`,
+        what a late reply exceeds the estimate by after its hold was charged at its TTL and pruned): no cap check, the
+        whole amount is overrun over a zero hold, so later reservations see it."""
 
     @abstractmethod
     def release(self, hold_id: str, *, tenant_id: str) -> bool:

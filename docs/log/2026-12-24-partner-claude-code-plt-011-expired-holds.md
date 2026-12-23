@@ -47,3 +47,14 @@ Not measured.
 
 ## Next step
 PLT-011 slices B (durable unsettled charges and latch), C (crash charge events and alerts that survive a crash), D (wiring, scheduled sweep, migration runner, `ttl_margin_s` check). Plan in the slice A result.
+
+## Fix round 1 (Eldon's review changes 1 to 5, our round 1 M1, M2, L1 to L4)
+Fixer: Claude Opus 5.5, builder sub-agent. Two advisor calls.
+- Change 1, M1: the provider was not reached and the release failed: the router now reports `reservation_released: false` (the marked hold is charged its estimate after its TTL). New row for the table above: "Not reached, release failed | open hold, sent | charged the estimate at its TTL; caller told false". Stale comments in router.py, README, model-gateway.md (lines 64, 66, 129, 196 and MG-005) corrected.
+- Change 2: the server's statement and lock timeouts are 75% of our own attempt limit, so the server ends a blocked statement first with a SQLSTATE and the idle pool is kept.
+- Change 3, L3: a late charge without a hold must again overrun by its whole amount; a sent hold released after its TTL is never charged (new shared test, which removing the local store's `_overdue.pop` now fails).
+- L1: a first `mark_sent` locks the hold row, then its layers in the fixed order, then reads the clock. Proved with a 5 s pause in a scratch copy: before, cap 15 with two holds of 10 gave use 20; after, the second reservation waits and is refused (use 10). A permanent test blocks the mark on a layer until the TTL passes and expects a refusal.
+- L2: a repeat mark after the TTL answers true (new shared test).
+- Change 4, L4: 0002 header and README give the deploy order: stop every gateway of the region, run 0002, start the new version.
+- Change 5, M2: Q-923 recorded as answered by both founders (#888 comments 7886183238 and 7886270679); ADR-0138 decision 4 lists limits (a) to (e) and the slice B notes; the ADR's L2 consequence now says the work belongs to PLT-011.
+- Contract text (sections 5, 6.3, 8, header, contracts/README.md): not edited; Eldon's wording goes in only after his yes, in this PR. No merge before it.

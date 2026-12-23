@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_plt_011_budget_store import (  # noqa: E402
+    ROUTES,
     FakeClock,
     StoreHooks,
     _ctx,
@@ -27,6 +28,7 @@ from gateway import (  # noqa: E402
     BudgetRefusedError,
     BudgetStoreUnavailable,
     HoldNotFound,
+    ModelCallRefused,
     ProviderNotReached,
     ProviderResponse,
     Spend,
@@ -110,6 +112,30 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
                     other = type(hold)("hold_unknown", "t_a", 1, 1, None)
                 store.mark_sent(other.hold_id, tenant_id="t_a")
 
+    def test_a_repeat_mark_past_the_ttl_answers_true(self) -> None:
+        # #915 L2: the first mark landed but its reply was lost; the retry comes after the TTL and must not strand
+        # the call. Nothing more is held or charged by the repeat.
+        store = self.store(clock=self.clock)
+        hold = self.held(store)
+        self.clock.now += 61
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        self.assertEqual(self.totals(store, TENANT), ([0, 0], [40, 4]))
+        store.sweep()
+        self.assertEqual(self.totals(store, TENANT), ([40, 4], [0, 0]))
+
+    def test_a_sent_hold_released_after_its_ttl_is_never_charged(self) -> None:
+        # #915 change 3: the provider was not reached, and the release came after the TTL but before any sweep. The
+        # repeat mark (a lost reply) lets the store see the TTL pass first.
+        store = self.store(clock=self.clock)
+        hold = self.held(store)
+        self.clock.now += 61
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+        for _ in range(2):
+            store.sweep()
+            self.assertEqual(self.totals(store, TENANT), ([0, 0], [0, 0]))
+        self.assertEqual(store.attribution("t_a").committed_by_agent, {})
+
 
 class SentHoldRouterTests(StoreHooks, unittest.TestCase):
     def test_the_hold_is_marked_sent_before_the_provider_is_called(self) -> None:
@@ -161,6 +187,55 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
             _regional(meter, store, refused).execute(_ctx(), _req(5, 5))
         self.assertEqual(self.totals(store, TENANT), ([0, 0], [0, 0]))
         self.assertEqual(self.open_holds(store), 0)
+
+    def test_not_reached_and_a_failed_release_is_not_reported_free(self) -> None:
+        # #915 change 1: the hold was marked, so after its TTL it is charged its estimate; the caller must not be
+        # told that nothing was charged.
+        clock = FakeClock()
+        store = self.store(clock=clock)
+
+        def refused(route, req, ctx):
+            raise ProviderNotReached("connection refused")
+
+        def broken(hold_id, *, tenant_id):
+            raise BudgetStoreUnavailable("down")
+        release = store.release
+        store.release = broken
+        meter = _regional_meter()
+        meter.set_tenant_budget("t_a", BudgetPolicy(max_cost_micro_usd=1000))
+        with self.assertRaises(ModelCallRefused) as err:
+            _regional(meter, store, refused).execute(_ctx(), _req(5, 5))
+        self.assertFalse(err.exception.reservation_released)
+        store.release = release
+        (_, (held, _)) = self.totals(store, TENANT)
+        self.assertGreater(held, 0)
+        clock.now += 61
+        store.sweep()
+        self.assertEqual(self.totals(store, TENANT), ([held, 10], [0, 0]))  # the estimate is charged
+
+    def test_a_failed_mark_after_a_sent_attempt_is_not_reported_free(self) -> None:
+        # #915 change 1, second case: the first entry timed out after sending (charged), the second entry's mark fails.
+        store = self.store()
+        mark = store.mark_sent
+        marks: list = []
+
+        def second_fails(hold_id, *, tenant_id):
+            marks.append(hold_id)
+            if len(marks) > 1:
+                raise BudgetStoreUnavailable("down")
+            return mark(hold_id, tenant_id=tenant_id)
+        store.mark_sent = second_fails
+        calls: list = []
+
+        def times_out(route, req, ctx):
+            calls.append(route.model_id)
+            raise TimeoutError("read timed out")
+        router = _regional(_regional_meter(), store, times_out)
+        router._routes = {"mid": (ROUTES["mid"], ROUTES["mid"])}  # a chain of two entries
+        with self.assertRaises(BudgetRefusedError) as err:
+            router.execute(_ctx(), _req(5, 5))
+        self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", False))
+        self.assertEqual((len(marks), len(calls)), (2, 1))  # the second entry was never sent
 
 
 if __name__ == "__main__":

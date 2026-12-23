@@ -418,8 +418,8 @@ class MeteredGatewayRouter:
         try:
             return store.release(hold.hold_id, tenant_id=ctx.tenant_id)
         except Exception:
-            # Fails closed (the hold over-counts until its TTL; a default router has none, so it stays until an
-            # operator releases it). Logged with ids only, no caller text.
+            # Fails closed (a marked hold is charged its estimate after its TTL, an unmarked one ends free; a default
+            # router has no TTL, so it stays until an operator releases it). Logged with ids only, no caller text.
             _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
             return False
 
@@ -527,7 +527,8 @@ class MeteredGatewayRouter:
         except (ValueError, TypeError, RecursionError) as exc:
             raise _invalid("schema") from exc
 
-        charged = False  # an earlier attempt was committed and metered (contract 6.5)
+        # An earlier attempt was committed and metered (contract 6.5), or its hold is not known to have ended free.
+        charged = False
         for attempt, (route, rate, template) in enumerate(zip(chain, rates, planned), start=1):
             try:
                 hold, store, layers, out_limit = self._reserve(ctx, route, rate, in_bound, out_high, out_low)
@@ -549,12 +550,12 @@ class MeteredGatewayRouter:
             try:
                 resp = self._transport(route, sent, ctx)
             except ProviderNotReached:
-                if hold is not None:
-                    self._release(store, hold, ctx)
+                if hold is not None and not self._release(store, hold, ctx):
+                    charged = True  # not known to be free: a marked hold is charged its estimate after its TTL
                 continue  # nothing was sent: fall back (contract section 7)
             except Exception as exc:
-                # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched and its
-                # hold stays open until `release` or the TTL sweep ends it (counted against the caps meanwhile).
+                # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched. Its hold
+                # was marked sent, so it counts against the caps and is charged its estimate after its TTL (Q-923).
                 if hold is None:
                     raise
                 # The request may have reached the provider (a timeout or reset after send): charge the hold and
@@ -610,8 +611,8 @@ class MeteredGatewayRouter:
             except Exception as exc:
                 raise _meter_unavailable(ctx, False) from exc
         if outcome is not None and outcome.late:
-            # The hold was released at its TTL while the call ran: the attempt counts as timed out, the cost
-            # is committed as an overrun, and the late content is discarded (contract section 6.3).
+            # The hold's TTL passed while the call ran: the attempt counts as timed out, the actual cost replaces the
+            # estimate (only what exceeds it is an overrun, Q-923), and the late content is discarded.
             raise ModelCallRefused("late reply after hold release", code="model_unavailable",
                                    reason="chain_exhausted", reservation_released=False)
         return ModelCallResult(

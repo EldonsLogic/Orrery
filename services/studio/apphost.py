@@ -155,10 +155,11 @@ class DiscoveryRuntime:
                     if noted:
                         parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
             if prompt is not None:
-                parts.append(words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
+                finish = self.talk and self.talk.can_finish(session)  # the rest may be skipped, so it is not counted
+                parts.append(prompt.text if finish else words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
                     parts.append(words["options"].format(options=" · ".join(label for _, label in prompt.options)))
-                if self.talk and self.talk.can_finish(session):
+                if finish:
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
 

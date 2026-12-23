@@ -61,7 +61,7 @@ def test_one_story_one_yes_and_the_usual_settings_reach_a_draft(host, ai):
     assert "you said: “Customers pay in 45 days”" in reply and "75,000" in reply and "United Arab Emirates" in reply
     assert "Is that right?" in reply and draft(host)[1]["status"] == "incomplete"
     reply = say(host, "yes, that's right")
-    assert "/34." in reply and "usual settings" in reply  # only what is missing is asked
+    assert "/34" not in reply and "usual settings" in reply  # only what is missing is asked, and it may be skipped: no count
     reply = say(host, "usual settings")
     status, body = draft(host)
     assert body["status"] == "draft", reply

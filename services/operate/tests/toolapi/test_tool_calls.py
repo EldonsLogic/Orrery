@@ -1080,7 +1080,8 @@ def test_draft_discard_runs_next_to_a_decider(tmp_path, decider, to):
 
 @pytest.mark.parametrize("patch", [
     {"kind": "advance"}, {"kind": "reversal"}, {"from_state_kind": "normal"}, {"from_state_kind": None},
-    {"from_state_kind": "normal", "to": "discarded"}, {"to": "approved"}, {"to": "returned"}, {"to": None}, {"to_state_kind": "normal"}, {"to_state_kind": None},
+    {"id": "drop_it", "from_state_kind": "normal", "to": "discarded"}, {"to": "approved"},
+    {"to": "returned"}, {"to": None}, {"to_state_kind": "normal"}, {"to_state_kind": None},
     {"declared_kind": "reject"}, {"approval_step": True}, {"guards": [{"field": "x", "op": "lt", "value": 1}]},
     {"id": "reject_draft"}, {"approval": {"required": True}}, {"risk_class": "R3"}])
 def test_only_a_plain_draft_discard_skips_the_decider_rule(tmp_path, patch):

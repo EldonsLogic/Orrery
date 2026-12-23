@@ -7,9 +7,15 @@ import json
 from interview.extract import _norm, is_unknown, parse_deterministic, plain_yes_no
 from interview.free_text import tell
 
+from . import _paths as P
 from .server import ENGINE_NAME
 
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
+
+
+# The short name of each line, the same words the plan screen uses ("Company name"), so the two cannot drift.
+NAMES = {lang: json.loads((P.REPO / "web" / "app" / "messages" / f"{lang}.json").read_text(encoding="utf-8"))["planOrigins"]["line"]
+         for lang in ("en", "ar")}
 
 
 def _unsendable(value) -> bool:
@@ -97,10 +103,10 @@ class Talk:
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
-                lines.append(words["change"].format(question=q.text[lang], old=_show(q, a["values"], lang),
+                lines.append(words["change"].format(label=NAMES[lang][q.id], old=_show(q, a["values"], lang),
                                                     new=_show(q, new, lang)))
             elif a and a["status"] == "proposed":
-                lines.append(words["fact"].format(question=q.text[lang], value=_show(q, a["values"], lang),
+                lines.append(words["fact"].format(label=NAMES[lang][q.id], value=_show(q, a["values"], lang),
                                                   quote=a.get("quote", "")))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 

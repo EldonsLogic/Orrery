@@ -13,6 +13,7 @@ from services.studio import online
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
+from services.studio.talk import NAMES
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval."
@@ -292,6 +293,19 @@ def test_a_refused_decision_or_start_again_leaves_no_approval(make):
     b.app = make(Provider())
     b.to_plan()
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
+@pytest.mark.parametrize("language,line", [("en", "- Company name: Al Noor Trading ("), ("ar", "- اسم الشركة: Al Noor Trading (")])
+def test_a_fact_line_has_a_short_label(make, language, line):
+    b = Browser(make(Provider())).sign_in()
+    r = b.send(STORY, HTTP_ACCEPT_LANGUAGE=language)
+    said = "".join(json.loads(x[6:]).get("delta", "") for x in r.raw.decode().splitlines() if x.startswith("data: "))
+    assert line in said and "?" not in said.split("- ", 1)[1].split("\n\n")[0]
+
+
+def test_every_question_has_a_short_label():
+    ids = {q.id for q in online.DiscoveryRuntime().interviewer.catalog.questions}
+    assert ids <= set(NAMES["en"]) and ids <= set(NAMES["ar"])
 
 
 def test_a_normal_call_is_charged_what_it_cost(make):

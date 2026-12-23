@@ -86,7 +86,7 @@ def test_a_correction_changes_only_that_fact(host, ai):
     say(host, "yes")
     ai.on("we opened a fourth, so 4 branches", [("q_branches", {"branches": 4}, "4 branches")])
     reply = say(host, "we opened a fourth, so 4 branches")
-    assert "You told me 3 before, and 4 now" in reply and session(host).answers["q_branches"]["values"] == {"branches": 3}
+    assert "you told me 3 before, and 4 now" in reply and session(host).answers["q_branches"]["values"] == {"branches": 3}
     say(host, "yes")
     assert session(host).answers["q_branches"]["values"] == {"branches": 4}
 

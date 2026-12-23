@@ -99,7 +99,7 @@ def test_an_order_can_be_tried_only_after_the_approval_and_from_the_app(world):
                               headers={"Content-Type": "application/json", **headers})
         return status, json.loads(raw)
     assert order() == (409, {"error": {"code": "not_approved"}})
-    assert decide(srv, body_for(view(srv), code=code(idn, clock)))[0] == 200
+    assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
     status, got = order()
     assert status == 200 and [s["role"]["en"] for s in got["steps"]] == ["General manager"]
     assert order(Origin="http://evil.test")[0] == 403

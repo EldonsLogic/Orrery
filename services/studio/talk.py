@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from interview.extract import _norm, is_unknown, parse_deterministic, plain_yes_no
-from interview.free_text import tell
+from interview.free_text import read_by_code, tell
 
 from .server import ENGINE_NAME
 
@@ -75,15 +75,19 @@ class Talk:
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         r = tell(self.iv, s, text, self.port)
-        if r.failed:
-            short = 0 < len(_norm(text).split()) <= SHORT
-            return [words["ai_down"], *(self._answer(s, text, words) if q and short and not waiting else [])]
         for qid in [x for x in r.understood if _unsendable(s.answers[x])]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
             r.dropped += 1
+        for qid in [x for x in r.changed if _unsendable(s.pending[x])]:
+            self.iv.resolve_contradiction(s, qid, False)
+            r.changed.remove(qid)
+            r.dropped += 1
+        if r.failed:  # a number that code read is waiting for a yes: then the message is not also an answer
+            alone = q and not waiting and not self.open(s) and 0 < len(_norm(text).split()) <= SHORT
+            return [words["ai_down"], *(self._answer(s, text, words) if alone else [])]
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("left_out", r.dropped)) if on]
+                                        ("hidden_number", r.hidden), ("left_out", r.dropped)) if on]
         return lines or ([] if r.understood or r.changed else [words["nothing"]])
 
     def _answer(self, s, text: str, words: dict) -> list:
@@ -92,16 +96,19 @@ class Talk:
         return [] if took or s.current != asked else [words["retry"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
-        """What is waiting for a yes, each line with the owner's words, in the order of the questions."""
+        """What is waiting for a yes, in the order of the questions, each new fact with the owner's words. A choice or a
+        yes/no that code could not read in those words asks the owner to check it; a changed one always does, because
+        its words are not kept."""
         lines = []
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
-                lines.append(words["change"].format(question=q.text[lang], old=_show(q, a["values"], lang),
-                                                    new=_show(q, new, lang)))
+                line = words["change" if read_by_code(q, new, "") else "change_unread"]
+                lines.append(line.format(question=q.text[lang], old=_show(q, a["values"], lang), new=_show(q, new, lang)))
             elif a and a["status"] == "proposed":
-                lines.append(words["fact"].format(question=q.text[lang], value=_show(q, a["values"], lang),
-                                                  quote=a.get("quote", "")))
+                quote = a.get("quote", "")
+                line = words["fact" if read_by_code(q, a["values"], quote) else "fact_unread"]
+                lines.append(line.format(question=q.text[lang], value=_show(q, a["values"], lang), quote=quote))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 
     @staticmethod

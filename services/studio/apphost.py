@@ -435,7 +435,7 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--origin", default=APP_ORIGIN, help="origin of the running web app")
     ap.add_argument("--ai", action="store_true", help="let an AI read free-form answers (made-up data only; it costs money)")
-    ap.add_argument("--ai-cap-usd", type=float, default=2.0, help="most the AI may cost until this host stops (default 2)")
+    ap.add_argument("--ai-cap-usd", type=float, default=2.0, help="most the AI may cost until this host stops, by our own estimate (default 2)")
     args = ap.parse_args(argv)
     ai = None
     if args.ai:
@@ -452,7 +452,8 @@ def main(argv=None) -> int:
         return 1
     print(f"Demo host on http://127.0.0.1:{srv.server_address[1]} (synthetic data only).")
     if ai:
-        print(f"The AI reads what you type in the chat. Type made-up details only. It stops at {ai.cap_usd:.2f} US dollars.")
+        print("The AI reads what you type in the chat, with most long numbers taken out. Type made-up details only. "
+              f"It stops at about {ai.cap_usd:.2f} US dollars.")
     print(f"Start the app with:\n  NEXT_PUBLIC_SERVICES_URL=http://127.0.0.1:{srv.server_address[1]} "
           f"NEXT_PUBLIC_DEMO_TOKEN={token} pnpm dev")
     try:

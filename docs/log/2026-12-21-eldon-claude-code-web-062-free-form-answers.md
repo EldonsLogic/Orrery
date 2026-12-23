@@ -33,6 +33,17 @@ In the local demo an owner can describe the business in their own words. An AI p
 - Checks: services/discovery/tests 950 passed (5 expected failures), services/studio/tests 219 passed one at a time. Run in parallel, two origin tests in test_apphost_decide.py sometimes fail with a connection reset; the same two fail on the previous commit f5cd5637.
 - NOT checked: no real provider call since this change, so the trial figures in the second log predate it; the Arabic word list needs a native reader (ADR-0033).
 
+## Review fixes, second round, 2026-12-23 (F1 to F4 of the delta review, M1 to M4 and L1 to L3 of the partner's review, Opus 5.6)
+- F1: one general rule instead of a longer word list. In every message, an unbroken code of five digits or more is masked unless it reads as an amount (75,000, or 75000 beside a currency or after a word such as "above"). It was chosen because a missed word no longer lets a number out. An owner loses a plain 75000 with nothing beside it, and the chat says so and how to write it. The word list stays, with the missing words added, for the stricter reading of split numbers, and it also applies while a VAT or e-invoicing question is open.
+- F2: the reading of a registration number inside a sentence is deleted. Code reads one only when it is sent alone and was asked (Arabic digits too), or a 15-digit number in a message about VAT or tax that is not an Emirates ID. "Call 0551234567" is no longer taken for a registration number. A new chat line reports a number that was left out.
+- F4: a request with a masked number is noted, with "…" in its place.
+- M1, M2: a choice or yes/no that only the AI read is marked "my reading, please check it"; in a flagged message it is dropped.
+- M3: a VAT number in a longer message no longer hides the rest, and it is kept when the AI fails.
+- L1: the stored quote is the owner's own text, and a number is checked in it, so punctuation added by the model cannot turn "2, 500" into 2,500. L2: a change that holds the engine's name is refused. L3: any company but the demo one is refused.
+- F3, M4, L3: ADR-0139, both READMEs and the docstrings describe the final code and its gaps, with the provider's price and retention pages (read 2026-12-23). L4 to L6 are not defects and stay.
+- Checks: each new test was seen failing on 34d0cec7 or guards behaviour that must stay. services/discovery/tests 1,068 passed (5 expected failures) and services/studio/tests 233 passed, run at the same time; docs, hygiene, plan and licence checks OK. 200,000 random messages: the new quote matcher agrees with the old one. Slowest masking of 4,000 hostile characters: about 30 ms.
+- NOT checked: no real provider call, so the trial figures predate the new masking; the three new Arabic lines need a native reader (ADR-0033); web tests were not run (no web file changed).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

@@ -1,9 +1,10 @@
 """The demo host's AI connection (WEB-062, ADR-0139): off unless `--ai` is given, this machine and made-up data only.
 
-Every call goes through our metered router, so the spending cap refuses a call before it is sent. Identifier shapes
-(phones, e-mails, IBANs, long numbers) are masked before a message leaves, and so are shorter numbers in a message about
-registration or tax (`hide_registration` states its limits). The reply is untrusted: this module only
-shapes it, and `interview.free_text` decides what is kept. The provider's name is never shown to the owner."""
+Every message goes through our metered router: by our own estimate of its cost, the spending cap refuses a call before it
+is sent. Only the sign-in check at the start goes to the provider directly; it holds no owner text. The common shapes of
+phone numbers, e-mail addresses and IBANs, and most numbers of five digits or more, are masked before a message leaves
+(`privacy.mask` and `hide_registration` state what they miss). The reply is untrusted: this module only shapes it, and
+`interview.free_text` decides what is kept. The provider's name is never shown to the owner."""
 from __future__ import annotations
 
 import json
@@ -18,6 +19,7 @@ from services.gateway.pricing import DEFAULT_ASSUMED_RATES, ModelRate, PriceBook
 from services.gateway.router import (MeteredGatewayRouter, ModelCallRequest, ModelRoute, ProviderNotReached,
                                      ProviderResponse, TransportFailure)
 
+DEMO_TENANT = "tnt_demo_synthetic"  # the demo host's one company, `apphost.TENANT`; a real one is refused (ADR-0139)
 MODEL = "claude-opus-5-5"
 PROMPT_VERSION = "web-062-2"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
@@ -25,7 +27,7 @@ TIMEOUT_S = 45.0
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
 RATE = ModelRate(tier="frontier", model_id=MODEL, input_micro_usd_per_mtok=4_000_000,
                  output_micro_usd_per_mtok=20_000_000, cached_input_micro_usd_per_mtok=4_000_000,  # never under-counts
-                 verified=False, rate_source="provider price list, 2026-11-03")
+                 verified=False, rate_source="https://platform.claude.com/docs/en/models/opus-5-5/overview, read 2026-12-23")
 
 SYSTEM = """You read one message from a business owner and point at the facts it states. You do not talk to the owner.
 
@@ -113,8 +115,11 @@ class DemoAI:
     """The extraction port the interview calls. Raises on any failure; the interview then asks one question at a time."""
 
     model_id, prompt_version = MODEL, PROMPT_VERSION
+    mask = staticmethod(mask)  # `interview.free_text.tell` runs it first, so it knows what was taken out
 
     def __init__(self, send, tenant: str, subject: str, cap_usd: float = DEFAULT_CAP_USD):
+        if tenant != DEMO_TENANT:
+            raise ValueError("this connection serves the demo company only")
         if not 0 < cap_usd <= MAX_CAP_USD:
             raise ValueError(f"the AI spending cap must be above 0 and at most {MAX_CAP_USD:g} US dollars")
         self.tenant, self.subject, self.cap_usd = tenant, subject, cap_usd
@@ -129,7 +134,8 @@ class DemoAI:
     def extract(self, request: dict) -> dict:
         questions = request["questions"]
         asked = request["asked"] if request["asked"] in {q["id"] for q in questions} else None
-        message = hide_registration(mask(request["untrusted_text"]), request["asked"])  # after `mask`: it needs whole numbers
+        # `tell` has masked it already; again here, so that no caller can skip it (`mask` first: it needs whole numbers)
+        message = hide_registration(mask(request["untrusted_text"]), request["asked"])
         user = json.dumps({"questions": [{k: q[k] for k in ("id", "text", "type", "options")} for q in questions],
                            "asked": asked, "message": message}, ensure_ascii=False)
         result = self.router.execute(
@@ -155,7 +161,8 @@ Then start the demo host again, or leave out --ai to answer one question at a ti
 
 
 def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
-    """A ready connection, or SystemExit with the steps to fix it. The check reads the model's details: it costs nothing."""
+    """A ready connection, or SystemExit with the steps to fix it. The check asks the provider for the model's details,
+    outside the router: it sends the sign-in and the model's name, and no owner text."""
     try:
         import anthropic
     except ImportError:

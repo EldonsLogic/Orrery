@@ -1,13 +1,16 @@
 """One owner message, several answers (WEB-062). The model only points at facts; this code decides what is kept.
 
-Every fact must come with the owner's own words (`quote`), found in the message, and its value must follow from those
-words. What passes is stored as `proposed`: it reaches no draft until the owner says yes. The model's reply is
-untrusted data, like the message itself. Nothing here calls a provider: the port is injected."""
+Every fact must come with the owner's own words (`quote`), found in the message. For a number, a text or the staff band,
+code also finds the value in those words (the company name: anywhere in the message). A choice or a yes/no that code
+cannot read there (`read_by_code`) rests on the owner's yes alone. What passes is stored as `proposed`: it reaches no
+draft until the owner says yes. The model's reply is untrusted data, like the message itself. Nothing here calls a
+provider: the port is injected, and it is given the message without the numbers that `hide_registration` finds."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from functools import lru_cache
+from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
@@ -38,15 +41,32 @@ _ONE_PERIOD = {"month", "week", "شهر", "اسبوع"}
 _TWO_PERIODS = {"شهرين": 60, "شهران": 60, "اسبوعين": 14, "اسبوعان": 14}
 _TERMS = ("q_customer_terms", "q_supplier_terms")
 _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
-_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/ ]{2,23}")
+_ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
+# A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
+_CODE = re.compile(r"(?:[A-Z]{1,3} )?[A-Za-z\-/]*\d[A-Za-z0-9\-/]*(?: [A-Za-z\-/]*\d[A-Za-z0-9\-/]*)*")
 _VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
-_VAT_NUMBER = re.compile(r"(?<!\d)\d{15}(?!\d)")
+_VAT_NUMBER = re.compile(r"(?<!\d)(?![7٧۷][8٨۸][4٤۴])\d{15}(?!\d)")  # 784 starts an Emirates ID, which has 15 digits too
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
-_REGISTRATION_WORD = re.compile(r"regist|licen[cs]e|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin)(?![a-z]))"
-                                r"|سجل|تسجيل|تجاري|ضريب|رخص|ترخيص")
+_ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
+_REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
+                                r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
+                                r"|(?<![^\W\d_])[وبل]?س(?: ?[./\-] ?| )ت(?![^\W\d_])")  # the last is "س.ت"
+_HIDDEN = re.compile(r"\[pd:\w+\]")              # what stands where something was taken out
+_HIDDEN_NUMBER = re.compile(r"\[pd:(?!email)\w+\]")
 _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount
 _PIECE = r"[^\W\d_]*\d[^\W_]*"
-_LONG_CODE = re.compile(rf"(?P<amount>{_GROUPED})|(?<![^\W_]){_PIECE}(?:[\s_/.\-‐-―]{{1,3}}(?!{_GROUPED}){_PIECE})*")
+_SPLIT_CODE = re.compile(rf"(?P<amount>{_GROUPED})|(?<![^\W_]){_PIECE}(?:[\s_/.\-‐-―]{{1,3}}(?!{_GROUPED}){_PIECE})*")
+# A plain 75000 reads as an amount beside a currency, or just after a word such as "above". Max alone may be a person.
+_MONEY = (r"(?:SAR|AED|EGP|QAR|USD|EUR|riyals?|dirhams?|pounds?|dollars?|euros?|[$€£]|ريال|درهم|دراهم|جنيها?|دولار"
+          r"|ر\.س|د\.إ|ج\.م|ر\.ق)")
+_LIMIT = (r"(?:above|over|exceed(?:s|ing)?|(?:more|greater|higher|less) than|up to|at (?:least|most)"
+          r"|(?:limit|threshold|maximum)(?: of| is|:)?|max of"
+          r"|و?(?:فوق|(?:[أا]كثر|[أا]كبر|[أا]على|[أا]قل) من|[تي]?تجاوز|[تي]زيد (?:عن|على)|حتى))")
+_PLAIN = r"(?![0٠۰])\d{5,12}(?:[.٫]\d{1,2})?(?![^\W_]|[.٫,٬/\-]\d)"
+_CODE_OR_AMOUNT = re.compile(
+    rf"(?P<amount>{_GROUPED}|(?<![^\W_]){_LIMIT}\s{{1,3}}(?:{_MONEY}\s?)?{_PLAIN}|(?<![^\W_]){_MONEY}\s?{_PLAIN}"
+    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?\s?{_MONEY}(?![^\W_]|[\s:\-]{{0,3}}\d))"
+    rf"|(?<![^\W_]){_PIECE}", re.I)
 
 
 @dataclass
@@ -54,7 +74,8 @@ class TellResult:
     understood: list = field(default_factory=list)      # question ids now proposed, in catalogue order
     changed: list = field(default_factory=list)         # confirmed answers the owner now states differently
     other_requests: list = field(default_factory=list)  # the owner's words for things that are not this job
-    dropped: int = 0                                    # facts the model gave that the message does not support
+    dropped: int = 0                                    # facts the model gave that code does not keep
+    hidden: bool = False                                # a long number was kept from the model and not read here
     suspicious: bool = False                            # the message holds instruction-like text
     failed: bool = False                                # no usable reply: ask one question at a time
 
@@ -120,18 +141,60 @@ def _within(part: str, whole: str) -> bool:
     return bool(p) and (f" {p} " in w or f" و{p} " in w)
 
 
+@lru_cache(maxsize=4096)
+def _in_word(c: str) -> bool:
+    """`c` is part of a word for `_norm`: a letter, a digit, or a mark that it drops inside a word."""
+    copy = comparison_copy(c)
+    return not copy or c in "'\u2019" or any(x.isalnum() for x in copy)
+
+
+def _word_spans(text: str) -> list:
+    """(word as `_norm` writes it, start, end) of every word; a placeholder is never cut."""
+    out, i = [], 0
+    while i < len(text):
+        hidden, j = _HIDDEN.match(text, i), i
+        if hidden:
+            j = hidden.end()
+        while not hidden and j < len(text) and _in_word(text[j]):
+            j += 1
+        out += [(w, i, j) for w in _norm(text[i:j]).split()]
+        i = max(j, i + 1)
+    return out
+
+
+def _owner_words(quote: str, text: str) -> Iterator[str]:
+    """Every place where `text` has the words of `quote`, as the owner typed them: the model's own case, punctuation and
+    invisible marks are never kept. A number that was taken out shows as "…"."""
+    want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
+    have = [w for w, _, _ in spans]
+    for i in range(len(have) - len(want) + 1 if want else 0):
+        if have[i] in (want[0], "و" + want[0]) and have[i + 1:i + len(want)] == want[1:]:
+            start, end = spans[i][1], spans[i + len(want) - 1][2]
+            start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
+            end += text[end:end + 1] == quote[-1]
+            yield " ".join(_HIDDEN.sub("…", text[start:end]).split())
+
+
 def _in_band(band: str, quote: str) -> bool:
     lo, _, hi = band.rstrip("+").partition("-")
     return any(int(lo) <= n <= (int(hi) if hi else float("inf")) for n in number_values(quote))
 
 
+def read_by_code(q: Question, values: dict, quote: str) -> bool:
+    """False for a choice or a yes/no that code cannot read in the quote: then only the model says so, and the owner is
+    asked to check it. For the rest `supported` has found the value in the owner's words; that it answers this
+    question, and not another one, is still the model's reading."""
+    return (q.type not in ("choice", "boolean", "multi_choice") or q.id == "q_size_band"
+            or parse_deterministic(q, quote) == values)
+
+
 def supported(q: Question, values: dict, quote: str, text: str) -> bool:
-    """The value follows from the quoted words. A choice or a yes/no that code cannot read is left to the owner's own
+    """The quoted words hold the value. A choice or a yes/no that code cannot read is left to the owner's own
     confirmation; one that contradicts what code can read is refused."""
     if q.type == "text_pair":  # the names may be quoted apart
         return all(_within(str(v), text) for v in values.values())
     if q.type == "text":
-        return all(_within(str(v), quote) for v in values.values())
+        return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
         have = day_values(quote) if q.id in _TERMS else number_values(quote)
         return all(float(v) in have for v in values.values())
@@ -141,59 +204,52 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     return read is None or read == values
 
 
-def _long_codes(text: str) -> list:
-    """Matches holding five digits or more, thousands-grouped amounts left out."""
-    return [m for m in _LONG_CODE.finditer(text) if not m["amount"] and sum(c.isdigit() for c in m[0]) >= 5]
-
-
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
-    """`text` without the numbers that may be a registration or tax number: every code of five digits or more, when
-    the message mentions registration, a licence or tax, or answers a question about one. A plain "75000" in such a
-    message is hidden too; its question is asked again. Not found: a number in words, one with under five digits, one
-    written like an amount (123,456) or split up in an unusual way, and one in a message with no such word."""
-    if asked not in REGISTRATION and not _REGISTRATION_WORD.search(comparison_copy(text)):
-        return text
+    """`text` without the numbers that may identify a company or a person.
+
+    In every message: each unbroken code of five digits or more, unless it reads as an amount (75,000, or a plain 75000
+    beside a currency or just after a word such as "above"). In a message that has one of the registration, licence or
+    tax words above, or that answers a question about them (`_ABOUT_REGISTRATION`): each code of five digits or more in
+    all, also when spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
+    Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
+    is split in a message with none of those words, and one that is split in another way."""
+    strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
-    for m in _long_codes(text):
-        out += [text[at:m.start()], "[pd:number]"]
-        at = m.end()
+    for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):
+        if not m["amount"] and sum(c.isdigit() for c in m[0]) >= 5:
+            out += [text[at:m.start()], "[pd:number]"]
+            at = m.end()
     return "".join([*out, text[at:]])
 
 
-def _asked_code(s: Session, text: str) -> list:
-    """The company registration number inside a sentence, when that was the question and only one code is there."""
-    codes = [m[0] for m in _long_codes(text)]
-    whole = {w.strip(".,;:!?()،؛؟") for w in text.split()}  # never part of a longer code such as AB-123456
-    if (s.current != "q_cr_number" or len(codes) != 1 or codes[0] not in whole
-            or _VAT_WORD.search(comparison_copy(text))):
-        return []
-    return [{"qid": "q_cr_number", "values": {"cr_number": codes[0]}, "quote": codes[0]}]
-
-
 def _registration_facts(s: Session, catalog, text: str) -> list:
-    """Company registration and VAT numbers are read here. The model is not asked for them."""
+    """Company registration and VAT numbers are read here: one sent on its own when it was asked, or a single 15-digit
+    number in a message that names VAT or tax. The model is not asked for them."""
     q = catalog.get(s.current) if s.current else None
     code = text.strip()
-    if q and q.id in REGISTRATION and _CODE.fullmatch(code) and sum(c.isdigit() for c in code) >= 5:
-        return [{"qid": q.id, "values": {q.keys[0]: code}, "quote": code}]
-    found = _VAT_NUMBER.findall(text)
-    if len(set(found)) == 1 and _VAT_WORD.search(comparison_copy(text)):
-        return [{"qid": "q_vat_number", "values": {"vat_number": found[0]}, "quote": found[0]}]
+    plain = code.translate(_ASCII_DIGITS)
+    if q and q.id in REGISTRATION and _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5:
+        return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]
+    found = set(_VAT_NUMBER.findall(text))
+    if len(found) == 1 and _VAT_WORD.search(comparison_copy(text)):
+        number = found.pop()
+        return [{"qid": "q_vat_number", "values": {"vat_number": number.translate(_ASCII_DIGITS)}, "quote": number}]
     return []
 
 
-def _checked(catalog, item: Any, text: str) -> tuple:
-    """(question, values, quote) of one fact, or ValueRejected."""
+def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
+    """(question, values, the owner's words) of one fact, or ValueRejected. `heard` is the message as its reader had it."""
     if not isinstance(item, dict) or set(item) != {"qid", "values", "quote"}:
         raise ValueRejected("fact shape")
     q = catalog.get(item["qid"]) if isinstance(item["qid"], str) else None
     quote = item["quote"]
-    if q is None or not isinstance(quote, str) or len(quote) > MAX_QUOTE or not _within(quote, text):
-        raise ValueRejected("unknown question, or a quote the owner did not write")
+    if q is None or not isinstance(quote, str) or len(quote) > MAX_QUOTE:
+        raise ValueRejected("unknown question, or no usable quote")
     values = validate_values(q, item["values"])
-    if not supported(q, values, quote, text):
-        raise ValueRejected("the quoted words do not support the value")
-    return q, values, " ".join(quote.split())
+    for words in _owner_words(quote, heard):
+        if len(words) <= MAX_QUOTE and supported(q, values, words, text):
+            return q, values, words
+    raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
 
 
 def tell(iv, s: Session, owner_text: str, port) -> TellResult:
@@ -206,33 +262,42 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     if not text.strip():
         return out
     s.language = detect_language(text, s.language)
-    facts = _registration_facts(s, iv.catalog, text)
-    if not facts:
+    own = _registration_facts(s, iv.catalog, text)
+    heard = text
+    for f in own:
+        heard = heard.replace(f["quote"], "[pd:number]")
+    # What the port gets, whatever it masks itself: a port may name a `mask` of its own, which runs first.
+    sent = hide_registration(getattr(port, "mask", str)(heard), s.current)
+    out.hidden = len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
+    facts = [(f, text) for f in own]
+    if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers
         reply = iv.call_port(s, port, {
-            "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": text,
+            "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": sent,
             "asked": s.current, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions
                                               if q.id not in REGISTRATION]})
         if (not isinstance(reply, dict) or set(reply) != {"facts", "other_requests"}
                 or any(not isinstance(v, list) for v in reply.values())):
             out.failed = True
-            return out
-        facts = _asked_code(s, text)
-        if not facts and hide_registration(text, s.current) != text:
-            out.dropped += 1  # a number was kept from the model and not read here: the chat says so
+            if not facts:
+                return out
+            reply = {"facts": [], "other_requests": []}  # the number that code read is kept
         for item in reply["facts"][:MAX_FACTS]:
             if isinstance(item, dict) and item.get("qid") in REGISTRATION:
                 out.dropped += 1
                 s.flag("ungrounded", None, "fact dropped: a registration number from the model")
             else:
-                facts.append(item)
-        for words in reply["other_requests"][:MAX_OTHER]:
-            if isinstance(words, str) and len(words) <= MAX_QUOTE and _within(words, text):
+                facts.append((item, sent))
+        for asks in reply["other_requests"][:MAX_OTHER]:
+            words = next(_owner_words(asks, sent), "") if isinstance(asks, str) and len(asks) <= MAX_QUOTE else ""
+            if words and len(words) <= MAX_QUOTE:
                 s.flag("outside_request", None, words)
                 out.other_requests.append(words)
     kept: dict = {}
-    for item in facts:
+    for item, source in facts:
         try:
-            q, values, quote = _checked(iv.catalog, item, text)
+            q, values, quote = _checked(iv.catalog, item, source, text)
+            if hits and not read_by_code(q, values, quote):
+                raise ValueRejected("the message is flagged, and code cannot read this answer in it")
         except (ValueRejected, OverflowError) as e:
             out.dropped += 1
             s.flag("ungrounded", None, f"fact dropped: {e}")

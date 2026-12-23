@@ -21,8 +21,10 @@ Send guards, all before the claim: the address must fit its channel, a push host
 stored time limit must be readable, the adapter must declare that it never follows redirects, and the send needs a place
 in flight. A send that passes its limit is "unknown": neither sent nor refused. Its claim and reservation are kept, so
 nothing sends it again; an acceptance that comes later only adds a `sent_late` row and the cost above the reservation.
-A redelivery of an event that was claimed before is a `duplicate` whatever stops it now, because its first send may be
-out; only when the claim store cannot say is it `store_unavailable`."""
+A redelivery of an event that was claimed before is a `duplicate`, also where the refusal would otherwise be
+`adapter_failed`, `lint_failed`, `template_unavailable` or `store_unavailable`, because its first send may be out; when
+the claim store cannot say, those four give `store_unavailable`. Any other refusal, such as a switched-off channel or a
+revoked consent, keeps its own code."""
 from __future__ import annotations
 
 import dataclasses
@@ -184,8 +186,8 @@ class ChannelService:
         return self._send(n, channel, attempt_id, msg, adapter, ctx["limit"], reserved, ctx.get("consent_id"))
 
     def _if_claimed_before(self, n, channel, code, detail):
-        """The earlier send of a claimed event may be out, so its redelivery is a `duplicate` whatever stops it now.
-        When the store cannot say, the refusal names the store and not the delivery."""
+        """The earlier send of a claimed event may be out, so a refusal in `_SAYS_NOT_SENT` turns into `duplicate` on
+        its redelivery. When the store cannot say, the refusal names the store and not the delivery."""
         try:
             before = self._claims.is_claimed(n.tenant_id, n.event_id, n.user_id, channel)
         except Exception:

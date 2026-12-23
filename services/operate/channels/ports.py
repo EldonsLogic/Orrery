@@ -82,7 +82,11 @@ class ClaimStore(Protocol):
     (tenant_id, event_id, user_id, channel), False for every later one. One event may notify several users. The
     service releases a claim only when it refused before
 any send; once a send was attempted the claim is kept (at most once). `is_claimed` is the same question as a read: it
-    returns True or False and changes nothing, so a refusal can tell a redelivery from a first delivery."""
+    returns True or False and changes nothing, so a refusal can tell a redelivery from a first delivery.
+
+    A duty of the durable store: `claim` raises only when nothing was written. The service does not release a claim that
+    raised, so a written one would answer every redelivery `duplicate` and the message would never go out. That store
+    keeps a test of this."""
 
     def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
 

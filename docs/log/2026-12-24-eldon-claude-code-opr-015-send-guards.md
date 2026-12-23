@@ -34,6 +34,13 @@ The security review of the first push (claude-sonnet-5-6) passed under RULES 42 
 - web/app/messages: `channels.errors.outcome_unknown` (new) and `duplicate` (corrected), both languages. For the native reader: both Arabic sentences.
 - Tests on limits use an event that decides by rule instead of the clock, so they pass on a slow machine.
 
+## Text fixes (same day, third push)
+Second review (claude-sonnet-5-6) of 0afeb178: RULES 42 pass, four Lows and two nits, all text, put in by claude-sonnet-5-6.
+- Correction to "Every fix has a test" above: the copy of the stored push list has no test, and neither have the time bound on `SendGuards` and the library timeout classes (both contract text only).
+- Correction to "`duplicate` whatever stops it now" above: that holds where the refusal would otherwise be `adapter_failed`, `lint_failed`, `template_unavailable` or `store_unavailable`; any other refusal keeps its own code.
+- `channels.errors.store_unavailable` now says "Nothing was sent this time", both languages. For the native reader: the Arabic sentence.
+- `ClaimStore.claim` raises only when nothing was written: a duty of the durable store.
+
 ## Tokens or cost
 Unknown.
 

@@ -196,6 +196,10 @@ def resolve_calendar_settings(
         allow_test_packs=allow_test_packs, allow_unpinned=allow_unpinned, environment=environment,
     )
     loc = pack["locale"]
+    # A dotted key (`"week.weekendDays"`) merges as a key nothing reads, yet is listed in `appliedOverrides`: the
+    # company's value would be ignored and look applied. Refused with the code fiscal_year.py uses.
+    if any(type(k) is not str or "." in k for k in loc):
+        raise CalendarSettingsError("invalid_locale_keys")
     reduced = tuple(_reduced_period(rp) for rp in loc["workingTime"].get("reducedPeriods", []))
     return CompanyCalendarSettings(
         country_code=pack["countryCode"],

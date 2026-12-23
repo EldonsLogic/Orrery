@@ -16,7 +16,7 @@ from . import rows
 from .admission import ordinary_refusal
 from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
-    MARKER_RETRY_SECONDS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
+    RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
 )
 from .errors import AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing
 from .ledger import Buffered
@@ -114,7 +114,7 @@ class BufferWrites:
             def settle() -> None:
                 ledger.dequeue(len(batch))
                 for tenant_id in written:
-                    ledger.add_units(tenant_id, "ordinary", 1)
+                    ledger.add_units(tenant_id, "ordinary", RECORD_UNITS)
                 self.audit_drop_count += len(duplicates)
 
             ledger.on_commit(settle)
@@ -132,7 +132,8 @@ class BufferWrites:
         return flushed
 
     def start_flusher(self) -> None:
-        """Start the thread that flushes every 200 ms, or at once with 256 records waiting (4.1). `close()` stops it.
+        """Start the thread that flushes every 200 ms, or at once with 256 records waiting (4.1). Only `close()`
+        stops it: in a file that has stopped it still retries the markers that cannot be written (6.5).
 
         It first takes the guard's reading. Until this or a W, T, G, K or S transaction takes one, path R counts every
         record (`guard_unreadable`); after that it buffers, and without this thread the records wait for
@@ -142,7 +143,7 @@ class BufferWrites:
             raise RuntimeError("the flusher is already running")
         try:
             self.flush_batch()
-        except SpoolError:  # the thread retries, or ends at once if the file is not serving
+        except SpoolError:  # the thread retries
             pass
         self._flusher = threading.Thread(target=self._run_flusher, name=f"spool-flush-{self.stream}", daemon=True)
         self._flusher.start()
@@ -154,10 +155,8 @@ class BufferWrites:
             self._alert_undecided()
             try:
                 self.flush_batch()
-            except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer
-                if not self._ledger.unwritten_markers:
-                    return
-                delay, failing = MARKER_RETRY_SECONDS, True
+            except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer. A later `fail_closed`
+                delay, failing = self._marker_wait(), True  # or `stop_write_through` may still need the retry
             except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
                 if not failing:
                     self._page("buffer_flush_failing", f"{self.stream}: {type(exc).__name__}: {exc}")

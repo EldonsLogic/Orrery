@@ -770,12 +770,13 @@ class StopTests(Case):
 
         def wait(delay: float, failing: bool) -> bool:
             waits.append((delay, failing))
-            s._marker_tried_at = -10.0 if len(waits) == 3 else stops.time.monotonic()
-            return True
+            s._marker_tried_at = -10.0 if len(waits) == 3 else 98.0  # 2 of the 5 s have passed
+            return len(waits) < 5
 
         s._flusher_wait = wait
-        s._run_flusher()  # ends by itself once the marker is there
-        self.assertEqual(waits, [(0.2, False), (5.0, True), (5.0, True)])
+        with mock.patch.object(stops, "_monotonic", lambda: 100.0):
+            s._run_flusher()  # goes on when the marker is there: another may fail later
+        self.assertEqual(waits, [(0.2, False), (3.0, True), (3.0, True), (5.0, True), (5.0, True)])
         self.assertTrue(os.path.exists(self.db + ".failed"))
 
     def test_a_write_already_waiting_is_refused(self) -> None:
@@ -828,6 +829,14 @@ class StartTests(Case):
                 self.start(instance_id=bad)
         self.assertEqual(os.listdir(self.dir), [])
         self.assertTrue(self.start(instance_id="i" * 64).ready)
+
+    def test_tenant_file_is_refused_except_the_tenant_file_for_preauth(self) -> None:
+        """#870 line-by-line item 28: the volume floor counts the open rows of the `tenant` file, never another."""
+        for start, stream in ((self.start, "tenant"), (self.start, "preauth"), (self.preauth, "preauth")):
+            with self.subTest(start=start.__name__, stream=stream), \
+                    self.assertRaisesRegex(SpoolStartRefused, "^tenant_file"):
+                start(tenant_file=mock.Mock(stream=stream))
+        self.assertEqual(os.listdir(self.dir), [])
 
 
 class FloorTests(Case):

@@ -17,7 +17,7 @@ import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2b5 as step7  # noqa: E402
 import test_plt_028_audit_spool_slice2b5_tx11 as tx11  # noqa: E402
 
-from gateway.spool import BodyTooLarge, RecordRefused, SpoolFile, StoreOpenIntent  # noqa: E402
+from gateway.spool import BodyTooLarge, PlatformOperator, RecordRefused, SpoolFile, StoreOpenIntent  # noqa: E402
 from gateway.spool import stops, store as store_module  # noqa: E402
 
 FIELDS, TS, OK, INSTANCE = base.INTENT_FIELDS, base.TS, {"status": 200}, base.INSTANCE
@@ -266,6 +266,40 @@ class PlatformStreamTests(Case):
                 ((_, fields),) = self.events
                 self.assertEqual((fields["audit_ids"], fields["reference"], fields["result"], fields["detail"]),
                                  (told, shown, "refused", detail))
+
+    def test_only_an_operator_id_that_fits_is_passed_on(self) -> None:
+        """Eldon's item 14: bounded as the reference is, in every event, and the call is never lost for it."""
+        s = self.lost()
+        fits = "o" * (4_096 - 2)
+        for operator_id, shown in ((fits, fits), (fits + "o", "-malformed-"), ("secret" * 9_999, "-malformed-"),
+                                   ("\ud800", "-malformed-"), (7, "-malformed-"), (["secret"], "-malformed-"),
+                                   (None, "-malformed-")):
+            with self.subTest(operator_id=str(operator_id)[:40].encode("ascii", "replace")):
+                self.events.clear()
+                self.nothing_written(s, operator=PlatformOperator(operator_id, False, True))
+                ((event, fields),) = self.events
+                self.assertEqual((event, fields["operator"], fields["result"]),
+                                 ("reconcile_missing", shown, "refused"))
+        self.events.clear()
+        self.call(s, "lost1", operator=PlatformOperator(fits, True, True))
+        self.assertEqual([(f["operator"], f["result"]) for _, f in self.events], [(fits, "accepted"), (fits, "done")])
+        self.get(self.ended7)
+
+    def test_an_operator_id_that_does_not_fit_is_refused(self) -> None:
+        """#890 fix-check M: with the permission and step-up, an id the platform cannot be told is refused before the
+        call is accepted, so no write is attributed to nobody; one that fits still works."""
+        s = self.lost()
+        fits = "o" * (4_096 - 2)
+        for operator_id in (fits + "o", "secret" * 9_999, "\ud800", 7, ["secret"], None):
+            with self.subTest(operator_id=str(operator_id)[:40].encode("ascii", "replace")):
+                self.events.clear()
+                self.nothing_written(s, operator=PlatformOperator(operator_id, True, True))
+                self.assertEqual([(e, f["operator"], f["result"], f["detail"]) for e, f in self.events],
+                                 [("reconcile_missing", "-malformed-", "refused", "no verified platform operator")])
+        self.events.clear()
+        self.assertEqual(self.call(s, "lost1", operator=PlatformOperator(fits, True, True)), [1])
+        self.assertEqual([(f["operator"], f["result"]) for _, f in self.events], [(fits, "accepted"), (fits, "done")])
+        self.get(self.ended7)
 
     def test_the_longest_reference(self) -> None:
         """1: the record is at most 4,096 bytes. One more is refused before the call is accepted."""

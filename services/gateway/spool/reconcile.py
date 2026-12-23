@@ -208,14 +208,17 @@ class Reconcile:
         refused or not, goes to the platform security stream with its operator (6.8); if it cannot, it is refused.
         One transaction for the whole call (3): all its records are written, or none.
 
-        The platform hears only of ids on the missing list, with the number of all others, and of a reference of at
-        most 4,096 encoded bytes: the rest is the caller's own text, of any size, and perhaps of nobody verified.
+        The platform hears only of ids on the missing list, with the number of all others, and of an operator id and a
+        reference of at most 4,096 encoded bytes each: the rest is the caller's own text, of any size, and perhaps of
+        nobody verified. An operator id over that bound is refused, so no accepted call is told as `-malformed-`.
         """
         missing = self.missing_intents()
         given = audit_ids if isinstance(audit_ids, (list, tuple)) else ()
         known = tuple(dict.fromkeys(a for a in given if isinstance(a, str) and a in missing))
-        told = {"operator": getattr(operator, "operator_id", None), "audit_ids": known, "reference": (
-            reference if rows.string_within(reference, BODY_MAX_BYTES) else MALFORMED_PLACEHOLDER)}
+        operator_id = getattr(operator, "operator_id", None)
+        told = {"operator": operator_id if rows.string_within(operator_id, BODY_MAX_BYTES) else MALFORMED_PLACEHOLDER,
+                "audit_ids": known, "reference": (
+                    reference if rows.string_within(reference, BODY_MAX_BYTES) else MALFORMED_PLACEHOLDER)}
         refusal = self._reconcile_refusal(audit_ids, operator, reference, missing)
         if refusal is not None:
             others = len(given) - len(known)
@@ -253,7 +256,7 @@ class Reconcile:
     @staticmethod
     def _why_not_reconcile(audit_ids: Any, operator: Any, reference: Any, missing: Mapping[str, str]) -> str | None:
         if not isinstance(operator, PlatformOperator) or not isinstance(operator.operator_id, str) \
-                or not operator.operator_id:
+                or not operator.operator_id or not rows.string_within(operator.operator_id, BODY_MAX_BYTES):
             return "no verified platform operator"
         if operator.spool_admin is not True:
             return "the operator does not have the spool-admin permission"

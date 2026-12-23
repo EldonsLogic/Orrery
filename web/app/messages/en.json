@@ -593,7 +593,8 @@
       "quantity": "Quantity",
       "open": "Open {id}",
       "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
-      "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab."
+      "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab.",
+      "liveReportsNote": "Report figures are computed from the synthetic Saudi dataset, so they can differ from the home screen. Only the draft orders line counts orders created in this tab."
     }
   },
   "shell": {

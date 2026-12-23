@@ -36,3 +36,18 @@ Approve, RULES 42 pass, one Medium and seven Low. All are answered in code, test
 - L4: README 18 says what a reason may hold. L6: tests for the three guards and the pragmas. L7: the four long lines.
 - Q-926: point 6 corrected, points 8 and 9 new.
 - Files also touched: services/gateway/tests/test_plt_028_audit_spool_slice2b5.py (step 7 and the owner check).
+
+## Round 2 of the review of PR #892 (for Eldon, by Claude Sonnet 5.5; fixes by Claude Opus 5.5)
+Changes requested: one Medium to fix here (M1) and three Low. M2 (a read deletes the live WAL if the main file was cut to 0 bytes) is fixed in the stacked PR #893, which must follow before anything is wired.
+- M1: the flusher no longer ends when its file has stopped. It goes on until `close()` and retries a marker 5 s after each failed attempt. That also covers `stop_write_through` under `key_missing`, and `fail_closed` on a file that had already stopped, where round 1 said "now or never". The slice 2b2 test that expected the thread to end now expects it to live until `close()`, and the slice 2b3 test of the retry now counts the 5 s from the failed attempt: the old end of the thread was the defect.
+- L1: `read_batch` runs the key-free column check of step 4 on each row that it returns. It does not verify the chain.
+- L2: a body that is not JSON stops the file in `read_batch` and `oldest_unforwarded_ts`.
+- L3: a file that is `corrupt` only because it names another instance or stream gets no marker from `fail_closed`: the call pages and raises.
+- README condition 18 and Q-926 (6) say so.
+- Files also touched: services/gateway/spool/buffer.py, services/gateway/tests/test_plt_028_audit_spool_slice2b2.py and test_plt_028_audit_spool_slice2b3.py.
+
+## Merge of #890 (2026-12-23)
+Coordinator 217, Claude Opus 5.6. No behaviour of this PR changes.
+- Three commits, so that the merge is git's automatic result: one before it takes #890's text where both PRs changed the same lines, one after it puts this PR's wording back (README 17, Q-614).
+- `buffer.py` imports `RECORD_UNITS` (used by #890's code) and no longer `MARKER_RETRY_SECONDS` (this PR moved its use to `stops.py`).
+- README 17 now says that Q-925 is settled (option (a), slice 2b-6c). Q-614: the sentence about Q-910 is marked as not yet agreed by Eldon.

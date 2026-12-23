@@ -18,6 +18,7 @@ LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
 # (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
 CORRUPT_MARKER_SUFFIX = ".corrupt"
+OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5

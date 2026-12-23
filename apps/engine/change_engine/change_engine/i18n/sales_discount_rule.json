@@ -1,0 +1,10 @@
+{
+  "about": "ERP-030 (ADR-0135): the refusal text of the 'discount before VAT only' site rule, stored with the rule in both languages. 'reviewed' is the native Arabic review (ADR-0033).",
+  "strings": {
+    "refusal": {
+      "en": "A discount on the whole document can only be taken off the amount before VAT. Change the discount to apply before VAT, then save again.",
+      "ar": "لا يمكن احتساب الخصم على كامل المستند إلا من المبلغ قبل ضريبة القيمة المضافة. غيّر الخصم ليُحتسب قبل الضريبة ثم احفظ مرة أخرى.",
+      "reviewed": false
+    }
+  }
+}

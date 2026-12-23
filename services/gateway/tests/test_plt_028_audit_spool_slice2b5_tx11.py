@@ -109,7 +109,8 @@ class ReconcileMissingTests(Tx11Case):
                 self.events.clear()
                 self.nothing_written(s, operator=operator)
                 self.assertEqual(self.events, [("reconcile_missing", {
-                    "operator": getattr(operator, "operator_id", None), "audit_ids": ("lost1",), "reference": "INC-1",
+                    "operator": operator.operator_id if isinstance(getattr(operator, "operator_id", None), str)
+                    else "-malformed-", "audit_ids": ("lost1",), "reference": "INC-1",
                     "result": "refused", "detail": why, "instance_id": INSTANCE, "stream": "tenant", "ts": TS})])
         self.events.clear()
         self.call(s, "lost1")

@@ -81,6 +81,94 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
                                 "الفاتورة مرة أخرى.",
                                 "The company has no country set. Set the country in the company "
                                 "settings, then print the invoice again."),
+    # CMP-046 routing: why the installed print refuses a UAE invoice. Arabic drafts, unreviewed.
+    "uae_invoice_not_posted": ("لا يمكن طباعة الفاتورة الضريبية قبل اعتمادها أو بعد إلغائها.",
+                               "A tax invoice prints only after the invoice is submitted, and not "
+                               "once it is cancelled."),
+    "uae_supply_date_missing": ("أدخل تاريخ التوريد في الفاتورة.",
+                                "Enter the date of supply on the invoice."),
+    "uae_buyer_registration_missing": ("حدد في الفاتورة ما إذا كان العميل مسجلاً لضريبة القيمة "
+                                       "المضافة.",
+                                       "State on the invoice whether the customer is registered "
+                                       "for VAT."),
+    "uae_special_cases_missing": ("حدد في الفاتورة ما إذا كانت خاضعة للاحتساب العكسي، أو صادرة عن "
+                                  "المشتري، أو صادرة عن وكيل، أو توريداً في دولة مطبقة.",
+                                  "State on the invoice whether it is a reverse charge, is raised "
+                                  "by the buyer, is issued by an agent, or is a supply in an "
+                                  "Implementing State."),
+    "uae_item_discount_unsupported": ("لا يمكن بعد طباعة خصم على بند في الفاتورة الضريبية الإماراتية.",
+                                      "A discount on an item cannot print on a UAE tax invoice "
+                                      "yet."),
+    "uae_discount_after_vat_unsupported": ("طبّق خصم الفاتورة على الإجمالي قبل الضريبة.",
+                                           "Apply the invoice discount to the total before VAT."),
+    "uae_rounded_total_unsupported": ("أوقف تقريب الإجمالي: المبلغ المطلوب يختلف عن إجمالي الفاتورة.",
+                                      "Turn off the rounded total: the amount due differs from "
+                                      "the invoice total."),
+    "uae_row_tax_rounding_unsupported": ("يجب إيقاف تقريب الضريبة لكل بند في إعدادات الحسابات.",
+                                         "Tax rounding per row must be off in the accounts "
+                                         "settings."),
+    "uae_standard_rate_unavailable": ("نسبة الضريبة الأساسية في الإمارات غير مهيأة بعد.",
+                                      "The UAE standard VAT rate is not set up yet."),
+    "uae_vat_rate_not_standard": ("نسبة الضريبة في أحد البنود ليست النسبة الأساسية في الإمارات.",
+                                  "A line's VAT rate is not the UAE standard rate."),
+    "uae_country_pack_unavailable": ("تعذرت قراءة إعدادات دولة الإمارات.",
+                                     "The UAE country settings could not be read."),
+    "uae_tax_invoice_not_released": ("الفاتورة الضريبية الإماراتية غير متاحة بعد.",
+                                     "The UAE tax invoice is not available yet."),
+    "uae_supply_date_invalid": ("تاريخ التوريد في الفاتورة غير صالح.",
+                                "The date of supply on the invoice is not a valid date."),
+    "uae_supplier_details_missing": ("أضف اسم الشركة وعنوانها إلى الفاتورة.",
+                                     "Add the company's name and address to the invoice."),
+    "uae_supplier_trn_invalid": ("رقم التسجيل الضريبي للشركة غير موجود أو غير صالح.",
+                                 "The company's TRN is missing or not valid."),
+    "uae_buyer_details_missing": ("أضف اسم العميل وعنوانه إلى الفاتورة.",
+                                  "Add the customer's name and address to the invoice."),
+    "uae_buyer_trn_missing": ("أضف رقم التسجيل الضريبي للعميل: الفاتورة تذكر أنه مسجل.",
+                              "Add the customer's TRN: the invoice says the customer is "
+                              "registered for VAT."),
+    "uae_buyer_trn_unexpected": ("الفاتورة تذكر أن العميل غير مسجل، لكن له رقم تسجيل ضريبي.",
+                                 "The invoice says the customer is not registered for VAT, but "
+                                 "the customer has a TRN."),
+    "uae_buyer_trn_invalid": ("رقم التسجيل الضريبي للعميل غير صالح.",
+                              "The customer's TRN is not valid."),
+    "uae_terms_unsupported": ("لا يمكن بعد طباعة الشروط في الفاتورة الضريبية الإماراتية.",
+                              "Terms cannot print on a UAE tax invoice yet."),
+    "uae_amendment_reason_unsupported": ("لا يمكن طباعة سبب التعديل في الفاتورة الضريبية الإماراتية.",
+                                         "An amendment reason cannot print on a UAE tax invoice."),
+    "uae_vat_treatment_not_stated": ("حدد المعاملة الضريبية لكل بند بدون ضريبة.",
+                                     "State the VAT treatment of each line that has no VAT."),
+    "uae_vat_treatment_unsupported": ("لا يمكن بعد طباعة المعاملة الضريبية لأحد البنود، أو أنها لا "
+                                      "تطابق نسبة الضريبة.",
+                                      "A line's VAT treatment cannot print on a UAE tax invoice "
+                                      "yet, or does not match its VAT rate."),
+    "uae_tax_inclusive_prices_unsupported": ("لا يمكن بعد طباعة الأسعار الشاملة للضريبة. استخدم أسعاراً "
+                                             "قبل الضريبة.",
+                                             "Prices that include VAT cannot print on a UAE tax "
+                                             "invoice yet. Use prices before VAT."),
+    "uae_invoice_details_disagree": ("تفاصيل الفاتورة أو مبالغها غير مكتملة أو غير متطابقة، لذلك لا "
+                                     "يمكن طباعتها كفاتورة ضريبية إماراتية.",
+                                     "The invoice's details or amounts are incomplete or do not "
+                                     "agree, so it cannot print as a UAE tax invoice."),
+    # The layout's own refusals (ADR-0125 item 5), under the layout's codes.
+    "uae_tax_note_unsupported": ("لا يمكن بعد طباعة الإشعارات الدائنة والمدينة الإماراتية.",
+                                 "UAE tax credit and debit notes cannot print yet."),
+    "uae_simplified_tax_invoice_unsupported": ("لا يمكن بعد طباعة الفاتورة الضريبية المبسطة الإماراتية.",
+                                               "The UAE simplified tax invoice cannot print yet."),
+    "uae_tax_invoice_currency_unsupported": ("لا يمكن بعد طباعة فاتورة ضريبية إماراتية إلا بالدرهم.",
+                                             "Only an invoice in AED can print as a UAE tax "
+                                             "invoice for now."),
+    "uae_reverse_charge_unsupported": ("لا يمكن بعد طباعة فاتورة خاضعة للاحتساب العكسي.",
+                                       "A reverse charge invoice cannot print yet."),
+    "uae_buyer_raised_invoice_unsupported": ("لا يمكن بعد طباعة فاتورة صادرة عن المشتري.",
+                                             "An invoice raised by the buyer cannot print yet."),
+    "uae_agent_invoice_unsupported": ("لا يمكن بعد طباعة فاتورة صادرة عن وكيل.",
+                                      "An invoice issued by an agent cannot print yet."),
+    "uae_implementing_state_supply_unsupported": ("لا يمكن بعد طباعة فاتورة توريد في دولة مطبقة.",
+                                                  "An invoice for a supply in an Implementing "
+                                                  "State cannot print yet."),
+    "uae_tax_invoice_supplier_not_in_uae": ("يجب أن تكون دولة الشركة هي الإمارات العربية المتحدة.",
+                                            "The company's country must be the United Arab "
+                                            "Emirates."),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

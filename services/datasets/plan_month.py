@@ -23,11 +23,8 @@ NORMAL_NAMES = (
     ("واحة المدينة للتجارة", "City Oasis Trading"), ("ركن الجودة للتموين", "Quality Corner Supplies"),
     ("دار الوفاء للتوزيع", "Dar Al Wafa Distribution"), ("مرسى الخليج للمواد الغذائية", "Gulf Harbour Foods"),
 )
-# The dataset's individual is "<name> Sample" (in Arabic it reads "the Trial"): a given name and a father's name.
-INDIVIDUAL_NAMES = {
-    "AE": ("خالد يوسف", "Khalid Yousef"), "SA": ("سالم عبدالعزيز", "Salem Abdulaziz"),
-    "EG": ("محمود حسن", "Mahmoud Hassan"), "QA": ("ناصر إبراهيم", "Nasser Ibrahim"),
-}
+# The dataset's individual is "<name> Sample" (in Arabic it reads "the Trial"); a shop name is no real person's name.
+INDIVIDUAL_NAME = ("بقالة النافذة الزرقاء", "Blue Window Grocery")
 # The dataset's second order repeats the first once its discount is dropped, so it and its invoice get another quantity.
 QUANTITIES = {"SO-0002": 12, "INV-0002": 12}
 RENAMED_ITEMS = {"ITEM-013": ("علبة دبابيس تدبيس", "Box of staples")}  # the dataset calls it a rounding probe
@@ -99,7 +96,7 @@ def _parties(market: dict, kind: str, fields: dict, language: str) -> list:
         names, email = (row["name_ar"], row["name_en"]), row["email"]
         individual = row.get("customer_type") == "individual"
         if individual or row.get("edge_cases"):
-            ar, en = INDIVIDUAL_NAMES[code] if individual else next(spare)
+            ar, en = INDIVIDUAL_NAME if individual else next(spare)
             names = (ar, en) if individual else (MARKETS[code]["legal_ar"].format(ar), MARKETS[code]["legal_en"].format(en))
             email = f"accounts@{en.lower().replace(' ', '-')}.example.com"
         cr = row.get("cr_number")

@@ -261,6 +261,7 @@ def test_order_invoice_payment_chain_terms_and_working_days(country):
 def test_the_plans_own_week_wins_and_dates_stay_in_the_period():
     blueprint = plan("AE")
     blueprint["company"].setdefault("locale", {})["week"] = {"startDay": "sun", "weekendDays": ["thu", "fri", "sat"]}
+    blueprint["approvals"] *= 2  # more limit orders, so some reach the last days of the month
     month = sample_month(blueprint)
     assert not weekdays(month) & {"Thu", "Fri", "Sat"}
     assert all(month["period"][0] <= d["date"] <= month["period"][1] for _, d in every_document(month))

@@ -17,6 +17,7 @@ for _sub in ("services/discovery", "services/discovery/templates"):
     if str(REPO / _sub) not in sys.path:
         sys.path.append(str(REPO / _sub))
 
+from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
 from services.studio.practice import PracticeError, build, month as month_mod, practise, release  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
@@ -241,12 +242,10 @@ def test_vat_half_way_rounds_up():
     assert [month_mod._vat(n, Decimal("0.05"), True) for n in (0, 10, 11, 105, 210)] == [0, 0, 1, 5, 10]
 
 
-# With package B's real month; it skips until `services/datasets/plan_month.py` is in the same tree.
 @pytest.mark.parametrize("vat", ["not registered", "registered", "prices include VAT"])
 @pytest.mark.parametrize("country,currency", [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")])
 @pytest.mark.parametrize("limit", ["75000", "50000"])
 def test_the_real_sample_month_agrees_to_the_last_minor_unit(country, currency, vat, limit):
-    sample_month = pytest.importorskip("services.datasets.plan_month").sample_month
     bp = plan(limit=limit, country=country, currency=currency, branches=2, vat_registered=vat != "not registered" and country != "qa")
     if vat == "prices include VAT":
         bp["compliance"]["vat"]["pricesIncludeVat"] = True

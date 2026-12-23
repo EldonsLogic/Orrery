@@ -101,8 +101,8 @@ class InMemoryAgentRuns:
 
 def _ask(call, clock, now: int):
     """The registry's answer, or IDN-078 when it fails, answers late or the clock went
-    back since the mint began at `now`. Only this call is timed, not the grant reads or
-    the signing before it."""
+    back below the mint's start (`now`) or during this call. Only this call is timed, not
+    the grant reads or the signing before it."""
     asked = clock()
     try:
         answer = call()

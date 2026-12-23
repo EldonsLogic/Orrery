@@ -314,3 +314,23 @@ def test_run_record_validates_itself():
             _run(w, **bad)
         assert e.value.code == "IDN-051", bad
     assert type(_run(w)) is AgentRun
+
+
+def test_audit_takes_a_reason_only_from_an_identity_error():
+    """An outside error with a `reason` of its own stays out of the audit line."""
+    w, grants = _world()
+    caller = _service_token(w)
+
+    class StoreDown(Exception):
+        reason = "outside-text db-host.internal " * 20
+
+    def down(_):
+        raise StoreDown
+
+    w.repo.get_staff = down
+    with pytest.raises(StoreDown):
+        _mint(w, grants, caller)
+    ev = _last_mint_event(w)
+    assert (ev.decision, ev.code) == ("deny", "ERROR")
+    assert " run=run_1 " in ev.detail
+    assert not [x for x in w.audit.events() if "outside-text" in x.detail]

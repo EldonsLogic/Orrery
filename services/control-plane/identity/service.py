@@ -96,7 +96,7 @@ class IdentityService:
                 raise  # the caller wrote its own non-deny record (unknown outcome, ADR-0110)
             subject = ctx.get("subject", subject)
             code = err.code if isinstance(err, IdentityError) else "ERROR"
-            why = getattr(err, "reason", "")
+            why = err.reason if isinstance(err, IdentityError) else ""
             # first, because the audit cuts a long detail at its end
             shown = f"reason={why} {detail}".rstrip() if why else detail
             self.audit.record(at=self.clock(), action=action, decision=DENY, code=code,

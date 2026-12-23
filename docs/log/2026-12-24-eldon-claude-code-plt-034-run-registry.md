@@ -45,3 +45,10 @@ Security review of db29fe0a by claude-sonnet-5-6: three Medium and four Low find
 Also touched: services/control-plane/identity/service.py, docs/decisions/ADR-0120-agent-run-tokens.md, docs/open-questions.md.
 
 Next step: a short re-check of this head, Eldon's line-by-line review (Tier 3) and the partner's review; ADR-0120 acceptance; answers to Q-934 to Q-937. Before any route: a durable grant store and run registry (Q-151), and verify reads the run state.
+
+## Line-by-line changes (2026-12-24)
+Made by claude-sonnet-5-6 (worker subagent).
+
+- `IdentityService.decision` takes the audit reason only from an `IdentityError`, so an outside error cannot put its text in the line (test seen failing first).
+- Correction to Finding 6 above: a clock that goes back below the mint's start, or during a registry call, is refused. A jump back that stays after the start and between two calls is not seen.
+- ADR-0120 (still Proposed): item 6 names the second check of Q-936 as a proposal; Consequences no longer lists the mint caller check as owed and names IDN-079.

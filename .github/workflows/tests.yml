@@ -294,6 +294,25 @@ jobs:
           PYTHONPATH: services:services/blueprint/events
         run: python3 -m unittest discover -s services/gateway/tests -v
 
+      # A missing server or driver is an error here (REQUIRE_PG_TESTS); the step above skips these tests.
+      - name: Regional budget store on PostgreSQL (PLT-011)
+        if: steps.filter.outputs.gateway == 'true' && !cancelled()
+        env:
+          REQUIRE_PG_TESTS: "1"
+          PYTHONPATH: services:services/blueprint/events
+          PG_IMAGE: postgres@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205 # 17.12
+        run: |
+          set -euo pipefail
+          pip install -r services/gateway/requirements.txt
+          BUDGET_PG_PASSWORD="$(openssl rand -hex 16)"
+          export BUDGET_PG_PASSWORD
+          trap 'docker rm -fv plt011-pg >/dev/null 2>&1 || true' EXIT
+          docker run -d --name plt011-pg --memory 512m -e POSTGRES_PASSWORD="$BUDGET_PG_PASSWORD" -p 127.0.0.1::5432 "$PG_IMAGE"
+          BUDGET_PG_PORT="$(docker port plt011-pg 5432/tcp | head -n 1 | sed 's/.*://')"
+          export BUDGET_PG_PORT
+          timeout 90 bash -c 'until docker exec plt011-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
+          python3 -m unittest discover -s services/gateway/tests -p 'test_plt_011_postgres.py' -v
+
       # --- services/operate ---
       - name: Install dependencies (services/operate)
         if: steps.filter.outputs.operate == 'true' && !cancelled()
@@ -368,6 +387,12 @@ jobs:
         env:
           PYTHONPATH: apps/engine/change_engine:.
         run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_007_bilingual_tax_invoice.py -v
+
+      - name: Discount before VAT only, site rule tests (ERP-030; its live class runs in real-bench.yml)
+        if: steps.filter.outputs.engine == 'true' && !cancelled()
+        env:
+          PYTHONPATH: apps/engine/change_engine:.
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_030_net_total_discount.py -v
 
       - name: UAE tax invoice layout tests (CMP-046)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

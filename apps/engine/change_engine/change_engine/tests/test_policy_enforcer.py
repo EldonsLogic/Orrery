@@ -16,8 +16,10 @@ import os
 import sys
 import types
 import unittest
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+from unittest import mock
 
 # Ensure repository root is in sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -61,6 +63,8 @@ else:
             raise frappe.ValidationError(msg)
         frappe.throw = _mock_throw
 
+from change_engine.guarded_apply import policy_enforcer
+from change_engine.guarded_apply.policy_store import policy_store
 from change_engine.guarded_apply.policy_enforcer import (
     PolicyType,
     RuntimePolicy,
@@ -480,6 +484,156 @@ class TestRuntimePolicyEnforcer(unittest.TestCase):
         )
         res = policy_catalog.evaluate_validate(so, user_roles=["Sales User"])
         self.assertTrue(res.allowed)
+
+
+class _InvoiceDoc(MockFrappeDoc):
+    """The engine's own rules: on a new document there is no stored copy, so every field counts as changed."""
+    def __init__(self, stored: Optional[Dict[str, Any]] = None, **fields: Any):
+        base = dict(company="Riyadh Co", currency="SAR", conversion_rate=1.0, party_account_currency="SAR")
+        super().__init__("Sales Invoice", **{**base, **(stored or {}), **fields})
+        if stored is not None:
+            self._doc_before_save = MockFrappeDoc("Sales Invoice", **{**base, **stored})
+
+    def is_new(self) -> bool:
+        return self._doc_before_save is None
+
+    def has_value_changed(self, fieldname: str) -> bool:
+        before = self._doc_before_save
+        return before is None or before.get(fieldname) != self.get(fieldname)
+
+
+class TestErp022OrdinaryClerkInvoice(unittest.TestCase):
+    """ERP-022: the currency guard lets an ordinary company-currency invoice through and nothing else."""
+    POLICY = "TIER0_SI_CURRENCY_OVERRIDE"
+    CURRENCIES = {"Riyadh Co": "SAR", "Cairo Co": "EGP", "No Currency Co": None}
+
+    def setUp(self):
+        policy_catalog.reset()
+        self.lookups: List[tuple] = []
+
+        def get_value(doctype, name, fieldname):
+            self.lookups.append((doctype, name, fieldname))
+            return self.CURRENCIES.get(name)
+
+        patcher = mock.patch.object(policy_enforcer, "frappe", SimpleNamespace(db=SimpleNamespace(get_value=get_value)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def blocked(self, doc, roles=("Accounts User",), stage="validate"):
+        return self.POLICY in policy_catalog._evaluate_stage(doc, stage, list(roles), raise_exception=False).violated_policies
+
+    def test_clerk_creates_and_submits_an_invoice_in_company_currency_at_rate_one(self):
+        for stage in ("validate", "submit"):
+            for rate in (1, 1.0, Decimal("1")):
+                with self.subTest(stage=stage, rate=rate):
+                    self.assertFalse(self.blocked(_InvoiceDoc(conversion_rate=rate), stage=stage))
+        self.assertIn(("Company", "Riyadh Co", "default_currency"), self.lookups, "the currency is read from the Company record")
+        self.assertFalse(self.blocked(_InvoiceDoc(company="Cairo Co", currency="EGP", party_account_currency="EGP")))
+
+    def test_clerk_saves_an_existing_invoice_again_unchanged(self):
+        self.assertFalse(self.blocked(_InvoiceDoc(stored={})))
+        # As before this change: a manager's foreign-currency draft saved again without a currency edit.
+        self.assertFalse(self.blocked(_InvoiceDoc(stored={"currency": "USD", "conversion_rate": 3.75})))
+        # The preview's reading of plain values never applies to a save, whatever form docstatus or the name has.
+        for fields in ({"docstatus": "0"}, {"docstatus": 0, "name": ""}):
+            stored = {"currency": "USD", "conversion_rate": 3.75, **fields}
+            self.assertFalse(self.blocked(_InvoiceDoc(stored=stored)))
+
+    def test_clerk_is_refused_every_other_new_invoice_and_managers_are_not(self):
+        cases = {f"rate {rate!r}": {"conversion_rate": rate} for rate in
+                 (3.75, 0.99, 1.000001, 0, -1, None, "", "1", "abc", True, float("nan"), float("inf"), [1])}
+        cases.update({
+            "foreign invoice": {"currency": "USD", "conversion_rate": 3.75, "party_account_currency": "USD"},
+            "foreign invoice at rate 1": {"currency": "USD", "party_account_currency": "USD"},
+            "foreign party account": {"party_account_currency": "USD"},
+            "party account currency missing": {"party_account_currency": None},
+            "invoice currency missing": {"currency": None},
+            "company missing": {"company": None},
+            "company unknown": {"company": "Nobody Co"},
+            "company given as a filter": {"company": {"default_currency": "SAR"}},
+            "company without a currency": {"company": "No Currency Co", "currency": None, "party_account_currency": None},
+            "company currency claimed by the caller": {
+                "currency": "USD", "party_account_currency": "USD", "company_currency": "USD"},
+            "change check shadowed by the caller": {
+                "currency": "USD", "conversion_rate": 3.75, "has_value_changed": 1, "get_doc_before_save": 1,
+                "is_new": 1, "_modified_fields": []},
+        })
+        for name, fields in cases.items():
+            with self.subTest(name):
+                self.assertTrue(self.blocked(_InvoiceDoc(**fields)))
+                self.assertTrue(self.blocked(_InvoiceDoc(**fields), stage="submit"))
+                for role in ("Accounts Manager", "Finance Director", "System Manager"):
+                    self.assertFalse(self.blocked(_InvoiceDoc(**fields), roles=(role,)))
+
+    def test_clerk_is_refused_a_currency_change_on_an_existing_invoice(self):
+        usd = {"currency": "USD", "conversion_rate": 3.75, "party_account_currency": "USD"}
+        for name, stored, fields in (
+            ("rate", {}, {"conversion_rate": 3.75}),
+            ("party account currency", {}, {"party_account_currency": "USD"}),
+            ("foreign rate", usd, {"conversion_rate": 3.80}),
+            ("foreign to company currency", usd, {"currency": "SAR", "conversion_rate": 1.0, "party_account_currency": "SAR"}),
+            # The engine keeps the old rate of 1 here, so neither guarded field changes: 100 USD would post as 100 SAR.
+            ("currency only", {}, {"currency": "USD"}),
+            ("company only", {}, {"company": "Cairo Co"}),
+        ):
+            with self.subTest(name):
+                for stage in ("validate", "submit", "update_after_submit"):
+                    self.assertTrue(self.blocked(_InvoiceDoc(stored=stored, **fields), stage=stage))
+                self.assertFalse(self.blocked(_InvoiceDoc(stored=stored, **fields), roles=("Accounts Manager",)))
+
+    def test_a_failed_company_lookup_refuses_the_clerk(self):
+        def broken(*_args):
+            raise RuntimeError("database gone")
+        for runtime in (None, SimpleNamespace(), SimpleNamespace(db=None), SimpleNamespace(db=SimpleNamespace(get_value=broken))):
+            with self.subTest(runtime=runtime), mock.patch.object(policy_enforcer, "frappe", runtime):
+                self.assertTrue(self.blocked(_InvoiceDoc()))
+                self.assertFalse(self.blocked(_InvoiceDoc(), roles=("Accounts Manager",)))
+
+    def test_a_company_given_as_a_filter_is_refused_before_any_lookup(self):
+        # The engine accepts a filter in place of a name and returns the first company that matches it.
+        def filter_lookup(doctype, name, fieldname):
+            self.lookups.append((doctype, name, fieldname))
+            return "SAR"
+        runtime = SimpleNamespace(db=SimpleNamespace(get_value=filter_lookup))
+        with mock.patch.object(policy_enforcer, "frappe", runtime):
+            self.assertFalse(self.blocked(_InvoiceDoc()), "the same invoice with a company name passes")
+            self.lookups.clear()
+            for company in ({"default_currency": "SAR"}, [["default_currency", "=", "SAR"]]):
+                with self.subTest(company=company):
+                    self.assertTrue(self.blocked(_InvoiceDoc(company=company)))
+            self.assertEqual(self.lookups, [])
+
+    def test_a_preview_of_a_new_invoice_answers_what_saving_it_would(self):
+        ordinary = {"company": "Riyadh Co", "currency": "SAR", "conversion_rate": 1, "party_account_currency": "SAR"}
+        foreign = {**ordinary, "currency": "USD", "conversion_rate": 3.75, "party_account_currency": "USD"}
+
+        def refused(doc, role="Accounts User", stage="validate"):
+            return self.POLICY in evaluate_document_policies("Sales Invoice", doc, stage, user_roles=[role])["violated_policies"]
+        for doc in (ordinary, {**ordinary, "docstatus": "0"}, {**ordinary, "name": ""}):
+            self.assertFalse(refused(doc))
+        for name, doc in (("foreign", foreign), ("foreign at rate 1", {**foreign, "conversion_rate": 1}),
+                          ("docstatus 0", {**foreign, "docstatus": 0}), ("docstatus as text", {**foreign, "docstatus": "0"}),
+                          ("empty name", {**foreign, "name": ""}),
+                          ("temporary name from a form", {**foreign, "name": "new-1", "__islocal": 1}),
+                          ("account currency left out", {k: v for k, v in ordinary.items() if k != "party_account_currency"})):
+            with self.subTest(name):
+                self.assertTrue(refused(doc))
+                self.assertFalse(refused(doc, role="Accounts Manager"))
+        # Saving a manager's foreign draft again unchanged is allowed (ADR-0134), so its preview is too.
+        self.assertFalse(refused({**foreign, "name": "SINV-0001"}))
+        self.assertFalse(refused({**foreign, "name": "SINV-0001", "docstatus": "0"}))
+        # A submitted invoice is never new, with or without a name: refused as before.
+        for role, expected in (("Accounts User", True), ("Accounts Manager", False)):
+            self.assertEqual(refused({**ordinary, "docstatus": 1}, role, "update_after_submit"), expected)
+
+    def test_a_site_row_with_the_old_condition_never_replaces_the_built_in_guard(self):
+        old = RuntimePolicy(policy_id=self.POLICY, doctype="Sales Invoice", policy_type=PolicyType.INVARIANT_GUARD,
+                            condition_expr="is_field_changed('conversion_rate')", required_role="Nobody", active=True)
+        with mock.patch.object(policy_store, "get_policies", return_value=[old]):
+            self.assertFalse(self.blocked(_InvoiceDoc()))
+            self.assertTrue(self.blocked(_InvoiceDoc(conversion_rate=2)))
+        with self.assertRaises(PermissionError):
+            policy_store.save_policy(old)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from change_engine.compliance import ZatcaValidationError, decode_phase1_tlv
+from change_engine.i18n.hijri import localise_digits
 from change_engine.print_formats import (
     BILINGUAL_LABELS,
     BrandAssetError,
@@ -35,6 +36,7 @@ from change_engine.print_formats import (
     render_branded_purchase_order_html,
     render_branded_quote_html,
     render_branded_tax_invoice_html,
+    render_tax_invoice_html,
     resolve_document_branding,
     sanitize_brand_logo,
     verify_locked_layout,
@@ -3202,12 +3204,78 @@ class TestCommercialHijriDate(unittest.TestCase):
                 self.assertNotEqual(tampered, doc)
                 self.assertTrue(verify_locked_layout(tampered, kind))
 
-    def test_the_tax_invoice_hijri_cell_is_unchanged(self):
-        doc = render_branded_tax_invoice_html(
-            _tax_invoice_data(), mode="zatca_sa", locale={"numberSystem": "eastern_arabic"},
-            **self.ON)
-        self.assertIn('<bdi dir="ltr">١٤٤٨-٠٦-٠٧</bdi><br/><bdi dir="rtl" lang="ar"', doc)
-        self.assertNotIn("\u200e", doc)
+    # number system -> the numeric Hijri value of the tax invoices' issue date, 2026-11-17
+    TAX_INVOICE_HIJRI = {"western": "1448-06-07",
+                         "eastern_arabic": "\u200e-\u200e".join(("١٤٤٨", "٠٦", "٠٧"))}
+
+    def _tax_invoice_docs(self, number_system, *, issue="2026-11-17", **settings):
+        """(case, HTML) of the plain and the branded tax invoice in both modes."""
+        for mode, factory, kind in (
+                ("zatca_sa", _tax_invoice_data, "tax_invoice_zatca_sa_standard"),
+                ("neutral", _neutral_invoice_data, "tax_invoice_neutral")):
+            for render in (render_tax_invoice_html, render_branded_tax_invoice_html):
+                doc = render({**factory(), "issue_date": issue}, mode=mode,
+                             locale={"numberSystem": number_system}, **settings)
+                if render is render_branded_tax_invoice_html:
+                    self.assertEqual(verify_locked_layout(doc, kind), [])
+                yield f"{mode} {render.__name__}", doc
+
+    def test_the_tax_invoice_prints_the_hijri_date_year_month_day(self):
+        for digits, value in self.TAX_INVOICE_HIJRI.items():
+            for case, doc in self._tax_invoice_docs(digits, **self.ON):
+                with self.subTest(case, digits=digits):
+                    self.assertIn(
+                        f'<td class="meta-value"><bdi dir="ltr">{value}</bdi><br/>'
+                        '<bdi dir="rtl" lang="ar"', doc)
+                    # The marks belong to the numeric Hijri date with Arabic-Indic digits only.
+                    self.assertEqual(doc.count("\u200e"), value.count("\u200e"))
+                    # The legal date of record keeps Western digits and no marks.
+                    self.assertIn('<bdi dir="ltr">2026-11-17</bdi>', doc)
+
+    def test_the_hijri_row_is_the_only_change_to_the_tax_invoice(self):
+        off = {"compliance_profile": {"hijriDisplay": {"enabled": False}}}
+        ar, en = BILINGUAL_LABELS["hijri_date"]
+        row = re.compile(f'<tr><th class="meta-label-ar">{ar}</th>(?:(?!</tr>).)*'
+                         f'<th class="meta-label-en">{en}</th></tr>')
+        for digits in self.TAX_INVOICE_HIJRI:
+            for (case, with_row), (_, without) in zip(self._tax_invoice_docs(digits, **self.ON),
+                                                      self._tax_invoice_docs(digits, **off)):
+                with self.subTest(case, digits=digits):
+                    stripped, rows = row.subn("", with_row)
+                    self.assertEqual(rows, 1)
+                    self.assertEqual(stripped, without)
+                    self.assertNotIn("\u200e", without)
+
+    def test_the_tax_invoice_prints_the_hijri_date_from_the_floor_year(self):
+        # Q-145: 1945-12-05 is the first day of 1365 AH, the same floor as the other documents.
+        for gregorian, parts in (("1945-12-05", ("1365", "01", "01")),
+                                 ("1945-12-06", ("1365", "01", "02"))):
+            for digits, hyphen in (("western", "-"), ("eastern_arabic", "\u200e-\u200e")):
+                value = hyphen.join(localise_digits(part, digits) for part in parts)
+                for case, doc in self._tax_invoice_docs(digits, issue=gregorian, **self.ON):
+                    with self.subTest(case, digits=digits, date=gregorian):
+                        self.assertIn(f'<td class="meta-value"><bdi dir="ltr">{value}</bdi><br/>'
+                                      '<bdi dir="rtl" lang="ar"', doc)
+                        self.assertIn(self._row("issue_date", gregorian), doc)
+
+    def test_the_tax_invoice_omits_the_hijri_date_before_the_floor_year(self):
+        off = {"compliance_profile": {"hijriDisplay": {"enabled": False}}}
+        logger = "change_engine.print_formats.bilingual_tax_invoice"
+        for gregorian in ("1945-12-04", "1930-05-05"):  # 1364-12-29 and 1348-12-06
+            for digits in self.TAX_INVOICE_HIJRI:
+                without = dict(self._tax_invoice_docs(digits, issue=gregorian, **off))
+                docs = self._tax_invoice_docs(digits, issue=gregorian, **self.ON)
+                for name in without:
+                    with self.subTest(name, date=gregorian, digits=digits):
+                        with self.assertLogs(logger, level="WARNING") as logs:
+                            case, doc = next(docs)
+                        # Only the Hijri row goes: the rest equals the print with the row off.
+                        self.assertEqual(doc, without[case])
+                        self.assertNotIn(BILINGUAL_LABELS["hijri_date"][1], doc)
+                        self.assertIn(self._row("issue_date", gregorian), doc)
+                        self.assertEqual(len(logs.output), 1)
+                        self.assertIn("calendar_range", logs.output[0])
+                        self.assertNotIn(gregorian, logs.output[0])
 
 # --------------------------------------------------------------------------------------
 # ERP-025 slice 1: the branded delivery note
@@ -3354,6 +3422,8 @@ class TestBrandedDeliveryNote(unittest.TestCase):
         doc = self._doc(**TestCommercialHijriDate.ON)
         self.assertIn(row("issue_date", "2026-11-17") + hijri, doc)
         self.assertEqual(doc.replace(hijri, ""), plain)
+        eastern = self._doc(locale={"numberSystem": "eastern_arabic"}, **TestCommercialHijriDate.ON)
+        self.assertIn(row("hijri_date", "\u200e-\u200e".join(("١٤٤٨", "٠٦", "٠٧"))), eastern)
 
     def test_no_engine_or_product_name_and_branding_only_in_the_token_block(self):
         doc = self._doc(branding={"primary_color": "#0B5FA5", "accent_color": "#B43200"})

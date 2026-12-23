@@ -114,7 +114,7 @@ class BufferWrites:
             def settle() -> None:
                 ledger.dequeue(len(batch))
                 for tenant_id in written:
-                    ledger.add_units(tenant_id, "ordinary", 1)
+                    ledger.add_units(tenant_id, "ordinary", RECORD_UNITS)
                 self.audit_drop_count += len(duplicates)
 
             ledger.on_commit(settle)

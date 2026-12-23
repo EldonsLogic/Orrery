@@ -8,6 +8,7 @@ import { Badge, Button, Card, Icon, Mark } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
+import { onlineDemo } from '../../lib/live';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
 import { LoadingMark } from '../marks/LoadingMark';
@@ -158,6 +159,10 @@ function ActivityList({ items, asOf, locale, ns }: { items: ReadonlyArray<Activi
 /** The owner's home: greeting, Ask Seshna, the build journey if not live, the month's figures, approvals, today and activity. */
 export function HomeScreen({ data, loading = false, company, person }: { data: HomeOverview | null; loading?: boolean; company: string; person: string }) {
   const t = useTranslations('home');
+  const tg = useTranslations('shell.group');
+  // The online judge demo shows a sample company (WEB-062): nothing is live, nothing can be asked about its records and
+  // nothing waits for a real decision.
+  const demo = onlineDemo();
   const tc = useTranslations('chat.suggestions.owner');
   const locale = useLocale() as Locale;
   const [question, setQuestion] = useState('');
@@ -186,19 +191,19 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       <div className={styles.hero}>
         <header className={styles.header}>
           <p className={styles.eyebrow}>
-            <span>{company}</span>
+            {company ? <span>{company}</span> : null}
             {date ? (
               <>
-                <span aria-hidden="true" className={styles.sep} />
+                {company ? <span aria-hidden="true" className={styles.sep} /> : null}
                 <span>{date}</span>
               </>
             ) : null}
           </p>
           <div className={styles.titleRow}>
             <h1 id="home-title" className={styles.title}>
-              {t('greeting', { name: person })}
+              {person ? t('greeting', { name: person }) : tg('welcome')}
             </h1>
-            {data ? (
+            {data && !demo ? (
               <Badge tone={live ? 'success' : 'neutral'} icon={<Mark upper="solid" lower={live ? 'solid' : 'outline'} size={16} />}>
                 {t(live ? 'status.live' : 'status.simulating')}
               </Badge>
@@ -208,29 +213,31 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
 
         {/* The chat screen owns the conversation; this entry takes the owner there. The input has no name, so the question
             never lands in the URL. Handing it to the chat composer is a follow-up (WEB-026 composer). */}
-        <form ref={ask} className={styles.ask} action="/chat/" method="get" role="search" aria-labelledby="ask-title">
-          <label id="ask-title" htmlFor="ask-input" className={styles.askLabel}>
-            <Mark tone="accent" upper="solid" lower="outline" size={20} />
-            <span>{t.rich('ask.title', { brand })}</span>
-          </label>
-          <div className={styles.askField}>
-            <input id="ask-input" className={styles.askInput} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={t(phone ? 'ask.placeholderShort' : 'ask.placeholder')} autoComplete="off" />
-            <Button type="submit" className={styles.askButton}>
-              <span>{t('ask.submit')}</span>
-              <Icon name="arrowUp" />
-            </Button>
-          </div>
-          <ul className={styles.chips} aria-label={t('ask.suggestions')}>
-            {(['cash', 'approvals', 'sales'] as const).map((k) => (
-              <li key={k}>
-                <Link href="/chat/" className={styles.chip}>
-                  {tc(k)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className={styles.caption}>{t.rich('ask.hint', { brand })}</p>
-        </form>
+        {demo ? null : (
+          <form ref={ask} className={styles.ask} action="/chat/" method="get" role="search" aria-labelledby="ask-title">
+            <label id="ask-title" htmlFor="ask-input" className={styles.askLabel}>
+              <Mark tone="accent" upper="solid" lower="outline" size={20} />
+              <span>{t.rich('ask.title', { brand })}</span>
+            </label>
+            <div className={styles.askField}>
+              <input id="ask-input" className={styles.askInput} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={t(phone ? 'ask.placeholderShort' : 'ask.placeholder')} autoComplete="off" />
+              <Button type="submit" className={styles.askButton}>
+                <span>{t('ask.submit')}</span>
+                <Icon name="arrowUp" />
+              </Button>
+            </div>
+            <ul className={styles.chips} aria-label={t('ask.suggestions')}>
+              {(['cash', 'approvals', 'sales'] as const).map((k) => (
+                <li key={k}>
+                  <Link href="/chat/" className={styles.chip}>
+                    {tc(k)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.caption}>{t.rich('ask.hint', { brand })}</p>
+          </form>
+        )}
       </div>
 
       {data && !live ? (
@@ -288,9 +295,11 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                           <StatusMark status="drafted" size={16} className={styles.rowStatus} />
                         </div>
                         <Amount value={a.amount} locale={locale} ns={ns} className={styles.rowAmount} />
-                        <Link href="/chat/" className={cx(button.root, button.secondary, button.sm, styles.review)} aria-label={t('approvals.reviewLabel', { item: title })}>
-                          {t('approvals.review')}
-                        </Link>
+                        {demo ? null : (
+                          <Link href="/chat/" className={cx(button.root, button.secondary, button.sm, styles.review)} aria-label={t('approvals.reviewLabel', { item: title })}>
+                            {t('approvals.review')}
+                          </Link>
+                        )}
                       </li>
                     );
                   })}

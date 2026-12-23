@@ -10,6 +10,7 @@ import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
 import { liveServices, onlineDemo } from '../../lib/live';
+import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
@@ -43,21 +44,27 @@ const ICONS: Readonly<Record<string, IconName>> = {
   projects: 'statusDone',
   manufacturing: 'package',
   payroll: 'receipt',
+  onboarding: 'statusDone',
+  console: 'lock',
 };
+
+/** The online judge demo's menu (WEB-062): the product's own links, regrouped by demo-pages.json, in its order. */
+function demoSections(links: ReadonlyArray<NavItem>) {
+  return DEMO_GROUPS.map((id) => ({
+    id,
+    items: DEMO_PAGES.filter((p) => p.group === id && p.ready).flatMap((p) => links.filter((l) => demoPageOf(l.href) === p)),
+  })).filter((s) => s.items.length > 0);
+}
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
   const t = useTranslations('shell.nav');
+  const tg = useTranslations('shell.group');
   const tp = useTranslations('marks.progress');
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
   const demo = onlineDemo();
-  // The online judge demo has three working screens and lists only those (ADR-0141).
-  const sections = demo ? [{ id: 'workspace' as const, items: [
-    { id: 'chat', label: t('chat'), href: '/chat/' },
-    { id: 'blueprint', label: t('blueprint'), href: '/blueprint/' },
-    { id: 'approval', label: t('approval'), href: '/approval/' },
-  ] as NavItem[] }] : buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
+  const product = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [
       { id: 'chat', label: t('chat'), href: '/chat/' },
@@ -76,6 +83,14 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
+  // Getting started and the staff console are not in the product's menu; the demo shows them too.
+  const sections = demo
+    ? demoSections([
+        ...product.flatMap((s) => s.items),
+        { id: 'onboarding', label: tg('onboarding'), href: '/onboarding/' },
+        { id: 'console', label: tg('console'), href: '/console/' },
+      ]).map((s) => ({ ...s, heading: tg(`heading.${s.id}`) }))
+    : product.map((s) => ({ ...s, heading: t(`sections.${s.id}`) }));
   const hasRecords = demo || sections.some((s) => (s.id as string) === 'records');
   // The plan status: the current build stage, or "Live" once every stage is done.
   const step = stageProgress(buildState);
@@ -86,7 +101,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
       {sections.map((s) => (
         <section key={s.id} aria-labelledby={`nav-${s.id}`} className={styles.navSection}>
           <h2 id={`nav-${s.id}`} className={styles.navHeading}>
-            {t(`sections.${s.id}`)}
+            {s.heading}
           </h2>
           <ul className={styles.navList}>
             {s.items.map((i) => {

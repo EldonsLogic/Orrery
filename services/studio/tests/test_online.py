@@ -231,6 +231,7 @@ def test_a_long_conversation_keeps_its_latest_messages(make):
     assert len(got["turns"]) == online.MAX_TURNS and got["older"] is True
     assert [got["turns"][i]["text"] for i in (0, -1)] == ["message 0", f"message {online.MAX_TURNS - 1}"]
     space._keep(("owner", "x" * (online.MAX_TURNS_TEXT - 20)))
+    assert len(a.conversation()["turns"]) == 3  # "message 98", "message 99" and the long one
     assert sum(len(x["text"]) for x in a.conversation()["turns"]) <= online.MAX_TURNS_TEXT
     space._keep(("seshna", "y" * (online.MAX_TURNS_TEXT + 1)))  # the latest message always stays
     assert [x["text"][0] for x in a.conversation()["turns"]] == ["y"]
@@ -247,6 +248,13 @@ def test_the_conversation_is_deleted_with_the_space_after_30_days(make):
     a.app._purged = 0
     assert a.call("GET", "/v1/demo/conversation").status == 401
     assert store._db.execute("SELECT COUNT(*) FROM spaces").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("text", ["\u00efrappe", "\x0crappe"])  # the name appears only once escaped, as \u00ef + rappe
+def test_a_message_the_reply_check_would_block_is_left_out_of_the_conversation(make, text):
+    a = Browser(make(Provider())).sign_in()
+    a.say(text)
+    assert all("rappe" not in x["text"] for x in a.conversation()["turns"])
 
 
 @pytest.mark.parametrize("turns", [None, 5, {"a": 1}, ["x"], [["owner"]], [["owner", 5]], [["system", "x"]], [[["owner"], "x"]], [["owner", "about ERPNext"]]])
@@ -849,7 +857,8 @@ def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
     assert stored.count("in Dubai, call") == 3 and "123 4567" not in stored and "mona@example.test" not in stored
     assert session.answers["q_country"]["quote"] == words  # only the stored copy
     b.app = make(Provider())  # and it still reads back
-    assert "in Dubai, call" in b.conversation()["turns"][-1]["text"]
+    shown = b.conversation()["turns"][-1]["text"]
+    assert "in Dubai, call" in shown and "123 4567" not in shown and "mona@example.test" not in shown
     b.say("yes")
     assert "Your plan is ready" in b.say("usual settings")
 

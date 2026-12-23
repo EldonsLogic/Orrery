@@ -146,8 +146,9 @@ class Space(DiscoveryRuntime):
 
     def _keep(self, *turns, older: bool = False) -> None:
         """Adds messages to the conversation, phones and the like hidden, and drops the oldest over the limits. One that
-        names the engine is left out: such a reply is not sent, and the page could not be answered with it."""
-        kept = [*self.talked["turns"], *([who, mask(text)] for who, text in turns if not ENGINE_NAME.search(text))]
+        names the engine, as the reply would spell it (escaped), is left out: the page could not be answered with it."""
+        said = ((who, mask(text)) for who, text in turns)
+        kept = [*self.talked["turns"], *([who, text] for who, text in said if not ENGINE_NAME.search(json.dumps(text)))]
         first, size = len(kept), 0
         while first and len(kept) - first < MAX_TURNS and (size + len(kept[first - 1][1]) <= MAX_TURNS_TEXT or not size):
             first -= 1

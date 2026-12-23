@@ -95,8 +95,9 @@ class Interviewer:
         s.current, s.state = None, "complete"
 
     # ------------------------------------------------------------------ owner turn
-    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None) -> TurnResult:
-        """Process one owner message for the current question, or for `qid` (a correction)."""
+    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
+        """Process one owner message for the current question, or for `qid` (a correction). With `sure=False` what was
+        read is kept with the owner's words and waits for a yes."""
         qid = qid or s.current
         q = self.catalog.get(qid) if qid else None
         if q is None:
@@ -134,7 +135,7 @@ class Interviewer:
             else:
                 if not confident:
                     s.flag("uncertain", q.id, "low confidence; the owner must confirm")
-                if self._store(s, q, values, "owner", "confirmed" if confident else "proposed", None, text.strip()):
+                if self._store(s, q, values, "owner", "confirmed" if confident and sure else "proposed", None, text.strip()):
                     accepted.append(q.id)
         self._cross_checks(s)
         self._advance(s)
@@ -149,9 +150,11 @@ class Interviewer:
         if q.default is None:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1   # required with no default: ask again, then defer
             return
-        key = q.keys[0]
+        key, usual = q.keys[0], q.default
+        if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:
+            usual = True  # a company that has a VAT number is registered
         if len(q.keys) == 1 and q.id not in s.answers:
-            s.answers[q.id] = {"values": {key: q.default}, "source": "template", "status": "default"}
+            s.answers[q.id] = {"values": {key: usual}, "source": "template", "status": "default"}
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
@@ -252,6 +255,9 @@ class Interviewer:
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
+            if source == "owner":
+                s.pending.pop(q.id, None)  # the owner went back to the confirmed value
+                s.said.pop(q.id, None)
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **({"quote": _cut(quote)} if quote else {})}

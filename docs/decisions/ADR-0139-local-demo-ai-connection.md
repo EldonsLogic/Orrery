@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon asked for this step in chat ("Start step 2", 2026-12-21); review by the partner pending
+Approved by: Eldon asked for this step in chat ("Start step 2", 2026-12-21); and the partner (sayegh9), 2026-12-23, verbatim "B" (accept as written), relayed on PR #898 by the partner's coordinator, at commit f5cd5637. That acceptance covers the text at f5cd5637. The text changed after it, for the findings of three reviews and a line-by-line read, so the partner reads each line that changes a promise before this leaves Proposed. Those lines carry a mark in the Decision. In 207d9c5a, which the partner's review approved: P1 (more numbers are masked), P2 (a choice or yes/no may rest on the owner's yes alone), P3 (any company but the demo one is refused), P4 (a flagged message keeps only what code can read). New after 207d9c5a: P5 (a plain answer counts at once; a short message waits for a yes when the AI fails), P6 (which plain numbers count as an amount), P7 (when a registration number is read, and how it is stored), P8 (the usual answer on VAT registration when there is a VAT number), P9 (going back to a confirmed answer). The other new lines describe the code: the cap as an estimate, the start-up check outside the router, what masking misses and provider retention
 
 ## Context
 The interview asks 34 questions one at a time. An owner describes a business in a few sentences, in Arabic or English,
@@ -14,13 +14,56 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
   makes no model call. The host stays loopback only, with made-up data only, and says so when it starts.
 - Calls go through `MeteredGatewayRouter` and `GatewayMeter` (ADR-0053), with one platform and one tenant cap:
   2 US dollars per run by default, 20 at most. A call that could pass the cap is refused before it is sent. The spend is
-  printed when the host stops.
+  printed when the host stops. Cap and spend are our own estimates, from the tokens and the provider's list price (4 US
+  dollars per million tokens in, 20 out: https://platform.claude.com/docs/en/models/opus-5-5/overview, read 2026-12-23);
+  the provider's bill decides.
+- One call goes to the provider outside the router: at the start the host asks for the model's details, to check the
+  sign-in. It holds no owner text.
+- (P3) The connection refuses to start for any company but the demo one. The personal-data and region rules for model
+  calls (ADR-0053) are not met here, so this path must never serve a real company.
 - The provider adapter lives in `services/studio/demo_ai.py`. It uses `claude-opus-5-5`, low effort, a fixed reply
   shape, no tools and no automatic retry. A refusal, a cut-off reply or an error is never sent again (ADR-0053).
-- The model only points at facts. Code keeps a fact when the quote is in the owner's message and the value is in the
-  quote; the owner then confirms. Tax and registration numbers are read by code and never by the model.
-- Phone numbers, e-mail addresses, IBANs and long numbers are masked before a message leaves the machine. Names and
-  amounts are not, which is why real customer data is not allowed here.
+- The model only points at facts, each with a quote. Code keeps a fact when the quoted words are in the owner's message,
+  and it stores them as the owner typed them. For a number, a text or the staff band, code also finds the value in those
+  words (for the company name, anywhere in the message). Invisible marks are taken out of a text value. Code does not
+  check that a value answers the right question. Every fact the model points at waits for the owner's yes.
+- (P2) A choice or a yes/no is refused when it contradicts what code reads in the quoted words; when code can read
+  nothing there, the fact rests on the owner's yes alone, and the chat marks it as a reading to check.
+- (P4) When code finds instruction-like text in a message, only facts that code can read in it are kept.
+- (P5) A plain answer to the question on the screen (yes or no, one number without separators, the name of one option,
+  "I don't know") is read by code and counts at once; "I don't know" takes the usual setting where there is one. When the
+  AI fails, a short message (up to eight words) that code can take as the answer waits for a yes too. One that is
+  flagged, or that says "I don't know" and more, is not used.
+- (P9) When the owner goes back to an answer that was already confirmed, the change that was waiting for a yes is
+  dropped, and the chat says which answer it kept.
+- (P7) The model is not asked for the company registration or VAT number, and one it returns is refused. Code reads one
+  of 5 to 15 digits that the owner sends on its own while its question is on the screen, and a single unbroken
+  15-digit number in a message that names VAT or tax. While a list waits for a yes, the next question is not on the screen. A number written
+  with only digits, spaces, dots, dashes, slashes and underscores is stored as digits only; one with letters is stored as
+  typed. The owner confirms it.
+- (P8) Once the owner has confirmed a VAT number, the usual answer to "registered for VAT" is Yes. When a VAT number and
+  the answer to that question still disagree at the end, the chat gives the reason and asks again: for the number when
+  the owner said No, and for the registration when the No was only the usual answer.
+- (P1) Before a message leaves the machine, these are masked: the common shapes of phone numbers, e-mail addresses and
+  IBANs; most numbers of 8 digits or more; and every unbroken code of five digits or more that does not read as an amount.
+  When the message has one of the registration, licence or tax words in `free_text.py`, or comes while the next question
+  (shown or not) is about registration, VAT or e-invoicing, codes split by spaces, dots, dashes, slashes or underscores
+  are masked too, and only 75,000 is an amount. In such a message, separate numbers with only such marks between them
+  (2019. 3 branches) count as one, and are left out when they have five digits or more together.
+- (P6) An amount is 75,000, or a plain 75000 on the same line as a currency beside it or a word such as "above" just
+  before it. SR, LE and QR (in capitals) count after the number; SR and LE also count between such a word and the number
+  ("above SR 75000"). "SR 75000" without such a word, and a number before "QR code", are masked: they may be codes.
+- When a number is masked and code has not read it, the chat says a long number was left out and how to give it; when the
+  AI call fails, it says instead that it cannot read longer messages. A masked e-mail address is not mentioned, because no
+  question asks for one.
+- Pattern matching has gaps. These can still be sent: a number in words or unusual characters; one with under five
+  digits; one that reads as an amount; one that is split, in a message with none of those words or in another way (so
+  also a short phone number such as 555 1234). Names and places are not masked. This is why real customer data is not
+  allowed here.
+- The provider keeps what it receives for a time. Its page says API inputs and outputs are deleted within 30 days, with
+  exceptions, such as up to 2 years when its safety systems flag them
+  (https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data, read 2026-12-23).
+  Whether the founder's account has an agreement for a shorter time is UNVERIFIED.
 - Sign-in is the provider's own login or key on the founder's machine. The repo and the chat never hold it.
 - When the AI fails or the cap is reached, the interview goes on one question at a time.
 - No screen names the provider or the model.

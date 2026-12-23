@@ -280,12 +280,26 @@ class PlatformStreamTests(Case):
                 ((event, fields),) = self.events
                 self.assertEqual((event, fields["operator"], fields["result"]),
                                  ("reconcile_missing", shown, "refused"))
-        for audit_id, operator_id, shown in (("lost1", fits, fits), ("lost2", fits + "o", "-malformed-")):
-            self.events.clear()
-            self.call(s, audit_id, operator=PlatformOperator(operator_id, True, True))
-            self.assertEqual([(f["operator"], f["result"]) for _, f in self.events],
-                             [(shown, "accepted"), (shown, "done")])
-            self.get(self.ended7)
+        self.events.clear()
+        self.call(s, "lost1", operator=PlatformOperator(fits, True, True))
+        self.assertEqual([(f["operator"], f["result"]) for _, f in self.events], [(fits, "accepted"), (fits, "done")])
+        self.get(self.ended7)
+
+    def test_an_operator_id_that_does_not_fit_is_refused(self) -> None:
+        """#890 fix-check M: with the permission and step-up, an id the platform cannot be told is refused before the
+        call is accepted, so no write is attributed to nobody; one that fits still works."""
+        s = self.lost()
+        fits = "o" * (4_096 - 2)
+        for operator_id in (fits + "o", "secret" * 9_999, "\ud800", 7, ["secret"], None):
+            with self.subTest(operator_id=str(operator_id)[:40].encode("ascii", "replace")):
+                self.events.clear()
+                self.nothing_written(s, operator=PlatformOperator(operator_id, True, True))
+                self.assertEqual([(e, f["operator"], f["result"], f["detail"]) for e, f in self.events],
+                                 [("reconcile_missing", "-malformed-", "refused", "no verified platform operator")])
+        self.events.clear()
+        self.assertEqual(self.call(s, "lost1", operator=PlatformOperator(fits, True, True)), [1])
+        self.assertEqual([(f["operator"], f["result"]) for _, f in self.events], [(fits, "accepted"), (fits, "done")])
+        self.get(self.ended7)
 
     def test_the_longest_reference(self) -> None:
         """1: the record is at most 4,096 bytes. One more is refused before the call is accepted."""

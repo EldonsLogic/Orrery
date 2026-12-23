@@ -1,0 +1,2 @@
+# PostgreSQL driver of the regional budget store (PLT-011, ADR-0138). Apache-2.0, no dependency on Python 3.11+.
+asyncpg==0.32.0

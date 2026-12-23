@@ -7,8 +7,8 @@ TTL is released by `sweep`. A commit above the hold, or after a TTL release, is 
 alerted, and refuses later reservations only on layers actually over their cap. On the shared platform layer
 another tenant's overrun never counts against a tenant (contract section 6.4).
 
-The durable regional store technology is not chosen here; `LocalBudgetStore` is in-process and for tests and
-single-process use only. `RegionalBudgetStores` picks the store for a tenant's region and fails closed.
+The durable regional store is `budget_postgres.PostgresBudgetStore` (ADR-0138); `LocalBudgetStore` is in-process and
+for tests and single-process use only. `RegionalBudgetStores` picks the store for a tenant's region and fails closed.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError
+from .pricing import require_non_negative_int
 
 
 class BudgetStoreUnavailable(GatewayMeteringError):
@@ -197,8 +198,8 @@ class LocalBudgetStore(BudgetStore):
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
                 attribution: Attribution, ttl_s: float | None) -> Hold:
-        if cost_micro_usd < 0 or tokens < 0:
-            raise ValueError("reservation amounts must be non-negative")
+        require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
+        require_non_negative_int("tokens", tokens)
         if ttl_s is not None and ttl_s <= 0:
             raise ValueError("ttl_s must be positive")
         with self._lock:
@@ -251,8 +252,8 @@ class LocalBudgetStore(BudgetStore):
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
-        if cost_micro_usd < 0 or tokens < 0:
-            raise ValueError("charged amounts must be non-negative")
+        require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
+        require_non_negative_int("tokens", tokens)
         with self._lock:
             keys = tuple(_layer_key(tenant_id, layer) for layer in layers)
             for key in keys:
@@ -264,8 +265,8 @@ class LocalBudgetStore(BudgetStore):
             return self._commit_locked(hs, cost_micro_usd, tokens)
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
-        if cost_micro_usd < 0 or tokens < 0:
-            raise ValueError("committed amounts must be non-negative")
+        require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
+        require_non_negative_int("tokens", tokens)
         with self._lock:
             self._sweep_locked(self._clock())  # a hold past its TTL is released before its commit is judged
             hs = self._holds.get(hold_id)

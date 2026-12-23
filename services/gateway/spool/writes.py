@@ -1,18 +1,18 @@
 """PLT-028 slice 2a: TX3, TX4, TX7 and TX12 (docs/specs/gateway-audit-spool.md revision 2.3, section 3 and 4.5).
 
-Admission T, G, K and S (5.1, 5.3) runs first in TX3, TX4, TX7 and TX12; the S buckets (3) are not built. Nothing here
+Admission T, G, K and S (5.1, 5.3) runs first in TX3, TX4, TX7 and TX12. Nothing here
 is wired into the edge gateway (README.md lists the conditions). Each transaction runs
 through `SpoolFile._transaction` (writer lock, epoch check, explicit `ROLLBACK`).
 """
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from . import rows
 from .constants import (
     AGGREGATE_COUNTS_FIELD, AGGREGATE_WINDOW_FIELDS, KEY_ROTATION_NEW_KEY_FIELD, RECORD_UNITS, SECURITY_REFUSALS,
-    UNKNOWN_AFTER_RESTART,
+    STATE_SERVING, UNKNOWN_AFTER_RESTART,
 )
 from .crypto import KeyUnavailable, chain_next, key_id_ok
 from .errors import RecordRefused, SpoolError, SpoolNotServing
@@ -34,7 +34,7 @@ class SliceTwoWrites:
 
         def tx3(conn: sqlite3.Connection) -> int:
             self._admit(conn, "T", tenant_id, audit_id)
-            rows.audit_id_unused(conn, audit_id)
+            self._audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
         try:
@@ -50,25 +50,31 @@ class SliceTwoWrites:
         rows.check_tenant_id(tenant_id, allow_empty=True)  # #825 item 16: a tenant, or '' for the platform
         if not all(isinstance(w, str) and w for w in (window_start, window_end)):
             raise RecordRefused("the window start and end are required")
-        record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)))
+        return self._write_aggregate(tenant_id, window_start, window_end, counts, {}, lambda: None)
+
+    def _write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any],
+                         extra: Mapping[str, Any], settle: Callable[[], None]) -> int:
+        record = dict(zip(AGGREGATE_WINDOW_FIELDS, (window_start, window_end)), **extra)
         record[AGGREGATE_COUNTS_FIELD] = rows.aggregate_counts(counts, tenant_id)
 
         def tx4(conn: sqlite3.Connection) -> int:
             self._admit(conn, "G", tenant_id)
+            self._ledger.on_commit(settle)
             return self._append(conn, "aggregate", None, tenant_id, "band", record)
 
         return self._transaction("tx4", tx4)
 
-    def write_security_refusal(self, audit_id: str, tenant_id: str, code: str, fields: Mapping[str, Any]) -> int:
+    def write_security_refusal(self, audit_id: str, tenant_id: str, code: str, fields: Mapping[str, Any], *,
+                               peer: str | None = None) -> int:
         """TX12: commit one `security` record before the refusal is sent (3, N5, A11). Returns its `seq`.
 
         `tenant`: the verified tenant. `preauth`: the host tenant if provisioned, else '' (section 2). The other tenant
         a token, payload or target names goes in `named_tenant_id`, in the body only.
 
-        Admission S (5.1): `R_s` and the 5.3 guard; the buckets are not built. On any error from here
-        (`AdmissionRefused`, `SpoolFull`, not serving, an I/O error) the caller still sends the request's own refusal,
-        never the `code` of the exception (503), and pages `security_refusal_unrecorded` (3). Only an admission refusal
-        is in `refusal_counts()`, under its tenant; S counts go only into the platform aggregate (5.2 step 5).
+        Admission S (5.1): both buckets and `R_s` before the writer lock, then `R_s` and the 5.3 guard under it. The
+        source is the verified `(tenant_id, token_id)`, or in `preauth` the `peer` address. The gateway calls
+        `record_security_refusal`, which sends the request's own refusal whatever is raised here. `counted` on the
+        error says whether it is already in `refusal_counts()`. A token is not given back if the write then fails.
 
         An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
         """
@@ -78,12 +84,22 @@ class SliceTwoWrites:
         record = rows.security_fields(fields, verified=self.stream == "tenant")
         record["error_code"] = code
 
+        self._fit_security_record(record, audit_id, tenant_id)
+        source, committed = self._security_source(tenant_id, record, peer), []
+        self._reserve_security(tenant_id, source)
+
         def tx12(conn: sqlite3.Connection) -> int:
-            self._admit(conn, "S", tenant_id, audit_id)
-            rows.audit_id_unused(conn, audit_id)
+            self._admit(conn, "S", tenant_id, audit_id, source)
+            self._ledger.on_commit(lambda: committed.append(True))
+            self._audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "security", record)
 
-        return self._transaction("tx12", tx12)
+        try:
+            return self._transaction("tx12", tx12)
+        except BaseException:
+            if not committed:
+                self._release_security(tenant_id)
+            raise
 
     def rotate_key(self, new_key_id: str) -> int:
         """TX7 (4.5): a `key_rotation` record under the old key naming the new one, then `active_key_id = new`.
@@ -114,6 +130,7 @@ class SliceTwoWrites:
             installed = True
             seq = self._append(conn, "key_rotation", None, "", "band", {KEY_ROTATION_NEW_KEY_FIELD: new_key_id})
             conn.execute("UPDATE checkpoint SET active_key_id = ? WHERE one = 1", (new_key_id,))
+            self._ledger.on_commit(lambda: setattr(self, "_source_key", pair[1]))
             return seq
 
         try:
@@ -151,7 +168,7 @@ class SliceTwoWrites:
         error came after COMMIT) keeps it; a file not serving is never read again. Never raises over the TX7 error."""
         with self._writer_lock:
             try:
-                if self.ready and self._conn is not None and self._conn.execute(
+                if self.state == STATE_SERVING and self._conn is not None and self._conn.execute(
                         "SELECT active_key_id FROM checkpoint WHERE one = 1").fetchone()[0] != key_id \
                         and not self._key_used(self._conn, key_id):  # #825 L1: another rotation may have used it
                     self._ring.discard(key_id)
@@ -206,7 +223,7 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
     if not key_id_ok(new_key_id):
         raise RecordRefused("the new key id is empty, not text or too long")
     for spool in (tenant, preauth):
-        if not spool.ready:
+        if spool.state != STATE_SERVING:  # not `ready`: a missing key is ready, an unwritten stop marker is not
             raise SpoolNotServing(f"{spool.stream} spool is {spool.state}")
         try:
             spool._ring.fresh(new_key_id)
@@ -221,7 +238,7 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
             spool.rotate_key(new_key_id)
         except Exception as exc:
             rotated = [s.stream for s in (tenant, preauth) if _on_key(s, new_key_id)]
-            if not spool.ready:
+            if spool.state != STATE_SERVING:
                 state = "key state unknown"
             elif _on_key(spool, new_key_id):
                 state = f"is on {new_key_id}"
@@ -234,6 +251,6 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
 def _on_key(spool: Any, key_id: str) -> bool:
     """Never raises: a file whose key cannot be read counts as not on `key_id` (#814 item 6)."""
     try:
-        return bool(spool.ready and spool.active_key_id() == key_id)
+        return spool.state == STATE_SERVING and spool.active_key_id() == key_id
     except Exception:  # noqa: BLE001 - only builds the page text
         return False

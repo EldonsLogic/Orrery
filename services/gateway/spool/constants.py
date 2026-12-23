@@ -16,6 +16,13 @@ FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
+STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
+STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
+MARKER_RETRY_SECONDS = 5.0  # 6.5
+# 4.4 (P): the one attempt of step 5 at start, then its retries and signals while the store has not answered. The spec
+# gives step 7 no values of its own, so it uses the same ones.
+STORE_START_TIMEOUT_SECONDS, STORE_RETRY_SECONDS = 2.0, 5.0
+STORE_ALERT_SECONDS, STORE_PAGE_SECONDS = 60.0, 300.0
 STREAMS = frozenset(FILE_NAMES)
 
 # Section 1 (P): pragmas set on every open, each read back. Value set, value expected on read-back.
@@ -42,6 +49,7 @@ CHAIN_ZERO = bytes(CHAIN_BYTES)
 K_CHAIN_LABEL = b"seshna.spool.chain.v1"
 K_MAC_LABEL = b"seshna.spool.rowmac.v1"
 OPEN_ROW_MAC_TAG = "open"
+SOURCE_MAC_TAG = "source"  # provisional: the spec names no key or tag for the source digest of section 3
 # Q-634: the field of a `key_rotation` body naming the new key. TX7 is slice 2; recovery step 4 reads it.
 KEY_ROTATION_NEW_KEY_FIELD = "new_key_id"
 
@@ -52,7 +60,7 @@ OPEN_ROW_UNITS = 2
 OPEN_ROW_RESERVED_UNITS = 1
 USAGE_TOTAL = "*"
 
-# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths built so far (W, T, R, G, K, S). Per stream,
+# Section 5.1 (P), Q-631 (open: the unit model and shares), for the paths W, T, X, R, G, K and S. Per stream,
 # or `tenant` only for W and T, which `preauth` never has.
 UNIT_BYTES = 8 * 1024
 FILE_CAP_BYTES = {"tenant": 512 * 1024**2, "preauth": 64 * 1024**2}  # 5.3 per-file cap; the units derive from it
@@ -76,8 +84,16 @@ ORDINARY_FILE_UNITS = {  # R: 47,473; 7,424. The per-tenant share S_o equals S_w
 }
 BUFFER_RECORDS = 1024  # R: unflushed records per file, all tenants
 IN_FLIGHT_CAP = 8  # 5.4 (A8): write-through requests in flight per tenant, W and T together
+# Section 3 (P): TX12 per source (4 per 60 s, burst 4) and per file (8 per second, burst 8), the source table, the page
+# of unrecorded refusals, and the sources an aggregate names.
+SECURITY_SOURCE_BURST, SECURITY_SOURCE_INTERVAL_NS = 4, 60 * 10**9 // 4
+SECURITY_FILE_BURST, SECURITY_FILE_INTERVAL_NS = 8, 10**9 // 8
+SECURITY_SOURCE_TABLE = 4096
+UNRECORDED_PAGE_NS = 60 * 10**9
+AGGREGATE_SOURCES_MAX = 16
+AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
-VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | {path: 16 * 1024**2 for path in "GKS"}
+VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | dict.fromkeys("GKSX", 16 * 1024**2)
 GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2
@@ -109,7 +125,9 @@ OUTCOME_STATUS_RANGE = (100, 599)
 OUTCOME_LATENCY_MS_MAX = 2**31 - 1
 OUTCOME_STRING_MAX_BYTES = {"reason": 256, "error_code": 64, "upstream_correlation": 256}
 KEY_ID_MAX_BYTES = 64
+INSTANCE_ID_MAX_BYTES = 64  # provisional: the spec gives no bound. A longer id can make an aggregate too large
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
+MISSING_AT_RECONCILE = "missing_at_reconcile"  # TX11
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1
 
@@ -140,7 +158,7 @@ MALFORMED_PLACEHOLDER = "-malformed-"
 # ADR-0041 pattern: test hooks only in these environments; anything else, empty included, is production.
 TEST_ENVIRONMENTS = frozenset({"dev", "development", "test"})
 
-# File states (sections 4.4, 4.8, 7.3, 7.4). Slice 1 has no `waiting_store` transitions (steps 5 and 7).
+# File states (sections 4.4, 4.8, 7.3, 7.4). `waiting_store` is not one: such a file is `serving` (`store.py`).
 STATE_STARTING = "starting"
 STATE_SERVING = "serving"
 STATE_KEY_MISSING = "key_missing"

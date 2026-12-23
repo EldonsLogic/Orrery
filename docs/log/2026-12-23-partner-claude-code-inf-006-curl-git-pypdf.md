@@ -30,6 +30,11 @@ The engine image scan went red on 2026-12-23 with 8 new vulnerabilities (22 line
 - `infra/dev/docker/tests` (pins, manifest, build context, headless compose), the scan, licence gate and pin copy tests: OK.
 - Not run here: the real-bench suite, the isolation suite and the development image scan (CI runs the first and the last). `pip check` reports that Frappe asks for pypdf 6.21.4; that is expected.
 
+## Review round 1 (Claude Sonnet 5.5, at c06dcbcf): CHANGES, RULES 42 PASS
+- High: pypdf had no row in the licence policy and register, so the required `licence-scan` failed. Fixed: `scripts/licence_policy.json` and `docs/legal/licence-register.md`. The first version of this log named the image licence gate tests as passing; `check_licence_inventory.py` had not been run.
+- Low: the build check that curl is gone could not fail. Fixed. Wording on what uses git corrected; waiver rows put in order.
+- Not changed: pypdf stays at 7.3.1 (7.4.2 was four days old); `libssl-dev` and orphan libraries stay, since they carry no blocking finding.
+
 ## Tokens or cost
 Unknown.
 

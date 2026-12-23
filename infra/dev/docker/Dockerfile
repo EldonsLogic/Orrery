@@ -79,8 +79,8 @@ RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/f2/65/b6ba90634c984a4fcc02c7e3afe523fef500c4980fec67cc27536ee50acf/flit_core-3.12.0-py3-none-any.whl#sha256=e7a0304069ea895172e3c7bb703292e992c5d1555dd1233ab7b5621b5b69e62c'
 ENV ENGINE_OFFLINE_INSTALL=1
 
-# INF-006: the headless runtime ships no curl and no git. It has no outbound network and nothing in it calls them;
-# they are build tooling, and git is the only other user of libcurl, which carries unfixed Critical and High findings.
+# INF-006: the headless runtime ships no curl and no git. It has no outbound network and does not need
+# them: they are build tooling (Frappe reads app versions through git and shows them empty without it), and git is the only other user of libcurl, which carries unfixed Critical and High findings.
 # The simulated purge must name exactly these packages, so a new dependency on them stops the build.
 USER root
 RUN set -eu; \
@@ -88,7 +88,7 @@ RUN set -eu; \
     removed="$(apt-get -s purge ${pkgs} | awk '$1 == "Purg" {print $2}' | sort | xargs)"; \
     [ "${removed}" = "${pkgs}" ] || { echo "purge would also remove: ${removed}" >&2; exit 1; }; \
     DEBIAN_FRONTEND=noninteractive apt-get -y purge ${pkgs}; \
-    ! command -v curl; ! command -v git
+    if command -v curl || command -v git; then echo "curl or git is still in the image" >&2; exit 1; fi
 USER frappe
 # The bench command imports GitPython, which stops at import when there is no git binary unless told not to.
 ENV GIT_PYTHON_REFRESH=quiet

@@ -61,6 +61,10 @@ Independent review by claude-sonnet-5-6 at 5f364a3a1: FIX NEEDED (2 Medium, 4 Lo
 - **Audit.** `record_id` is copied only when it fully matches the id pattern, also for a caller who is not staff. The record is still not read for them.
 - **Promotion** copies the approval from the trusted `drafted` audit record, never from `draft.json`, which must equal it.
 
+### Checks after merging main (59fa17829)
+- `services/blueprint/tests` 4630 passed. `services/discovery/tests` 860 passed, 5 expected failures. The other discovery folders CI runs (accountant view, gap analysis, quote, template flow) 455 passed.
+- `check_docs`, `check_repo_hygiene`, `check_plan_independence`, `scan_secrets`: OK. Not run: `finish_session.py` (it needs an open PR), CI.
+
 ### Open after this round
 - Closed above: the empty master key and the two stale texts listed under Open and Next step.
 - **Founder decision (review M2):** should BPL-016 run the drafter's word lists before approval, so a human is not asked to approve what cannot be drafted?

@@ -9,7 +9,7 @@ Claims are atomic under one lock, as a real store's create-if-absent must be.
 import threading
 import time
 
-CLOCK_TOLERANCE = 60  # seconds the wall clock may gain on the monotonic clock
+CLOCK_TOLERANCE = 60  # seconds the wall clock may gain or lose against the monotonic clock
 
 
 class StoreUnavailable(Exception):
@@ -77,9 +77,10 @@ class MemoryStore:
         """Take the recipient claim and count it against every limit, in one atomic step.
 
         ``limits`` is limits.send_limits(); ``clock`` (epoch seconds) is read inside the step. Returns
-        "claimed", or "exists", "clock_ahead", "clock_backwards" or "over_limit" with nothing written. Each
-        scope keeps the time of its last count, so an earlier clock is noticed. A clock that jumped ahead
-        would empty every window: it is compared with the monotonic clock since the first count.
+        "claimed", or "exists", "clock_moved", "clock_backwards" or "over_limit" with nothing written. Each
+        scope keeps the time of its last count, so an earlier clock is noticed. The clock is also compared
+        with the monotonic clock since the first count, and a clock that moved more than the tolerance either
+        way is refused: a jump ahead would empty every window, and so would the correction of a clock set back.
         """
         with self._lock:
             self._check("recipient_claims")
@@ -88,8 +89,8 @@ class MemoryStore:
                 return "exists"
             now, counted = clock(), {}
             offset = now - self.monotonic()
-            if self._clock_offset is not None and offset > self._clock_offset + CLOCK_TOLERANCE:
-                return "clock_ahead"
+            if self._clock_offset is not None and abs(offset - self._clock_offset) > CLOCK_TOLERANCE:
+                return "clock_moved"
             for scope, window, cap in limits:
                 last, hits = self.send_counts.get(scope, (now, []))
                 if now < last:

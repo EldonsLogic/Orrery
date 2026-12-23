@@ -27,6 +27,7 @@ Security review by claude-sonnet-5-6 at 6b0cd579: fix needed (1 High, 2 Medium, 
 - F7: a test each for the batch stop on `unavailable`, the domain in another case and the claim-table check.
 - 25 one-line breakages (each new line, the three F7 guards, the store lock): each failed a test. The re-check of the changed lines by a different model is still to be done.
 - After the line-by-line, two README lines were made exact: durable-store guarantee 2 (scope locks) and the not-built list (re-approved batches, the tenant budget record).
+- Second read (claude-opus-5-6), fixed by claude-sonnet-5-6: a clock that moved either way is refused (test seen failing first); the README states the double mailing under a new idempotency key and a test pins it as a known gap. The changed lines need a re-read by a different model.
 
 ## Decisions
 - None beyond the contract. The refusing reading was taken where it is silent; assumptions are in the README for confirmation: tenant budget as messages per rolling 24 hours, rolling days, the warm-up cap in state `complete` too and per sender domain as well as per connection.

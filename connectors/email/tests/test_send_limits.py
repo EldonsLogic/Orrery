@@ -384,3 +384,34 @@ def test_clock_without_a_time_zone_or_a_time_refuses(w, bad):
     send = w.make()
     w.now = bad
     assert w.run(send) == "unavailable" and w.provider.outbox == [] and w.store.recipient_claims == {}
+
+
+def test_clock_set_back_and_corrected_does_not_empty_the_window_of_another_scope(w):
+    w.cap("budget", 2, OTHER)
+    assert w.send() is None
+    w.jump(hours=-23)
+    assert w.send("transactional", tenant=OTHER) == "unavailable"  # it has no count of its own to compare with
+    w.jump(hours=23)
+    assert [w.send("transactional", tenant=OTHER) for _ in range(3)] == [None, None, "EML-007"]
+
+
+def test_the_clock_tolerance_holds_in_both_directions_and_a_refusal_writes_nothing(w):
+    assert w.send() is None
+    before = (dict(w.store.send_counts), dict(w.store.recipient_claims))
+    w.jump(seconds=-61)
+    assert w.send("transactional", tenant=OTHER) == "unavailable" and len(w.provider.outbox) == 1
+    assert before == (w.store.send_counts, w.store.recipient_claims)
+    w.jump(seconds=2)  # 59 s behind; OTHER has no earlier count, so only the tolerance applies
+    assert w.send("transactional", tenant=OTHER) is None
+    w.jump(seconds=118)  # 59 s ahead
+    assert w.send("transactional", tenant=OTHER) is None
+
+
+def test_known_gap_a_campaign_under_a_new_key_mails_the_first_people_again(w):
+    """Not wanted behaviour: to be closed before a real provider is connected (README, send limits)."""
+    w.store.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    w.cap("marketingDailyCap", 2)
+    assert w.run(w.make(mode="campaign_batch")) == "EML-007"
+    w.later(days=1)
+    assert w.run(w.make(mode="campaign_batch")) == "EML-007"  # same list and batchId, new idempotency key
+    assert [m["to"][:4] for m in w.provider.outbox] == ["ct_a", "ct_b", "ct_a", "ct_b"]

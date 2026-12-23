@@ -51,8 +51,13 @@ export const failureOf = (e: unknown): ListFailure => (e instanceof ListRefused 
 /** Whole seconds left of a wait, counted from a deadline so a hidden tab does not lag. */
 export function useCooldown(seconds: number | undefined) {
   const [left, setLeft] = useState(seconds ?? 0);
-  useEffect(() => {
+  // A new wait counts from the first render that sees it: set in an effect, it would leave one frame with no wait.
+  const [of, setOf] = useState(seconds);
+  if (of !== seconds) {
+    setOf(seconds);
     setLeft(seconds ?? 0);
+  }
+  useEffect(() => {
     if (!seconds) return;
     const end = Date.now() + seconds * 1000;
     const id = setInterval(() => {

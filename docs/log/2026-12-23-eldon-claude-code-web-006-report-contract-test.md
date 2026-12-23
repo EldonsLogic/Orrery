@@ -34,3 +34,8 @@ Open the PR when the PR cap allows (WEB-006).
 - `web/app/src/lib/liveData.ts`: money accepts up to 6 decimals, as the contract's `decimal` allows (tests for 5, 6 and 7). Screen text keeps the decimals of the served string, so current values read the same.
 - `services/operate/tests/readroutes/test_contract.py`: example files are read from the folder; none found fails.
 - Checks: lint, typecheck, vitest (92 files, 1698 tests), readroutes tests, check_docs, check_repo_hygiene pass. Temporary breaks in a scratch copy (renamed attention field, watermark made optional, new code, bad example, no examples) each fail.
+
+## Merge and #905 findings (Sonnet 5.6; not yet reviewed)
+- Merged main (#905). Closed its two Lows, tests first.
+- Low 1 reproduced: a press after the rate-limit commit and before passive effects read again, on both screens. `useCooldown` now takes the new count during render, so every user of the hook gets it on the first frame.
+- Low 2: the departments screen reads and clears the refresh flag when the read starts, as the reports screen does; the tab-click reset is gone. Tested with a port swap during a refresh.

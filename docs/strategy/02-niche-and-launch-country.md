@@ -37,10 +37,10 @@ Rejected for now: retail/F&B (Foodics, Rewaa, Qoyod, POS-first vendors), clinics
 ## Kill criteria (set before interviews)
 Drop or change the niche if, after 25 interviews: fewer than 8 describe a current ERP/compliance pain they would pay to fix; fewer than 5 would pay at SAR 2K+/month; or the accountant veto appears in more than half.
 
-## Making the venture math work (02-market §1.4 says SOM ~$1.8M ARR)
+## Making the venture math work (02-market §1.4 says SOM ~$1.8M ARR; ~$1.7M since the update of 2026-12-21)
 - Target ACV $10K+ (subscription SAR 2.5-3.5K/mo plus setup), not $4.8K.
 - Show the path to a second wave: GCC (UAE, then Bahrain/Oman/Kuwait), a payments or financing line, and ecosystem add-ons (landing pages, marketing tracking).
-- Investors will ask for a SOM above $10M ARR in 5 years; at ACV $10K that means ~1,000 customers, ~8% of the niche SAM (12.5k firms, ESTIMATE). Plausible only with channel partners.
+- Investors will ask for a SOM above $10M ARR in 5 years; at ACV $10K that means ~1,000 customers, ~8% of the niche SAM (12.5k firms, ESTIMATE; 12,075 since the update of 2026-12-21). Plausible only with channel partners.
 
 ## Update (2026-11-06)
 Egypt is a third operating market alongside KSA and UAE (founder requirement, ADR-0015). Launch order stays KSA, UAE, Egypt; this document's KSA-first analysis is unchanged and Egypt is research needed.

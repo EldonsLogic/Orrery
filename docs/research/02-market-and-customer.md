@@ -23,6 +23,8 @@ Note: ~87% of KSA enterprises are micro (1,138,588 / 1,308,099 = 87.0%, ESTIMATE
 
 ### 1.2 UAE firm counts
 
+Superseded 2026-12-21: see the update below.
+
 | Metric | Figure | Status | Source |
 |---|---|---|---|
 | All companies, end 2025 | >1.4M (250k added in 2025) | SECONDARY | https://www.thenationalnews.com/business/economy/2026/01/06/uae-adds-250000-more-companies-in-2025-as-llc-rules-simplified/ ; https://www.emirates247.com/business/economy-finance/more-than-1-4-million-companies-operating-in-uae-minister-of-economy-2026-01-07-1.743362 |
@@ -34,6 +36,8 @@ Note: ~87% of KSA enterprises are micro (1,138,588 / 1,308,099 = 87.0%, ESTIMATE
 Problem: the UAE total counts licences, including free-zone and dormant/holding shells; no official size split by employees was found. Treat UAE numbers as upper bounds.
 
 ### 1.3 Target definition and arithmetic (all ESTIMATE)
+
+Superseded 2026-12-21: see the update below.
 
 Target = owner-led firms with roughly 10-200 employees (Monsha'at "small, upper half" + "medium").
 
@@ -50,6 +54,8 @@ Target = owner-led firms with roughly 10-200 employees (Monsha'at "small, upper 
 **Combined target firms: ~167k** (109k + 58k). Plausible range 100k-220k.
 
 ### 1.4 TAM / SAM / SOM (ESTIMATE)
+
+Superseded 2026-12-21: see the update below.
 
 Pricing assumption for our product: blended ACV **US$4,800/yr** (US$400/month, e.g. ~15 users plus managed AI-built customisation). Benchmark: Odoo Custom plan list price US$16.40/user/month billed yearly (https://www.odoo.com/pricing-plan, VERIFIED): 15 users x 16.40 x 12 = US$2,952/yr = SAR 11,070 at 3.75 SAR/USD (peg, not re-sourced). Odoo licence is only part of the bill because implementation is separate (section 3), so US$4,800 all-in subscription is a premium positioning that must be justified by replacing partner implementation cost. ACV is a hypothesis, not data.
 
@@ -139,7 +145,7 @@ Organiser: Dubai Chamber of Digital Economy (DCDE). Official terms page (https:/
 
 1. **Pick a niche where the incumbent's cost is partner implementation plus upgrades, not licence.** Odoo licence is ~SAR 11k/yr for 15 users but year-1 all-in is 5-14x that (section 3). A vertical with repeatable workflows lets AI replace partner hours; a one-off bespoke shape does not.
 2. **Lead with compliance timing.** ZATCA Wave 25 (from 1 Feb 2027, >SAR 187,500) and UAE Peppol (2027) create dated, non-discretionary demand; prefer niches with high invoice counts per firm (trading, distribution, contracting) over low-frequency ones.
-3. **Target 15-100 employee firms and avoid the micro tail.** ~87% of KSA enterprises are micro; the 10-200 band is ~109k KSA plus ~51.5k UAE (ESTIMATE, wide error bars). Validate the 60% and 50% assumptions with GASTAT/MoE microdata before sizing a round.
+3. **Target 15-100 employee firms and avoid the micro tail.** (The band is 10 to 200 since 2026-12-21.) ~87% of KSA enterprises are micro; the 10-200 band is ~109k KSA plus ~51.5k UAE (ESTIMATE, wide error bars). Validate the 60% and 50% assumptions with GASTAT/MoE microdata before sizing a round.
 4. **Choose a niche with a trusted referral channel you can reach**: accountants/VAT consultants and trade associations, because partners are the incumbent route and buying evidence is thin. Interview 20-30 buyers per candidate niche before committing; the single biggest evidence gap in this document is buyer behaviour.
 5. **Design for upgrade-safety and Arabic/ZATCA correctness as the product wedge**, since those are the verifiable Odoo grievances. Pair that with a narrow, shippable agent for the Dubai Business AI Agent category (deadline: registration Dec 2026, prototype Jan 2027, Dubai licence needed to collect), using the contest as cheap validation, not as the plan.
 

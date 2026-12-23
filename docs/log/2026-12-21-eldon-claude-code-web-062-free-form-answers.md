@@ -69,7 +69,9 @@ In the local demo an owner can describe the business in their own words. An AI p
 - VAT registration taken as Yes because of a VAT number is now said in the chat (`vat_assumed`), after "I don't know" and after "usual settings", with and without the AI. A plain "we are not registered" takes it back at any later point and counts at once.
 - "yes, is that right" and "yes？" (full-width mark) no longer confirm a list; "yes, that is right" does. "Yes, you sure" does not either.
 - Left as it is, a known Low: the host holds its lock while it waits for the provider.
-- ADR-0139 line 5 says only what happened (the partner accepted the ADR as written at f5cd5637; the later approvals were code reviews), and P1, P5, P7 and P8 follow the code. Both READMEs too. The Arabic of `refused_vat` is replaced.
+- The partner answered on the wording at 0708d729 ("Demo AI rules: A": accept, when the chat says that it took Yes). ADR-0139 records it, says that the condition is met, names what changed after 0708d729, and stays Proposed: Eldon's yes is open.
+- Main at 413588350 is merged in; the one conflict, the ADR index, was resolved with scripts/merge_bookkeeping.py.
+- ADR-0139 line 5 says only what happened, and P1, P5, P7 and P8 follow the code. Both READMEs too. The Arabic of `refused_vat` is replaced.
 - RULES 42 self-review of the diff: the owner's text and the AI's reply stay untrusted; no new route, secret or outside call; failures leave the answer open; the new patterns run on whole short messages and stay fast at 4,000 characters. It does not replace the review by a different model or founder.
 - What leaves for the provider, 0708d729 against this change: 2,691 messages, 12 next questions, no list, a list and a waiting change, AI up and down (193,752 runs, read at the provider client). No run shows a piece with a digit that 0708d729 hid. Newly sent, as intended: a question that used to take the usual setting ("skip?"), and "100" at the staff question.
 - Twelve whole conversations (English and Arabic, AI scripted and down) each end in a draft.

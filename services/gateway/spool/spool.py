@@ -242,6 +242,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._create(active_key_id)
                 self._created = True
             (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
+            try:  # a page field of 0 in the header passes `_under_one_page`, and SQLite reads page 1 from the log (N1)
+                cut = os.stat(self.path).st_size < self._page_bytes
+            except OSError:  # gone or not to be looked at: `_find_main_file` raises as before
+                cut = False
+            if cut:
+                self._stop_writer(STATE_CORRUPT, "file_under_one_page")
+                return
             found = self._find_main_file()
             self._main_file_id = found.st_dev, found.st_ino
             self._check_opened()

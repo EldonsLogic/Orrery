@@ -395,6 +395,26 @@ class FileGoneTests(Case):
                 self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
                 self.assertEqual(os.path.getsize(self.db), size)
 
+    def test_a_start_leaves_a_zeroed_header_and_its_log_alone(self) -> None:
+        """#893 N1: a page field of 0 in the header leaves the floor of `_under_one_page` at 512, and SQLite opens the
+        file from its `-wal`. The page size SQLite then reads stops it as `corrupt` too, and nothing is lost."""
+        for size in (512, 600, 4095):
+            with self.subTest(size=size):
+                self.clear()
+                s = self.start()
+                self.fill_file(s, 2)
+                wal = Path(self.db + "-wal").read_bytes()
+                s.close()
+                Path(self.db + "-wal").write_bytes(wal)  # as after a crash
+                Path(self.db).write_bytes(b"\0" * size)
+                self.assertFalse(_under_one_page(self.db))
+                s = self.start()
+                self.assertEqual((s.state, s.reason), ("corrupt", "file_under_one_page"))
+                self.assertNotIn("main_file_lost", [p[0] for p in s.pages])
+                s.close()
+                self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+                self.assertTrue(Path(self.db).read_bytes() == b"\0" * size)
+
     def test_the_page_size_is_the_files_own(self) -> None:
         """A SQLite that is built with another default must not make a good file look cut."""
         for page in (512, 1024, 65_536):

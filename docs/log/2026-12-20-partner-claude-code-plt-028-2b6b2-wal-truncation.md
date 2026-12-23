@@ -32,3 +32,8 @@ PLT-028 slice 2b-6c: TX5 `apply_ack` with the memory of used ids and keys, after
 - M2: `main_file_lost` pages once, until the file is whole again. Writes go on: Q-927 (5) is corrected and still open.
 - L1: one `stat`, every error is a `SpoolError`. L2: the truncation compares device and inode with the file opened at start; a copy written over the file in place is still not noticed. L3: two tests. L4: `WAL_TRUNCATE_BUSY_TIMEOUT_MS`. Info: a missing `checkpoint` row stops the file in `units_per_tenant`.
 - Files: spool/reads.py, spool.py, constants.py, README.md (18); the slice 2b-6b2 test; Q-926 (6) and Q-927 (5).
+
+## Review round 2 of #893, N1 (fix by Claude Opus 5.5)
+- N1 Low: a main file of 512 to 4,095 zero bytes whose `-wal` holds every page passed the header check (a page field of 0 leaves the floor at 512), and `start` raised `SpoolError` from `_find_main_file`. `_open` now compares the file's size with the page size SQLite reads after it opens the file, and stops it as `corrupt` (`file_under_one_page`). A file that is gone or cannot be looked at at start still raises `SpoolError`, as before; reads and the truncation are unchanged.
+- Test: `test_a_start_leaves_a_zeroed_header_and_its_log_alone` (512, 600 and 4,095 bytes): it failed without the fix (`SpoolError`) and passes with it; the main file and the `-wal` are byte-identical after the refused start, and `main_file_lost` does not page.
+- Files: spool/spool.py; the slice 2b-6b2 test. README 18 now holds as written.

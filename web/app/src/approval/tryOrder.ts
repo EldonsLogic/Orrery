@@ -1,11 +1,14 @@
-// WEB-062: "Try your plan" asks the host who must approve an order of the typed amount. The host reads the plan the owner
-// approved and works out the answer; this file only carries the amount there and checks the shape of what comes back.
+// WEB-062: "Try your plan" asks the host who must approve an order or a discount. The host reads the plan the owner
+// approved and works out the answer; this file only carries the question there and checks the shape of what comes back.
 import { access, type LiveServices } from '../lib/live';
 
 type Names = { en: string; ar: string };
 export type TryStep = { role: Names; hours: number | null; then: Names | null };
-export type TryAnswer = { amount: string; currency: string | null; limit: string | null; steps: ReadonlyArray<TryStep> };
-export const TRY_ERRORS = ['amount', 'not_approved'] as const;
+export const TRY_KINDS = ['sales_order', 'discount', 'purchase_order'] as const;
+export type TryKind = (typeof TRY_KINDS)[number];
+/** `rules` names the lines of the plan that decide; none means that the plan has no rule on this. */
+export type TryAnswer = { kind: TryKind; amount: string; currency: string | null; limit: string | null; steps: ReadonlyArray<TryStep>; rules: ReadonlyArray<Names> };
+export const TRY_ERRORS = ['amount', 'percent', 'not_approved'] as const;
 export type TryError = (typeof TRY_ERRORS)[number] | 'generic';
 
 const names = (v: unknown): v is Names => typeof v === 'object' && v !== null && typeof (v as Names).en === 'string' && typeof (v as Names).ar === 'string';
@@ -15,22 +18,23 @@ const step = (v: unknown): v is TryStep => {
   const s = v as TryStep;
   return names(s.role) && ((s.then === null && s.hours === null) || (names(s.then) && typeof s.hours === 'number'));
 };
-const answer = (v: Record<string, unknown> | null): v is TryAnswer & { ok: true } =>
-  v?.ok === true && typeof v.amount === 'string' && text(v.currency) && text(v.limit) && Array.isArray(v.steps) && v.steps.every(step);
+const answer = (v: Record<string, unknown> | null, kind: TryKind): v is TryAnswer & { ok: true } =>
+  v?.ok === true && v.kind === kind && typeof v.amount === 'string' && text(v.currency) && text(v.limit) && Array.isArray(v.steps) && v.steps.every(step) &&
+  Array.isArray(v.rules) && v.rules.every(names) && (v.rules.length > 0 || v.steps.length === 0);
 
-export async function tryOrder(live: LiveServices, amount: string): Promise<TryAnswer | TryError> {
+export async function tryOrder(live: LiveServices, kind: TryKind, typed: string): Promise<TryAnswer | TryError> {
   try {
     const { headers, credentials } = await access(live);
     const res = await fetch(`${live.url}/v1/discovery/try`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ amount }),
+      body: JSON.stringify(kind === 'discount' ? { kind, percent: typed } : { kind, amount: typed }),
       cache: 'no-store',
       credentials,
       redirect: 'error',
     });
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (res.ok) return answer(body) ? body : 'generic';
+    if (res.ok) return answer(body, kind) ? body : 'generic';
     const code = (body?.error as { code?: unknown } | undefined)?.code;
     return TRY_ERRORS.find((c) => c === code) ?? 'generic';
   } catch {

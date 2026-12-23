@@ -241,7 +241,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
         const plainItems = items.filter((it) => !it.details);
         return (
           <section key={kind} aria-labelledby={`oa-kind-${kind}`} className={styles.group}>
-            <h3 id={`oa-kind-${kind}`} className={styles.subTitle}>
+            <h3 id={`oa-kind-${kind}`} tabIndex={-1} className={styles.subTitle}>
               {kindName(kind)} <span className={styles.count}>{s.counts[kind] ?? items.length}</span>
             </h3>
             {plainItems.length > 0 ? <ul role="list" className={styles.names}>{plainItems.map((it) => <li key={it.id}>{itemTitle(it)}</li>)}</ul> : null}

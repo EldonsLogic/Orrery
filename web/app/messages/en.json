@@ -2106,17 +2106,48 @@
   "ownerApproval": {
     "try": {
       "title": "Try your plan",
-      "intro": "Type the amount of a sales order to see who must approve it. The answer comes from the plan you approved.",
-      "field": "Order amount",
-      "hint": "For example 80,000. The order has no discount.",
+      "intro": "See who must approve an order or a discount. The answer comes from the approved plan.",
+      "kind": {
+        "label": "What to try",
+        "sales_order": "A sales order",
+        "discount": "A discount on a sales order",
+        "purchase_order": "A purchase order"
+      },
+      "field": {
+        "sales_order": "Order amount",
+        "discount": "Discount in percent",
+        "purchase_order": "Purchase order amount"
+      },
+      "hint": {
+        "sales_order": "For example 80,000. The order has no discount.",
+        "discount": "For example 12. The order amount is not counted here.",
+        "purchase_order": "For example 120,000."
+      },
       "submit": "See who approves",
-      "needed": "An order of {amount} waits for approval from:",
-      "free": "An order of {amount} needs no approval.",
+      "needed": {
+        "sales_order": "A sales order of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}",
+        "discount": "A discount of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}",
+        "purchase_order": "A purchase order of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}"
+      },
+      "free": {
+        "sales_order": "A sales order of {amount} needs no approval.",
+        "discount": "A discount of {amount} needs no approval.",
+        "purchase_order": "A purchase order of {amount} needs no approval."
+      },
+      "none": {
+        "sales_order": "Your plan has no approval rule for the amount of a sales order, so nobody has to approve it.",
+        "discount": "Your plan has no approval rule for discounts, so nobody has to approve one.",
+        "purchase_order": "Your plan has no approval rule for purchase orders, so nobody has to approve one."
+      },
       "passes": "If there is no answer in {hours, plural, one {# hour} other {# hours}}, it passes to: {role}.",
       "limit": "Your plan asks for approval above {limit}.",
+      "rule": "The line of your plan that decides this: <link>{rules}</link>.",
+      "assumed": "You did not talk about this in the chat, so the plan uses usual settings:",
+      "change": "To change them, say so in the chat. A changed plan needs a new approval.",
       "notBuilt": "No system has been built yet. This only shows what your approved plan says: no order is created and nobody is asked.",
       "error": {
         "amount": "Type a number above zero, for example 80,000.",
+        "percent": "Type a percent from 0 to 100, for example 12.",
         "not_approved": "This plan is not approved. Reload the page and approve it first.",
         "generic": "That did not work. Wait a few seconds, then try again."
       }

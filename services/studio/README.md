@@ -64,7 +64,7 @@ The chat page opens on the visitor's conversation so far (`GET /v1/demo/conversa
 100 messages come back, at most 40,000 characters in all, with phone numbers and the like hidden; it is stored with the answers
 and deleted with them. A message that names the engine is left out.
 
-After the approval, `POST /v1/discovery/try` (`{"amount": "80,000"}`) says who must approve a sales order of that amount. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space keeps a mark of the approved plan and price, keyed with `DEMO_SECRET`, so any changed answer needs a new approval.
+After the approval, `POST /v1/discovery/try` says who must approve a sales order (`{"kind": "sales_order", "amount": "80,000"}`; the kind may be left out), a discount (`{"kind": "discount", "percent": "12"}`, 0 to 100) or a purchase order (`{"kind": "purchase_order", "amount": "120,000"}`), and which rule of the plan decides it. Any other kind or key is refused. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space keeps a mark of the approved plan and price, keyed with `DEMO_SECRET`, so any changed answer needs a new approval.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
 

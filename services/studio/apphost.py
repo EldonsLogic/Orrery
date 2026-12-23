@@ -227,16 +227,16 @@ class DiscoveryRuntime:
         return world is not None and world.approved()
 
     def try_plan(self, p: Principal, body: dict) -> tuple:
-        """(status, payload). Who must approve an order of the typed amount, only on the plan the owner approved: a
+        """(status, payload). Who must approve an order or a discount, only on the plan the owner approved: a
         changed answer makes another plan, which has to be approved first. Nothing is stored or built."""
         draft = self.draft(p)
         with self._deciding_lock:
             if draft["status"] != "draft" or not self._approved(draft["blueprint"]):
                 return 409, {"error": {"code": "not_approved"}}
-        amount = read_amount(body.get("amount"))
-        if amount is None:
-            return 400, {"error": {"code": "amount"}}
-        return 200, {"ok": True, **try_order(draft["blueprint"], amount)}
+        asked = read_amount(body)
+        if asked.refused:
+            return 400, {"error": {"code": asked.refused}}
+        return 200, {"ok": True, **try_order(draft["blueprint"], asked)}
 
     def review(self, p: Principal) -> dict:
         draft = self.draft(p)

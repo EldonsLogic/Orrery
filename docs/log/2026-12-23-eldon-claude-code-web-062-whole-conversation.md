@@ -49,3 +49,14 @@ Tool and model: claude-code, Opus 5.6. Plan ID: WEB-062. Shared product componen
 - Checks: web tests 1,713, web script tests 273, studio tests 452, lint, types, docs and hygiene. Browser walk with scripted AI in English and Arabic, 375x812 and 1280x800, light and dark: axe found nothing on the chat, approval and approved screens. Keyboard focus is never hidden at 375, 1280 and 640x400 (200% zoom).
 - Seen, outside this task: in the product build axe reports `label-content-name-mismatch` on the workspace switcher.
 - Not checked: a native reader for the new Arabic lines, a screen reader, a real phone, the real host and AI.
+
+## Follow-up: review fixes on the approval page, and a discount and a purchase order in "Try your plan"
+Tool and model: claude-code, Opus 5.6. Plan ID: WEB-062. Shared product components changed; the demo has no copies.
+- After a rejection or a request for changes, the title and the first card say so and what happens next: a change in the chat makes a new version to decide on. Checked on the demo service for both decisions.
+- Before Send: the price summary names lines without a price and how long the price is valid; one sentence says what "assumed" means and one names the parts missing to go live; the list of what is not shown stands above the ticks. One tick names the number of assumed lines. `decide.ts`, the server, the three confirmations and what is sent are unchanged.
+- Links to a part take the focus there, a refused send puts it on the reason, and a tab left open while the plan was decided elsewhere loads the new state. A second owner is no longer told that they approved the plan.
+- The "Ask Seshna" bar on phones has the look of a secondary button on every page of the product. Its edge uses the stronger border token: the thin one falls to 2.7:1 over dark content in light mode.
+- `POST /v1/discovery/try` also takes a discount and a purchase order. `try_plan.py` reads the approved plan's rules; unknown kinds and keys are refused, and an amount alone still means a sales order. The answer names the rule that decides.
+- Why the general manager was named although the visitor said "I'm the owner": the scripted AI of that check returned no approver, so the plan kept its usual one ("Who approves large sales orders", assumed). With that fact the plan holds the owner. The answer now lists the usual settings it rests on.
+- Checks: web tests, web script tests, studio tests, lint, types, docs and hygiene. Browser walk with scripted AI (approve, reject, try) in English and Arabic, 375x812 and 1280x800, light and dark: axe found nothing on five screens in each, no sideways scroll.
+- Not checked: a native reader for the new Arabic lines, a screen reader, a real phone, the real host and AI.

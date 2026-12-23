@@ -96,14 +96,17 @@ def test_no_decision_before_the_owner_enrolled():
 def test_an_order_can_be_tried_only_after_the_approval_and_from_the_app(world):
     srv, idn, clock = world
 
-    def order(**headers):
-        status, _, raw = call(srv, "POST", "/v1/discovery/try", '{"amount": "80000"}', token=TOKEN,
+    def order(body='{"amount": "80000"}', **headers):
+        status, _, raw = call(srv, "POST", "/v1/discovery/try", body, token=TOKEN,
                               headers={"Content-Type": "application/json", **headers})
         return status, json.loads(raw)
     assert order() == (409, {"error": {"code": "not_approved"}})
     assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
     status, got = order()
     assert status == 200 and [s["role"]["en"] for s in got["steps"]] == ["General manager"]
+    status, got = order('{"kind": "purchase_order", "amount": "120,000"}')
+    assert status == 200 and [s["role"]["en"] for s in got["steps"]] == ["General manager", "Owner"]
+    assert order('{"kind": "credit_note", "amount": "5"}') == (400, {"error": {"code": "invalid_request"}})
     assert order(Origin="http://evil.test")[0] == 403
 
 

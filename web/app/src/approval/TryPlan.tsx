@@ -1,66 +1,109 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Button, Card, TextField } from '../ui';
+import { Button, Card, Select, TextField } from '../ui';
+import { joinList, pick } from '../blueprint/format';
+import type { Origins } from '../blueprint/origins';
 import type { LiveServices } from '../lib/live';
-import { tryOrder, type TryAnswer, type TryError } from './tryOrder';
+import { TRY_KINDS, tryOrder, type TryAnswer, type TryError, type TryKind } from './tryOrder';
 import styles from '../components/approval/Approval.module.css';
 
 const isolate = (v: string) => `\u2068${v}\u2069`; // an amount or a name keeps its own direction inside a sentence
+/** The lines of the plan an answer rests on: the limit, and who approves when somebody has to. */
+const LINES = {
+  sales_order: ['q_sales_order_threshold', 'q_sales_approver'], discount: ['q_discount_threshold', 'q_sales_approver'], purchase_order: ['q_po_threshold'],
+} as const;
 
-/** The owner types an order amount and sees who must approve it (WEB-062). Shown only on an approved plan. */
-export function TryPlan({ services }: { services: LiveServices }) {
+/** The owner types an order amount or a discount and sees who must approve it (WEB-062). Shown only on an approved plan. */
+export function TryPlan({ services, origins = null }: { services: LiveServices; origins?: Origins | null }) {
   const t = useTranslations('ownerApproval.try');
+  const to = useTranslations('planOrigins');
   const locale = useLocale();
-  const [amount, setAmount] = useState('');
+  const [kind, setKind] = useState<TryKind>('sales_order');
+  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TryAnswer | TryError | null>(null);
   const name = (n: { en: string; ar: string }) => isolate(locale === 'ar' ? n.ar : n.en);
-  const money = (r: TryAnswer, v: string) => isolate(r.currency ? `${r.currency} ${v}` : v);
+  const amount = (r: TryAnswer, v: string) => isolate(r.kind === 'discount' ? `${v}%` : r.currency ? `${r.currency} ${v}` : v);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
-    setResult(await tryOrder(services, amount));
+    setResult(await tryOrder(services, kind, typed));
     setBusy(false);
   };
+  // The button is off while the host answers and loses the focus: give it back, or go to the number that has to change.
+  const field = useRef<HTMLInputElement>(null);
+  const send = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (result !== null && !busy && lost) (typeof result === 'string' ? field : send).current?.focus();
+  }, [result, busy]);
   const shown = result !== null && typeof result === 'object' ? result : null;
+  const usual = shown && shown.rules.length > 0
+    ? LINES[shown.kind].filter((id) => id !== 'q_sales_approver' || shown.steps.length > 0).flatMap((id) => origins?.rows.filter((r) => r.id === id && r.status === 'assumed') ?? []) : [];
   return (
     <Card as="section" className={styles.next} aria-labelledby="try-plan-title">
       <h2 id="try-plan-title" className={styles.sectionTitle}>{t('title')}</h2>
       <p>{t('intro')}</p>
       <form className={styles.fields} onSubmit={(e) => void submit(e)} noValidate>
+        <Select
+          label={t('kind.label')}
+          disabled={busy}
+          value={kind}
+          onChange={(e) => {
+            setKind(TRY_KINDS.find((k) => k === e.target.value) ?? 'sales_order');
+            setTyped('');
+            setResult(null);
+          }}
+        >
+          {TRY_KINDS.map((k) => <option key={k} value={k}>{t(`kind.${k}`)}</option>)}
+        </Select>
         <TextField
-          label={t('field')}
-          hint={t('hint')}
+          ref={field}
+          label={t(`field.${kind}`)}
+          hint={t(`hint.${kind}`)}
           error={typeof result === 'string' ? t(`error.${result}`) : undefined}
           numeric
           autoComplete="off"
           maxLength={24}
-          value={amount}
+          value={typed}
           onChange={(e) => {
-            setAmount(e.target.value);
-            setResult(null); // an answer never stands beside another amount
+            setTyped(e.target.value);
+            setResult(null); // an answer never stands beside another number
           }}
         />
-        <Button type="submit" loading={busy}>{t('submit')}</Button>
+        <Button ref={send} type="submit" loading={busy}>{t('submit')}</Button>
       </form>
-      <div role="status">
-        {shown ? (
+      <div role="status" className={styles.fields}>
+        {shown && shown.rules.length === 0 ? <p>{t(`none.${shown.kind}`)}</p> : null}
+        {shown && shown.rules.length > 0 ? (
           <>
-            <p>{t(shown.steps.length > 0 ? 'needed' : 'free', { amount: money(shown, shown.amount) })}</p>
+            <p>{shown.steps.length > 0 ? t(`needed.${shown.kind}`, { amount: amount(shown, shown.amount), steps: shown.steps.length }) : t(`free.${shown.kind}`, { amount: amount(shown, shown.amount) })}</p>
             {shown.steps.length > 0 ? (
               <ol className={styles.list}>
                 {shown.steps.map((s, i) => (
                   <li key={i}>
                     <strong>{name(s.role)}</strong>
-                    {s.then && s.hours !== null ? <> {t('passes', { hours: s.hours, role: name(s.then) })}</> : null}
+                    {s.then && s.hours !== null ? <>. {t('passes', { hours: s.hours, role: name(s.then) })}</> : null}
                   </li>
                 ))}
               </ol>
             ) : null}
-            {shown.limit ? <p className={styles.muted}>{t('limit', { limit: money(shown, shown.limit) })}</p> : null}
+            <p className={styles.muted}>
+              {shown.limit ? <>{t('limit', { limit: amount(shown, shown.limit) })} </> : null}
+              {t.rich('rule', { rules: joinList(shown.rules.map(name), locale), link: (c) => <a href="#oa-kind-approval" className={styles.jump}>{c}</a> })}
+            </p>
+            {usual.length > 0 ? (
+              <>
+                <p className={styles.muted}>{t('assumed')}</p>
+                <ul className={styles.list}>
+                  {usual.map((r) => <li key={r.id}>{to(`line.${r.id}` as 'line.q_po_threshold')}: <bdi>{pick(r.value ?? { en: '', ar: '' }, locale, '')}</bdi></li>)}
+                </ul>
+                {origins?.canCorrect ? <p className={styles.muted}>{t('change')}</p> : null}
+              </>
+            ) : null}
           </>
         ) : null}
       </div>

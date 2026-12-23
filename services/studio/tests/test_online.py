@@ -358,6 +358,12 @@ def test_an_order_can_be_tried_only_on_the_plan_this_judge_approved(make):
     assert order(b, "75000").json["steps"] == []
     assert order(b, "lots").status == 400 and b.call("POST", "/v1/discovery/try", {}).status == 400
     assert order(b, 80000).status == 400
+    ask = lambda **body: b.call("POST", "/v1/discovery/try", body)  # noqa: E731
+    got = ask(kind="discount", percent="12")
+    assert got.status == 200 and [s["then"]["en"] for s in got.json["steps"]] == ["Owner"] and got.json["rules"][0]["en"] == "Discount approval"
+    assert [s["role"]["en"] for s in ask(kind="purchase_order", amount="120,000").json["steps"]] == ["General manager", "Owner"]
+    assert ask(kind="discount", percent="101").json == {"error": {"code": "percent"}}
+    assert ask(kind="refund", amount="5").json == ask(amount="5", role="owner").json == {"error": {"code": "invalid_request"}}
     assert order(other).status == 409  # another judge's approval opens nothing here
     assert b.call("POST", "/v1/discovery/try", {"amount": "1"}, HTTP_ORIGIN="https://evil.test").status == 403
     assert Browser(app).call("POST", "/v1/discovery/try", {"amount": "1"}).status == 401

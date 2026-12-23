@@ -98,9 +98,11 @@ class Talk:
             return [words["ai_down"], *(self._answer(s, text, words) if q and short and not waiting else [])]
         for qid in [x for x in r.understood if _unsendable(s.answers[x])]:
             self.iv.reject(s, qid)
+            r.understood.remove(qid)
+            r.dropped += 1
         for qid in [x for x in s.pending if _unsendable([s.pending[x], s.said.get(x)])]:
             self.iv.resolve_contradiction(s, qid, False)
-            r.understood.remove(qid)
+            r.changed = [x for x in r.changed if x != qid]
             r.dropped += 1
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
                                         ("left_out", r.dropped)) if on]
@@ -108,8 +110,11 @@ class Talk:
 
     def _answer(self, s, text: str, words: dict) -> list:
         asked = s.current
-        took = asked in self.iv.answer(s, text).accepted
-        return [] if took or s.current != asked else [words["retry"]]
+        self.iv.answer(s, text)
+        if _unsendable(s.answers.get(asked)):  # not kept: a later change of it would show the old value
+            del s.answers[asked]
+            self.iv.advance(s)
+        return [] if s.current != asked else [words["retry"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
         """What is waiting for a yes, each line with the owner's words, in the order of the questions."""

@@ -574,10 +574,32 @@ def test_a_rename_to_the_engines_name_is_dropped_and_the_space_lives_on(make, mo
     name = "Frap" + "pe House"
     monkeypatch.setattr(sys.modules[__name__], "FACTS", [("q_company_name", name, f"Our company is called {name}")])
     r = b.send(f"Our company is called {name}.")
-    assert r.status == 200 and name.encode() not in r.raw
+    assert r.status == 200 and name.encode() not in r.raw and b"RUN_ERROR" not in r.raw
+    assert online.WORDS["en"]["left_out"][:10].encode() in r.raw
+    assert b.app.store.load(b.app._sid({"HTTP_COOKIE": b.cookie}))[0]["session"]["turns"] == 2  # the turn was saved
     assert b.call("GET", "/v1/demo/session").status == 200
     b.app = make(Provider())
     assert b.call("GET", "/v1/demo/session").status == 200 and b.to_plan()
+
+
+def test_the_engines_name_in_a_first_answer_is_left_out_and_the_question_stays(make, monkeypatch):
+    """N2: a new fact with the name is left out and said so; a plain typed answer is asked again."""
+    b = Browser(make(Provider())).sign_in()
+    b.say("hello")
+    name = "Frap" + "pe House"
+    monkeypatch.setattr(sys.modules[__name__], "FACTS", [("q_company_name", name, f"company called {name}"), FACTS[1]])
+    def told(text):
+        r = b.send(text)
+        assert r.status == 200 and b"RUN_ERROR" not in r.raw and name.encode() not in r.raw
+        session = b.app.store.load(b.app._sid({"HTTP_COOKIE": b.cookie}))[0]["session"]
+        assert "q_company_name" not in session["answers"] and session["current"] == "q_company_name"
+        return r, session
+
+    for text in (name, "Frap\u200bpe House"):
+        told(text)
+    r, session = told(f"We are a company called {name} in Dubai.")
+    assert online.WORDS["en"]["left_out"][:10].encode() in r.raw and "q_country" in session["answers"]
+    assert b.call("GET", "/v1/discovery/draft").status == 200
 
 
 def test_start_again_is_not_undone_by_a_request_that_still_holds_the_old_space(make):

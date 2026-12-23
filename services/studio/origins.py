@@ -112,16 +112,22 @@ def _same(q, answer: dict, value) -> bool:
 def origins(catalog, session, blueprint: dict, held) -> list:
     """One row per line of the plan the interview covers, in the order of the questions."""
     rows = []
+    no_vat = not blueprint["compliance"]["vat"]["registered"]
+    no_einvoices = blueprint["compliance"]["eInvoicing"]["mode"] == "none"
     for q in catalog.questions:
         value, answer = READ[q.id](blueprint), session.answers.get(q.id)
         said = answer is not None and answer["status"] != "default"
-        if not said and q.id in VAT_ONLY and not blueprint["compliance"]["vat"]["registered"]:
+        if not said and q.id in VAT_ONLY and no_vat:
             continue
+        if q.id == "q_einvoice_environment" and no_einvoices and q.id not in held:
+            continue  # the plan has no e-invoicing, so there is no mode to show
         if said:
             status = "said" if q.id not in held and _same(q, answer["values"], value) else "held"
         else:  # no value and no usual setting: nobody has given it yet
             status = "assumed" if q.default is not None else "missing"
         row = {"id": q.id, "status": status, "value": _text(q, value, blueprint)}
+        if status == "held" and q.id in VAT_ONLY and no_vat:
+            row["needs"] = "vat"
         words = answer.get("quote") if said else None
         if words and not _unsendable(words):
             row["quote"] = words

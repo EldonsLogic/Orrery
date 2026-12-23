@@ -2057,6 +2057,7 @@
     "noWords": "You told us this in the chat.",
     "assumed": "Assumed, please confirm",
     "held": "A person needs to add this. The plan does not show it yet.",
+    "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
     "missing": "Not given yet",
     "inPlan": "In the plan now: <v>{value}</v>",
     "countryUsual": "The usual setting for your country",

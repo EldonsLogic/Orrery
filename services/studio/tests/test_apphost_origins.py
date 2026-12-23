@@ -11,7 +11,7 @@ from interview.apply_answers import apply_answers
 from interview.session import MAX_QUOTE, Session
 from services.studio.origins import READ, STATUSES, origins
 from test_apphost import draft, review, say
-from test_apphost_free_text import FACTS, STORY, ai, host, session  # noqa: F401
+from test_apphost_free_text import FACTS, NAME, STORY, ai, host, session  # noqa: F401
 
 CATALOG = load_catalog()
 
@@ -63,6 +63,45 @@ def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811
     say(host, "yes")
     row = rows(host)["q_customer_terms"]
     assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "60", "Make it 60 days")
+
+
+THREE = "We're Al Noor Trading in Dubai with 3 branches"
+BRANCHES = {THREE: (3, "3 branches"), "Actually 5": (5, "Actually 5"), "3 after all": (3, "3 after all"), "7 now": (7, "7 now")}
+
+
+@pytest.mark.parametrize("typed,value,quote", [
+    ((THREE, "yes", "Actually 5", "3 after all"), "3", "3 after all"),
+    ((THREE, "Actually 5", "3 after all", "yes"), "3", "3 after all"),
+    ((THREE, "yes", "Actually 5", "no"), "3", "3 branches"),
+    ((THREE, "yes", "Actually 5", "yes"), "5", "Actually 5"),
+    ((THREE, "yes", "Actually 5", "7 now", "yes"), "7", "7 now"),
+    ((THREE, "yes", "Actually 5", "3 after all", "7 now", "no"), "3", "3 after all")])
+def test_a_corrected_answer_shows_the_words_that_go_with_the_stored_value(host, ai, typed, value, quote):  # noqa: F811
+    say(host, "hello")
+    for text, (n, words) in BRANCHES.items():
+        ai.on(text, [*([NAME, FACTS[1]] if text == THREE else []), ("q_branches", {"branches": n}, words)])
+    for text in (*typed, "usual settings"):
+        say(host, text)
+    row = rows(host)["q_branches"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", value, quote)
+    assert session(host).pending == session(host).said == {}
+
+
+def test_a_typed_correction_shows_its_own_words_too():
+    iv = Interviewer(CATALOG)
+    s = iv.start("s", "en")
+    for text in ("3", "5", "3 after all"):
+        iv.answer(s, text, "q_branches")
+    assert (s.answers["q_branches"]["values"], s.answers["q_branches"]["quote"]) == ({"branches": 3}, "3 after all")
+    assert s.pending == s.said == {}
+
+
+def test_the_words_of_an_answer_are_kept_on_one_line():
+    """The chat lists them in a bullet, and the plan in one line."""
+    iv = Interviewer(CATALOG)
+    s = iv.start("s", "en")
+    iv.answer(s, "we have\n  4 branches", "q_branches", sure=False)
+    assert (s.answers["q_branches"]["status"], s.answers["q_branches"]["quote"]) == ("proposed", "we have 4 branches")
 
 
 def test_the_engine_name_in_the_owners_words_is_left_out(host):  # noqa: F811
@@ -140,3 +179,62 @@ def test_one_question_at_a_time_keeps_the_typed_answer_and_a_long_one_shows_its_
     q = CATALOG.get("q_quotes")
     iv.propose(s, q, {"q_quotes": True}, "y" * 400)
     assert len(s.answers["q_quotes"]["quote"]) == MAX_QUOTE and s.answers["q_quotes"]["quote"].endswith("…")
+
+
+# the usual setting of these names a rule of the template or the country pack, not a value
+RULES = {"q_currency", "q_warehouses", "q_roles", "q_branch_manager_scope", "q_vat_filing", "q_hijri_display"}
+USUAL = {q.id: q.default for q in CATALOG.questions if q.default is not None and q.id not in RULES}
+
+
+def built(answers, usual=True, held=()):
+    """(plan, its lines) as the host builds them; the questions not in `answers` take the usual setting or stay open."""
+    runtime = apphost.DiscoveryRuntime()
+    s = Session("s")
+    for qid, values in answers.items():
+        s.answers[qid] = {"values": values, "source": "owner", "status": "confirmed", "quote": "my words"}
+    if usual:
+        runtime.interviewer.use_defaults(s)
+    else:
+        s.state = "complete"
+    blueprint, _refused, error, kept = runtime._build(s)
+    assert blueprint and kept == held, error
+    return blueprint, {r["id"]: r for r in origins(CATALOG, s, blueprint, kept)}
+
+
+@pytest.mark.parametrize("usual", [True, False], ids=["usual settings", "no answer"])
+@pytest.mark.parametrize("registered", [True, False])
+def test_the_draft_gets_every_usual_setting_of_the_interview(registered, usual):
+    own = {k: COMPANY[k] for k in ("q_company_name", "q_country", *(("q_vat_registered", "q_vat_number") if registered else ()))}
+    blueprint, lines = built(own, usual)
+    checked = {q: v for q, v in USUAL.items() if q not in own
+               and (registered or q not in ("q_prices_include_vat", "q_einvoice_environment"))}
+    assert {q: READ[q](blueprint) for q in checked} == checked
+    assert lines["q_reorder_levels"] == {"id": "q_reorder_levels", "status": "assumed", "value": {"en": "No", "ar": "لا"}}
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_reorder_levels_follow_the_owners_answer(wanted):
+    own = {k: COMPANY[k] for k in ("q_company_name", "q_country")}
+    blueprint, lines = built({**own, "q_reorder_levels": {"q_reorder_levels": wanted}})
+    assert READ["q_reorder_levels"](blueprint) is wanted
+    assert (lines["q_reorder_levels"]["status"], lines["q_reorder_levels"]["value"]["en"]) == ("said", "Yes" if wanted else "No")
+
+
+@pytest.mark.parametrize("country", ["sa", "ae", "eg", "qa"])
+def test_a_plan_without_e_invoicing_has_no_line_for_its_mode(country):
+    own = {"q_company_name": COMPANY["q_company_name"], "q_country": {"country": country}}
+    qid = "q_einvoice_environment"
+    blueprint, lines = built(own)
+    assert blueprint["compliance"]["eInvoicing"] == {"mode": "none"} and qid not in lines
+    assert qid not in built({**own, qid: {qid: "sandbox"}})[1]  # the usual setting: nothing for a person to do
+    _, lines = built({**own, qid: {qid: "production"}}, held=(qid,))  # the chat names it for a person, and so does the list
+    assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words"}
+
+
+def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
+    own = {"q_company_name": COMPANY["q_company_name"], "q_country": {"country": "sa"}}
+    said_vat = {"q_prices_include_vat": {"q_prices_include_vat": True}, "q_vat_filing": {"q_vat_filing": "quarterly"}}
+    _, lines = built({**own, **said_vat}, held=tuple(said_vat))
+    for qid in said_vat:
+        assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words", "needs": "vat"}
+    assert not any("needs" in r for q, r in lines.items() if q not in said_vat)

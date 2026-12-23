@@ -45,7 +45,7 @@ export function PlanOrigins({ origins, deciding = false }: { origins: Origins | 
                     {status === 'missing' ? <p className={styles.muted}>{t('missing')}</p> : null}
                     {status === 'held' ? (
                       <p className={styles.muted}>
-                        {t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
+                        {r.needs === 'vat' ? t('needsVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
                       </p>
                     ) : null}
                   </div>

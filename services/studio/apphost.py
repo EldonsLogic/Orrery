@@ -37,7 +37,7 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
-from interview.apply_answers import apply_answers  # noqa: E402
+from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -173,15 +173,15 @@ class DiscoveryRuntime:
         except InstantiationError as exc:
             question = self._question_for(str(exc), session)
             return None, question, str(exc) if question else "", ()
-        # defaults are left out: the template already holds them
-        result = apply_answers(blueprint, {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]})
-        blueprint = result.blueprint
+        said = {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]}
+        result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
+        blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
         if ENGINE_NAME.search(text) or any("\ud800" <= ch <= "\udfff" for ch in text):
             return None, "q_company_name", "", ()
-        return blueprint, None, "", result.held
+        return blueprint, None, "", held
 
     def _question_for(self, error: str, session):
         """The question to ask again for an instantiator error, or None. A VAT number without VAT registration: the

@@ -24,6 +24,7 @@ const origins: Origins = {
     { id: 'q_roles', status: 'held', value: both('Owner / Accountant'), quote: 'we also have a driver' },
     { id: 'q_cr_number', status: 'missing', value: null },
     { id: 'q_country', status: 'said', value: { en: 'Egypt', ar: 'مصر' } },
+    { id: 'q_vat_filing', status: 'held', value: null, quote: 'we file every quarter', needs: 'vat' },
   ],
 };
 let root: Root | null = null;
@@ -58,7 +59,14 @@ describe('where each line came from', () => {
     expect(line(el, T.line.q_roles)).toContain('In the plan now: Owner / Accountant');
     expect(line(el, T.line.q_roles)).toContain(T.held);
     expect(line(el, T.line.q_cr_number)).toContain(T.missing);
-    expect([...el.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([`${T.group.said} 2`, `${T.group.held} 1`, `${T.group.assumed} 2`, `${T.group.missing} 1`]);
+    expect([...el.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([`${T.group.said} 2`, `${T.group.held} 2`, `${T.group.assumed} 2`, `${T.group.missing} 1`]);
+  });
+  it.each(['en', 'ar'] as const)('says that a VAT answer is only for a registered company (%s)', async (locale) => {
+    const words = messages[locale].planOrigins;
+    const text = line(await mount(<PlanOrigins origins={origins} />, locale), words.line.q_vat_filing);
+    expect(text).toContain('we file every quarter');
+    expect(text).toContain(words.needsVat);
+    expect(text).not.toContain(words.held);
   });
   it('speaks Arabic and keeps the quote in its own direction', async () => {
     const el = await mount(<PlanOrigins origins={origins} />, 'ar');
@@ -69,7 +77,7 @@ describe('where each line came from', () => {
     const el = await mount(<PlanOrigins origins={{ ...origins, canCorrect: false }} />);
     expect(el.textContent).not.toContain(T.correct);
   });
-  it.each([undefined, null, {}, [{ id: 'q_country', status: 'sure', value: null }], [{ id: 1, status: 'said', value: null }], [{ id: 'q', status: 'said', value: 'x' }]])(
+  it.each([undefined, null, {}, [{ id: 'q_country', status: 'sure', value: null }], [{ id: 1, status: 'said', value: null }], [{ id: 'q', status: 'said', value: 'x' }], [{ id: 'q', status: 'held', value: null, needs: 'x' }]])(
     'refuses a malformed list whole (%j) and says so', async (rows) => {
       expect(parseOrigins({ origins: rows })).toBeNull();
       const el = await mount(<PlanOrigins origins={null} />);

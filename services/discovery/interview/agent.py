@@ -19,7 +19,8 @@ class InterviewError(ValueError):
 
 
 def _cut(words: str) -> str:
-    """The owner's words kept beside an answer; an ellipsis shows where a long message was cut."""
+    """The owner's words kept beside an answer, on one line; an ellipsis shows where a long message was cut."""
+    words = " ".join(words.split())
     return words if len(words) <= MAX_QUOTE else words[:MAX_QUOTE - 1] + "…"
 
 
@@ -255,9 +256,10 @@ class Interviewer:
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
-            if source == "owner":
-                s.pending.pop(q.id, None)  # the owner went back to the confirmed value
+            if source == "owner" and s.pending.pop(q.id, None) is not None:  # the owner went back to the confirmed value
                 s.said.pop(q.id, None)
+                if quote:
+                    old["quote"] = _cut(quote)
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **({"quote": _cut(quote)} if quote else {})}

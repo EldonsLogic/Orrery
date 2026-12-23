@@ -109,8 +109,9 @@ class ReconcileMissingTests(Tx11Case):
                 self.events.clear()
                 self.nothing_written(s, operator=operator)
                 self.assertEqual(self.events, [("reconcile_missing", {
+                    # README condition 16: only a staff subject of the contract is passed on ("" and 7 are not)
                     "operator": operator.operator_id if isinstance(getattr(operator, "operator_id", None), str)
-                    else "-malformed-", "audit_ids": ("lost1",), "reference": "INC-1",
+                    and operator.operator_id else "-malformed-", "audit_ids": ("lost1",), "reference": "INC-1",
                     "result": "refused", "detail": why, "instance_id": INSTANCE, "stream": "tenant", "ts": TS})])
         self.events.clear()
         self.call(s, "lost1")
@@ -355,6 +356,7 @@ def _child(directory: str, point: str) -> None:
             os.kill(os.getpid(), signal.SIGKILL)
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
+    base.issue_on_use().start()
     with base.roomy_volume():
         SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=base.FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS,

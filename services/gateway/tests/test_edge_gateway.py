@@ -416,12 +416,14 @@ class ResponseFilterTests(unittest.TestCase):
 
 class SessionTests(unittest.TestCase):
     def test_engine_sid_is_never_exposed_as_our_session(self):
-        for cookie in ("sid=abcDEF123; Max-Age=3600; Path=/; HttpOnly", "SID=abc", "sid=abc; Expires=Fri, 01 Jan 2100 00:00:00 GMT"):
+        # The value is made of I, L, O and U only: Crockford base32, the alphabet of the random `audit_id`, has none of
+        # them, so the id in the answer can never contain it (it once contained "abc", CI 2026-12-23).
+        for cookie in ("sid=UILOuilo123; Max-Age=3600; Path=/; HttpOnly", "SID=uilo", "sid=uilo; Expires=Fri, 01 Jan 2100 00:00:00 GMT"):
             with self.subTest(cookie):
                 gw, _ = make_gateway(lambda r, c=cookie: ok_json({"ok": True}, [("Set-Cookie", c)]))
                 resp = gw.handle(request())
                 self.assertEqual((resp.status, json.loads(resp.body)["error"]["code"]), (500, "internal_error"))
-                self.assertNotIn("abc", blob(resp))
+                self.assertNotIn("uilo", blob(resp))
                 self.assertNotIn("set-cookie", blob(resp))
 
     def test_engine_logout_and_guest_cookies(self):

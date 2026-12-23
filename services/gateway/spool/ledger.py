@@ -77,6 +77,7 @@ class Ledger:
         self.sources: Counter[tuple[str, str]] = Counter()  # S counts not yet written, by (tenant, source digest)
         self.stop_reasons: set[str] = set()  # 4.8
         self.reconciled: set[str] = set()  # audit_ids with a `reconcile` record
+        self.issued: set[str] = set()  # Q-925 (a): ids issued in this run and not used yet
         self.unwritten_markers: dict[str, str] = {}  # suffix: reason
         self._undo: list[Callable[[], Any]] = []
         self._settle: list[Callable[[], Any]] = []
@@ -116,6 +117,17 @@ class Ledger:
         self.refused[(tenant_id, path, reason)] += 1
         if source is not None and ((tenant_id, source) in self.sources or len(self.sources) < SECURITY_SOURCE_TABLE):
             self.sources[(tenant_id, source)] += 1
+
+    def check_issued(self, audit_id: str) -> None:
+        """Q-925 (a): only an id that this file issued in this run and that is not used yet."""
+        if audit_id not in self.issued:
+            raise RecordRefused("audit_id was not issued by this spool file in this run, or is used already")
+
+    def spend(self, audit_id: str) -> None:
+        """Q-925 (a), inside a transaction: the id is used once it commits; a rollback gives it back."""
+        self.check_issued(audit_id)
+        self.issued.discard(audit_id)
+        self._undo.append(lambda: self.issued.add(audit_id))
 
     def claim(self, audit_id: str, tenant_id: str, path: str) -> str | None:
         """5.4: take one of the tenant's 8 places, or return the refusal reason. A place is freed by the outcome."""

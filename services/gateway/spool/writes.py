@@ -31,8 +31,14 @@ class SliceTwoWrites:
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
+        with self._ledger.mutex:  # after `begin_read`, which spent the id (Q-925 (a))
+            begun = self._ledger.in_flight.get(audit_id) == (tenant_id, "T")
+        if not begun:
+            self._check_issued(audit_id)
 
         def tx3(conn: sqlite3.Connection) -> int:
+            if not begun:
+                self._spend(audit_id)
             self._admit(conn, "T", tenant_id, audit_id)
             self._audit_id_unused(conn, audit_id)
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
@@ -81,6 +87,7 @@ class SliceTwoWrites:
         if not isinstance(code, str) or code not in SECURITY_REFUSALS:
             raise RecordRefused(f"{code!r} is not in SECURITY_REFUSALS")
         self._check_ids(audit_id, tenant_id)
+        self._check_issued(audit_id)
         record = rows.security_fields(fields, verified=self.stream == "tenant")
         record["error_code"] = code
 
@@ -89,6 +96,7 @@ class SliceTwoWrites:
         self._reserve_security(tenant_id, source)
 
         def tx12(conn: sqlite3.Connection) -> int:
+            self._spend(audit_id)
             self._admit(conn, "S", tenant_id, audit_id, source)
             self._ledger.on_commit(lambda: committed.append(True))
             self._audit_id_unused(conn, audit_id)
@@ -129,6 +137,7 @@ class SliceTwoWrites:
             self._ring.install(new_key_id, pair)  # safe: no row of this file is under new_key_id
             installed = True
             seq = self._append(conn, "key_rotation", None, "", "band", {KEY_ROTATION_NEW_KEY_FIELD: new_key_id})
+            conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (new_key_id,))  # Q-925 (a)
             conn.execute("UPDATE checkpoint SET active_key_id = ? WHERE one = 1", (new_key_id,))
             self._ledger.on_commit(lambda: setattr(self, "_source_key", pair[1]))
             return seq
@@ -141,7 +150,7 @@ class SliceTwoWrites:
             raise
 
     def key_id_used(self, key_id: str) -> bool:
-        """True if `key_id` is the active key or any retained row of this file is under it."""
+        """True if `key_id` is the active key, or was ever active in this file (`used_keys`, Q-925 (a))."""
         with self._writer_lock:
             if self._conn is None:
                 raise SpoolNotServing(self.state)
@@ -149,11 +158,12 @@ class SliceTwoWrites:
 
     @staticmethod
     def _key_used(conn: sqlite3.Connection, key_id: str) -> bool:
-        # Retained rows only: every key ever active has at least its own key_rotation record under it, so this holds
-        # while nothing is pruned (pruning is a later slice and must keep this refusal).
+        """Q-925, option (a): `used_keys` holds every key id that was ever active in this file and is never pruned, so a
+        key id stays refused after TX5 has deleted its last row, also after a restart. The rows are searched too: step 4
+        refuses a file whose rows name a key that `used_keys` lacks, so they only back the table up."""
         return conn.execute(
-            "SELECT 1 FROM records WHERE key_id = ? UNION ALL SELECT 1 FROM open_intents WHERE key_id = ? LIMIT 1",
-            (key_id, key_id),
+            "SELECT 1 FROM used_keys WHERE key_id = ? UNION ALL SELECT 1 FROM records WHERE key_id = ? "
+            "UNION ALL SELECT 1 FROM open_intents WHERE key_id = ? LIMIT 1", (key_id, key_id, key_id),
         ).fetchone() is not None
 
     def active_key_id(self) -> str:

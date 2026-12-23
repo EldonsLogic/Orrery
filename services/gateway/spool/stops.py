@@ -43,11 +43,22 @@ class WriteStops:
 
     def stop_write_through(self, reason: str) -> None:
         """6.5: W, T and new reads are refused from here on, also after a restart: the marker is durable before this
-        returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s."""
+        returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s.
+
+        The own-file rule of `fail_closed`: raises, with no marker, if the file is not this writer's: closed, fenced,
+        or `corrupt` only because it names another instance or stream (which also pages), because the marker would
+        stop that file's owner. A file of this writer's that has already stopped gets the marker too."""
         if reason not in STOP_REASONS:
             raise ValueError(f"{reason!r} is not a reason with a marker")
         with self._writer_lock:
-            self._hold_stop(reason)
+            if self._lock_fd is None or self.state == STATE_FENCED:
+                raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+            of_another = self.state == STATE_CORRUPT and self.reason == OWNER_DIFFERS
+            if not of_another:
+                self._hold_stop(reason)
+        if of_another:
+            self._page("stop_write_through_refused", f"{self.stream}: {reason}: the file is another writer's")
+            raise SpoolNotServing(f"{self.stream}: the file is another writer's, so it gets no marker")
         self._page("write_through_stopped", f"{self.stream}: {reason}")
 
     def fail_closed(self, reason: str) -> None:

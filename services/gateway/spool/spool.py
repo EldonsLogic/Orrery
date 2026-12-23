@@ -6,7 +6,8 @@ and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
 (`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls and the WAL
-truncation (`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge
+truncation (`reads.py`); slice 2b-6c adds TX5 (`prune.py`) and the ids that the spool issues itself (Q-925, option (a)).
+Not built: TX10, the late file and a real store. This module is not wired into the edge
 gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
@@ -46,6 +47,7 @@ from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
 from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
+from .prune import Pruning
 from .stops import WriteStops
 from .store import AuditStore, StoreComparison
 from .writes import SliceTwoWrites
@@ -80,7 +82,7 @@ def _under_one_page(path: str) -> bool:
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                ReadCalls, SliceTwoWrites):
+                ReadCalls, Pruning, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -122,6 +124,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
+        self.receipt_rejected_total = 0  # 6.3: `rejected` and `conflict` receipts applied by TX5; under the mutex
 
     # ------------------------------------------------------------------ start
     @classmethod
@@ -291,6 +294,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 "prune_receipt_version, active_key_id) VALUES (1, 0, ?, 0, ?, 0, ?)",
                 (CHAIN_ZERO, CHAIN_ZERO, active_key_id),
             )
+            conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (active_key_id,))  # Q-925 (a)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -391,6 +395,33 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             "reason": UNKNOWN_AFTER_RESTART,
         }
 
+    # ------------------------------------------------------------------ audit ids (Q-925, option (a))
+    def issue_audit_id(self) -> str:
+        """Q-925, option (a) (both founders 2026-12-20): a new `audit_id` for one request. TX1, `begin_read`, TX3
+        (without `begin_read`), TX12 and path R accept only an id that this file issued in this run and that is not used
+        yet. It is used once its record commits (TX1, TX3, TX12), is buffered (path R) or holds a place (`begin_read`);
+        a call refused with nothing written leaves it unused. Nothing issued is kept across a restart, so no id of an
+        earlier run is accepted again, pruned or not. An id that is issued and never used stays in memory until the
+        process ends: `issued_unused()` counts them, and the spec sets no bound."""
+        audit_id = uuid.uuid4().hex
+        with self._ledger.mutex:
+            self._ledger.issued.add(audit_id)
+        return audit_id
+
+    def issued_unused(self) -> int:
+        """Q-925 (a): ids issued in this run and not used yet (a metric; the spec sets no bound)."""
+        with self._ledger.mutex:
+            return len(self._ledger.issued)
+
+    def _check_issued(self, audit_id: str) -> None:
+        """Q-925 (a), before any work: refuses an id that this file did not issue in this run, or that is used."""
+        with self._ledger.mutex:
+            self._ledger.check_issued(audit_id)
+
+    def _spend(self, audit_id: str) -> None:
+        with self._ledger.mutex:
+            self._ledger.spend(audit_id)
+
     # ------------------------------------------------------------------ writes
     def write_intent(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any]) -> int:
         """TX1: commit the write-through intent and its open row before the handler. Returns its `seq`.
@@ -399,9 +430,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         `audit_unavailable` and the handler is never called.
         """
         self._check_ids(audit_id, tenant_id)  # preauth is refused below, after these checks
+        self._check_issued(audit_id)
         extra = rows.intent_fields(fields)
 
         def tx1(conn: sqlite3.Connection) -> int:
+            self._spend(audit_id)  # Q-925 (a); given back if this rolls back
             self._admit(conn, "W", tenant_id, audit_id)
             self._audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
             head_seq, head_chain, key_id = self._head(conn)

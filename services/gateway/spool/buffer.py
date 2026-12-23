@@ -45,6 +45,8 @@ class BufferWrites:
         self._check_ids(audit_id, tenant_id)
         ledger = self._ledger
         try:
+            if not self._held_by_read(audit_id, tenant_id):  # a denial after `begin_read` keeps the request's id
+                self._check_issued(audit_id)  # Q-925 (a); counted below like every other failure after the id checks
             record = rows.ordinary_fields(fields, outcome, verified=self.stream == "tenant")
             # Encoded now with the widest `seq` and key id: one record TX9 cannot write would hold back all the others.
             spool_fields = self._spool_fields(
@@ -59,7 +61,9 @@ class BufferWrites:
         with ledger.mutex:
             state = self.state
             if state == STATE_SERVING:
-                if audit_id in ledger.buffer_ids or ledger.in_flight.get(audit_id, ("", ""))[1] == "W":
+                held = ledger.in_flight.get(audit_id) == (tenant_id, "T")
+                if not (held or audit_id in ledger.issued) or audit_id in ledger.buffer_ids \
+                        or ledger.in_flight.get(audit_id, ("", ""))[1] == "W":
                     ledger.refused[(tenant_id, "R", "record_refused")] += 1
                     raise RecordRefused(f"audit_id {audit_id!r} is already in use")
                 if self._stopping:  # set under this mutex before the last flush, so nothing is enqueued after it
@@ -69,6 +73,7 @@ class BufferWrites:
             else:
                 reason = "key_missing" if state == STATE_KEY_MISSING else "not_serving"
             if reason is None:
+                ledger.issued.discard(audit_id)  # Q-925 (a): used once it is buffered
                 ledger.enqueue(Buffered(audit_id, tenant_id, spool_fields["ts"], record))
                 if len(ledger.buffer) >= FLUSH_BATCH_RECORDS:
                     ledger.mutex.notify_all()
@@ -77,6 +82,10 @@ class BufferWrites:
         if reason == "not_serving" and self.stream == "tenant":
             raise SpoolNotServing(f"tenant spool is {state}")
         return False
+
+    def _held_by_read(self, audit_id: str, tenant_id: str) -> bool:
+        with self._ledger.mutex:
+            return self._ledger.in_flight.get(audit_id) == (tenant_id, "T")
 
     def buffered_units(self) -> dict[str, int]:
         """6.6: buffered records per tenant."""
@@ -221,12 +230,16 @@ class BufferWrites:
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
+        self._check_issued(audit_id)  # Q-925 (a): used once it holds a place, and TX3 then takes it
         with self._ledger.mutex:
+            self._ledger.check_issued(audit_id)  # again: another call may have used it meanwhile
             if self.state != STATE_SERVING:
                 raise SpoolNotServing(f"tenant spool is {self.state}")
             reason = "write_through_stopped" if self._ledger.stop_reasons else \
                 self._ledger.claim(audit_id, tenant_id, "T")
-            if reason is not None:
+            if reason is None:
+                self._ledger.issued.discard(audit_id)
+            else:
                 self._ledger.refused[(tenant_id, "T", reason)] += 1
                 raise AdmissionRefused("T", reason)
 

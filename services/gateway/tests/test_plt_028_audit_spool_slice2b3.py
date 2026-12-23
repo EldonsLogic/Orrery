@@ -200,6 +200,7 @@ class BucketTests(Case):
             s.write_security_refusal("used", "t1", CODE, {"token_id": "tok"})
         self.assert_mirror(s)
         self.refuse(s)
+        self.refuse(s)  # Q-925 (a): the id above was refused before the buckets, so it took no token
         self.over(s, "source_rate")
         self.assert_mirror(s)
         with mock.patch.object(s, "_call_hook", side_effect=lambda p: 1 / 0 if p == "tx12.after_commit" else None):
@@ -906,6 +907,7 @@ def _child(directory: str, point: str) -> None:
             os.kill(os.getpid(), signal.SIGKILL)
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
+    base.issue_on_use().start()
     with base.roomy_volume():
         s = SpoolFile.start(directory, stream="tenant", instance_id=base.INSTANCE, keys=base.FakeKeys(),
                             environment="test", test_hook=hook, clock=lambda: TS)

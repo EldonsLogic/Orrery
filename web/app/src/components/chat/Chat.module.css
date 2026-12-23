@@ -561,7 +561,8 @@
   scrollbar-width: none;
 }
 
-.modes[aria-disabled='true'] {
+/* The names fade, not the group: opacity on the group would fade the focused radio's ring too. */
+.modes[aria-disabled='true'] .modeOption > span {
   opacity: 0.6;
 }
 

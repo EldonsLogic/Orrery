@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // WEB-006, WEB-025: the HTTP adapters and the flag that selects them over the fixtures.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, type ReactElement } from 'react';
+import { act, useState, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import ReportsPage from '../app/(app)/reports/page';
@@ -14,8 +14,9 @@ import { departmentMessages } from '../departments/messages';
 import { messages } from '../i18n';
 import { createHttpReportsPort } from '../reports/httpPort';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
+import { figureText } from '../reports/format';
 import { reportMessages } from '../reports/messages';
-import { ListRefused, recentPeriods } from './liveData';
+import { ListRefused, recentPeriods, useCooldown } from './liveData';
 import type { DepartmentsPort, HomeAnswer } from '../departments/types';
 import type { ReportsPort } from '../reports/types';
 import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
@@ -182,6 +183,36 @@ describe('retry button after a rate limit', () => {
   });
 });
 
+it('a last tick of the old wait does not bring it back after the wait ends early', async () => {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const real = globalThis.setInterval;
+  let oldTick = () => {};
+  const timers = vi.spyOn(globalThis, 'setInterval').mockImplementation(((f: () => void, ms: number) => { oldTick = f; return real(f, ms); }) as never);
+  let end = () => {};
+  const Probe = () => {
+    const [seconds, setSeconds] = useState<number | undefined>(5);
+    end = () => setSeconds(undefined);
+    return <p>{useCooldown(seconds)}</p>;
+  };
+  const box = document.createElement('div');
+  const r = createRoot(box);
+  await act(async () => r.render(<Probe />));
+  env.IS_REACT_ACT_ENVIRONMENT = false; // act() would run the effects before the tick
+  try {
+    await new Promise<void>((done) => {
+      const seen = new MutationObserver(() => { seen.disconnect(); oldTick(); done(); });
+      seen.observe(box, { childList: true, subtree: true, characterData: true });
+      end();
+    });
+    await new Promise((ok) => setTimeout(ok, 20));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    timers.mockRestore();
+  }
+  expect(box.textContent).toBe('0');
+  await act(async () => r.unmount());
+});
+
 describe('departments over HTTP', () => {
   const sales = fixtureHomes.find((h) => h.id === 'sales')!;
   it('reads the list and one home', async () => {
@@ -202,6 +233,21 @@ describe('departments over HTTP', () => {
   it('turns a request that never answers into the network error', async () => {
     const fetch = vi.fn((_u: unknown, init?: RequestInit) => new Promise<Response>((_, no) => init!.signal!.addEventListener('abort', () => no(new Error('aborted')))));
     expect(await createHttpDepartmentsPort({ fetch, timeoutMs: 5 }).home('sales')).toEqual({ ok: false, code: 'network' });
+  });
+});
+
+describe('money decimals', () => {
+  const run = async (value: string) => {
+    const result = await goodResult();
+    const row = { ...result.rows.find((r) => r.unit === 'money')!, value };
+    return createHttpReportsPort({ fetch: reply({ ...result, rows: [row] }) }).run('monthly_sales', params);
+  };
+  it.each(['12.50', '12.1234', '12.12345', '-12.123456'])('accepts %s and shows every digit', async (value) => {
+    expect(await run(value)).toMatchObject({ ok: true, result: { rows: [{ value }] } });
+    expect(figureText(value, 'en', 'latn')).toBe(value);
+  });
+  it('refuses a seventh decimal', async () => {
+    expect(await run('12.1234567')).toEqual({ ok: false, code: 'other' });
   });
 });
 

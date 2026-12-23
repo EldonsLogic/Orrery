@@ -43,3 +43,25 @@ Unknown.
 
 ## Next step
 BPL-017: open the PR when a slot is free, with the two stale texts fixed in it; then the review by a different model and the line-by-line human review.
+
+## Fix round 1 (2026-12-23)
+Independent review by claude-sonnet-5-6 at 5f364a3a1: FIX NEEDED (2 Medium, 4 Low). Fixed by claude-opus-5-6, tests first: 55 cases failed before the change, all pass after. 18 new guards were removed one at a time; each removal failed a test.
+- **M1, weak sealing key.** `component_request/pipeline.py` `_key_ring`: building the store is a `ValueError` for a key that is not bytes of 32 or more (also one that is not active, or that a ring entry of the same id replaces), an empty or non-text key id, an empty or malformed ring, and a `key_id` that names no key. New `tests/component_request/test_weak_keys.py`; short keys in the tests, one in `services/discovery`, are now 32 bytes or more. Nothing outside tests builds this store today, so no running host changes.
+- **M2, approved but not draftable.** `factory/README.md` says which approved records the drafter refuses and that approval is final. Three cases through the real pipeline pin it. BPL-016 is unchanged.
+- **L3.** `services/blueprint/README.md` and ADR-0065 (Proposed) describe drafting from a record.
+- **L4.** The field-order test now fails if the block or the hash loses its sorting.
+- **L5.** Promotion records carry `record_id` and `approved_record`.
+- **L6.** `record_id` is set before anything can refuse, so a staff refusal or a broken principal names the record.
+- **`factory/codegen/generate.py`.** Only its own tests import it, so nothing real can reach it. `factory/README.md` says so and lists the checks it lacks. Code unchanged.
+
+### Security self-review of this round
+- **Key strength.** Length and type are checked, not randomness: 32 equal bytes pass. The key service must create the key.
+- **Messages.** The errors name the rule and never a key or its length; tests check this.
+- **No key at all** still builds a store, as before. It cannot approve, and the drafter trusts nothing from it. "The service must not start without a key" (Q-428) belongs to the host, which does not exist yet.
+- **Audit.** `record_id` is copied only when it fully matches the id pattern, also for a caller who is not staff. The record is still not read for them.
+- **Promotion** copies the approval from the trusted `drafted` audit record, never from `draft.json`, which must equal it.
+
+### Open after this round
+- Closed above: the empty master key and the two stale texts listed under Open and Next step.
+- **Founder decision (review M2):** should BPL-016 run the drafter's word lists before approval, so a human is not asked to approve what cannot be drafted?
+- `component_request/README.md` does not state the 32-byte rule (outside this task's paths).

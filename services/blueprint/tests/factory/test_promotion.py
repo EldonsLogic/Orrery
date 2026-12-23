@@ -149,6 +149,9 @@ def test_promotion_succeeds_and_is_audited(made, tmp_path):
     assert (rec["reviewer"], rec["requester"], rec["draft"]) == ("reviewer-2", "requester-1", d.name)
     assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
     assert (rec["request_id"], rec["component_id"]) == (T.CRQ, "field.visit_checklist")
+    approved = json.loads((d / "draft.json").read_text(encoding="utf-8"))["approved_record"]
+    assert approved["id"] == T.CR.RID and approved["approved_by"] == "founder-b"
+    assert all((r["record_id"], r["approved_record"]) == (T.CR.RID, approved) for r in audit)      # pending and candidate
     cand = out.candidate_dir
     assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
     m = json.loads((cand / "component" / "manifest.json").read_text())

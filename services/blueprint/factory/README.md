@@ -8,7 +8,7 @@ from factory.drafting import Drafter
 out = Drafter(port, principal, sandbox_root, owner, audit, source).draft(record_id, now, attempt=1)
 # Outcome: status drafted | refused | model_refused, code FDR-xxx, reason, record, draft_dir
 ```
-`source` is the host's [component_request](../component_request/README.md) store (BPL-016), which holds the seal key. The host wires it, like the model port and the verified principal. The call names a record id and nothing else: no need, title, description or approval can be passed in. Rule: Q-424 and [ADR-0065](../../../docs/decisions/ADR-0065-ai-drafted-components-enter-factory-as-drafts.md) (Proposed).
+`source` is the host's [component_request](../component_request/README.md) store (BPL-016), which holds the seal key and does not start with a weak one (under 32 bytes). The host wires it, like the model port and the verified principal. The call names a record id and nothing else: no need, title, description or approval can be passed in. Rule: Q-424 and [ADR-0065](../../../docs/decisions/ADR-0065-ai-drafted-components-enter-factory-as-drafts.md) (Proposed).
 
 Order: platform staff check, read and verify the record, build the request from it, content checks, one model call, draft checks, static sandbox check, `pending` audit record, **read and verify the record again**, move into place, final `drafted` audit record. Every refusal below comes before the model call; the second read refuses with the same codes and removes the draft.
 
@@ -29,7 +29,8 @@ Codes `FDR-001` to `FDR-015` (content, model, draft, sandbox and staff checks) a
 
 ## What the model is told, and what is recorded
 - The request holds the approved component id, need, English name and description, as one `untrusted` block. The content checks run on it again. Tenant references and evidence stay in the record.
-- `draft.json` and every audit record after the check carry `approved_record`: record id, component version, draft digest, seal, key id, approver and approval time. The seal covers the whole record, so it names one exact version.
+- Every audit record names the `record_id` that was asked for, refusals included (empty when it is not a valid id).
+- `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, approver and approval time. The seal covers the whole record, so it names one exact version.
 - The draft folder and the model call key are bound to the draft digest. One sandbox root never holds two drafts of one approved version. After a refused reply, `attempt=2` asks the model again; the same attempt replays the stored reply for 24 hours.
 
 ## Who approves
@@ -38,7 +39,8 @@ Only the BPL-016 pipeline approves: a verified human reviewer who is not the req
 ## Limits
 - **Tenants.** BPL-016 records are global: they hold hashed tenant references, name no owning tenant, and staff tokens carry no tenant. So any platform staff member can draft from any approved record, and a principal from any tenant is refused (`FDR-015`) before the record is read. A per-tenant rule would need a founder decision and a change in BPL-016.
 - **Superseded** is judged from the library folders. The `component_request.superseded` event (contracts/events.md) has no producer yet, so it is not read.
-- **Stricter than BPL-016.** An approved record can still be refused here: a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`).
+- **Stricter than BPL-016.** An approved record can still be refused here: the word lists match its title or description (`FDR-003`, including ordinary words such as `user`, `role` or `price`), a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`). Approval is final and the text cannot be edited, so that need goes to a human-built path.
+- **`codegen` is a second AI path that nothing calls.** Only its own tests import `codegen/generate.py` (checked 2026-12-23). It has its own gate (sealed store, approved record, decision for this draft) but lacks three checks made here: platform staff, superseded, and the second read of the record. It also accepts a subclass of the store. Add these before anything calls it.
 - The draft must provide exactly the approved need under the approved component id. Its version number, parameters, tests and code are the model's and are not compared with the approved manifest and spec; the reviewer at promotion does that.
 - The host is trusted to wire the real store, key and principal. After the second read a small window remains until the move; the result is still an unreviewed sandbox draft.
 

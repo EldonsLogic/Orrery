@@ -294,6 +294,7 @@ def test_internal_error_is_a_refusal_with_an_audit_record(env, tmp_path):       
     drafter, _, _, audit = env(principal=principal)
     out = go(drafter)
     assert (out.code, out.reason) == (D.INTERNAL, "KeyError") and len(audit) == 1 and empty(tmp_path)
+    assert audit[0]["record_id"] == CR.RID
 
 
 def test_failing_audit_sink_leaves_no_draft(env, tmp_path):                                         # H3
@@ -429,6 +430,7 @@ def test_non_staff_principal_is_refused_before_any_model_call(env, tmp_path, cha
     assert (out.code, out.reason) == (D.NOT_STAFF, "platform_staff_only")
     assert sent == [] and port.reservations == [] and empty(tmp_path)
     assert len(audit) == 1 and audit[0]["code"] == D.NOT_STAFF and audit[0]["status"] == "refused"
+    assert audit[0]["record_id"] == CR.RID and audit[0]["approved_record"] is None      # what was asked for, still unread
 
 
 # ---- PR 287 review at a462b65: M1 and L1 to L7 (every probe written before its fix) ---------------------------------
@@ -465,15 +467,16 @@ def test_plain_json_artifact_is_still_drafted(env):
     assert out.status == "drafted", (out.code, out.reason)
 
 
-def test_block_text_is_canonical_for_a_reordered_request(env, tmp_path):                           # L2
+def test_block_text_and_call_key_do_not_depend_on_field_order(env, tmp_path, monkeypatch):           # L2
     (tmp_path / "sbx2").mkdir()
     da, _, sent_a, _ = env()
     db, _, sent_b, _ = env(root=tmp_path / "sbx2")
     go(da)
-    rec = db.source._records[approve(db.source)]
-    rec["draft"]["manifest"] = dict(reversed(list(rec["draft"]["manifest"].items())))
+    request_of = D.request_of
+    monkeypatch.setattr(D, "request_of", lambda r: dict(reversed(list(request_of(r).items()))))
     go(db)
-    assert sent_a[0]["blocks"][1]["text"] == sent_b[0]["blocks"][1]["text"]
+    text = sent_a[0]["blocks"][1]["text"]
+    assert text == json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False) == sent_b[0]["blocks"][1]["text"]
     assert sent_a[0]["idempotency_key"] == sent_b[0]["idempotency_key"]
 
 

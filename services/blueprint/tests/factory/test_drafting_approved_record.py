@@ -91,6 +91,21 @@ def test_record_refused_or_parked_by_the_pipeline(env, tmp_path, ref, status):
     refused(e, e[0].draft(rid, NOW), D.NOT_APPROVED, f"status_{status}", tmp_path)
 
 
+@pytest.mark.parametrize("description,word", [("A checklist each user fills in during a field visit.", "user"),
+                                              ("A checklist of the price shown on a shelf at each visit.", "price"),
+                                              ("A checklist of visits by role of field visitor.", "role")])
+def test_an_approved_record_with_an_ordinary_listed_word_is_still_refused(env, tmp_path, description, word):
+    """The real pipeline approves this text and the drafter refuses it (README, Limits). Approval is final, so the need
+    goes to a human-built path. If BPL-016 starts to check these words first, this test and the README change together."""
+    s = CR.build(T.bpl016_draft(T.req(description=description)))[0]
+    T.approve(s)
+    assert s.get(RID)["status"] == "approved" and s.get(RID)["draft"]["manifest"]["description"] == description
+    e = env(source=s)
+    rec = e[0].draft(RID, NOW).record
+    assert (rec["code"], rec["reason"], rec["record_id"]) == (D.RIGID, "route_to_human", RID)
+    assert word in rec["hits"] and rec["approved_record"]["id"] == RID and e[2] == [] and T.empty(tmp_path)
+
+
 def test_record_parked_after_drafting_failures(env, tmp_path):
     s, _ = CR.build(exc=RuntimeError("model down"))
     CR.ask(s, CR.gap(), CR.T0)
@@ -150,14 +165,14 @@ def test_unreadable_library_fails_closed(env, tmp_path, monkeypatch):
 
 
 def test_record_sealed_by_the_wrong_key(env, tmp_path):
-    theirs, ours = store(integrity_key=b"another-environment"), store()
+    theirs, ours = store(integrity_key=b"another-environment-key-of-32-bytes-or-more"), store()
     T.approve(theirs)
     ours._records.update(copy.deepcopy(theirs._records))
     e = env(source=ours)
     refused(e, e[0].draft(RID, NOW), D.SEAL_INVALID, "wrong_key_or_changed_after_sealing", tmp_path)
 
 
-@pytest.mark.parametrize("kw", [{"integrity_key": None}, {"integrity_key": None, "integrity_keys": {"k2": b"new"}}])
+@pytest.mark.parametrize("kw", [{"integrity_key": None}, {"integrity_key": None, "integrity_keys": {"k2": b"n" * 32}}])
 def test_store_without_the_sealing_key_trusts_no_approval(env, tmp_path, kw):
     signed, s = store(), store(**kw)
     T.approve(signed)
@@ -270,7 +285,7 @@ class Subclass(ComponentRequests):
 def test_a_source_that_is_not_the_request_store_is_refused(env, tmp_path):
     s = store()
     T.approve(s)
-    sub = Subclass(None, None, owner_github="x", integrity_key=b"k")
+    sub = Subclass(None, None, owner_github="x", integrity_key=b"k" * 32)
     for source in (Lookalike(s.get(RID)), {RID: s.get(RID)}, sub):
         e = env(source=source)
         refused(e, e[0].draft(RID, NOW), D.UNREADABLE, "not_the_request_store", tmp_path)
@@ -311,6 +326,10 @@ def test_a_tenant_principal_is_refused_before_the_record_is_read(env, tmp_path, 
     for tenant in (CR.TEN, CR.TEN2):                                  # the tenant whose need it is, and another one
         e = env(principal=dict(PRINCIPAL, realm="customer", tenant_id=tenant, role_ids=["tenant_admin"]))
         refused(e, e[0].draft(RID, NOW), D.NOT_STAFF, "platform_staff_only", tmp_path)
+        assert e[3][0]["record_id"] == RID                            # the audit names what was asked for
+        e = env(principal=dict(PRINCIPAL, realm="customer", tenant_id=tenant, role_ids=["tenant_admin"]))
+        rec = refused(e, e[0].draft(RID + "\nfake line", NOW), D.NOT_STAFF, "platform_staff_only", tmp_path)
+        assert rec["record_id"] is None                               # never a malformed id
     assert read == []
 
 
@@ -327,7 +346,7 @@ def test_no_tenant_reference_or_evidence_leaves_the_record(env):
 
 # ---- time of check to time of use, and replay ------------------------------------------------------------------------
 def rotated(s):
-    s._keys = {"k2": b"new"}
+    s._keys = {"k2": b"n" * 32}
 
 
 @pytest.mark.parametrize("change,code,reason", [

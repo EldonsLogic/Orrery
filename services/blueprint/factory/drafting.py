@@ -393,11 +393,11 @@ class Drafter:
                "promotion": "manual only: a named reviewer who is not the requester (ADR-0034)"}
         tmp = placed = None
         try:
+            rec["record_id"] = _safe(record_id, RECORD_RE)      # first: every refusal names the record that was asked for
             rec.update(tenant_id=self.principal["tenant_id"], requester=self.principal["actor_id"])
             if self.principal.get("realm") != STAFF_REALM or self.principal.get("actor_kind") != "user" \
                     or self.principal.get("mfa_satisfied") is not True:     # as the flag and review-queue staff gates
                 raise Refused(NOT_STAFF, "platform_staff_only")
-            rec["record_id"] = _safe(record_id, RECORD_RE)
             if type(attempt) is not int or attempt < 1:
                 raise Refused(INVALID, "attempt")
             rec["attempt"] = attempt

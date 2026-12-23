@@ -145,7 +145,8 @@ class Promoter:
 
     def promote(self, review, now: str) -> Outcome:
         p = self.principal if isinstance(self.principal, dict) else {}
-        rec = {"type": "factory.promotion", "at": now, "draft": None, "request_id": None, "component_id": None,
+        rec = {"type": "factory.promotion", "at": now, "draft": None, "record_id": None, "approved_record": None,
+               "request_id": None, "component_id": None,
                "requester": None, "reviewer": None, "reviewer_role": None, "reviewer_tenant_id": None, "manifest_sha256": None,
                "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft"}
         tmp = placed = None
@@ -172,7 +173,8 @@ class Promoter:
                     or Path(d["draft_dir"]).name != name or not _norm(d.get("requester")) \
                     or not all(isinstance(d.get(k), str) for k in ("manifest_sha256", "files_sha256")):
                 raise Refused(NOT_FOUND, "no_drafted_record")
-            rec.update(request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],
+            rec.update(record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
+                       request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],
                        manifest_sha256=d["manifest_sha256"], files_sha256=d["files_sha256"])
             if _norm(p["actor_id"]) == _norm(d["requester"]):
                 raise Refused(SELF_REVIEW, "reviewer_is_requester")

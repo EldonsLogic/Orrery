@@ -100,6 +100,6 @@ REVIEWER = Actor("human", "founder-b", ("component_reviewer",), True)
 def build(result=None, exc=None, library=(), **kw):
     d = FakeDrafter(result, exc)
     kw.setdefault("min_tenants", 1)
-    kw.setdefault("integrity_key", b"test-integrity-key")
+    kw.setdefault("integrity_key", b"test-integrity-key-of-32-bytes-or-more")
     kw.setdefault("host_now", lambda: "2026-11-20T12:30:00Z")
     return ComponentRequests(d, FakeLibrary(library), owner_github="example-owner", **kw), d

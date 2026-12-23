@@ -132,6 +132,8 @@ type Screen = {
   node: (locale: Locale) => ReactElement;
   /** Must exist after the steps: proof that the named state is what was audited. */
   shows: string;
+  /** A message that must be on the screen, where the selector alone would also match a neighbouring state. */
+  says?: (locale: Locale) => string;
   steps?: () => Promise<void>;
   session?: SessionState;
   /** The shell renders its own main landmark; other screens are wrapped in one. */
@@ -240,7 +242,7 @@ const consoleScreens: Screen[] = [
   staff('tenant entry refused', failed, <TenantList />, { port: entryRefused }, enter),
   staff('tenant entered', banner, <TenantList />, {}, enter),
   staff('grant banner low', 'main [role="status"] p + p + p', <TenantList />, inTenant(300)),
-  staff('grant banner critical', 'main [role="status"] p + p + p', <TenantList />, inTenant(30)),
+  { ...staff('grant banner critical', 'main [role="status"] p + p + p', <TenantList />, inTenant(30)), says: (l) => messages[l].console.banner.critical },
   staff('grants', 'main form + section tbody th', <GrantsScreen />),
   staff('grants empty', emptyRow, <GrantsScreen />, { data: { ...staffData, grants: [] } }),
   staff('grants without request right', 'main header + section', <GrantsScreen />, { claims: { ...fixtureStaffClaims, roles: ['security'] } }),
@@ -259,7 +261,7 @@ const consoleScreens: Screen[] = [
 ];
 
 describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
-  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ name, node, shows, steps, session, shell }) => {
+  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ name, node, shows, says, steps, session, shell }) => {
     window.localStorage.clear();
     page(locale);
     document.body.innerHTML = '';
@@ -274,6 +276,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       ));
       await steps?.();
       expect(document.querySelector(shows)).not.toBeNull();
+      if (says) expect(document.body.textContent).toContain(says(locale));
       // the screen is in the run's language, not an empty or default-locale render (both carry some text of the other one)
       const text = document.body.textContent ?? '';
       const arabic = text.match(/[\u0600-\u06FF]/g)?.length ?? 0;

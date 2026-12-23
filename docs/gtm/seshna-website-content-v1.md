@@ -160,9 +160,9 @@ Column "Launch" is for founder confirmation: **yes** = in the first release, **[
 
 ## 7. Who it is for
 
-**EN:** Owner-led companies with 10 to 100 people in Saudi Arabia, the UAE, Egypt and Qatar: trading, distribution, retail, services and light manufacturing. Companies that have outgrown spreadsheets but don't want a year-long ERP project.
+**EN:** Owner-led companies with 10 to 200 people in Saudi Arabia, the UAE, Egypt and Qatar, in any sector. Companies that have outgrown spreadsheets but don't want a year-long ERP project.
 
-**AR:** الشركات اللي يديرها أصحابها، من 10 إلى 100 موظف، في السعودية والإمارات ومصر وقطر: التجارة والتوزيع والتجزئة والخدمات والتصنيع الخفيف. الشركات اللي كبرت على الإكسل، وما تبي مشروع ERP يطول سنة.
+**AR:** الشركات اللي يديرها أصحابها، من 10 إلى 200 موظف، في السعودية والإمارات ومصر وقطر، في أي قطاع. الشركات اللي كبرت على الإكسل، وما تبي مشروع ERP يطول سنة.
 
 ---
 

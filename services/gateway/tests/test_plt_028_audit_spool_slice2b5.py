@@ -203,6 +203,7 @@ class StartTests(Case):
         self.assert_missing(self.start(store=FakeAuditStore(at, held=[held("victim")])), {"victim": "t1"})
 
     def test_only_a_write_through_outcome_of_that_tenant_counts(self) -> None:
+        """And only one of a write: a read (TX3) has no intent, so it closes none."""
         s = self.start()
         self.put(s, "ordinary")
         s.flush_batch()
@@ -211,7 +212,8 @@ class StartTests(Case):
         s.write_read_outcome("read", "t1", FIELDS, OK)
         s.close()
         fake = FakeAuditStore(held=[held("ordinary"), held("security"), held("tenant", "t2"), held("read")])
-        self.assert_missing(self.start(store=fake), {"ordinary": "t1", "security": "t1", "tenant": "t2"})
+        self.assert_missing(self.start(store=fake), {
+            "ordinary": "t1", "read": "t1", "security": "t1", "tenant": "t2"})
 
     def test_preauth_has_no_intents_and_is_not_asked(self) -> None:
         """The list is of the whole instance; taken for `preauth`, all of it would be missing."""

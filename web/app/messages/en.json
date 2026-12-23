@@ -3009,6 +3009,7 @@
         "too_many_tries": "Too many wrong passcodes. Wait 15 minutes, then try again.",
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
+        "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },

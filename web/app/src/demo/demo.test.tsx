@@ -85,6 +85,9 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     host.querySelector('input')!.value = 'nope';
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.wrong_passcode);
+    vi.stubGlobal('fetch', reply(503, { error: { code: 'unavailable' } }));
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.unavailable);
   });
 
   it('renders nothing on the sign-in page of any other build', async () => {

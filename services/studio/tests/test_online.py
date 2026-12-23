@@ -441,7 +441,7 @@ def test_an_approval_does_not_outlive_a_change_of_the_planned_price(make, monkey
 
 def test_a_limit_shows_the_currency_only_when_the_country_or_the_owner_gives_it(make):
     b = Browser(make(Provider())).sign_in()
-    assert "Sales orders need approval above: AED 75,000" in b.say(STORY)
+    assert "Sales orders need approval above: AED\u00a075,000" in b.say(STORY)
     c = Browser(make(Provider(), db="e.sqlite")).sign_in()
     reply = c.say("We are Al Noor Trading and Orders above 75,000 need my approval.")
     assert "Sales orders need approval above: 75,000" in reply

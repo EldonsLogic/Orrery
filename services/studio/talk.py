@@ -115,7 +115,7 @@ class Talk:
 
         def value(q, values):
             text = _show(q, values, lang)
-            return f"{currency} {text}" if currency and q.id in MONEY else f"{text}%" if q.id in PERCENT else text
+            return f"{currency}\u00a0{text}" if currency and q.id in MONEY else f"{text}%" if q.id in PERCENT else text
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:

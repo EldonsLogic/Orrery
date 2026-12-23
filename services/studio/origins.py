@@ -94,7 +94,7 @@ def _text(q, value, bp: dict):
         return value
     currency = bp["company"]["locale"].get("currency") if q.id in MONEY else None
     unit = "%" if q.id in PERCENT else ""
-    return {lang: (f"{currency} " if currency else "") + _show(q, {q.id: value}, lang) + unit for lang in ("en", "ar")}
+    return {lang: (f"{currency}\u00a0" if currency else "") + _show(q, {q.id: value}, lang) + unit for lang in ("en", "ar")}
 
 
 def _same(q, answer: dict, value) -> bool:

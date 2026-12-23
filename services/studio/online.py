@@ -41,6 +41,7 @@ from agui.errors import InputRejected  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
 from privacy.mask import mask  # noqa: E402
+from interview.catalog import MAX_TEXT  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
@@ -54,6 +55,7 @@ MAX_RUNTIMES = 200
 TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
+REGISTRATION = ("q_cr_number", "q_vat_number")
 FRAMING = 1000  # tokens the provider adds around our text
 ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
 WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in ("en", "ar")}
@@ -139,9 +141,19 @@ class Space(DiscoveryRuntime):
             raise PermissionError("invalid token")
         return self.principal
 
+    @staticmethod
+    def _hide(session) -> None:
+        """Phones, emails and the like typed as an answer are hidden in the answer itself, so the plan the judge approves
+        is the one that comes back after a restart. Registration numbers are what those questions ask for."""
+        for rows in ({q: a["values"] for q, a in session.answers.items()}, session.pending):
+            for qid, values in rows.items():
+                if qid not in REGISTRATION:
+                    values.update({k: mask(v)[:MAX_TEXT] for k, v in values.items() if isinstance(v, str)})
+
     def _save(self) -> None:
         session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
         if session is not None and not self.closed:
+            self._hide(session)
             data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
             for a in data["answers"].values():
                 if a.get("quote"):
@@ -208,11 +220,14 @@ class Spaces:
                     self._open.pop(old).closed = True
             return space
 
-    def drop(self, sid: str) -> None:
+    def drop(self, sid: str, erase: bool = False) -> None:
+        """Forgets the space; `erase` deletes its answers too, before any other request can build it from them again."""
         with self._lock:
             space = self._open.pop(sid, None)
             if space is not None:
                 space.closed = True
+            if erase:
+                self.store.erase(sid)
 
 
 class Tries:
@@ -500,8 +515,7 @@ class App:
         space = self._space(env)
         self._hold(space)
         try:
-            self.spaces.drop(space.sid)
-            self.store.erase(space.sid)
+            self.spaces.drop(space.sid, erase=True)
         finally:
             space.busy.release()
         log("restarted", space=space.sid[:8])

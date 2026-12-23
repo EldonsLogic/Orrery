@@ -29,7 +29,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
 6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the draft's creation time,
    counts and AI cost. Stored answers are untrusted and pass the interview's own validation when read. Phone numbers,
-   e-mails, IBANs and long numbers in the owner's quoted words are masked before they are stored. A space is deleted 30 days
+   e-mails, IBANs and long numbers are masked before storing, in the owner's quoted words and in typed answers such as the
+   company name; company registration and VAT numbers stay, because their questions ask for them. A space is deleted 30 days
    after its last visit; "Start again" deletes its answers at once. Host backups last 7 more days. The sealed approval log is
    in memory only. What is stored is a mark: a digest of this space, the approved plan and the planned price, keyed with the
    host's secret. After a restart the screen shows exactly that plan as approved; a changed answer or price needs a new

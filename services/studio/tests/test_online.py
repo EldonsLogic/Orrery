@@ -584,7 +584,8 @@ def test_a_rename_to_the_engines_name_is_dropped_and_the_space_lives_on(make, mo
 
 def test_the_engines_name_in_a_first_answer_is_left_out_and_the_question_stays(make, monkeypatch):
     """N2: a new fact with the name is left out and said so; a plain typed answer is asked again."""
-    b = Browser(make(Provider())).sign_in()
+    ai = Provider()
+    b = Browser(make(ai)).sign_in()
     b.say("hello")
     name = "Frap" + "pe House"
     monkeypatch.setattr(sys.modules[__name__], "FACTS", [("q_company_name", name, f"company called {name}"), FACTS[1]])
@@ -595,8 +596,10 @@ def test_the_engines_name_in_a_first_answer_is_left_out_and_the_question_stays(m
         assert "q_company_name" not in session["answers"] and session["current"] == "q_company_name"
         return r, session
 
+    ai.fail = ProviderNotReached("down")  # a short message is then read by code
     for text in (name, "Frap\u200bpe House"):
         told(text)
+    ai.fail = None
     r, session = told(f"We are a company called {name} in Dubai.")
     assert online.WORDS["en"]["left_out"][:10].encode() in r.raw and "q_country" in session["answers"]
     assert b.call("GET", "/v1/discovery/draft").status == 200
@@ -614,6 +617,66 @@ def test_start_again_is_not_undone_by_a_request_that_still_holds_the_old_space(m
         b.app._hold(old)
     assert not old.busy.locked()
     b.say("hello")  # the new space works
+
+
+def test_a_request_during_start_again_never_brings_the_old_answers_back(make, monkeypatch):
+    """N5: a request between "forget the space" and "erase its answers" rebuilt the space from the old answers."""
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    store, erase, asked = b.app.store, b.app.store.erase, []
+
+    def slow_erase(sid):
+        other = Browser(b.app)
+        other.cookie = b.cookie
+        t = threading.Thread(target=lambda: asked.append(other.call("GET", "/v1/discovery/draft").json))
+        t.start()
+        t.join(0.3)  # it waits, or it already has its answer
+        erase(sid)
+        asked.append(t)
+    monkeypatch.setattr(store, "erase", slow_erase)
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    next(x for x in asked if isinstance(x, threading.Thread)).join(10)
+    assert b.call("GET", "/v1/discovery/draft").json == {"status": "incomplete"} and {"status": "incomplete"} in asked
+    assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
+
+
+def test_a_phone_or_email_typed_as_an_answer_is_hidden_and_the_plan_stays_the_same(make, monkeypatch):
+    """N7: the notice says phone numbers and emails are hidden; only the words beside an answer were. The value is hidden
+    at once, not only in the database, so the plan and its approval are the same after a restart."""
+    name, both = "Mona 0501234567", "Mona 0501234567 mona@example.test"
+    monkeypatch.setattr(sys.modules[__name__], "FACTS", FACTS[1:])
+    ai = Provider()
+    b = Browser(make(ai)).sign_in()
+    b.say("hello")
+    ai.fail = ProviderNotReached("down")
+    b.say(name)  # read by code, without the AI
+    ai.fail = None
+    b.say("We are in Dubai with 2 branches. Orders above 75,000 need my approval.")
+    b.say("yes")
+    b.say("usual settings")
+    space = next(iter(b.app.spaces._open.values()))
+    next(iter(space._sessions.values()))[0].pending["q_company_name"] = {"name_en": both, "name_ar": both}
+    space._save()
+    stored = json.dumps(b.app.store.load(space.sid)[0])
+    assert "Mona" in stored and "1234567" not in stored and "mona@example.test" not in stored
+    del next(iter(space._sessions.values()))[0].pending["q_company_name"]
+    space._save()
+    before = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    assert "1234567" not in json.dumps(before) and b.approve().status == 200
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/discovery/draft").json["blueprint"] == before
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
+
+
+def test_registration_numbers_are_answers_and_stay_as_typed(make):
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    space = next(iter(b.app.spaces._open.values()))
+    session = next(iter(space._sessions.values()))[0]
+    session.answers["q_vat_number"] = {"values": {"vat_number": "300000000000003"}, "source": "owner", "status": "confirmed"}
+    space._save()
+    assert b.app.store.load(space.sid)[0]["session"]["answers"]["q_vat_number"]["values"] == {"vat_number": "300000000000003"}
 
 
 def test_a_new_passcode_ends_every_session(make):

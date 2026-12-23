@@ -32,7 +32,10 @@ def make_store():
         s.capabilities[(t, "con_main")] = {
             "tenantId": t, "environment": "sandbox", "siteClass": "sandbox",
             "apiKeyRef": "secret://tenant/%s/email/con_main/api_key" % t,
-            "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t}
+            "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t,
+            "rateLimit": {"maxPerSecond": 500, "maxPerDay": 5000},
+            "warmup": {"state": "warming", "marketingDailyCap": 50}}
+        s.send_budgets[t] = {"maxPerDay": 5000}
         s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
         s.hash_keys[t] = {"key_v1": KEY}
         s.hash_key_current[t] = "key_v1"

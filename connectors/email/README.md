@@ -1,6 +1,6 @@
 # connectors/email
 
-Status: third slice (DSC-026, doing)
+Status: fourth slice (DSC-026, doing)
 Owner: eldon
 
 Email sending connector built from [contracts/connector-email.md](../../contracts/connector-email.md) (DSC-025, ADR-0081). Sandbox provider and synthetic data only: no real sends, no credentials, no network. Python standard library only (no new dependency, no licence to record).
@@ -37,6 +37,31 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 - The provider receives the rendered `subject` and `body`, never the raw params.
 - Not covered: the 5.3 figures-against-tool-results check (an email carries no model figures yet), HTML bodies with escaping, attachments and their metadata, Reply-To, and logging: a filter hit refuses the send with its code but is not yet written to an audit record or event (contract section 12, a later slice).
 
+## Send limits (`email_connector/limits.py`, `MemoryStore.claim_counted`, `EML-007`)
+One message to one recipient counts as one. Just before each provider call, the recipient claim and its count against every limit below are taken in one atomic step; a cap already reached refuses with `EML-007`, with no provider call and nothing counted.
+
+| Limit | Read from | Counted per | Window |
+|---|---|---|---|
+| Rate | capability `rateLimit.maxPerSecond` | tenant and connection | 1 second |
+| Rate | capability `rateLimit.maxPerDay` | tenant and connection | 24 hours |
+| Warm-up, marketing only | capability `warmup.marketingDailyCap`, in state `warming` and `complete` | tenant and connection, and again tenant and sender domain over all its connections | 24 hours |
+| Budget | `send_budgets[tenant].maxPerDay` | tenant | 24 hours |
+
+- Windows are rolling, so any calendar day in any time zone stays within the cap.
+- The numbers come from the stored configuration, read again for each recipient; numbers in a send request are ignored. A limit that is missing, not a whole number or outside the schema's range, a failing store, or a clock earlier than the last count of the same scope refuses with `unavailable`.
+- A cap reached in a batch stops the run: recipients already mailed stay mailed, and a retry with the same idempotency key after the window mails the rest.
+- A recipient already sent, or with an unknown outcome, keeps its one count and is never counted again. When the message was certainly not sent (provider refusal, content refusal), the claim and its 24-hour counts are given back together; the provider call stays in the one-second window, so a retry loop is paced too.
+- Two sender domains on one connection share that connection's caps, as the contract puts `rateLimit` and `warmup` on the connection.
+- Assumptions to confirm in the contract: the budget's shape, unit and window (the contract names a tenant budget cap and nothing more), the rolling day, and the domain's warm-up held to the connection's cap (a `sender_domain` has no warm-up field, so a new domain on a `complete` connection is held only to that connection's cap).
+
+**What a durable store must guarantee.** The in-memory store holds counts in one process and loses them on restart, so it serves tests and the sandbox only. A durable store must:
+1. do `claim_counted` in one transaction that locks every scope of the send in a fixed order (or runs serializable and retries a conflict): find the claim, read the clock and the counts, then write the claim and all counts, or nothing;
+2. enforce the claim key (tenant, idempotency key, contact) as unique, and give back a claim and its counts in one transaction;
+3. use the database's own clock, read inside that transaction, and keep each scope's last count time even after its counts expire;
+4. commit before the provider is called, and keep counts across restarts for at least 24 hours;
+5. treat lost, restored or unreadable counts as a refusal until they are rebuilt from the recipient claims, never as zero;
+6. put the tenant in every key and index counts by scope and time (the in-memory store scans the window's counts on each send).
+
 ## Webhook receiver (`email_connector/webhook.py`, `receive_webhook`)
 - Tenant and connection from the opaque endpoint id; an unknown endpoint is 404 and a platform counter only. Body over 1 MiB is 413 (above SendGrid's 768 KB batch), with an audit record and alert for the bound tenant. Nested JSON too deep to parse is refused, never raised.
 - Verification before any event is read; a failure is 401 with an `email.webhook_rejected` audit record of endpoint and `EML-001` only:
@@ -52,7 +77,7 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 - Postmark bounce types (https://postmarkapp.com/developer/api/bounce-api, 2026-12-16): `HardBounce` and `BadEmailAddress` are hard; `Unsubscribe` ("unsubscribe or remove request") is an unsubscribe, lifted only by the contact's opt-in; the rest are soft.
 - A signed event without a message id that matches a recorded send takes that send's message id; one that matches only an unbound claim writes the suppression and revoke but no `delivery_event` (the schema requires a message id) and is alerted (`applied_without_message_id`).
 - The store must name each tenant's current address-hash key (`hash_key_current`); without it a send is refused.
-- The 413 audit row is written before verification, so anyone who knows an endpoint id can add audit rows: a later rate limit (`EML-007` slice) covers it.
+- The 413 audit row is written before verification, so anyone who knows an endpoint id can add audit rows: an inbound rate limit on the endpoint is still to be built.
 - Bounce `smtpStatus` is absent when the provider gives none (Postmark never does; SES and Mailgun not always), though the contract schema requires it for `bounced`: a schema change needs a founder decision (review L1).
 - Provider body field names were checked against the official docs on 2026-12-16 (URLs in `webhook.py`). Still UNVERIFIED: cutting SendGrid's `sg_message_id` at ".filter" (the reference's example id) and whether Mailgun's send API id carries angle brackets (both sides are compared without them). Postmark publishes its webhook source IPs (3.134.147.250, 50.31.156.6, 50.31.156.77, 18.217.206.57, https://postmarkapp.com/support/article/800-ips-for-firewalls, 2026-12-16); they belong in `postmark_ip_ranges` config.
 
@@ -60,6 +85,6 @@ Email sending connector built from [contracts/connector-email.md](../../contract
 `record_lift(store, tenant, lift, actor, now)` appends a lift only if it is valid, names the verified caller as `liftedBy`, carries `kind`, a new `suppressionId` and `providerSync`, and gets `createdAt` from `now`; `suppressed` re-validates every lift on read, so an invalid lift in the store still suppresses. A lift keeps the superseded entry's reason, scope, address hash, key id and contact; its basis is fixed by reason. A complaint or unsubscribe is lifted only by that same contact (`ct_`) naming a granted email marketing consent of the contact's country, `capturedBy: contact`, captured after the suppression, with no revoke since; an entry with no contact cannot be lifted that way. Bounces need `address_reverified` by a human tenant user, `manual` a tenant user. Because lifts are re-checked on every read, a lift stops counting if its lifter is later removed, or if the contact revokes after the lift (a later marketing unsubscribe then revives a lifted complaint, scope `all`). This is intended, fail closed: judging a lift as of its own `createdAt` would trust a field a row that skipped `record_lift` could set.
 
 ## Not yet built (later slices of DSC-026)
-Real SNS and SendGrid signature verifiers, SNS subscription confirmation, soft-bounce counting (`soft_bounce_repeated`, Q-729), alerts beyond the in-store audit flag, a lease for stuck send claims, an index for the claim lookup by (tenant, connection, address hash) in the real store, one-click unsubscribe endpoint, address-hash key rotation, connect staging (`EML-015`, `EML-011`), HTML body rendering and attachment metadata in the `EML-009` filter, tracking consent (`EML-010`), rate limits and warm-up (`EML-007`), real provider adapters, full schema validation at the boundary (unknown keys), audit records and `email.*` events for sends, refusals and voids (contract section 12), sandbox allowlist by address rather than `contactRef`, Unicode and punycode address normalisation, an index for suppression and consent reads (`active_matches`, lift checks and `record_lift` scan all suppression and consent rows today).
+Real SNS and SendGrid signature verifiers, SNS subscription confirmation, soft-bounce counting (`soft_bounce_repeated`, Q-729), alerts beyond the in-store audit flag, a lease for stuck send claims, an index for the claim lookup by (tenant, connection, address hash) in the real store, one-click unsubscribe endpoint, address-hash key rotation, connect staging (`EML-015`, `EML-011`), HTML body rendering and attachment metadata in the `EML-009` filter, tracking consent (`EML-010`), the warm-up schedule that raises `marketingDailyCap` (Q-729) and the campaign pause at a 0.3% complaint rate (contract section 10), an inbound rate limit on the webhook endpoint, a send job that paces a batch and retries it after the window, a durable store, real provider adapters, full schema validation at the boundary (unknown keys), audit records and `email.*` events for sends, refusals and voids (contract section 12), sandbox allowlist by address rather than `contactRef`, Unicode and punycode address normalisation, an index for suppression and consent reads (`active_matches`, lift checks and `record_lift` scan all suppression and consent rows today).
 
-Tests: `tests/test_send_gate.py`, `tests/test_render_filter.py`, `tests/test_webhooks.py`, `tests/test_suppression_lift.py` (`python3 -m pytest connectors/email/tests -q`).
+Tests: `tests/test_send_gate.py`, `tests/test_send_limits.py`, `tests/test_render_filter.py`, `tests/test_webhooks.py`, `tests/test_suppression_lift.py` (`python3 -m pytest connectors/email/tests -q`).

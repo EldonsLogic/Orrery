@@ -14,6 +14,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 
+from .limits import refundable, send_limits
 from .render import ContentRefused, outbound_filter, render, template_hash
 from .sandbox_provider import ProviderRefused
 from .suppression import active_matches
@@ -28,6 +29,8 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
                      r"[A-Za-z]{2,63}", re.ASCII)
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
+# claim_counted results; any other answer (a clock that went backwards) is "unavailable"
+CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-007"}
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -318,6 +321,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
 
     At most once per recipient: a provider call that ends other than in a clear refusal (crash, timeout)
     keeps the recipient's claim, so a retry never resends it; it is counted as outcome_unknown.
+    A cap reached (EML-007) stops the run, single or batch: a retry after the window mails only the rest.
     """
     tenant, purpose, single = send["tenantId"], send["purpose"], send["mode"] == "single"
     skipped = {}
@@ -329,9 +333,11 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
         claim, address = _claim_record(store, send, contact_ref, config) if code is None else (None, None)
-        if code is None and not store.claim("recipient_claims", claim_key, claim, None):
-            code = "outcome_unknown"
-        if code and single:
+        if code is None:  # limits read again for each recipient, so a lowered cap applies at once
+            limits = send_limits(store, send)
+            code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _now(config).timestamp()),
+                                   "unavailable")
+        if code and (single or code in ("EML-007", "unavailable")):
             raise SendRefused(code)
         if code:
             skipped[code] = skipped.get(code, 0) + 1
@@ -342,7 +348,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         try:
             content = _rendered(send, content_inputs[0], content_inputs[1], url)
         except SendRefused:
-            store.release("recipient_claims", claim_key)  # refused before the provider call: certainly not sent
+            store.release_counted(claim_key, refundable(limits))  # no provider call: certainly not sent
             raise
         message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
                    "to": address,
@@ -357,7 +363,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         try:
             provider_message_id = provider.send(message)
         except ProviderRefused:
-            store.release("recipient_claims", claim_key)  # certainly not sent: a retry may send it
+            store.release_counted(claim_key, refundable(limits))  # certainly not sent: a retry may send it
             raise SendRefused("EML-008")
         except Exception:
             raise SendRefused("EML-008")
@@ -388,6 +394,10 @@ def current_key(store, tenant):
     return key_id, key
 
 
+def _now(config):
+    return (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
+
+
 def _claim_record(store, send, contact_ref, config):
     """Returns (claim, address): the address is the one hashed and mailed, never stored in the claim.
 
@@ -402,8 +412,7 @@ def _claim_record(store, send, contact_ref, config):
         raise SendRefused("unavailable", "claim")
     key_id, key = current_key(store, tenant)
     address = contact["address"]
-    claimed_at = (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
-    return {"state": "claimed", "claimedAt": claimed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    return {"state": "claimed", "claimedAt": _now(config).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
             "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}, address

@@ -2915,8 +2915,8 @@
     "chat": {
       "title": "Tell me about the company",
       "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
-      "example": "Use Khalid's example",
-      "exampleText": "We're Khalid Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "example": "Use the sample company",
+      "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
       "placeholder": "Write your message"
     },
     "phone": {

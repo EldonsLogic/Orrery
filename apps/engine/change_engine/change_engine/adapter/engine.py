@@ -1505,7 +1505,11 @@ class ChangeEngineAdapter:
                 # a restore never inserts a value that is already active (it would key two options alike)
                 return "blocked", "subject_exists", ddl
 
-            reason = (
+            # BPL-033: a step the engine backend would build only in part (an inline relation, a relation that is not one
+            # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses.
+            unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
+            reason = ("blocked", unbuilt(step)) if callable(unbuilt) and unbuilt(step) else None
+            reason = reason or (
                 self._storage_reason(segs, defn)
                 if ddl != "none" or kind in ("field.add", "entity.add")
                 else None
@@ -2268,9 +2272,6 @@ class ChangeEngineAdapter:
                             member["status"] = "disabled"
                             disabled += 1
 
-                if self.frappe_backend is not None:
-                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
-
                 result = {
                     "syncVersion": inp["syncVersion"],
                     "created": created,
@@ -2283,6 +2284,11 @@ class ChangeEngineAdapter:
                 if not self.store.set_sync_version(tenant, inp["syncVersion"]):
                     raise AdapterError("stale_sync_version")
                 self.store.replace_members(tenant, members)
+                # BPL-033: the engine Users are written last, after both compare-and-set checks passed. The engine commits
+                # on its own connection, so a lost key found after that write would leave Users (and their roles) the
+                # store rolled back; a failed engine write raises here and rolls the three store writes back.
+                if self.frappe_backend is not None:
+                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
             site.sync_version = inp["syncVersion"]
             self._repair_state_copy(tenant)  # the store has committed: mirror it (compare-and-set, never an older state)
             return result, False

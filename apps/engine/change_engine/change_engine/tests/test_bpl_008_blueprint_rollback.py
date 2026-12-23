@@ -812,9 +812,10 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
                 if fld["type"] == "attachment":
                     fld["type"] = "string"
         # Q-603: entity.add refuses a new unique or indexed field on a built-in type, so adapt the fixture in memory.
-        from change_engine.tests.test_bpl_027_fixture_real_adapter import without_unenforceable_constraints
+        # BPL-033: the engine backend refuses inline relations on new types and a report with no entity; adapt the same way.
+        from change_engine.tests.test_bpl_027_fixture_real_adapter import without_unbuilt, without_unenforceable_constraints
 
-        bp_v1 = without_unenforceable_constraints(bp_v1)
+        bp_v1 = without_unbuilt(without_unenforceable_constraints(bp_v1))
         manifests = [
             json.loads(p.read_text(encoding="utf-8"))
             for p in sorted((SERVICES_BP_DIR / "fixtures" / "registry").glob("*.json"))

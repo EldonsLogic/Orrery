@@ -156,6 +156,49 @@ def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
     return kind in ENGINE_STEP_KINDS or (production is False and (kind in ENGINE_NO_WRITE_KINDS or kind in ENGINE_OPTION_KINDS))
 
 
+def _step_entity_id(step: dict[str, Any]) -> str:
+    """The entity an `entity.add` step adds, read as `execute_step` reads it."""
+    subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+    return str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
+
+
+def unbuilt_definition_reason(step: Any) -> str | None:
+    """BPL-033: `unsupported_value_type` when the step asks for something this backend would not build, so it is refused
+    rather than applied in part with the rest ignored in silence. None when the backend builds all of it.
+
+    - `entity.add` of an entity with no contract mapping that carries inline relations: the backend creates that type
+      itself and no adapter creates inline relations (engine-adapter.md 9.3 item 4), so nothing would hold them. (A 0.4.0
+      `relation.add` of a child table is refused too, below: this backend builds no child table yet.) On a mapped built-in type they stay as they were (the contract
+      sample's `sales_order.lines` is applied by ADP-C-034); that case is still open (BPL-033).
+    - `entity.add` with a field type the backend has no engine type for (for example `attachment`), mapped or not.
+    - `relation.add` that is not a single reference: it is written as one Link field, which holds neither a child table,
+      nor many to many, nor many references.
+    - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
+    if not isinstance(step, dict):
+        return None
+    kind = step.get("kind")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    if kind == "entity.add":
+        fields = defn.get("fields") if isinstance(defn.get("fields"), list) else []
+        relations = defn.get("relations")
+        entity_id = _step_entity_id(step)
+        if relations and not is_contract_mapped_entity(entity_id):
+            return "unsupported_value_type"
+        if any(
+            isinstance(fld, dict) and fld.get("type", "string") not in BLUEPRINT_TO_FRAPPE_FIELDTYPE for fld in fields
+        ):
+            return "unsupported_value_type"
+    elif kind == "relation.add":
+        if defn.get("kind", "reference") != "reference" or defn.get("cardinality", "one") != "one":
+            return "unsupported_value_type"
+    elif kind == "report.upsert":
+        if not defn.get("entity"):
+            return "unsupported_value_type"
+    return None
+
+
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
 # orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
@@ -787,6 +830,16 @@ class FrappeRuntimeBackend:
         his lock on the no-write kinds outside dev and test)."""
         return engine_accepts_step_kind(kind, production=getattr(self, "_production", True) is not False)
 
+    @staticmethod
+    def unbuilt_reason(step: dict[str, Any]) -> str | None:
+        """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None."""
+        return unbuilt_definition_reason(step)
+
+    def _refuse_unbuilt(self, step: dict[str, Any]) -> None:
+        reason = unbuilt_definition_reason(step)
+        if reason:
+            raise self._refuse(reason)
+
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
@@ -802,6 +855,7 @@ class FrappeRuntimeBackend:
                 if kind == "entity.add":
                     entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                     self._refuse_protected_entity(entity_id)
+                    self._refuse_unbuilt(step)
                     doctype = entity_to_doctype(entity_id)
                     self._add_entity(f, dep, tenant_id, entity_id, doctype, params.get("definition") or {})
 
@@ -814,6 +868,7 @@ class FrappeRuntimeBackend:
                     parents = subject.get("parents") or []
                     entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
                     self._refuse_protected_entity(entity_id)
+                    self._refuse_unbuilt(step)
                     doctype = entity_to_doctype(entity_id)
                     defn = params.get("definition") or {"id": subject.get("id") or "field", "type": "string"}
                     if kind == "relation.add":
@@ -882,6 +937,7 @@ class FrappeRuntimeBackend:
                             dep.clear_doctype_cache(str(wf_dt))
 
                 elif kind == "report.upsert":
+                    self._refuse_unbuilt(step)
                     defn = params.get("definition") or {}
                     self._deploy_report(f, dep, tenant_id, defn)
 
@@ -1061,6 +1117,8 @@ class FrappeRuntimeBackend:
             except Exception as exc:
                 raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
             for step in steps:
+                if step.get("kind") == "report.upsert":
+                    self._refuse_unbuilt(step)  # BPL-033: a report with no entity is refused, never put on another type
                 if step.get("kind") not in ("location.upsert", "location.disable"):
                     continue
                 params = step.get("params") or {}
@@ -1121,11 +1179,13 @@ class FrappeRuntimeBackend:
             if kind == "entity.add":
                 entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                 self._refuse_protected_entity(entity_id)
+                self._refuse_unbuilt(step)
                 self._check_entity_add(f, entity_id, entity_to_doctype(entity_id), params.get("definition") or {}, made_types, made)
                 continue
             parents = subject.get("parents") or []
             entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
             self._refuse_protected_entity(entity_id)
+            self._refuse_unbuilt(step)
             doctype = entity_to_doctype(entity_id)
             defn = params.get("definition") or {"id": subject.get("id") or "field", "type": "string"}
             fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or ("rel" if kind == "relation.add" else "field")))

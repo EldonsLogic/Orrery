@@ -1,0 +1,35 @@
+# Session log: bpl-033-adapter-hardening
+
+Date: 2026-12-24
+Author: partner
+Tool and model: claude-code, Claude Opus 5.5 (builder sub-agent of the coordinator)
+Plan IDs: BPL-033
+
+## Summary
+BPL-033 slice 1: the real engine adapter now refuses, with a clear code, four things it used to apply in part while ignoring the rest without saying so. It also writes engine member Users only after the store's checks pass.
+
+## What was open, checked against main at 413588350
+- Inline relations on `entity.add`: open. The backend reads only `fields`, so the trading fixture's child tables applied "ok" with no relation. Fixed in this slice for entities with no mapping (credit_note, sales_quote, stock_transfer: refused). On mapped built-in types (sales_order.lines, price_list.lines and the rest) the behaviour stays the same. The contract conformance case ADP-C-034 applies the contract sample's `sales_order.lines -> item`, so refusing it there breaks a contract-tested step. It needs Eldon's contract answer (see the result).
+- `stock_on_hand`: open, and worse than "not defined". A report with no `entity` was put on Sales Order (`defn.get("entity") or "sales_order"`). Fixed in this slice (refused). The metric binding itself (`metrics[].ref`, ignored for every report) is a later slice and needs a mapping entry.
+- `attachment`: on a mapped entity, refused (`unsupported_value_type`) as before. On an entity with no mapping, the field was dropped without a word and the type created without it. Fixed in this slice (refused). Real support is a later slice.
+- `sync_members` state copy: already fixed in aa8849d (compare-and-set copy from the store, repaired by the next sweep). A sharper defect was still open: engine Users were committed before the store's key and version checks, so a lost key left Users and their roles that the store rolled back. Fixed in this slice.
+- Undo cases (#402 body), caller-permission checks, broader live read-back: still open, later slices.
+- Live bench re-run: BPL-042 has its own row for a real-bench run of the BPL-033 changes; not duplicated here.
+
+## Changes
+- `adapter/frappe_backend.py`: `unbuilt_definition_reason` refuses these with `unsupported_value_type`: inline relations on an entity with no mapping, an entity field type with no engine type, a `relation.add` that is not one reference, and a report with no entity. The check runs at readiness (before any write) and on the execute path.
+- `adapter/engine.py`: plan blocks the same steps, so a plan never promises what apply refuses. `sync_members` writes engine Users last, after both compare-and-set checks.
+- Tests: new `test_bpl_033_nothing_ignored.py`.
+  - `test_bpl_027_fixture_real_adapter.py`: a new `without_unbuilt` helper, applied in `apply_ready` and in `test_bpl_008` test_06, drops in memory the relations on unmapped entities and the report with no entity.
+  - `test_sec_022_review_followups_2` and `_4`: the relation kind `many_to_one`, which is not a schema value, became `reference`. Two plan controls (an inline relation on an unmapped type, a report with no entity) now expect `blocked` on the engine adapter and `ok` in memory.
+  - `test_sec_022_review_followups_5`: its report fixture names an entity.
+  - `test_erp_026_pr126_review_fixes` (MariaDB lost-lease case): the other worker now recovers the key just before the key check rather than from inside the engine call. The old placement deadlocks with itself under the new order. Run on a throwaway MariaDB 11.4 container (`bpl033-mariadb`, removed afterwards): 66 of 66 pass; the old test fails on the new code.
+
+## Decisions
+- Refuse rather than materialise inline relations: engine-adapter.md 9.3 item 4 says no adapter creates them. Founder card in the result: the trading fixture's three unmapped child tables (credit_note, sales_quote, stock_transfer) now refuse on the real adapter until it builds child tables (a 0.4.0 detached child-table `relation.add` is refused too).
+
+## Tokens or cost
+Not measured.
+
+## Next step
+BPL-033 slice 2 (undo cases from #402, report metric binding or refusal, relation.add on a new type), then slice 3 (caller-permission bench checks). See the result file for the slice plan.

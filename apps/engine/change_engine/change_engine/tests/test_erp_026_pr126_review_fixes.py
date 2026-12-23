@@ -305,8 +305,18 @@ class MariaCases(Cases, MariaDBBase):
             self.expire(w2)
             self.assertEqual(w2.recover_interrupted(), 1)  # releases the key while w1 holds its snapshot
 
-        backend.on_sync = other_worker_recovers
+        # BPL-033: the engine call now runs after the key check, so the other worker recovers the key just before that
+        # check (w1 holds its member snapshot and the site row lock, as before), not from inside the engine call.
+        real = w1.store.idem_complete
+
+        def recover_then_complete(*a, **k):
+            w1.store.idem_complete = real
+            other_worker_recovers()
+            return real(*a, **k)
+
+        w1.store.idem_complete = recover_then_complete
         res = self.sync(w1, "sync_real_key_0002", 2, [(M1, "disabled")])
+        w1.store.idem_complete = real
         self.assertFalse(res["ok"], res)
         self.assertEqual(res["error"]["code"], "concurrent_change")
         self.assertEqual(self.members(w1), {M1: "active"})

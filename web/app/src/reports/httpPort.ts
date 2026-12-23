@@ -2,7 +2,7 @@ import { CURRENCY, DAY, ID, isFigure, isGroupKey, isMatch, isObject, isOneOf, is
 import en from './messages/en.json';
 import type { ReportDefinition, ReportResult, ReportsPort, ResultRow } from './types';
 
-// UNVERIFIED paths: no route serves them yet (Q-895). Bodies are untrusted and checked whole: one bad part refuses all.
+// Served by services/operate/readroutes (OPR-046, contracts/report-routes.md), off in deployed environments (ADR-0126 item 15). Bodies are untrusted and checked whole: one bad part refuses all.
 export const REPORTS_PATH = '/v1/reports';
 export const RUN_PATH = '/v1/reports/run';
 

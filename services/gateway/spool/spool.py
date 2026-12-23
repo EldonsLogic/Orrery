@@ -98,7 +98,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._step7_wanted, self._deferred_running = 0, False  # under the mutex
         self._platform_stream: Callable[[str, Mapping[str, Any]], None] | None = None
         self._store_failure = "no answer"
-        self._undecided_since = 0.0
+        self._undecided_since: float | None = None  # since when step 5 or 7 waits for an answer; None: neither does
         self._undecided_sent: set[str] = set()
         self.guard_refusal: str | None = None  # condition 10: why path R, the first to be refused, is refused now
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
@@ -166,7 +166,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if self.state == STATE_STARTING:
                 self._step6()
             if self._compared:  # 4.4: with the store up the file serves after step 7
-                self._step7(STATE_STARTING)
+                if self._step7(STATE_STARTING):
+                    self._undecided_since = None
             if self.state == STATE_STARTING:
                 self._set_state(STATE_SERVING, "")
             self._start_deferred()

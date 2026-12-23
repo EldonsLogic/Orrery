@@ -1,7 +1,9 @@
 """WEB-062, ADR-0133: owner decisions on the loopback demo host with a real TOTP step-up (synthetic owner only)."""
 from __future__ import annotations
 
+import http.client
 import json
+import select
 import threading
 import time
 
@@ -198,6 +200,22 @@ def test_a_foreign_origin_is_refused(world, origin):
     v = view(srv)
     assert decide(srv, body_for(v, code=fresh(idn, clock)), headers=origin)[0] == 403
     assert view(srv)["history"] == []
+
+
+@pytest.mark.parametrize("path,headers,status", [("/v1/discovery/decision", {"Origin": "http://evil.example"}, 403),
+                                                 ("/v1/agent/stream", {"Host": "evil.example"}, 421), ("/nothing", {}, 404)])
+def test_a_refusal_waits_for_the_whole_request(world, path, headers, status):
+    """Closing on an unread body resets the connection, and the client can lose the answer."""
+    srv, _, _ = world
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    c.putrequest("POST", path, skip_host="Host" in headers)
+    for k, v in {**headers, "Content-Length": "2"}.items():
+        c.putheader(k, v)
+    c.endheaders()
+    assert not select.select([c.sock], [], [], 0.3)[0]  # no answer yet
+    c.send(b"{}")
+    assert c.getresponse().status == status
+    c.close()
 
 
 def test_a_missing_origin_is_refused(world, monkeypatch):

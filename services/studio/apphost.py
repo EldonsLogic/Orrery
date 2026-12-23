@@ -400,11 +400,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(int(length))
 
-    def _write(self, host, call):
+    def _write(self, host, raw, call):
         # a decision, or an order tried, only from the app's own origin (a missing Origin is refused too) on a loopback socket
-        raw = self._body()  # read before refusing: closing on an unread body can drop the answer
-        if raw is None:
-            return
         if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
             return self._json(403, {"error": {"code": "forbidden"}})
         try:
@@ -416,26 +413,23 @@ class Handler(BaseHTTPRequestHandler):
         self._owner_call(host, lambda p: call(p, body))
 
     def do_POST(self):
+        raw = self._body()  # read before refusing: closing on an unread body can drop the answer
+        if raw is None:
+            return
         host = self._host()
         if host is None:
             return
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
-            return self._write(host, self.server.deps.runtime.decision)
+            return self._write(host, raw, self.server.deps.runtime.decision)
         if path == "/v1/discovery/try":
-            return self._write(host, self.server.deps.runtime.try_plan)
+            return self._write(host, raw, self.server.deps.runtime.try_plan)
         if path == "/v1/reports/run":
-            raw = self._body()
-            if raw is None:
-                return
             if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
                 return self._json(403, {"error": {"code": "forbidden"}})
             return self._reports(host, "POST", raw)
         if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
-        raw = self._body()
-        if raw is None:
-            return
         res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host, body=raw)
         self._head(res.status, [(k.title(), v) for k, v in res.headers])
         for chunk in res.body:

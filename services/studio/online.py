@@ -38,6 +38,7 @@ from agui.core import Dependencies, handle_request  # noqa: E402
 from agui.errors import InputRejected  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
+from privacy.mask import mask  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
@@ -100,6 +101,7 @@ class Space(DiscoveryRuntime):
         ai = DemoAI(ledger(store, sid, send), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self.busy = threading.Lock()  # one message, decision or restart at a time
+        self.closed = False  # dropped: a request that still holds this object must not save its answers back
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
@@ -124,7 +126,8 @@ class Space(DiscoveryRuntime):
         if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
             self._sessions[key] = (session, ctx.thread_id)
         parts = super()._turn(ctx)
-        self.last = "\n\n".join(parts)
+        last = "\n\n".join(parts)
+        self.last = "" if ENGINE_NAME.search(last) else last  # a reply that is not sent is not kept either
         return parts
 
     def verify(self, token, tenant_id):
@@ -134,8 +137,15 @@ class Space(DiscoveryRuntime):
 
     def _save(self) -> None:
         session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
-        if session is not None:
-            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last,
+        if session is not None and not self.closed:
+            data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
+            for a in data["answers"].values():
+                if a.get("quote"):
+                    a["quote"] = mask(a["quote"])
+            for f in data["flags"]:
+                f["detail"] = mask(f["detail"])
+            data["said"] = {k: mask(v) for k, v in data["said"].items()}
+            self.store.save(self.sid, {"session": data, "thread": thread, "last": mask(self.last),
                                        "approved": self.approved}, self._stamps.get(session.id))
 
     def _seen(self, blueprint: dict) -> str:
@@ -190,13 +200,15 @@ class Spaces:
             space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed)
             self._open[sid] = space
             for old in list(self._open)[:-MAX_RUNTIMES]:
-                if not self._open[old].busy.locked():
-                    del self._open[old]
+                if self._open[old].busy.acquire(blocking=False):  # never while it is answering; then for good
+                    self._open.pop(old).closed = True
             return space
 
     def drop(self, sid: str) -> None:
         with self._lock:
-            self._open.pop(sid, None)
+            space = self._open.pop(sid, None)
+            if space is not None:
+                space.closed = True
 
 
 class Tries:
@@ -253,6 +265,7 @@ class App:
         self.origin, self.host, self._secret = origin, url.netloc, secret.encode("utf-8")
         self._passcode = hashlib.sha256(passcode.encode("utf-8")).digest()
         self.store, self.static = store, Path(static).resolve()
+        store.gate = self._keyed("passcode", passcode)
         if not (self.static / "demo" / "index.html").is_file():
             raise StudioConfigError("DEMO_STATIC has no demo page: build the screens first")
         self.spaces, self.tries, self._clock = Spaces(store, send, self._keyed), Tries(clock), clock
@@ -410,6 +423,9 @@ class App:
     def _hold(self, space: Space) -> None:
         if not space.busy.acquire(blocking=False):
             raise Refused(429, "busy", 2)
+        if space.closed:  # started again, or put away, while this request was on its way
+            space.busy.release()
+            raise Refused(429, "busy", 2)
 
     def _stream(self, env) -> tuple:
         space, raw = self._space(env), self._body(env)
@@ -478,8 +494,8 @@ class App:
         space = self._space(env)
         self._hold(space)
         try:
-            self.store.erase(space.sid)
             self.spaces.drop(space.sid)
+            self.store.erase(space.sid)
         finally:
             space.busy.release()
         log("restarted", space=space.sid[:8])

@@ -3012,7 +3012,7 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Demo. Use made-up details only: an AI service reads your messages.",
+    "notice": "Demo. Use made-up details only: an AI service reads your messages. Your words are kept, with phone numbers and emails hidden, and deleted 30 days after your last visit. Start again deletes them now.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

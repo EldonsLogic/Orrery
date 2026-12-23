@@ -98,6 +98,8 @@ class Talk:
             return [words["ai_down"], *(self._answer(s, text, words) if q and short and not waiting else [])]
         for qid in [x for x in r.understood if _unsendable(s.answers[x])]:
             self.iv.reject(s, qid)
+        for qid in [x for x in s.pending if _unsendable([s.pending[x], s.said.get(x)])]:
+            self.iv.resolve_contradiction(s, qid, False)
             r.understood.remove(qid)
             r.dropped += 1
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),

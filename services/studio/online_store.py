@@ -1,6 +1,6 @@
 """Storage of the online judge demo (WEB-062, ADR-0140): spaces, their answers and the AI spending ledger, in SQLite.
 
-One process and one connection, every statement under one lock. A cookie is stored only as its SHA-256. Nothing here is
+One process and one connection, every statement under one lock. A cookie is stored only as its digest. Nothing here is
 logged. Stored answers are untrusted: the caller reads them through `Session.from_dict`."""
 from __future__ import annotations
 
@@ -40,12 +40,9 @@ class Limits:
     keep_days: int = 30
 
 
-def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
 class Store:
-    def __init__(self, path: str, limits: Limits = Limits(), clock=time.time):
+    def __init__(self, path: str, limits: Limits = Limits(), clock=time.time, gate: str = ""):
+        self.gate = gate  # the caller's digest of the passcode: with another one, no earlier cookie opens a space
         self.limits, self._clock, self._lock = limits, clock, threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.execute("PRAGMA secure_delete = ON")  # deleted answers are overwritten, not only unlinked
@@ -57,6 +54,9 @@ class Store:
                 PRIMARY KEY (day, source));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
                 micro_usd INTEGER NOT NULL);""")
+
+    def _hash(self, token: str) -> str:
+        return hashlib.sha256(f"{self.gate}.{token}".encode("utf-8")).hexdigest()
 
     def _now(self) -> int:
         return int(self._clock())
@@ -83,7 +83,7 @@ class Store:
                              (now // DAY, source))
             self._db.execute("INSERT INTO opened VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1", (now // DAY,))
             self._db.execute("INSERT INTO spaces (id, token, created, source, seen) VALUES (?, ?, ?, ?, ?)",
-                             (sid, _hash(token), now, source, now))
+                             (sid, self._hash(token), now, source, now))
         return sid, token
 
     def space_of(self, token: Any) -> Optional[str]:
@@ -92,7 +92,7 @@ class Store:
         now = self._now()
         with self._lock:
             row = self._db.execute("SELECT id FROM spaces WHERE token = ? AND seen > ?",
-                                   (_hash(token), now - self.limits.keep_days * DAY)).fetchone()
+                                   (self._hash(token), now - self.limits.keep_days * DAY)).fetchone()
             if row is None:
                 return None
             self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))

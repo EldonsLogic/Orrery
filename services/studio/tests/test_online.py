@@ -564,3 +564,67 @@ def test_a_body_larger_than_its_route_needs_is_refused_unread(make):
     b = Browser(make()).sign_in()
     for path, size in (("/v1/demo/sign-in", 2_000), ("/v1/discovery/decision", 20_000), ("/v1/discovery/try", 20_000)):
         assert b.call("POST", path, b"", CONTENT_LENGTH=str(size), **{"wsgi.input": None}).status == 413
+
+
+def test_a_rename_to_the_engines_name_is_dropped_and_the_space_lives_on(make, monkeypatch):
+    """L1: the name was filtered in new facts but not in a change waiting for a yes."""
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    b.say("yes")
+    name = "Frap" + "pe House"
+    monkeypatch.setattr(sys.modules[__name__], "FACTS", [("q_company_name", name, f"Our company is called {name}")])
+    r = b.send(f"Our company is called {name}.")
+    assert r.status == 200 and name.encode() not in r.raw
+    assert b.call("GET", "/v1/demo/session").status == 200
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/demo/session").status == 200 and b.to_plan()
+
+
+def test_start_again_is_not_undone_by_a_request_that_still_holds_the_old_space(make):
+    """L2: the old object saved its answers and approval back."""
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    old = next(iter(b.app.spaces._open.values()))
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    old._save()
+    assert b.app.store.load(old.sid) == (None, None)
+    with pytest.raises(online.Refused):
+        b.app._hold(old)
+    assert not old.busy.locked()
+    b.say("hello")  # the new space works
+
+
+def test_a_new_passcode_ends_every_session(make):
+    """L3"""
+    b = Browser(make()).sign_in()
+    app = make()
+    assert Browser(app).call("GET", "/v1/demo/session", HTTP_COOKIE=b.cookie).json["signedIn"] is True
+    app = online.App(origin=ORIGIN, passcode=PASS + "-new", secret=HOST_KEY, store=app.store, static=app.static)
+    assert Browser(app).call("GET", "/v1/demo/session", HTTP_COOKIE=b.cookie).json == {"signedIn": False}
+
+
+def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
+    """L5: the AI never sees them; an answer read without the AI, a request for a person and the last reply could hold them."""
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    space = next(iter(b.app.spaces._open.values()))
+    session = next(iter(space._sessions.values()))[0]
+    words = "in Dubai, call +971 50 123 4567 or mona@example.test"
+    session.answers["q_country"]["quote"] = words
+    session.flag("outside_request", None, words)
+    space.last = words
+    space._save()
+    stored = json.dumps(b.app.store.load(space.sid)[0])
+    assert stored.count("in Dubai, call") == 3 and "123 4567" not in stored and "mona@example.test" not in stored
+    assert session.answers["q_country"]["quote"] == words  # only the stored copy
+    b.app = make(Provider())  # and it still reads back
+    assert "in Dubai" in b.call("GET", "/v1/demo/session").json["last"]
+    b.say("yes")
+    assert "Your plan is ready" in b.say("usual settings")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_notice_says_when_answers_are_deleted_and_what_is_hidden(lang):
+    """L4: the notice and the setting cannot drift."""
+    notice = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["notice"]
+    assert str(Limits().keep_days) in notice

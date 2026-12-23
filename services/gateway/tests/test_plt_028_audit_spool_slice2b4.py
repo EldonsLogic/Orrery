@@ -560,6 +560,7 @@ def _child(directory: str, point: str, down: str) -> None:
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     store_module.STORE_RETRY_SECONDS = 0.0
     fake = FakeAuditStore(*[at(0, ZERO, 9, OTHER)] if mismatch else [], down=down == "down")

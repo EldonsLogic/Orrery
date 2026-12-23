@@ -204,6 +204,13 @@ describe('customer-facing words (round 2)', () => {
     expect(parseChatEvent({ type: 'approval_pending', approvalId: 'a', tool: 't.u', risk: 'R3', record: { entity: 'sales_order', id: 'SO-1' } })).toMatchObject({ record: { id: 'SO-1' } });
     expect(parseChatEvent({ type: 'confirm_required', confirmId: 'k', tool: 't.u', risk: 'R2', changes: [{ field: 'Bad Field', label: 'x', before: '', after: '' }] })).toBeNull();
   });
+  it('fades the mode names rather than the whole group while a reply runs, so a focused radio keeps its ring', () => {
+    const busy = render('en', <Composer mode="ask" running onMode={() => {}} onSend={() => true} onCancel={() => {}} />);
+    expect(busy).toMatch(/type="radio"[^>]*\/><span>/);
+    expect(sheet).toMatch(/\.modes\[aria-disabled='true'\] \.modeOption > span \{\s*opacity: 0\.6;\s*\}/);
+    // Opacity on the group or on the option would fade the outline with it (WCAG 1.4.11 asks 3:1).
+    expect(sheet).not.toMatch(/\.(modes|modeOption)[^\s{]* \{[^}]*opacity/);
+  });
   it('picks the mode with a segmented radiogroup, one 2px focus ring on the field', () => {
     const out = render('en', <Composer mode="act" running={false} onMode={() => {}} onSend={() => true} onCancel={() => {}} />);
     expect(out).toMatch(/role="radiogroup" aria-label="Mode"/);

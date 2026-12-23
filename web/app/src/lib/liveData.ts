@@ -3,8 +3,9 @@ import type { SessionClaims } from './session';
 
 /**
  * Live data for the reports and department screens (WEB-006, WEB-025). Off unless the build sets
- * NEXT_PUBLIC_LIVE_DATA=1; the default is synthetic fixtures. No server route answers these paths yet (Q-895), and
- * they need the gateway session cookie (Q-270 item 5), so with the flag on the screens show a plain error.
+ * NEXT_PUBLIC_LIVE_DATA=1; the default is synthetic fixtures. The server routes (OPR-046) are off in deployed
+ * environments (ADR-0126 item 15) and need the gateway session cookie (Q-270 item 5), so with the flag on the screens
+ * show a plain error.
  */
 export const liveDataEnabled = () => process.env.NEXT_PUBLIC_LIVE_DATA === '1';
 
@@ -50,8 +51,14 @@ export const failureOf = (e: unknown): ListFailure => (e instanceof ListRefused 
 /** Whole seconds left of a wait, counted from a deadline so a hidden tab does not lag. */
 export function useCooldown(seconds: number | undefined) {
   const [left, setLeft] = useState(seconds ?? 0);
-  useEffect(() => {
+  // A new wait counts from the first render that sees it: set in an effect, it would leave one frame with no wait.
+  const [of, setOf] = useState(seconds);
+  if (of !== seconds) {
+    setOf(seconds);
     setLeft(seconds ?? 0);
+  }
+  useEffect(() => {
+    setLeft(seconds ?? 0); // a last tick of the old wait may have come in between
     if (!seconds) return;
     const end = Date.now() + seconds * 1000;
     const id = setInterval(() => {
@@ -120,7 +127,7 @@ export const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 /** Money stays a decimal string and counts stay integers; anything else is refused. */
 export const isFigure = (unit: unknown, value: unknown, currency: unknown): boolean =>
   unit === 'money'
-    ? isMatch(value, /^-?\d{1,18}(\.\d{1,4})?$/) && isMatch(currency, CURRENCY)
+    ? isMatch(value, /^-?\d{1,18}(\.\d{1,6})?$/) && isMatch(currency, CURRENCY)
     : unit === 'count' && Number.isSafeInteger(value) && currency === null;
 
 /** The last twelve months, newest first. The current month is as of today. UTC. */

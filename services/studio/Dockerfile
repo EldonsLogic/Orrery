@@ -29,5 +29,5 @@ COPY --from=screens /src/web/app/out web/app/out
 USER demo
 EXPOSE 8080
 # One worker: the sealed decisions live in this process. Host health checks use /healthz. The worker class and no
-# keep-alive bound the time one slow visitor holds a thread; the host's proxy must still buffer whole requests (README).
+# keep-alive bound the time one slow visitor holds a thread; the host's proxy must still buffer requests and replies (README).
 CMD ["sh", "-c", "exec gunicorn --workers 1 --threads 16 --worker-class services.studio.worker.Worker --keep-alive 0 --bind 0.0.0.0:${PORT} --worker-tmp /dev/shm --no-control-socket 'services.studio.online:create_app()'"]

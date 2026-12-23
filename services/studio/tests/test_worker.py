@@ -7,11 +7,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from services.studio import _paths as P
+from services.studio import check_proxy
 
 COMMAND = re.search(r'"exec (gunicorn .*)"\]', (P.REPO / "services/studio/Dockerfile").read_text(encoding="utf-8")).group(1)
 
@@ -20,11 +23,14 @@ def test_the_container_starts_the_worker_that_limits_slow_visitors():
     assert "--worker-class services.studio.worker.Worker " in COMMAND and "--keep-alive 0 " in COMMAND
 
 
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # whatever proxy this computer uses
+
+
 @pytest.fixture()
 def port(tmp_path):
     pytest.importorskip("gunicorn")
     (tmp_path / "out" / "demo").mkdir(parents=True)
-    (tmp_path / "out" / "demo" / "index.html").write_text("demo")
+    (tmp_path / "out" / "demo" / "index.html").write_text('<script src="/_next/big.js"></script>')
     (tmp_path / "out" / "_next").mkdir()
     (tmp_path / "out" / "_next" / "big.js").write_bytes(b"1" * 20_000_000)
     (tmp_path / "conf.py").write_text(  # the same limits, shorter
@@ -36,7 +42,7 @@ def port(tmp_path):
     flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
     server = subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
         **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "correct-horse-battery", "DEMO_SECRET": "s" * 32,
-        "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out")}, stderr=subprocess.DEVNULL)
+        "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out")}, stderr=(tmp_path / "log").open("wb"))
     try:
         assert _healthy(port, 20)
         yield port
@@ -46,10 +52,10 @@ def port(tmp_path):
 
 
 def _healthy(port, seconds) -> bool:
-    until, opener = time.monotonic() + seconds, urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    until = time.monotonic() + seconds
     while time.monotonic() < until:
         try:
-            with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=1) as r:
+            with DIRECT.open(f"http://127.0.0.1:{port}/healthz", timeout=1) as r:
                 return r.status == 200
         except OSError:
             time.sleep(0.1)
@@ -63,7 +69,7 @@ def _healthy(port, seconds) -> bool:
     ("GET /_next/big.js HTTP/1.1\r\n{host}\r\n", False),  # a reply that is not read
     ("GET /healthz HTTP/1.1\r\n{host}\r\n", False),  # an answered visitor who does not hang up
 ], ids=["refused", "body", "headers", "unread", "stays"])
-def test_sixteen_slow_visitors_do_not_stop_the_demo(port, first, trickle):
+def test_sixteen_slow_visitors_do_not_stop_the_demo(port, tmp_path, first, trickle):
     stop, origin = threading.Event(), f"http://127.0.0.1:{port}"
     opening = first.format(host=f"Host: 127.0.0.1:{port}\r\n", origin=origin).encode()
     visitors = []
@@ -90,3 +96,66 @@ def test_sixteen_slow_visitors_do_not_stop_the_demo(port, first, trickle):
         stop.set()
         for c in visitors:
             c.close()
+    log = (tmp_path / "log").read_text(encoding="utf-8")
+    assert "Traceback" not in log
+    assert ("reply_not_read" in log) == ("big.js" in first)
+
+
+@pytest.fixture()
+def quick_check(monkeypatch):
+    """The founder's check, shortened like the server's limits."""
+    for name, value in {"HEADERS_OVER": 3, "BODY_OVER": 3, "REPLY_AFTER": 3, "VISITORS": 64, "HOLD": 3, "QUICK": 1.5}.items():
+        monkeypatch.setattr(check_proxy, name, value)
+    said = []
+    return said, lambda port: check_proxy.check(f"http://127.0.0.1:{port}", said.append)
+
+
+def test_the_proxy_check_fails_without_a_proxy(port, quick_check):
+    said, check = quick_check
+    assert check(port) is False
+    assert [line[:4] for line in said[1:]] == ["FAIL"] * 7, said
+
+
+def test_the_proxy_check_passes_behind_a_proxy_that_waits_for_visitors(port, quick_check):
+    said, check = quick_check
+    files = {}
+
+    class Proxy(BaseHTTPRequestHandler):
+        """Takes in the whole request, then the whole reply."""
+        def do_GET(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0))) or None
+            if self.path not in files:
+                request = urllib.request.Request(f"http://127.0.0.1:{port}{self.path}", body, {
+                    k: v for k, v in self.headers.items() if k in ("Origin", "Content-Type")})
+                request.add_header("Host", f"127.0.0.1:{port}")
+                request.add_header("Origin", f"http://127.0.0.1:{port}")
+                try:
+                    with DIRECT.open(request, timeout=20) as r:
+                        status, reply = r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    status, reply = e.code, e.read()
+                if self.path.startswith("/_next/"):
+                    files[self.path] = reply
+            else:
+                status, reply = 200, files[self.path]
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+        do_POST = do_GET
+
+        def log_message(self, *_):
+            pass
+
+    class Server(ThreadingHTTPServer):
+        request_queue_size, daemon_threads = 200, True
+
+        def handle_error(self, *_):
+            pass  # a visitor who left
+    proxy = Server(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        assert check(proxy.server_port) is True, said
+    finally:
+        proxy.shutdown()
+        proxy.server_close()

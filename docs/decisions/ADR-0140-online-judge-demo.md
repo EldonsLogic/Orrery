@@ -39,10 +39,14 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
 7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (after 10 only the right one is still taken, after 100 none for 15 minutes, so guesses are not answered without end and
-   nobody can lock out judges at other addresses), one message at a time per space, body size per
+   nobody can lock out judges at other addresses; judges behind one shared address can be locked out together, see the README), one message at a time per space, body size per
    route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
-   reply. These let the service recover; they do not stop someone who keeps opening slow connections. A host proxy that
-   receives each whole request before passing it on is therefore required, and is checked before going online. An address is stored only as a digest keyed for one day.
+   reply. These limits hold per connection. More connections than the 16 threads wait their turn, so one burst, with no
+   reconnecting, stops the service for about (connections / 16) x limit: without a proxy, on macOS over localhost, 160
+   unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy
+   is therefore required that receives each whole request before passing it on, takes the whole reply from the service at
+   once, caps connections and is the only way in. `services/studio/check_proxy.py` must pass on the real address before
+   going online. An address is stored only as a digest keyed for one day.
 9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode. When a daily or total
    limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.

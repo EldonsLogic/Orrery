@@ -83,12 +83,54 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 
 ### A proxy in front is required
 
-The host's proxy must receive the whole request, headers and body, before it passes it on, with its own time limit, and
-the container must not be reachable around it. The container has 16 threads. `worker.py` and `--keep-alive 0` limit how long
-one slow visitor holds a thread (5 seconds for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up), so
-the demo recovers by itself. A visitor who keeps opening new slow connections could still fill all 16; only the proxy stops
-that. **Check on the real host before the event:** send a request that trickles its headers and one that trickles its body,
-20 of each at once, for a minute. `/healthz` must keep answering, and the container's log must not show them.
+The host's proxy must:
+1. receive the whole request, headers and body, before it passes it on, with its own time limit;
+2. take the whole reply from the container at once and hand it to the visitor at the visitor's speed;
+3. cap open connections, per address and in all;
+4. be the only way in: the container must not be reachable around it.
+
+**Why.** The container has 16 threads. `worker.py` and `--keep-alive 0` limit how long one slow visitor holds a thread: 5 seconds
+for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up. Connections beyond 16 wait their turn, and each may
+use its full limit. So without the proxy one burst from one computer is enough, with no reconnecting, and the outage lasts about
+(connections / 16) x limit. Measured without a proxy, on macOS over localhost only:
+
+| Connections opened once | `/healthz` answered again after |
+|---|---|
+| 160 with unfinished headers | about 50 s |
+| 64 with a slow sign-in body | about 60 s |
+| 64 that do not read a 20 MB reply | about 98 s |
+
+By the same sum 1,000 slow bodies would take about 15 minutes (not run).
+
+**Check on the real host before the event.** On a founder's computer with Python 3.9 or later, from the repo root, with the exact
+address judges open:
+
+```bash
+python3 services/studio/check_proxy.py https://demo.example.com
+```
+
+It takes about two minutes and must end with `PASS`. First three visitors are slower than the container allows (headers over 10
+seconds, a body over 25, a reply first read after 40): only a proxy that waits in the container's place gives them an answer. Then
+160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2 seconds every time. It uses one wrong
+passcode of the 10 an address may type.
+- `FAIL` on a slow visitor: the proxy passes requests or replies on as they arrive, or its own time limit is shorter than the
+  check. Look in its settings for request and response buffering. Do not open the demo until the check passes.
+- `FAIL` only on the 160, with `/healthz answered 429` or `503`, or too few connections opened: this may be the proxy's own cap
+  refusing your computer. Run the check again while a second computer on another network runs the same command with `--watch`,
+  which follows `/healthz` for five minutes. That one must say `PASS`.
+- It cannot see two things: look up the connection cap in the host's settings, and try the container's own address, if it has
+  one, from outside; it must not answer.
+
+### Judges who share one address
+
+An office, a hotel or a mobile network often shows all its visitors as one address. After 100 wrong passcodes from one address
+within 15 minutes, everybody there is refused, also with the right passcode, until 15 minutes after the first wrong one. It takes
+somebody doing it on purpose, and the limit stays: it stops guessing. Judges who are already signed in are not affected.
+
+**Before the event:**
+- Ask the organisers whether the judges sit on one network. If they do, tell them the way around: open the demo with the phone's
+  mobile data.
+- Know how to restart the container. A restart clears the count; answers and approvals stay.
 
 ### Is it up?
 

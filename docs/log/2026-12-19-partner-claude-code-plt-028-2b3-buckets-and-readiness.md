@@ -66,3 +66,6 @@ Unknown.
 
 ## Next step
 PLT-028: RULES 42 security review by a different model, then the in-memory retry of TX2, and recovery steps 5 and 7.
+
+## Line-by-line changes (2026-12-19, coordinator 206, Claude Opus 5.5, advisor Opus 5.5)
+Eldon's line-by-line review at 0c9e2f10 asked for four changes, all made: item 10 (`RECORD_UNITS` instead of `1` in `buffer.py`), item 19 (README condition 6: the scan of `in_flight` under the mutex), item 28 (`start` refuses a `tenant_file` unless it is the `tenant` file and `preauth` is starting), item 49 (a test for item 28).

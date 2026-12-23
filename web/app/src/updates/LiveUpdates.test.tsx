@@ -6,11 +6,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import { SessionProvider } from '../components/shell/SessionProvider';
-import type { SessionState } from '../lib/session';
-import type { UpdatesRequest } from './client';
+import { fixtureSession, type SessionClaims, type SessionState, type SwitchWorkspaceHandler } from '../lib/session';
+import { HEALTHY_MS, type UpdatesPort, type UpdatesRequest } from './client';
 import { useSession } from '../components/shell/SessionProvider';
 import { createFakeFeed, note, ping, started } from './fake';
-import { LiveUpdates, MAX_RESUME_MS, RESUME_MS } from './LiveUpdates';
+import { LiveUpdates, MAX_RESUME_MS, RESUME_MS, WARN_AFTER } from './LiveUpdates';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,14 +30,19 @@ function Switcher() {
   return null;
 }
 
-const mount = (feed: ReturnType<typeof createFakeFeed> | undefined, initial?: SessionState, locale: keyof typeof messages = 'en') => {
+const mount = (
+  feed: ReturnType<typeof createFakeFeed> | undefined,
+  initial?: SessionState,
+  locale: keyof typeof messages = 'en',
+  onSwitch?: SwitchWorkspaceHandler,
+) => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() =>
     root!.render(
       <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-        <SessionProvider initial={initial}>
+        <SessionProvider initial={initial} onSwitch={onSwitch}>
           <Switcher />
           <LiveUpdates port={feed} />
         </SessionProvider>
@@ -183,5 +188,172 @@ describe('LiveUpdates', () => {
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     expect(feed.requests).toHaveLength(2);
     hidden.mockRestore();
+  });
+});
+
+describe('LiveUpdates reset on a change of who is looking', () => {
+  const claims = (fixtureSession as Extract<SessionState, { status: 'ready' }>).claims;
+  it.each<[string, Partial<SessionClaims>]>([
+    ['person', { personId: 'person-fixture-other' }],
+    ['role set', { roles: ['accountant'] }],
+    ['session version', { sessionVersion: 2 }],
+  ])('a new %s drops what was shown and opens a stream with no cursor', async (_what, change) => {
+    const feed = createFakeFeed();
+    mount(feed, undefined, 'en', async () => ({ ok: true, claims: { ...claims, ...change } }));
+    act(() => {
+      feed.emit(started());
+      feed.emit(note('n1', 'c1.a', { params: { name: 'First reader item' } }));
+    });
+    await act(async () => {
+      await switchTo!('any-other-id');
+    });
+    expect(host!.textContent).not.toContain('First reader item');
+    expect(feed.requests).toHaveLength(2);
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+  });
+});
+
+describe('LiveUpdates reopen after a failure', () => {
+  const t = messages.en.notifications;
+  const fail = (feed: ReturnType<typeof createFakeFeed>) => act(() => feed.end('failed'));
+  const wait = () => act(() => vi.advanceTimersByTime(MAX_RESUME_MS));
+
+  it('reopens a failed stream from its cursor, without a warning', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    act(() => {
+      feed.emit(started());
+      feed.emit(note('n1', 'c1.a'));
+    });
+    fail(feed);
+    expect(host!.textContent).not.toContain(t.error);
+    act(() => vi.advanceTimersByTime(RESUME_MS));
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'], cursor: 'c1.a' });
+  });
+
+  it('backs off, and warns only after several failures in a row, keeping the warning while it retries', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    for (let i = 1; i < WARN_AFTER; i++) {
+      fail(feed);
+      expect(host!.textContent).not.toContain(t.error);
+      wait();
+    }
+    fail(feed);
+    expect(host!.textContent).toContain(t.error);
+    act(() => vi.advanceTimersByTime(RESUME_MS));
+    expect(feed.requests).toHaveLength(WARN_AFTER); // nothing arrived: longer than the first delay
+    wait();
+    expect(feed.requests).toHaveLength(WARN_AFTER + 1);
+    expect(host!.textContent).toContain(t.error); // still warning while that attempt connects
+    act(() => {
+      feed.emit(started());
+      vi.advanceTimersByTime(HEALTHY_MS);
+      feed.emit(ping('c1.p'));
+    });
+    expect(host!.textContent).not.toContain(t.error);
+    fail(feed);
+    expect(host!.textContent).not.toContain(t.error); // the count started again
+  });
+
+  it('streams that fail soon after a heartbeat still back off and warn', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    for (let i = 1; i <= WARN_AFTER; i++) {
+      act(() => {
+        feed.emit(started());
+        feed.emit(ping(`c1.p${i}`)); // a new cursor on every stream
+      });
+      fail(feed);
+      const delay = RESUME_MS * 2 ** (i - 1);
+      act(() => vi.advanceTimersByTime(delay - 1));
+      expect(feed.requests).toHaveLength(i);
+      act(() => vi.advanceTimersByTime(1));
+      expect(feed.requests).toHaveLength(i + 1);
+    }
+    expect(host!.textContent).toContain(t.error);
+  });
+
+  it('a stream that stayed up reopens after the first delay again', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    fail(feed);
+    wait();
+    fail(feed);
+    wait();
+    act(() => {
+      feed.emit(started());
+      vi.advanceTimersByTime(HEALTHY_MS);
+      feed.emit(ping('c1.p'));
+    });
+    fail(feed);
+    act(() => vi.advanceTimersByTime(RESUME_MS));
+    expect(feed.requests).toHaveLength(4);
+  });
+
+  it('cancels a pending reopen when unmounted', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    fail(feed);
+    act(() => root!.unmount());
+    root = null;
+    wait();
+    expect(feed.requests).toHaveLength(1);
+  });
+
+  it('keeps retrying a port whose open ends the stream at once', () => {
+    vi.useFakeTimers();
+    let opens = 0;
+    const port: UpdatesPort = {
+      open(_request, on) {
+        opens += 1;
+        on.end('failed');
+        return () => {};
+      },
+    };
+    mount(port as ReturnType<typeof createFakeFeed>);
+    for (let i = 0; i < 4; i++) wait();
+    expect(opens).toBe(5);
+    expect(host!.textContent).toContain(t.error);
+  });
+
+  it('an error frame also reopens', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    act(() => {
+      feed.emit(started());
+      feed.emit({ type: 'RUN_ERROR', message: 'x', code: 'unavailable' });
+    });
+    wait();
+    expect(feed.requests).toHaveLength(2);
+  });
+
+  it('does not say updates are paused while a normal end is about to reopen', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    act(() => {
+      feed.emit(started());
+      feed.emit(ping('c1.p'));
+      feed.end('finished');
+    });
+    expect(host!.textContent).not.toContain(t.paused);
+  });
+
+  it('never reopens after access ends', () => {
+    vi.useFakeTimers();
+    const feed = createFakeFeed();
+    mount(feed);
+    act(() => feed.end('denied'));
+    wait();
+    wait();
+    expect(feed.requests).toHaveLength(1);
+    expect(host!.textContent).toContain(t.denied);
   });
 });

@@ -223,3 +223,31 @@ def test_a_review_that_cannot_be_built_is_a_500_with_no_detail(host, monkeypatch
     finish(host)
     monkeypatch.setattr(apphost, "owner_view", lambda blueprint, principal: 1 / 0)
     assert review(host) == (500, {"error": {"code": "internal_error"}})
+
+
+def interview(srv, answers, locale="en"):
+    """Answer by question text; every other question gets "I don't know". Returns the last reply."""
+    last = say(srv, "hello", locale=locale)
+    for _ in range(150):
+        if draft(srv)[1]["status"] == "draft":
+            return last
+        last = say(srv, next((a for part, a in answers.items() if part in last), "I don't know"), locale=locale)
+    raise AssertionError("the interview did not finish")
+
+
+BASICS = {"legal name": "Sample Trading Co. / شركة اختبار للتجارة", "Which country": "Saudi Arabia"}
+
+
+def test_the_owners_answers_reach_the_draft(host):
+    last = interview(host, {**BASICS, "does a sales order need approval": "75000", "issue quotes before": "no"})
+    bp = draft(host)[1]["blueprint"]
+    approval = next(a for a in bp["approvals"] if a["id"] == "large_sales_order_approval")
+    assert approval["conditions"][0]["value"] == 75000
+    assert "sales_quote" not in [e["id"] for e in bp["entities"]]
+    assert "is ready" in last and "not in the draft" not in last
+
+
+def test_an_answer_the_draft_cannot_take_yet_is_named_to_the_owner(host):
+    last = interview(host, {**BASICS, "issue credit notes": "no"})
+    assert "not in the draft" in last and "Do you issue credit notes" in last
+    assert "credit_note" in [e["id"] for e in draft(host)[1]["blueprint"]["entities"]]

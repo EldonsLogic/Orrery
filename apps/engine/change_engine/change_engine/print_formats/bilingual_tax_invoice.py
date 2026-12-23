@@ -49,6 +49,9 @@ _KSA_VAT_RE = re.compile(r"^3\d{13}3$")
 _MAX_LOGO_BYTES = 2 * 1024 * 1024
 _TWO_DECIMALS = Decimal("0.01")
 _ZERO = Decimal("0.00")
+# Q-145: no Hijri date before 1365 AH until the pinned table is confirmed (the holiday calendar's
+# floor too). The converter itself refuses dates past the end of its table (1500 AH).
+_HIJRI_MIN_YEAR = 1365
 
 _COUNTRY_CODES: dict[str, str] = {
     "sa": "SA",
@@ -389,6 +392,30 @@ def _esc(value: Any) -> str:
 
 def _ltr(value: Any) -> str:
     return f'<bdi dir="ltr">{_esc(value)}</bdi>'
+
+
+def _printable_hijri(gregorian: str) -> str:
+    """The Hijri ISO date of a Gregorian one, refused as out of range before the Q-145 floor.
+
+    The one range rule for every document that prints a Hijri row (ERP-019).
+    """
+    hijri = to_hijri(gregorian)
+    if int(hijri[:4]) < _HIJRI_MIN_YEAR:
+        raise HijriDateError("calendar_range")
+    return hijri
+
+
+def _ltr_hijri(hijri: str, number_system: str) -> str:
+    """A numeric Hijri date (ISO, Western digits) as printed: year, month, day in both digit systems.
+
+    The one direction handling for every document that prints a Hijri row (ERP-019).
+    """
+    value = localise_digits(hijri, number_system)
+    if number_system == "eastern_arabic":
+        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
+        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
+        value = value.replace("-", "\u200e-\u200e")
+    return _ltr(value)
 
 
 def _to_dec(val: Any, field_name: str) -> Decimal:
@@ -813,10 +840,11 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
     if show_hijri:
         # Secondary display only: the legal invoice must render without it.
         try:
+            hijri = _printable_hijri(issue_date)
             ar_date = format_hijri(issue_date, language="ar", number_system=number_system)
             en_date = format_hijri(issue_date, language="en", number_system=number_system)
             hijri_html = (
-                _ltr(localise_digits(to_hijri(issue_date), number_system)) + '<br/>'
+                _ltr_hijri(hijri, number_system) + '<br/>'
                 f'<bdi dir="rtl" lang="ar" data-review-status="{ar_date.review_status}" '
                 f'data-calendar-source="{ar_date.source}">{_esc(ar_date.text)}</bdi><br/>'
                 f'<bdi dir="ltr" lang="en">{_esc(en_date.text)}</bdi>'
@@ -1968,7 +1996,9 @@ def sales_invoice_to_zatca_dict(
 
     if mode == "auto":
         is_ksa_company = seller_country == "SA"
-        is_ksa_sar = currency == "SAR" and bool(_KSA_VAT_RE.fullmatch(seller_vat))
+        # A company recorded in the UAE is never Saudi, whatever its currency and tax number say.
+        is_ksa_sar = (seller_country != "AE" and currency == "SAR"
+                      and bool(_KSA_VAT_RE.fullmatch(seller_vat)))
         resolved_mode = "zatca_sa" if (is_ksa_company or is_ksa_sar) else "neutral"
     else:
         resolved_mode = mode
@@ -2132,6 +2162,14 @@ def render_frappe_sales_invoice_html(
         frappe_module=frappe_module,
         mode=mode,
     )
+    if mode != "neutral" and invoice_dict["seller"].get("country_code") == "AE":
+        # CMP-046: the Company record's country decides, never ``mode``; an explicit "neutral" is
+        # refused below. The UAE layout shows no Hijri date, so the locale settings do not apply.
+        from .uae_invoice_routing import render_uae_sales_invoice_html  # imports this module
+
+        return render_uae_sales_invoice_html(
+            doc, invoice_dict, frappe_module=_resolve_frappe_module(frappe_module),
+            branding=branding)
     if (resolved_mode == "neutral" and _resolve_frappe_module(frappe_module) is not None
             and not _country_key(invoice_dict["seller"].get("country_code"))):
         # On the engine, a blank Company country hides a UAE supplier from the neutral refusal, as

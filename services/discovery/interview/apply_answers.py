@@ -1,0 +1,176 @@
+"""Put the owner's interview answers into the draft Blueprint (WEB-062). Pure code: no model call, no network.
+
+`instantiate()` takes the company answers; this takes the rest (`draft_input()["interview"]`, without the defaults).
+Each answer is applied, or returned in `held` for a person: never dropped. Elements are found by id, not by position,
+because `instantiate()` adds and removes elements. Credit notes, stock tracking, delivery notes, purchasing documents and
+the e-invoicing environment are never removed or changed here: tax records and the ledger depend on them.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from typing import Any, Callable
+
+
+@dataclass(frozen=True)
+class Applied:
+    blueprint: dict
+    applied: tuple  # question ids whose answer is in the draft (including "yes, keep it")
+    held: tuple     # question ids a person must look at; the draft keeps the template value
+
+
+class _Held(Exception):
+    """This answer cannot go into the draft by rule."""
+
+
+def _get(items: list, ident: str) -> dict:
+    for x in items:
+        if x["id"] == ident:
+            return x
+    raise _Held(ident)
+
+
+def _number(v: Any) -> Any:
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def _drop_shortcuts(role: dict, transitions: set) -> None:
+    home = role.get("homeView", {})
+    if "quickActions" in home:
+        home["quickActions"] = [a for a in home["quickActions"] if a not in transitions]
+
+
+def _limit(approval: str, flow: str, field: str) -> Callable:
+    """The approval and the workflow guards hold the same limit: they move together or the draft contradicts itself."""
+    def put(bp: dict, v: Any) -> None:
+        conditions = _get(bp["approvals"], approval)["conditions"]
+        guards = [g for t in _get(bp["workflows"], flow)["transitions"] for g in t.get("guards", [])]
+        for rule in (*conditions, *guards):
+            if rule["field"] == field:
+                rule["value"] = _number(v)
+    return put
+
+
+def _default(field: str, *entities: str) -> Callable:
+    def put(bp: dict, v: Any) -> None:
+        for ident in entities:
+            f = _get(_get(bp["entities"], ident)["fields"], field)
+            if "max" in f and v > f["max"]:  # the interview accepts longer terms than the field does
+                raise _Held(field)
+            f["default"] = _number(v)
+    return put
+
+
+def _sales_approver(bp: dict, v: str) -> None:
+    transitions = _get(bp["workflows"], "sales_order_flow")["transitions"]
+    approve = [_get(transitions, t) for t in ("approve_large", "approve_discount")]
+    if any(v not in t["allowedRoles"] for t in approve):
+        raise _Held(v)  # a role without the right to approve orders: widening rights is a person's decision
+    if v == "owner":  # the template lets the general manager approve too
+        for t in approve:
+            t["allowedRoles"] = ["owner"]
+        _drop_shortcuts(_get(bp["roles"], "general_manager"), {t["id"] for t in approve})
+    for ident in ("large_sales_order_approval", "discount_approval"):
+        _get(bp["approvals"], ident)["steps"][0]["approverRole"] = v
+
+
+def _vat(key: str) -> Callable:
+    def put(bp: dict, v: Any) -> None:
+        vat = bp["compliance"]["vat"]
+        if not vat.get("registered"):
+            raise _Held(key)
+        vat[key] = v
+    return put
+
+
+def _size_band(bp: dict, v: str) -> None:
+    bp["company"]["sizeBand"] = v
+
+
+def _hijri(bp: dict, v: bool) -> None:
+    bp["compliance"]["hijriDisplay"]["enabled"] = v
+
+
+def _drop_field(entity: str, field: str) -> Callable:
+    def drop(bp: dict) -> None:
+        ent = _get(bp["entities"], entity)
+        ent["fields"].remove(_get(ent["fields"], field))
+        for role in bp["roles"]:
+            for p in role["permissions"]:
+                if p["entity"] == entity and field in p.get("hiddenFields", []):
+                    p["hiddenFields"].remove(field)
+                    if not p["hiddenFields"]:
+                        del p["hiddenFields"]
+    return drop
+
+
+def _drop_entity(entity: str) -> Callable:
+    """Remove a document, its lines, its workflow, links to it, rights on it and components nothing else uses."""
+    def drop(bp: dict) -> None:
+        gone = {entity, *(r["target"] for r in _get(bp["entities"], entity).get("relations", []))}
+        removed = [e for e in bp["entities"] if e["id"] in gone]
+        bp["entities"] = [e for e in bp["entities"] if e["id"] not in gone]
+        for e in bp["entities"]:
+            e["fields"] = [f for f in e["fields"] if f.get("target") not in gone]
+        lost = {t["id"] for w in bp["workflows"] if w["entity"] in gone for t in w["transitions"]}
+        bp["workflows"] = [w for w in bp["workflows"] if w["entity"] not in gone]
+        lost -= {t["id"] for w in bp["workflows"] for t in w["transitions"]}
+        for role in bp["roles"]:
+            role["permissions"] = [p for p in role["permissions"] if p["entity"] not in gone]
+            _drop_shortcuts(role, lost)
+        used = {c["component"] for e in bp["entities"] for c in e.get("components", [])}
+        unused = {c["component"] for e in removed for c in e.get("components", [])} - used
+        bp["components"] = [c for c in bp["components"] if c["id"] not in unused]
+    return drop
+
+
+def _drop_finance(bp: dict) -> None:
+    bp["locations"].remove(_get(bp["locations"], "dept_finance"))
+
+
+SET: dict[str, Callable] = {
+    "q_size_band": _size_band,
+    "q_sales_order_threshold": _limit("large_sales_order_approval", "sales_order_flow", "total_amount"),
+    "q_discount_threshold": _limit("discount_approval", "sales_order_flow", "discount_percent"),
+    "q_po_threshold": _limit("po_large_approval", "purchase_order_flow", "total_amount"),
+    "q_sales_approver": _sales_approver,
+    "q_customer_terms": _default("payment_terms_days", "customer", "sales_invoice"),
+    "q_supplier_terms": _default("payment_terms_days", "supplier", "purchase_invoice"),
+    "q_default_unit": _default("unit", "item"),
+    "q_prices_include_vat": _vat("pricesIncludeVat"),
+    "q_vat_filing": _vat("filingPeriod"),
+    "q_hijri_display": _hijri,
+}
+# "No" removes the part; "yes" keeps what the template already has.
+DROP: dict[str, Callable] = {
+    "q_finance_department": _drop_finance,
+    "q_quotes": _drop_entity("sales_quote"),
+    "q_price_lists": _drop_entity("price_list"),
+    "q_stock_transfers": _drop_entity("stock_transfer"),
+    "q_credit_limits": _drop_field("customer", "credit_limit"),
+    "q_reorder_levels": _drop_field("item", "reorder_level"),
+}
+# The only answer that matches the template; any other one needs a person.
+KEEP: dict[str, Any] = {"q_credit_notes": True, "q_delivery_notes": True, "q_purchase_orders": True,
+                        "q_goods_receipts": True, "q_stock_tracking": True, "q_einvoice_environment": "sandbox"}
+
+
+def apply_answers(blueprint: dict, answers: dict) -> Applied:
+    """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified."""
+    bp, applied, held = copy.deepcopy(blueprint), [], []
+    for qid, value in answers.items():
+        work = copy.deepcopy(bp)
+        try:
+            if qid in SET:
+                SET[qid](work, value)
+            elif qid in DROP:
+                if value is not True:
+                    DROP[qid](work)
+            elif qid not in KEEP or value != KEEP[qid]:
+                raise _Held(qid)
+        except _Held:
+            held.append(qid)
+            continue
+        bp = work
+        applied.append(qid)
+    return Applied(bp, tuple(applied), tuple(held))

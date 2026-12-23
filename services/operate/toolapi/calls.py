@@ -1,13 +1,25 @@
 """Tool API call service (OPR-021, Q-613, Q-557): the checks every tool call passes before and after the engine.
 
 Order, all fail closed: authenticate the caller (identity from the request the runtime built from the verified
-principal, never from arguments) -> known tool -> arguments shape and 2-decimal quantities -> authorizer port (roles and
+principal, never from arguments) -> known tool -> arguments shape and 2-decimal quantities -> a workflow tool is narrowed
+to the one move it names (transition_call.py; later steps see only that move) -> authorizer port (roles and
 scope, OPR-004; missing, raising or non-True denies) -> agent and tainted approval refusal -> audit start -> durable
 deduplication -> a replay is authorised again before it is disclosed -> the engine port runs as the calling user ->
 the outcome is stored and audited. Every call writes an audit record without raw arguments (hash only). No route is
 registered by this module; the engine, authorizer, audit sink and store are injected, so nothing here reaches a network.
 The engine port gets the caller's tenant and user, never a service identity. An engine failure is stored as the
-outcome and never re-sent (ADR-0069 4.2)."""
+outcome and never re-sent (ADR-0069 4.2).
+
+Port duties for workflow moves (no port is built yet; OPR-004 owns them, and no route may run a move before both hold):
+- Authorizer: `authorize_call` and `authorize_replay` check the caller's loaded roles against the narrowed tool's
+  `requires.roles` (the move's `allowed_roles`), not only `requires.permission`; a permission-only check would let a
+  role outside the move run it. The chat runtime checks move roles too (`runtime/allowlist.py`), but a call that does
+  not come through it relies on this port.
+- Engine port: a move runs only when the record is in the move's `from` state (the narrowed `transitions[0]["from"]`)
+  and at the call's `expected_version`, checked atomically with the write; otherwise nothing is written and the port
+  raises `EngineRefused`. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
+
+Taint on a move (Q-919, interim): judged on the riskier of the move and its tool, as contract section 4.1 names tools."""
 from __future__ import annotations
 
 import copy
@@ -22,6 +34,7 @@ from dataclasses import dataclass
 from .dedup import DedupError, DedupStore
 from .quantity import quantity_violations
 from .result import canonical
+from .transition_call import narrow_transition
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _KEY = re.compile(r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})")
@@ -105,8 +118,24 @@ def _jsonable(v):
     return v
 
 
+def _move_fields(tool, arguments) -> dict:
+    """Which move a workflow call named and the risk class it was judged at (contract section 8, redacted arguments):
+    the move's id and own class when the id matches exactly one entry, else no id and the tool's class. Ids and
+    classes only, never caller text (#882 L2)."""
+    rc = (tool or {}).get("risk_class") if isinstance(tool, dict) else None
+    entries = (tool or {}).get("transitions") if isinstance(tool, dict) else None
+    if not isinstance(entries, list):
+        return {"transition_id": None, "risk_class": rc}
+    tid = arguments.get("transition_id") if isinstance(arguments, dict) else None
+    hits = [e for e in entries if isinstance(e, dict) and isinstance(tid, str) and e.get("id") == tid]
+    if len(hits) != 1:
+        return {"transition_id": None, "risk_class": rc}
+    return {"transition_id": tid, "risk_class": hits[0].get("risk_class")}
+
+
 def _risk(tool) -> int:
-    return _RANK.get(tool.get("risk_class"), 4)  # unknown class rates as R4
+    rc = tool.get("risk_class")
+    return _RANK.get(rc, 4) if isinstance(rc, str) else 4  # unknown or malformed class rates as R4
 
 
 def _is_export(tool) -> bool:
@@ -130,24 +159,27 @@ def _is_read(tool) -> bool:
     return tool.get("kind") == "read" and tool.get("risk_class") == "R0" and not _has_effect(tool)
 
 
-def _gate(req, tool) -> bool:
+def _gate(req, tool, narrowed=False, taint_risk=None) -> bool:
     """True when the call must stop for an approval. There is no approval store in this slice, so such a call is
     refused. `req.agent_class` and `req.tainted` are already exact booleans (anything else was made True).
     Floor for every caller: R3 and above and `approval.decide` (R4 always needs a second approver, prompt-injection-
-    defence 4.5 rule 1). A missing or malformed approval or effects block, and any tool with transitions, count as gated.
+    defence 4.5 rule 1). A missing or malformed approval or effects block, and a transition tool not narrowed to one
+    move by `narrow_transition`, count as gated; a narrowed move is gated on its own risk class and approval.
     Taint (contract section 4.1 since 0.6.0, ADR-0132, Q-900 option c): ignored for a human only on R0 and R1 tools
-    with no effect or export."""
+    with no effect or export. On a narrowed move the taint rules use `taint_risk`, the riskier of the move and its tool
+    (Q-919 interim: contract 4.1 names tools)."""
     appr, risk = tool.get("approval"), _risk(tool)
+    trisk = max(risk, taint_risk) if isinstance(taint_risk, int) else risk
     name = tool.get("name")
     if risk >= 3 or (isinstance(name, str) and name.strip().lower() == "approval.decide"):
         return True
-    if not isinstance(appr, dict) or not isinstance(tool.get("effects"), dict) or "transitions" in tool:
+    if not isinstance(appr, dict) or not isinstance(tool.get("effects"), dict) or ("transitions" in tool and not narrowed):
         return True
     if appr.get("required") is not False or appr.get("conditional") is not False or appr.get("rules") != []:
         return True
-    if req.agent_class and (risk >= 2 or appr.get("agent_required") is not False or (req.tainted and risk >= 1)):
+    if req.agent_class and (risk >= 2 or appr.get("agent_required") is not False or (req.tainted and trisk >= 1)):
         return True
-    return bool(req.tainted and (_has_effect(tool) or risk >= 2))
+    return bool(req.tainted and (_has_effect(tool) or trisk >= 2))
 
 
 class ToolCallService:
@@ -212,7 +244,8 @@ class ToolCallService:
                "error_code": (resp.get("error") or {}).get("code"),
                "outcome": ((resp.get("error") or {}).get("details") or {}).get("outcome"),
                "reason": ((resp.get("error") or {}).get("details") or {}).get("reason"), "approval_id": None,
-               "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed"))}
+               "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed")),
+               **_move_fields(tool, req.arguments)}
         rec = {k: (v if k == "role_ids" else _field(v)) for k, v in rec.items()}
         rec["record_id"] = f"{audit_id}:{resp['status']}"  # the sink is idempotent on record_id, so the retry below cannot duplicate
         for attempt in (1, 2):  # one retry; a durable spool belongs to the gateway rows (ADR-0069)
@@ -232,7 +265,8 @@ class ToolCallService:
         try:
             self._audit.write({"audit_id": audit_id, "record_id": f"{audit_id}:started", "ts": self._clock(), "tenant_id": _cap(req.tenant_id), "user_id": _cap(req.user_id),
                                "tool": _cap(req.tool), "arguments_hash": ahash, "status": "started",
-                               "agent_class": req.agent_class, "tainted": req.tainted})
+                               "agent_class": req.agent_class, "tainted": req.tainted,
+                               **{k: _field(v) for k, v in _move_fields(tool, req.arguments).items()}})
             return True
         except Exception:
             return False
@@ -251,15 +285,23 @@ class ToolCallService:
         fields = sorted(set(_schema_fields(tool, req.arguments)) | set(quantity_violations(tool, req.arguments)))
         if fields:
             return _err("invalid_arguments", fields=fields)
+        whole_risk = _risk(tool)
+        move, refusal = narrow_transition(tool, req.arguments)
+        narrowed = "transitions" in tool and move is not None  # set before `tool` is replaced by the move (#882 item 24)
+        if refusal == "invalid_arguments":
+            return _err(refusal, fields=["/transition_id"])
+        tool = move if move is not None else tool  # a move that cannot be narrowed is authorised on the whole tool
         try:
             allowed = self._auth.authorize_call(self._port_req(req), copy.deepcopy(tool)) if self._auth is not None else False
         except Exception:
             allowed = False
         if allowed is not True:
             return _err("permission_denied")
+        if refusal:  # disclosed only to a caller the authorizer allows (contract section 4: roles before approval)
+            return _err(refusal)
         if req.agent_class and tool.get("agent_creatable") is not True:
             return _err("permission_denied")
-        if _gate(req, tool):
+        if _gate(req, tool, narrowed, whole_risk if narrowed else None):
             return _err("approval_required")
         if not self._audit_start(req, tool, audit_id, ahash):
             return _err("audit_unavailable")  # no audit record, no execution

@@ -829,6 +829,14 @@ class StartTests(Case):
         self.assertEqual(os.listdir(self.dir), [])
         self.assertTrue(self.start(instance_id="i" * 64).ready)
 
+    def test_tenant_file_is_refused_except_the_tenant_file_for_preauth(self) -> None:
+        """#870 line-by-line item 28: the volume floor counts the open rows of the `tenant` file, never another."""
+        for start, stream in ((self.start, "tenant"), (self.start, "preauth"), (self.preauth, "preauth")):
+            with self.subTest(start=start.__name__, stream=stream), \
+                    self.assertRaisesRegex(SpoolStartRefused, "^tenant_file"):
+                start(tenant_file=mock.Mock(stream=stream))
+        self.assertEqual(os.listdir(self.dir), [])
+
 
 class FloorTests(Case):
     def test_preauth_floor_counts_the_open_rows_of_the_tenant_file(self) -> None:

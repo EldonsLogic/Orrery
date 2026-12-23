@@ -7,6 +7,8 @@
 // It also checks the package names in pnpm-lock.yaml, since minifying can drop a package's name from a bundle.
 // Usage: node scripts/check-bundle-engine-gpl.mjs [bundleDir ...]
 // With no arguments it fails if a required bundle dir is missing; mobile and desktop are scanned once they exist.
+// No mobile or desktop app exists yet, so with no arguments it also fails if one appears anywhere in the repo
+// (ADR-0074 decision 3c, ADR-0136). Whoever adds one builds its bundle in CI, scans it here and replaces that assertion.
 // In a source-shipped package, test files and node_modules are not the bundle, and declared npm dependencies
 // fail the check because nothing here scans them.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,6 +24,53 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const SOURCE_DIRS = ['public', 'storefront'];
 export const REQUIRED_DIRS = ['app/out', 'marketing/out', ...SOURCE_DIRS];
 const OPTIONAL_DIRS = ['../mobile/dist', '../desktop/dist'];
+
+const APP_FILE = /^(capacitor\.config\.(ts|js|json)|tauri\.conf\.json5?|pubspec\.yaml|AndroidManifest\.xml|electron-builder\.(ya?ml|json5?)|forge\.config\.(ts|js|cjs|mjs)|.*\.xcodeproj)$/;
+const APP_DEP = /^(react-native|expo|electron(-builder)?|cordova(-.*)?|nativescript|@nativescript\/.*|@capacitor(-community)?\/.*|@tauri-apps\/.*)$/;
+const NOT_OURS = /^(node_modules|\.git|\.claude|\.next|\.venv)$/;
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// null unless the manifest and each of its dependency fields are JSON objects, so callers report it by name.
+function readPackage(file) {
+  try {
+    const pkg = JSON.parse(readFileSync(file, 'utf8'));
+    return isObject(pkg) && DEP_FIELDS.every((k) => pkg[k] === undefined || isObject(pkg[k])) ? pkg : null;
+  } catch {
+    return null;
+  }
+}
+
+const unreadable = (file) => ({ file, rule: 'unreadable-package', msg: 'cannot be read as a package.json object, so its dependencies cannot be checked' });
+
+export function findApps(root, dir = root) {
+  const out = [];
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    const file = relative(root, dir).replaceAll('\\', '/') || '.';
+    return [{ file, rule: 'unreadable-folder', msg: `folder cannot be read (${err.code}), so it cannot be checked for apps` }];
+  }
+  for (const e of entries) {
+    if (NOT_OURS.test(e.name)) continue;
+    const p = join(dir, e.name);
+    let marker = APP_FILE.test(e.name) ? e.name : undefined;
+    if (e.name === 'package.json') {
+      const pkg = readPackage(p);
+      if (!pkg) {
+        out.push(unreadable(relative(root, p).replaceAll('\\', '/')));
+        continue;
+      }
+      marker = DEP_FIELDS.flatMap((k) => Object.keys(pkg[k] ?? {})).find((n) => APP_DEP.test(n));
+    }
+    if (marker) {
+      out.push({ file: relative(root, p).replaceAll('\\', '/'), rule: 'unscanned-app', msg: `mobile or desktop app (${marker}) whose bundle is not scanned; scan its bundle in the web job and replace this assertion in the same PR (ADR-0136)` });
+    } else if (e.isDirectory()) out.push(...findApps(root, p));
+  }
+  return out;
+}
 
 export function scanName(rel) {
   return ENGINE.test(rel) ? [{ file: rel, rule: 'engine-name', msg: 'engine package or file name in a shipped bundle' }] : [];
@@ -50,7 +99,8 @@ const NOT_SHIPPED = /^node_modules$|\.test\.mjs$/;
 function scanDependencies(dir) {
   const file = join(dir, 'package.json');
   if (!existsSync(file)) return [];
-  const pkg = JSON.parse(readFileSync(file, 'utf8'));
+  const pkg = readPackage(file);
+  if (!pkg) return [unreadable('package.json')];
   const names = ['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.keys(pkg[k] ?? {}));
   return names.length
     ? [{ file: 'package.json', rule: 'unscanned-dependency', msg: `npm dependencies are not scanned here: ${names.join(', ')}` }]
@@ -98,6 +148,10 @@ export function main(argv, cwd = resolve(dirname(fileURLToPath(import.meta.url))
     for (const h of hits) console.error(`${lock}:${h.line} [${h.rule}] engine package in the lockfile`);
     bad += hits.length;
     console.log(`checked ${lock}: ${hits.length} violation(s)`);
+    const apps = findApps(resolve(cwd, '..'));
+    for (const h of apps) console.error(`${h.file} [${h.rule}] ${h.msg}`);
+    bad += apps.length;
+    console.log(`checked for mobile and desktop apps: ${apps.length} violation(s)`);
   }
   for (const d of dirs) {
     const hits = scanDir(d, { source: sources.includes(d) });

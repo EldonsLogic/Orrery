@@ -20,13 +20,13 @@ Check each box before step 1. Time spent here counts toward E1A-1, so record it 
 - [ ] One fresh synthetic tenant site: `COMPOSE_PROJECT_NAME=<project> infra/dev/docker/provision_tenant.sh <tenant-id> <country>` (wraps `scripts/provision_tenant_site.py`; add `--dry-run` first to see the plan). Use an id that follows the one tenant id rule (ERP-039, ADR-0099 item 1): `t_`, then lowercase letters, digits and `_`, 5-63 characters, no trailing `_` and no engine name (for example `t_golden_trading`, default site `t-golden-trading.localhost`). The provisioner (`scripts/provision_tenant_site.py`) refuses anything else as given; it does not lower-case.
 - [ ] Desk is not a working surface. Every site with the change engine app runs the route guard `enforce_internal_only` (`change_engine/api/route_guard.py`, registered as `before_request` in `hooks.py`; see [HEADLESS.md](../../infra/dev/docker/HEADLESS.md)). It has no dev exception and answers `/app` and `/desk` with 404. This comes from reading the code; it has not been tried live on this bench. Do the steps in `docker compose ... exec engine bench --site <site> console` (Frappe ORM), the way the ERP-021 proof did (`apps/engine/change_engine/change_engine/proofs/phase0_bench_proof.py`, E0-2). With no screens, the "screen" checks below become console checks. Record that as a gap.
 - [ ] Engine settings, read back before step 1, with the value recorded:
-  - perpetual inventory on;
+  - perpetual inventory on (a Company field: read it in step 4, when the company exists);
   - `Stock Settings.valuation_method` = Moving Average;
   - `System Settings.rounding_method` = Commercial Rounding;
   - `Accounts Settings.enable_immutable_ledger` = 1 (Q-23);
   - no tax template on this path.
 
-  The adapter's `provision_tenant_site` (`adapter/frappe_backend.py`) sets the last three. UNVERIFIED: whether `scripts/provision_tenant_site.py` goes through it. If any value is wrong, set it by hand and record which setting was wrong (ADR-0033).
+  `scripts/provision_tenant_site.py` sets valuation, rounding and the immutable ledger itself, as its last step (it does not go through the adapter). It reads them back on a new connection and stops if one differs; its output lists them in three `Ledger rule` lines. If any value is wrong here, record which one (ADR-0033). The command in step 4 sets these three again, and only these three: not perpetual inventory, and it does not remove a tax template. Step 1 can change the three values, so step 4 sets and reads them a second time.
 - [ ] Arabic strings: with `COMPOSE_PROJECT_NAME` and `SITE_NAME` set, run `python3 infra/dev/docker/audit_arabic_translations.py --apply`, then run it again without `--apply`. Note how many strings are missing.
 
 ## 2. Timing table (E1A-1)
@@ -56,6 +56,13 @@ Fill in one row per step. Use wall-clock time. "Gap" means anything you had to d
    - ERP-021 (E0-3) used the engine's stock roles `Sales User`, `Stock User` and `Accounts User`.
    - Record which roles you actually used, and any grant in the fixture that differs from spec section 3.
 4. **Opening stock**: 100 pieces of ITEM-001 in W1 at 10.00, posted once.
+   - [ ] **First, before anything is posted:** apply the ledger settings again. Company setup can undo them: the engine's `setup_complete`, which the ERP-021 proof calls, sets `Stock Settings.valuation_method` back to FIFO. The golden figures would not show this. Commit company setup first, then run (it creates nothing and can be repeated):
+
+     `python3 scripts/provision_tenant_site.py --compose-project <project> --ledger-settings-only <site>`
+
+     It must exit with 0 and print three `Ledger rule` lines. On any other exit, do not post and do not set a value by hand: record the message as a gap in row 1 and stop. A site that already has postings is refused and left unchanged if a value differs.
+   - [ ] Then open a new console, read back every setting from section 1, perpetual inventory included (the command does not cover that one), and record the values. Do not post until all of them are right.
+   - If perpetual inventory is off, set it by hand, still before anything is posted: set `enable_perpetual_inventory` to 1 on the Company, as the ERP-021 proof does after its company setup (`phase0_bench_proof.py`, E0-2). Commit, read it again in a new console, and record it as a gap in row 1. Never set the three settings of the command by hand.
    - Expected posting: Dr Inventory 1,000.00 / Cr Opening equity 1,000.00.
    - Expected stock: W1 = 100 pieces, value 1,000.00.
    - Watch (PR #45, item 7): ERP-021 posted opening stock as a Material Receipt stock entry, with the expense account set to the engine's Equity account "Temporary Opening" (`phase0_bench_proof.py`, E0-2). That account stood in for the spec's Opening equity. Record which account you used. If the spec name and the bench name differ, record that as a spec gap.
@@ -118,7 +125,7 @@ Run each case on the same site, or on a fresh copy if one would disturb the othe
 
 ## 9. Eldon's independent trial-balance check (E1A-2)
 Done by Eldon, independently of the partner, with a different model from the one the partner used for this run.
-- **He receives:** the export pack from section 5 (trial balance, general ledger, stock balance and receivable report as files) and the site's settings read-back. He does not receive the partner's PASS/FAIL notes or expected-value annotations.
+- **He receives:** the export pack from section 5 (trial balance, general ledger, stock balance and receivable report as files) and both settings read-backs (section 1 and step 4). He does not receive the partner's PASS/FAIL notes or expected-value annotations.
 - **He recomputes first:** the trial balance by hand from spec section 2 (opening state) and section 4 (the steps), before he opens the export pack. This is the spec's E1A-2 method (section 9).
 - **He compares:** each trial-balance line (account, debit, credit, totals); stock quantity 90 and value 900.00 against the Inventory account; receivable 150.00 against the ageing report; and the discount variant at 135.00 if 7.6 was run.
 - **He records:** in his own session log (`--author eldon`), one line per comparison, plus `- E1A-2: PASS <note>` or `- E1A-2: FAIL <the line that differs>`, with the model he used. The partner never edits that entry.
@@ -127,7 +134,7 @@ Done by Eldon, independently of the partner, with a different model from the one
 ## 10. What to record in the session log
 Partner log: `python3 scripts/new_log.py --author partner --tool <tool> --slug erp-022-golden-path-run --ids ERP-022 --model <model>`.
 - The timing table (section 2), with total minutes and the list of gaps.
-- The bench identity: pinned versions from `verify_dev_bench.py`, the Compose project, the synthetic site name, and the settings read-back.
+- The bench identity: pinned versions from `verify_dev_bench.py`, the Compose project, the synthetic site name, and both settings read-backs (section 1 and step 4).
 - Actual postings and stock per step (sections 3 and 4), the report tie-outs (section 5), the Arabic output checks and reviewer role (section 6), the role-view table (section 7), and the case table (section 8).
 - Evidence lines in the exact format `scripts/phase_exit_check.py` reads: `- E1A-1: PASS <note or link>` and `- E1A-3: PASS <note or link>` (or `FAIL <reason>`). E1A-2 links to Eldon's log entry. E1A-4 is out of scope here.
 - Open items: PR #45 items 7 to 11, Q-16 (cancellation and source-row links live), ERP-003 settings gap. Each one either becomes a plan row or an open question, or you record why it does not need one.

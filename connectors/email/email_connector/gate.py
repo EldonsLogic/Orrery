@@ -29,7 +29,7 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
                      r"[A-Za-z]{2,63}", re.ASCII)
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
-# claim_counted results; any other answer (a clock that went backwards or jumped ahead) is "unavailable"
+# claim_counted results; any other answer (a clock that went backwards or moved) is "unavailable"
 CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-007"}
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 

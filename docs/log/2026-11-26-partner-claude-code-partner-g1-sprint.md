@@ -1390,3 +1390,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #860 merged at 9f5f18da after Eldon's line-by-line record (12 items, all accepted). It changes tests and its log only and had not run together with #889; the test run on main covers the two together.
 - Eldon merged #882 at b13a8551 (our approval is at that head) and #879 at 8dedc2e7 (our approval was at c1782ee7; the later commits were not reviewed by our side). On #882 no line was posted that his record at bd8e9ce9 stands for the merged head; after it there was only a merge of main.
 - Partner, 2026-12-20: Eldon is offline; "only continue what is not depending on Eldon". Every open code PR (#883, #887, #890, #892, #893) needs his new review, so only this log PR closes now, one day early for that reason.
+
+### 2026-12-23, coordinator 215 (Claude Opus 5.6)
+- State at start: no merge since 2026-12-20. Our five open PRs (#883, #887, #890, #892, #893) all waited on fixes or checks from our side. Eldon posted his late line-by-line record on #885 on 2026-12-20 (26 items; only item 9 asks for a change, in the next ERP-017 slice).
+- Partner, 2026-12-23, verbatim "1. A / 2. A / 3. A": 1 resume work (our five open PRs, then the reviews of Eldon's #896 to #899); 2 Q-929 (a), a person at the customer switches the trading pack on again after a new version; 3 agrees to #897 (10 to 200 staff, "business operating system", any sector, in AGENTS.md and RULES.md rule 18).
+- #883: Eldon's items 2, 3, 10, 11 and Q-929 written into ADR-0137 and the question register (text only). #887: his one docstring change; the PR now targets main. Both then take a merge of main.
+- Dispatched to Claude Sonnet 5.5: fix-checks with RULES 42 of #890 at c8850278 and #892 at 618c6b85; round 1 of #898, and of #896 with #899. To Claude Haiku 5.5: round 1 of #897 (documents).
+- The scheduled run "Engine image licences" on main failed on 2026-12-21; cause not looked at yet.

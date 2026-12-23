@@ -21,7 +21,7 @@ def made(tmp_path):
     (tmp_path / "cand").mkdir()
     port = T.FakeModelCallPort(principal=copy.deepcopy(T.PRINCIPAL), registry=T.REGISTRY, reply_text=T.draft_doc())
     store = []
-    out = T.D.Drafter(port, copy.deepcopy(T.PRINCIPAL), tmp_path / "sbx", "eldon-test", store.append).draft(T.req(), T.NOW)
+    out = T.go(T.D.Drafter(port, copy.deepcopy(T.PRINCIPAL), tmp_path / "sbx", "eldon-test", store.append, T.store()))
     assert out.status == "drafted", out.reason
     rec = out.record
     review = {"draft": out.draft_dir.name, "manifest_sha256": rec["manifest_sha256"], "files_sha256": rec["files_sha256"]}
@@ -148,7 +148,7 @@ def test_promotion_succeeds_and_is_audited(made, tmp_path):
     assert rec["type"] == "factory.promotion" and rec["at"] == LATER and rec["promoted"] is True
     assert (rec["reviewer"], rec["requester"], rec["draft"]) == ("reviewer-2", "requester-1", d.name)
     assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
-    assert (rec["request_id"], rec["component_id"]) == ("crq_visit_1", "field.visit_checklist")
+    assert (rec["request_id"], rec["component_id"]) == (T.CRQ, "field.visit_checklist")
     cand = out.candidate_dir
     assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
     m = json.loads((cand / "component" / "manifest.json").read_text())

@@ -1,12 +1,14 @@
-"""AI drafting of a candidate component into the factory sandbox (BPL-017, first slice; ADR-0065 Proposed).
+"""AI drafting of a candidate component into the factory sandbox (BPL-017; ADR-0065 Proposed). See README.md here.
 
-The model only drafts; this module decides. Deterministic around one model call made through the model-call port
-(contracts/model-call.md, PLT-026). The request is untrusted data: it travels only as an `untrusted` block, the
-instructions are a platform block by reference. The draft is never trusted either: `provides` must be exactly the
-requested need (proven plain by `policy.classify`, never by the model), fixed fields are set here, word lists are a
-secondary deny, the manifest must pass admission, files go to a temp folder under the caller's sandbox root (never
-components/ or the library). Order at the end: a `pending` audit record first, then the rename, then the final
-`drafted` record; a crash never leaves a draft without an audit record.
+The model only drafts; this module decides. It starts only from a sealed, human-approved BPL-016 record, named by id and
+read from the host's `ComponentRequests` store (Q-424): the caller gives no content and no approval. Deterministic around
+one model call made through the model-call port (contracts/model-call.md, PLT-026). The request built from the record is
+untrusted data: it travels only as an `untrusted` block, the instructions are a platform block by reference. The draft is
+never trusted either: `provides` must be exactly the approved need (proven plain by `policy.classify`, never by the
+model), fixed fields are set here, word lists are a secondary deny, the manifest must pass admission, files go to a temp
+folder under the caller's sandbox root (never components/ or the library). Order at the end: a `pending` audit record
+first, then the approved record is read again, then the rename, then the final `drafted` record; a crash never leaves a
+draft without an audit record.
 Candidate code is never run in this slice (no OS sandbox before INF-014). Nothing is promoted: promotion needs a
 named reviewer who is not the requester (ADR-0034). Every outcome, including an internal error, is one audit record.
 """
@@ -28,7 +30,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from component_request import policy
+from component_request import ComponentRequests, RequestError, policy
+from component_request import codes as C
 from component_request.text import ar_forms, fold, injection, per_client, personal_data, scope_hits, stems, tokens
 from registry.admission import admit
 from registry.store import RawManifest
@@ -81,7 +84,13 @@ MONEY_AR = tuple(fold(x) for x in ("رصيد", "خصم", "سعر", "اسعار",
 MONEY_AR_EXACT = {fold(x) for x in ("مدين", "مدينون", "مدينين", "مدينا", "نقد", "نقدي", "نقديه", "نقدا", "نقود")}
 
 (INVALID, INJECTION, RIGID, UNPROVEN, MODEL_REFUSED, MALFORMED, OUTSIDE, MANIFEST, SANDBOX, INTERNAL, PER_CLIENT,
- PERSONAL, CHECK_FAILED, RESERVED_ID, NOT_STAFF) = (f"FDR-{i:03d}" for i in range(1, 16))
+ PERSONAL, CHECK_FAILED, RESERVED_ID, NOT_STAFF, NO_RECORD, NOT_APPROVED, SEAL_INVALID, SUPERSEDED,
+ UNREADABLE) = (f"FDR-{i:03d}" for i in range(1, 21))
+# What a BPL-016 read raises -> the named cause. A wrong key and a later change look the same to a keyed seal.
+READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
+               C.INTEGRITY: (SEAL_INVALID, "wrong_key_or_changed_after_sealing"),
+               C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
+               C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 
 
@@ -101,6 +110,7 @@ class Outcome:
 
 
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
+RECORD_RE = re.compile(r"CR-[0-9a-f]{16}")
 
 
 def _safe(v, pattern):
@@ -155,6 +165,57 @@ def existing_names() -> set[str]:
         out.add(m["id"])
         out.update(x["capability"] for x in m.get("provides", []))
     return out
+
+
+def covered_by(need: dict) -> list[str]:
+    """Library components, whatever their level, that already provide this need: they supersede the request, and nobody
+    edits its record when that happens (Q-424). A manifest that cannot be read fails closed."""
+    paths = [*(REPO / "components").rglob("manifest.json"), *(REPO / "services/blueprint/library").rglob("*.json")]
+    found = set()
+    for m in (json.loads(p.read_text(encoding="utf-8")) for p in paths):
+        if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
+               for x in m.get("provides", []) for a in x["artifacts"]):
+            found.add(m["id"])
+    return sorted(found)
+
+
+def approved_record(source, record_id) -> dict:
+    """A copy of the sealed BPL-016 record a human approved, or Refused with the cause. The store checks the seal and the
+    draft digest on every read; the status and the human decision are checked here. Fails closed on anything else."""
+    if not isinstance(record_id, str) or not RECORD_RE.fullmatch(record_id):
+        raise Refused(INVALID, "record_id")
+    if type(source) is not ComponentRequests:                # a look-alike or a subclass could skip the seal check
+        raise Refused(UNREADABLE, "not_the_request_store")
+    try:
+        r = ComponentRequests.get(source, record_id)
+    except Exception as exc:
+        code = exc.code if isinstance(exc, RequestError) else None
+        raise Refused(*READ_ERRORS.get(code, (UNREADABLE, "record_unreadable")))
+    if r["status"] != C.APPROVED:
+        raise Refused(NOT_APPROVED, f"status_{r['status']}")
+    dec, last = r["decision"] or {}, r["history"][-1]
+    if dec.get("outcome") != "approved" or not dec.get("by") or (
+            last["event"], last["actor_kind"], last["actor"], last["at"]) != ("approved", "human", dec["by"], dec["at"]):
+        raise Refused(NOT_APPROVED, "no_human_decision")
+    if dec.get("draft_digest") != r["draft_digest"] or dec.get("need") != r["need"]:
+        raise Refused(NOT_APPROVED, "decision_not_for_this_draft")
+    covering = covered_by(r["need"])
+    if covering:
+        raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
+    return r
+
+
+def record_version(r: dict) -> dict:
+    """Which record, and which version of it, a draft came from. The seal covers the whole record."""
+    return {"id": r["id"], "version": r["draft"]["manifest"]["version"], "draft_digest": r["draft_digest"],
+            "seal": r["seal"], "key_id": r["key_id"], "approved_by": r["decision"]["by"], "approved_at": r["decision"]["at"]}
+
+
+def request_of(r: dict) -> dict:
+    """The drafting request, built only from what was approved. No tenant reference or evidence is copied."""
+    m, need = r["draft"]["manifest"], r["decision"]["need"]
+    return {"request_id": f"crq_{r['request_key']}", "component_id": m["id"], "need": {"kind": need["kind"], "ref": need["ref"]},
+            "title": m["name"]["en"], "description": m["description"], "locale": "en"}
 
 
 def check_request(req) -> None:
@@ -311,15 +372,21 @@ class Drafter:
     principal may draft (`realm` from the verified identity claims, Realm.STAFF, `mfa_satisfied` True from the same
     claims, and `actor_kind` user); anything else,
     a tenant admin or a principal with no realm included, is refused before any model call. `audit` receives one record per outcome;
-    if it raises, no draft is kept. Candidate tests are never run here (no OS sandbox before INF-014)."""
+    if it raises, no draft is kept. Candidate tests are never run here (no OS sandbox before INF-014). `source` is the
+    host's BPL-016 store, which holds the seal key: like the port and the principal it is wired by the host, never named
+    in a call."""
     port: object
     principal: dict
     sandbox_root: Path
     owner: str
     audit: object
+    source: ComponentRequests
 
-    def draft(self, req, now: str) -> Outcome:
-        rec = {"type": "factory.draft", "at": now, "request_sha256": None, "request_id": None, "component_id": None,
+    def draft(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
+        """Draft from the approved record `record_id`. A higher `attempt` asks the model again after a refused reply (the
+        port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
+        rec = {"type": "factory.draft", "at": now, "record_id": None, "approved_record": None, "attempt": None,
+               "request_sha256": None, "request_id": None, "component_id": None,
                "tenant_id": None, "requester": None, "owner": self.owner, "call_id": None, "model": None,
                "manifest_sha256": None, "files_sha256": None, "sandbox": None, "hits": [], "draft_dir": None,
                "replayed": False, "reviewed": False, "promotable": False,
@@ -330,9 +397,14 @@ class Drafter:
             if self.principal.get("realm") != STAFF_REALM or self.principal.get("actor_kind") != "user" \
                     or self.principal.get("mfa_satisfied") is not True:     # as the flag and review-queue staff gates
                 raise Refused(NOT_STAFF, "platform_staff_only")
-            rec["request_sha256"] = _sha(req)
-            if isinstance(req, dict):
-                rec.update(request_id=_safe(req.get("request_id"), ID_RE), component_id=_safe(req.get("component_id"), CID_RE))
+            rec["record_id"] = _safe(record_id, RECORD_RE)
+            if type(attempt) is not int or attempt < 1:
+                raise Refused(INVALID, "attempt")
+            rec["attempt"] = attempt
+            record = approved_record(self.source, record_id)
+            version, req = record_version(record), request_of(record)
+            rec.update(approved_record=version, request_sha256=_sha([req, version["draft_digest"]]),
+                       request_id=_safe(req["request_id"], ID_RE), component_id=_safe(req["component_id"], CID_RE))
             check_request(req)
             root = self._root()
             final = root / f"{req['request_id']}-{rec['request_sha256'][:8]}"
@@ -353,6 +425,8 @@ class Drafter:
             self.audit(copy.deepcopy(dict(rec, outcome="pending", status="pending")))   # before anything is in place
             (tmp / "draft.json").write_text(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                                             encoding="utf-8")
+            if record_version(approved_record(self.source, record_id)) != version:      # read again at the point of use
+                raise Refused(SEAL_INVALID, "record_changed_while_drafting")
             try:
                 os.mkdir(final)                        # atomic reservation: refused if anything is already there
             except FileExistsError:
@@ -391,7 +465,7 @@ class Drafter:
         return r
 
     def _call(self, req: dict, rec: dict) -> dict:
-        p, key = self.principal, f"factory:{req['request_id']}:{rec['request_sha256'][:16]}"
+        p, key = self.principal, f"factory:{req['request_id']}:{rec['request_sha256'][:16]}:{rec['attempt']}"
         rec["call_id"] = key
         caller = {k: p[k] for k in ("tenant_id", "actor_kind", "actor_id", "session_id", "on_behalf_of", "agent_id",
                                     "run_id", "thread_id", "token_id") if p.get(k) is not None}

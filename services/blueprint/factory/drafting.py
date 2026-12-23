@@ -187,14 +187,14 @@ def existing_names() -> set[str]:
 def covered_by(need: dict) -> list[str]:
     """Library components, whatever their level, that already provide this need: they supersede the request, and nobody
     edits its record when that happens (Q-424). A library folder that is missing, empty or cannot be read in full, one
-    that holds a linked folder, or a broken manifest, fails closed: a skipped file would make the need look uncovered."""
+    that holds any link, or a broken manifest, fails closed: a skipped file would make the need look uncovered."""
     found = set()
     try:
         for root, pattern in ((REPO / "components", "manifest.json"), (REPO / "services/blueprint/library", "*.json")):
             paths = []
             for d, dirs, names in os.walk(root, onerror=_raise):
-                if any(os.path.islink(os.path.join(d, x)) for x in dirs):     # os.walk would skip what is behind it
-                    raise ValueError("linked folder")
+                if any(os.path.islink(os.path.join(d, x)) for x in dirs + names):   # a dead link is in names
+                    raise ValueError("link")
                 paths += [Path(d) / n for n in names if Path(n).match(pattern)]
             if not paths:
                 raise ValueError("no manifests")

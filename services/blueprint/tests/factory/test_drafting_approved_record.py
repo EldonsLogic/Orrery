@@ -175,7 +175,8 @@ def test_unreadable_library_fails_closed(env, tmp_path, monkeypatch, body):
 
 
 @pytest.mark.parametrize("folder", FOLDERS)
-@pytest.mark.parametrize("how", ["missing", "empty", "locked", "locked-subfolder", "linked-subfolder"])
+@pytest.mark.parametrize("how", ["missing", "empty", "locked", "locked-subfolder", "linked-subfolder",
+                                 "link-to-a-missing-folder", "link-to-a-file", "link-loop"])
 def test_a_library_folder_that_cannot_be_read_in_full_fails_closed(env, tmp_path, monkeypatch, folder, how):
     library(tmp_path, monkeypatch)
     root = tmp_path / "repo" / folder
@@ -187,6 +188,13 @@ def test_a_library_folder_that_cannot_be_read_in_full_fails_closed(env, tmp_path
         (tmp_path / "outside").mkdir()
         (tmp_path / "outside" / "manifest.json").write_text(covering(), encoding="utf-8")
         (root / "more").symlink_to(tmp_path / "outside", target_is_directory=True)
+    if how == "link-to-a-missing-folder":   # os.walk lists it with the files
+        (root / "more").symlink_to(tmp_path / "gone", target_is_directory=True)
+    if how == "link-to-a-file":
+        (tmp_path / "outside.txt").write_text("x", encoding="utf-8")
+        (root / "more").symlink_to(tmp_path / "outside.txt")
+    if how == "link-loop":
+        (root / "more").symlink_to(root / "more")
     locked = {"locked": root, "locked-subfolder": root / "more"}.get(how)
     if locked:
         locked.mkdir(exist_ok=True)

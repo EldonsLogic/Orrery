@@ -98,3 +98,5 @@ Review by claude-sonnet-5-6: two findings and text nits, no way past the approva
 - **N1.** `factory/README.md` names the one refusal that comes after the model call.
 - **Checks.** `services/blueprint/tests` 4686 passed, `services/discovery/gap_analysis/tests` 173 passed, the four tests that read `tests.yml` 85 passed and 14 skipped; `check_docs`, `check_repo_hygiene`, `check_plan_independence`, `scan_secrets` OK. Not run: CI, `finish_session.py` (it needs an open PR).
 - **Open.** A different-model read of this delta and the line-by-line human review.
+
+- **Dead link (line-by-line, 2026-12-24).** Any link in a library folder is refused (`FDR-020`): a link to a missing folder, a link to a file and a link loop are listed with the files, so the drafter skipped them and drafted; the six new cases failed first (claude-sonnet-5-6). `services/blueprint/tests` 4692 passed, gap analysis 173 passed. `factory/README.md` still says "linked folder".

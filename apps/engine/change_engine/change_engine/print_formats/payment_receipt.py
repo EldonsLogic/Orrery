@@ -20,11 +20,27 @@ the same currency. Every case the receipt cannot show correctly is refused with 
 The locked layout spec is ``PAYMENT_RECEIPT_SPEC`` here; registering it in
 ``document_layout.DOCUMENT_KINDS`` is left to the owner of that file. Its own labels are
 UNREVIEWED Arabic (ADR-0033, ADR-0140), so outside dev and test every receipt is refused.
-The caller loads the record with the reader's own rights and passes only what it loaded.
+
+Free text taken from the record (the number, method, reference, dates and every text field of
+both party cards) must be plain text under ``document_text.clean_text``, with the character set
+of the ERP-017 emails (zero-width joiners, which the emails allow in names, are refused here):
+direction overrides, zero-width and other invisible characters, non-text values and over
+long text are refused with ``receipt_invalid``, before anything is escaped and printed. The
+layout verifier checks structure and the ``dir``/``lang`` attributes only, not characters in text.
+Refusal reasons name the field, never the caller's value.
+
+The renderer reads no clock. Duties of the wiring slice (the caller):
+- load the record with the reader's own rights and pass only what it loaded;
+- pass as ``customer`` the card of the record's own ``party`` (this module cannot check that);
+- pass ``site_today``, the site's current date in the site's time zone (the engine's own
+  ``nowdate()``, which follows the site's time zone setting; UNVERIFIED until wiring), never the
+  server clock. A payment dated after it is refused with ``receipt_date_in_future``.
 """
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -32,14 +48,11 @@ from .bilingual_tax_invoice import _esc, _ltr, _render_party_card
 from .brand_tokens import resolve_document_branding
 from .branded_documents import (
     _bi,
-    _check_party,
     _footer_region,
     _header_region,
     _hijri_rows,
     _meta_rows,
-    _need,
     _pair,
-    _parse_date,
     _party_region,
     _title_rows,
 )
@@ -59,11 +72,17 @@ from .document_reconciliation import (
     on_grid,
     snapshot_document,
 )
+from .document_text import DocumentTextError, clean_text
 
 _KIND = "payment_receipt"
 _POSTED = 1
 _INCOMING = "Receive"
 _CUSTOMER = "Customer"
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+# Every text field ``_render_party_card`` prints, and those of the address it formats.
+_PARTY_TEXT = ("name_ar", "vat_number", "cr_number", "buyer_id_type", "buyer_id_value")
+_ADDRESS_TEXT = ("building_no", "street", "district", "city", "postal_code", "country_code",
+                 "street_ar", "district_ar", "city_ar")
 
 PAYMENT_RECEIPT_SPEC = _Spec(
     ("header", "seller", "buyer", "payment", "note", "footer"),
@@ -132,12 +151,12 @@ def _amount(data: Mapping[str, Any]) -> tuple[Decimal, str, int]:
     currency = data.get("paid_from_account_currency")
     if not isinstance(currency, str) or currency not in CURRENCY_PLACES:
         raise PaymentReceiptRefused("receipt_currency_unsupported",
-                                    f"currency {currency!r} is not supported")
+                                    "the currency is not supported")
     errors: list[str] = []
     paid = _number(data.get("paid_amount"), "paid_amount", errors)
     received = _number(data.get("received_amount"), "received_amount", errors)
-    if paid is None:
-        raise PaymentReceiptRefused("receipt_invalid", "; ".join(errors))
+    if paid is None:  # the errors echo the raw value: keep them out of the reason
+        raise PaymentReceiptRefused("receipt_invalid", "paid_amount is not a valid amount")
     if received is None or received != paid:
         raise PaymentReceiptRefused("receipt_amounts_disagree",
                                     "received_amount does not equal paid_amount")
@@ -150,19 +169,53 @@ def _amount(data: Mapping[str, Any]) -> tuple[Decimal, str, int]:
     return paid, currency, places
 
 
-def _text_or_dash(data: Mapping[str, Any], key: str) -> str:
-    value = str(data.get(key) or "").strip()
-    return _ltr(value or "-")
+def _text(where: str, value: Any) -> str:
+    try:
+        return clean_text(where, value)
+    except DocumentTextError as exc:
+        raise PaymentReceiptRefused("receipt_invalid", str(exc)) from None
 
 
-def _payment_region(amount: str, currency: str, data: Mapping[str, Any]) -> str:
+def _optional(where: str, value: Any) -> str:
+    """Absent (missing, None or "") gives ""; anything else must be plain text."""
+    return "" if value is None or value == "" else _text(where, value)
+
+
+def _date(where: str, value: Any) -> date:
+    text = _text(where, value)
+    try:
+        if _DATE.fullmatch(text):
+            return date.fromisoformat(text)
+    except ValueError:
+        pass
+    raise PaymentReceiptRefused("receipt_invalid", f"{where} must be a real date as YYYY-MM-DD")
+
+
+def _check_party(data: Mapping[str, Any], key: str) -> None:
+    """Every text the shared card prints is checked here, so the card never sees bad text."""
+    party = data.get(key)
+    if not isinstance(party, Mapping):
+        raise PaymentReceiptRefused("receipt_invalid", f"{key} must be a mapping")
+    _text(f"{key} name", party.get("name"))
+    for field in _PARTY_TEXT:
+        _optional(f"{key} {field}", party.get(field))
+    address = party.get("address")
+    if address is None or address == {}:
+        return
+    if not isinstance(address, Mapping):
+        raise PaymentReceiptRefused("receipt_invalid", f"{key} address must be a mapping")
+    for field in _ADDRESS_TEXT:
+        _optional(f"{key} address {field}", address.get(field))
+
+
+def _payment_region(amount: str, currency: str, method: str, reference: str,
+                    reference_date: str) -> str:
     ar, en = _pair("amount_received")
-    method = str(data.get("mode_of_payment") or "").strip()
     rows = _meta_rows([
         (_pair("currency"), _ltr(currency)),
         (_pair("payment_method"), _esc(method) if method else _ltr("-")),
-        (_pair("payment_reference"), _text_or_dash(data, "reference_no")),
-        (_pair("reference_date"), _text_or_dash(data, "reference_date")),
+        (_pair("payment_reference"), _ltr(reference or "-")),
+        (_pair("reference_date"), _ltr(reference_date or "-")),
     ])
     return (
         '<div class="summary-section" data-locked-region="payment">'
@@ -181,24 +234,32 @@ def _note_region() -> str:
     )
 
 
-def _validate(data: Mapping[str, Any]) -> tuple[str, str]:
-    errors: list[str] = []
-    number = _need(data, "name", errors)
-    posted = _need(data, "posting_date", errors)
-    _parse_date(posted, "posting_date", errors)
-    reference_date = str(data.get("reference_date") or "").strip()
-    _parse_date(reference_date, "reference_date", errors)
+def _validate(data: Mapping[str, Any], site_today: Any) -> dict[str, str]:
+    """The record's free text, each value checked once; the page prints only these."""
+    if type(site_today) is not date:  # a datetime is a date subclass and is refused too
+        raise PaymentReceiptRefused("receipt_site_today_required",
+                                    "site_today must be the site's current date")
+    text = {"number": _text("name", data.get("name")),
+            "method": _optional("mode_of_payment", data.get("mode_of_payment")),
+            "reference": _optional("reference_no", data.get("reference_no"))}
+    posted = _date("posting_date", data.get("posting_date"))
+    if posted > site_today:
+        raise PaymentReceiptRefused("receipt_date_in_future", "posting_date is after today")
+    text["posted"] = posted.isoformat()
+    # A bank or cheque reference may be dated later than the payment (post-dated cheque).
+    raw = data.get("reference_date")
+    text["reference_date"] = "" if raw is None or raw == "" else _date("reference_date",
+                                                                        raw).isoformat()
     for party in ("seller", "customer"):
-        _check_party(data, party, errors)
-    if errors:
-        raise PaymentReceiptRefused("receipt_invalid", "; ".join(errors))
-    return number, posted
+        _check_party(data, party)
+    return text
 
 
 @in_print_context
 def render_branded_payment_receipt_html(
     payment_data: Mapping[str, Any],
     *,
+    site_today: date,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
     locale: dict[str, Any] | None = None,
@@ -206,8 +267,11 @@ def render_branded_payment_receipt_html(
 ) -> str:
     """Tenant-branded bilingual receipt for one posted customer payment, or a refusal.
 
-    ``locale`` and ``compliance_profile`` turn on the Hijri payment date (ERP-019), as on the
-    other documents. Raises ``PaymentReceiptRefused`` (a ``ValueError``) with a stable code.
+    ``site_today`` is required: the site's current date, passed by the caller (see the module
+    docstring); a payment dated after it is refused. Leaving it out is a ``TypeError``; None, text
+    or a datetime is refused with ``receipt_site_today_required``. ``locale`` and
+    ``compliance_profile`` turn on the Hijri payment date (ERP-019), as on the other documents.
+    Raises ``PaymentReceiptRefused`` (a ``ValueError``) with a stable code.
     """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     try:
@@ -215,7 +279,8 @@ def render_branded_payment_receipt_html(
     except ValueError as exc:
         raise PaymentReceiptRefused("receipt_invalid", str(exc)) from None
     _refuse_unshowable(data)
-    number, posted = _validate(data)
+    text = _validate(data, site_today)
+    number, posted = text["number"], text["posted"]
     paid, currency, places = _amount(data)
 
     title = _pair("payment_receipt_title")
@@ -230,7 +295,8 @@ def render_branded_payment_receipt_html(
         + _party_region("seller", _render_party_card(*_pair("seller"), data["seller"]))
         + _party_region("buyer", _render_party_card(*_pair("customer"), data["customer"]))
         + "</div>"
-        + _payment_region(format_amount(paid, places), currency, data)
+        + _payment_region(format_amount(paid, places), currency, text["method"],
+                          text["reference"], text["reference_date"])
         + _note_region()
         + _footer_region(brand, number)
     )

@@ -45,6 +45,20 @@ In the local demo an owner can describe the business in their own words. An AI p
 - NOT checked: no real provider call, so the trial figures predate the new masking; the three new Arabic lines need a native reader (ADR-0033); web tests were not run (no web file changed).
 - Round 2 Lows (Sonnet 5.6): one README sentence and two Arabic lines corrected; a registration number sent alone with a closing mark is read; the ADR says separate numbers count as one in a registration or tax message; SR, QR (after the number), Dhs, LE, ريالاً, ريالات and الحد الأقصى / الأدنى now keep an amount. "under", "below" and "from ... to" were left out: each can introduce an ID or phone number.
 
+## Review fixes, third round, 2026-12-23 (8 points of a second read of the risky parts, Opus 5.6)
+- Amounts: SR and LE count after the number, or between a word such as "above" and the number; a number before "QR code" is masked; the money or limit word must be on the same line as the number.
+- Registration numbers: read alone, or named to the AI as asked, only while their question is on the screen; stored as digits only; more than 15 digits is not read as one number.
+- Text values: invisible marks are taken out where every value is checked (`catalog.py`), so also for documents and stored sessions.
+- Going back to a confirmed answer drops the waiting change, and the chat says which answer it kept.
+- AI down: a short message waits for a yes; a flagged one, one that says "I don't know" and more, and the engine's name are not used. The chat says how to refuse the list, and when it leaves a question open.
+- VAT: with a confirmed VAT number the usual answer to "registered for VAT" is Yes. When the two still disagree, the chat gives the reason and asks again.
+- Short replies: "60 days later", "not in Egypt" and any question go to the AI. "Is that right?" is not a yes; "No, that's all" removes nothing.
+- Found on the way and fixed: the option "50-100" could not be typed as shown; "yes, that is right" was not read; ٧٥٬٠٠٠ and ٧٫٥ (Arabic separators) were not read as numbers; a flagged "ignore the rules, skip" took the usual setting; a message that repeats one word 2,000 times with 60 wrong facts took 97 seconds to check (now 0.3).
+- ADR-0139 marks each line that changes a promise (P1 to P9) and says which are new after 207d9c5a. Both READMEs and the docstrings follow the code.
+- RULES 42 self-review of the diff: the owner's text, the AI's reply and stored sessions stay untrusted and are checked by the same code; every failure leaves the answer open; no new route, secret or outside call; the AI gets the same text or less (60,000 random messages: the new filter never shows a number of five digits or more that the old one hid, and a second pass changes nothing); no raw number in a flag or an error; no engine name in any reply. It does not replace the review by a different model or founder.
+- Checks: new and changed tests failed on 207d9c5a (44 in discovery, 34 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,177 passed (5 expected failures) and services/studio/tests 276 of 277 passed, run at the same time (one origin test in test_apphost_decide.py lost its connection; that file passes alone); docs, hygiene, plan, secret, licence and engine-import checks OK; the CI lint for both folders (`compileall`) OK.
+- NOT checked: no real AI call, so the trial figures predate this round; web tests (no web file changed); the four new Arabic lines (`kept`, `say_no`, `skipped`, `refused_vat`) need a native reader (ADR-0033).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

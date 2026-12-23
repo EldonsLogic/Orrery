@@ -8,7 +8,7 @@ import pytest
 from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy
 from interview import Interviewer, Session, load_catalog
-from interview.extract import parse_deterministic
+from interview.extract import parse_deterministic, plain_choice, plain_yes_no
 from interview.free_text import hide_registration, number_values, read_by_code, tell
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -148,7 +148,10 @@ def test_registration_numbers_are_read_here_not_by_the_model(iv):
 @pytest.mark.parametrize("asked,text,want", [
     ("q_cr_number", "1010123456", "1010123456"), ("q_cr_number", " CN-1234567 ", "CN-1234567"),
     ("q_cr_number", "CN 1234567", "CN 1234567"), ("q_cr_number", "١٠١٠١٢٣٤٥٦", "1010123456"),
-    ("q_vat_number", "3000 1234 5600 003", "3000 1234 5600 003"), ("q_vat_number", "٣٠٠٠١٢٣٤٥٦٠٠٠٠٣", "300012345600003"),
+    ("q_vat_number", "3000 1234 5600 003", "300012345600003"), ("q_vat_number", "3000.1234.5600.003", "300012345600003"),
+    ("q_vat_number", "300-0123-4560-0003.", "300012345600003"), ("q_vat_number", "٣٠٠٠ ١٢٣٤ ٥٦٠٠ ٠٠٣", "300012345600003"),
+    ("q_vat_number", "3000\u00a01234\u00a05600\u00a0003", "300012345600003"), ("q_cr_number", "1010/123_456", "1010123456"),
+    ("q_vat_number", "٣٠٠٠١٢٣٤٥٦٠٠٠٠٣", "300012345600003"),
     ("q_cr_number", "1010123456.", "1010123456"), ("q_cr_number", "١٠١٠١٢٣٤٥٦،", "1010123456"),
     ("q_cr_number", "CN-1234567 !", "CN-1234567"), ("q_vat_number", "300012345600003؟", "300012345600003")])
 def test_a_registration_number_sent_on_its_own_is_read_without_the_model(iv, asked, text, want):
@@ -157,6 +160,36 @@ def test_a_registration_number_sent_on_its_own_is_read_without_the_model(iv, ask
     _, r = run(iv, port, text, s)
     assert list(s.answers[asked]["values"].values()) == [want] and r.understood == [asked]
     assert not port.calls and not r.hidden and not r.dropped
+
+
+@pytest.mark.parametrize("text", ["1010123456 1010654321", "1010123456\n300012345600003"])
+def test_two_registration_numbers_are_never_joined_into_one(iv, text):
+    s, port = iv.start("s1"), Port()
+    s.current = "q_cr_number"
+    _, r = run(iv, port, text, s)
+    assert s.answers == {} and r.hidden and not port.calls
+
+
+def test_a_number_is_a_registration_number_only_when_its_question_is_on_the_screen(iv):
+    s = iv.start("s1")
+    for qid in ("q_company_name", "q_country", "q_languages", "q_currency"):
+        s.answers[qid] = {"values": {}, "source": "owner", "status": "confirmed"}
+    iv.advance(s)
+    port = Port(fact("q_branches", 2, "2 branches", "branches"))
+    run(iv, port, "we have 2 branches", s)
+    assert s.current == port.calls[-1]["asked"] == "q_cr_number"  # nothing waited, so the question was on the screen
+    port.reply = {"facts": [], "other_requests": []}
+    _, r = run(iv, port, "85000", s)  # a list waits for a yes, so the next question was not shown
+    assert "q_cr_number" not in s.answers and r.hidden and len(port.calls) == 1
+    _, r = run(iv, port, "the limit is 85,000", s)
+    assert port.calls[-1]["asked"] is None
+    iv.confirm(s, "q_branches")
+    s.pending["q_branches"] = {"branches": 3}  # a change waits
+    _, r = run(iv, port, "85000", s)
+    assert "q_cr_number" not in s.answers and r.hidden
+    s.pending.clear()
+    _, r = run(iv, port, "1010 123 456", s)
+    assert s.answers["q_cr_number"]["values"] == {"cr_number": "1010123456"}
 
 
 def test_the_model_is_not_asked_for_a_registration_number_and_one_it_returns_is_refused(iv):
@@ -211,16 +244,18 @@ def test_a_run_of_five_digits_is_hidden_in_any_message(text, asked):
     "Orders above 75000 need approval", "عندنا سجل تجاري والطلبات فوق ٧٥٬٠٠٠ و٧٥ ألف", "75000 SAR", "SAR 75000.50 or more",
     "over AED75000", "limit is 75000, maximum 100000", "over $75000", "a limit of 75000", "أكثر من 75000", "الطلبات فوق ٧٥٠٠٠",
     "٧٥٠٠٠ ريال", "لا تتجاوز 75000 جنيه", "أعلى من 75000", "Since 2015. 12 staff, 2 branches", "opened 01/02/2015", "100-150 staff",
-    "30/60/90 days", "the threshold: 75000", "75000 riyals, 2 branches", "و75000 ريال"])
+    "30/60/90 days", "the threshold: 75000", "75000 riyals, 2 branches", "و75000 ريال",
+    "above SR 75000", "orders over SR 75000 need approval", "limit SR 75000", "more than LE 75000", "75000 SR", "75000 LE",
+    "75000 QR", "SAR 75000", "الحد الأقصى 75000", "SR 75,000", "75000 QR, codes on every box"])
 def test_amounts_and_counts_stay_readable(text):
     assert hide_registration(text) == text
 
 
 @pytest.mark.parametrize("amount,near", [
     ("up to 75000", "up to date, CR 1010123456"), ("at least 75000", "at least our CR 1010123456"),
-    ("SR 75000", "SR 500, CR 1010123456"), ("75000 SR", "CR 1010123456 SR"), ("75000 QR", "CR 1010123456 QR"),
+    ("above SR 75000", "SR 500, CR 1010123456"), ("75000 SR", "CR 1010123456 SR"), ("75000 QR", "CR 1010123456 QR"),
     ("Dhs 75000", "Dhs 500, CR 1010123456"), ("75000 Dhs", "CR 1010123456 Dhs"),
-    ("LE 75000", "LE 500, CR 1010123456"), ("75000 LE", "CR 1010123456 LE"),
+    ("above LE 75000", "LE 500, CR 1010123456"), ("75000 LE", "CR 1010123456 LE"),
     ("75000 ريال", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريال"), ("75000 ريالاً", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالاً"),
     ("75000 ريالًا", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالًا"), ("75000 ريالا", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالا"),
     ("75000 ريالات", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالات"), ("75000 درهم", "سجل تجاري ١٠١٠١٢٣٤٥٦ درهم"),
@@ -235,7 +270,11 @@ def test_an_amount_word_keeps_the_amount_and_not_a_registration_number(amount, n
 
 @pytest.mark.parametrize("text", [
     "listed under 123456", "my ID is below 1098765", "call from 5551234", "from 5551234 to 5556789", "QR 123456",
-    "Ali Sr 5551234", "le 5551234", "SR 0551234567", "ريالاتنا 5551234"])
+    "Ali Sr 5551234", "le 5551234", "SR 0551234567", "ريالاتنا 5551234",
+    "service request SR 123456", "Ahmed Ali SR 5551234", "CALL LE 5551234", "ID SR1234567", "passport LE1234567",
+    "SR 75000", "LE 75000", "my Qatar ID 1234567 QR code", "1234567 QR-codes", "رقمي 1234567 QR كود",
+    "my phone 5551234\nSR is our currency", "my number is above\n5551234", "above SR\n5551234", "above\u20285551234",
+    "5551234\r\nريال"])
 def test_a_word_that_may_introduce_an_identifier_does_not_make_an_amount(text):
     assert not re.search(r"\d{5}", hide_registration(text))
 
@@ -250,11 +289,18 @@ def test_every_code_is_hidden_while_a_registration_or_tax_question_is_open(asked
 
 def test_hiding_stays_fast_on_hostile_text():
     for seed in ("1", "a", "1 ", "a1", "1,", "1,234", "12,345", "above ", "above 1", "sar ", "sar 1", "س ", "س.", "٧ ", "1-", "a1_",
-                 "limit ", "limit of the ", "SR ", "SR 1", "1 QR ", "الحد الأقصى ", "الحد الأقصى هو ", "ريال", "فوق ", "أكثر ", "75000 ", "lic", "c.r", "\t", "[pd:number]", "'", "1.2"):
+                 "limit ", "limit of the ", "SR ", "SR 1", "1 QR ", "above SR ", "above SR 1", "12345 QR code ", "1 QR-", "الحد الأقصى ", "الحد الأقصى هو ", "ريال", "فوق ", "أكثر ", "75000 ", "lic", "c.r", "\t", "[pd:number]", "'", "1.2"):
         text = (seed * 4000)[:3999] + "x"
         start = time.perf_counter()
         hide_registration(text), hide_registration(text, "q_cr_number")
         assert time.perf_counter() - start < 0.5, seed
+
+
+def test_words_the_owner_repeats_do_not_make_checking_slow(iv):
+    name = fact("q_company_name", {"name_en": "Noor", "name_ar": "Noor"}, "a")
+    start = time.perf_counter()
+    _, r = run(iv, Port(*[name] * 10), "a " * 2000)
+    assert r.dropped == 10 and time.perf_counter() - start < 3
 
 
 class MaskingPort(Port):
@@ -324,6 +370,33 @@ def test_the_quote_kept_is_what_the_owner_typed(iv, text, quote, kept):
     assert s.answers["q_branches"]["quote"] == kept
 
 
+@pytest.mark.parametrize("name", ["Al\u202e Noor", "Al No\u200bor", "\u2066Al Noor\u2069", "Al  Noor", "Al\u00a0Noor"])
+def test_no_invisible_mark_from_the_model_is_stored_in_a_name(iv, name):
+    s, _ = run(iv, Port(fact("q_company_name", {"name_en": name, "name_ar": name}, "Al Noor")), "We are Al Noor")
+    assert s.answers["q_company_name"]["values"] == {"name_en": "Al Noor", "name_ar": "Al Noor"}
+
+
+def test_going_back_to_the_first_value_drops_the_waiting_change(iv):
+    s, _ = run(iv, Port(fact("q_branches", 3, "3 branches", "branches")), "3 branches")
+    iv.confirm(s, "q_branches")
+    _, r = run(iv, Port(fact("q_branches", 5, "Actually 5", "branches")), "Actually 5", s)
+    assert s.pending == {"q_branches": {"branches": 5}} and r.changed == ["q_branches"] and r.kept == []
+    _, r = run(iv, Port(fact("q_branches", 3, "3 after all", "branches")), "No, it is 3 after all", s)
+    assert s.pending == {} and r.kept == ["q_branches"] and r.understood == r.changed == []
+    assert s.answers["q_branches"]["values"] == {"branches": 3} and s.answers["q_branches"]["status"] == "confirmed"
+    _, r = run(iv, Port(fact("q_branches", 3, "3 branches", "branches")), "3 branches", s)
+    assert r.kept == []  # nothing was waiting
+
+
+def test_a_document_with_the_old_value_leaves_the_waiting_change(catalog):
+    port = Port(raw={"answers": {"q_branches": {"values": {"branches": 3}}}})
+    s = Interviewer(catalog).start("s1")
+    s.answers["q_branches"] = {"values": {"branches": 3}, "source": "owner", "status": "confirmed"}
+    s.pending["q_branches"] = {"branches": 5}
+    Interviewer(catalog, port).ingest_document(s, "3 branches")
+    assert port.calls and s.pending == {"q_branches": {"branches": 5}}
+
+
 def test_punctuation_the_model_adds_cannot_change_a_number(iv):
     s, r = run(iv, Port(fact("q_sales_order_threshold", 2500, "2,500")), "branches 2, 500 orders")
     assert s.answers == {} and r.dropped == 1
@@ -341,7 +414,7 @@ def test_quotes_survive_saving_and_are_checked_on_load(iv, catalog):
     ("80k", {80000}), ("75,000", {75000}), ("75 thousand", {75000}), ("1.5 million", {1500000}), ("٨٠ ألف", {80000}),
     ("three branches", {3}), ("ثلاثة فروع", {3}), ("ثلاث فروع", {3}), ("فرعان", {2}), ("twenty five days", {25}),
     ("خمسة وأربعين يوم", {45}), ("خمسين ألف", {50000}), ("مية ألف", {100000}), ("one hundred thousand", {100000}),
-    ("10%", {10}), ("ألفين", {2000}), ("no numbers here", set()), ("2 or 3", {2, 3})])
+    ("10%", {10}), ("ألفين", {2000}), ("no numbers here", set()), ("2 or 3", {2, 3}), ("٧٥٬٠٠٠", {75000}), ("٧٫٥٪", {7.5})])
 def test_number_values(text, want):
     assert number_values(text) == want
 
@@ -389,3 +462,28 @@ def test_a_choice_is_read_from_whole_words_only(iv):
     unit = iv.catalog.get("q_default_unit")
     assert parse_deterministic(unit, "by cartons") == {"q_default_unit": "carton"} == parse_deterministic(unit, "بالكرتون")
     assert _kept(iv, "We're a wholesaler in Cairo", ("q_country", "eg", "a wholesaler in Cairo")) == {"q_country": "eg"}
+
+
+@pytest.mark.parametrize("qid,text,plain", [
+    ("q_country", "in Egypt", True), ("q_country", "KSA", True), ("q_country", "في مصر", True), ("q_country", "بالسعودية", True),
+    ("q_country", "We are in the United Arab Emirates", True), ("q_sales_approver", "the general manager", True),
+    ("q_default_unit", "by cartons", True), ("q_size_band", "10-24", True), ("q_country", "not in Egypt", False),
+    ("q_country", "ليس مصر", False), ("q_country", "leaving Egypt", False), ("q_country", "Egypt or Qatar", False),
+    ("q_vat_filing", "not monthly", False), ("q_country", "somewhere else", False), ("q_branches", "3", False)])
+def test_a_plain_choice_holds_only_the_name_of_the_option(iv, qid, text, plain):
+    assert plain_choice(iv.catalog.get(qid), text) is plain
+
+
+def test_every_option_on_the_screen_can_be_typed_as_it_is_shown(catalog):
+    for q in catalog.questions:
+        for value, labels in q.options if q.type == "choice" else ():
+            for label in labels.values():
+                assert parse_deterministic(q, label) == {q.keys[0]: value} and plain_choice(q, label), label
+
+
+@pytest.mark.parametrize("text,want", [
+    ("yes", True), ("yes, that's right", True), ("نعم، هذا صحيح", True), ("that is right", True), ("no", False), ("No.", False), ("لا", False),
+    ("Is that right?", None), ("is that right", None), ("correct?", None), ("صحيح؟", None), ("No, that's all", None),
+    ("no thanks", None), ("لا شكرا", None), ("no, 3 branches", None), ("thanks", None), ("", None)])
+def test_a_yes_or_a_no_is_the_whole_message(text, want):
+    assert plain_yes_no(text) is want

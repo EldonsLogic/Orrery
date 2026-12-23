@@ -54,6 +54,7 @@ TENANT, SUBJECT, OWNER = "tnt_demo_synthetic", "usr_demo_owner", "owner"
 TEMPLATE = P.REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
 LABELS = json.loads((Path(__file__).parent / "apphost_labels.json").read_text(encoding="utf-8"))
 MIN_TOKEN = 24
+VAT_CONFLICT = "vat_number given but vat_registered is false"  # instantiate.check_answers
 
 
 class SessionExpired(Exception):
@@ -120,7 +121,7 @@ class DiscoveryRuntime:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
             elif self.talk:
-                parts += self.talk.reply(session, ctx.user_text, words)
+                parts += self.talk.reply(session, ctx.user_text, words, lang)
             elif session.state != "complete":
                 asked = session.current
                 if asked not in self.interviewer.answer(session, ctx.user_text).accepted and session.current == asked:
@@ -138,7 +139,7 @@ class DiscoveryRuntime:
                     session.retries.pop(refused, None)
                     session.current, session.state = refused, "asking"
                     prompt = self.interviewer.prompt(session)
-                    parts.append(words["refused"])
+                    parts.append(words["refused_vat" if VAT_CONFLICT in error else "refused"])
                     if refused == "q_company_name" and "longer than" in error:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
@@ -163,13 +164,13 @@ class DiscoveryRuntime:
         when it cannot be built and no question is named."""
         data = self.interviewer.draft_input(session)
         if not data["ready"]:  # an answer the interview took but the instantiator refuses (e.g. a 150-character name)
-            named = [(q, e) for e in data["validation_errors"] if (q := self._question_for(e))]
+            named = [(q, e) for e in data["validation_errors"] if (q := self._question_for(e, session))]
             return (None, *named[0], ()) if named else (None, None, "", ())
         try:
             stamp = self._stamps.setdefault(session.id, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
             blueprint = instantiate(TEMPLATE, data["answers"], now=stamp)
         except InstantiationError as exc:
-            question = self._question_for(str(exc))
+            question = self._question_for(str(exc), session)
             return None, question, str(exc) if question else "", ()
         # defaults are left out: the template already holds them
         result = apply_answers(blueprint, {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]})
@@ -181,8 +182,12 @@ class DiscoveryRuntime:
             return None, "q_company_name", "", ()
         return blueprint, None, "", result.held
 
-    def _question_for(self, error: str):
-        """The question whose answer key an instantiator error names, or None."""
+    def _question_for(self, error: str, session):
+        """The question to ask again for an instantiator error, or None. A VAT number without VAT registration: the
+        number when the owner said no to the registration, else the registration, whose "no" was only the usual one."""
+        if VAT_CONFLICT in error:
+            said_no = session.answers.get("q_vat_registered", {}).get("status") == "confirmed"
+            return "q_vat_number" if said_no else "q_vat_registered"
         named = re.search(r"answer '(\w+)'", error)
         return next((q.id for q in self.interviewer.catalog.questions if named and named.group(1) in q.keys), None)
 

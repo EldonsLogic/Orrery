@@ -15,7 +15,7 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, parse_deterministic
+from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, number_copy, parse_deterministic
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
@@ -44,6 +44,7 @@ _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
 _ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
 # A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
 _CODE = re.compile(r"(?:[A-Z]{1,3} )?[A-Za-z\-/]*\d[A-Za-z0-9\-/]*(?: [A-Za-z\-/]*\d[A-Za-z0-9\-/]*)*")
+_DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 003" is one number
 _VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
 _VAT_NUMBER = re.compile(r"(?<!\d)(?![7٧۷][8٨۸][4٤۴])\d{15}(?!\d)")  # 784 starts an Emirates ID, which has 15 digits too
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
@@ -56,18 +57,22 @@ _HIDDEN_NUMBER = re.compile(r"\[pd:(?!email)\w+\]")
 _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount
 _PIECE = r"[^\W\d_]*\d[^\W_]*"
 _SPLIT_CODE = re.compile(rf"(?P<amount>{_GROUPED})|(?<![^\W_]){_PIECE}(?:[\s_/.\-‐-―]{{1,3}}(?!{_GROUPED}){_PIECE})*")
-# A plain 75000 reads as an amount beside a currency, or just after a word such as "above". Max alone may be a person.
-# SR and LE only in capitals ("Sr" is a title). QR counts only after a number: "QR 123456" may be a code.
-_MONEY = (r"(?:SAR|AED|EGP|QAR|USD|EUR|(?-i:SR|LE)|Dhs|riyals?|dirhams?|pounds?|dollars?|euros?|[$€£]"
+# A plain 75000 reads as an amount beside a currency, or just after a word such as "above", on the same line. Max alone
+# may be a person. SR and LE (capitals only: "Sr" is a title) and QR count after the number, but not in "QR code"; before
+# it they may open a code ("SR 123456"), so there SR and LE count only when a limit word stands in front.
+_MONEY = (r"(?:SAR|AED|EGP|QAR|USD|EUR|Dhs|riyals?|dirhams?|pounds?|dollars?|euros?|[$€£]"
           r"|ريال(?:ات|ا\u064b?|\u064bا)?|درهم|دراهم|جنيها?|دولار|ر\.س|د\.إ|ج\.م|ر\.ق)")
 _LIMIT = (r"(?:above|over|exceed(?:s|ing)?|(?:more|greater|higher|less) than|up to|at (?:least|most)"
           r"|(?:limit|threshold|maximum)(?: of| is|:)?|max of"
           r"|و?الحد ال[أا](?:قص[ىي]|دن[ىي])(?: هو|:)?"
           r"|و?(?:فوق|(?:[أا]كثر|[أا]كبر|[أا]على|[أا]قل) من|[تي]?تجاوز|[تي]زيد (?:عن|على)|حتى))")
+_GAP = r"[^\S\r\n\u2028\u2029]"  # a space that does not end the line
+_AFTER = rf"(?:{_MONEY}|(?-i:SR|LE|QR(?![\s_\-]{{0,3}}(?i:codes?|كود)(?![^\W_]))))"
 _PLAIN = r"(?![0٠۰])\d{5,12}(?:[.٫]\d{1,2})?(?![^\W_]|[.٫,٬/\-]\d)"
 _CODE_OR_AMOUNT = re.compile(
-    rf"(?P<amount>{_GROUPED}|(?<![^\W_]){_LIMIT}\s{{1,3}}(?:{_MONEY}\s?)?{_PLAIN}|(?<![^\W_]){_MONEY}\s?{_PLAIN}"
-    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?\s?(?:{_MONEY}|(?-i:QR))(?![^\W_]|[\s:\-]{{0,3}}\d))"
+    rf"(?P<amount>{_GROUPED}|(?<![^\W_]){_LIMIT}{_GAP}{{1,3}}(?:(?:{_MONEY}|(?-i:SR|LE)){_GAP}?)?{_PLAIN}"
+    rf"|(?<![^\W_]){_MONEY}{_GAP}?{_PLAIN}"
+    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?{_GAP}?{_AFTER}(?![^\W_]|[\s:\-]{{0,3}}\d))"
     rf"|(?<![^\W_]){_PIECE}", re.I)
 
 
@@ -75,6 +80,7 @@ _CODE_OR_AMOUNT = re.compile(
 class TellResult:
     understood: list = field(default_factory=list)      # question ids now proposed, in catalogue order
     changed: list = field(default_factory=list)         # confirmed answers the owner now states differently
+    kept: list = field(default_factory=list)            # confirmed answers the owner went back to; the change is dropped
     other_requests: list = field(default_factory=list)  # the owner's words for things that are not this job
     dropped: int = 0                                    # facts the model gave that code does not keep
     hidden: bool = False                                # a long number was kept from the model and not read here
@@ -84,7 +90,7 @@ class TellResult:
 
 def _words(text: str) -> list:
     # "ة" and "ه" are typed interchangeably, and so are "ى" and "ي"
-    return _TOKEN.findall(comparison_copy(text).replace("ة", "ه").replace("ى", "ي"))
+    return _TOKEN.findall(number_copy(text).replace("ة", "ه").replace("ى", "ي"))
 
 
 def _digits(token: str) -> Optional[float]:
@@ -195,6 +201,9 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     confirmation; one that contradicts what code can read is refused."""
     if q.type == "text_pair":  # the names may be quoted apart
         return all(_within(str(v), text) for v in values.values())
+    if q.id in REGISTRATION:  # read by code, which may have left out the spaces and marks
+        said = _norm(quote).replace(" ", "")
+        return all(_norm(str(v)).replace(" ", "") in said for v in values.values())
     if q.type == "text":
         return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
@@ -209,10 +218,12 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
-    In every message: each unbroken code of five digits or more, unless it reads as an amount (75,000, or a plain 75000
-    beside a currency, QR only after it, or just after a word such as "above"). In a message that has one of the
-    registration, licence or tax words above, or that answers a question about them (`_ABOUT_REGISTRATION`): each code of
-    five digits or more in all, also when spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
+    In every message: each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
+    on the same line as a currency beside it or a word such as "above" just before it. SR, LE and QR count after the
+    number, but not in "QR code"; SR and LE also between such a word and the number ("above SR 75000").
+    In a message that has one of the registration, licence or tax words above, or that comes while the next question
+    (`asked`, shown or not) is about them (`_ABOUT_REGISTRATION`): each code of five digits or more in all, also when
+    spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way."""
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
@@ -224,13 +235,18 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     return "".join([*out, text[at:]])
 
 
-def _registration_facts(s: Session, catalog, text: str) -> list:
-    """Company registration and VAT numbers are read here: one sent on its own when it was asked, or a single 15-digit
-    number in a message that names VAT or tax. The model is not asked for them."""
-    q = catalog.get(s.current) if s.current else None
+def _registration_facts(asked: Optional[str], catalog, text: str) -> list:
+    """Company registration and VAT numbers are read here, and the model is not asked for them: a number of 5 to 15
+    digits sent on its own while its question is on the screen (`asked`), or a single 15-digit number in a message that
+    names VAT or tax. One written with only digits, spaces, dots, dashes, slashes and underscores is stored as digits;
+    one with letters stays as typed."""
+    q = catalog.get(asked) if asked else None
     code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
     plain = code.translate(_ASCII_DIGITS)
-    if q and q.id in REGISTRATION and _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5:
+    if _DIGITS_AND_MARKS.fullmatch(plain):
+        plain = re.sub(r"\D", "", plain)
+    # over 15 digits (a VAT number's length) it is two numbers, and joining them would make a wrong one
+    if q and q.id in REGISTRATION and _CODE.fullmatch(plain) and 5 <= sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]
     found = set(_VAT_NUMBER.findall(text))
     if len(found) == 1 and _VAT_WORD.search(comparison_copy(text)):
@@ -248,7 +264,7 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     if q is None or not isinstance(quote, str) or len(quote) > MAX_QUOTE:
         raise ValueRejected("unknown question, or no usable quote")
     values = validate_values(q, item["values"])
-    for words in _owner_words(quote, heard):
+    for words in dict.fromkeys(_owner_words(quote, heard)):  # words the owner repeats are checked once
         if len(words) <= MAX_QUOTE and supported(q, values, words, text):
             return q, values, words
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
@@ -264,19 +280,22 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     if not text.strip():
         return out
     s.language = detect_language(text, s.language)
-    own = _registration_facts(s, iv.catalog, text)
+    waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
+    asked = None if waiting else s.current  # while a list waits for a yes, the next question is not on the screen
+    own = _registration_facts(asked, iv.catalog, text)
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
-    # What the port gets, whatever it masks itself: a port may name a `mask` of its own, which runs first.
+    # What the port gets, whatever it masks itself: a port may name a `mask` of its own, which runs first. The next
+    # question counts here even before it is shown: that only hides more.
     sent = hide_registration(getattr(port, "mask", str)(heard), s.current)
     out.hidden = len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
     if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers
         reply = iv.call_port(s, port, {
             "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": sent,
-            "asked": s.current, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions
-                                              if q.id not in REGISTRATION]})
+            "asked": asked, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions
+                                          if q.id not in REGISTRATION]})
         if (not isinstance(reply, dict) or set(reply) != {"facts", "other_requests"}
                 or any(not isinstance(v, list) for v in reply.values())):
             out.failed = True
@@ -312,9 +331,12 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
             s.flag("ungrounded", q.id, "two values for one question; both dropped")
         elif found:
             _, values, quote = found[0]
+            waited = q.id in s.pending
             if iv.propose(s, q, values, quote):
                 out.understood.append(q.id)
             elif q.id in s.pending:
                 out.changed.append(q.id)
+            elif waited:
+                out.kept.append(q.id)
     iv.advance(s)
     return out

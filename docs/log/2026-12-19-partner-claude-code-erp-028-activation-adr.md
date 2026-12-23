@@ -53,3 +53,8 @@ Text only, after Eldon's line-by-line review at e6ab79c0 (22 items, changes on 2
 - Item 10: Q-920 answered (a) by Eldon. Item 11: his concurrency condition is met by the lock plus the section 8 list; both recorded in the ADR.
 - Q-929 answered (a) by Eldon (2026-12-20) and the partner (2026-12-23, "2. A"): a person of the customer switches the pack on again after a version or digest change. The rule is not built; section 8 still gates the change.
 - Eldon's acceptance of the ADR as a whole is still open; status stays Proposed.
+
+## Line-by-line item 5 at e600592b (2026-12-23, coordinator 215, Claude Opus 5.6)
+Text only. Eldon's review at e600592b accepted everything but item 5; our check at that head (Claude Sonnet 5.5, RULES 42 PASS) found the same gap (N1).
+- An enable at the registered version and digest moves an older row, also an `enabled` one; the row stores the previous version and digest (table of S5a); undo puts them back. Slice S9 builds it, with the tests named in section 8. The interim refusal is unchanged.
+- L1: `persist_site_state` instead of a line range. L2: what goes beyond F6 is labelled a proposal.

@@ -39,3 +39,10 @@ Findings from two round-1 reviews at 7fe2852a: ours (Claude Sonnet 5.5) and Eldo
 - Test: an approval is the flag plus the key in `NATIVE_APPROVED`; the duplicate-key test finds its line by key. No pinned label or render hash changed.
 - Docs: ADR-0140 (Proposed) records the partner's PR 709 answer and the guards for legal wording in data; INDEX line; Q-933 asks the partner whether the plain invoice's labels need a native review on record (not answered).
 - No printed word, amount, VAT or rounding code changed; no review flag changed.
+
+## Fix round 2 (coordinator 219; fixer Claude Opus 5.5)
+Eldon's line-by-line review at d9a8c83d (50 items): changes requested, documents only; code, size and all 108 labels accepted.
+- ADR-0140 (still Proposed): his changes 1 to 5 word for word: the approving PR names the native review date and where the sign-off is kept; the ungated-groups rule now cites RULES 32 and ADR-0033 decision 3 and says Q-933 is open; the source of the UAE Arabic labels (Article 59, link in `uae-tax-invoice.md`); a refused file stops renders, but a wrong word in a well-formed file still loads; the open point says this PR changes no flag.
+- Q-933 (still OPEN, not answered): his change 6 word for word: option (b) now says what a block takes in code, both options cover the footer and Hijri month names, and three wording doubts against ZATCA's invoicing guide (accessed 2026-12-23) go to the native reader.
+- Each cited fact was checked in the repo (RULES 32, ADR-0033 decision 3, `label_pair` at `document_labels.py:43` and 60, the Arabic Art. 59 source in `uae-tax-invoice.md`) and the three ZATCA wording doubts in the Arabic guide's text.
+- No code, label, flag or other row changed.

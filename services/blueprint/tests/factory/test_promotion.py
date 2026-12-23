@@ -238,6 +238,23 @@ def test_approval_that_changes_while_the_pending_record_is_written_promotes_noth
     assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
 
 
+@pytest.mark.parametrize("change", [_edit_file, _add_file, _edit_manifest])
+def test_copy_that_changes_while_the_pending_record_is_written_is_not_promoted(made, tmp_path, change):
+    _, review, promoter = made
+    audit = []
+
+    def sink(rec):
+        audit.append(rec)
+        if rec["status"] == "pending":
+            (tmp,) = (tmp_path / "cand").glob(".tmp-*")
+            change(tmp)
+    p, _ = promoter(sink=sink)
+    out = p.promote(review, LATER)
+    assert (out.status, out.code, out.reason) == ("refused", P.CHANGED, "draft_changed_after_review")
+    assert [(r["status"], r["promoted"]) for r in audit] == [("pending", False), ("refused", False)]
+    assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
+
+
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
     monkeypatch.setattr(T.D, "covered_by", lambda need: ["field.visits"])
     p, audit = made[2]()

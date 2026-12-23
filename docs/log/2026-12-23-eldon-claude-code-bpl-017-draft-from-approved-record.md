@@ -107,3 +107,10 @@ Fixed by claude-sonnet-5-6, tests first (26 drafting and promotion cases and the
 - **Promotion** reads the approval a second time directly before the move.
 - **`codegen` guard** also sees attributes and any string without spaces that names `codegen` (module names and paths). The CI step runs the same file.
 - **README.** "A link of any kind"; limits on withdrawing an approval and on staff sign-ins without a tenant (`FDR-005`).
+
+## Fix round 5, three Low points of the second read of 1987726c2 (2026-12-24)
+The read by claude-opus-5-6 passed those lines (RULES 42; R1 to R4 closed). Fixed by claude-sonnet-5-6, tests first (6 cases failed before the change).
+- **Engine name.** Matched inside one word, or across words from the start of a word, so "rapper bookings" after "of" is drafted. A split name whose first part is stuck to the word or letters before it (`myfra ppe`) now passes; `factory/README.md` says so.
+- **Promotion** compares the copied files again after the `pending` record.
+- **Texts.** The audit's `component_id` can repeat the name; a withdraw step is proposed, for the founders to decide.
+- **Checks.** `services/blueprint/tests` 4724 passed, gap analysis 173 passed.

@@ -178,11 +178,13 @@ def _deny(code: str, *texts: str) -> None:
 
 def _no_engine(*texts: str) -> None:
     """The engine is invisible (ADR-0016): its name may not reach a component's text, code or paths. Accents and other
-    combining marks are dropped and the words joined, so a space or any other separator inside the name still matches.
-    The refusal and its audit record do not repeat the name."""
+    combining marks are dropped. The name matches inside one word, or across words from the start of a word, so a
+    separator inside it still matches. The reason and `hits` do not repeat the name; `component_id` in the audit can."""
     for t in texts:
         plain = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.category(c).startswith("M"))
-        if any(x in "".join(tokens(plain)) for x in ENGINE_NAMES):
+        w = tokens(plain)
+        if any(x in a for x in ENGINE_NAMES for a in w) or any(
+                "".join(w[i:i + len(x)]).startswith(x) for x in ENGINE_NAMES for i in range(len(w))):
             raise Refused(RIGID, ENGINE_NAMED)
 
 

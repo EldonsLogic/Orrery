@@ -575,6 +575,21 @@ def test_engine_name_in_the_draft_is_refused(env, tmp_path, reply):
     engine_refused(go(env(reply=reply)[0]), tmp_path)
 
 
+ORDINARY = ["List of rapper bookings", "Schedule of rappelling visits"]
+
+
+@pytest.mark.parametrize("text", ORDINARY)
+def test_words_that_only_spell_the_engine_across_a_word_break_are_drafted(env, text):
+    assert go(env()[0], req(description=f"{text}.")).status == "drafted"
+    assert go(env(reply=draft_doc(lambda m: m.update(description=f"{text}.")))[0]).status == "drafted"
+
+
+def test_a_python_name_that_only_spells_the_engine_across_a_word_break_is_drafted(env):
+    reply = draft_doc(files=[{"path": "visit.py", "content": f"{CODE}\n\ndef rappel_plan():\n    return 0\n"}, FILES[1]])
+    out = go(env(reply=reply)[0])
+    assert out.status == "drafted", (out.code, out.reason)
+
+
 def test_engine_compatibility_may_name_the_engine(env):
     reply = draft_doc(lambda m: m["engineCompatibility"].update(adapter="frappe"))
     assert go(env(reply=reply)[0]).status == "drafted"

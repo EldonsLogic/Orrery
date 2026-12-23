@@ -27,6 +27,7 @@ from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _
 from .demo_ai import RATE, DemoAI, transport
 from .demo_phone import TestPhone
 from .online_store import DAY, Limits, LimitReached, SpendRefused, Store
+from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
 
 from build_state.canon import content_digest  # noqa: E402  (apphost put the packages on the path)
@@ -98,7 +99,7 @@ class Space(DiscoveryRuntime):
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
-        self.approved = None  # digest of the plan this judge approved: the approval outlives a restart, the sealed log does not
+        self.approved = None  # what this judge approved (see `_seen`): the approval outlives a restart, the sealed log does not
         self.last = ""  # Seshna's latest reply, shown when the judge comes back to the chat page
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
@@ -133,9 +134,14 @@ class Space(DiscoveryRuntime):
             self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last,
                                        "approved": self.approved}, self._stamps.get(session.id))
 
+    @staticmethod
+    def _seen(blueprint: dict) -> str:
+        """What the owner reads and approves: the plan and the planned price, as digests."""
+        return f"{content_digest(blueprint)}.{PLANNED_DIGEST}"
+
     def _kept(self, blueprint: dict) -> bool:
-        """This very plan was approved before a restart. A changed answer makes another digest, so it needs a new approval."""
-        return self.approved is not None and hmac.compare_digest(self.approved, content_digest(blueprint)) \
+        """This very plan was approved at this price before a restart. A changed answer or price needs a new approval."""
+        return self.approved is not None and hmac.compare_digest(self.approved.encode("utf-8", "surrogatepass"), self._seen(blueprint).encode()) \
             and not super()._approved(blueprint)
 
     def _approved(self, blueprint: dict) -> bool:
@@ -156,7 +162,7 @@ class Space(DiscoveryRuntime):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft" and super()._approved(draft["blueprint"]):
-            self.approved = content_digest(draft["blueprint"])
+            self.approved = self._seen(draft["blueprint"])
             self._save()
         return status, payload
 

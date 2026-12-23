@@ -27,10 +27,10 @@ from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
 from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
 from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
-from quote import default_price_book, generate_quote  # noqa: E402
+from quote import generate_quote  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
-from .review import library  # noqa: E402
+from .review import PLANNED, library  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
 AUTHOR = "agt_demo_interview"  # the interview records the draft; an agent author can never pass a gate
@@ -136,7 +136,7 @@ class Approvals:
         self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, library(), "sandbox")
-        quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
+        quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
         late = _Late()
         self.machine = BuildStateMachine(
             identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=_valid, reviews=_Refuse(),

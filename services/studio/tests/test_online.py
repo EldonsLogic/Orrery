@@ -400,3 +400,39 @@ def test_unsafe_settings_stop_the_host(static):
 
 def test_health_works_under_any_host_name(make):
     assert Browser(make()).call("GET", "/healthz", HTTP_HOST="10.0.0.1").json == {"ok": True}
+
+
+def test_the_decision_is_sealed_against_the_planned_price_and_no_other_amount(make):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    space = next(iter(b.app.spaces._open.values()))
+    flow = next(iter(space._worlds.values())).flow
+    quote = flow._quotes.load(None, None)
+    assert b.call("GET", "/v1/discovery/review").json["view"]["quoteDigest"] == quote["digest"]
+    amounts = {(m["currency"], m["minor"]) for rows in quote["lines"].values() for r in rows for m in (r["unit"], r["total"])}
+    assert amounts <= {("AED", 200000), ("AED", 0)}
+    assert [quote["totals"][k]["total"]["minor"] for k in ("recurring", "one_off")] == [200000, 0]
+    for lang in ("en", "ar"):  # the words on the screen name the sealed price
+        assert "2,000" in json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text())["ownerApproval"]["cost"]["planned"]
+
+
+@pytest.mark.parametrize("country", ["sa", "ae", "eg", "qa"])
+def test_the_planned_price_is_the_same_in_every_country(country):
+    bp = online.DiscoveryRuntime.__init__.__globals__["instantiate"](
+        online.P.REPO / "services/discovery/templates/trading-distribution/blueprint.template.json",
+        {"name_en": "A", "name_ar": "ب", "country": country, "vat_registered": False}, now="2026-12-23T00:00:00Z")
+    from services.studio import review
+    quote = review.generate_quote(bp, review.analyse(bp, review.library(), "sandbox"), review.PLANNED,
+                                  now=review.datetime.now(review.timezone.utc))
+    assert quote["totals"]["recurring"]["total"]["minor"] == 200000 and quote["currency"] == "AED"
+    assert quote["totals"]["one_off"]["total"]["minor"] == 0
+
+
+def test_an_approval_does_not_outlive_a_change_of_the_planned_price(make, monkeypatch):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    b.app = make(Provider())
+    monkeypatch.setattr(online, "PLANNED_DIGEST", "0" * 64)
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"

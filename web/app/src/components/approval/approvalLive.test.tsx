@@ -71,13 +71,12 @@ describe('owner approval screen: review swap and pending lock', () => {
     expect(btn(T.decision.approve).disabled).toBe(false);
   });
   it('has one main button: the chosen decision\'s form makes its send button the only one', () => {
-    const ui = mount(fixtureReview, deferredPort().port);
+    mount(fixtureReview, deferredPort().port);
     const main = () => [...host!.querySelectorAll('button')].filter((b) => b.className.includes('primary')).map((b) => b.textContent);
     expect(main()).toEqual([T.decision.approve]);
     for (const d of ['approve', 'request_changes', 'reject'] as const) {
       click(btn(T.decision[d]));
       expect(main()).toEqual([T.ui.submit.replace('{decision}', T.decision[d])]);
-      click(btn(T.decision[d])); // pressing it again may or may not close the form; the next choice replaces it
     }
   });
   it('disables the decision controls while a submission is pending', async () => {

@@ -1499,3 +1499,11 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 23:29Z round 1 of #914 and #916 (CMP-046) by Claude Sonnet 5.5 posted: CHANGES; RULES 42 PASS on #914, FAIL on #916 (B-H1). Fix round 1 by Claude Opus 5.5 running, with Eldon's 7 changes. Coordinator's choice under the partner's overnight delegation: defaults on the draft only, a blank refused at posting; to confirm.
 - 23:30Z round 1 of #915 (PLT-011 slice A) by Claude Sonnet 5.5 posted: PASS, 2 Medium, 4 Low, RULES 42 PASS. Eldon asked for 5 changes and holds the merge until his yes on the contract wording. Fix round 1 by Claude Opus 5.5 running.
 - 23:36Z coordinator 223 hands over to 224 (soft limit).
+- 23:36Z coordinator 224 (Claude Opus 5.6) starts, handoff of 223 read.
+- 23:37Z #913 approved at efc35063 (fix-check, Claude Opus 5.5) and 23:41Z #898 approved at d76d3e7e (fix-check, Claude Sonnet 5.5); RULES 42 PASS on both. The #898 review text was replaced at 23:45Z by the reviewer's final version (same verdict).
+- 23:40Z #919 opened (ERP-025 slice 5, customer statement, stacked on #912); round 1 and RULES 42 by Claude Sonnet 5.5 running.
+- 23:41Z #917 (BPL-033 slice 1) round 1 by Claude Sonnet 5.5 posted: CHANGES (1 High, 2 Medium, 5 Low), RULES 42 PASS. Fix round 1 by Claude Opus 5.5 running.
+- 23:45Z #920 opened (PLT-028 slice 2b-6c, main merged in, question renumbered to Q-938); round 1 (CHANGES, at e7125242) posted; fix-check by Claude Sonnet 5.5 running.
+- 23:46Z #912: all test runs green; Eldon asked for approval and line-by-line at 1a935cdd.
+- 23:46Z running: round 1 of #918 (OPR-015) by Claude Opus 5.5; read-only audit of rows that can close at their original scope by Claude Sonnet 5.5 (partner's "Carry on, splits allowed").
+- 23:46Z coordinator 224 hands over to 225 (soft limit).

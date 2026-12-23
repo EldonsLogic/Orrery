@@ -64,10 +64,10 @@ describe('menu', () => {
     for (const locale of ['en', 'ar'] as const) {
       await mount(<SessionProvider initial={session}><SideNav claims={claims} onNavigate={() => undefined} /></SessionProvider>, locale);
       const g = messages[locale].shell.group.heading;
-      // "Your practice company" has no page yet, so it has no heading either
-      expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.more]);
-      const [plan, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
+      expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.practice, g.more]);
+      const [plan, practice, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
       expect(plan).toEqual(['/chat/', '/blueprint/', '/approval/']);
+      expect(practice).toEqual(['/practice/']);
       for (const p of DEMO_PAGES.filter((x) => x.ready && x.group === 'more')) expect(more!.some((h) => demoPageOf(h) === p), p.path).toBe(true);
       for (const h of links()) expect(demoPageOf(h)?.ready, h).toBe(true);
       expect(await axeClean()).toEqual([]);

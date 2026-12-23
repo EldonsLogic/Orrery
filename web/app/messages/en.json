@@ -3162,5 +3162,62 @@
       "error": "The code could not be loaded. Reload this page.",
       "field": "Code from the test phone"
     }
+  },
+  "practice": {
+    "nav": "Build and test month",
+    "title": "Your practice company",
+    "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
+    "loading": "Preparing your practice company…",
+    "notApproved": {
+      "text": "Approve your plan first, and your practice company will appear here.",
+      "link": "Go to approval"
+    },
+    "refused": {
+      "title": "Your practice company could not be prepared",
+      "link": "Back to Chat"
+    },
+    "error": {
+      "title": "Your practice company did not load",
+      "text": "We could not get it from the server. Check your connection and try again.",
+      "retry": "Try again"
+    },
+    "build": {
+      "title": "How your plan became a system",
+      "done": "Practice build done",
+      "skip": "Show all steps",
+      "stepsLabel": "Build steps, in order",
+      "total": "Things set up",
+      "checks": "{passed} of {total} checks passed",
+      "tools": "Actions it can take",
+      "readOnly": "{count, plural, one {# only reads information} other {# only read information}}",
+      "needPerson": "{count, plural, one {# needs a person} other {# need a person}}",
+      "leftOut": "Left out of the practice copy"
+    },
+    "month": {
+      "title": "Your test month",
+      "done": "Test month done",
+      "period": "{from} to {to}",
+      "documents": "{count, plural, one {# invoice, bill or payment} other {# invoices, bills and payments}}",
+      "orders": "{count, plural, one {# order} other {# orders}}",
+      "caption": "Each figure: what we expected and what came out",
+      "figure": "Figure",
+      "expected": "Expected",
+      "actual": "Came out",
+      "status": "Status",
+      "notYet": "Not yet",
+      "warnings": "Needs a look",
+      "notTested": "What this month did not test"
+    },
+    "waiting": {
+      "title": "Waiting for a person",
+      "intro": "{count, plural, one {# item is held. It goes ahead only when a person approves it.} other {# items are held. Each goes ahead only when a person approves it.}}",
+      "empty": "Nothing is waiting for a person.",
+      "rules": "Held by your approval rules",
+      "postings": "Invoices, bills and payments kept for a person",
+      "reason": "Why it waits",
+      "approver": "Who approves",
+      "anyone": "A person on your team",
+      "then": ", then "
+    }
   }
 }

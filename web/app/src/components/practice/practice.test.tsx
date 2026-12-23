@@ -1,0 +1,283 @@
+// @vitest-environment jsdom
+// WEB-062: the practice company page of the online judge demo. The service is a fake that answers with the example of
+// what `practise()` returns (fixture.json); no request leaves the test.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
+import { messages, type Locale } from '../../i18n';
+import PracticePage from '../../app/(app)/practice/page';
+import { PracticeScreen } from './PracticeScreen';
+import { readPractice } from './port';
+import fixture from './fixture.json';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('not found');
+  },
+}));
+
+let root: Root | null = null;
+let host: HTMLElement;
+let reduced = true;
+const replace = vi.fn();
+const answer = (status: number, body: unknown) => {
+  const f = vi.fn(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
+  vi.stubGlobal('fetch', f);
+  return f;
+};
+const changed = (edit: (d: typeof fixture) => void) => {
+  const d = structuredClone(fixture);
+  edit(d);
+  return d;
+};
+async function mount(locale: Locale = 'en') {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  host = document.body.appendChild(document.createElement('main'));
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+        <PracticeScreen />
+      </NextIntlClientProvider>,
+    ),
+  );
+  await act(async () => new Promise((r) => setTimeout(r, 0)));
+  return host;
+}
+const axeClean = async () =>
+  (await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } })).violations.map((v) => v.id);
+const headings = () => [...host.querySelectorAll('h1, h2')].map((h) => h.textContent);
+const waiting = () => host.querySelectorAll('[data-waiting]').length;
+
+beforeEach(() => {
+  reduced = true;
+  window.localStorage.clear();
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: reduced && q.includes('reduce'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  replace.mockReset();
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe('the request', () => {
+  it('asks the same origin with the session cookie', async () => {
+    const f = answer(200, fixture);
+    expect((await readPractice()).kind).toBe('ready');
+    expect(f).toHaveBeenCalledWith('/v1/demo/practice', expect.objectContaining({ credentials: 'same-origin', cache: 'no-store', redirect: 'error' }));
+  });
+  it.each([
+    ['not approved', 409, { error: { code: 'not_approved' } }, 'notApproved'],
+    ['refused plan', 409, { ok: false, error: { code: 'PRACTICE-PLAN', message: { en: 'No', ar: 'لا' } } }, 'refused'],
+    ['refused elsewhere', 422, { error: { code: 'x', message: { en: 'No', ar: 'لا' } } }, 'refused'],
+    ['signed out', 401, { error: { code: 'signed_out' } }, 'signedOut'],
+    ['server error', 500, { error: { code: 'internal_error' } }, 'error'],
+    ['not an answer', 200, '<html>', 'error'],
+    ['claims a real build', 200, changed((d) => void (d.realSystemBuilt = true)), 'error'],
+    ['does not say stand-in', 200, changed((d) => void delete (d as Partial<typeof d>).standIn), 'error'],
+    ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
+    ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
+  ] as const)('reads %s', async (_name, status, body, kind) => {
+    answer(status, body);
+    expect((await readPractice()).kind).toBe(kind);
+  });
+});
+
+describe('the states', () => {
+  it('shows that it is loading, under its own heading', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)));
+    for (const locale of ['en', 'ar'] as const) {
+      await mount(locale);
+      expect(headings()).toEqual([messages[locale].practice.title]);
+      expect(host.querySelector('[role="status"]')!.textContent).toContain(messages[locale].practice.loading);
+      expect(await axeClean()).toEqual([]);
+    }
+  });
+  it.each(['en', 'ar'] as const)('says to approve first, with the way there (%s)', async (locale) => {
+    answer(409, { error: { code: 'not_approved' } });
+    await mount(locale);
+    const m = messages[locale].practice.notApproved;
+    expect(host.textContent).toContain(m.text);
+    const link = host.querySelector('a')!;
+    expect(link.textContent).toBe(m.link);
+    expect(link.getAttribute('href')).toMatch(/^\/approval\/?$/);
+    expect(await axeClean()).toEqual([]);
+  });
+  it.each(['en', 'ar'] as const)('shows the words of a refusal (%s)', async (locale) => {
+    const message = { en: "This plan can't be built in the demo.", ar: 'لا يمكن بناء هذه الخطة في العرض.' };
+    answer(422, { ok: false, error: { code: 'PRACTICE-PLAN', message } });
+    await mount(locale);
+    expect(host.textContent).toContain(message[locale]);
+    expect(host.textContent).not.toContain('PRACTICE');
+    expect(host.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+    expect(await axeClean()).toEqual([]);
+  });
+  it('asks again on Try again after a network error', async () => {
+    const f = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(new Response(JSON.stringify(fixture)));
+    vi.stubGlobal('fetch', f);
+    await mount();
+    expect(host.textContent).toContain(messages.en.practice.error.title);
+    expect(await axeClean()).toEqual([]);
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(messages.en.practice.build.title);
+  });
+  it('sends a visitor whose session ended to the sign-in page', async () => {
+    vi.stubGlobal('location', { ...window.location, replace });
+    answer(401, { error: { code: 'signed_out' } });
+    await mount();
+    expect(replace).toHaveBeenCalledWith('/demo/');
+  });
+});
+
+describe('the practice company', () => {
+  beforeEach(() => void answer(200, fixture));
+
+  it.each(['en', 'ar'] as const)('shows the build, the month and what waits (%s)', async (locale) => {
+    await mount(locale);
+    const m = messages[locale].practice;
+    expect(headings()).toEqual([m.title, m.build.title, m.month.title, m.waiting.title]);
+    const [build, month] = host.querySelectorAll('section');
+    for (const key of ['build', 'teamCheck'] as const) expect(build!.textContent).toContain(fixture.notices[key][locale]);
+    expect(month!.textContent).toContain(fixture.notices.month[locale]);
+    expect([...build!.querySelectorAll('ol li')].map((li) => li.textContent)).toEqual(fixture.build.steps.map((s, i) => `${i + 1}${s.label[locale]}${s.count}`));
+    expect(build!.textContent).toContain('86');
+    // the count stands in the same box as the notice that says where the checks ran
+    const box = [...build!.querySelectorAll('div')].find((d) => d.firstElementChild?.textContent === fixture.notices.build[locale])!;
+    expect(box.textContent).toContain(m.build.checks.replace('{passed}', '110').replace('{total}', '110'));
+    for (const n of ['91', '31', '15']) expect(build!.textContent).toContain(n);
+    expect(build!.textContent).toContain(fixture.build.leftOut[0]![locale]);
+    expect(month!.textContent).toContain(fixture.month.verdictLabel[locale]);
+    expect(month!.textContent).toContain(fixture.month.notTested[1]![locale]);
+    const rows = [...month!.querySelectorAll('tbody tr')];
+    expect(rows).toHaveLength(6);
+    for (const [i, row] of fixture.month.rows.entries()) {
+      expect(rows[i]!.querySelector('th')!.textContent).toBe(row.label[locale]);
+      expect(rows[i]!.querySelector('[data-status]')!.textContent).toBe(row.statusLabel[locale]); // the status is words
+    }
+    // amounts are the text sent, only grouped
+    expect(rows[0]!.textContent).toContain('6,444.28');
+    expect(rows[0]!.textContent).toContain(m.month.notYet);
+    expect(rows[4]!.textContent).toContain('0.00');
+    // the company sentence is said above the page by GroupNotice, so the page does not say it again
+    expect(host.textContent).not.toContain(fixture.notices.company[locale]);
+    expect(await axeClean()).toEqual([]);
+  });
+  it('lists the orders the approval rules stopped first, with who approves in order, and no decision', async () => {
+    await mount();
+    const [rules, postings] = host.querySelectorAll('ul[data-group]');
+    expect(rules!.querySelectorAll(':scope > li')).toHaveLength(3);
+    expect(postings!.querySelectorAll(':scope > li')).toHaveLength(12);
+    const po = rules!.querySelectorAll(':scope > li')[1]!;
+    for (const words of ['PO-0001', '100,002.00', 'Al Mina Imports LLC', 'October 27, 2026', 'Large purchase order approval', 'General manager, then Owner']) expect(po.textContent).toContain(words);
+    expect(postings!.textContent).toContain(messages.en.practice.waiting.anyone);
+    expect(host.querySelector('section:last-of-type button, section:last-of-type a')).toBeNull();
+  });
+  it('says so when nothing waits, and shows findings and a wording of the company sentence it does not know', async () => {
+    answer(200, changed((d) => {
+      d.held = [];
+      d.notices.company = { en: 'Another sentence.', ar: 'جملة أخرى.' };
+      (d.month as { warnings: unknown[] }).warnings = [{ severity: 'warning', label: { en: 'A figure moved.', ar: 'تغير رقم.' }, documents: [] }];
+    }));
+    await mount();
+    for (const words of [messages.en.practice.waiting.empty, 'Another sentence.', 'A figure moved.']) expect(host.textContent).toContain(words);
+  });
+  it.each(['en', 'ar'] as const)('says the verdict in the words of the answer while items still wait (%s)', async (locale) => {
+    const label = { en: 'Every figure matches. Some items still wait for a person.', ar: 'كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص.' };
+    answer(200, changed((d) => {
+      d.month.verdict = 'pass';
+      d.month.verdictLabel = label;
+    }));
+    await mount(locale);
+    const verdict = host.querySelector('[data-verdict]')!;
+    expect(verdict.querySelector('p')!.textContent).toBe(label[locale]);
+    expect(verdict.querySelector('svg')!.getAttribute('data-icon')).toBe('statusWaiting');
+    answer(200, changed((d) => {
+      d.month.verdict = 'pass';
+      d.held = [];
+    }));
+    await mount(locale);
+    expect(host.querySelector('[data-verdict] svg')!.getAttribute('data-icon')).toBe('statusDone');
+  });
+  it('shows names and labels as text, whatever they hold', async () => {
+    const mark = '<img src=x onerror=alert(1)><b>n</b>';
+    answer(200, changed((d) => {
+      d.held[0]!.partyName = { en: mark, ar: mark };
+      d.build.steps[0]!.label = { en: mark, ar: mark };
+    }));
+    await mount();
+    expect(host.textContent!.split(mark)).toHaveLength(3);
+    expect(host.querySelector('img, b')).toBeNull();
+  });
+  it('never claims a real build in its own words', () => {
+    for (const locale of ['en', 'ar'] as const) {
+      const own = JSON.stringify(messages[locale].practice);
+      expect(own).not.toMatch(/real system|real build|went live|is live|your system is ready|النظام الحقيقي|البناء الحقيقي|جاهز للعمل/i);
+      expect(own).not.toMatch(new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i'));
+    }
+  });
+});
+
+describe('the first visit', () => {
+  beforeEach(() => {
+    reduced = false;
+    answer(200, fixture);
+  });
+  const open = async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await mount();
+  };
+  const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+  it('shows the steps one after another, all within four seconds, and not again', async () => {
+    await open();
+    expect(waiting()).toBe(10); // eight steps, the totals and the checks
+    await pass(400);
+    expect(waiting()).toBe(9);
+    await pass(3500);
+    expect(waiting()).toBe(0);
+    await mount();
+    expect(waiting()).toBe(0);
+  });
+  it('can be skipped, and the focus stays in the section', async () => {
+    await open();
+    const skip = [...host.querySelectorAll('button')].find((b) => b.textContent === messages.en.practice.build.skip)!;
+    skip.focus();
+    await act(async () => skip.click());
+    expect(waiting()).toBe(0);
+    expect(host.querySelector('button')).toBeNull();
+    expect(document.activeElement!.textContent).toBe(messages.en.practice.build.title);
+  });
+  it('shows the finished list after a reload in the middle', async () => {
+    await open();
+    await pass(400);
+    await mount();
+    expect(waiting()).toBe(0);
+  });
+  it('does not move anything with reduced motion', async () => {
+    reduced = true;
+    await open();
+    expect(waiting()).toBe(0);
+    expect(host.querySelector('button')).toBeNull();
+  });
+});
+
+describe('the switch', () => {
+  it('has no such page in the product', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => PracticePage()).toThrow('not found');
+  });
+  it('has it in the judge demo', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    expect(PracticePage()).toBeTruthy();
+  });
+});

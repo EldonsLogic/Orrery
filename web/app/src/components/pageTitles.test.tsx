@@ -59,6 +59,15 @@ describe('page title', () => {
       root = null;
     }
   });
+  it('names the practice company', async () => {
+    for (const locale of ['en', 'ar'] as const) {
+      path.now = '/practice/';
+      await mount(<RouteTitle />, locale);
+      expect(document.title).toBe(composeTitle(messages[locale].practice.title, messages[locale].pwa.name));
+      act(() => root!.unmount());
+      root = null;
+    }
+  });
   it('leaves a title alone on a page it has no name for', async () => {
     path.now = '/preview/';
     document.head.innerHTML = '<title>Seshna</title>';

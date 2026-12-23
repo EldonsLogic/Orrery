@@ -2,7 +2,7 @@
   { "path": "chat", "group": "plan", "ready": true },
   { "path": "blueprint", "group": "plan", "ready": true },
   { "path": "approval", "group": "plan", "ready": true },
-  { "path": "practice", "group": "practice", "ready": false },
+  { "path": "practice", "group": "practice", "ready": true },
   { "path": "approvals", "group": "practice", "ready": false },
   { "path": "home", "group": "more", "ready": true },
   { "path": "records", "group": "more", "ready": true },

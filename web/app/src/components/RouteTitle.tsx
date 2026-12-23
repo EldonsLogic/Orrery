@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice'] as const;
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {
@@ -15,10 +15,13 @@ export const composeTitle = (page: string | null, name: string): string => {
 /** Sets a per-route document title in the active language (WCAG 2.4.2). Unknown routes keep the default title. */
 export function RouteTitle() {
   const t = useTranslations('pwa');
+  const tpr = useTranslations('practice');
   const [first, second] = (usePathname() ?? '').split('/').filter(Boolean);
   const route = ROUTES.find((r) => r === (first === 'settings' ? second : first));
   useEffect(() => {
-    const title = composeTitle(route ? t(`pageTitle.${route}`) : null, t('name'));
+    // The practice company is titled by its own words.
+    const page = route ? (route === 'practice' ? tpr('title') : t(`pageTitle.${route}`)) : null;
+    const title = composeTitle(page, t('name'));
     const apply = () => {
       if (document.title !== title) document.title = title;
     };
@@ -28,6 +31,6 @@ export function RouteTitle() {
     const watch = new MutationObserver(apply);
     watch.observe(document.head, { subtree: true, childList: true, characterData: true });
     return () => watch.disconnect();
-  }, [route, t]);
+  }, [route, t, tpr]);
   return null;
 }

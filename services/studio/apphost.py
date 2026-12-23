@@ -398,17 +398,18 @@ class Handler(BaseHTTPRequestHandler):
         """The request body, or None after answering 413."""
         length = (self.headers.get("Content-Length") or "").strip()
         # ASCII digits only and a bounded length: isdigit() alone accepts a superscript two, which int() rejects.
-        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
+        known = length.isascii() and length.isdigit() and len(length) <= 8
+        if not known or int(length) > MAX_BODY_BYTES:
             self.close_connection = True
+            left = min(int(length), 4 * MAX_BODY_BYTES) if known else 0  # a bounded amount, as in `server.py`
+            while left > 0 and (chunk := self.rfile.read(min(65536, left))):
+                left -= len(chunk)
             self._json(413, {"error": {"code": "invalid_request"}})
             return None
         return self.rfile.read(int(length))
 
-    def _decision(self, host):
+    def _decision(self, host, raw: bytes):
         # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
-        raw = self._body()  # read before refusing: closing on an unread body can drop the answer
-        if raw is None:
-            return
         if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
             return self._json(403, {"error": {"code": "forbidden"}})
         try:
@@ -420,24 +421,23 @@ class Handler(BaseHTTPRequestHandler):
         self._owner_call(host, lambda p: self.server.deps.runtime.decision(p, body))
 
     def do_POST(self):
+        # The body is read before anything is refused: closing on an unread body resets the connection, and the client can
+        # lose the answer. Nothing looks into it before the checks.
+        raw = self._body()
+        if raw is None:
+            return
         host = self._host()
         if host is None:
             return
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
-            return self._decision(host)
+            return self._decision(host, raw)
         if path == "/v1/reports/run":
-            raw = self._body()
-            if raw is None:
-                return
             if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
                 return self._json(403, {"error": {"code": "forbidden"}})
             return self._reports(host, "POST", raw)
         if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
-        raw = self._body()
-        if raw is None:
-            return
         res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host, body=raw)
         self._head(res.status, [(k.title(), v) for k, v in res.headers])
         for chunk in res.body:

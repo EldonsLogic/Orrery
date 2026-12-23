@@ -11,7 +11,7 @@ from interview.apply_answers import apply_answers
 from interview.session import MAX_QUOTE, Session
 from services.studio.origins import READ, STATUSES, origins
 from test_apphost import draft, review, say
-from test_apphost_free_text import FACTS, NAME, STORY, ai, host, session  # noqa: F401
+from test_apphost_free_text import FACTS, NAME, STORY, VAT, ai, at, host, session  # noqa: F401
 
 CATALOG = load_catalog()
 
@@ -85,6 +85,67 @@ def test_a_corrected_answer_shows_the_words_that_go_with_the_stored_value(host, 
     row = rows(host)["q_branches"]
     assert (row["status"], row["value"]["en"], row["quote"]) == ("said", value, quote)
     assert session(host).pending == session(host).said == {}
+
+
+@pytest.mark.parametrize("locale,back,no", [("en", "we are not registered", "no"), ("ar", "نحن غير مسجلين", "لا")])
+def test_a_vat_yes_that_was_taken_is_assumed_and_taking_it_back_shows_the_owners_words(host, locale, back, no):  # noqa: F811
+    s = at(host, "q_vat_registered")
+    s.answers["q_vat_number"] = {"values": {"vat_number": VAT}, "source": "owner", "status": "confirmed", "quote": VAT}
+    say(host, apphost.LABELS[locale]["usual_reply"], locale=locale)
+    got = rows(host)
+    assert got["q_vat_registered"] == {"id": "q_vat_registered", "status": "assumed", "value": {"en": "Yes", "ar": "نعم"}}
+    assert (got["q_vat_number"]["status"], got["q_vat_number"]["quote"]) == ("said", VAT)
+    say(host, back, locale=locale)
+    say(host, no, locale=locale)  # there is no number
+    got = rows(host)
+    assert got["q_vat_registered"] == {"id": "q_vat_registered", "status": "said", "value": {"en": "No", "ar": "لا"}, "quote": back}
+    assert not {"q_vat_number", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment"} & set(got)
+
+
+def test_a_yes_to_registration_changed_at_the_number_question_shows_the_later_words(host):  # noqa: F811
+    at(host, "q_vat_registered")
+    for text in ("yes", "we are not registered", "yes", "usual settings"):
+        say(host, text)
+    row = rows(host)["q_vat_registered"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "No", "we are not registered")
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_a_question_never_shows_as_the_owners_words(host, ai, ai_on):  # noqa: F811
+    at(host, "q_country")
+    for text in ("do you support Egypt", "is it Egypt?"):
+        if ai_on:
+            ai.on(text)
+        say(host, text)
+    for text in ("Egypt", "usual settings"):
+        say(host, text)
+    row = rows(host)["q_country"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "Egypt", "Egypt")
+
+
+def test_a_number_that_was_left_out_is_not_in_the_words_beside_a_line(host, ai):  # noqa: F811
+    at(host, "q_languages")
+    typed, heard = "Our licence is 1010 123 456 and we have 4 branches", "Our licence is [pd:number] and we have 4 branches"
+    ai.on(heard, [("q_branches", {"branches": 4}, heard)])
+    for text in (typed, "yes", "usual settings"):
+        say(host, text)
+    row = rows(host)["q_branches"]
+    assert (row["status"], row["quote"]) == ("said", "Our licence is … and we have 4 branches")
+    assert "123" not in str(rows(host))
+
+
+def test_a_name_and_a_country_asked_again_show_the_answer_that_was_taken(host):  # noqa: F811
+    """The country is asked until it is answered; a name that no draft can hold is asked again."""
+    long = " ".join(["Al Noor Trading"] * 9)
+    for text in ("hello", "Al Noor", "yes", *["we are based in Cairo"] * 4, "Egypt"):
+        say(host, text)
+    session(host).answers["q_company_name"].update(values={"name_en": long, "name_ar": long}, quote=long)
+    assert "1/34" in say(host, "usual settings")
+    say(host, "Al Noor Foods")
+    say(host, "yes")
+    got = rows(host)
+    assert (got["q_company_name"]["value"]["en"], got["q_company_name"]["quote"]) == ("Al Noor Foods", "Al Noor Foods")
+    assert (got["q_country"]["value"]["en"], got["q_country"]["quote"]) == ("Egypt", "Egypt")
 
 
 def test_a_typed_correction_shows_its_own_words_too():

@@ -52,3 +52,14 @@ Checks: services/studio and services/discovery 1,772 passed, 5 expected failures
 Not checked: the container build itself (Docker is never started here; the same tree was assembled by hand, built and served on macOS), a real webhook, any real host, the real AI after these changes, a native reader for the new Arabic.
 Known limits: stored answers from a database made before today cannot be read (new columns); nothing was online. If the host's address header is wrong, all visitors share one visitor's limits (40 spaces and USD 1 of AI a day), but nobody is locked out by wrong passcodes. The chat still brings back only the latest reply after a page change.
 Next: check the address header on the real host, the partner's review of ADR-0140, then a PR.
+
+## Continued: the second security review's findings (N1 to N7)
+All seven were reproduced and fixed, one commit per group: 9447fccf3 (N1), c3d803d9f (N2), 9ccc3801b (N5, N7), d3d79c565 (N3, N4, N6).
+- The review's fix for N1, `--keep-alive 0`, alone opened a new hole: 16 visitors who got their answer and stayed connected stopped the service for 32 seconds. `worker.py` limits headers, unread replies and hanging up, and a test runs the container's own command against 16 slow visitors. A proxy that receives whole requests first stays required (README, ADR-0140).
+- A company named like the engine, typed while the AI is down, is no longer kept.
+- Without a usable visitor address nobody signs in, and a founder is told. An address that uses up its share is reported too.
+
+Checks: services/studio and services/discovery 1,806 passed, 5 expected failures; scripts 1,022; web app 1,670, web scripts 273, marketing 178; web lint and types, docs, licence and hygiene checks ok.
+Not checked: Docker, Linux, a real host or proxy, a real webhook, the real AI after these changes. Without gunicorn installed, as in the studio job on CI, the slow-visitor test is skipped and only the command's settings are checked.
+Known limits: three visitors at different addresses who have the passcode can still use up a day's AI budget; the interview then goes on without it. The chat still brings back only the latest reply after a page change.
+Next: the checks on the real host listed in `services/studio/README.md`.

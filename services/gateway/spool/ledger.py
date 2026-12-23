@@ -12,7 +12,11 @@ import threading
 from typing import Any, Callable, Mapping, NamedTuple
 
 from .constants import IN_FLIGHT_CAP, SECURITY_SOURCE_TABLE, USAGE_TOTAL
-from .errors import RecordRefused
+from .errors import RecordRefused, SpoolError
+
+
+class AuditIdsExhausted(SpoolError):
+    """Fix round 1, M1 (P, Q-938): `ISSUED_UNUSED_CAP` ids are issued and not used yet; no new one is issued."""
 
 
 class FifoLock:
@@ -78,12 +82,14 @@ class Ledger:
         self.stop_reasons: set[str] = set()  # 4.8
         self.reconciled: set[str] = set()  # audit_ids with a `reconcile` record
         self.issued: set[str] = set()  # Q-925 (a): ids issued in this run and not used yet
+        self.reads: dict[str, str] = {}  # audit_id: tenant, of each read that `begin_read` holds (5.4)
+        self._took: set[str] = set()  # held reads this transaction took over
         self.unwritten_markers: dict[str, str] = {}  # suffix: reason
         self._undo: list[Callable[[], Any]] = []
         self._settle: list[Callable[[], Any]] = []
 
     def __enter__(self) -> "Ledger":
-        self._undo, self._settle = [], []
+        self._undo, self._settle, self._took = [], [], set()
         return self
 
     def __exit__(self, *_: Any) -> None:
@@ -124,10 +130,31 @@ class Ledger:
             raise RecordRefused("audit_id was not issued by this spool file in this run, or is used already")
 
     def spend(self, audit_id: str) -> None:
-        """Q-925 (a), inside a transaction: the id is used once it commits; a rollback gives it back."""
+        """Q-925 (a), inside a transaction: the id is used once it commits; a rollback gives it back ((P), Q-938)."""
         self.check_issued(audit_id)
         self.issued.discard(audit_id)
         self._undo.append(lambda: self.issued.add(audit_id))
+
+    def take_read(self, audit_id: str, tenant_id: str) -> bool:
+        """Inside a transaction (TX3, TX12): take over the read that `begin_read` holds for this id and tenant, if
+        any; a rollback gives it back. Its place stays counted until the commit frees it (`free_place`)."""
+        if self.reads.get(audit_id) != tenant_id:
+            return False
+        del self.reads[audit_id]
+        self._took.add(audit_id)
+        self._undo.append(lambda: self.reads.__setitem__(audit_id, tenant_id))
+        return True
+
+    def end_read(self, audit_id: str, tenant_id: str) -> None:
+        """A held read is over: it holds no place any more. Nothing happens for an id it does not hold, so a TX3 in
+        its transaction keeps its own place."""
+        if self.reads.get(audit_id) == tenant_id:
+            del self.reads[audit_id]
+            self.free_place(audit_id, tenant_id)
+
+    def free_place(self, audit_id: str, tenant_id: str) -> None:
+        if self.in_flight.get(audit_id) == (tenant_id, "T"):
+            del self.in_flight[audit_id]
 
     def claim(self, audit_id: str, tenant_id: str, path: str) -> str | None:
         """5.4: take one of the tenant's 8 places, or return the refusal reason. A place is freed by the outcome."""
@@ -139,7 +166,7 @@ class Ledger:
         return None
 
     def claim_in_transaction(self, audit_id: str, tenant_id: str, path: str) -> str | None:
-        if path == "T" and self.in_flight.get(audit_id) == (tenant_id, "T"):
+        if path == "T" and audit_id in self._took and self.in_flight.get(audit_id) == (tenant_id, "T"):
             return None  # counted since `begin_read`
         reason = self.claim(audit_id, tenant_id, path)
         if reason is None:

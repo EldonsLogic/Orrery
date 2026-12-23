@@ -31,16 +31,16 @@ class SliceTwoWrites:
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
-        with self._ledger.mutex:  # after `begin_read`, which spent the id (Q-925 (a))
-            begun = self._ledger.in_flight.get(audit_id) == (tenant_id, "T")
-        if not begun:
+        if not self._held_by_read(audit_id, tenant_id):  # a fast refusal only: tx3 decides under the writer lock
             self._check_issued(audit_id)
+        begun: bool | None = None  # None: tx3 has not decided
 
         def tx3(conn: sqlite3.Connection) -> int:
-            if not begun:
-                self._spend(audit_id)
+            nonlocal begun
+            begun = self._take_read_or_spend(audit_id, tenant_id)  # after any rollback's undo (fix round 1, H2)
             self._admit(conn, "T", tenant_id, audit_id)
             self._audit_id_unused(conn, audit_id)
+            self._ledger.on_commit(lambda: self._ledger.free_place(audit_id, tenant_id))  # its place, held or own
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
         try:
@@ -49,7 +49,8 @@ class SliceTwoWrites:
                 raise RecordRefused("unknown_after_restart is written by recovery only")
             return self._transaction("tx3", tx3)
         finally:  # written or 503 with no data: the read is over, so its 5.4 place is free
-            self.end_read(audit_id, tenant_id)
+            if begun is not False:  # never a place that another request's read holds under this id
+                self.end_read(audit_id, tenant_id)
 
     def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
         """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
@@ -83,11 +84,15 @@ class SliceTwoWrites:
         error says whether it is already in `refusal_counts()`. A token is not given back if the write then fails.
 
         An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
+        The id of a read that `begin_read` holds for this tenant is taken over, as path R does (fix round 1, H1; (P),
+        Q-938): the commit ends that read and frees its place, and TX3 then refuses the id. `record_security_refusal`
+        ends the read also when nothing is written.
         """
         if not isinstance(code, str) or code not in SECURITY_REFUSALS:
             raise RecordRefused(f"{code!r} is not in SECURITY_REFUSALS")
         self._check_ids(audit_id, tenant_id)
-        self._check_issued(audit_id)
+        if not self._held_by_read(audit_id, tenant_id):  # a fast refusal only: tx12 decides under the writer lock
+            self._check_issued(audit_id)
         record = rows.security_fields(fields, verified=self.stream == "tenant")
         record["error_code"] = code
 
@@ -96,7 +101,8 @@ class SliceTwoWrites:
         self._reserve_security(tenant_id, source)
 
         def tx12(conn: sqlite3.Connection) -> int:
-            self._spend(audit_id)
+            if self._take_read_or_spend(audit_id, tenant_id):  # fix round 1, H1: the refusal ends the held read
+                self._ledger.on_commit(lambda: self._ledger.free_place(audit_id, tenant_id))
             self._admit(conn, "S", tenant_id, audit_id, source)
             self._ledger.on_commit(lambda: committed.append(True))
             self._audit_id_unused(conn, audit_id)

@@ -26,6 +26,7 @@ from .errors import (
     SqliteTooOld,
     check_sqlite_version,
 )
+from .ledger import AuditIdsExhausted
 from .prune import AckReceipt
 from .reads import SpoolRecord
 from .reconcile import PlatformOperator
@@ -34,7 +35,7 @@ from .store import AuditStore, StoreOpenIntent
 from .writes import rotate_keys
 
 __all__ = [
-    "AckReceipt", "AdmissionRefused", "AuditStore",
+    "AckReceipt", "AdmissionRefused", "AuditIdsExhausted", "AuditStore",
     "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot",
     "PlatformOperator", "RecordRefused",
     "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolFull", "SpoolLocked", "SpoolNotServing",

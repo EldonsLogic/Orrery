@@ -61,7 +61,7 @@ class BufferWrites:
         with ledger.mutex:
             state = self.state
             if state == STATE_SERVING:
-                held = ledger.in_flight.get(audit_id) == (tenant_id, "T")
+                held = ledger.reads.get(audit_id) == tenant_id  # `begin_read`'s, never a TX3's own place (H2)
                 if not (held or audit_id in ledger.issued) or audit_id in ledger.buffer_ids \
                         or ledger.in_flight.get(audit_id, ("", ""))[1] == "W":
                     ledger.refused[(tenant_id, "R", "record_refused")] += 1
@@ -73,7 +73,10 @@ class BufferWrites:
             else:
                 reason = "key_missing" if state == STATE_KEY_MISSING else "not_serving"
             if reason is None:
-                ledger.issued.discard(audit_id)  # Q-925 (a): used once it is buffered
+                if held:  # fix round 1, M2: the denial ends the read, so path R refuses the id from now on
+                    ledger.end_read(audit_id, tenant_id)
+                else:
+                    ledger.issued.discard(audit_id)  # Q-925 (a): used once it is buffered ((P), Q-938)
                 ledger.enqueue(Buffered(audit_id, tenant_id, spool_fields["ts"], record))
                 if len(ledger.buffer) >= FLUSH_BATCH_RECORDS:
                     ledger.mutex.notify_all()
@@ -84,8 +87,9 @@ class BufferWrites:
         return False
 
     def _held_by_read(self, audit_id: str, tenant_id: str) -> bool:
+        """A read that `begin_read` holds for this id and tenant (5.4); a fast check only, before any lock is taken."""
         with self._ledger.mutex:
-            return self._ledger.in_flight.get(audit_id) == (tenant_id, "T")
+            return self._ledger.reads.get(audit_id) == tenant_id
 
     def buffered_units(self) -> dict[str, int]:
         """6.6: buffered records per tenant."""
@@ -224,13 +228,15 @@ class BufferWrites:
     # ------------------------------------------------------------------ 5.4
     def begin_read(self, audit_id: str, tenant_id: str) -> None:
         """5.4: count a `write_through` read (TX3) from request start. A ninth request in flight is refused here with
-        503 `audit_unavailable`. `write_read_outcome` frees the place, written or not; a request that ends any other
-        way (a denial, a security refusal, a client gone) must call `end_read`.
+        503 `audit_unavailable`. `write_read_outcome` frees the place, written or not, and so do a denial buffered by
+        path R and `record_security_refusal` (fix round 1, H1 and M2; each ends the read once); a request that ends any
+        other way (a client gone, a refusal not recorded through those, path R returning False or raising for it) must
+        call `end_read`.
         """
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
-        self._check_issued(audit_id)  # Q-925 (a): used once it holds a place, and TX3 then takes it
+        self._check_issued(audit_id)  # Q-925 (a): used once it holds a place ((P), Q-938)
         with self._ledger.mutex:
             self._ledger.check_issued(audit_id)  # again: another call may have used it meanwhile
             if self.state != STATE_SERVING:
@@ -239,15 +245,16 @@ class BufferWrites:
                 self._ledger.claim(audit_id, tenant_id, "T")
             if reason is None:
                 self._ledger.issued.discard(audit_id)
+                self._ledger.reads[audit_id] = tenant_id
             else:
                 self._ledger.refused[(tenant_id, "T", reason)] += 1
                 raise AdmissionRefused("T", reason)
 
     def end_read(self, audit_id: str, tenant_id: str) -> None:
-        """Free the place of this read; nothing happens if it has none, and a write's place is never freed here."""
+        """End the read that `begin_read` holds for this id and tenant and free its place; nothing happens if it holds
+        none. A write's place, and the place of a TX3 in its transaction, are never freed here."""
         with self._ledger.mutex:
-            if self._ledger.in_flight.get(audit_id) == (tenant_id, "T"):
-                del self._ledger.in_flight[audit_id]
+            self._ledger.end_read(audit_id, tenant_id)
 
 
 def _next_delay(delay: float) -> float:

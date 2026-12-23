@@ -213,8 +213,9 @@ def _verify(conn: sqlite3.Connection, ring: KeyRing, instance_id: str, stream: s
         if row["phase"] == "intent" and row["audit_id"] not in outcome_ids and row["audit_id"] not in open_ids:
             raise _Fail(f"open_row_missing:{row['audit_id']}")
 
-    # Q-925, option (a): every key a row or the checkpoint names was recorded as used when it became active, and a
-    # `key_rotation` record names one too. A key missing there could be made active again once its rows are pruned.
+    # Q-925, option (a), this check (P, Q-938): every key a row or the checkpoint names was recorded as used when it
+    # became active, and a `key_rotation` record names one too. A key missing there could be made active again once
+    # its rows are pruned.
     used = {key_id for (key_id,) in conn.execute("SELECT key_id FROM used_keys")}
     named = {row["key_id"] for row in records} | {row["key_id"] for row in open_rows} | {checkpoint["active_key_id"]}
     named |= {bodies[row["seq"]][KEY_ROTATION_NEW_KEY_FIELD] for row in records if row["phase"] == "key_rotation"}

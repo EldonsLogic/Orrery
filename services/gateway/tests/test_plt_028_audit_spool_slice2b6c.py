@@ -14,14 +14,16 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2b5 as step7  # noqa: E402
 
 from gateway.spool import (  # noqa: E402
-    AckReceipt, AdmissionRefused, RecordRefused, SpoolFile, SpoolNotServing, rows as spool_rows,
+    AckReceipt, AdmissionRefused, AuditIdsExhausted, RecordRefused, SpoolFile, SpoolNotServing, rows as spool_rows,
 )
+from gateway.spool import spool as spool_module  # noqa: E402
 from gateway.spool.spool import SpoolFailedClosed  # noqa: E402
 
 FIELDS, TS, OK, WAIT, INSTANCE = base.INTENT_FIELDS, base.TS, {"status": 200}, step7.WAIT, base.INSTANCE
@@ -336,8 +338,8 @@ class IssuedIdTests(Case):
             audit_id = s.issue_audit_id()
             first(audit_id)
             for again in uses:
-                if first is uses[4] and again in (uses[1], uses[3]):
-                    continue  # TX3 and a denial of the read that holds the place: the test below
+                if first is uses[4] and again in (uses[1], uses[2], uses[3]):
+                    continue  # TX3, TX12 and a denial of the read that holds the place: the tests below
                 with self.subTest(first=uses.index(first), again=uses.index(again)), self.assertRaises(RecordRefused):
                     again(audit_id)
             s.end_read(audit_id, "t1")
@@ -399,6 +401,331 @@ class IssuedIdTests(Case):
                 s.flush_batch()
                 self.assertEqual(self.rows("SELECT * FROM records WHERE audit_id = ?", (used,)), [])
                 s.close()
+
+
+class ReadHoldTests(Case):
+    """Fix round 1 (H1, H2, M2): a place held by `begin_read` is ended exactly once, by TX3, TX12, path R or
+    `end_read`, and an id is never written twice; a TX3's own place in its transaction is not a held read."""
+
+    strict_ids = True
+
+    def assert_used_up(self, s: SpoolFile, audit_id: str) -> None:
+        for again in (lambda: s.write_read_outcome(audit_id, "t1", FIELDS, OK),
+                      lambda: s.write_security_refusal(audit_id, "t1", CODE, {"token_id": "tok2"}),
+                      lambda: s.write_intent(audit_id, "t1", FIELDS), lambda: s.begin_read(audit_id, "t1"),
+                      lambda: s.buffer_record(audit_id, "t1", FIELDS, {"status": 403})):
+            with self.assertRaises(RecordRefused):
+                again()
+        s.flush_batch()
+        self.assertEqual(len(self.rows("SELECT seq FROM records WHERE audit_id = ?", (audit_id,))), 1)
+        self.assertEqual((s.audit_drop_count, dict(s._ledger.in_flight), s._ledger.reads), (0, {}, {}))
+
+    def test_h1_a_security_refusal_after_begin_read_is_written_and_ends_the_read(self) -> None:
+        s = self.start()
+        audit_id, sent = s.issue_audit_id(), []
+        s.begin_read(audit_id, "t1")
+        self.assertIs(s.record_security_refusal(audit_id, "t1", CODE, {"token_id": "tok"}, sent.append), True)
+        self.assertEqual(sent, [CODE])
+        self.assertEqual(self.rows("SELECT audit_class FROM records WHERE audit_id = ?", (audit_id,)),
+                         [{"audit_class": "security"}])
+        self.assertEqual(dict(s._ledger.in_flight), {})  # the place is free: 8 more reads fit
+        others = [s.issue_audit_id() for _ in range(8)]
+        for other in others:
+            s.begin_read(other, "t1")
+        for other in others:
+            s.end_read(other, "t1")
+        self.assert_used_up(s, audit_id)
+
+    def test_h1_a_security_refusal_of_another_tenant_does_not_take_the_read(self) -> None:
+        s = self.start()
+        audit_id = s.issue_audit_id()
+        s.begin_read(audit_id, "t1")
+        with self.assertRaises(RecordRefused):
+            s.write_security_refusal(audit_id, "t2", CODE, {"token_id": "tok"})
+        self.assertEqual(s._ledger.reads, {audit_id: "t1"})
+        s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        self.assert_used_up(s, audit_id)
+
+    def test_h1_a_security_record_that_fails_still_ends_the_read(self) -> None:
+        s = self.start()
+        audit_id, sent = s.issue_audit_id(), []
+        s.begin_read(audit_id, "t1")
+
+        def hook(point: str) -> None:
+            if point == "tx12.before_commit":
+                raise RuntimeError("rolled back")
+
+        s._hook = hook
+        self.assertIs(s.record_security_refusal(audit_id, "t1", CODE, {"token_id": "tok"}, sent.append), False)
+        s._hook = None
+        self.assertEqual((sent, self.rows("SELECT * FROM records")), ([CODE], []))
+        self.assertEqual((dict(s._ledger.in_flight), s._ledger.reads), ({}, {}))
+        with self.assertRaises(RecordRefused):
+            s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+
+    def test_h2_a_rolled_back_tx3_never_lets_its_id_be_used_twice(self) -> None:
+        """B presents A's id while A's TX3 holds the place and then rolls back. Either B is refused with nothing
+        written, or B's commit uses the id up; never a committed record with the id still issued."""
+        s = self.forwarding()
+        audit_id, parked, threads, result = s.issue_audit_id(), threading.Event(), [], {}
+
+        class Signalling(type(s._writer_lock)):
+            def __enter__(self):
+                if threads and threading.current_thread() is threads[0]:
+                    parked.set()  # B is queued for the writer lock
+                return super().__enter__()
+
+        s._writer_lock = Signalling()
+
+        def b() -> None:
+            try:
+                result["b"] = s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+            except Exception as exc:  # noqa: BLE001 - recorded and checked below
+                result["b"] = exc
+            finally:
+                parked.set()
+
+        def hook(point: str) -> None:
+            if point == "tx3.before_commit" and not threads:
+                threads.append(threading.Thread(target=b))
+                threads[0].start()
+                self.assertTrue(parked.wait(WAIT))
+                raise RuntimeError("rolled back after the place was taken")
+
+        s._hook = hook
+        with self.assertRaises(RuntimeError):
+            s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        threads[0].join(WAIT)
+        s._hook = None
+        written = self.rows("SELECT seq FROM records WHERE audit_id = ?", (audit_id,))
+        if written:
+            self.assertNotIn(audit_id, s._ledger.issued)
+        else:
+            self.assertIsInstance(result["b"], RecordRefused)
+            self.assertIn(audit_id, s._ledger.issued)  # A's rollback gave it back
+            s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        self.assertEqual(dict(s._ledger.in_flight), {})
+        head = self.rows("SELECT head_seq FROM checkpoint")[0]["head_seq"]
+        self.assertEqual(s.apply_ack("tenant", head, head, 1, committed(*range(1, head + 1))), head)
+        with self.assertRaises(RecordRefused):
+            s.write_intent(audit_id, "t1", FIELDS)
+        self.assertEqual(self.rows("SELECT * FROM records"), [])
+
+    def test_h2_a_read_taken_over_meanwhile_is_decided_under_the_writer_lock(self) -> None:
+        """B (a TX3, or a TX12) passes its check before the lock while A's read still holds the place; A's TX3 then
+        commits and TX5 prunes it before B gets the lock. B must decide again under the lock, so it is refused."""
+        for name, call in (("tx3", lambda s, a: s.write_read_outcome(a, "t1", FIELDS, OK)),
+                           ("tx12", lambda s, a: s.write_security_refusal(a, "t1", CODE, {"token_id": "tok"}))):
+            with self.subTest(b=name):
+                self.clear()
+                s = self.forwarding()
+                audit_id, parked, go, threads, result = s.issue_audit_id(), threading.Event(), threading.Event(), [], {}
+                s.begin_read(audit_id, "t1")
+
+                class Pausing(type(s._writer_lock)):
+                    def __enter__(self):
+                        if threads and threading.current_thread() is threads[0]:
+                            parked.set()
+                            go.wait(WAIT)  # B has passed its check before the lock
+                        return super().__enter__()
+
+                s._writer_lock = Pausing()
+
+                def b() -> None:
+                    try:
+                        result["b"] = call(s, audit_id)
+                    except Exception as exc:  # noqa: BLE001 - checked below
+                        result["b"] = exc
+                    finally:
+                        parked.set()
+
+                threads.append(threading.Thread(target=b))
+                threads[0].start()
+                self.assertTrue(parked.wait(WAIT))
+                s.write_read_outcome(audit_id, "t1", FIELDS, OK)  # A
+                head = self.rows("SELECT head_seq FROM checkpoint")[0]["head_seq"]
+                self.assertEqual(s.apply_ack("tenant", head, head, 1, committed(head)), head)
+                go.set()
+                threads[0].join(WAIT)
+                self.assertIsInstance(result["b"], RecordRefused)
+                self.assertEqual((self.rows("SELECT * FROM records"), dict(s._ledger.in_flight), s._ledger.reads),
+                                 ([], {}, {}))
+                s.close()
+
+    def test_h2_path_r_decides_under_the_buffer_mutex(self) -> None:
+        """Path R passes its check before the mutex while the read holds the place; TX3 then takes the read over in
+        its transaction. Path R must decide again under the mutex, so it is refused and nothing is dropped."""
+        s = self.start()
+        s.flush_batch()  # the guard's reading, so that path R buffers
+        audit_id, parked, go, threads, result = s.issue_audit_id(), threading.Event(), threading.Event(), [], {}
+        s.begin_read(audit_id, "t1")
+        encode = s._encode
+
+        def pausing_encode(record):
+            if threads and threading.current_thread() is threads[0]:
+                parked.set()
+                go.wait(WAIT)  # path R has passed its check before the mutex
+            return encode(record)
+
+        s._encode = pausing_encode
+
+        def path_r() -> None:
+            try:
+                result["r"] = s.buffer_record(audit_id, "t1", FIELDS, {"status": 403})
+            except Exception as exc:  # noqa: BLE001 - checked below
+                result["r"] = exc
+            finally:
+                parked.set()
+
+        def hook(point: str) -> None:
+            if point == "tx3.before_commit":
+                go.set()
+                threads[0].join(WAIT)
+                self.assertFalse(threads[0].is_alive())
+
+        threads.append(threading.Thread(target=path_r))
+        threads[0].start()
+        self.assertTrue(parked.wait(WAIT))
+        s._hook = hook
+        s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        s._hook = None
+        self.assertIsInstance(result["r"], RecordRefused)
+        self.assert_used_up(s, audit_id)
+        self.assertNotIn("buffered_record_dropped", [p[0] for p in s.pages])
+
+    def test_a_rolled_back_tx3_does_not_end_a_read_begun_after_it(self) -> None:
+        """A TX3 that spent an issued id and rolled back gives it back; a read begun with it before that TX3's
+        `finally` keeps its place."""
+        s = self.start()
+        audit_id, pending = s.issue_audit_id(), []
+
+        class Hooked(type(s._writer_lock)):
+            def __exit__(self, *exc):
+                super().__exit__(*exc)
+                if pending:
+                    pending.pop()()
+
+        s._writer_lock = Hooked()
+
+        def hook(point: str) -> None:
+            if point == "tx3.before_commit":
+                raise RuntimeError("rolled back")
+
+        s._hook = hook
+        pending.append(lambda: s.begin_read(audit_id, "t1"))  # after the undo gave the id back
+        with self.assertRaises(RuntimeError):
+            s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        s._hook = None
+        self.assertEqual((s._ledger.reads, dict(s._ledger.in_flight)), ({audit_id: "t1"}, {audit_id: ("t1", "T")}))
+        s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        self.assert_used_up(s, audit_id)
+
+    def test_a_refused_duplicate_never_frees_a_place_it_does_not_hold(self) -> None:
+        """A second TX3 or security refusal under the id of a TX3 in its transaction is refused before the lock and
+        frees nothing: the 5.4 cap still counts that TX3."""
+        s = self.start()
+        others = [s.issue_audit_id() for _ in range(7)]
+        for other in others:
+            s.begin_read(other, "t1")
+        audit_id, got = s.issue_audit_id(), []
+
+        def duplicates() -> None:
+            for duplicate in (lambda: s.write_read_outcome(audit_id, "t1", FIELDS, OK),
+                              lambda: s.record_security_refusal(audit_id, "t1", CODE, {}, got.append)):
+                try:
+                    got.append(duplicate())
+                except RecordRefused as exc:
+                    got.append(exc)
+            try:
+                s.begin_read(s.issue_audit_id(), "t1")
+            except AdmissionRefused as exc:
+                got.append(exc.reason)
+
+        def hook(point: str) -> None:
+            if point == "tx3.before_commit":
+                other = threading.Thread(target=duplicates)  # a thread: a broken build would wait for the lock
+                other.start()
+                other.join(WAIT)
+                self.assertFalse(other.is_alive())
+
+        s._hook = hook
+        s.write_read_outcome(audit_id, "t1", FIELDS, OK)  # the 8th place, taken in its transaction
+        s._hook = None
+        self.assertIsInstance(got[0], RecordRefused)
+        self.assertEqual(got[1:], [CODE, False, "in_flight_cap"])
+        self.assertEqual(sorted(s._ledger.in_flight), sorted(others))
+
+    def test_path_r_does_not_take_the_id_of_a_tx3_in_its_transaction(self) -> None:
+        s = self.start()
+        audit_id, got = s.issue_audit_id(), []
+
+        def hook(point: str) -> None:
+            if point == "tx3.before_commit":
+                try:
+                    got.append(s.buffer_record(audit_id, "t1", FIELDS, {"status": 403}))
+                except RecordRefused as exc:
+                    got.append(exc)
+
+        s._hook = hook
+        s.write_read_outcome(audit_id, "t1", FIELDS, OK)
+        s._hook = None
+        self.assertIsInstance(got[0], RecordRefused)
+        self.assert_used_up(s, audit_id)
+
+    def test_m2_a_held_id_goes_through_path_r_once(self) -> None:
+        s = self.start()
+        audit_id = s.issue_audit_id()
+        s.begin_read(audit_id, "t1")
+        self.assertIs(s.buffer_record(audit_id, "t1", FIELDS, {"status": 403}), True)
+        self.assertEqual((dict(s._ledger.in_flight), s._ledger.reads), ({}, {}))  # the denial ended the read
+        self.assertEqual(s.flush_batch(), 1)
+        self.assert_used_up(s, audit_id)
+        self.assertNotIn("buffered_record_dropped", [p[0] for p in s.pages])
+
+
+class IssueBoundTests(Case):
+    """Fix round 1, M1 (P, Q-938): issuing above the bound is refused, counted and paged; nothing is dropped, and an
+    id given back is refused from then on."""
+
+    strict_ids = True
+
+    def test_issuing_above_the_bound_is_refused_and_nothing_is_dropped(self) -> None:
+        s = self.start()
+        with mock.patch.object(spool_module, "ISSUED_UNUSED_CAP", 3):
+            ids = [s.issue_audit_id() for _ in range(3)]
+            for _ in range(2):
+                with self.assertRaises(AuditIdsExhausted):
+                    s.issue_audit_id()
+            self.assertEqual((s.issued_unused(), s.audit_ids_refused), (3, 2))
+            self.assertEqual([p[0] for p in s.pages].count("audit_ids_exhausted"), 1)  # once per minute
+            self.assertEqual(s._ledger.issued, set(ids))  # no id was forgotten
+            s.release_audit_id(ids[0])
+            s.release_audit_id(ids[0])  # a second time, or an unknown id: nothing happens
+            s.release_audit_id("a" * 32)
+            fourth = s.issue_audit_id()
+        for use in (lambda a: s.write_intent(a, "t1", FIELDS), lambda a: s.begin_read(a, "t1"),
+                    lambda a: s.buffer_record(a, "t1", FIELDS, OK)):
+            with self.assertRaises(RecordRefused):
+                use(ids[0])  # given back: refused from then on
+        for audit_id in (*ids[1:], fourth):
+            s.write_intent(audit_id, "t1", FIELDS)
+        self.assertEqual(s.issued_unused(), 0)
+
+    def test_a_refused_request_gives_its_id_back(self) -> None:
+        """An ordinary refusal leaves the id unused; the wiring's `finally` gives it back, so ids never pile up."""
+        s = self.start()
+        audit_id = s.issue_audit_id()
+        with self.assertRaises(RecordRefused):
+            s.buffer_record(audit_id, "t1", {"no_such_field": 1}, OK)
+        self.assertEqual(s.issued_unused(), 1)
+        s.release_audit_id(audit_id)
+        self.assertEqual(s.issued_unused(), 0)
+        held = s.issue_audit_id()
+        s.begin_read(held, "t1")
+        s.release_audit_id(held)  # a held read is ended by `end_read`, not here
+        self.assertEqual(s._ledger.reads, {held: "t1"})
+        s.end_read(held, "t1")
+        self.assertEqual((dict(s._ledger.in_flight), s._ledger.reads, s.issued_unused()), ({}, {}, 0))
 
 
 class UsedKeyTests(Case):

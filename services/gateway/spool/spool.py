@@ -24,17 +24,17 @@ import uuid
 
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
-    KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
-    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
+    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, UNRECORDED_PAGE_NS,
 )
 
 from .admission import PhysicalGuard, admit
 from .aggregates import AggregateLoop
 from .buffer import BufferWrites
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, open_row_mac
-from .ledger import FifoLock, Ledger
+from .ledger import AuditIdsExhausted, FifoLock, Ledger
 from .recovery import (
     VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
 )
@@ -100,6 +100,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._buckets = SecurityBuckets()
         self._source_key: bytes | None = None
         self._unrecorded_paged_at: int | None = None
+        self.audit_ids_refused = 0  # fix round 1, M1: `issue_audit_id` calls refused at the cap; under the mutex
+        self._exhausted_paged_at: int | None = None
         self._aggregated_at = time.monotonic()
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
@@ -397,19 +399,42 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     # ------------------------------------------------------------------ audit ids (Q-925, option (a))
     def issue_audit_id(self) -> str:
-        """Q-925, option (a) (both founders 2026-12-20): a new `audit_id` for one request. TX1, `begin_read`, TX3
-        (without `begin_read`), TX12 and path R accept only an id that this file issued in this run and that is not used
-        yet. It is used once its record commits (TX1, TX3, TX12), is buffered (path R) or holds a place (`begin_read`);
-        a call refused with nothing written leaves it unused. Nothing issued is kept across a restart, so no id of an
-        earlier run is accepted again, pruned or not. An id that is issued and never used stays in memory until the
-        process ends: `issued_unused()` counts them, and the spec sets no bound."""
+        """Q-925, option (a) (both founders 2026-12-20): the spool issues the ids itself and accepts only one that it
+        issued in this run and that is not used yet. The wiring calls this once per request, on the file the request
+        belongs to.
+
+        Our readings, provisional (P, Q-938), not the founders': TX1, `begin_read`, TX3, TX12 and path R are the paths
+        that check it, and each file has its own issued set. An id is used once its record commits (TX1, TX3, TX12),
+        once it is buffered (path R) or once `begin_read` gives it a place; a call refused with nothing written leaves
+        it unused, and a rollback gives it back. Issued ids are kept in memory only.
+
+        Fix round 1, M1 (P): at most `ISSUED_UNUSED_CAP` ids issued and not used yet. Above it this raises
+        `AuditIdsExhausted` (503 `audit_unavailable` for the request), adds 1 to `audit_ids_refused` and pages
+        `audit_ids_exhausted` at most once per minute; no id is dropped. A request that ends without using its id
+        (refused, given up, client gone) gives it back with `release_audit_id`, in its `finally`.
+        """
         audit_id = uuid.uuid4().hex
         with self._ledger.mutex:
-            self._ledger.issued.add(audit_id)
-        return audit_id
+            if len(self._ledger.issued) < ISSUED_UNUSED_CAP:
+                self._ledger.issued.add(audit_id)
+                return audit_id
+            self.audit_ids_refused += 1
+            now, paged = time.monotonic_ns(), self._exhausted_paged_at
+            page = paged is None or now - paged >= UNRECORDED_PAGE_NS
+            if page:
+                self._exhausted_paged_at = now
+        if page:
+            self._page("audit_ids_exhausted", f"{self.stream}: {ISSUED_UNUSED_CAP} ids issued and not used")
+        raise AuditIdsExhausted(f"{self.stream}: {ISSUED_UNUSED_CAP} audit ids are issued and not used yet")
+
+    def release_audit_id(self, audit_id: str) -> None:
+        """Fix round 1, M1 (P, Q-938): give back an id that was issued and not used; it is refused from then on.
+        Nothing happens for an id that is used, held by a read (`end_read` ends that) or unknown."""
+        with self._ledger.mutex:
+            self._ledger.issued.discard(audit_id)
 
     def issued_unused(self) -> int:
-        """Q-925 (a): ids issued in this run and not used yet (a metric; the spec sets no bound)."""
+        """Q-925 (a): ids issued in this run and not used yet (a metric, bounded by `ISSUED_UNUSED_CAP`)."""
         with self._ledger.mutex:
             return len(self._ledger.issued)
 
@@ -417,6 +442,15 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """Q-925 (a), before any work: refuses an id that this file did not issue in this run, or that is used."""
         with self._ledger.mutex:
             self._ledger.check_issued(audit_id)
+
+    def _take_read_or_spend(self, audit_id: str, tenant_id: str) -> bool:
+        """Inside TX3 or TX12, under the writer lock: take over the read that `begin_read` holds for this id and tenant
+        (True), or spend an issued id (False); a rollback undoes either. Never decided before the lock (H2)."""
+        with self._ledger.mutex:
+            if self._ledger.take_read(audit_id, tenant_id):
+                return True
+            self._ledger.spend(audit_id)
+            return False
 
     def _spend(self, audit_id: str) -> None:
         with self._ledger.mutex:

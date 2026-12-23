@@ -167,6 +167,9 @@ UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_id
 # so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
 # match it.
 TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
+# Fix round 1, M1 (P, Q-938; not a founder's decision): at most this many ids issued and not used yet per file (Q-925,
+# option (a)). `issue_audit_id` refuses above it; nothing is dropped or forgotten.
+ISSUED_UNUSED_CAP = 8192
 # README condition 16 (Eldon's line-by-line of #890): the operator id of `reconcile_missing` is a staff subject, the
 # `staffSubject` pattern of contracts/country-pack-common.schema.json without its end anchor; used with `re.fullmatch`.
 STAFF_SUBJECT_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}"

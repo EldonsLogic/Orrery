@@ -45,3 +45,11 @@ Eldon's side reviewed e242bf29 (Claude Sonnet 5.5, APPROVE; M1, L1 to L5). Text 
 - L1 (and N1 of our own round 2): the repair uses a native save and covers only this operation id with phase `execute`. L2: enable writes the operation id, phase and previous values before the setting, and an undo writes its phase last. L3: the person is re-checked after the lock. L4: the ADR says that disable checks no permission of the person, and why. L5: binary key columns. N2 and N3 are fixed too.
 - Q-930 was not needed: contract 4.2 already lets an agent or system caller apply on a sandbox site, and disable only takes access away.
 - Q-928 answered by the partner on 2026-12-20, card 11, verbatim "11. A": support staff may not switch the pack on; the customer's own person does it. The card did not name system or agent callers, so refusing them stays a proposal. Eldon's acceptance of ADR-0137 is still open.
+
+## Line-by-line fixes and founder answers (2026-12-23, coordinator 215, Claude Code)
+Text only, after Eldon's line-by-line review at e6ab79c0 (22 items, changes on 2 and 3; items 10 and 11 open then, accepted by him later the same day).
+- Item 2: the code line references into `adapter/frappe_backend.py` that he listed are now function names, because main moved the lines again.
+- Item 3: the partner's answer "1. A" (2026-12-20, who may switch the pack off) is under "Founder answers" as F6 and cited in section 5.
+- Item 10: Q-920 answered (a) by Eldon. Item 11: his concurrency condition is met by the lock plus the section 8 list; both recorded in the ADR.
+- Q-929 answered (a) by Eldon (2026-12-20) and the partner (2026-12-23, "2. A"): a person of the customer switches the pack on again after a version or digest change. The rule is not built; section 8 still gates the change.
+- Eldon's acceptance of the ADR as a whole is still open; status stays Proposed.

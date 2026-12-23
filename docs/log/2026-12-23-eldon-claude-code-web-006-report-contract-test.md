@@ -39,3 +39,4 @@ Open the PR when the PR cap allows (WEB-006).
 - Merged main (#905). Closed its two Lows, tests first.
 - Low 1 reproduced: a press after the rate-limit commit and before passive effects read again, on both screens. `useCooldown` now takes the new count during render, so every user of the hook gets it on the first frame.
 - Low 2: the departments screen reads and clears the refresh flag when the read starts, as the reports screen does; the tab-click reset is gone. Tested with a port swap during a refresh.
+- Three Lows closed, each test seen failing first: a late tick of an old wait (`useCooldown`), adapter codes checked against the schema enum, Python test requires an example of every route body. Lint, typecheck, vitest (93 files, 1711 tests), readroutes (142 passed, 1 skipped), script tests (273), check_docs, check_repo_hygiene pass.

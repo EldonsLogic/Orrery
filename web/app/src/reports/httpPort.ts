@@ -6,7 +6,7 @@ import type { ReportDefinition, ReportResult, ReportsPort, ResultRow } from './t
 export const REPORTS_PATH = '/v1/reports';
 export const RUN_PATH = '/v1/reports/run';
 
-const CODES = ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'];
+export const CODES = ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'];
 const DISPLAYS = ['table', 'kpi', 'line', 'bar', 'pie'] as const;
 
 const isLabels = (v: unknown) => isObject(v) && isText(v.ar) && isText(v.en);

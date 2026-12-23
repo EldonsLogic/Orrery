@@ -6,10 +6,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createHttpDepartmentsPort, DEPARTMENTS_PATH } from '../departments/httpPort';
+import { CODES as DEPARTMENT_CODES, createHttpDepartmentsPort, DEPARTMENTS_PATH } from '../departments/httpPort';
 import { fixtureHomes } from '../departments/fixture';
 import type { DepartmentId } from '../departments/types';
-import { createHttpReportsPort, REPORTS_PATH, RUN_PATH } from './httpPort';
+import { CODES as REPORT_CODES, createHttpReportsPort, REPORTS_PATH, RUN_PATH } from './httpPort';
 
 type Json = Record<string, unknown>;
 type Schema = {
@@ -124,6 +124,13 @@ const STATUS: Record<string, number> = {
 describe('report-routes contract examples', () => {
   it('has an example of every route body', () => {
     expect(new Set(EXAMPLES.map((e) => e.kind))).toEqual(new Set(MARKS.map(([, kind]) => kind)));
+  });
+
+  it('knows no error code the schema lacks', () => {
+    // Never sent under their own code (contracts/report-routes.md section 1 answers them as `other`).
+    const notSent = ['RPT-002', 'RPT-003'];
+    const schema = DEFS.error.properties!.code.enum!;
+    expect([...REPORT_CODES, ...DEPARTMENT_CODES].filter((c) => !schema.includes(c) && !notSent.includes(c))).toEqual([]);
   });
 
   it('has sample homes that fill every list and a month figure', () => {

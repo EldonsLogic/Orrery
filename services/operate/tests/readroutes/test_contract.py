@@ -26,14 +26,18 @@ def test_schema_is_valid():
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
 
 
-def test_examples_are_found():
-    assert EXAMPLES, "no report-routes examples in contracts/examples"
+def kind_of(doc):
+    return next((kind for key, kind in MARKS.items() if key in doc), None)
+
+
+def test_examples_cover_every_route_body():
+    assert {kind_of(json.loads(p.read_text(encoding="utf-8"))) for p in EXAMPLES} == set(MARKS.values())
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
 def test_examples_match_the_schema(path):
     doc = json.loads(path.read_text(encoding="utf-8"))
-    name = next((kind for key, kind in MARKS.items() if key in doc), None)
+    name = kind_of(doc)
     assert name, f"{path.name} matches no route body"
     check(doc, name)
 

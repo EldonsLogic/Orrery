@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // WEB-006, WEB-025: the HTTP adapters and the flag that selects them over the fixtures.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, type ReactElement } from 'react';
+import { act, useState, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import ReportsPage from '../app/(app)/reports/page';
@@ -16,7 +16,7 @@ import { createHttpReportsPort } from '../reports/httpPort';
 import { fakePort, fixtureDefinitions } from '../reports/fixture';
 import { figureText } from '../reports/format';
 import { reportMessages } from '../reports/messages';
-import { ListRefused, recentPeriods } from './liveData';
+import { ListRefused, recentPeriods, useCooldown } from './liveData';
 import type { DepartmentsPort, HomeAnswer } from '../departments/types';
 import type { ReportsPort } from '../reports/types';
 import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
@@ -181,6 +181,36 @@ describe('retry button after a rate limit', () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ code: 'rate_limited' }), { status: 429, headers: { 'retry-after': '7' } }));
     await expect(createHttpDepartmentsPort({ fetch: f }).list()).rejects.toMatchObject({ code: 'rate_limited', retryAfter: 7 });
   });
+});
+
+it('a last tick of the old wait does not bring it back after the wait ends early', async () => {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const real = globalThis.setInterval;
+  let oldTick = () => {};
+  const timers = vi.spyOn(globalThis, 'setInterval').mockImplementation(((f: () => void, ms: number) => { oldTick = f; return real(f, ms); }) as never);
+  let end = () => {};
+  const Probe = () => {
+    const [seconds, setSeconds] = useState<number | undefined>(5);
+    end = () => setSeconds(undefined);
+    return <p>{useCooldown(seconds)}</p>;
+  };
+  const box = document.createElement('div');
+  const r = createRoot(box);
+  await act(async () => r.render(<Probe />));
+  env.IS_REACT_ACT_ENVIRONMENT = false; // act() would run the effects before the tick
+  try {
+    await new Promise<void>((done) => {
+      const seen = new MutationObserver(() => { seen.disconnect(); oldTick(); done(); });
+      seen.observe(box, { childList: true, subtree: true, characterData: true });
+      end();
+    });
+    await new Promise((ok) => setTimeout(ok, 20));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    timers.mockRestore();
+  }
+  expect(box.textContent).toBe('0');
+  await act(async () => r.unmount());
 });
 
 describe('departments over HTTP', () => {

@@ -58,6 +58,7 @@ export function useCooldown(seconds: number | undefined) {
     setLeft(seconds ?? 0);
   }
   useEffect(() => {
+    setLeft(seconds ?? 0); // a last tick of the old wait may have come in between
     if (!seconds) return;
     const end = Date.now() + seconds * 1000;
     const id = setInterval(() => {

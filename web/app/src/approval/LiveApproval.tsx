@@ -8,8 +8,12 @@ import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
 import { TestPhone } from '../demo/TestPhone';
 import type { LiveServices } from '../lib/live';
 import { TryPlan } from './TryPlan';
+import { formKey } from './decide';
 import { fetchReview, livePort, type LiveReview } from './live';
 import type { ApprovalPort } from './types';
+
+/** Refusals about the code, the session or a changed plan: reading the plan's state again would add nothing. */
+const SAYS_IT_ALL = ['code_missing', 'step_up_failed', 'step_up_locked', 'session_expired', 'OA-006'];
 
 /** A review the screen cannot draw shows the error instead. */
 class Drawn extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -34,6 +38,13 @@ export function LiveApproval({ services }: { services: LiveServices }) {
       if (!signal?.aborted) setState(s);
     });
   }, [url, token, online]);
+  // After a refusal: another tab or owner may have decided meanwhile. Only the same plan's newer state replaces what is on
+  // the screen; anything else keeps the page and the reason (a changed plan is OA-006, which asks to read it again).
+  const refresh = useCallback(() => {
+    void fetchReview({ url, token, online }).then((s) => {
+      if (s.status === 'review') setState((old) => (old.status === 'review' && formKey(old.view) === formKey(s.view) ? s : old));
+    });
+  }, [url, token, online]);
   useEffect(() => {
     const abort = new AbortController();
     load(abort.signal);
@@ -48,10 +59,11 @@ export function LiveApproval({ services }: { services: LiveServices }) {
         setCode('');
         setDecided((n) => n + 1);
         if (res.ok) load();
+        else if (!SAYS_IT_ALL.includes(res.code)) refresh();
         return res;
       },
     };
-  }, [url, token, online, load]);
+  }, [url, token, online, load, refresh]);
 
   const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
   if (state.status === 'review') {

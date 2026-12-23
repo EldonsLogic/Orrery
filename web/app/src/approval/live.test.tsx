@@ -177,6 +177,47 @@ describe('approval page in live mode', () => {
     expect(m.error.code_missing).not.toMatch(/authenticator|المصادقة/);
   });
 
+  describe('a tab left open while the plan was decided elsewhere', () => {
+    const approvedView = { ...off, state: { value: 'approved', labelKey: 'oa.state.approved' }, buildStateKey: 'oa.build.owner_approved', blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
+    async function send(code: string, later: () => Response) {
+      const m = messages.en.ownerApproval;
+      let reads = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? new Response(JSON.stringify({ error: { code } }), { status: 409 })
+        : reads++ === 0 ? new Response(JSON.stringify({ status: 'review', view: fixtureReview })) : later())));
+      await mount();
+      const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+      await press(m.decision.approve);
+      for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+      const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await press(m.ui.submit.replace('{decision}', m.decision.approve));
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      return { m, reads: () => reads };
+    }
+    it('shows the approved plan instead of asking again', async () => {
+      const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
+      expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+      expect(host!.textContent).not.toContain(m.error['OA-005']);
+      expect(host!.textContent).toContain(m.try.title);
+      expect(document.activeElement).toBe(host!.querySelector('h1'));
+    });
+    it.each([
+      ['the host does not answer', () => new Response('', { status: 500 })],
+      ['the plan is another one now', () => new Response(JSON.stringify({ status: 'review', view: { ...fixtureReview, blueprintDigest: 'e'.repeat(64) } }))],
+    ])('keeps the page and the reason when %s', async (_, later) => {
+      const { m } = await send('OA-005', later);
+      expect(host!.textContent).toContain(m.error['OA-005']);
+      expect(host!.querySelector('fieldset')).not.toBeNull();
+    });
+    it.each(['step_up_failed', 'step_up_locked', 'OA-006'])('reads nothing again for a refusal that says it all (%s)', async (code) => {
+      const { reads } = await send(code, () => new Response('', { status: 500 }));
+      expect(reads()).toBe(1);
+    });
+  });
+
   it.each(['en', 'ar'] as const)('opens on the title, with no notice above it (%s)', async (locale) => {
     const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));

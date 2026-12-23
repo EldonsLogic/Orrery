@@ -2222,7 +2222,11 @@
       "approvedTitle": "Your plan is approved",
       "glance": "What you are approving",
       "glanceApproved": "What you approved",
+      "glanceOther": "What was approved",
+      "glanceDecided": "What this plan holds",
+      "approvedByOther": "Approved by another owner",
       "toDecision": "Go to your decision",
+      "toPart": "Go to this part",
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
@@ -2263,7 +2267,18 @@
       "said": "{count} from your words",
       "held": "{count} for a person to add",
       "assumed": "{count} assumed",
-      "missing": "{count} not given yet"
+      "missing": "{count} not given yet",
+      "assumedMeans": "“Assumed” means you did not talk about it, so the plan uses a usual setting.",
+      "needs": "To go live, our library still needs the parts for {items}.",
+      "others": "{count} more"
+    },
+    "after": {
+      "title": "What happens next",
+      "rejected": "Your plan was rejected",
+      "changes_requested": "Changes were requested to your plan",
+      "means": "Nothing will be built from this version.",
+      "next": "You can decide again when there is a new version of the plan.",
+      "nextChat": "To change the plan, say in the chat what should be different. That makes a new version, and you decide on it here."
     },
     "title": "Approve your plan",
     "intro": "Read this page, then choose. Nothing goes live from here.",
@@ -2297,6 +2312,23 @@
           "zatca_phase2": "E-invoicing in Saudi Arabia: the part that sends e-invoices is not in our library yet.",
           "uae_e_invoicing": "E-invoicing in the UAE: the part that sends e-invoices is not in our library yet.",
           "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
+        }
+      },
+      "short": {
+        "platform": {
+          "approvals": "approval rules",
+          "roles": "job roles"
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia",
+          "ae": "VAT in the UAE",
+          "eg": "VAT in Egypt"
+        },
+        "einvoicing": {
+          "zatca_phase1": "issuing e-invoices in Saudi Arabia",
+          "zatca_phase2": "sending e-invoices in Saudi Arabia",
+          "uae_e_invoicing": "sending e-invoices in the UAE",
+          "eg_e_invoice": "sending e-invoices in Egypt"
         }
       },
       "kind": {
@@ -2337,6 +2369,7 @@
     },
     "confirm": {
       "summary": "I read what you will build.",
+      "summaryAssumed": "I read what you will build, and I know that {count, plural, one {# line is} other {# lines are}} assumed.",
       "quote": "I read the price.",
       "gaps": "I read what is not covered."
     },

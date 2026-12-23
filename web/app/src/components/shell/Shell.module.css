@@ -569,10 +569,13 @@
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
+  box-sizing: border-box;
   min-block-size: var(--control-lg);
+  /* The look of a secondary button, with the control edge that keeps 3:1 over anything that scrolls behind the glass. */
+  border: var(--border-width) solid var(--color-border-control);
   border-radius: var(--radius-sm);
-  background: var(--color-primary);
-  color: var(--color-background);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-size: var(--text-body-size);
   font-weight: var(--text-label-weight);
   text-decoration: none;

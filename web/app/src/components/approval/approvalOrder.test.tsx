@@ -8,7 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../i18n';
 import { fakePort, fixtureReview } from '../../approval/fixture';
-import type { ApprovalPort, GapsSection, ReviewModel, SummaryItem, SummarySection } from '../../approval/types';
+import type { ApprovalPort, CostSection, DecisionResult, GapsSection, ReviewModel, SummaryItem, SummarySection } from '../../approval/types';
 import type { Origins } from '../../blueprint/origins';
 import { OwnerApprovalView } from './OwnerApprovalView';
 
@@ -220,5 +220,197 @@ describe('an approved plan', () => {
     expect(host.querySelector('h1')!.textContent).toBe(T.ui.approvedTitle);
     expect(button(T.decision.reject).disabled).toBe(false);
     expect(host.textContent).toContain(T.step_up_notice);
+  });
+});
+
+describe('what the owner knows before Send', () => {
+  const glance = () => at('oa-glance').parentElement!.textContent!;
+  const plain = (s: string) => s.replace(/[\u2068\u2069]/g, '');
+  it.each(LOCALES)('the price summary names what has no price yet, and how long the price is valid (%s)', (l) => {
+    const m = messages[l].ownerApproval.ui;
+    const cost = plan.sections.find((s) => s.id === 'cost') as CostSection;
+    const none = { ...cost, lines: { recurring: [], one_off: [] }, unpriced: [{ requirement: 'core.crm' }, { requirement: 'core.fleet' }] };
+    mount({ ...plan, sections: plan.sections.map((s) => (s.id === 'cost' ? none : s)) }, l);
+    for (const ref of ['core.crm', 'core.fleet']) expect(plain(glance())).toContain(m.unpricedItem.replace('{ref}', ref));
+    const until = new Intl.DateTimeFormat(l, { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' }).format(new Date(cost.validUntil));
+    expect(glance()).toContain(`${m.validUntil}: ${until}`);
+  });
+
+  it.each(LOCALES)('every notice on the page stands before Send (%s)', async (l) => {
+    const m = messages[l].ownerApproval;
+    const o = messages[l].planOrigins;
+    mount(plan, l, { origins, coverageNote: m.live.examples });
+    await click(button(m.decision.approve));
+    const send = button(m.ui.submit.replace('{decision}', m.decision.approve));
+    const above = [...host.querySelectorAll('p')].filter((p) => before(p, send)).map((p) => p.textContent).join(' ');
+    for (const notice of [m.summary.not_shown_notice, m.summary.not_shown.branding, m.cost.not_binding, m.gaps.blocks_production_short, m.live.examples, m.sim.notice,
+      m.notice.not_live, m.notice.not_order, m.step_up_notice, o.approving, o.correct]) expect(above, notice).toContain(notice);
+  });
+
+  it.each(LOCALES)('one sentence each says what "assumed" means and what is missing to go live (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    const row = (ref: string, status = 'uncovered') => ({ kindKey: 'oa.gap.kind.platform', status, statusKey: `oa.gap.status.${status}`, ref });
+    const gaps = { blocksProductionKey: 'oa.gaps.blocks_production', items: [row('platform.approvals'), row('platform.other'), row('platform.roles', 'partial')] };
+    mount(withSections({ gaps }), l, { origins });
+    expect(glance()).toContain(m.glance.assumedMeans);
+    const needs = plain(glance()).split(m.glance.needs.split('{items}')[0]!)[1]!;
+    expect(needs).toContain(m.gap.short.platform.approvals);
+    expect(needs).toContain('platform.other'); // no words for it: still named
+    expect(needs).not.toContain(m.gap.short.platform.roles); // partly covered does not keep the plan back
+  });
+  it('counts what does not fit in the sentence on what is missing, and leaves the sentences out where nothing is', () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({ kindKey: 'oa.gap.kind.report', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref: `r${i}` }));
+    mount(withSections({ gaps: { blocksProductionKey: 'oa.gaps.blocks_production', items, moreItems: 2 } }), 'en', { origins: { canCorrect: false, rows: origins.rows.slice(0, 1) } });
+    expect(plain(glance())).toContain('Report: r3, and 5 more.');
+    expect(glance()).not.toContain(T.glance.assumedMeans);
+    expect(glance()).not.toContain(messages.en.planOrigins.correct);
+    act(() => root?.unmount());
+    host.remove();
+    mount(withSections({ gaps: { blocksProductionKey: null } }));
+    expect(glance()).not.toContain('our library');
+  });
+
+  it.each(LOCALES)('the first tick names how many lines are assumed, and what is sent stays the same (%s)', async (l) => {
+    const m = messages[l].ownerApproval;
+    const port = fakePort();
+    mount(plan, l, { origins, port });
+    await click(button(m.decision.approve));
+    const label = host.querySelectorAll('fieldset label')[plan.confirmations.findIndex((c) => c.key === 'summary')]!.textContent!;
+    expect(label).toContain('2');
+    expect(label).not.toBe(m.confirm.summary);
+    for (const c of host.querySelectorAll('fieldset input')) await click(c);
+    await click(button(m.ui.submit.replace('{decision}', m.decision.approve)));
+    expect(port.calls[0]!.confirmations).toEqual(plan.confirmations.map((c) => c.key));
+  });
+  it('the tick stays as it is when nothing is assumed', async () => {
+    mount(plan, 'en', { origins: { canCorrect: true, rows: origins.rows.slice(0, 1) } });
+    await click(button(T.decision.approve));
+    expect([...host.querySelectorAll('fieldset label')].map((x) => x.textContent)).toContain(T.confirm.summary);
+  });
+
+  it.each(LOCALES)('a tick and its link do not say the same thing, and each link still names its part (%s)', async (l) => {
+    const m = messages[l].ownerApproval;
+    mount(plan, l, { origins });
+    await click(button(m.decision.approve));
+    const links = [...host.querySelectorAll('fieldset a')];
+    expect(new Set(links.map((a) => a.textContent)).size).toBe(3);
+    for (const a of links) {
+      expect(a.firstChild!.textContent).toBe(m.ui.toPart); // what is seen
+      expect(Object.values(m.section).some((name) => a.textContent!.includes(name))).toBe(true); // what a screen reader adds
+    }
+  });
+});
+
+describe('links to a part', () => {
+  it.each([['the list', origins], ['no list', null]] as const)('take the focus with them (%s)', async (_, list) => {
+    mount(plan, 'en', { origins: list });
+    await click(button(T.decision.approve));
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
+    expect(links.map((a) => a.getAttribute('href'))).toContain('#oa-origins');
+    for (const a of links) {
+      const target = host.querySelector<HTMLElement>(a.getAttribute('href')!)!;
+      target.focus();
+      expect(document.activeElement, a.outerHTML).toBe(target);
+    }
+  });
+});
+
+describe('after a rejection or a request for changes', () => {
+  const deferred = () => {
+    let answer: (r: DecisionResult) => void = () => {};
+    const port: ApprovalPort = { decide: () => new Promise((r) => { answer = r; }) };
+    return { port, answer: (r: DecisionResult) => act(async () => answer(r)) };
+  };
+  const choose = async (m: typeof T, key: 'reject' | 'request_changes') => {
+    await click(button(m.decision[key]));
+    const reason = host.querySelector('select')!;
+    await act(async () => {
+      reason.value = plan.decisions.find((d) => d.key === key)!.reasons[0]!.value;
+      reason.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click(button(m.ui.submit.replace('{decision}', m.decision[key])));
+  };
+  const settled = (value: 'rejected' | 'changes_requested', mine = true): ReviewModel => ({ ...plan, canDecide: !mine, state: { value, labelKey: `oa.state.${value}` },
+    decisions: plan.decisions.map((d) => ({ ...d, allowed: !mine && d.key !== 'approve' })),
+    blockers: [value, ...(mine ? ['already_decided'] : [])].map((key) => ({ key, labelKey: `oa.blocker.${key}` })) });
+  const CASES = LOCALES.flatMap((l) => ([['reject', 'rejected'], ['request_changes', 'changes_requested']] as const).map(([key, value]) => [l, key, value] as const));
+
+  it.each(CASES)('the title and the card say so and what happens next (%s, %s)', async (l, key, value) => {
+    const m = messages[l].ownerApproval;
+    const d = deferred();
+    const render = mount(plan, l, { origins, port: d.port });
+    await choose(m as typeof T, key);
+    expect(host.querySelector('h1')!.textContent).toBe(m.title); // nothing is claimed while it is on its way
+    await d.answer({ ok: true });
+    const check = () => {
+      expect(host.querySelector('h1')!.textContent).toBe(m.after[value]);
+      expect(host.querySelector('header')!.textContent).toContain(m.after.means);
+      const card = host.querySelector('section[aria-labelledby="oa-decide"]')!;
+      expect(card.textContent).toContain(m.ui.done);
+      expect(card.textContent).toContain(m.state[value]);
+      expect(card.textContent).toContain(m.after.nextChat);
+      expect(card.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+      expect(before(card, at('oa-glance'))).toBe(true);
+      expect(document.activeElement).toBe(host.querySelector('h1'));
+      for (const gone of [m.title, m.intro, m.state.awaiting, m.ui.blockers, m.ui.glance, m.gaps.blocks_production, m.step_up_notice, messages[l].planOrigins.approving]) expect(host.textContent, gone).not.toContain(gone);
+      expect(host.querySelectorAll('button, a[href="#oa-decide"]')).toHaveLength(0);
+    };
+    check(); // at once
+    render(settled(value));
+    check(); // and when the host's own answer arrives
+  });
+
+  it('says the same when the page is opened again, without moving the focus', () => {
+    mount(settled('rejected'), 'en', { origins: { ...origins, canCorrect: false } });
+    expect(host.querySelector('h1')!.textContent).toBe(T.after.rejected);
+    expect(at('oa-decide').textContent).toBe(T.after.title);
+    expect(host.textContent).toContain(T.after.next);
+    expect(host.textContent).not.toContain(T.after.nextChat); // this host takes no corrections in the chat
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('a second owner still gets what the host allows, and is not told that they asked for it', () => {
+    mount(settled('changes_requested', false), 'en', { origins });
+    expect(host.querySelector('h1')!.textContent).toBe(T.after.changes_requested);
+    expect(host.textContent).not.toContain(T.state.changes_requested);
+    expect(button(T.decision.reject).disabled).toBe(false);
+    expect(button(T.decision.approve).disabled).toBe(true);
+    expect(host.textContent).toContain(T.step_up_notice);
+  });
+});
+
+describe('a plan another owner approved', () => {
+  it.each(LOCALES)('is not called something this owner approved (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    mount({ ...approvedPlan, blockers: [] }, l, { approved: <h2>Next</h2> });
+    expect(at('oa-glance').textContent).toBe(m.ui.glanceOther);
+    expect(host.textContent).toContain(m.ui.approvedByOther);
+    expect(host.textContent).not.toContain(m.build.owner_approved);
+  });
+});
+
+describe('a send that fails', () => {
+  const fail = async (code: string) => {
+    mount(plan, 'en', { port: fakePort({ ok: false, code }) });
+    await click(button(T.decision.approve));
+    for (const c of host.querySelectorAll('fieldset input')) await click(c);
+    const send = button(T.ui.submit.replace('{decision}', T.decision.approve));
+    send.focus();
+    return send;
+  };
+  it('puts the focus on the reason, beside Send, and keeps the ticks', async () => {
+    const send = await fail('step_up_failed');
+    await click(send);
+    expect(document.activeElement!.textContent).toBe(T.error.step_up_failed);
+    expect(before(document.activeElement!, send)).toBe(true);
+    expect([...host.querySelectorAll<HTMLInputElement>('fieldset input')].every((c) => c.checked)).toBe(true);
+    await click(send); // and again after a second failure
+    expect(document.activeElement!.textContent).toBe(T.error.step_up_failed);
+  });
+  it('leaves the focus where the owner has put it meanwhile', async () => {
+    const send = await fail('generic');
+    host.querySelector('h1')!.focus();
+    await click(send);
+    expect(document.activeElement).toBe(host.querySelector('h1'));
   });
 });

@@ -182,6 +182,11 @@ describe('shell chrome (WEB-029)', () => {
     expect(sheet).toContain('var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width)');
     expect(render(<HomeView />)).not.toMatch(/<nav[^>]*dock[^>]*data-hidden/);
   });
+  it('gives the phone dock the look of a secondary button, so a page keeps one main button (WEB-062)', () => {
+    const rule = /\.dockLink \{([^}]*)\}/.exec(read('Shell.module.css'))![1]!;
+    for (const look of ['box-sizing: border-box', 'border: var(--border-width) solid var(--color-border-control)', 'background: var(--color-surface)', 'color: var(--color-text)']) expect(rule).toContain(look);
+    expect(rule).not.toContain('--color-primary');
+  });
   it('tints the side navigation glass with the page band (flat, no gradient)', () => {
     const sheet = read('Shell.module.css');
     expect(sheet).toMatch(/\.navWrap \{[^}]*background: var\(--glass-fill-tinted\)/);

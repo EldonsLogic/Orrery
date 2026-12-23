@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plt_011_pg as pg  # noqa: E402
 import test_plt_011_budget_store as port_tests  # noqa: E402
+import test_plt_011_sent_holds as sent_tests  # noqa: E402
 import test_plt_011_slice2 as router_tests  # noqa: E402
 from gateway import (  # noqa: E402
     Attribution,
@@ -131,7 +132,7 @@ LOCAL_ONLY = {"test_finished_holds_are_dropped_and_swept_holds_kept_for_a_late_c
               "test_swept_holds_are_pruned_by_count_and_by_age",
               "test_heap_entries_of_holds_ended_before_their_ttl_are_pruned"}
 SHARED: list[str] = []
-for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore(")):
+for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore("), (sent_tests, "self.store(")):
     for _name, _cls in inspect.getmembers(_module, inspect.isclass):
         if not issubclass(_cls, unittest.TestCase):
             continue
@@ -146,7 +147,7 @@ del _cls
 
 class SharedSuiteTests(PgCase):
     def test_the_shared_suite_did_not_shrink(self) -> None:
-        self.assertGreaterEqual(len(SHARED), 55, SHARED)
+        self.assertGreaterEqual(len(SHARED), 61, SHARED)
 
     def test_random_histories_end_the_same_on_both_stores(self) -> None:
         rng = random.Random(11)
@@ -179,7 +180,8 @@ class SharedSuiteTests(PgCase):
                       layer("grant", "g1", cost=rng.choice((0, 300))))[:rng.choice((1, 2, 3, 3, 4))]
             cost, tokens = rng.choice((0, 0, 5, 20, 60)), rng.choice((0, 5, 30))
             who = Attribution(rng.choice((None, "a1", "a2")), rng.choice((None, "g1")))
-            op = rng.choice(("reserve",) * 4 + ("commit",) * 3 + ("charge", "release", "headroom", "time", "sweep"))
+            op = rng.choice(("reserve",) * 4 + ("commit",) * 3 + ("charge", "release", "headroom", "time", "sweep")
+                            + ("mark",) * 2)
             seen[op] = seen.get(op, 0) + 1
             if op == "reserve":
                 a, b = both(lambda i, s: s.reserve(tenant, layers, cost_micro_usd=cost, tokens=tokens,
@@ -194,6 +196,10 @@ class SharedSuiteTests(PgCase):
             elif op == "charge":
                 a, b = both(lambda i, s: plain(s.charge_unreserved(tenant, layers, cost_micro_usd=cost,
                                                                    tokens=tokens, attribution=who)))
+            elif op == "mark" and holds:
+                owner, ids = rng.choice(holds)
+                asker = rng.choice((owner, owner, owner, "t_b"))
+                a, b = both(lambda i, s: s.mark_sent(ids[i], tenant_id=asker))
             elif op == "release" and holds:
                 owner, ids = rng.choice(holds)
                 a, b = both(lambda i, s: (len(s.sweep()), s.release(ids[i], tenant_id=owner)))
@@ -261,8 +267,8 @@ class ProcessTests(PgCase):
         return DB.admin("SELECT deadlocks FROM pg_stat_database WHERE datname = $1", DB.name)[0][0]
 
     def test_a_killed_gateway_never_doubles_a_charge_and_its_hold_ends_at_the_ttl(self) -> None:
-        # Killed before its commit reached the database, a gateway leaves a hold and no spend, also when the provider
-        # was already paid: at the TTL that cost is gone, uncounted. Whether to charge it then is Q-923.
+        # A gateway killed before it marked its hold sent leaves a hold and no spend: at the TTL it ends free. With
+        # the mark, see SentHoldProcessTests (Q-923).
         # (step, how the call ends, allowed (spent, held) right after the kill)
         held, spent, free = (0, 10), (10, 0), (0, 0)
         cases = [("in_reserve", "commit", {free, held}), ("after_reserve", "commit", {held}),
@@ -305,6 +311,116 @@ class ProcessTests(PgCase):
     def kill(self, worker) -> None:
         worker.send_signal(signal.SIGKILL)
         worker.wait()
+
+
+class SentHoldProcessTests(PgCase):
+    """Q-923 with real gateway processes killed at each step: a sent call is always counted, never twice."""
+
+    start, go, kill, deadlocks = ProcessTests.start, ProcessTests.go, ProcessTests.kill, ProcessTests.deadlocks
+
+    def test_a_gateway_killed_after_the_mark_is_charged_the_estimate_and_never_twice(self) -> None:
+        # (where it is killed, (spent, held) allowed right after the kill, spent allowed after the TTL and a sweep).
+        # The estimate is 10, the actual cost 7.
+        held, est, actual, free = (0, 10), 10, 7, (0, 0)
+        cases = [("in_mark", {free, held}, {0, est}), ("after_mark", {held}, {est}),
+                 ("in_commit", {held, (actual, 0)}, {est, actual}), ("after_commit", {(actual, 0)}, {actual}),
+                 ("commit_reply_lost", {(actual, 0)}, {actual})]
+        for step, allowed, allowed_after in cases:
+            with self.subTest(step=step):
+                DB.reset()
+                store = self.open()
+                store.release(self.hold(store).hold_id, tenant_id="t_a")  # the layer row exists and can be locked
+                proxy = pg.Proxy(DB)
+                self.addCleanup(proxy.close)
+                (w,) = self.start([dict(job="one_call", steps=["mark", "commit"], cost=actual,
+                                        layers=[("tenant", "t_a", 100)], login=DB.login(proxy.port))])
+                self.go(w)
+                self.assertEqual(w.stdout.readline().strip(), "reserved")
+                if step == "in_mark":
+                    with self.hold_rows():
+                        self.go(w)
+                        DB.wait_blocked()
+                        self.kill(w)
+                else:
+                    self.go(w)
+                    self.assertEqual(w.stdout.readline().strip(), "marked")
+                    if step == "in_commit":
+                        with DB.lock("tenant"):
+                            self.go(w)
+                            DB.wait_blocked()
+                            self.kill(w)
+                    elif step == "commit_reply_lost":
+                        proxy.fault = "after"  # the commit lands, its answer never arrives
+                        self.go(w)
+                        DB.wait_for("the commit landed", "SELECT count(*) = 1 FROM gateway_budget.hold "
+                                    "WHERE state = 'committed' AND $1 <> ''")
+                    elif step == "after_commit":
+                        self.go(w)
+                        self.assertEqual(w.stdout.readline().strip(), "ended")
+                    self.kill(w)
+                DB.wait_quiet()
+                (spent_now, _), (held_now, _) = DB.totals("tenant", "t_a", "t_a")
+                self.assertIn((spent_now, held_now), allowed)
+                # Past the TTL, before any sweep: a sent hold still counts at its estimate, an unsent one is free.
+                due = spent_now + est * DB.count("state = 'open' AND sent_at IS NOT NULL")
+                DB.advance(600)
+                self.assertEqual(sum(DB.totals("tenant", "t_a", "t_a")[i][0] for i in (0, 1)), due)
+                for _ in range(2):  # a second sweep charges nothing more
+                    store.sweep()
+                    (spent_after, _), (held_after, _) = DB.totals("tenant", "t_a", "t_a")
+                    self.assertIn(spent_after, allowed_after)
+                    self.assertEqual((spent_after, held_after), (due, 0))
+
+    def hold_rows(self) -> pg.LayerLock:
+        """Another transaction holding every open hold row, to stop `mark_sent` in the middle."""
+        return pg.LayerLock(DB, "", "SELECT FROM gateway_budget.hold WHERE state = 'open' FOR UPDATE")
+
+    def test_a_sweep_locks_the_layers_in_the_fixed_order(self) -> None:
+        store = self.open()
+        layers = (layer("platform", "platform", cost=1000), layer("tenant", "t_a", cost=1000), layer("run", "r"))
+        hold = store.reserve("t_a", layers, cost_micro_usd=10, tokens=1, attribution=WHO, ttl_s=600)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        DB.advance(601)
+        with DB.lock("run"):  # the first layer in the order: a sweep waiting here holds no other layer
+            sweep = threading.Thread(target=store.sweep)
+            sweep.start()
+            DB.wait_blocked()
+            for kind in ("tenant", "platform"):
+                DB.admin(f"SELECT FROM gateway_budget.layer WHERE kind = '{kind}' FOR UPDATE NOWAIT")
+        sweep.join()
+        self.assertEqual(DB.totals("platform")[0], [10, 1])
+
+    def test_sweeps_racing_commits_and_reservations_charge_once_without_deadlock(self) -> None:
+        store = self.open()
+        layers = (layer("platform", "platform", cost=10**6), layer("tenant", "t_a", cost=10**6),
+                  layer("run", "r", cost=10**6))
+        holds = []
+        for _ in range(60):
+            h = store.reserve("t_a", layers, cost_micro_usd=10, tokens=1, attribution=WHO, ttl_s=600)
+            store.mark_sent(h.hold_id, tenant_id="t_a")
+            holds.append(h)
+        DB.advance(601)
+        before = self.deadlocks()
+        late = []
+
+        def commits():
+            for h in holds[::2]:
+                late.append(store.commit(h.hold_id, tenant_id="t_a", cost_micro_usd=7, tokens=1))
+
+        def more():
+            for _ in range(30):
+                store.reserve("t_a", layers, cost_micro_usd=1, tokens=0, attribution=WHO, ttl_s=600)
+        threads = [threading.Thread(target=f) for f in (commits, more, store.sweep, store.sweep)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        store.sweep()
+        self.assertEqual(self.deadlocks(), before)
+        self.assertTrue(all(o.late for o in late))
+        # 30 corrected to 7, 30 charged their estimate of 10, each once, on every layer.
+        for key in (("platform", "", "platform"), ("tenant", "t_a", "t_a"), ("run", "t_a", "r")):
+            self.assertEqual(DB.totals(*key)[0], [30 * 7 + 30 * 10, 60])
 
 
 # --- lost connections and a server that does not answer ---
@@ -482,6 +598,78 @@ class ConnectionTests(PgCase):
 
 # --- regions, tenants, rights, answers ---
 
+class SliceATests(PgCase):
+    """Eldon's #888 review: L1 (which errors drop the idle pool) and L3 (the version table of migration 0002)."""
+
+    def test_only_a_dead_server_drops_the_idle_connections(self) -> None:
+        class Fake:
+            def __init__(self, name, error):
+                self.name, self.error = name, error
+
+            async def fetch(self, *args):
+                events.append(("fetch", self.name))
+                raise self.error
+
+            def terminate(self):
+                events.append(("terminate", self.name))
+
+        def failure(state):
+            exc = OSError("no state") if state is None else Exception("x")
+            if state is not None:
+                exc.sqlstate = state
+            return exc
+        stop = failure("P0001")  # not retried: ends the call
+        for state, drops in ((None, True), ("08006", True), ("57P01", True), ("57P02", True), ("57P03", True),
+                             ("57014", False), ("40001", False), ("P0001", False), ("42501", False)):
+            with self.subTest(state=state):
+                events: list = []
+                store = self.open()
+                store._db._idle[:] = [Fake("other", stop), Fake("failing", failure(state))]
+                try:
+                    store.headroom("t_a", TENANT)
+                except BudgetStoreUnavailable:
+                    pass
+                self.assertEqual(events[:2], [("fetch", "failing"), ("terminate", "failing")])
+                other = [e for e in events if e[1] == "other"]
+                self.assertEqual(other[:1], [("terminate", "other")] if drops else
+                                 ([("fetch", "other")] if state in ("57014", "40001") else []))
+
+    def test_a_hold_is_not_marked_sent_for_a_tenant_the_registry_places_elsewhere_or_cannot_place(self) -> None:
+        for answer in ("r2", None, "down"):
+            with self.subTest(answer=answer):
+                DB.reset()
+                place = ["r1"]
+
+                def region(tenant_id):
+                    if place[0] == "down":
+                        raise LookupError("registry down")
+                    return place[0]
+                store = self.open(tenant_region=region)
+                hold = self.hold(store)
+                place[0] = answer
+                with self.assertRaises(BudgetStoreUnavailable):
+                    store.mark_sent(hold.hold_id, tenant_id="t_a")
+                self.assertEqual(DB.count("sent_at IS NOT NULL"), 0)
+
+    def test_migration_0002_runs_once_on_version_1_only(self) -> None:
+        import asyncpg
+
+        name = f"plt011_m_{os.getpid()}"
+        DB.admin(f"CREATE DATABASE {name}", database="postgres")
+        self.addCleanup(DB.admin, f"DROP DATABASE {name} WITH (FORCE)", database="postgres")
+        first, second = (m.read_text(encoding="utf-8") for m in pg.MIGRATIONS[:2])
+        with self.assertRaisesRegex(asyncpg.RaiseError, "0001_budget_store.sql first"):
+            DB.admin(second, database=name, script=True)
+        DB.admin(first, database=name, script=True)
+        DB.admin(second, database=name, script=True)
+        self.assertEqual([r[0] for r in DB.admin("SELECT version FROM gateway_budget.schema_version",
+                                                 database=name)], [2])
+        with self.assertRaisesRegex(asyncpg.RaiseError, "not at version 1"):
+            DB.admin(second, database=name, script=True)
+        with self.assertRaises(asyncpg.UniqueViolationError):  # one row only
+            DB.admin("INSERT INTO gateway_budget.schema_version (version) VALUES (3)", database=name)
+
+
 class IsolationTests(PgCase):
     def calls(self, store):
         return {"reserve": lambda: self.hold(store), "headroom": lambda: store.headroom("t_a", TENANT),
@@ -533,9 +721,13 @@ class IsolationTests(PgCase):
                     return "r1"
                 store = self.open(tenant_region=region)
 
-                def transport(route, req, ctx):
+                def transport(route, req, ctx, late=case != "no hold"):
                     up[0] = False
-                    DB.admin("DELETE FROM gateway_budget.hold")
+                    if late:  # charged its estimate at its TTL (Q-923), then pruned after the retention
+                        for seconds in (61, 3601):
+                            DB.advance(seconds)
+                            store.sweep()
+                        self.assertEqual(DB.count("true"), 0)
                     return port_tests.ProviderResponse(output="ok", input_tokens=5, output_tokens=5)
                 events: list = []
                 router = port_tests._regional(port_tests._regional_meter(events), store, transport)
@@ -585,7 +777,8 @@ class IsolationTests(PgCase):
                 asyncio.run(attempt(sql))
         functions = DB.admin("SELECT p.proname, p.prosecdef, p.proconfig, has_function_privilege($1, p.oid, 'EXECUTE') "
                              "AS run FROM pg_proc p WHERE pronamespace = 'gateway_budget'::regnamespace", DB.user)
-        port = {"reserve", "commit_hold", "charge_unreserved", "release_hold", "headroom", "sweep", "attribution_of"}
+        port = {"reserve", "commit_hold", "charge_unreserved", "release_hold", "headroom", "sweep", "attribution_of",
+                "mark_sent"}
         self.assertEqual({f["proname"] for f in functions if f["run"]}, port)
         for f in functions:
             if f["run"]:
@@ -663,8 +856,10 @@ class IsolationTests(PgCase):
                  (lambda: self.hold(store), refused, [{"scope": "other"}, {"limit_kind": "x"}, {"limit_value": 1.0},
                                                       {"current_value": -1}]),
                  (commit, done, [{"status": "okay"}, {"hold_id": "x"}, {"late": None}, {"late": 1}, {"over_cost": 6},
-                                 {"over_cost": 1.0}, {"over_tokens": True}, {"late": True},
+                                 {"over_cost": 1.0}, {"over_tokens": True},
                                  {"platform_over_cap": True}, {"status": "not_found", "hold_id": None}]),
+                 (lambda: store.mark_sent("hold_1", tenant_id="t_a"), {"marked": True}, [{"marked": None},
+                                                                                         {"marked": 1}]),
                  (lambda: store.release("hold_1", tenant_id="t_a"), {"released": True}, [{"released": None},
                                                                                         {"released": "t"}]),
                  (lambda: store.headroom("t_a", TENANT), {"cost": 1, "tokens": None}, [{"cost": None}, {"cost": 2.5},

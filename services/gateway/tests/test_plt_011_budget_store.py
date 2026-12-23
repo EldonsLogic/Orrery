@@ -334,7 +334,7 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
 
         def slow(route, req, ctx):
             clock.now += 61
-            store.sweep()  # the sweeper releases the hold while the call is still out
+            store.sweep()  # the sweeper charges the sent hold its estimate while the call is still out (Q-923)
             return ProviderResponse(output="late secret", input_tokens=30, output_tokens=20)
 
         meter = _regional_meter(events)
@@ -347,7 +347,10 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
         self.assertNotIn("late secret", str(err.exception))
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["data"]["cost_micro_usd"], 50)
-        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 50)])
+        # Option A of Q-923: the estimate (50) was charged, so the reply corrects it, never adds to it. The late reply
+        # is still alerted, with no overrun (contract 6.3 as it reads before Eldon's change: 50).
+        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 0)])
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 50])
 
     def test_attribution_per_agent_and_grant_comes_from_the_verified_context(self) -> None:
         events: list = []
@@ -829,7 +832,7 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
 
         def very_late(route, req, ctx):
             clock.now += 61
-            store.sweep()  # released at its TTL (60)
+            store.sweep()  # charged its estimate at its TTL (60), Q-923
             clock.now += 301
             store.sweep()  # pruned after its retention (300)
             return ProviderResponse(output="late", input_tokens=5, output_tokens=5)
@@ -839,7 +842,8 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
         with self.assertRaises(ModelCallRefused) as err:
             router.execute(_ctx(), _req(5, 5))
         self.assertFalse(err.exception.reservation_released)
-        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 10)])
+        # Only what exceeds the charged estimate (nothing here) is charged again: never the whole cost twice.
+        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 0)])
         self.assertEqual(len(events), 1)
         self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [10, 10])
         self.assertFalse(router.unsettled_charges(store))

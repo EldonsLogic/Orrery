@@ -1,0 +1,49 @@
+# Session log: plt-011-expired-holds
+
+Date: 2026-12-24
+Author: partner
+Tool and model: claude-code, Claude Opus 5.5 (builder sub-agent of the coordinator)
+Plan IDs: PLT-011
+
+## Summary
+PLT-011 slice A: a call that was sent to a provider is always counted (Q-923, partner's answer "5. A" of 2026-12-20), and Eldon's three Lows of PR #888 (L1 pool drop, L2 burst note, L3 version table).
+
+## Crash points, worked out before the code
+The gateway marks a hold "sent" in the store before it calls the provider. A sent hold that reaches its TTL keeps counting at its estimate until a commit corrects it to the actual cost or `sweep()` charges the estimate once.
+
+| Where the gateway stops | What the store has | Result |
+|---|---|---|
+| Killed before the mark | open hold, not sent | ends free at its TTL |
+| The mark fails (store down or slow) | open hold, not sent | provider not called; release tried; call refused `meter_unavailable` |
+| The mark landed but its reply was lost, and the release failed too | open hold, sent | charged the estimate at its TTL: it cannot be told apart from a sent call (the price of failing closed) |
+| Killed after the mark, before the call left | open hold, sent | charged the estimate (same reason) |
+| Killed during the provider call | open hold, sent | charged the estimate |
+| Killed after the reply, before the commit | open hold, sent | charged the estimate |
+| Commit landed, its reply lost, then killed | committed, actual cost | nothing more: sweep never touches a committed hold |
+| Killed after the commit | committed | nothing more |
+| Slow gateway: reply after the TTL, before a sweep | sent, past TTL, still counted at the estimate | commit counts the actual cost; overrun is what it exceeds the estimate by; content withheld (late) |
+| Slow gateway: reply after the sweep charged the estimate | estimate in spent | commit adds actual minus estimate (can be negative) |
+| Slow gateway: reply after the record was pruned | nothing | router charges only what the actual cost exceeds the estimate by, as a late charge |
+| Two sweeps, or a sweep racing a commit | hold row locked by one of them | charged once: the second finds the hold ended |
+| Retry of a late commit after a lost reply | committed with its operation id | the stored answer, never a second charge |
+
+Tests per row: killed-process tests (`SentHoldProcessTests`, a real gateway process killed with SIGKILL) cover in the mark, after the mark, in the commit, after the commit and commit landed with its reply lost; "during the call" and "after the reply" leave the store exactly as "after the mark" does. The mark failing is covered with a store double (`test_no_mark_no_call`); the slow gateway, two sweeps and the retry by the shared store suite on both stores; a sweep racing commits and reservations, and the sweep's lock order, by `test_sweeps_racing_*` and `test_a_sweep_locks_the_layers_in_the_fixed_order`.
+
+## Files touched
+- services/gateway/budget_store.py: port method `mark_sent`; local store keeps sent holds counting past their TTL, `sweep()` charges their estimate once, a late commit corrects it.
+- services/gateway/budget_postgres.py: `mark_sent` (asks the tenant registry first), the eighth allowed function in the role check, late outcome check loosened, Eldon's L1 (the idle pool is dropped only after a dead-server error).
+- services/gateway/migrations/0002_sent_holds.sql (new): version table (L3), `hold.sent_at`, `mark_sent`, `commit_hold`, `sweep` and `attribution_of` replaced; refuses a database not at version 1.
+- services/gateway/router.py: reserve, mark, send; no mark, no call; a late reply whose record was pruned is charged only above the estimate.
+- services/gateway/tests: new `test_plt_011_sent_holds.py` (shared by both stores), PostgreSQL tests for killed processes, sweep lock order, L1, L3 and the registry check; two older tests changed because they encoded the old contract 6.3 (named in the PR).
+- services/gateway/README.md, docs/decisions/ADR-0138 (decision 4, counts, L2 consequence; still Proposed), docs/open-questions.md (Q-923, Q-924 only).
+
+## Decisions
+- Q-923 option A (partner 2026-12-20) built; Eldon's agreement and his contract 6.3 change still needed. Q-924 answered (one cap per region).
+- A sent hold is marked by setting its hold_layer rows to never expire, so the hot reservation query is unchanged (advisor's suggestion).
+- Not built in this slice although the brief asked: usage events and alerts for a crash charge (nothing runs `sweep` before slice D, `events.md` has no estimate field; slice C).
+
+## Tokens or cost
+Not measured.
+
+## Next step
+PLT-011 slices B (durable unsettled charges and latch), C (crash charge events and alerts that survive a crash), D (wiring, scheduled sweep, migration runner, `ttl_margin_s` check). Plan in the slice A result.

@@ -388,11 +388,13 @@ class MeteredGatewayRouter:
                     outcome = store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost,
                                            tokens=tokens)
                 except HoldNotFound:
-                    # This router commits each of its holds once, so the hold was released at its TTL and then
-                    # pruned: charge the late reply on the call's own layers (all overrun, alerted) instead of
-                    # latching the store, which would refuse every tenant in the region over one slow reply.
-                    outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
-                                                      attribution=attribution, late=True)
+                    # This router marks every hold sent and commits it once, so the hold ended at its TTL, was
+                    # charged its estimate (Q-923) and then pruned. Charge only what the cost exceeds the estimate
+                    # by (late, overrun, alerted), never the whole cost again; latching instead would refuse every
+                    # tenant in the region over one slow reply. A cost below the estimate cannot be given back.
+                    outcome = store.charge_unreserved(
+                        ctx.tenant_id, layers, cost_micro_usd=max(0, cost - hold.cost_micro_usd),
+                        tokens=max(0, tokens - hold.tokens), attribution=attribution, late=True)
             else:
                 outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
                                                   attribution=attribution)
@@ -409,6 +411,17 @@ class MeteredGatewayRouter:
                                                         call_id, ctx, usage))
             raise _meter_unavailable(ctx, False) from exc
         return outcome, record
+
+    @staticmethod
+    def _release(store: BudgetStore, hold: Hold, ctx: GatewayContext) -> bool:
+        """True only when the store confirms the hold ended free."""
+        try:
+            return store.release(hold.hold_id, tenant_id=ctx.tenant_id)
+        except Exception:
+            # Fails closed (the hold over-counts until its TTL; a default router has none, so it stays until an
+            # operator releases it). Logged with ids only, no caller text.
+            _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
+            return False
 
     def _usage(self, request: ModelCallRequest, ctx: GatewayContext, model_id: str, tier: str, inp: int, out: int,
                cached: int, latency_ms: int) -> CallUsage:
@@ -522,6 +535,14 @@ class MeteredGatewayRouter:
                 if charged:
                     exc.reservation_released = False
                 raise
+            if hold is not None:
+                # The store must know the call is being sent before the provider is: a gateway that dies after this
+                # leaves a hold that is charged its estimate at its TTL, never lost (Q-923). No mark, no send.
+                try:
+                    store.mark_sent(hold.hold_id, tenant_id=ctx.tenant_id)
+                except Exception as exc:
+                    ended = self._release(store, hold, ctx) or isinstance(exc, HoldNotFound)
+                    raise _meter_unavailable(ctx, ended and not charged) from exc
             sent = request if request.max_output_tokens is None else dataclasses.replace(
                 request, max_output_tokens=out_limit)  # the provider is told the lowered limit
             t0 = time.monotonic()
@@ -529,12 +550,7 @@ class MeteredGatewayRouter:
                 resp = self._transport(route, sent, ctx)
             except ProviderNotReached:
                 if hold is not None:
-                    try:
-                        store.release(hold.hold_id, tenant_id=ctx.tenant_id)
-                    except Exception:
-                        # Fails closed (the hold over-counts until its TTL; a default router has none, so it stays
-                        # until an operator releases it). Logged with ids only, no caller text.
-                        _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
+                    self._release(store, hold, ctx)
                 continue  # nothing was sent: fall back (contract section 7)
             except Exception as exc:
                 # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched and its

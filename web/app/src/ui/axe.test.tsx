@@ -259,7 +259,7 @@ const consoleScreens: Screen[] = [
 ];
 
 describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
-  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ node, shows, steps, session, shell }) => {
+  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ name, node, shows, steps, session, shell }) => {
     window.localStorage.clear();
     page(locale);
     document.body.innerHTML = '';
@@ -283,6 +283,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       const res = await audit();
       expect(res.passes.length).toBeGreaterThan(3);
       expect(listed(res)).toEqual([]);
+      if (name.startsWith('console ')) expect(res.incomplete.map((r) => r.id)).toEqual([]);
     } finally {
       act(() => root.unmount());
     }

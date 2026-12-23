@@ -18,6 +18,15 @@ Fourth DSC-026 slice (Tier 3 proposed): the send gate holds the contract's rate 
 ## Tests
 - Connector tests and `contracts/tests/test_email_contracts.py` pass. Each check was removed or altered once (28 cases, the store lock included) and every case failed a test.
 
+## Fix round, 2026-12-24 (claude-code / opus-5.6)
+Security review by claude-sonnet-5-6 at 6b0cd579: fix needed (1 High, 2 Medium, 4 Low). All seven fixed, tests first:
+- F1: a sender domain has its own warm-up record (`domain_warmups`, per tenant and domain, over all connections); a missing record refuses. The contract has no such field on `sender_domain`: stated in the README as a contract follow-up.
+- F2: the recipient claim names the sender domain; the durable-store guarantees say create, lock, then read clock and counts.
+- F3: the in-memory store refuses, writing nothing, when the wall clock gains more than 60 seconds on the monotonic clock since its first count.
+- F4: the README states what a rolling day holds on a 25-hour day. F5: a clock without a time zone, or not a time, refuses. F6: a lost counter on give-back answers `unavailable`.
+- F7: a test each for the batch stop on `unavailable`, the domain in another case and the claim-table check.
+- 25 one-line breakages (each new line, the three F7 guards, the store lock): each failed a test. The re-check of the changed lines by a different model is still to be done.
+
 ## Decisions
 - None beyond the contract. The refusing reading was taken where it is silent; assumptions are in the README for confirmation: tenant budget as messages per rolling 24 hours, rolling days, the warm-up cap in state `complete` too and per sender domain as well as per connection.
 

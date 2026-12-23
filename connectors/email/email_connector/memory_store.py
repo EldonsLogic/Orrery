@@ -7,6 +7,9 @@ Claims are atomic under one lock, as a real store's create-if-absent must be.
 """
 
 import threading
+import time
+
+CLOCK_TOLERANCE = 60  # seconds the wall clock may gain on the monotonic clock
 
 
 class StoreUnavailable(Exception):
@@ -16,7 +19,7 @@ class StoreUnavailable(Exception):
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
-              "recipient_claims", "send_budgets", "send_counts",
+              "recipient_claims", "send_budgets", "domain_warmups", "send_counts",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
               "platform_counters")
 
@@ -31,6 +34,8 @@ class MemoryStore:
         self.delivery_events = []
         self.audit = []
         self.unmatched_email_events = []  # platform level: suppressing webhook events no send of ours matched
+        self.monotonic = time.monotonic  # replaced by tests
+        self._clock_offset = None  # wall clock minus monotonic clock at the first count
         self._lock = threading.Lock()
 
     def _check(self, table=None):
@@ -72,8 +77,9 @@ class MemoryStore:
         """Take the recipient claim and count it against every limit, in one atomic step.
 
         ``limits`` is limits.send_limits(); ``clock`` (epoch seconds) is read inside the step. Returns
-        "claimed", or "exists", "clock_backwards" or "over_limit" with nothing written. Each scope keeps
-        the time of its last count, so an earlier clock is noticed.
+        "claimed", or "exists", "clock_ahead", "clock_backwards" or "over_limit" with nothing written. Each
+        scope keeps the time of its last count, so an earlier clock is noticed. A clock that jumped ahead
+        would empty every window: it is compared with the monotonic clock since the first count.
         """
         with self._lock:
             self._check("recipient_claims")
@@ -81,6 +87,9 @@ class MemoryStore:
             if key in self.recipient_claims:
                 return "exists"
             now, counted = clock(), {}
+            offset = now - self.monotonic()
+            if self._clock_offset is not None and offset > self._clock_offset + CLOCK_TOLERANCE:
+                return "clock_ahead"
             for scope, window, cap in limits:
                 last, hits = self.send_counts.get(scope, (now, []))
                 if now < last:
@@ -89,6 +98,8 @@ class MemoryStore:
                 if len(live) >= cap:
                     return "over_limit"
                 counted[scope] = (now, live + [(now, key)])
+            if self._clock_offset is None:
+                self._clock_offset = offset
             self.send_counts.update(counted)
             self.recipient_claims[key] = claim
             return "claimed"
@@ -99,7 +110,9 @@ class MemoryStore:
             self._check("recipient_claims")
             self._check("send_counts")
             kept = {}
-            for scope in scopes:  # a lost counter raises here, before any write: the claim then stays
+            for scope in scopes:
+                if scope not in self.send_counts:  # raised before any write: the claim stays
+                    raise StoreUnavailable("counter lost")
                 last, hits = self.send_counts[scope]
                 kept[scope] = (last, [hit for hit in hits if hit[1] != key])
             self.send_counts.update(kept)

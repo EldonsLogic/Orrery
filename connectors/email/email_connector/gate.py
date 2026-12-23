@@ -29,7 +29,7 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
                      r"[A-Za-z]{2,63}", re.ASCII)
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
-# claim_counted results; any other answer (a clock that went backwards) is "unavailable"
+# claim_counted results; any other answer (a clock that went backwards or jumped ahead) is "unavailable"
 CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-007"}
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
@@ -395,7 +395,10 @@ def current_key(store, tenant):
 
 
 def _now(config):
-    return (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
+    now = (config.get("clock") or (lambda: datetime.now(timezone.utc)))()
+    if not isinstance(now, datetime) or now.utcoffset() is None:  # a naive time means another moment on each host
+        raise SendRefused("unavailable", "clock")
+    return now
 
 
 def _claim_record(store, send, contact_ref, config):
@@ -413,7 +416,8 @@ def _claim_record(store, send, contact_ref, config):
     key_id, key = current_key(store, tenant)
     address = contact["address"]
     return {"state": "claimed", "claimedAt": _now(config).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "connectionRef": send["connectionRef"], "sendRef": "snd_" + send["idempotencyKey"],
+            "connectionRef": send["connectionRef"], "senderDomain": send["fromDomain"].lower(),
+            "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
             "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}, address
 

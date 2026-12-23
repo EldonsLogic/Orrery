@@ -37,6 +37,7 @@ def make_store():
             "warmup": {"state": "warming", "marketingDailyCap": 50}}
         s.send_budgets[t] = {"maxPerDay": 5000}
         s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
+        s.domain_warmups[(t, "news.example.test")] = {"state": "warming", "marketingDailyCap": 50}
         s.hash_keys[t] = {"key_v1": KEY}
         s.hash_key_current[t] = "key_v1"
         s.users[(t, "usr_sender")] = {"human": True}

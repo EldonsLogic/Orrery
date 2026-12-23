@@ -18,30 +18,36 @@ def _whole(value, low, high=None):
     return value
 
 
+def _marketing_cap(warmup):
+    if warmup["state"] not in ("warming", "complete"):
+        raise LimitsUnreadable()
+    return _whole(warmup["marketingDailyCap"], 1)
+
+
 def send_limits(store, send):
     """[(scope, window, cap)] for one recipient of ``send``; every scope starts with a kind and the tenant.
 
     Ranges are the capability schema's. All groups must be readable for either purpose, though warm-up
-    caps marketing only. It holds for the connection and for the sender domain over all connections.
+    caps marketing only. The connection and the sender domain each have their own warm-up record: the
+    domain's holds over all connections, so the choice of connection never raises it.
     """
-    tenant, connection = send["tenantId"], send["connectionRef"]
+    tenant, connection, domain = send["tenantId"], send["connectionRef"], send["fromDomain"].lower()
     capability, budget = store.get("capabilities", (tenant, connection)), store.get("send_budgets", tenant)
     try:
-        rate, warmup = capability["rateLimit"], capability["warmup"]
+        rate = capability["rateLimit"]
         per_second = _whole(rate["maxPerSecond"], 1, 500)
         per_day = _whole(rate["maxPerDay"], 1, 5000000)
-        marketing = _whole(warmup["marketingDailyCap"], 1)
+        connection_marketing = _marketing_cap(capability["warmup"])
+        domain_marketing = _marketing_cap(store.get("domain_warmups", (tenant, domain)))
         tenant_day = _whole(budget["maxPerDay"], 0)
-        if warmup["state"] not in ("warming", "complete"):
-            raise LimitsUnreadable()
     except (KeyError, TypeError):
         raise LimitsUnreadable() from None
     limits = [(("rate", tenant, connection), SECOND, per_second),
               (("day", tenant, connection), DAY, per_day),
               (("budget", tenant), DAY, tenant_day)]
     if send["purpose"] == "marketing":
-        limits += [(("warmup_connection", tenant, connection), DAY, marketing),
-                   (("warmup_domain", tenant, send["fromDomain"].lower()), DAY, marketing)]
+        limits += [(("warmup_connection", tenant, connection), DAY, connection_marketing),
+                   (("warmup_domain", tenant, domain), DAY, domain_marketing)]
     return limits
 
 

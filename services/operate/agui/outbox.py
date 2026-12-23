@@ -9,9 +9,10 @@ the event; an error, or an event too badly shaped to read, is also counted and p
 id)`, since that notification is lost for good. Only the error's type is logged. Entities outside the closed
 `ENTITIES` table and every other event type are skipped.
 
-With no cursor only the last `window` events are looked at, and the stream's own audit events share the store, so one
-user reconnecting in a loop can push real notifications out of other users' first backlog (same tenant only). A real
-feed must not count those against the window (OPR-027).
+With no cursor the newest `window` events are looked at. The stream's own audit events share the store (they stay
+there; this is a read) and do not count against the window, so reconnecting does not push other users' notifications
+out of their first backlog. The look-back is still hard-bounded at `max_look_back` events of any kind: audit events
+beyond that bound do push older notifications out (same tenant only).
 
 The store holds every event of the tenant, so most of them are not notifications. `read_page` therefore also says
 how far it scanned, and the stream continues from there instead of re-reading the same events on every poll."""
@@ -35,10 +36,14 @@ VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "up
          "submitted": ("item_updated", "updated"), "cancelled": ("item_updated", "updated"),
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
 APPROVAL_REQUESTED = "approval.requested"
+AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stamps on the stream's own events
 
 
 class TenantEventReader(Protocol):
-    """The two reads the feed needs from the event store (`evstream.MemoryStore` has both)."""
+    """The two reads the feed needs from the event store (`evstream.MemoryStore` has both).
+
+    `read` must return up to `min(page, 1000)` events when that many exist; a lower cap leaves holes in the first
+    backlog."""
 
     def read(self, tenant_id: str, after_sequence: int = 0, limit: int = 100) -> list: ...
 
@@ -53,13 +58,24 @@ class Target:
     params: dict = field(default_factory=dict)
 
 
+def _own_audit(tenant: str, event) -> bool:
+    """True only when the event is clearly this stream's own audit record; anything doubtful is looked at."""
+    if not isinstance(event, dict) or event.get("tenant_id") != tenant:
+        return False
+    source = event.get("source")
+    return isinstance(source, dict) and source.get("service") == AUDIT_SERVICE and event.get("subject") is None
+
+
 class OutboxNotificationFeed:
     def __init__(self, store: TenantEventReader, resolve: Callable[[str, dict], Optional[Target]], *,
-                 window: int = 1000, page: int = 200, max_scan: int = 1000, on_alert=None):
-        """`window`: events looked back over with no cursor. `max_scan`: events read in one resumed call.
+                 window: int = 1000, page: int = 200, max_scan: int = 1000, on_alert=None,
+                 max_look_back: Optional[int] = None):
+        """`window`: events, the stream's own audit aside, looked at with no cursor. `max_look_back`: the most events
+        of any kind read for that (default ten windows, never below one). `max_scan`: events read in one resumed call.
         `on_alert(name, caller_tenant_id)`: told of every event lost to a fault; must not block."""
         self._store, self._resolve = store, resolve
         self._window, self._page, self._max_scan = window, page, max_scan
+        self._look_back = max(window, 10 * window if max_look_back is None else max_look_back)
         self._on_alert, self._lock = on_alert, threading.Lock()
         self.resolve_failure_count = 0  # per feed, every event lost to a fault, per read
 
@@ -68,13 +84,18 @@ class OutboxNotificationFeed:
 
     def read_page(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> tuple:
         """Return (notifications oldest first, last sequence scanned). With no cursor: the newest `limit` of the
-        last `window` events. With a cursor: the next `limit` after it, scanning at most `max_scan` events."""
+        first backlog (see the module docstring). With a cursor: the next `limit` after it, scanning at most
+        `max_scan` events."""
         tenant, wanted = principal.tenant_id, frozenset(surfaces)
         if cursor is None:
-            position = max(0, int(self._store.last_sequence(tenant)) - self._window)
-            found, budget = deque(maxlen=limit), self._window
-        else:
-            position, found, budget = int(cursor), deque(), self._max_scan
+            events, position = self._backlog(tenant)
+            found = deque(maxlen=limit)
+            for event in events:
+                n = self._notification(tenant, wanted, event)
+                if n is not None:
+                    found.append(n)
+            return list(found), position
+        position, found, budget = int(cursor), [], self._max_scan
         while budget > 0:
             size = min(self._page, budget)
             events, before = self._store.read(tenant, after_sequence=position, limit=size), position
@@ -86,11 +107,32 @@ class OutboxNotificationFeed:
                 n = self._notification(tenant, wanted, event)
                 if n is not None:
                     found.append(n)
-                    if cursor is not None and len(found) >= limit:
-                        return list(found), position
+                    if len(found) >= limit:
+                        return found, position
             if len(events) < size or position == before:  # no way forward: reading again returns the same page
                 break
-        return list(found), position
+        return found, position
+
+    def _backlog(self, tenant: str) -> tuple:
+        """The newest `window` events that are not the stream's own audit, oldest first, and the last sequence
+        scanned. Reads backwards a page at a time and never further than the look-back bound."""
+        end = int(self._store.last_sequence(tenant))
+        floor = max(0, end - self._look_back)
+        kept, high, position = deque(), end, floor
+        while high > floor and len(kept) < self._window:
+            low = max(floor, high - min(self._page, 1000))  # 1000: the store's own cap on one read
+            chunk = []
+            for event in self._store.read(tenant, after_sequence=low, limit=high - low):
+                sequence = event.get("sequence") if isinstance(event, dict) else None
+                if type(sequence) is int:
+                    if sequence > high:  # past a gap in the sequences: a later page already had it
+                        continue
+                    position = max(position, sequence)
+                if not _own_audit(tenant, event):
+                    chunk.append(event)
+            kept.extendleft(reversed(chunk[-(self._window - len(kept)):]))
+            high = low
+        return kept, position
 
     def _notification(self, tenant: str, wanted: frozenset, event: dict) -> Notification | None:
         try:

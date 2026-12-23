@@ -15,6 +15,7 @@ FONTS_CSS = REPO / "web" / "app" / "src" / "styles" / "fonts.css"
 TOKENS_DIR = REPO / "docs" / "brand" / "tokens"
 FIXTURE = BLUEPRINT_DIR / "fixtures" / "trading-distribution.blueprint.json"
 REGISTRY_DIR = BLUEPRINT_DIR / "fixtures" / "registry"
+REPORTS_DIR = BLUEPRINT_DIR / "library" / "reports"  # the report components the library really holds (BPL-073)
 MAPPING = REPO / "contracts" / "examples" / "engine-mapping-golden-path.json"
 
 for _p in (REPO, BLUEPRINT_DIR):

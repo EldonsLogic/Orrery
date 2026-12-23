@@ -2245,6 +2245,23 @@
       "not_shown_notice": "Your approval covers the whole plan. We list every item by name. For job roles, approval rules, connections and assistants we also show what they allow and what limits or widens it: which records a role reaches, when a rule applies (its conditions), how long approvers have and who it passes to, and whether an assistant asks before each action. Other details, such as record fields, field limits, process steps, assistant usage caps and memory, are not listed here. These parts are also not listed:"
     },
     "gap": {
+      "item": {
+        "platform": {
+          "approvals": "Approval rules: your plan holds them. The part that applies them in the finished system is not in our library yet.",
+          "roles": "Job roles: your plan holds them. The part that controls what each person can see and do is not in our library yet."
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
+          "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+        },
+        "einvoicing": {
+          "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
+          "zatca_phase2": "E-invoicing in Saudi Arabia: the part that sends e-invoices is not in our library yet.",
+          "uae_e_invoicing": "E-invoicing in the UAE: the part that sends e-invoices is not in our library yet.",
+          "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
+        }
+      },
       "kind": {
         "compliance": "Tax or legal rule",
         "component": "Module",

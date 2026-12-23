@@ -189,6 +189,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
       </p>
     </>
   );
+  // Our own open parts have a sentence of their own; anything else shows its kind and reference, so no gap is hidden.
+  const gapName = (ref: string) => (/^[a-z_]+\.[a-z_]+$/.test(ref) && t.has(`gap.item.${ref}`) ? t(`gap.item.${ref}`) : null);
   const gaps = (s: GapsSection) => (
     <>
       <p className={styles.text}>{t('ui.gapCounts', s.counts)}</p>
@@ -196,7 +198,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
       <ul className={styles.rows}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {gapName(g.ref) ?? <>{say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}</>}
           </li>
         ))}
       </ul>

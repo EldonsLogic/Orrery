@@ -189,6 +189,18 @@ describe('approval page in live mode', () => {
     expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price);
   });
 
+  it.each(['en', 'ar'] as const)('says an open part in plain words and still shows one it has no words for (%s)', async (locale) => {
+    const item = (ref: string) => ({ kindKey: 'oa.gap.kind.platform', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref });
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, items: [item('platform.roles'), item('platform.other'), item('platform')], noneKey: null } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    const g = messages[locale].ownerApproval.gap;
+    expect(text).toContain(g.item.platform.roles);
+    expect(text).not.toContain('platform.roles');
+    expect(text).toContain(`${g.kind.platform}: platform.other`);
+    expect(host!.querySelectorAll('section[aria-labelledby="oa-gaps"] li')).toHaveLength(3);
+  });
+
   it.each([
     ['incomplete', answer({ status: 'incomplete' })],
     ['expired', answer({ error: { code: 'session_expired' } }, 401)],

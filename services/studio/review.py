@@ -3,6 +3,7 @@ the DSC-006 gap report against the studio's sample component library and the DSC
 book (both shown to the reader as examples). There is no decision here: no step-up, no signer, nothing stored."""
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from datetime import datetime, timezone
@@ -53,6 +54,13 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
+def library() -> Registry:
+    """The sample components plus the report components of the real library, admitted by the registry's own checks: a
+    manifest it refuses covers nothing."""
+    files = [f for folder in (P.REGISTRY_DIR, P.REPORTS_DIR) for f in sorted(folder.glob("*.json"))]
+    return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
+
+
 def planned_price(view: dict) -> dict:
     """The view with the placeholder price book's amounts taken out: the screen shows our planned price instead. The
     quote itself stays in the flow, because the owner's decision is bound to its digest."""
@@ -62,7 +70,7 @@ def planned_price(view: dict) -> dict:
 
 def owner_view(blueprint: dict, principal) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox")
+    gap = analyse(blueprint, library(), "sandbox")
     quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

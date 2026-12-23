@@ -158,7 +158,7 @@ describe('approval page in live mode', () => {
 
   it.each([
     ['en', fixtureReview], ['ar', fixtureReview], ['en', off], ['ar', off],
-  ] as const)('always says the covered items and prices are examples (%s)', async (locale, view) => {
+  ] as const)('always says the covered items are examples (%s)', async (locale, view) => {
     vi.stubGlobal('fetch', answer({ status: 'review', view }));
     const text = await mount(locale);
     expect(messages[locale].ownerApproval.live.examples).toBeTruthy();
@@ -177,6 +177,16 @@ describe('approval page in live mode', () => {
     const text = await mount(locale);
     expect(text).toContain(messages[locale].ownerApproval.cost.not_production_eligible);
     expect(text).not.toContain(messages[locale].ownerApproval.ui.unknownLabel);
+  });
+
+  it.each([
+    ['en', 'AED 2,000 a month, planned'], ['ar', '2,000 درهم إماراتي شهريًا (سعر مخطط له)'],
+  ] as const)('shows the planned price and no other amount (%s)', async (locale, price) => {
+    const sections = fixtureReview.sections.map((s) => (s.id === 'cost' ? { id: 'cost', labelKey: s.labelKey, plannedKey: 'oa.cost.planned' } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    await mount(locale);
+    const section = host!.querySelector('section[aria-labelledby="oa-cost"]')!;
+    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price);
   });
 
   it.each([

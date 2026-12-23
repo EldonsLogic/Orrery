@@ -230,7 +230,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
       {view.sections.map((s) => (
         <section key={s.id} aria-labelledby={`oa-${s.id}`} className={styles.section}>
           <h2 id={`oa-${s.id}`} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
-          {s.id === 'summary' ? summary(s) : s.id === 'cost' ? cost(s) : s.id === 'gaps' ? gaps(s) : simulation(s)}
+          {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <p className={styles.text}>{say(s.plannedKey)}</p> : cost(s)) : s.id === 'gaps' ? gaps(s) : simulation(s)}
         </section>
       ))}
       </div>

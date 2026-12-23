@@ -2109,6 +2109,7 @@
       "trade_name": "Trading name"
     },
     "cost": {
+      "planned": "AED 2,000 a month, planned",
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",
@@ -2358,7 +2359,7 @@
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
       "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
-      "examples": "The list of covered items and the prices are examples."
+      "examples": "The list of covered items is an example, checked against a sample of our parts library."
     }
   },
   "marks": {

@@ -29,8 +29,10 @@ export type GapsSection = {
   /** BPL-071: set when something in the gap report keeps the plan from going live. */
   blocksProductionKey?: string | null;
 };
+/** The demo host's cost section: one planned price in words, no amounts (WEB-062). */
+export type PlannedCostSection = { id: 'cost'; labelKey: string; plannedKey: string };
 export type SimulationSection = { id: 'simulation'; labelKey: string; introKey: string; checks: ReadonlyArray<LabelRef>; noticeKey: string };
-export type Section = SummarySection | CostSection | GapsSection | SimulationSection;
+export type Section = SummarySection | CostSection | PlannedCostSection | GapsSection | SimulationSection;
 
 export type DecisionKey = 'approve' | 'request_changes' | 'reject';
 export type DecisionOption = {

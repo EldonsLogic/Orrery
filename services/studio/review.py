@@ -53,6 +53,13 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
+def planned_price(view: dict) -> dict:
+    """The view with the placeholder price book's amounts taken out: the screen shows our planned price instead. The
+    quote itself stays in the flow, because the owner's decision is bound to its digest."""
+    return {**view, "sections": [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"}
+                                 if s["id"] == "cost" else s for s in view["sections"]]}
+
+
 def owner_view(blueprint: dict, principal) -> dict:
     now = int(time.time())
     gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox")

@@ -46,7 +46,7 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .origins import origins  # noqa: E402
-from .review import owner_view  # noqa: E402
+from .review import owner_view, planned_price  # noqa: E402
 from .talk import SHORT, Talk  # noqa: E402
 
 DEFAULT_PORT = 8766
@@ -222,9 +222,9 @@ class DiscoveryRuntime:
             return draft
         beside = {"status": "review", "origins": draft["origins"], "canCorrect": draft["canCorrect"]}
         if not self._deciding():
-            return {**beside, "view": owner_view(draft["blueprint"], p)}
+            return {**beside, "view": planned_price(owner_view(draft["blueprint"], p))}
         with self._deciding_lock:
-            return {**beside, "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
+            return {**beside, "view": planned_price(self._world(draft["blueprint"]).review(StepUp(self._session())))}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked

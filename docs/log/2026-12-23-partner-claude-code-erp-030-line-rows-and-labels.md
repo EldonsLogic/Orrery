@@ -1,0 +1,33 @@
+# Session log: erp-030-line-rows-and-labels
+
+Date: 2026-12-23
+Author: partner
+Tool and model: claude-code, Claude Opus 5.5 (builder for coordinator 217; advisor Opus 5.5, 2 calls)
+Plan IDs: ERP-030
+
+## Summary
+The labels of the bilingual tax invoice (ERP-007) and of the branded documents (ERP-016, ERP-025, CMP-046) moved from Python dicts to one JSON catalogue in the engine's `i18n/` folder with a `reviewed` flag per label, as the partner chose on PR 709 (question 2, answer A, 2026-12-10). Every printed document is byte-identical to the output before the move, pinned by a new test.
+
+## State of the four parts of the row
+- Platform footer label: not done, on purpose. The partner's answer on PR 709 (question 1, answer A): the Arabic label "مدعوم من المنصة" is reviewed by a native reader first, then the footer is swapped, with the CMP-005 test step set to the test environment in the same PR. The label is still unreviewed, so the footer keeps "Powered by Seshna".
+- Token-based styles: done before this session (`print_formats/bilingual_tax_invoice.py`, the `:root` block from `document_tokens()`).
+- Line discount and document discount allocation on ERP-007's own line rows: done in PR 716; the Discount column stays 0.00 for engine invoices because the printed unit price is already the net price (partner, PR 709 question 3, answer A).
+- Labels to the i18n catalogue: done in this session.
+
+## Files touched
+- `apps/engine/change_engine/change_engine/i18n/document_labels.json`: new catalogue, generated from the old dicts by a script (no wording typed by hand). Groups: invoice, invoice_titles, invoice_fallbacks (the two inline fallbacks), vat_categories, documents.
+- `apps/engine/change_engine/change_engine/i18n/document_label_catalogue.py`: new loader; fails closed on a malformed catalogue, a duplicate key, a key in both label groups, or an unreviewed label in a group ERP-007 prints without the review gate.
+- `apps/engine/change_engine/change_engine/print_formats/bilingual_tax_invoice.py`, `print_formats/document_labels.py`: build the same dicts under the same names from the catalogue.
+- `apps/engine/change_engine/change_engine/tests/test_erp_030_label_catalogue.py`: new; label hashes (Arabic and English) and the HTML hashes of 12 documents, all taken from the code before the move, plus the loader's refusals.
+
+## Decisions
+- None new. Applies the partner's PR 709 answers (questions 1 to 3).
+- The ERP-007 groups carry `reviewed: true`: it records how the code has treated them since ERP-007 (never gated), not a new review. Stated in the catalogue's `about`. No record of a native review of these labels was found (UNVERIFIED); whether they count as reviewed is put to the founders in the PR.
+- The new test renders with the brand token values of 2f956559 frozen in the test, so a token change in `docs/brand/` (Eldon's lane) cannot break it.
+- Tier 3 proposed (ADR-0035): the legally required tax-invoice wording now lives in `i18n/document_labels.json`.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+- ERP-030 footer: after the native review of "مدعوم من المنصة", swap the ERP-007 footer to the `powered_by` label and set the CMP-005 test step to the test environment (outside this session's paths). Then the row can be set done.

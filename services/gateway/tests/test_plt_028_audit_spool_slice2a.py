@@ -390,6 +390,7 @@ class ReadOutcomeTests(Case):
         body = self.body(1)
         self.assertEqual((body["phase"], body["audit_class"], body["memberRef"], body["status"]),
                          ("outcome", "write_through", "m-17", 200))
+        self.assertIs(body["read_only"], True)  # step 7 (4.4): it closes no write
         self.assertEqual(self.usage(), {("t1", "write_through"): 1, ("*", "write_through"): 1})
         self.assertTrue(self.restart(s).ready)
 
@@ -643,6 +644,7 @@ def _child_main(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     base.roomy_volume().start()  # the parent's patch does not reach this process
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",

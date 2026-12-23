@@ -3,8 +3,9 @@ import type { SessionClaims } from './session';
 
 /**
  * Live data for the reports and department screens (WEB-006, WEB-025). Off unless the build sets
- * NEXT_PUBLIC_LIVE_DATA=1; the default is synthetic fixtures. No server route answers these paths yet (Q-895), and
- * they need the gateway session cookie (Q-270 item 5), so with the flag on the screens show a plain error.
+ * NEXT_PUBLIC_LIVE_DATA=1; the default is synthetic fixtures. The server routes (OPR-046) are off in deployed
+ * environments (ADR-0126 item 15) and need the gateway session cookie (Q-270 item 5), so with the flag on the screens
+ * show a plain error.
  */
 export const liveDataEnabled = () => process.env.NEXT_PUBLIC_LIVE_DATA === '1';
 

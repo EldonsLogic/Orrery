@@ -627,6 +627,7 @@ def _child_main(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     roomy_volume().start()  # the parent's patch does not reach this process
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",

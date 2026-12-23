@@ -26,6 +26,7 @@
     "purchasing": { "spend": "Purchase spend", "open_orders": "Open purchase orders" },
     "inventory": { "stock_value": "Stock value", "low_stock_items": "Items running low" }
   },
+  "controls": { "refresh": "Refresh figures" },
   "attention": {
     "empty": "Nothing needs attention right now.",
     "open": "Open the list",
@@ -71,7 +72,7 @@
     },
     "states": { "draft": "Draft", "pending_approval": "Waiting for approval", "approved": "Approved", "delivered": "Delivered", "in_transit": "In transit", "ordered": "Ordered", "paid": "Paid" }
   },
-  "state": { "loading": "Loading the department", "retry": "Try again", "retryWait": "You can try again in {n, plural, one {# second} other {# seconds}}.", "retryIn": "Try again in {n, plural, one {# second} other {# seconds}}", "unknownLabel": "Unnamed figure", "unknownKind": "Record", "unknownState": "Status unknown" },
+  "state": { "refreshed": "Figures refreshed", "loading": "Loading the department", "retry": "Try again", "retryWait": "You can try again in {n, plural, one {# second} other {# seconds}}.", "retryIn": "Try again in {n, plural, one {# second} other {# seconds}}", "unknownLabel": "Unnamed figure", "unknownKind": "Record", "unknownState": "Status unknown" },
   "empty": "No department is available for your role.",
   "listError": "The list of departments could not be loaded. Check your connection and try again.",
   "errors": {

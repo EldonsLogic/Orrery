@@ -23,3 +23,6 @@ Unknown.
 
 ## Next step
 QA-014: open the PR for this branch when the open-PR cap allows. Still not covered: contrast and geometry, screen readers, real browser, and the component request and pack publishing pages linked from the console.
+
+## Review fixes (same day)
+Review by Claude Opus 5.6; its two Lows closed by Claude Sonnet 5.6: console cases also fail on axe "incomplete" results (a broken `aria-describedby` id on the grants form failed both language cases, component restored), and the spec states that the console navigation is tested without a current page. After merging main: lint, typecheck, vitest (1683 passed), node --test scripts/*.test.mjs (273 passed), check_docs (0 errors, 1 old warning), check_repo_hygiene: pass.

@@ -43,6 +43,7 @@ In the local demo an owner can describe the business in their own words. An AI p
 - F3, M4, L3: ADR-0139, both READMEs and the docstrings describe the final code and its gaps, with the provider's price and retention pages (read 2026-12-23). L4 to L6 are not defects and stay.
 - Checks: each new test was seen failing on 34d0cec7 or guards behaviour that must stay. services/discovery/tests 1,068 passed (5 expected failures) and services/studio/tests 233 passed, run at the same time; docs, hygiene, plan and licence checks OK. 200,000 random messages: the new quote matcher agrees with the old one. Slowest masking of 4,000 hostile characters: about 30 ms.
 - NOT checked: no real provider call, so the trial figures predate the new masking; the three new Arabic lines need a native reader (ADR-0033); web tests were not run (no web file changed).
+- Round 2 Lows (Sonnet 5.6): one README sentence and two Arabic lines corrected; a registration number sent alone with a closing mark is read; the ADR says separate numbers count as one in a registration or tax message; SR, QR (after the number), Dhs, LE, ريالاً, ريالات and الحد الأقصى / الأدنى now keep an amount. "under", "below" and "from ... to" were left out: each can introduce an ID or phone number.
 
 ## Tokens or cost
 Unknown. No provider spend.

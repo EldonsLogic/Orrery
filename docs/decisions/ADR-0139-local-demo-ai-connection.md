@@ -34,9 +34,11 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
   confirms it.
 - Before a message leaves the machine, these are masked: the common shapes of phone numbers, e-mail addresses and IBANs;
   most numbers of 8 digits or more; and every unbroken code of five digits or more that does not read as an amount.
-  An amount is 75,000, or a plain 75000 beside a currency or just after a word such as "above". When the message has one
-  of the registration, licence or tax words in `free_text.py`, or answers a question about registration, VAT or
-  e-invoicing, codes split by spaces, dots, dashes, slashes or underscores are masked too, and only 75,000 is an amount.
+  An amount is 75,000, or a plain 75000 beside a currency (QR counts only after the number) or just after a word such
+  as "above". When the message has one of the registration, licence or tax words in `free_text.py`, or answers a question
+  about registration, VAT or e-invoicing, codes split by spaces, dots, dashes, slashes or underscores are masked too, and only 75,000 is an amount.
+  In such a message, separate numbers with only such marks between them (2019. 3 branches) count as one, and are left
+  out when they have five digits or more together.
 - When a number is masked and code has not read it, the chat says a long number was left out and how to give it; when the
   AI call fails, it says instead that it cannot read the message. A masked e-mail address is not mentioned, because no
   question asks for one.

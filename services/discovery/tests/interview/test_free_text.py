@@ -148,7 +148,9 @@ def test_registration_numbers_are_read_here_not_by_the_model(iv):
 @pytest.mark.parametrize("asked,text,want", [
     ("q_cr_number", "1010123456", "1010123456"), ("q_cr_number", " CN-1234567 ", "CN-1234567"),
     ("q_cr_number", "CN 1234567", "CN 1234567"), ("q_cr_number", "١٠١٠١٢٣٤٥٦", "1010123456"),
-    ("q_vat_number", "3000 1234 5600 003", "3000 1234 5600 003"), ("q_vat_number", "٣٠٠٠١٢٣٤٥٦٠٠٠٠٣", "300012345600003")])
+    ("q_vat_number", "3000 1234 5600 003", "3000 1234 5600 003"), ("q_vat_number", "٣٠٠٠١٢٣٤٥٦٠٠٠٠٣", "300012345600003"),
+    ("q_cr_number", "1010123456.", "1010123456"), ("q_cr_number", "١٠١٠١٢٣٤٥٦،", "1010123456"),
+    ("q_cr_number", "CN-1234567 !", "CN-1234567"), ("q_vat_number", "300012345600003؟", "300012345600003")])
 def test_a_registration_number_sent_on_its_own_is_read_without_the_model(iv, asked, text, want):
     s, port = iv.start("s1"), Port()
     s.current = asked
@@ -214,6 +216,30 @@ def test_amounts_and_counts_stay_readable(text):
     assert hide_registration(text) == text
 
 
+@pytest.mark.parametrize("amount,near", [
+    ("up to 75000", "up to date, CR 1010123456"), ("at least 75000", "at least our CR 1010123456"),
+    ("SR 75000", "SR 500, CR 1010123456"), ("75000 SR", "CR 1010123456 SR"), ("75000 QR", "CR 1010123456 QR"),
+    ("Dhs 75000", "Dhs 500, CR 1010123456"), ("75000 Dhs", "CR 1010123456 Dhs"),
+    ("LE 75000", "LE 500, CR 1010123456"), ("75000 LE", "CR 1010123456 LE"),
+    ("75000 ريال", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريال"), ("75000 ريالاً", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالاً"),
+    ("75000 ريالًا", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالًا"), ("75000 ريالا", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالا"),
+    ("75000 ريالات", "سجل تجاري ١٠١٠١٢٣٤٥٦ ريالات"), ("75000 درهم", "سجل تجاري ١٠١٠١٢٣٤٥٦ درهم"),
+    ("75000 جنيه", "سجل تجاري ١٠١٠١٢٣٤٥٦ جنيه"), ("الحد الأقصى 75000", "الحد الأقصى للسجل التجاري 1010123456"),
+    ("والحد الاقصي هو 75000", "الحد الأقصى، الرقم الضريبي 310123456789003"),
+    ("الحد الأدنى: ٧٥٠٠٠", "الحد الأدنى: ٣١٠١٢٣٤٥٦٧٨٩٠٠٣ رقمنا الضريبي")])
+def test_an_amount_word_keeps_the_amount_and_not_a_registration_number(amount, near):
+    assert hide_registration(amount) == amount
+    out = hide_registration(near)
+    assert "[pd:number]" in out and not re.search(r"\d{5}", out)
+
+
+@pytest.mark.parametrize("text", [
+    "listed under 123456", "my ID is below 1098765", "call from 5551234", "from 5551234 to 5556789", "QR 123456",
+    "Ali Sr 5551234", "le 5551234", "SR 0551234567", "ريالاتنا 5551234"])
+def test_a_word_that_may_introduce_an_identifier_does_not_make_an_amount(text):
+    assert not re.search(r"\d{5}", hide_registration(text))
+
+
 @pytest.mark.parametrize("asked", ["q_cr_number", "q_vat_number", "q_vat_registered", "q_vat_filing", "q_prices_include_vat",
                                    "q_einvoice_environment"])
 def test_every_code_is_hidden_while_a_registration_or_tax_question_is_open(asked):
@@ -224,7 +250,7 @@ def test_every_code_is_hidden_while_a_registration_or_tax_question_is_open(asked
 
 def test_hiding_stays_fast_on_hostile_text():
     for seed in ("1", "a", "1 ", "a1", "1,", "1,234", "12,345", "above ", "above 1", "sar ", "sar 1", "س ", "س.", "٧ ", "1-", "a1_",
-                 "limit ", "limit of the ", "فوق ", "أكثر ", "75000 ", "lic", "c.r", "\t", "[pd:number]", "'", "1.2"):
+                 "limit ", "limit of the ", "SR ", "SR 1", "1 QR ", "الحد الأقصى ", "الحد الأقصى هو ", "ريال", "فوق ", "أكثر ", "75000 ", "lic", "c.r", "\t", "[pd:number]", "'", "1.2"):
         text = (seed * 4000)[:3999] + "x"
         start = time.perf_counter()
         hide_registration(text), hide_registration(text, "q_cr_number")

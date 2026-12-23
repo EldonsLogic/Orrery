@@ -57,15 +57,17 @@ _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75
 _PIECE = r"[^\W\d_]*\d[^\W_]*"
 _SPLIT_CODE = re.compile(rf"(?P<amount>{_GROUPED})|(?<![^\W_]){_PIECE}(?:[\s_/.\-‐-―]{{1,3}}(?!{_GROUPED}){_PIECE})*")
 # A plain 75000 reads as an amount beside a currency, or just after a word such as "above". Max alone may be a person.
-_MONEY = (r"(?:SAR|AED|EGP|QAR|USD|EUR|riyals?|dirhams?|pounds?|dollars?|euros?|[$€£]|ريال|درهم|دراهم|جنيها?|دولار"
-          r"|ر\.س|د\.إ|ج\.م|ر\.ق)")
+# SR and LE only in capitals ("Sr" is a title). QR counts only after a number: "QR 123456" may be a code.
+_MONEY = (r"(?:SAR|AED|EGP|QAR|USD|EUR|(?-i:SR|LE)|Dhs|riyals?|dirhams?|pounds?|dollars?|euros?|[$€£]"
+          r"|ريال(?:ات|ا\u064b?|\u064bا)?|درهم|دراهم|جنيها?|دولار|ر\.س|د\.إ|ج\.م|ر\.ق)")
 _LIMIT = (r"(?:above|over|exceed(?:s|ing)?|(?:more|greater|higher|less) than|up to|at (?:least|most)"
           r"|(?:limit|threshold|maximum)(?: of| is|:)?|max of"
+          r"|و?الحد ال[أا](?:قص[ىي]|دن[ىي])(?: هو|:)?"
           r"|و?(?:فوق|(?:[أا]كثر|[أا]كبر|[أا]على|[أا]قل) من|[تي]?تجاوز|[تي]زيد (?:عن|على)|حتى))")
 _PLAIN = r"(?![0٠۰])\d{5,12}(?:[.٫]\d{1,2})?(?![^\W_]|[.٫,٬/\-]\d)"
 _CODE_OR_AMOUNT = re.compile(
     rf"(?P<amount>{_GROUPED}|(?<![^\W_]){_LIMIT}\s{{1,3}}(?:{_MONEY}\s?)?{_PLAIN}|(?<![^\W_]){_MONEY}\s?{_PLAIN}"
-    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?\s?{_MONEY}(?![^\W_]|[\s:\-]{{0,3}}\d))"
+    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?\s?(?:{_MONEY}|(?-i:QR))(?![^\W_]|[\s:\-]{{0,3}}\d))"
     rf"|(?<![^\W_]){_PIECE}", re.I)
 
 
@@ -208,9 +210,9 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
     In every message: each unbroken code of five digits or more, unless it reads as an amount (75,000, or a plain 75000
-    beside a currency or just after a word such as "above"). In a message that has one of the registration, licence or
-    tax words above, or that answers a question about them (`_ABOUT_REGISTRATION`): each code of five digits or more in
-    all, also when spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
+    beside a currency, QR only after it, or just after a word such as "above"). In a message that has one of the
+    registration, licence or tax words above, or that answers a question about them (`_ABOUT_REGISTRATION`): each code of
+    five digits or more in all, also when spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way."""
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
@@ -226,7 +228,7 @@ def _registration_facts(s: Session, catalog, text: str) -> list:
     """Company registration and VAT numbers are read here: one sent on its own when it was asked, or a single 15-digit
     number in a message that names VAT or tax. The model is not asked for them."""
     q = catalog.get(s.current) if s.current else None
-    code = text.strip()
+    code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
     plain = code.translate(_ASCII_DIGITS)
     if q and q.id in REGISTRATION and _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]

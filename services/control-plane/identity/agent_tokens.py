@@ -10,9 +10,10 @@ Verify takes the raw token string and re-reads the grant, the tenant and the
 on-behalf-of membership every time; any lookup error refuses (fail closed).
 `issue_run_token` mints only for the agent runtime's verified service workload
 (Q-853): the caller's raw staff service token is verified on every mint and its
-account must be the configured runtime account (none configured: no one mints).
-Nothing routes to it yet: the durable grant store and the gateway consumer are
-later work (ADR-0120), so no agent write tool is unblocked by this module."""
+account must be the configured runtime account (none configured: no one mints). It
+mints only for a run that account started and that is still running (`run_registry`).
+Nothing routes to it yet: the durable grant store, the real run registry and the gateway
+consumer are later work (ADR-0120), so no agent write tool is unblocked by this module."""
 
 import secrets
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from typing import Optional, Protocol
 from .errors import IdentityError
 from .models import (OPEN_TENANT, Membership, MembershipStatus, Person, PrincipalKind,
                      Realm, TenantState, TenantStatus)
+from .run_registry import claim, read_running
 from .service import IdentityService
 from .signing import FORBIDDEN_ALGS, Signer, check_signer
 from .tokens import MAX_TOKEN_LEN, _b64d, _b64e, _dump, _is_int, _is_str, _json
@@ -166,15 +168,17 @@ def _header(cfg: AgentRunConfig) -> dict:
     return {"alg": cfg.signer.alg, "kid": cfg.signer.key_id, "typ": RUN_TOKEN_TYPE}
 
 
-def issue_run_token(identity, cfg: AgentRunConfig, grants, *, caller_token, tenant: str,
-                    agent_id: str, grant_id: str, grant_version: int, run_id: str,
-                    on_behalf_of: str, obo_session_version: int,
+def issue_run_token(identity, cfg: AgentRunConfig, grants, runs, *, caller_token,
+                    tenant: str, agent_id: str, grant_id: str, grant_version: int,
+                    run_id: str, on_behalf_of: str, obo_session_version: int,
                     thread_id: Optional[str]) -> tuple:
     """The only mint entry point (Q-853). `caller_token` is the raw staff service
     token of the caller, verified now: it must be a live `service` token whose
     account is `cfg.runtime_staff_id`. A human, another service or no configured
-    runtime account is IDN-070. The caller is checked before any grant or person
+    runtime account is IDN-070. The caller is checked before any run, grant or person
     is read, and the clock is the identity service's. Every decision is audited.
+    `runs` is the run registry port: the run is read before anything else about it and
+    claimed as the last step, so a run that ended meanwhile gets no token (IDN-079).
     `identity` is the IdentityService; its repository is the one checked."""
     if not isinstance(identity, IdentityService) or not isinstance(cfg, AgentRunConfig):
         raise IdentityError("IDN-051")
@@ -192,17 +196,23 @@ def issue_run_token(identity, cfg: AgentRunConfig, grants, *, caller_token, tena
         if (caller.kind is not PrincipalKind.SERVICE or not cfg.runtime_staff_id
                 or caller.subject != cfg.runtime_staff_id):
             raise IdentityError("IDN-070", "not_agent_runtime")
-        return _sign_run_token(cfg, grants, identity.repo, tenant=tenant, agent_id=agent_id,
-                               grant_id=grant_id, grant_version=grant_version, run_id=run_id,
-                               on_behalf_of=on_behalf_of,
-                               obo_session_version=obo_session_version,
-                               thread_id=thread_id, now=now)
+        run = read_running(runs, identity.now, now, tenant, run_id, runtime_id=caller.subject,
+                           agent_id=agent_id, grant_id=grant_id, grant_version=grant_version,
+                           on_behalf_of=on_behalf_of, thread_id=thread_id,
+                           obo_session_version=obo_session_version)
+        minted = _sign_run_token(cfg, grants, identity.repo, tenant=tenant, agent_id=agent_id,
+                                 grant_id=grant_id, grant_version=grant_version, run_id=run_id,
+                                 on_behalf_of=on_behalf_of,
+                                 obo_session_version=obo_session_version,
+                                 thread_id=thread_id, now=now)
+        claim(runs, identity.now, now, run)
+        return minted
 
 
 def _sign_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id: str,
                     grant_id: str, grant_version: int, run_id: str, on_behalf_of: str,
                     obo_session_version: int, thread_id: Optional[str], now: int) -> tuple:
-    """Internal: no caller check. Only `issue_run_token` may call it. Return
+    """Internal: no caller or run check. Only `issue_run_token` may call it. Return
     (token, expires_at). The grant version and the on-behalf-of
     membership's session version must both be the current ones; for a chat run the
     caller passes the session version of the human session that started the run,

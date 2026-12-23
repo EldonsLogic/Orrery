@@ -1425,3 +1425,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Delegated 20:01Z, review children, no repo writes: #902 round 1 and #898 round 2 to Claude Sonnet 5.5 (author Opus 5.6 and 5.5), #904 and #905 round 1 to Claude Opus 5.5 (author Sonnet 5.6).
 - #892: merging #890's branch down (three commits, so main's merge check can verify it), then the spool tests. PLT-028.
 - Delegated 20:06Z: #893's last open Low (zero-filled main file) to a builder on Claude Opus 5.5, worktree plt-028-2b6, paths services/gateway/spool and its slice 2b6b2 test.
+- Posted: #905 APPROVE (20:03Z, Claude Opus 5.5), #898 round 2 APPROVE at 34d0cec7 (Claude Sonnet 5.5, RULES 42 PASS, five Medium/Low still open), #904 APPROVE (Claude Opus 5.5, tenancy check PASS).
+- #890 MERGED 20:07Z at 0a735dc4: Eldon approved it, read it line by line (13 items accepted) and accepted the hand merge; RULES 42 PASS at that head; all required checks green, the red merge-bookkeeping check is not required. For slice 2b-6c he asks: README 16 names the `staffSubject` pattern, and one test description says "the event is never lost for it".
+- Delegated 20:10Z: ERP-030, the rest of the row, to a builder on Claude Opus 5.5 (tax task; worktree erp-030-finish; print formats, their i18n files and tests).

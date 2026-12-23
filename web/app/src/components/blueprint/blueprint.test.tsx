@@ -168,3 +168,56 @@ describe('decision panel review fixes (WEB-029)', () => {
     expect(readFileSync(join(__dirname, '../onboarding/Onboarding.module.css'), 'utf8')).not.toContain('--topbar-height');
   });
 });
+
+// WEB-062 (online judge demo): the plan the interview wrote, before and after the owner's approval.
+describe('a plan from the interview', () => {
+  const page = (locale: 'ar' | 'en', buildState: string) =>
+    renderToString(
+      <NextIntlClientProvider locale={locale} messages={messages[locale]}>
+        <BlueprintDocument
+          view={buildBlueprintView({ ...fixtureBlueprint, meta: { ...fixtureBlueprint.meta, buildState } }, { roleIds: ['owner'] }, locale)}
+          locale={locale}
+          fromAnswers
+        />
+      </NextIntlClientProvider>,
+    );
+  const stages = (out: string) => [...out.matchAll(/<li[^>]*data-state="([a-z]+)"/g)].map((m) => m[1]);
+
+  it.each(['en', 'ar'] as const)('says it is a draft from the answers, not the work of an AI (%s)', (locale) => {
+    const t = messages[locale];
+    const out = page(locale, 'draft');
+    expect(out).toContain(t.blueprint.fromAnswers);
+    expect(out).not.toContain(t.marks.status.drafted);
+    expect(out).toContain(t.blueprint.introDraft);
+    expect(out).not.toContain(t.blueprint.intro);
+    expect(stages(out)).toEqual(['done', 'current', 'upcoming', 'upcoming', 'upcoming']);
+  });
+  it.each(['en', 'ar'] as const)('after the approval shows the plan step done and nothing started after it (%s)', (locale) => {
+    const t = messages[locale];
+    const out = page(locale, 'owner_approved');
+    expect(out).toContain(t.marks.status.approved);
+    expect(out).not.toContain(t.blueprint.fromAnswers);
+    expect(out).toContain(t.blueprint.intro);
+    expect(stages(out)).toEqual(['done', 'done', 'upcoming', 'upcoming', 'upcoming']);
+  });
+  it('never says the business is already set up', () => {
+    expect(messages.en.blueprint.intro + messages.en.blueprint.introDraft).not.toMatch(/is set up/i);
+    expect(messages.ar.blueprint.intro + messages.ar.blueprint.introDraft).not.toContain('تُعدّ أعمالك');
+  });
+  it.each(['en', 'ar'] as const)('joins the conditions of a step into one sentence (%s)', (locale) => {
+    const two = structuredClone(fixtureBlueprint);
+    const step = two.workflows!.flatMap((w) => w.transitions).find((x) => x.guards?.length)!;
+    step.guards = [step.guards![0]!, step.guards![0]!];
+    const out = renderToString(
+      <NextIntlClientProvider locale={locale} messages={messages[locale]}>
+        <BlueprintDocument view={buildBlueprintView(two, { roleIds: ['owner'] }, locale)} locale={locale} />
+      </NextIntlClientProvider>,
+    );
+    const lead = locale === 'en' ? 'Only when' : 'فقط عندما';
+    const lines = [...out.matchAll(/<div class="[^"]*">([^<]*)<\/div>/g)].map((m) => m[1]!).filter((l) => l.startsWith(lead));
+    const joined = lines.find((l) => l.includes(locale === 'en' ? ' and ' : ' و'))!;
+    expect(joined).toBeDefined();
+    expect(joined.split(lead)).toHaveLength(2);
+    expect(joined.indexOf('.')).toBe(joined.length - 1);
+  });
+});

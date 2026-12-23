@@ -26,9 +26,13 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
       cache: 'no-store',
       redirect: 'error',
     });
-    const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown }) : null;
+    const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown; buildState?: unknown }) : null;
     if (body?.status === 'incomplete') return { status: 'incomplete' };
-    if (body?.status === 'draft' && draftShape(body.blueprint)) return { status: 'draft', blueprint: body.blueprint, origins: parseOrigins(body) };
+    if (body?.status === 'draft' && draftShape(body.blueprint)) {
+      // The host says when the owner approved this very plan; the plan it sends stays the one that was read.
+      const blueprint = body.buildState === 'owner_approved' ? { ...body.blueprint, meta: { ...body.blueprint.meta, buildState: body.buildState } } : body.blueprint;
+      return { status: 'draft', blueprint, origins: parseOrigins(body) };
+    }
     return { status: 'error' };
   } catch {
     return { status: 'error' };
@@ -57,6 +61,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
           view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
           origins={<PlanOrigins origins={state.origins} />}
           locale={locale}
+          fromAnswers
         />
       );
     } catch {

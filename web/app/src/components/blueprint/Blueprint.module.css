@@ -824,6 +824,14 @@
 }
 
 /* ---- Flow diagram (FlowDiagram.tsx) ---- */
+/* On a narrow screen the labels in the picture are too small to read; the list below holds the same steps. */
+@media (max-width: 47.99rem) {
+  .diagram,
+  .legend {
+    display: none;
+  }
+}
+
 .diagram {
   overflow-x: auto;
   max-inline-size: 100%;

@@ -894,7 +894,9 @@
     },
     "title": "Business blueprint",
     "revision": "Version {n}",
-    "intro": "This is how your business is set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
+    "introDraft": "This is a draft of how your business would be set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "fromAnswers": "Draft from your answers",
     "introDept": "This is the part of the business blueprint that covers your department. You can read it but not change it on this page.",
     "toc": "On this page",
     "badge": {
@@ -1009,22 +1011,23 @@
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",
+      "when": "Only when {conditions}.",
       "legend": "In the diagram the first step has an accent outline and a last step has a heavy outline. Numbers match the list."
     },
     "flow": {
       "approval": "Needs approval ({name}) from: {approver}."
     },
     "guard": {
-      "eq": "Only when {field} is {value}.",
-      "neq": "Only when {field} is not {value}.",
-      "gt": "Only when {field} is more than {value}.",
-      "gte": "Only when {field} is {value} or more.",
-      "lt": "Only when {field} is less than {value}.",
-      "lte": "Only when {field} is {value} or less.",
-      "in": "Only when {field} is one of: {value}.",
-      "not_in": "Only when {field} is none of: {value}.",
-      "is_set": "Only when {field} is filled in.",
-      "is_not_set": "Only when {field} is empty."
+      "eq": "{field} is {value}",
+      "neq": "{field} is not {value}",
+      "gt": "{field} is more than {value}",
+      "gte": "{field} is {value} or more",
+      "lt": "{field} is less than {value}",
+      "lte": "{field} is {value} or less",
+      "in": "{field} is one of: {value}",
+      "not_in": "{field} is none of: {value}",
+      "is_set": "{field} is filled in",
+      "is_not_set": "{field} is empty"
     },
     "fieldType": {
       "string": "short text",

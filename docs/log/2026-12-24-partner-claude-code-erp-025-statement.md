@@ -1,0 +1,43 @@
+# Session log: erp-025-statement
+
+Date: 2026-12-24
+Author: partner
+Tool and model: claude-code (Claude Opus 5.5, builder; advisor consulted twice)
+Plan IDs: ERP-025
+
+## Summary
+ERP-025 slice 5: a tenant-branded bilingual customer statement of account that prints only the engine ledger report's own figures (opening, each entry, period total, closing) and refuses, with a stable code, every case it cannot show correctly. Built on top of slice 4 (PR #912, payment receipt).
+
+## Founder decision used
+Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, the statement prints only what the engine's ledger report gives (opening balance, each entry, closing balance, in the customer's account currency), no running balance computed by us, and it is refused if the closing balance disagrees with opening plus entries. The partner confirms or changes it in the morning.
+
+## Files touched
+- apps/engine/change_engine/change_engine/print_formats/customer_statement.py: new renderer, its locked layout spec and `StatementRefused` with stable codes.
+- apps/engine/change_engine/change_engine/i18n/document_labels.json: 18 new `documents` labels after the receipt labels, Arabic unreviewed.
+- apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py: new tests, one class per item the coordinator listed.
+- apps/engine/change_engine/change_engine/tests/test_erp_030_label_catalogue.py: the two catalogue pins and the key-count comment (92 labels).
+- .github/workflows/tests.yml: the new test file added to the ERP-016/ERP-017 step.
+
+## Decisions
+- The payload mirrors the engine's General Ledger report (local copy of erpnext 15.129.2, the pinned version): Opening, entries, Total and Closing (Opening + Total) rows, each with debit and credit in the account currency. The report's running balance column is never read.
+- Opening, total and closing print as the report's own debit and credit figures. A credit balance shows in the credit column; no sign or Dr/Cr label is derived. The closing row can show both columns, because the report nets only the opening (general_ledger.py L561-582); a single "amount due" figure would be our arithmetic, so it is not printed.
+- Checks only, never printed: the period total must equal the sum of the entries on each side, and the closing must equal opening plus total on each side.
+- Refused, not filtered: entries of another company, customer or party kind; cancelled entries (`is_cancelled` must be exactly int 0); another currency; dates outside the period or going backwards; unknown document types; negative, empty, float or off-grid amounts; more than 5,000 entries.
+- Empty period: one muted "No entries in this period" row; the closing must equal the opening.
+- Document types: a closed map from the engine's (voucher_type, voucher_subtype) to our labels (invoice, credit note, debit note, payment, refund, adjustment for any journal). The engine's names are never printed (ADR-0016).
+- Personal data: only allow-listed fields print; remarks, `against`, user names and contact details never do. Loading with the reader's rights comes with the wiring slice.
+- Long statements: one table, one `<thead>` and no `<tfoot>`, so the balances print once. Repeating the header on each printed page relies on the print engine's default table style; this was not checked in a print engine.
+- One receivable account per statement: the header names `account` and every entry must match it (the engine refuses account-currency figures without one account, general_ledger.py L34-35); otherwise an opening netted from a second account in another currency would print as one figure. The account is never printed.
+- Free text (document number, party, account, company) follows the ERP-017 email rule: text only, no control, format, bidi or invisible characters, at most 140 characters. This applies #912 review M1 here; the receipt still needs it.
+- The locked spec stays in the new module, as for the receipt. Registering it in `document_layout.DOCUMENT_KINDS` comes with the wiring slice.
+
+## Tests
+- test_erp_025_customer_statement: 29 OK. ERP-030 (new pins), ERP-016, ERP-037 and both ERP-025 suites together on the final tree: 301 OK.
+- Unpatched ERP-030 fails only its 2 label-pin tests; the 12 pinned renders are unchanged.
+- Mutation run in a scratch copy: 25 of 25 caught (one added test after a first-run survivor: same net closing with both columns shifted).
+
+## Tokens or cost
+Unknown.
+
+## Next step
+ERP-025: the partner confirms or changes option A. Then PDF output (slice 6), checking the header repeat and row breaks in the real print engine. Then wiring with the reader's rights (slice 7), after the CMP-046 and BPL-033 builders finish.

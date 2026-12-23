@@ -48,6 +48,17 @@ describe('page title', () => {
       root = null;
     }
   });
+  it.each([['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
+    for (const locale of ['en', 'ar'] as const) {
+      path.now = url;
+      await mount(<RouteTitle />, locale);
+      const wanted = (messages[locale].pwa.pageTitle as Record<string, string>)[route]!;
+      expect(wanted).toBeTruthy();
+      expect(document.title).toBe(composeTitle(wanted, messages[locale].pwa.name));
+      act(() => root!.unmount());
+      root = null;
+    }
+  });
   it('leaves a title alone on a page it has no name for', async () => {
     path.now = '/preview/';
     document.head.innerHTML = '<title>Seshna</title>';

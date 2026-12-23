@@ -1,3 +1,4 @@
+import { onlineDemo } from '../lib/live';
 import type { SessionClaims } from '../lib/session';
 import { liveHome, simulatingHome } from './fixture';
 import type { HomeOverview } from './types';
@@ -16,7 +17,8 @@ export const scopeOverview = (o: HomeOverview, roles: ReadonlyArray<string>): Ho
 
 export const fixtureHomePort: HomePort = {
   overview: async (claims) => {
-    const o = claims.tenantId === 'tenant-fixture-a' ? liveHome : claims.tenantId === 'tenant-fixture-b' ? simulatingHome : null;
+    // The online judge demo shows the first sample company to every visitor, marked as a sample on the page (WEB-062).
+    const o = claims.tenantId === 'tenant-fixture-a' || onlineDemo() ? liveHome : claims.tenantId === 'tenant-fixture-b' ? simulatingHome : null;
     return o ? scopeOverview(o, claims.roles) : null;
   },
 };

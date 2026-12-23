@@ -30,7 +30,8 @@ export default function ReportsPage() {
 
 function Page({ claims }: { claims: SessionClaims }) {
   const live = liveServices();
-  if (live) return <DemoLivePage claims={claims} live={live} />;
+  // The online judge demo serves no report route, so it shows the sample figures (WEB-062).
+  if (live && !live.online) return <DemoLivePage claims={claims} live={live} />;
   return liveDataEnabled() ? <LivePage create={createHttpReportsPort} /> : <SamplePage claims={claims} />;
 }
 

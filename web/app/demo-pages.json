@@ -1,0 +1,22 @@
+[
+  { "path": "chat", "group": "plan", "ready": true },
+  { "path": "blueprint", "group": "plan", "ready": true },
+  { "path": "approval", "group": "plan", "ready": true },
+  { "path": "practice", "group": "practice", "ready": false },
+  { "path": "approvals", "group": "practice", "ready": false },
+  { "path": "home", "group": "more", "ready": true },
+  { "path": "records", "group": "more", "ready": true },
+  { "path": "reports", "group": "more", "ready": true },
+  { "path": "departments", "group": "more", "ready": true },
+  { "path": "inbox", "group": "more", "ready": true },
+  { "path": "crm", "group": "more", "ready": true },
+  { "path": "marketing", "group": "more", "ready": true },
+  { "path": "projects", "group": "more", "ready": true },
+  { "path": "manufacturing", "group": "more", "ready": true },
+  { "path": "payroll", "group": "more", "ready": true },
+  { "path": "settings/branding", "group": "more", "ready": true },
+  { "path": "settings/documents", "group": "more", "ready": true },
+  { "path": "onboarding", "group": "more", "ready": true },
+  { "path": "console", "group": "more", "ready": true },
+  { "path": "demo", "group": null, "ready": true }
+]

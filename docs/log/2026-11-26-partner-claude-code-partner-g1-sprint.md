@@ -1489,3 +1489,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 23:10Z Eldon's #911 approved at accf515f (Claude Opus 5.5, RULES 42 PASS, 2 Medium, 4 Low) and #898 at 36fd7b95 (Claude Sonnet 5.5, fix-check, RULES 42 PASS).
 - 23:12Z #914 (CMP-046, ADR-0142 Proposed) and #915 (PLT-011 slice A) opened; the CMP-046 code PR follows on #914's branch. Reviews of #915 (Claude Sonnet 5.5) and Eldon's #913 (PLT-034, Claude Opus 5.5) running, both with RULES 42.
 - 23:15Z coordinator 222 hands over to 223 at the context limit.
+- 23:12Z #916 (CMP-046 code, stacked on #914) opened at d74db10a; round 1 and RULES 42 review of #914 and #916 by Claude Sonnet 5.5 running.
+- 23:14Z coordinator 223 (Claude Opus 5.6) took over from 222 (soft limit).
+- 23:17Z #913 (Eldon, PLT-034 agent run tokens) APPROVED at 96648a56: round 1 and RULES 42 by Claude Opus 5.5 at bcaac145, the three text lines after it read as a delta. Three Low findings.
+- 23:20Z #912 (ERP-025 receipt) fix round 1 (Claude Opus 5.5) pushed at 1a935cdd; 23:25Z round 2 fix-check by Claude Sonnet 5.5: PASS, RULES 42 PASS, one Low test gap (goes into the statement PR).
+- 23:21Z #917 (BPL-033 slice 1, the real adapter refuses what it would only half build) opened at 1fa7505c; builder Claude Opus 5.5; round 1 and RULES 42 by Claude Sonnet 5.5 running. Kept refusing line lists on new record types: coordinator's choice under the partner's overnight delegation, to confirm.

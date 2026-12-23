@@ -1,4 +1,8 @@
-"""Ports of the channel service (OPR-015). Everything external is injected; no provider calls live here."""
+"""Ports of the channel service (OPR-015). Everything external is injected; no provider calls live here.
+
+Every port call must return or raise within a bounded wall time (placeholder 2 seconds; an adapter has its own limit,
+below). The service does not enforce it: a store that hangs blocks `notify`, before the claim with nothing sent, and from
+the claim on it also holds a place in flight (`service.MAX_SENDS_IN_FLIGHT`)."""
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -10,7 +14,10 @@ from .models import Binding, Consent, Outbound, SendResult
 class ChannelAdapter(Protocol):
     """`follows_redirects` must be the literal False, else the service refuses the adapter: a redirect would leave the
     checked host, so a 3xx answer is a failure. It is a declaration; each real adapter proves it with a test against a
-    redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS."""
+    redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS. HTTP libraries
+    have timeout errors of their own that are no `TimeoutError`; each real adapter proves with a test that every one of
+    them, and a connection lost after the request went out, is raised as `TimeoutError`. Any other error means that the
+    message is not out."""
     channel: str
     follows_redirects: bool
 
@@ -23,11 +30,15 @@ class ChannelAdapter(Protocol):
 
 class SendGuards(Protocol):
     """Platform-wide guard settings from stored, reviewed configuration, read for every send. No tenant, user or
-    notification value is passed in or can change the answer. A missing, faulty or malformed answer refuses."""
+    notification value is passed in or can change the answer. A missing, faulty or malformed answer refuses. Both must
+    return or raise within a bounded time (placeholder 2 seconds)."""
 
-    def push_hosts(self) -> Collection[str]: ...  # exact lower-case host names: no wildcard, port, IP or punycode
+    def push_hosts(self) -> Collection[str]:
+        """Exact lower-case host names: no wildcard, port, IP or punycode. Two entries stand for all subdomains (and not
+        for the bare domain) and are written with a leading dot: `.notify.windows.com` and `.push.apple.com`."""
+        ...
 
-    def send_seconds(self, channel: str) -> float: ...  # above 0, at most `service.MAX_SEND_SECONDS`
+    def send_seconds(self, channel: str) -> float: ...  # `service.MIN_SEND_SECONDS` to `service.MAX_SEND_SECONDS`
 
 
 class ConsentStore(Protocol):
@@ -70,7 +81,10 @@ class ClaimStore(Protocol):
     """Idempotency ledger, shared and durable in production. `claim` is atomic: True only for the first claim of
     (tenant_id, event_id, user_id, channel), False for every later one. One event may notify several users. The
     service releases a claim only when it refused before
-any send; once a send was attempted the claim is kept (at most once)."""
+any send; once a send was attempted the claim is kept (at most once). `is_claimed` is the same question as a read: it
+    returns True or False and changes nothing, so a refusal can tell a redelivery from a first delivery."""
+
+    def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
 
     def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
 

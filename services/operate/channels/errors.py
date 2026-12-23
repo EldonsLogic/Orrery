@@ -10,12 +10,12 @@ TABLE = frozenset({
     "budget_exhausted", "lint_failed", "template_unavailable", "adapter_failed", "store_unavailable",
     "audit_unavailable", "invalid_notification", "duplicate",
 })
-# A send that passed its time limit. It is no refusal, so it is outside TABLE: the message may be out. Its web text is
-# still owed under `channels.errors.outcome_unknown`; no screen may show it as "not sent".
+# A send that passed its time limit. It is no refusal, so it is outside TABLE: the message may be out, and its text
+# (`channels.errors.outcome_unknown`) says so. No screen may show it as "not sent".
 OUTCOME_UNKNOWN = "outcome_unknown"
 # Why a guard refused, for the audit row only: a fixed word, never the address or a part of it.
 DETAILS = frozenset({"address_format", "push_host", "push_hosts_unreadable", "send_limit_unreadable",
-                     "redirects_not_refused", "sends_overdue"})
+                     "redirects_not_refused", "sends_in_flight", "tenant_sends_in_flight"})
 
 
 class ChannelFailure(Exception):

@@ -1,3 +1,6 @@
+import threading
+import time
+
 from fakes import (FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore,
                    MemorySendGuards, MemoryTenantSettings)
 
@@ -6,6 +9,20 @@ from channels import ChannelConfig, ChannelService, Notification
 DOMAIN = "app.example.test"
 LINK_ID = "Abc123_-Abc123_-Abc123"
 PUSH_HOST = "push.example.test"
+PASSED = 1  # a stored send limit (seconds) that has run out as soon as `LimitEvent` waits; with any other it waits
+
+
+class LimitEvent(threading.Event):
+    def wait(self, timeout=None):
+        return self.is_set() if timeout == PASSED else super().wait(120)
+
+
+def wait_until(true, seconds=60):
+    """For another thread to get somewhere: a generous end, reached only when the code is wrong."""
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.005)
+    return true()
 
 
 def default_address(channel, user="u1"):

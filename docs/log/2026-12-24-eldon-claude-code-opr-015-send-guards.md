@@ -24,8 +24,18 @@ OPR-015 slice (Tier 3): the guards that run before a channel adapter is called. 
 - Broken on purpose, 33 ways, in a copy outside the repo: the channel tests failed every time.
 - The guard tests ran 24 times, 12 at once: all passed.
 
+## Review fixes (same day, second push)
+The security review of the first push (claude-sonnet-5-6) passed under RULES 42 and asked for fixes: 3 Medium, 8 Low, 4 nits. Every fix has a test that failed first or fails on a deliberately broken version.
+- Push hosts: the stored list may hold `.notify.windows.com` and `.push.apple.com`, fixed in code and matched on the dot. Both vendor pages were read again (2026-12-24). The founders' agreement is open.
+- Sends in flight: one counter per channel and company, taken before the claim and given back when the send's thread is done. 50 per process and channel, 10 per company. It replaces the count of overdue sends.
+- A redelivery of a claimed event is `duplicate` whatever stops it now (`ClaimStore.is_claimed`, new on the port).
+- An unknown send shows its reserved unit as `units_reserved`; a late acceptance charges only what is above it.
+- A stored limit is 1 to 10 seconds; only our own refusals write a `detail`; `%` is out of the email check.
+- web/app/messages: `channels.errors.outcome_unknown` (new) and `duplicate` (corrected), both languages. For the native reader: both Arabic sentences.
+- Tests on limits use an event that decides by rule instead of the clock, so they pass on a slow machine.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-OPR-015: the text for `channels.errors.outcome_unknown` (en, ar), the store behind `SendGuards` with the reviewed push hosts, then the first real adapter with its redirect test.
+OPR-015: the founders' answer on the two vendor suffixes, the store behind `SendGuards` with the reviewed push hosts, a durable `ClaimStore`, then the first real adapter with its redirect and timeout tests.

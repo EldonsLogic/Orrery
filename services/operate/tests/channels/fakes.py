@@ -139,6 +139,11 @@ class MemoryClaimStore:
         self.claimed: set[tuple] = set()
         self.fail = False
 
+    def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
+        if self.fail:
+            raise OSError("claim store down")
+        return (tenant_id, event_id, user_id, channel) in self.claimed
+
     def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
         if self.fail:
             raise OSError("claim store down")

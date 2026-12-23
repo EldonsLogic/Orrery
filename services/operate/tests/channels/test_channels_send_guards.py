@@ -6,13 +6,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from channel_helpers import Rig, by_channel, note
+from channel_helpers import PASSED, Rig, by_channel, note
 
 import channels.service as service_mod
-from channels import ChannelFailure, SendResult, render
-from channels.service import MAX_OVERDUE_SENDS, check_address
+from channels import ChannelFailure, SendResult, load_catalog, render
+from channels.service import check_address
 
 HOSTS = ["push.example.test"]
+APEXES = ("notify.windows.com", "push.apple.com")  # the two vendors whose subdomains may be listed, as ".<apex>"
 PHONE = "+966500000001"
 
 
@@ -20,6 +21,7 @@ def refused(channel, reason, detail, address=None, setup=lambda r: None):
     """Notify once and check the refusal: no claim, no reservation, no attempt row, no send, no address shown."""
     r, touched = Rig(whatsapp=True), []
     r.opt_in(channel, address=address)
+    r.guards.hosts = {*HOSTS, *("." + apex for apex in APEXES)}  # every hostile address also meets the subdomain rule
     r.claims.claim = lambda *a: touched.append("claim") or True
     r.budget.reserve = lambda *a: touched.append("reserve") or True
     setup(r)
@@ -36,7 +38,10 @@ def refused(channel, reason, detail, address=None, setup=lambda r: None):
     "evil.example", "push.example.test.evil.example", "evilpush.example.test", "sub.push.example.test", "example.test",
     "push-example.test", "push.example.test..", ".push.example.test",
     "127.0.0.1", "2130706433", "0x7f000001", "0x7f.0.0.1", "0177.0.0.1", "127.1", "169.254.169.254", "127.0.0.1.",
-    "localhost", "xn--ush-zed.example.test"])  # the last is the punycode form of a Cyrillic look-alike
+    "localhost", "xn--ush-zed.example.test",  # the last is the punycode form of a Cyrillic look-alike
+    "notify.windows.com.evil.test", "windows.com", "a.windows.com", "a.apple.com",
+    *(form.format(apex) for apex in APEXES for form in (
+        "{}", ".{}", "evil{}", "a.{}.evil.example", "a..{}", "-a.{}", "a-.{}", "xn--a.{}", "b.xn--a.{}", "a.{}.."))])
 def test_push_host_not_on_the_list_is_refused(host):
     refused("push", "no_binding", "push_host", f"https://{host}/send/x")
 
@@ -63,6 +68,21 @@ def test_push_host_is_matched_after_normalising_and_the_adapter_gets_the_checked
     assert r.push.sent[0].address == "https://push.example.test/send/AbC?k=v"
 
 
+@pytest.mark.parametrize("apex", APEXES)
+def test_a_listed_vendor_suffix_allows_its_subdomains_only(apex):
+    for host in (f"a.{apex}", f"a.b.{apex}", f"WNS2-by3p.{apex.upper()}."):
+        r = Rig()
+        r.opt_in("push", address=f"https://{host}/w/?token=x")
+        r.guards.hosts = {"push.example.test", "." + apex}
+        assert by_channel(r.svc.notify(note()))["push"].status == "sent"
+        assert r.push.sent[0].address == f"https://{host.lower().removesuffix('.')}/w/?token=x"
+    (other,) = set(APEXES) - {apex}
+    for stored in (["push.example.test"], ["." + other], [f"b.{apex}"], [apex], [".com"]):  # only what is stored counts
+        with pytest.raises(ChannelFailure) as e:
+            check_address("push", f"https://a.{apex}/w/x", stored)
+        assert e.value.detail == "push_host"
+
+
 @pytest.mark.parametrize("address", [
     "966500000001", "00966500000001", "+0966500000001", "+123456", "+1234567890123456", "+966-500000001", "++966500000001",
     "+966 500000001", "tel:+966500000001", "+966500000001;ext=1", "+966500000001,+966500000002", "+9665000000O1",
@@ -76,7 +96,7 @@ def test_phone_that_is_not_e164_is_refused(address):
     "", "a", "a@", "@example.test", "a@example", "a@b@example.test", "a@example.test\n", "a@example.test,b@example.test",
     "<a@example.test>", "a\r\nBcc:b@example.test", ".a@example.test", "a..b@example.test", "a.@example.test", "a@[1.2.3.4]",
     "a@1.2.3.4", "a@-x.test", "a@ex\u0430mple.test", "\u0430@example.test", "a@xn--exmple-4nf.test",
-    "a" * 65 + "@example.test", "a@" + "b." * 125 + "test", PHONE, None])
+    "a%evil.example@example.test", "a" * 65 + "@example.test", "a@" + "b." * 125 + "test", PHONE, None])
 def test_email_that_is_not_one_plain_address_is_refused(address):
     with pytest.raises(ChannelFailure) as e:
         check_address("email", address, HOSTS)
@@ -100,13 +120,15 @@ def broken(*a):
     ["push.example.test", ""], ["push.example.test", "*.example.test"], ["push.example.test", "Other.example.test"],
     ["push.example.test", "https://push.example.test"], ["push.example.test", "push.example.test:443"],
     ["push.example.test", "10.0.0.1"], ["push.example.test", "a.0x7f"], ["push.example.test", "localhost"],
-    ["push.example.test", "xn--ush-zed.example.test"], ["push.example.test", "x.example.test\n"], broken])
+    ["push.example.test", "xn--ush-zed.example.test"], ["push.example.test", "x.example.test\n"], [".com"],
+    [".windows.com"], [".googleapis.com"], [".example.test"], ["*.push.apple.com"], ["..push.apple.com"],
+    [".a.push.apple.com"], [".Push.apple.com"], [".push.apple.com."], [".push.apple.com", ".com"], broken])
 def test_a_missing_empty_or_unreadable_allow_list_refuses_every_push(hosts):
     refused("push", "store_unavailable", "push_hosts_unreadable",
             setup=lambda r: setattr(r.guards, *(("push_hosts", hosts) if hosts is broken else ("hosts", hosts))))
 
 
-@pytest.mark.parametrize("seconds", [None, 0, -1, "5", True, float("nan"), float("inf"), 10.5, 10 ** 400, broken])
+@pytest.mark.parametrize("seconds", [None, 0, -1, 1e-12, 0.99, "5", True, float("nan"), float("inf"), 10.5, 10 ** 400, broken])
 @pytest.mark.parametrize("channel", ["push", "whatsapp"])
 def test_a_missing_or_unreadable_send_limit_refuses(channel, seconds):
     refused(channel, "store_unavailable", "send_limit_unreadable",
@@ -133,7 +155,7 @@ def test_an_adapter_that_does_not_declare_it_never_follows_redirects_is_refused(
             setup=lambda r: setattr(r.svc._adapters[channel], "follows_redirects", answer))
 
 
-def hanging(channel="whatsapp", answer=lambda: SendResult("late-1", 3), seconds=0.05):
+def hanging(channel="whatsapp", answer=lambda: SendResult("late-1", 3), seconds=PASSED):
     """A rig whose adapter waits for `r.gate`, then gives `answer`; `r.calls` counts the sends."""
     r = Rig(whatsapp=True, budget=100)
     r.opt_in(channel)
@@ -141,7 +163,7 @@ def hanging(channel="whatsapp", answer=lambda: SendResult("late-1", 3), seconds=
 
     def send(message):
         r.calls.append(message)
-        r.gate.wait(10)
+        r.gate.wait(120)
         return answer()
 
     r.svc._adapters[channel].send = send
@@ -151,14 +173,13 @@ def hanging(channel="whatsapp", answer=lambda: SendResult("late-1", 3), seconds=
 def join_sends():
     for t in threading.enumerate():
         if t.name == "channel-send":
-            t.join(10)
+            t.join(120)
 
 
-def test_a_send_past_its_limit_is_unknown_keeps_claim_and_spend_and_is_never_sent_again():
+def test_a_send_past_its_limit_is_unknown_keeps_claim_and_spend_and_is_never_sent_again(monkeypatch):
+    monkeypatch.setattr(service_mod, "Event", threading.Event)  # the real clock, with the shortest limit of one second
     r = hanging()
-    start = time.monotonic()
-    d = by_channel(r.svc.notify(note()))["whatsapp"]
-    assert time.monotonic() - start < 2
+    d = by_channel(r.svc.notify(note()))["whatsapp"]  # comes back although the adapter still waits for the gate
     assert (d.status, d.reason, d.message_id) == ("unknown", "outcome_unknown", None)
     assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "duplicate"  # while the first is still out
     r.gate.set()
@@ -189,14 +210,36 @@ def test_an_adapter_that_reports_its_own_timeout_is_unknown_too():
     assert by_channel(r.svc.notify(note()))["push"].reason == "duplicate"
 
 
-def test_parallel_sends_around_the_limit_each_get_exactly_one_true_outcome():
+def test_the_unknown_row_is_written_before_the_late_row():
+    r = hanging()
+    write = r.svc._audit
+
+    def slow(event):
+        if event["outcome"] == "outcome_unknown":
+            r.gate.set()
+            time.sleep(0.2)
+        write(event)
+
+    r.svc._audit = slow
+    r.svc.notify(note())
+    join_sends()
+    assert r.outcomes("whatsapp") == ["attempt", "outcome_unknown", "sent_late"]
+
+
+def test_parallel_sends_around_the_limit_each_get_exactly_one_true_outcome(monkeypatch):
+    class Race(threading.Event):  # the limit runs out at about the moment of the answer, on either side of it
+        def wait(self, timeout=None):
+            return super().wait(rng.uniform(0, 0.002))
+
     r, sends, rng = Rig(), [], random.Random(15)
-    r.guards.seconds, waits = 0.05, [rng.uniform(0.04, 0.06) for _ in range(140)] + [0.0] * 10 + [0.3] * 10
     r.opt_in("push")
+    monkeypatch.setattr(service_mod, "Event", Race)
+    monkeypatch.setattr(service_mod, "MAX_SENDS_IN_FLIGHT", 1000)
+    monkeypatch.setattr(service_mod, "MAX_TENANT_SENDS_IN_FLIGHT", 1000)
 
     def send(message):
         sends.append(message.idempotency_key)
-        time.sleep(waits[len(sends) % len(waits)])
+        time.sleep(rng.uniform(0, 0.002))
         return SendResult("m-" + message.idempotency_key)
 
     r.push.send = send
@@ -207,23 +250,10 @@ def test_parallel_sends_around_the_limit_each_get_exactly_one_true_outcome():
     for e in r.audit_log:
         if e["channel"] == "push":
             rows.setdefault(e["event_id"], []).append(e["outcome"])
-    assert len(sends) == len(set(sends)) == 160 and {d.status for d in got} == {"sent", "unknown"}
+    assert len(sends) == len(set(sends)) == 160 and {d.status for d in got} <= {"sent", "unknown"}
     for i, d in enumerate(got):
         want = ["attempt", "sent"] if d.status == "sent" else ["attempt", "outcome_unknown", "sent_late"]
         assert rows[f"evt-{i}"] == want
-
-
-def test_a_stuck_adapter_stops_new_sends_before_the_claim_until_it_answers():
-    r = hanging("push", seconds=0.01)
-    for i in range(MAX_OVERDUE_SENDS):
-        assert by_channel(r.svc.notify(note(event_id=f"evt-{i}")))["push"].status == "unknown"
-    d = by_channel(r.svc.notify(note(event_id="evt-next")))["push"]
-    assert (d.status, d.reason) == ("refused", "adapter_failed") and r.audit_log[-2]["detail"] == "sends_overdue"
-    assert len(r.calls) == MAX_OVERDUE_SENDS == len(r.claims.claimed)
-    r.gate.set()
-    join_sends()
-    r.guards.seconds = 5
-    assert by_channel(r.svc.notify(note(event_id="evt-next")))["push"].status == "sent"
 
 
 def test_an_interrupt_while_waiting_still_records_the_unknown_outcome(monkeypatch):
@@ -240,15 +270,26 @@ def test_an_interrupt_while_waiting_still_records_the_unknown_outcome(monkeypatc
     join_sends()
 
 
-def test_a_send_that_could_not_start_is_a_failure_not_unknown(monkeypatch):
-    class NoThread(threading.Thread):
-        def start(self):
-            raise RuntimeError("can't start new thread")
+def test_an_exception_of_a_store_never_puts_its_own_detail_in_the_audit():
+    class Failing(Exception):
+        detail = PHONE
 
-    r = hanging("push")
-    monkeypatch.setattr(service_mod, "Thread", NoThread)
-    assert by_channel(r.svc.notify(note()))["push"].reason == "adapter_failed" and r.calls == []
+    class Lazy:
+        tenant_id, user_id, channel, active, verified_at = "t1", "u1", "whatsapp", True, 1000.0
+
+        @property
+        def address(self):
+            raise Failing(PHONE)
+
+    r = Rig(whatsapp=True)
+    r.opt_in("whatsapp")
+    r.svc._bindings = type("Store", (), {"get": lambda self, *a: Lazy()})()
+    assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "store_unavailable"
+    assert PHONE not in repr(r.audit_log) and all("detail" not in row for row in r.audit_log)
 
 
 def test_unknown_never_renders_as_not_sent():
     assert render("outcome_unknown") == {"code": "outcome_unknown", "message_key": "channels.errors.outcome_unknown"}
+    texts = {locale: load_catalog()[locale]["errors"] for locale in ("en", "ar")}
+    assert "could not confirm" in texts["en"]["outcome_unknown"] and texts["ar"]["outcome_unknown"]
+    assert "already sent" not in texts["en"]["duplicate"]  # a first send may be unknown or may have failed

@@ -1397,3 +1397,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #883: Eldon's items 2, 3, 10, 11 and Q-929 written into ADR-0137 and the question register (text only). #887: his one docstring change; the PR now targets main. Both then take a merge of main.
 - Dispatched to Claude Sonnet 5.5: fix-checks with RULES 42 of #890 at c8850278 and #892 at 618c6b85; round 1 of #898, and of #896 with #899. To Claude Haiku 5.5: round 1 of #897 (documents).
 - The scheduled run "Engine image licences" on main failed on 2026-12-21; cause not looked at yet.
+- Reviews posted: #897 (Claude Haiku 5.5), #896, #898 and #899 (Claude Sonnet 5.5), all APPROVE, RULES 42 PASS; Medium and Low findings listed on each PR. On #897 the coordinator posted one finding as Medium that the reviewer had graded High, and said so there.
+- #890 at c8850278 and #892 at 618c6b85: fix-checks by Claude Sonnet 5.5 PASS, RULES 42 PASS, posted. #890 has one new Medium (an over-long operator id is accepted and the write names nobody), to be fixed in #890.
+- #887 at b24b8484: check PASS, RULES 42 PASS, required checks green; Eldon asked for approval, his record and his acceptance of the older hand merge a1f78694.
+- #883 at e600592b: main merged; Eldon accepted all but item 5 (how a row moves to a new version, and its undo). Our check found the same gap. Text written; commit, check at the new head and the question to Eldon are the next steps.
+- Not done: the new High CVEs in the engine image scan and the missing licence rows of the weekly licence run are not triaged.
+- Coordinator 215 hands over to 216; automatic restart stays paused.

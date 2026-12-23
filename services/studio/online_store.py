@@ -30,7 +30,8 @@ class SpendRefused(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    space_micro_usd: int = 500_000
+    space_micro_usd: int = 250_000
+    source_micro_usd: int = 1_000_000  # all spaces one address opened on one day
     day_micro_usd: int = 3_000_000
     total_micro_usd: int = 50_000_000
     messages_per_day: int = 60      # one space
@@ -147,12 +148,16 @@ class Store:
             raise SpendRefused()
         today = self._now() // DAY
         with self._lock:
+            source = self._db.execute(
+                "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
+                "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
             space, day, total = self._db.execute(
                 "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
                 "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
                 (sid, today)).fetchone()
             lim = self.limits
-            if space + worst > lim.space_micro_usd or day + worst > lim.day_micro_usd or total + worst > lim.total_micro_usd:
+            if space + worst > lim.space_micro_usd or source + worst > lim.source_micro_usd \
+                    or day + worst > lim.day_micro_usd or total + worst > lim.total_micro_usd:
                 raise SpendRefused()
             return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
 

@@ -16,6 +16,7 @@ import json
 import mimetypes
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -48,6 +49,8 @@ PAGES = ("demo", "chat", "blueprint", "approval")
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 MAX_RUNTIMES = 200
 TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes
+BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
+SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 FRAMING = 1000  # tokens the provider adds around our text
 ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
 WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in LABELS}
@@ -91,8 +94,8 @@ class Space(DiscoveryRuntime):
 
     labels = WORDS
 
-    def __init__(self, store: Store, sid: str, send):
-        self.sid, self.store, self.tenant = sid, store, f"tnt_demo_{sid}"
+    def __init__(self, store: Store, sid: str, send, keyed):
+        self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         ai = DemoAI(ledger(store, sid, send), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
@@ -135,10 +138,10 @@ class Space(DiscoveryRuntime):
             self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last,
                                        "approved": self.approved}, self._stamps.get(session.id))
 
-    @staticmethod
-    def _seen(blueprint: dict) -> str:
-        """What the owner reads and approves: the plan and the planned price, as digests."""
-        return f"{content_digest(blueprint)}.{PLANNED_DIGEST}"
+    def _seen(self, blueprint: dict) -> str:
+        """What the owner reads and approves, the plan and the planned price, sealed with the host's secret for this
+        space: a value written into the database by hand, or copied from another space, is no approval."""
+        return self._keyed("approval", self.sid, content_digest(blueprint), PLANNED_DIGEST)
 
     def _kept(self, blueprint: dict) -> bool:
         """This very plan was approved at this price before a restart. A changed answer or price needs a new approval."""
@@ -177,14 +180,14 @@ class Space(DiscoveryRuntime):
 
 
 class Spaces:
-    def __init__(self, store: Store, send):
-        self.store, self._send = store, send
+    def __init__(self, store: Store, send, keyed):
+        self.store, self._send, self._keyed = store, send, keyed
         self._open: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, sid: str) -> Space:
         with self._lock:
-            space = self._open.pop(sid, None) or Space(self.store, sid, self._send)
+            space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed)
             self._open[sid] = space
             for old in list(self._open)[:-MAX_RUNTIMES]:
                 if not self._open[old].busy.locked():
@@ -217,6 +220,13 @@ class Tries:
                 self._seen.popitem(last=False)
 
 
+def _cut(conn) -> None:
+    try:
+        conn.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # already closed
+
+
 class Refused(Exception):
     def __init__(self, status: int, code: str, retry_after: int = 0):
         super().__init__(code)
@@ -245,7 +255,7 @@ class App:
         self.store, self.static = store, Path(static).resolve()
         if not (self.static / "demo" / "index.html").is_file():
             raise StudioConfigError("DEMO_STATIC has no demo page: build the screens first")
-        self.spaces, self.tries, self._clock = Spaces(store, send), Tries(clock), clock
+        self.spaces, self.tries, self._clock = Spaces(store, send, self._keyed), Tries(clock), clock
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp = page_policy()
@@ -310,20 +320,34 @@ class App:
 
     # ----- request parts -----------------------------------------------------------------------------------------
     @staticmethod
-    def _body(env) -> bytes:
+    def _body(env, most: int = MAX_BODY_BYTES) -> bytes:
         length = (env.get("CONTENT_LENGTH") or "").strip()
-        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
+        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > most:
             raise Refused(413, "invalid_request")
-        return env["wsgi.input"].read(int(length))
+        conn = env.get("gunicorn.socket")  # no server setting ends a thread that waits for a body, so the connection is cut
+        cut = threading.Timer(BODY_SECONDS, _cut, (conn,)) if conn is not None else None
+        if cut:
+            cut.daemon = True
+            cut.start()
+        try:
+            raw = env["wsgi.input"].read(int(length))
+        except OSError:
+            raise Refused(400, "invalid_request") from None
+        finally:
+            if cut:
+                cut.cancel()
+        if len(raw) != int(length):
+            raise Refused(400, "invalid_request")
+        return raw
 
     def _keyed(self, *parts: str) -> str:
         return hmac.new(self._secret, "\0".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def _object(self, env) -> dict:
+    def _object(self, env, most: int = OBJECT_BYTES) -> dict:
         if (env.get("CONTENT_TYPE") or "").split(";")[0].strip().lower() != "application/json":
             raise Refused(400, "invalid_request")
         try:
-            body = json.loads(self._body(env))
+            body = json.loads(self._body(env, most))
         except (ValueError, RecursionError):
             body = None
         if type(body) is not dict:
@@ -354,7 +378,7 @@ class App:
     # ----- routes ------------------------------------------------------------------------------------------------
     def _sign_in(self, env) -> tuple:
         source = self._source(env)
-        given = self._object(env).get("passcode")
+        given = self._object(env, SIGN_IN_BYTES).get("passcode")
         good = type(given) is str and len(given) <= 200 and hmac.compare_digest(
             hashlib.sha256(given.strip().encode("utf-8", "surrogatepass")).digest(), self._passcode)
         if not good:  # only a wrong passcode is ever refused for earlier wrong ones: nobody can lock the judges out

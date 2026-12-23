@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import threading
 from types import SimpleNamespace as NS
 
@@ -492,3 +493,74 @@ def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path
     monkeypatch.setenv("DEMO_SECRET", "short")
     with pytest.raises(StudioConfigError, match="DEMO_SECRET"):
         online.create_app()
+
+
+def test_one_visitor_cannot_use_up_the_days_ai_budget(make):
+    """M1: a space, and all spaces of one address together, may use only a part of the day."""
+    app = make(Provider())
+    lim, store = app.store.limits, app.store
+    assert lim.space_micro_usd * 4 <= lim.source_micro_usd and lim.source_micro_usd * 3 <= lim.day_micro_usd
+    mine = [Browser(app).sign_in() for _ in range(12)]
+    other = Browser(app, ip="203.0.113.10").sign_in()
+    sid = lambda b: store.space_of(b.cookie.split("=")[1])  # noqa: E731
+    held = 0
+    for b in mine:
+        try:
+            store.hold(sid(b), 200_000)
+            held += 1
+        except online.SpendRefused:
+            pass
+    assert held * 200_000 <= lim.source_micro_usd
+    store.hold(sid(other), 200_000)
+
+
+@pytest.mark.parametrize("fact", [("q_discount_threshold", "7.5", "Discounts above 7.5 percent need approval"),
+                                  ("q_sales_order_threshold", "75000.5", "Orders above 75,000.50 need my approval")])
+def test_a_limit_with_decimals_goes_to_a_person_and_the_plan_can_still_be_approved(make, monkeypatch, fact):
+    """M2: a float in the plan stopped the review, the decision and Try your plan."""
+    monkeypatch.setattr(sys.modules[__name__], "FACTS", [*FACTS[:3], fact])
+    b = Browser(make(Provider())).sign_in()
+    b.say(f"We're Al Noor Trading in Dubai with 2 branches. {fact[2]}.")
+    b.say("yes")
+    reply = b.say("usual settings")
+    assert "Your plan is ready" in reply
+    assert b.approve().status == 200
+    rows = {r["id"]: r for r in b.call("GET", "/v1/discovery/draft").json["origins"]}
+    assert rows[fact[0]]["status"] == "held" and rows[fact[0]]["quote"] == fact[2]
+
+
+def test_an_approval_written_into_the_database_by_hand_does_not_count(make):
+    """M3: the stored approval is a keyed digest of this space, this plan and this price."""
+    app = make(Provider())
+    b, other = Browser(app).sign_in(), Browser(app).sign_in()
+    b.to_plan()
+    other.to_plan()
+    assert b.approve().status == 200
+    sids = [app.store.space_of(x.cookie.split("=")[1]) for x in (b, other)]
+    mark = app.store.load(sids[0])[0]["approved"]
+    plan = other.call("GET", "/v1/discovery/draft").json["blueprint"]
+    for forged in (mark, online.content_digest(plan), f"{online.content_digest(plan)}.{online.PLANNED_DIGEST}", "\ud800"):
+        saved, stamp = app.store.load(sids[1])
+        app.store.save(sids[1], {**saved, "approved": forged}, stamp)
+        other.app = make(Provider())
+        assert other.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
+def test_a_stalled_request_body_is_cut_off(make, monkeypatch):
+    """M4: a visitor who sends half a body holds one thread for seconds, not for ever."""
+    monkeypatch.setattr(online, "BODY_SECONDS", 0.05)
+    cut = threading.Event()
+
+    class Stalled:
+        def read(self, _n):
+            assert cut.wait(5)
+            return b"{"
+    r = Browser(make()).call("POST", "/v1/demo/sign-in", b"", CONTENT_LENGTH="500",
+                             **{"wsgi.input": Stalled(), "gunicorn.socket": NS(shutdown=lambda _how: cut.set())})
+    assert r.status == 400 and r.json == {"error": {"code": "invalid_request"}}
+
+
+def test_a_body_larger_than_its_route_needs_is_refused_unread(make):
+    b = Browser(make()).sign_in()
+    for path, size in (("/v1/demo/sign-in", 2_000), ("/v1/discovery/decision", 20_000), ("/v1/discovery/try", 20_000)):
+        assert b.call("POST", path, b"", CONTENT_LENGTH=str(size), **{"wsgi.input": None}).status == 413

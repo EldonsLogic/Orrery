@@ -19,15 +19,15 @@ def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp
     s = Store(path)
     sid, token = s.open_space("a")
     s.save(sid, {"a": "دبي"}, "stamp")
-    s.hold(sid, 400_000)
+    s.hold(sid, 200_000)
     s.close()
     assert token.encode() not in (tmp_path / "d.sqlite").read_bytes()
     s = Store(path)
     assert s.space_of(token) == sid and s.load(sid) == ({"a": "دبي"}, "stamp")
     with pytest.raises(SpendRefused):  # a call that never reported back stays charged
-        s.hold(sid, 200_000)
+        s.hold(sid, 100_000)
     s.erase(sid)
-    assert s.load(sid) == (None, None) and s.spent(sid) == 400_000
+    assert s.load(sid) == (None, None) and s.spent(sid) == 200_000
 
 
 @pytest.mark.parametrize("limits", [Limits(day_micro_usd=100), Limits(total_micro_usd=100), Limits(space_micro_usd=100)])

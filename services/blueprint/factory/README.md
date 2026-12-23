@@ -10,7 +10,7 @@ out = Drafter(port, principal, sandbox_root, owner, audit, source).draft(record_
 ```
 `source` is the host's [component_request](../component_request/README.md) store (BPL-016), which holds the seal key and does not start with a weak one (under 32 bytes). The host wires it, like the model port and the verified principal. The call names a record id and nothing else: no need, title, description or approval can be passed in. Rule: Q-424 and [ADR-0065](../../../docs/decisions/ADR-0065-ai-drafted-components-enter-factory-as-drafts.md) (Proposed).
 
-Order: platform staff check, read and verify the record, build the request from it, content checks, one model call, draft checks, static sandbox check, `pending` audit record, **read and verify the record again**, move into place, final `drafted` audit record. Every refusal below comes before the model call; the second read refuses with the same codes and removes the draft.
+Order: platform staff check, read and verify the record, build the request from it, content checks, one model call, draft checks, static sandbox check, `pending` audit record, **read and verify the record again**, move into place, final `drafted` audit record. Except `record_changed_while_drafting`, every refusal below comes before the model call; the second read refuses with the same codes and removes the draft.
 
 | Code | Reason | Cause |
 |---|---|---|
@@ -24,7 +24,7 @@ Order: platform staff check, read and verify the record, build the request from 
 | `FDR-018` | `record_changed_while_drafting` | Still valid, but another version than the one the model was asked about |
 | `FDR-019` | `library_covers_the_need` | Superseded: a component in `components/` or `services/blueprint/library/`, at any level, already provides the need. `hits` names it |
 | `FDR-020` | `record_malformed`, `record_unreadable`, `not_the_request_store` | The record or the store cannot be trusted or read |
-| `FDR-020` | `library_unreadable` | A library folder is missing, empty or not readable, or a file in it is broken |
+| `FDR-020` | `library_unreadable` | A library folder is missing, empty, not readable or holds a linked folder, or a file in it is broken |
 
 Codes `FDR-001` to `FDR-015` (content, model, draft, sandbox and staff checks) are listed in `drafting.py` and explained in ADR-0065. Codes are stable: add at the end.
 

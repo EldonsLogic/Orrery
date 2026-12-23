@@ -90,3 +90,11 @@ A second independent read of the risky parts by claude-opus-5-6 at ddb6f52b2 ask
 ### Open after this round
 - A review of this round by a different model, and the line-by-line human review.
 - Later slices, not in this PR: name and description taken from the approved record in code; two approvers and who may promote; the word checks before approval; a `withdraw` step for an approved request; a sealed, append-only audit store; the drafter's audit naming a folder it could not remove.
+
+## Findings of the review of 5737a3e71 (2026-12-24)
+Review by claude-sonnet-5-6: two findings and text nits, no way past the approval gate. Fixed by claude-sonnet-5-6.
+- **F1.** `tests.yml` runs the `codegen` guard test on every workflow run. Before, only a change that selected the blueprint suite ran it. Proof: an import added in `services/control-plane` fails the step's command; removed again. The test reads static imports and names that start `factory.codegen`; a relative or built-up `import_module` name is not seen.
+- **F2.** A library folder that holds a linked folder is refused (`FDR-020` `library_unreadable`). Both new cases drafted the need before the fix. No link is in `components/` or `services/blueprint/library/`.
+- **N1.** `factory/README.md` names the one refusal that comes after the model call.
+- **Checks.** `services/blueprint/tests` 4686 passed, `services/discovery/gap_analysis/tests` 173 passed, the four tests that read `tests.yml` 85 passed and 14 skipped; `check_docs`, `check_repo_hygiene`, `check_plan_independence`, `scan_secrets` OK. Not run: CI, `finish_session.py` (it needs an open PR).
+- **Open.** A different-model read of this delta and the line-by-line human review.

@@ -171,7 +171,8 @@ class Promoter:
             if not isinstance(d, dict) or d.get("type") != "factory.draft" or d.get("status") != "draft" \
                     or d.get("outcome") != "drafted" or not isinstance(d.get("draft_dir"), str) \
                     or Path(d["draft_dir"]).name != name or not _norm(d.get("requester")) \
-                    or not all(isinstance(d.get(k), str) for k in ("manifest_sha256", "files_sha256")):
+                    or not all(isinstance(d.get(k), str) for k in ("manifest_sha256", "files_sha256", "record_id")) \
+                    or not isinstance(d.get("approved_record"), dict) or d["approved_record"].get("id") != d["record_id"]:
                 raise Refused(NOT_FOUND, "no_drafted_record")
             rec.update(record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
                        request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],

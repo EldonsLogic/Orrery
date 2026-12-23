@@ -138,6 +138,26 @@ def test_unknown_or_malformed_review_is_refused(made, tmp_path, review):
     assert out.code in (P.INVALID, P.NOT_FOUND) and nothing_promoted(tmp_path) and len(audit) == 1
 
 
+@pytest.mark.parametrize("change", [
+    {"approved_record": "drop"}, {"approved_record": None}, {"approved_record": {}}, {"approved_record": T.CR.RID},
+    {"approved_record": {"id": "CR-0000000000000000"}}, {"record_id": "CR-0000000000000000"}, {"record_id": "drop"},
+    {"record_id": None}, {"record_id": None, "approved_record": {"id": None}},
+    {"record_id": "drop", "approved_record": "drop"}],
+    ids=["no-approval", "null-approval", "empty-approval", "text-approval", "approval-of-another-record",
+         "another-record-id", "no-record-id", "null-record-id", "both-null", "neither"])
+def test_promotion_refused_when_the_draft_names_no_matching_approval(made, tmp_path, change):
+    """The trusted record and `draft.json` agree, so nothing but the missing or foreign approval can refuse it."""
+    d, review, promoter = made
+    rec = json.loads((d / "draft.json").read_text(encoding="utf-8"))
+    rec = {k: v for k, v in dict(rec, **change).items() if v != "drop"}
+    (d / "draft.json").write_text(json.dumps(rec), encoding="utf-8")
+    p, audit = promoter()
+    p.drafted = lambda name: copy.deepcopy(rec)
+    out = p.promote(review, LATER)
+    assert (out.status, out.code, out.reason) == ("refused", "PRM-004", "no_drafted_record")
+    assert nothing_promoted(tmp_path) and [(r["code"], r["promoted"]) for r in audit] == [("PRM-004", False)]
+
+
 def test_promotion_succeeds_and_is_audited(made, tmp_path):
     d, review, promoter = made
     p, audit = promoter()

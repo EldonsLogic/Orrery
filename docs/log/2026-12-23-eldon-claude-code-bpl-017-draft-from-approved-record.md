@@ -69,3 +69,6 @@ Independent review by claude-sonnet-5-6 at 5f364a3a1: FIX NEEDED (2 Medium, 4 Lo
 - Closed above: the empty master key and the two stale texts listed under Open and Next step.
 - **Founder decision (review M2):** should BPL-016 run the drafter's word lists before approval, so a human is not asked to approve what cannot be drafted?
 - `component_request/README.md` does not state the 32-byte rule (outside this task's paths).
+
+## Last points after the round 2 review (2026-12-23)
+Round 2 by claude-sonnet-5-6 at a3f80174c: APPROVE with two Lows, both closed here by claude-opus-5-6. Promotion refuses a draft record that names no approval, or the approval of another record (`PRM-004`): 10 cases promoted the draft before the change and are refused after it, and removing any of the three new conditions fails a test. `factory/README.md` lists every check `codegen` lacks, and `component_request/README.md` states the 32-byte key rule. Main had not moved. `services/blueprint/tests` 4640 passed, `services/discovery/gap_analysis/tests` 173 passed; `check_docs`, `check_repo_hygiene`, `check_plan_independence`, `scan_secrets` OK. Promotion trusts the audit record for the approval and does not read the BPL-016 store again. Not run: `finish_session.py` (it needs an open PR), CI. The row stays `doing`.

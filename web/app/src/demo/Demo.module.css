@@ -12,6 +12,11 @@
   border-block-end: var(--border-width) solid var(--color-border);
   color: var(--color-text-muted);
   font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .notice {
+  line-height: var(--text-small-line-ar);
 }
 
 .notice p {
@@ -20,6 +25,11 @@
 
 .words {
   flex: 1 1 20rem;
+}
+
+/* Focus that comes back up the page stops clear of the fixed top bar. */
+.notice :is(a, button) {
+  scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
 }
 
 .notice a {
@@ -31,6 +41,23 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
+}
+
+/* Phones: help and Start again share a row, so the page below starts higher. */
+@media (max-width: 47.9375rem) {
+  .notice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .words {
+    display: contents;
+  }
+
+  .words p:first-child,
+  .actions {
+    grid-column: 1 / -1;
+  }
 }
 
 .loading {

@@ -452,6 +452,8 @@
   line-height: var(--text-label-line);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--motion-ease);
+  /* A prompt that takes focus scrolls clear of the docked message box, which is about this tall with its mode line. */
+  scroll-margin-block-end: calc(var(--control-lg) * 4);
 }
 
 .prompt:hover {
@@ -478,6 +480,14 @@
   inset-inline: 0;
   inset-block: var(--space-3) 0;
   background: var(--color-background);
+}
+
+/* On a short screen (a small window, or 200% zoom) the message box would hide half of what there is to read, so it waits
+   at the end of the page. Relative, so the page colour painted behind it stays behind it. */
+@media (max-height: 30rem), (max-width: 47.9375rem) and (max-height: 36rem) {
+  .dock {
+    position: relative;
+  }
 }
 
 .composer {
@@ -687,6 +697,12 @@
   .activity,
   .error {
     margin-inline-start: 0;
+  }
+
+  /* The greeting starts at the top, so the message box stays clear of its prompts whatever is shown above the chat. */
+  .empty {
+    margin-block: 0 auto;
+    padding-block-start: var(--space-2);
   }
 
   .keyHint {

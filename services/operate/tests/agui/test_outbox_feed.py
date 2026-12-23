@@ -3,10 +3,11 @@ import pytest
 
 from agui import Principal, handle_updates_request
 from agui import cursor as cursors
+from agui.audit import Auditor
 from agui.outbox import ENTITIES, OutboxNotificationFeed, Target
 from evstream import Context, MemoryStore, build_event
 
-from conftest import HOST, make  # noqa: F401  (make is a fixture)
+from conftest import HOST, FakeRuntime, make  # noqa: F401  (make is a fixture)
 from test_updates import KEY, cfg_for, collect, notes, updates
 
 SALES = Principal("t_acme", "u_1", ("sales",), "s1")
@@ -177,6 +178,120 @@ def test_scan_is_bounded_and_reports_how_far_it_got():
     assert items == [] and scanned == 21
     items, scanned = feed.read_page(SALES, ALL, str(scanned), 5)
     assert [n.seq for n in items] == [26] and scanned == 26
+
+
+# -- the first backlog and the stream's own audit events ---------------------------------------------------------
+def audit(store, n):
+    """What the real auditor writes for `n` connections of one user."""
+    auditor = Auditor(store, FakeRuntime())
+    for i in range(n):
+        assert auditor.run_event(SALES, f"r{i}", "started") and auditor.run_event(SALES, f"r{i}", "completed")
+
+
+def others(store, n):
+    """Events that are not notifications and that another service wrote."""
+    ctx = Context(tenant_id="t_acme", actor_kind="system", actor_id="x", service="operate", correlation_id="c1")
+    for _ in range(n):
+        store.append(build_event(ctx, "permission.denied", {"action": "a", "resource": "r", "reason_code": "x"}))
+
+
+def test_own_audit_events_do_not_use_up_the_first_backlog_window():
+    store = MemoryStore()
+    emit(store, "card", rid="1")
+    audit(store, 15)
+    noise(store, 5)
+    items, scanned = feed_for(store, window=5, page=3).read_page(SALES, ALL, None, 10)
+    assert [n.ref_id for n in items] == ["card_1"] and scanned == 36
+    assert [e["sequence"] for e in store.read("t_acme", limit=100)] == list(range(1, 37))  # the trail is whole
+
+
+def test_events_of_other_services_still_count_against_the_window():
+    store = MemoryStore()
+    emit(store, "card", rid="1")
+    others(store, 4)
+    audit(store, 10)
+    assert [n.ref_id for n in feed_for(store, window=5, page=3).read(SALES, ALL, None, 10)] == ["card_1"]
+    others(store, 1)
+    assert feed_for(store, window=5, page=3).read(SALES, ALL, None, 10) == []
+
+
+def test_a_record_event_is_never_left_out_for_coming_from_the_stream_service():
+    store = MemoryStore()
+    ctx = Context(tenant_id="t_acme", actor_kind="user", actor_id="u_9", service="operate.agui", correlation_id="c1")
+    store.append(build_event(ctx, "card.updated", {}, subject={"entity": "card", "id": "1"}))
+    assert [n.ref_id for n in feed_for(store).read(SALES, ALL, None, 10)] == ["card_1"]
+
+
+def test_a_page_larger_than_the_store_read_cap_does_not_skip_the_newest_events():
+    store = MemoryStore()
+    audit(store, 600)
+    emit(store, "card")
+    feed = feed_for(store, window=2000, page=5000)
+    assert [n.ref_id for n in feed.read(SALES, ALL, None, 10)] == ["card_1"]
+
+
+@pytest.mark.parametrize("kw,look_back", [(dict(max_look_back=23), 23), (dict(), 50), (dict(max_look_back=1), 5)])
+def test_the_look_back_is_hard_bounded(kw, look_back):
+    store = MemoryStore()
+    audit(store, 100)
+
+    class Counting:
+        seen = []
+
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            events = store.read(tenant_id, after_sequence, limit)
+            self.seen += [e["sequence"] for e in events]
+            return events
+
+        def last_sequence(self, tenant_id):
+            return store.last_sequence(tenant_id)
+
+    assert feed_for(Counting(), window=5, page=4, **kw).read_page(SALES, ALL, None, 10) == ([], 200)
+    assert sorted(Counting.seen) == list(range(201 - look_back, 201))
+
+
+def test_a_gap_in_the_sequences_neither_repeats_nor_skips_an_item():
+    store = MemoryStore()
+    for i in range(1, 11):
+        emit(store, "card", rid=str(i))
+    rows = [e for e in store.read("t_acme") if e["sequence"] not in (5, 6)]
+
+    class Gappy:
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            return [e for e in rows if e["sequence"] > after_sequence][:limit]
+
+        def last_sequence(self, tenant_id):
+            return 10
+
+    items, scanned = feed_for(Gappy(), window=20, page=3).read_page(SALES, ALL, None, 20)
+    assert [n.seq for n in items] == [1, 2, 3, 4, 7, 8, 9, 10] and scanned == 10
+
+
+def test_an_unreadable_event_is_counted_not_taken_for_an_audit_event():
+    store = MemoryStore()
+    emit(store, "card")
+
+    class Broken:
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            return ["junk", {"tenant_id": "t_acme", "source": "operate.agui"}]
+
+        def last_sequence(self, tenant_id):
+            return 2
+
+    feed = feed_for(Broken())
+    assert feed.read(SALES, ALL, None, 10) == [] and feed.resolve_failure_count == 2  # both lost, both counted
+
+
+def test_a_failing_store_read_on_the_first_backlog_is_not_swallowed():
+    class Down:
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            raise RuntimeError("store down")
+
+        def last_sequence(self, tenant_id):
+            return 9
+
+    with pytest.raises(RuntimeError):
+        feed_for(Down()).read_page(SALES, ALL, None, 10)
 
 
 # -- through the stream -----------------------------------------------------------------------------------------

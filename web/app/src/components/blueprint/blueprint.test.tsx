@@ -204,6 +204,10 @@ describe('a plan from the interview', () => {
     expect(messages.en.blueprint.intro + messages.en.blueprint.introDraft).not.toMatch(/is set up/i);
     expect(messages.ar.blueprint.intro + messages.ar.blueprint.introDraft).not.toContain('تُعدّ أعمالك');
   });
+  // A field's name may be feminine or masculine, so the Arabic condition has no verb that must agree with it.
+  it('puts no agreeing verb before a field name in Arabic', () => {
+    expect(Object.values(messages.ar.blueprint.guard).join(' ')).not.toMatch(/يكون/);
+  });
   it.each(['en', 'ar'] as const)('joins the conditions of a step into one sentence (%s)', (locale) => {
     const two = structuredClone(fixtureBlueprint);
     const step = two.workflows!.flatMap((w) => w.transitions).find((x) => x.guards?.length)!;
@@ -213,7 +217,7 @@ describe('a plan from the interview', () => {
         <BlueprintDocument view={buildBlueprintView(two, { roleIds: ['owner'] }, locale)} locale={locale} />
       </NextIntlClientProvider>,
     );
-    const lead = locale === 'en' ? 'Only when' : 'فقط عندما';
+    const lead = locale === 'en' ? 'Only when' : 'فقط في هذه الحالة';
     const lines = [...out.matchAll(/<div class="[^"]*">([^<]*)<\/div>/g)].map((m) => m[1]!).filter((l) => l.startsWith(lead));
     const joined = lines.find((l) => l.includes(locale === 'en' ? ' and ' : ' و'))!;
     expect(joined).toBeDefined();

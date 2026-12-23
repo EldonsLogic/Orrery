@@ -1011,23 +1011,23 @@
       "list": "خطوات {name}",
       "line": "{action}: من {from} إلى {to}",
       "by": "ينفّذه: {who}",
-      "when": "فقط عندما {conditions}.",
+      "when": "فقط في هذه الحالة: {conditions}.",
       "legend": "في الرسم للخطوة الأولى إطار بلون التمييز ولكل خطوة أخيرة إطار سميك. الأرقام تطابق القائمة."
     },
     "flow": {
       "approval": "يحتاج اعتماداً ({name}) من: {approver}."
     },
     "guard": {
-      "eq": "يكون {field} يساوي {value}",
-      "neq": "لا يكون {field} مساوياً لـ {value}",
-      "gt": "يكون {field} أكبر من {value}",
-      "gte": "يكون {field} {value} أو أكثر",
-      "lt": "يكون {field} أقل من {value}",
-      "lte": "يكون {field} {value} أو أقل",
-      "in": "يكون {field} أحد: {value}",
-      "not_in": "لا يكون {field} أياً من: {value}",
-      "is_set": "يكون {field} محدداً",
-      "is_not_set": "يكون {field} غير محدد"
+      "eq": "قيمة {field} تساوي {value}",
+      "neq": "قيمة {field} لا تساوي {value}",
+      "gt": "{field} أكبر من {value}",
+      "gte": "{field} {value} أو أكثر",
+      "lt": "{field} أقل من {value}",
+      "lte": "{field} {value} أو أقل",
+      "in": "قيمة {field} إحدى: {value}",
+      "not_in": "قيمة {field} ليست إحدى: {value}",
+      "is_set": "تم تحديد {field}",
+      "is_not_set": "لم يتم تحديد {field}"
     },
     "fieldType": {
       "string": "نص قصير",

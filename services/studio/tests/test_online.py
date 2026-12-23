@@ -49,7 +49,7 @@ class Provider:
 @pytest.fixture()
 def static(tmp_path):
     root = tmp_path / "out"
-    for page in ("demo", "chat", "blueprint", "approval", "payroll"):
+    for page in ("demo", "chat", "blueprint", "approval", "login"):
         (root / page).mkdir(parents=True)
         (root / page / "index.html").write_text(page)
     (root / "_next" / "static").mkdir(parents=True)
@@ -141,7 +141,7 @@ def test_nothing_is_served_without_signing_in(make):
     b = Browser(make(Provider()))
     assert b.call("GET", "/v1/demo/session").json == {"signedIn": False}
     for method, path in (("GET", "/v1/discovery/draft"), ("GET", "/v1/discovery/review"), ("GET", "/v1/demo/phone"),
-                         ("GET", "/v1/demo/conversation"),
+                         ("GET", "/v1/demo/conversation"), ("GET", "/v1/demo/next"), ("GET", "/v1/demo/practice"),
                          ("POST", "/v1/demo/restart"), ("POST", "/v1/discovery/decision"), ("POST", "/v1/agent/stream")):
         assert b.call(method, path, {} if method == "POST" else None).status == 401, path
     b.cookie = f"{online.COOKIE}={'x' * 43}"
@@ -571,13 +571,14 @@ def test_other_origins_and_hosts_are_refused(make):
 
 
 def test_only_the_demo_pages_are_served(make):
+    """Which pages these are: test_online_pages.py."""
     b = Browser(make())
-    for page in online.PAGES:
+    for page in ("demo", "chat", "blueprint", "approval"):
         r = b.call("GET", f"/{page}/")
         assert r.status == 200 and r.raw == page.encode() and "default-src 'self'" in r.headers["Content-Security-Policy"]
     assert b.call("GET", "/_next/static/a.js").status == 200
     assert b.call("GET", "/chat").headers["Location"] == "/chat/"
-    for path in ("/", "/payroll/", "/secret.txt", "/login/", "/demo/../payroll/", "/demo/../../outside.txt", "//evil.test/"):
+    for path in ("/", "/secret.txt", "/login/", "/demo/../login/", "/demo/../../outside.txt", "//evil.test/"):
         r = b.call("GET", path)
         assert (r.status, r.headers.get("Location")) == (302, "/demo/"), path
     for path in ("/_next/../secret.txt", "/_next/../../outside.txt", "/_next/none.js"):

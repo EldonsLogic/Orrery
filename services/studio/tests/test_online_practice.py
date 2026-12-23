@@ -1,0 +1,357 @@
+"""WEB-062, ADR-0141 item 7: the practice company of the online judge demo. Each rule has a test that fails without it."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+
+from services.datasets.plan_month import sample_month
+from services.studio import online, online_practice
+from services.studio.online_store import DAY, Limits, Store
+from services.studio.practice import PracticeError, practise
+from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
+
+PATH = "/v1/demo/practice"
+
+
+@pytest.fixture()
+def built(monkeypatch):
+    """Counts the builds and puts a quick answer in the place of the real one."""
+    plans = []
+
+    def quick(plan, month):
+        plans.append(plan["company"]["legalName"]["en"])
+        return answer(plan, n=len(plans))
+    monkeypatch.setattr(online_practice, "practise", quick)
+    return plans
+
+
+def answer(plan, **more):
+    return {"planDigest": online.content_digest(plan), **more}
+
+
+def approved(app, **who):
+    b = Browser(app, **who).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    return b
+
+
+def sid(b):
+    return b.app._sid({"HTTP_COOKIE": b.cookie})
+
+
+def stored(b):
+    return b.app.store._db.execute("SELECT practice, practice_seal FROM spaces WHERE id = ?", (sid(b),)).fetchone()
+
+
+def refused(r, status, code):
+    said = r.json["error"]
+    return (r.status, said["code"]) == (status, code) and all(said["message"][lang] for lang in ("en", "ar"))
+
+
+def test_the_answer_is_the_practice_company_of_the_approved_plan(make):
+    b = approved(make(Provider()))
+    plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    r = b.call("GET", PATH)
+    assert r.status == 200 and r.json == practise(plan, sample_month(plan))
+    assert r.json["realSystemBuilt"] is False and r.json["build"]["stepCount"] == 86
+    assert r.headers["Cache-Control"] == "no-store"
+
+
+# ---- who may ask
+def test_it_needs_a_session_our_origin_and_our_host(make, built):
+    app = make(Provider())
+    b = approved(app)
+    assert Browser(app).call("GET", PATH).status == 401
+    assert b.call("GET", PATH, HTTP_ORIGIN="https://evil.test").status == 403
+    assert b.call("GET", PATH, HTTP_SEC_FETCH_SITE="cross-site").status == 403
+    assert b.call("GET", PATH, HTTP_HOST="evil.test").status == 421
+    assert b.call("POST", PATH, {}).status == 404
+    assert built == []
+    assert b.call("GET", PATH, HTTP_ORIGIN=ORIGIN).status == 200
+
+
+def test_it_opens_only_for_the_plan_this_judge_approved(make, built):
+    b = Browser(make(Provider())).sign_in()
+    assert refused(b.call("GET", PATH), 409, "not_approved")  # no plan
+    b.to_plan()
+    assert refused(b.call("GET", PATH), 409, "not_approved")  # a plan, no decision
+    assert built == [] and b.approve().status == 200
+    assert b.call("GET", PATH).status == 200
+    b.answers()["q_branches"]["values"] = {"branches": 3}  # another answer makes another plan
+    assert refused(b.call("GET", PATH), 409, "not_approved")
+    assert len(built) == 1
+
+
+@pytest.mark.parametrize("decision", ["reject", "request_changes"])
+def test_a_plan_that_was_sent_back_makes_no_practice_company(make, built, decision):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve(decision=decision).status == 200
+    for _ in range(2):
+        assert refused(b.call("GET", PATH), 409, "not_approved")
+        b.app = make(Provider())  # nor after a restart
+    assert built == []
+
+
+def test_only_the_services_own_plan_counts_and_nothing_the_browser_sends(make, built):
+    b = approved(make(Provider()))
+    plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    plan["company"]["legalName"]["en"] = "Sent by the browser"
+    r = b.call("GET", PATH, {"blueprint": plan, "month": {}, "planDigest": "x"}, QUERY_STRING="plan=1&planDigest=x")
+    assert r.json["planDigest"] == b.call("GET", "/v1/discovery/review").json["view"]["blueprintDigest"]
+    assert built == ["Al Noor Trading"]
+
+
+def test_an_answer_about_another_plan_is_not_shown_or_stored(make, monkeypatch):
+    b = approved(make(Provider()))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: {"planDigest": "0" * 64})
+    assert b.call("GET", PATH).status == 500 and stored(b) == (None, None)
+
+
+# ---- one answer per space and plan
+def test_it_is_built_once_and_again_only_for_a_new_approval(make, built):
+    b = approved(make(Provider()))
+    first = b.call("GET", PATH).raw
+    assert b.call("GET", PATH).raw == first
+    b.app.store.close()
+    b.app = make(Provider())
+    assert b.call("GET", PATH).raw == first and len(built) == 1  # also after a restart
+    b.answers()["q_branches"]["values"] = {"branches": 3}
+    assert b.approve().status == 200
+    second = b.call("GET", PATH)
+    assert second.status == 200 and second.raw != first and len(built) == 2
+    assert b.call("GET", PATH).raw == second.raw and len(built) == 2
+
+
+def test_new_code_makes_a_new_answer(make, built, monkeypatch):
+    b = approved(make(Provider()))
+    b.call("GET", PATH)
+    monkeypatch.setattr(online_practice, "CODE", "another version")
+    assert b.call("GET", PATH).json["n"] == 2
+
+
+def test_nothing_of_one_space_is_visible_in_another(make, built, monkeypatch):
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    plans = []
+    for x in (a, b):
+        x.to_plan()
+        space = app.spaces.get(sid(x))
+        space._stamps = {k: "2026-12-24T00:00:00Z" for k in space._stamps}  # two judges in the same second
+        assert x.approve().status == 200
+        plans.append(space.approved_plan())
+    assert plans[0] == plans[1]
+    assert a.call("GET", PATH).json["n"] == 1
+    assert b.call("GET", PATH).json["n"] == 2  # the very same plan, and still an answer of its own
+    app.store._db.execute("UPDATE spaces SET practice = ?, practice_seal = ? WHERE id = ?", (*stored(a), sid(b)))
+    assert b.call("GET", PATH).json["n"] == 3  # an answer copied from another space is none
+
+
+def test_an_answer_changed_in_the_database_is_not_shown(make, built):
+    b = approved(make(Provider()))
+    b.call("GET", PATH)
+    for text, seal in (('{"n": "forged"}', stored(b)[1]), ('{"n": "forged"}', "0" * 64), ("[1", None), ("", "")):
+        b.app.store._db.execute("UPDATE spaces SET practice = ?, practice_seal = ? WHERE id = ?", (text, seal, sid(b)))
+        r = b.call("GET", PATH)
+        assert r.status == 200 and "forged" not in r.raw.decode()
+
+
+# ---- how long it is kept
+def test_start_again_deletes_it(make, built):
+    b = approved(make(Provider()))
+    b.call("GET", PATH)
+    assert stored(b)[0]
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    assert stored(b) == (None, None)
+    assert refused(b.call("GET", PATH), 409, "not_approved")
+
+
+def test_it_is_deleted_with_the_space_after_30_days(make, built):
+    b = approved(make(Provider()))
+    b.call("GET", PATH)
+    store, now = b.app.store, time.time()
+    store._clock = lambda: now + store.limits.keep_days * DAY + 1
+    b.app._purged = 0
+    assert b.call("GET", PATH).status == 401
+    assert store._db.execute("SELECT COUNT(*) FROM spaces").fetchone() == (0,)
+    assert not [t for (t,) in store._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'") if "practice" in t]
+
+
+def test_a_build_that_ends_after_start_again_leaves_nothing_behind(make, monkeypatch):
+    b = approved(make(Provider()))
+    old = b.app.spaces.get(sid(b))
+    plan = old.approved_plan()
+
+    def late(plan, month):
+        b.app.spaces.drop(old.sid, erase=True)
+        return answer(plan, n=1)
+    monkeypatch.setattr(online_practice, "practise", late)
+    old.make_practice(plan)
+    assert stored(b) == (None, None)
+
+
+# ---- load
+class Slow:
+    """Holds every build open until `go`, and counts how many run at the same time."""
+
+    def __init__(self, monkeypatch):
+        self.go, self.inside, self.now, self.most = threading.Event(), threading.Semaphore(0), 0, 0
+        monkeypatch.setattr(online_practice, "practise", self)
+
+    def __call__(self, plan, month):
+        self.now += 1
+        self.most = max(self.most, self.now)
+        self.inside.release()
+        assert self.go.wait(20)
+        self.now -= 1
+        return answer(plan)
+
+
+def ask_together(browsers):
+    got = [None] * len(browsers)
+
+    def ask(i):
+        got[i] = browsers[i].call("GET", PATH)
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(browsers))]
+    for t in threads:
+        t.start()
+    return threads, got
+
+
+def until(true):
+    end = time.monotonic() + 10
+    while not true() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert true()
+
+
+def test_one_build_runs_a_few_wait_and_the_rest_hear_try_again(make, monkeypatch):
+    app = make(Provider())
+    line = 1 + online_practice.WAITING
+    judges = [approved(app, ip=f"203.0.113.{i + 1}") for i in range(line + 1)]
+    slow = Slow(monkeypatch)
+    threads, got = ask_together(judges[:line])
+    assert slow.inside.acquire(timeout=10)
+    until(lambda: sum(app.spaces.get(sid(j)).busy.locked() for j in judges) == line)
+    r = judges[-1].call("GET", PATH)
+    assert refused(r, 429, "busy") and int(r.headers["Retry-After"]) > 0
+    assert judges[-1].say("hello")  # everything else goes on
+    slow.go.set()
+    for t in threads:
+        t.join(20)
+    assert [r.status for r in got] == [200] * line and slow.most == 1
+    assert judges[-1].call("GET", PATH).status == 200
+
+
+def test_one_judge_holds_one_place_in_the_line(make, monkeypatch):
+    app = make(Provider())
+    b, other = approved(app), approved(app, ip="203.0.113.77")
+    slow = Slow(monkeypatch)
+    threads, got = ask_together([b])
+    assert slow.inside.acquire(timeout=10)
+    for _ in range(10):
+        assert refused(b.call("GET", PATH), 429, "busy")
+    assert b.call("POST", "/v1/demo/restart", {}).status == 429  # the space is not emptied under the build
+    more, theirs = ask_together([other])
+    until(lambda: app.spaces.get(sid(other)).busy.locked())
+    slow.go.set()
+    for t in (*threads, *more):
+        t.join(20)
+    assert got[0].status == theirs[0].status == 200
+
+
+def test_builds_count_as_messages_of_the_day(make, monkeypatch):
+    calls = []
+
+    def broken(plan, month):
+        calls.append(1)
+        raise KeyError("inside detail")
+    monkeypatch.setattr(online_practice, "practise", broken)
+    b = Browser(make(Provider(), Limits(messages_per_day=5))).sign_in()
+    b.to_plan()  # three messages
+    assert b.approve().status == 200
+    assert [b.call("GET", PATH).status for _ in range(4)] == [500, 500, 429, 429] and len(calls) == 2
+    assert refused(b.call("GET", PATH), 429, "daily_limit")
+
+
+def test_a_failed_build_gives_its_place_back(make, monkeypatch):
+    app = make(Provider())
+    b = approved(app)
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: 1 / 0)
+    for _ in range(online_practice.WAITING + 3):
+        assert b.call("GET", PATH).status == 500
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, n=1))
+    assert b.call("GET", PATH).json["n"] == 1
+
+
+# ---- what an error says
+def test_a_plan_that_cannot_be_built_gets_the_plain_answer_once(make, monkeypatch, capfd):
+    calls = []
+
+    def no(plan, month):
+        calls.append(1)
+        raise PracticeError("PRACTICE-PLAN", "tools: entity Al Noor Trading at /entities/3")
+    monkeypatch.setattr(online_practice, "practise", no)
+    b = approved(make(Provider()))
+    for _ in range(3):
+        r = b.call("GET", PATH)
+        assert refused(r, 409, "PRACTICE-PLAN") and r.json == PracticeError("PRACTICE-PLAN").body()
+    assert len(calls) == 1  # the same plan would be refused again
+    err = capfd.readouterr().err
+    assert "PRACTICE-PLAN" in err and "Al Noor" not in err and "entities" not in err
+
+
+@pytest.mark.parametrize("exc,status,code", [
+    (ValueError("approval rule 'x': the limit '75,000 Al Noor' is not a usable number"), 409, "PRACTICE-MONTH"),
+    (KeyError("services/datasets/data/ae.json"), 500, "internal_error")])
+def test_a_month_that_cannot_be_made_says_nothing_of_the_inside(make, monkeypatch, capfd, exc, status, code):
+    def fail(plan):
+        raise exc
+    monkeypatch.setattr(online_practice, "sample_month", fail)
+    b = approved(make(Provider()))
+    r = b.call("GET", PATH)
+    assert (r.status, r.json["error"]["code"]) == (status, code)
+    for text in (r.raw.decode(), capfd.readouterr().err):
+        assert "Al Noor" not in text and "usable" not in text and "datasets" not in text
+
+
+def test_the_engine_name_never_leaves(make, monkeypatch):
+    b = approved(make(Provider()))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, x="ERPNext"))
+    r = b.call("GET", PATH)
+    assert r.status == 500 and b"ERPNext" not in r.raw
+
+
+def test_an_answer_over_the_size_is_neither_sent_nor_stored(make, monkeypatch):
+    b = approved(make(Provider()))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, x="y" * online_practice.MOST))
+    assert refused(b.call("GET", PATH), 409, "PRACTICE-PLAN") and len(stored(b)[0]) < 1000
+
+
+def test_the_largest_plan_fits_well_within_the_size(make):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    b.answers()["q_branches"]["values"] = {"branches": 50}
+    assert b.approve().status == 200
+    r = b.call("GET", PATH)
+    assert r.status == 200 and r.json["build"]["stepCount"] == 182 and len(r.raw) * 2 < online_practice.MOST
+
+
+# ---- the way there
+def test_the_chat_offers_the_practice_company_only_when_its_page_is_open(make, monkeypatch):
+    b = approved(make(Provider()))
+    b.app._pages = (("chat",), ("demo",))
+    assert b.next() == ["try", "plan"]
+    b.app._pages = (("chat",), ("demo",), ("practice",))
+    assert b.next() == ["practice", "try", "plan"]
+
+
+def test_the_store_reads_back_what_it_kept_for_one_space():
+    s = Store(":memory:")
+    a, b = s.open_space("a")[0], s.open_space("b")[0]
+    s.keep_practice(a, "text", "seal")
+    assert s.practice(a) == ("text", "seal") and s.practice(b) == (None, None) and s.practice("nobody") == (None, None)

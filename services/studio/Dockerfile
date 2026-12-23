@@ -25,6 +25,7 @@ COPY services services
 COPY components/compliance components/compliance
 COPY web/app/messages web/app/messages
 COPY web/app/vercel.json web/app/vercel.json
+COPY web/app/demo-pages.json web/app/demo-pages.json
 COPY --from=screens /src/web/app/out web/app/out
 USER demo
 EXPOSE 8080

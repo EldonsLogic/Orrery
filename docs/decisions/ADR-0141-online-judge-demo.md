@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Nothing is put online before all three.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7 and the practice company in item 6 were rewritten on 2026-12-24 (the whole product in the demo) and need the partner's yes. Nothing is put online before all three.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -42,11 +42,31 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    rejection holds at any price, as in the product's flow. A changed answer makes another plan, which needs a decision of its
    own, and a mark written into the database without the secret does not count. The mark shows how the product behaves; it
    is not evidence of who decided.
-7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
+   The practice company (item 7) is one more stored answer per space: the build steps, the made-up month and what waits for a
+   person, at most 60,000 characters. It is made on the server from the plan the space's owner approved, never from anything
+   the browser sends, and comes back only for exactly that plan: `GET /v1/demo/practice` answers the space's own cookie, and a
+   seal keyed with the host's secret ties the stored text to the space, the plan and the version of the code. A new approval
+   replaces it. It lives in the space's own row, so "Start again" and the 30 days delete it with everything else.
+7. **Screens.** Every product screen is served, in three groups, and each page names its group.
+   - *Your plan*: Chat, Business blueprint, Owner approval.
+   - *Your practice company*: practice build, test month, home, records, reports, departments, approvals and questions about
+     them. These open only after this space's owner has approved the plan. Code computes them from that plan and made-up
+     sample records; the AI may only choose which question was asked. The build and the test month run on an in-memory
+     stand-in for the engine, and every page says that no real system has been built. The checks a practice build counts are
+     checks inside the practice company; they say nothing about the real system. The build tracker never shows Build,
+     Simulate or Live as done.
+   - *More of the product*: screens for parts outside the plan, and our staff console, with fixed data of a made-up company,
+     marked as such. A screen of the second group stays here, with that fixed data, until its practice version is built.
+
+   Nothing in the second or third group sends, pays, files or publishes anything or calls another service. What a visitor
+   types there stays in the browser, except decisions on practice approvals, which are kept and deleted with the space. The
+   service holds one list of page addresses, `web/app/demo-pages.json`, the same one the menu is drawn from; any other address
+   leads back to the sign-in page, and from there to Chat. A missing or wrong list stops the start. A result from our real
+   engine is shown only as a dated record of a CI run of the sample company's plan.
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (after 10 only the right one is still taken, after 100 none for 15 minutes, so guesses are not answered without end and
-   nobody can lock out judges at other addresses; judges behind one shared address can be locked out together, see the README), one message at a time per space, body size per
-   route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
+   nobody can lock out judges at other addresses; judges behind one shared address can be locked out together, see the README), one message at a time per space, one practice build at a time with three more waiting (then "busy, try again"), each
+   build counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
    reply. These limits hold per connection. More connections than the 16 threads wait their turn, so one burst, with no
    reconnecting, stops the service for about (connections / 16) x limit: without a proxy, on macOS over localhost, 160
    unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy

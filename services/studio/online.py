@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import _paths as P
+from . import online_practice
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, transport
 from .demo_phone import TestPhone
@@ -50,8 +51,8 @@ from services.gateway.router import ProviderNotReached  # noqa: E402
 
 COOKIE = "__Host-seshna-demo"
 MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
-PAGES = ("demo", "chat", "blueprint", "approval")
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
+NOT_PAGES = (*ASSET_DIRS, "v1", "healthz")  # addresses that are something else; the page list must not name them
 MAX_RUNTIMES = 200
 MAX_TURNS, MAX_TURNS_TEXT = 100, 40_000  # messages of one conversation that come back, and their characters in all
 SPEAKERS = ("owner", "seshna")
@@ -61,7 +62,7 @@ GUESSES = 100  # and after this many the right one is not either, so guesses are
 # Addresses inside a network: in the visitor's place they name the host's own proxy, the same one for everybody.
 INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
                                            "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
-NEXT = {"": ["plan", "approval"], "approved": ["try", "plan"]}  # the pages worth opening, by what was decided on the plan
+NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # the pages worth opening, by what was decided on the plan
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -214,6 +215,30 @@ class Space(DiscoveryRuntime):
         price, the other two hold at the price shown, as in the flow."""
         price = () if state == "rejected" else (PLANNED_DIGEST,)
         return self._keyed({"approved": "approval"}.get(state, state), self.sid, content_digest(blueprint), *price)
+
+    # ----- the practice company (online_practice.py) ----------------------------------------------------------------
+    def approved_plan(self):
+        """The plan as the answers make it now, when this judge approved exactly that plan; otherwise None."""
+        draft = self.draft(self.principal)
+        return draft["blueprint"] if draft["status"] == "draft" and self._approved(draft["blueprint"]) else None
+
+    def _practice_seal(self, plan: dict, answer: str) -> str:
+        """Ties a stored answer to this space, this plan and the code that made it, keyed with the host's secret."""
+        return self._keyed("practice", self.sid, content_digest(plan), online_practice.CODE, answer)
+
+    def kept_practice(self, plan: dict):
+        """The stored practice company of exactly this plan, or None."""
+        answer, seal = self.store.practice(self.sid)
+        if answer and seal and hmac.compare_digest(seal.encode(), self._practice_seal(plan, answer).encode()):
+            return json.loads(answer)
+        return None
+
+    def make_practice(self, plan: dict) -> tuple:
+        """(the practice company, "" or the code of a refusal), stored for the next time in place of an earlier one."""
+        answer, refused = online_practice.make(plan, content_digest(plan))
+        if not self.closed:
+            self.store.keep_practice(self.sid, answer, self._practice_seal(plan, answer))
+        return json.loads(answer), refused
 
     def _live(self, blueprint: dict) -> str:
         """What the sealed log of this process says of this plan."""
@@ -369,14 +394,16 @@ class App:
         self.spaces, self.tries, self._clock = Spaces(store, send, self._keyed, self.notify), Tries(clock), clock
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
-        self._csp = page_policy()
+        self._csp, self._pages = page_policy(), demo_pages()
+        self._line = online_practice.Line()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
     def __call__(self, env, start_response):
         try:
             status, headers, body = self._route(env)
         except Refused as r:
-            status, headers, body = self._json(r.status, {"error": {"code": r.code}})
+            said = ONLINE_LABELS["refused"].get(r.code)  # plain words for the pages that show them
+            status, headers, body = self._json(r.status, {"error": {"code": r.code, **({"message": said} if said else {})}})
             if r.retry_after:
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
@@ -410,6 +437,7 @@ class App:
             return self._page(path)
         route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
                  ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/next"): self._next,
+                 ("GET", "/v1/demo/practice"): self._practice,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
                  ("POST", "/v1/discovery/try"): self._try,
@@ -531,7 +559,8 @@ class App:
         return self._json(200, {"turns": [{"role": who, "text": text} for who, text in talked["turns"]], "older": talked["older"]})
 
     def _next(self, env) -> tuple:
-        return self._json(200, {"next": self._space(env).next_steps()})
+        steps = self._space(env).next_steps()
+        return self._json(200, {"next": [s for s in steps if s != "practice" or ("practice",) in self._pages]})
 
     def _hold(self, space: Space) -> None:
         if not space.busy.acquire(blocking=False):
@@ -550,11 +579,7 @@ class App:
             raise Refused(413, "message_too_long")
         self._hold(space)
         try:
-            try:
-                self.store.count_message(space.sid)
-            except LimitReached:
-                log("message_limit", space=space.sid[:8])
-                raise Refused(429, "daily_limit", 300) from None
+            self._count(space)
             began, cost = time.monotonic(), self.store.spent(space.sid)
             status, headers, body = space.stream(raw, env.get("HTTP_ACCEPT_LANGUAGE", ""))
             log("message", space=space.sid[:8], status=status, ms=round((time.monotonic() - began) * 1000),
@@ -603,6 +628,41 @@ class App:
         space = self._space(env)
         return self._json(*space.try_plan(space.principal, self._object(env)))
 
+    def _practice(self, env) -> tuple:
+        """The practice company of the plan this judge approved: the stored one, or a new one, one build at a time."""
+        space = self._space(env)
+        plan = space.approved_plan()
+        if plan is None:
+            raise Refused(409, "not_approved")
+        made = space.kept_practice(plan)
+        if made is None:
+            try:
+                with self._line.place() as turn:
+                    self._hold(space)  # one place for one judge, and no Start again under the build
+                    try:
+                        with turn:
+                            made = self._build(space, plan)
+                    finally:
+                        space.busy.release()
+            except online_practice.Full:
+                log("practice_line_full")
+                raise Refused(429, "busy", 2) from None
+        return self._json(409 if made.get("ok") is False else 200, made)
+
+    def _build(self, space: Space, plan: dict) -> dict:
+        self._count(space)  # so nobody can keep the service building all day
+        began = time.monotonic()
+        made, refused = space.make_practice(plan)
+        log("practice", space=space.sid[:8], refused=refused, ms=round((time.monotonic() - began) * 1000))
+        return made
+
+    def _count(self, space: Space) -> None:
+        try:
+            self.store.count_message(space.sid)
+        except LimitReached:
+            log("message_limit", space=space.sid[:8])
+            raise Refused(429, "daily_limit", 300) from None
+
     def _restart(self, env) -> tuple:
         space = self._space(env)
         self._hold(space)
@@ -617,7 +677,8 @@ class App:
     def _page(self, path: str) -> tuple:
         parts = path.split("/")[1:]
         top = parts[0]
-        inside = top in PAGES or (top in ASSET_DIRS and len(parts) > 1) or path == "/manifest.webmanifest"
+        page = any(tuple(parts[:len(p)]) == p for p in self._pages)
+        inside = page or (top in ASSET_DIRS and len(parts) > 1) or path == "/manifest.webmanifest"
         if inside and not any(p in (".", "..") or "\\" in p or "\0" in p or p.startswith(".") for p in parts):
             if path.endswith("/") or "." not in parts[-1]:
                 if not path.endswith("/"):
@@ -631,7 +692,7 @@ class App:
                 keep = "public, max-age=31536000, immutable" if path.startswith("/_next/static/") else "no-cache"
                 return 200, [("Content-Type", kind), ("Cache-Control", keep), ("Content-Security-Policy", self._csp),
                              ("X-Frame-Options", "DENY")], file.read_bytes()
-            if top not in PAGES:
+            if not page:
                 raise Refused(404, "not_found")
         return 302, [("Location", "/demo/"), ("Cache-Control", "no-store")], b""
 
@@ -644,6 +705,22 @@ def page_policy() -> str:
     if len(found) != 1:
         raise StudioConfigError("one page policy expected in web/app/vercel.json")
     return found[0]
+
+
+def demo_pages() -> tuple:
+    """The addresses of the screens, each as its segments, from the one list the menu uses too. An address opens a screen
+    and everything below it. A list that is missing or wrong in any entry stops the start: nothing is guessed or left open."""
+    try:
+        rows = json.loads((P.REPO / "web" / "app" / "demo-pages.json").read_text(encoding="utf-8"))
+        good = isinstance(rows, list) and all(
+            isinstance(x, dict) and type(x.get("ready")) is bool and isinstance(x.get("path"), str)
+            and re.fullmatch(r"[a-z0-9-]+(/[a-z0-9-]+)*", x["path"]) and x["path"].split("/")[0] not in NOT_PAGES for x in rows)
+    except (OSError, ValueError):
+        good = False
+    pages = tuple(tuple(x["path"].split("/")) for x in rows if x["ready"]) if good else ()
+    if ("demo",) not in pages:  # every other address leads to the sign-in page
+        raise StudioConfigError("web/app/demo-pages.json is missing or not a list of pages with the sign-in page (demo) ready")
+    return pages
 
 
 def create_app() -> App:

@@ -19,5 +19,19 @@
     "spaces": "Seshna judge demo: the limit on new visitors for today is reached. New judges see \"full for today\" until midnight UTC.",
     "source": "Seshna judge demo: one network address used up its share for today. It may be a busy office. If judges in different places report a full demo, the visitor address setting (DEMO_IP_HEADER) names the same address for everyone: correct it and restart.",
     "address": "Seshna judge demo: a sign-in was refused, because the host sent no usable visitor address in the header named in DEMO_IP_HEADER. Try to sign in yourself. If that fails, nobody can sign in: correct the setting and restart."
+  },
+  "refused": {
+    "not_approved": {
+      "en": "Your practice company is made from the plan you approve. Approve your plan first, then open it.",
+      "ar": "تُنشأ شركتك التجريبية من الخطة التي تعتمدها. اعتمد خطتك أولًا، ثم افتحها."
+    },
+    "busy": {
+      "en": "The demo is busy. Wait a few seconds, then try again.",
+      "ar": "العرض التجريبي مشغول الآن. انتظر بضع ثوانٍ ثم حاول مرة أخرى."
+    },
+    "daily_limit": {
+      "en": "You have reached today's limit in this demo. Try again tomorrow.",
+      "ar": "بلغت الحد اليومي في هذا العرض التجريبي. حاول مرة أخرى غدًا."
+    }
   }
 }

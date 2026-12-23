@@ -259,6 +259,41 @@ def test_an_order_can_be_tried_only_on_the_plan_this_judge_approved(make):
     assert Browser(app).call("POST", "/v1/discovery/try", {"amount": "1"}).status == 401
 
 
+def test_an_approval_outlives_a_restart_for_that_plan_and_that_judge_only(make):
+    app = make(Provider())
+    b, other = Browser(app).sign_in(), Browser(app).sign_in()
+    b.to_plan()
+    other.to_plan()
+    assert b.approve().status == 200
+    before = b.call("GET", "/v1/discovery/review").json["view"]
+    app = make(Provider())  # the same database, a new process
+    b.app = other.app = app
+    after = b.call("GET", "/v1/discovery/review").json["view"]
+    same = ("state", "buildStateKey", "decisions", "blockers", "canDecide", "blueprintDigest")
+    assert {k: after[k] for k in same} == {k: before[k] for k in same} and after["state"]["value"] == "approved"
+    assert b.approve().json == {"error": {"code": "OA-007"}}
+    assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 200
+    assert other.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert other.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
+    space = app.spaces.get(app.store.space_of(b.cookie.split("=")[1]))  # another answer: another plan, not approved
+    next(iter(space._sessions.values()))[0].answers["q_branches"]["values"] = {"branches": 5}
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
+
+
+def test_a_refused_decision_or_start_again_leaves_no_approval(make):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve(code="000000").status == 403
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert b.approve().status == 200
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    b.app = make(Provider())
+    b.to_plan()
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
 def test_a_normal_call_is_charged_what_it_cost(make):
     b = Browser(make(Provider())).sign_in()
     b.say(STORY)

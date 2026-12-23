@@ -1,7 +1,7 @@
 """The online copy of the interview demo for championship judges (WEB-062, ADR-0140). Made-up data only.
 
 A WSGI app: `gunicorn --workers 1 --threads 16 "services.studio.online:create_app()"`. One process only, because the
-approvals live in memory. Judges share one passcode; each browser gets its own space with its own interview, approval,
+sealed decisions live in memory; the plan a judge approved is remembered by its digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
 Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_DB, DEMO_STATIC, ANTHROPIC_API_KEY (without it the interview
@@ -29,6 +29,7 @@ from .demo_phone import TestPhone
 from .online_store import DAY, Limits, LimitReached, SpendRefused, Store
 from .server import ENGINE_NAME, StudioConfigError
 
+from build_state.canon import content_digest  # noqa: E402  (apphost put the packages on the path)
 from agui.audit import Auditor  # noqa: E402  (apphost put services/operate on the path)
 from agui.core import Dependencies, handle_request  # noqa: E402
 from agui.errors import InputRejected  # noqa: E402
@@ -97,6 +98,7 @@ class Space(DiscoveryRuntime):
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
+        self.approved = None  # digest of the plan this judge approved: the approval outlives a restart, the sealed log does not
         self.last = ""  # Seshna's latest reply, shown when the judge comes back to the chat page
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
@@ -107,6 +109,7 @@ class Space(DiscoveryRuntime):
             else:
                 self._sessions[(self.tenant, SUBJECT)] = (session, saved.get("thread"))
                 self.last = saved["last"] if isinstance(saved.get("last"), str) else ""
+                self.approved = saved["approved"] if isinstance(saved.get("approved"), str) else None
                 if isinstance(stamp, str):
                     self._stamps[session.id] = stamp
 
@@ -127,7 +130,35 @@ class Space(DiscoveryRuntime):
     def _save(self) -> None:
         session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
         if session is not None:
-            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last}, self._stamps.get(session.id))
+            self.store.save(self.sid, {"session": session.to_dict(), "thread": thread, "last": self.last,
+                                       "approved": self.approved}, self._stamps.get(session.id))
+
+    def _kept(self, blueprint: dict) -> bool:
+        """This very plan was approved before a restart. A changed answer makes another digest, so it needs a new approval."""
+        return self.approved is not None and hmac.compare_digest(self.approved, content_digest(blueprint)) \
+            and not super()._approved(blueprint)
+
+    def _approved(self, blueprint: dict) -> bool:
+        return super()._approved(blueprint) or self._kept(blueprint)
+
+    def review(self, p) -> dict:
+        out, draft = super().review(p), self.draft(p)
+        if out["status"] == "review" and self._kept(draft["blueprint"]):  # as the flow shows an approved plan: nothing left to decide
+            out["view"] = {**out["view"], "state": {"value": "approved", "labelKey": "oa.state.approved"},
+                           "buildState": "owner_approved", "buildStateKey": "oa.build.owner_approved", "canDecide": False,
+                           "decisions": [{**d, "allowed": False} for d in out["view"]["decisions"]],
+                           "blockers": [{"key": "already_decided", "labelKey": "oa.blocker.already_decided"}]}
+        return out
+
+    def _decision(self, p, body: dict) -> tuple:
+        draft = self.draft(p)
+        if draft["status"] == "draft" and self._kept(draft["blueprint"]):
+            return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
+        status, payload = super()._decision(p, body)
+        if status == 200 and draft["status"] == "draft" and super()._approved(draft["blueprint"]):
+            self.approved = content_digest(draft["blueprint"])
+            self._save()
+        return status, payload
 
     def stream(self, raw: bytes, language: str) -> tuple:
         """(status, headers, body) of one message. The answers are saved before the reply leaves."""

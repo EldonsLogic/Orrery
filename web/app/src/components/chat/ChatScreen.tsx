@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { followsStream } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
 import { suggestionKeys } from '../../chat/suggestions';
-import type { ChatPort } from '../../chat/types';
+import { plainText } from '../../chat/text';
+import type { ChatMessage, ChatPort } from '../../chat/types';
+import type { DemoConversation } from '../../demo/api';
 import { Mark } from '../../ui';
 import { ApprovalCard, ChatError, ClarifyPrompt, ConfirmCard } from './Cards';
 import { Composer } from './Composer';
@@ -15,8 +17,8 @@ import styles from './Chat.module.css';
 export type ChatScreenProps = {
   port: ChatPort;
   roles: ReadonlyArray<string>;
-  /** The online judge demo: the interview only, opening on Seshna's latest reply ('' when there is none). */
-  demo?: { opening: string };
+  /** The online judge demo: the interview only, opening on what was said before. */
+  demo?: DemoConversation;
 };
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -57,7 +59,17 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
     window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
   }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey]);
 
-  const messages = demo?.opening ? [{ id: 'opening', role: 'assistant' as const, text: demo.opening, streaming: false }, ...state.messages] : state.messages;
+  // Phones, emails and the like are stored as a marker (services/operate/privacy/mask.py); the reader sees a word.
+  const before = useMemo<ChatMessage[]>(
+    () => (demo?.turns ?? []).map((m, i) => ({ id: `before-${i}`, role: m.role, text: plainText(m.text).replace(/\[pd:[a-z]+\]/g, () => td('chat.hidden')), streaming: false })),
+    [demo, td],
+  );
+  // A conversation that comes back opens on its latest message.
+  const returning = before.length > 0;
+  useEffect(() => {
+    if (returning) window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+  }, [returning]);
+  const messages = before.length ? [...before, ...state.messages] : state.messages;
   const empty = messages.length === 0 && !running;
   const prompts = demo ? [{ key: 'example', label: td('chat.example'), text: td('chat.exampleText') }] : keys.map((k) => ({ key: k, label: t(`suggestions.${k}`), text: t(`suggestions.${k}`) }));
   return (
@@ -82,7 +94,10 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
             </ul>
           </div>
         ) : (
-          <MessageList messages={messages} />
+          <>
+            {demo?.older ? <p className={styles.system}>{td('chat.older')}</p> : null}
+            <MessageList messages={messages} />
+          </>
         )}
         {/* Approvals stay listed from earlier turns, so they come before the live run and its confirmation. */}
         {state.approvals.map((a) => (

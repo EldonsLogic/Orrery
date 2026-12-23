@@ -60,6 +60,10 @@ Open questions are numbered in [`__init__.py`](__init__.py). In short: the first
 gunicorn --workers 1 --threads 16 --worker-class services.studio.worker.Worker --keep-alive 0 "services.studio.online:create_app()"
 ```
 
+The chat page opens on the visitor's conversation so far (`GET /v1/demo/conversation`, the cookie's own space only). The latest
+100 messages come back, at most 40,000 characters in all, with phone numbers and the like hidden; it is stored with the answers
+and deleted with them. A message that names the engine is left out.
+
 After the approval, `POST /v1/discovery/try` (`{"amount": "80,000"}`) says who must approve a sales order of that amount. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space keeps a mark of the approved plan and price, keyed with `DEMO_SECRET`, so any changed answer needs a new approval.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.

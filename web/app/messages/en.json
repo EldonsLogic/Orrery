@@ -3029,6 +3029,8 @@
       "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
       "example": "Use the sample company",
       "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
+      "hidden": "[hidden]",
       "placeholder": "Write your message"
     },
     "phone": {

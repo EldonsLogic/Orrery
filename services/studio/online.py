@@ -53,6 +53,8 @@ MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
 PAGES = ("demo", "chat", "blueprint", "approval")
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 MAX_RUNTIMES = 200
+MAX_TURNS, MAX_TURNS_TEXT = 100, 40_000  # messages of one conversation that come back, and their characters in all
+SPEAKERS = ("owner", "seshna")
 TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes; then only the right one is still taken
 GUESSES = 100  # and after this many the right one is not either, so guesses are no longer answered
 # Addresses inside a network: in the visitor's place they name the host's own proxy, the same one for everybody.
@@ -117,7 +119,7 @@ class Space(DiscoveryRuntime):
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
         self.approved = None  # what this judge approved (see `_seen`): the approval outlives a restart, the sealed log does not
-        self.last = ""  # Seshna's latest reply, shown when the judge comes back to the chat page
+        self.talked = {"turns": [], "older": False}  # what the chat page shows again; replaced whole, never changed in place
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
             try:
@@ -126,7 +128,9 @@ class Space(DiscoveryRuntime):
                 log("saved_answers_refused", space=sid[:8])
             else:
                 self._sessions[(self.tenant, SUBJECT)] = (session, saved.get("thread"))
-                self.last = saved["last"] if isinstance(saved.get("last"), str) else ""
+                turns = saved["turns"] if isinstance(saved.get("turns"), list) else []
+                self._keep(*(x for x in turns if isinstance(x, list) and len(x) == 2 and x[0] in SPEAKERS and isinstance(x[1], str)),
+                           older=saved.get("older") is True)
                 self.approved = saved["approved"] if isinstance(saved.get("approved"), str) else None
                 if isinstance(stamp, str):
                     self._stamps[session.id] = stamp
@@ -137,9 +141,18 @@ class Space(DiscoveryRuntime):
         if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
             self._sessions[key] = (session, ctx.thread_id)
         parts = super()._turn(ctx)
-        last = "\n\n".join(parts)
-        self.last = "" if ENGINE_NAME.search(last) else last  # a reply that is not sent is not kept either
+        self._keep(("owner", ctx.user_text), ("seshna", "\n\n".join(parts)))
         return parts
+
+    def _keep(self, *turns, older: bool = False) -> None:
+        """Adds messages to the conversation, phones and the like hidden, and drops the oldest over the limits. One that
+        names the engine is left out: such a reply is not sent, and the page could not be answered with it."""
+        kept = [*self.talked["turns"], *([who, mask(text)] for who, text in turns if not ENGINE_NAME.search(text))]
+        first, size = len(kept), 0
+        while first and len(kept) - first < MAX_TURNS and (size + len(kept[first - 1][1]) <= MAX_TURNS_TEXT or not size):
+            first -= 1
+            size += len(kept[first][1])
+        self.talked = {"turns": kept[first:], "older": older or self.talked["older"] or first > 0}
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):
@@ -166,7 +179,7 @@ class Space(DiscoveryRuntime):
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])
             data["said"] = {k: mask(v) for k, v in data["said"].items()}
-            self.store.save(self.sid, {"session": data, "thread": thread, "last": mask(self.last),
+            self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
                                        "approved": self.approved}, self._stamps.get(session.id))
 
     def _seen(self, blueprint: dict) -> str:
@@ -340,7 +353,7 @@ class App:
                 raise Refused(405, "invalid_request")
             return self._page(path)
         route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
-                 ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
+                 ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
                  ("POST", "/v1/discovery/try"): self._try,
                  ("GET", "/v1/discovery/draft"): self._draft, ("GET", "/v1/discovery/review"): self._review,
@@ -454,10 +467,11 @@ class App:
         return self._json(200, {"signedIn": True}, [("Set-Cookie", cookie)])
 
     def _session(self, env) -> tuple:
-        sid = self._sid(env)
-        if sid is None:
-            return self._json(200, {"signedIn": False})
-        return self._json(200, {"signedIn": True, "last": self.spaces.get(sid).last})
+        return self._json(200, {"signedIn": self._sid(env) is not None})
+
+    def _conversation(self, env) -> tuple:
+        talked = self._space(env).talked
+        return self._json(200, {"turns": [{"role": who, "text": text} for who, text in talked["turns"]], "older": talked["older"]})
 
     def _hold(self, space: Space) -> None:
         if not space.busy.acquire(blocking=False):

@@ -8,8 +8,10 @@ import { messages } from '../i18n';
 import { access, liveServices } from '../lib/live';
 import { createAguiPort } from '../chat/aguiPort';
 import { ChatScreen } from '../components/chat/ChatScreen';
+import { ChatView } from '../components/chat/ChatView';
+import { SessionProvider } from '../components/shell/SessionProvider';
 import { SideNav } from '../components/shell/SideNav';
-import { demoPhone, demoRestart, demoSession, demoSignIn } from './api';
+import { demoConversation, demoPhone, demoRestart, demoSession, demoSignIn, MAX_TURNS } from './api';
 import { DemoNotice } from './DemoArea';
 import { DemoSignIn } from './DemoSignIn';
 import { TestPhone } from './TestPhone';
@@ -27,6 +29,7 @@ async function mount(node: ReactNode, locale: 'ar' | 'en' = 'en') {
 }
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+  vi.stubGlobal('scrollTo', () => undefined); // jsdom has none
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
 afterEach(() => {
@@ -58,14 +61,24 @@ describe('who asks', () => {
 
 describe('answers of the service', () => {
   it('reads a session, and null when it cannot', async () => {
-    vi.stubGlobal('fetch', reply(200, { signedIn: true, last: 'Hello' }));
-    await expect(demoSession()).resolves.toEqual({ signedIn: true, last: 'Hello' });
+    vi.stubGlobal('fetch', reply(200, { signedIn: true }));
+    await expect(demoSession()).resolves.toEqual({ signedIn: true });
     for (const f of [reply(500, {}), reply(200, []), vi.fn(async () => Promise.reject(new TypeError()))]) {
       vi.stubGlobal('fetch', f);
       await expect(demoSession()).resolves.toBeNull();
       await expect(demoPhone()).resolves.toBeNull();
+      await expect(demoConversation()).resolves.toBeNull();
     }
     await expect(demoRestart()).resolves.toBe(false);
+  });
+  it('keeps only messages it knows, and the latest ones of too many', async () => {
+    const f = reply(200, { turns: [{ role: 'owner', text: 'Hi' }, { role: 'system', text: 'x' }, { role: 'seshna', text: 5 }, null, 'x', { role: 'seshna', text: 'Hello' }], older: 'yes' });
+    vi.stubGlobal('fetch', f);
+    await expect(demoConversation()).resolves.toEqual({ turns: [{ role: 'user', text: 'Hi' }, { role: 'assistant', text: 'Hello' }], older: false });
+    expect(f.mock.calls[0]![0]).toBe('/v1/demo/conversation');
+    vi.stubGlobal('fetch', reply(200, { turns: Array.from({ length: MAX_TURNS + 5 }, (_, i) => ({ role: 'owner', text: `${i}` })), older: false }));
+    const many = (await demoConversation())!;
+    expect([many.turns.length, many.turns[0]!.text, many.older]).toEqual([MAX_TURNS, '5', true]);
   });
   it('names why a sign-in failed', async () => {
     vi.stubGlobal('fetch', reply(403, { error: { code: 'wrong_passcode' } }));
@@ -101,14 +114,56 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect([...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/$/, ''))).toEqual(['/chat', '/blueprint', '/approval']);
   });
 
-  it('opens the chat on the latest reply, or on the example', async () => {
+  const port = (sent: string[] = []) => ({ send: (r: { text: string }) => void sent.push(r.text), cancel: () => undefined, respond: () => undefined, subscribe: () => () => undefined });
+  const chatPage = () => (
+    <SessionProvider initial={{ status: 'ready', displayName: '', claims: { personId: 'p', tenantId: 't', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 }, memberships: [] }}>
+      <ChatView />
+    </SessionProvider>
+  );
+  const story = locale === 'ar' ? 'نحن شركة تجارية في دبي' : 'We are a trading company in Dubai';
+  const asked = locale === 'ar' ? 'ما اسم الشركة؟' : 'What is the company called?';
+
+  it('opens the chat on the whole conversation, at its latest message', async () => {
+    const scroll = vi.fn();
+    vi.stubGlobal('scrollTo', scroll);
+    vi.stubGlobal('fetch', reply(200, { turns: [{ role: 'owner', text: story }, { role: 'seshna', text: asked }, { role: 'owner', text: '<img src=x onerror=alert(1)> [pd:phone]' }], older: false }));
+    await mount(chatPage(), locale);
+    const rows = [...host.querySelectorAll('ol > li')];
+    expect(rows.map((x) => x.getAttribute('data-role'))).toEqual(['user', 'assistant', 'user']);
+    expect(rows[0]!.textContent).toContain(story);
+    expect(rows[1]!.querySelector('p')!.getAttribute('dir')).toBe('auto');
+    expect(rows[1]!.querySelector('p')!.lang).toBe(locale);
+    expect(rows[2]!.textContent).toContain(`<img src=x onerror=alert(1)> ${d.chat.hidden}`); // text, never a tag
+    expect(host.querySelector('img')).toBeNull();
+    expect(scroll).toHaveBeenCalled();
+    expect(host.textContent).not.toContain(d.chat.older);
+  });
+
+  it('says so when the conversation could not be read, instead of looking empty', async () => {
+    vi.stubGlobal('fetch', reply(500, {}));
+    await mount(chatPage(), locale);
+    expect(host.textContent).toContain(d.error);
+    expect(host.textContent).not.toContain(d.chat.title);
+  });
+
+  it('puts new messages after the earlier ones and says when the oldest are gone', async () => {
     const sent: string[] = [];
-    const port = { send: (r: { text: string }) => void sent.push(r.text), cancel: () => undefined, respond: () => undefined, subscribe: () => () => undefined };
-    await mount(<ChatScreen port={port} roles={['owner']} demo={{ opening: '3/34. Which languages?' }} />, locale);
-    expect(host.textContent).toContain('3/34. Which languages?');
+    await mount(<ChatScreen port={port(sent)} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: true }} />, locale);
     expect(host.querySelector('[role=radiogroup]')).toBeNull();
-    act(() => root!.unmount());
-    await mount(<ChatScreen port={port} roles={['owner']} demo={{ opening: '' }} />, locale);
+    expect(host.textContent).toContain(d.chat.older);
+    const box = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, story);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(sent).toEqual([story]);
+    expect([...host.querySelectorAll('ol > li')].map((x) => x.getAttribute('data-role'))).toEqual(['assistant', 'user']);
+  });
+
+  it('opens a new chat on the example', async () => {
+    const sent: string[] = [];
+    await mount(<ChatScreen port={port(sent)} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
     await act(async () => button(d.chat.example).click());
     expect(sent).toEqual([d.chat.exampleText]);
   });

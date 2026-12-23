@@ -6,14 +6,33 @@ const call = async (path: string, init: RequestInit = {}): Promise<{ status: num
 };
 const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-export type DemoSession = { signedIn: boolean; /** Seshna's latest reply, '' before the first one. */ last: string };
+export type DemoSession = { signedIn: boolean };
 
 /** Null when the service could not be reached. */
 export async function demoSession(signal?: AbortSignal): Promise<DemoSession | null> {
   try {
     const { status, body } = await call('session', { signal });
     if (status !== 200 || typeof body?.signedIn !== 'boolean') return null;
-    return { signedIn: body.signedIn, last: typeof body.last === 'string' ? body.last : '' };
+    return { signedIn: body.signedIn };
+  } catch {
+    return null;
+  }
+}
+
+/** As many messages as the service sends (MAX_TURNS in online.py); a longer answer is cut to its latest ones. */
+export const MAX_TURNS = 100;
+/** What was said before this page opened. `older` is true when the service no longer holds the first messages. */
+export type DemoConversation = { turns: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }>; older: boolean };
+
+/** Null when it could not be read. The text is untrusted: it is shown as text only. */
+export async function demoConversation(signal?: AbortSignal): Promise<DemoConversation | null> {
+  try {
+    const { status, body } = await call('conversation', { signal });
+    if (status !== 200 || !Array.isArray(body?.turns)) return null;
+    const turns = (body.turns as Array<{ role?: unknown; text?: unknown } | null>).flatMap((m) =>
+      (m?.role === 'owner' || m?.role === 'seshna') && typeof m.text === 'string' ? [{ role: m.role === 'owner' ? ('user' as const) : ('assistant' as const), text: m.text }] : [],
+    );
+    return { turns: turns.slice(-MAX_TURNS), older: body.older === true || turns.length > MAX_TURNS };
   } catch {
     return null;
   }

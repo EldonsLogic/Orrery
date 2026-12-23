@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocale } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { createAguiPort, AGENT_STREAM_PATH } from '../../chat/aguiPort';
 import { createFixturePort } from '../../chat/fixture';
 import { demoToken, liveServices, onlineDemo } from '../../lib/live';
-import { demoSession } from '../../demo/api';
+import { demoConversation, type DemoConversation } from '../../demo/api';
+import { Alert } from '../../ui';
 import { useSession } from '../shell/SessionProvider';
 import { ChatScreen } from './ChatScreen';
 
@@ -16,6 +17,7 @@ import { ChatScreen } from './ChatScreen';
 export function ChatView() {
   const { session } = useSession();
   const locale = useLocale();
+  const td = useTranslations('demo');
   // One connection for the life of the screen: a language change must not drop a running reply or start a new thread.
   const localeRef = useRef(locale);
   localeRef.current = locale;
@@ -25,14 +27,15 @@ export function ChatView() {
     return live ? createAguiPort({ url: `${live.url}${AGENT_STREAM_PATH}`, getToken: () => demoToken(live), locale: () => localeRef.current }) : createFixturePort();
   }, []);
   const online = onlineDemo();
-  // Online, the page opens on Seshna's latest reply, so a judge who comes back sees the question that is waiting.
-  const [opening, setOpening] = useState<string | null>(online ? null : '');
+  // Online, the page opens on the conversation so far, so a judge who comes back sees it and the question that is waiting.
+  const [before, setBefore] = useState<DemoConversation | 'loading' | null>('loading');
   useEffect(() => {
     if (!online) return;
     const abort = new AbortController();
-    void demoSession(abort.signal).then((s) => !abort.signal.aborted && setOpening(s?.last ?? ''));
+    void demoConversation(abort.signal).then((c) => !abort.signal.aborted && setBefore(c));
     return () => abort.abort();
   }, [online]);
-  if (session.status !== 'ready' || opening === null) return null;
-  return <ChatScreen port={port} roles={session.claims.roles} demo={online ? { opening } : undefined} />;
+  if (session.status !== 'ready' || (online && before === 'loading')) return null;
+  if (online && before === null) return <Alert tone="danger" title={td('error')} />; // an empty chat would look like lost words
+  return <ChatScreen port={port} roles={session.claims.roles} demo={online && before !== 'loading' && before ? before : undefined} />;
 }

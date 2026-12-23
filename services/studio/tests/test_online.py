@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import threading
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -92,6 +93,11 @@ class Browser:
         assert r.status == 200, r.raw
         return "".join(json.loads(line[6:]).get("delta", "") for line in r.raw.decode().splitlines() if line.startswith("data: "))
 
+    def conversation(self):
+        r = self.call("GET", "/v1/demo/conversation")
+        assert r.status == 200
+        return r.json
+
     def to_plan(self):
         self.say(STORY)
         self.say("yes")
@@ -120,6 +126,7 @@ def test_nothing_is_served_without_signing_in(make):
     b = Browser(make(Provider()))
     assert b.call("GET", "/v1/demo/session").json == {"signedIn": False}
     for method, path in (("GET", "/v1/discovery/draft"), ("GET", "/v1/discovery/review"), ("GET", "/v1/demo/phone"),
+                         ("GET", "/v1/demo/conversation"),
                          ("POST", "/v1/demo/restart"), ("POST", "/v1/discovery/decision"), ("POST", "/v1/agent/stream")):
         assert b.call(method, path, {} if method == "POST" else None).status == 401, path
     b.cookie = f"{online.COOKIE}={'x' * 43}"
@@ -173,11 +180,11 @@ def test_answers_survive_a_restart_and_the_conversation_goes_on(make):
     assert "Saved." in a.say("yes")  # the same open page: the message is not lost
     a.say("usual settings")
     before = a.call("GET", "/v1/discovery/draft").json
-    last = a.call("GET", "/v1/demo/session").json["last"]
-    assert "Your plan is ready" in last
+    talked = a.conversation()
+    assert "Your plan is ready" in talked["turns"][-1]["text"]
     a.app = make(Provider())
     assert a.call("GET", "/v1/discovery/draft").json == before  # the same plan, to the second
-    assert a.call("GET", "/v1/demo/session").json == {"signedIn": True, "last": last}
+    assert a.conversation() == talked
 
 
 def test_a_message_after_leaving_the_chat_page_is_read(make):
@@ -185,6 +192,91 @@ def test_a_message_after_leaving_the_chat_page_is_read(make):
     a.say(STORY)
     a.thread = "t-2"
     assert "Saved." in a.say("yes")
+
+
+@pytest.mark.parametrize("language,story", [("en", STORY), ("ar", "نحن شركة تجارية في دبي ولدينا فرعان. أي طلب بيع كبير يحتاج موافقتي.")])
+def test_the_whole_conversation_comes_back_in_order(make, language, story):
+    a = Browser(make(Provider())).sign_in()
+    said = []
+    for text in ("hello", story, "yes"):
+        r = a.send(text, HTTP_ACCEPT_LANGUAGE=language)
+        assert r.status == 200
+        reply = "".join(json.loads(x[6:]).get("delta", "") for x in r.raw.decode().splitlines() if x.startswith("data: "))
+        said += [{"role": "owner", "text": text}, {"role": "seshna", "text": reply}]
+    assert a.conversation() == {"turns": said, "older": False}
+    a.app = make(Provider())  # after a restart too
+    assert a.conversation() == {"turns": said, "older": False}
+
+
+def test_a_conversation_is_read_only_in_its_own_space(make):
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    a.say(STORY)
+    assert b.conversation() == {"turns": [], "older": False}
+    sid = app._sid({"HTTP_COOKIE": a.cookie})
+    assert b.call("GET", "/v1/demo/conversation", QUERY_STRING=f"space={sid}").json["turns"] == []
+    for cookie in (f"{online.COOKIE}={sid}", f"{a.cookie}; {b.cookie}", ""):
+        r = b.call("GET", "/v1/demo/conversation", HTTP_COOKIE=cookie)
+        assert r.status == 401 and b"Al Noor" not in r.raw
+    assert b.call("GET", "/v1/demo/conversation", HTTP_ORIGIN="https://evil.example").status == 403
+
+
+def test_a_long_conversation_keeps_its_latest_messages(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say("hello")
+    space = next(iter(a.app.spaces._open.values()))
+    for i in range(online.MAX_TURNS):
+        space._keep(("owner", f"message {i}"))
+    got = a.conversation()
+    assert len(got["turns"]) == online.MAX_TURNS and got["older"] is True
+    assert [got["turns"][i]["text"] for i in (0, -1)] == ["message 0", f"message {online.MAX_TURNS - 1}"]
+    space._keep(("owner", "x" * (online.MAX_TURNS_TEXT - 20)))
+    assert sum(len(x["text"]) for x in a.conversation()["turns"]) <= online.MAX_TURNS_TEXT
+    space._keep(("seshna", "y" * (online.MAX_TURNS_TEXT + 1)))  # the latest message always stays
+    assert [x["text"][0] for x in a.conversation()["turns"]] == ["y"]
+    space._save()
+    a.app = make(Provider())
+    assert a.conversation()["older"] is True and len(a.conversation()["turns"]) == 1
+
+
+def test_the_conversation_is_deleted_with_the_space_after_30_days(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say(STORY)
+    store, now = a.app.store, time.time()
+    store._clock = lambda: now + store.limits.keep_days * 86_400 + 1
+    a.app._purged = 0
+    assert a.call("GET", "/v1/demo/conversation").status == 401
+    assert store._db.execute("SELECT COUNT(*) FROM spaces").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("turns", [None, 5, {"a": 1}, ["x"], [["owner"]], [["owner", 5]], [["system", "x"]], [[["owner"], "x"]], [["owner", "about ERPNext"]]])
+def test_damaged_saved_turns_are_left_out_and_the_answers_stay(make, turns):
+    a = Browser(make(Provider())).sign_in()
+    a.say(STORY)
+    sid = a.app._sid({"HTTP_COOKIE": a.cookie})
+    saved, stamp = a.app.store.load(sid)
+    a.app.store.save(sid, {**saved, "turns": turns if turns is None or not isinstance(turns, list) else [*turns, ["owner", "kept"]]}, stamp)
+    a.app = make(Provider())
+    assert [x["text"] for x in a.conversation()["turns"]] == (["kept"] if isinstance(turns, list) else [])
+    assert "Saved." in a.say("yes")
+
+
+def test_a_message_that_names_the_engine_does_not_block_the_conversation(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say("hello")
+    a.say(f"Can you replace ERPNext? {STORY}")
+    texts = [x["text"] for x in a.conversation()["turns"]]
+    assert texts[0] == "hello" and len(texts) == 3 and "erpnext" not in json.dumps(texts).lower()
+
+
+def test_stored_text_is_sent_as_data(make):
+    a = Browser(make(Provider())).sign_in()
+    text = "<img src=x onerror=alert(1)></script> \ud800"
+    a.say(text)
+    r = a.call("GET", "/v1/demo/conversation")
+    assert r.json["turns"][0]["text"] == text
+    assert r.headers["Content-Type"].startswith("application/json") and r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["Cache-Control"] == "no-store"
 
 
 def test_damaged_saved_answers_start_a_new_interview(make):
@@ -201,7 +293,7 @@ def test_start_again_deletes_the_answers_and_the_approval_but_not_the_limits(mak
     sid = a.app._sid({"HTTP_COOKIE": a.cookie})
     spent = a.app.store.spent(sid)
     assert spent > 0 and a.call("POST", "/v1/demo/restart", {}).status == 200
-    assert a.call("GET", "/v1/demo/session").json == {"signedIn": True, "last": ""}
+    assert a.conversation() == {"turns": [], "older": False}
     assert a.app.store.load(sid) == (None, None) and a.app.store.spent(sid) == spent
     assert a.call("GET", "/v1/discovery/draft").json == {"status": "incomplete"}
 
@@ -743,7 +835,7 @@ def test_a_new_passcode_ends_every_session(make):
 
 
 def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
-    """L5: the AI never sees them; an answer read without the AI, a request for a person and the last reply could hold them."""
+    """L5: the AI never sees them; an answer read without the AI, a request for a person and the conversation could hold them."""
     b = Browser(make(Provider())).sign_in()
     b.say(STORY)
     space = next(iter(b.app.spaces._open.values()))
@@ -751,13 +843,13 @@ def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
     words = "in Dubai, call +971 50 123 4567 or mona@example.test"
     session.answers["q_country"]["quote"] = words
     session.flag("outside_request", None, words)
-    space.last = words
+    space._keep(("owner", words))
     space._save()
     stored = json.dumps(b.app.store.load(space.sid)[0])
     assert stored.count("in Dubai, call") == 3 and "123 4567" not in stored and "mona@example.test" not in stored
     assert session.answers["q_country"]["quote"] == words  # only the stored copy
     b.app = make(Provider())  # and it still reads back
-    assert "in Dubai" in b.call("GET", "/v1/demo/session").json["last"]
+    assert "in Dubai, call" in b.conversation()["turns"][-1]["text"]
     b.say("yes")
     assert "Your plan is ready" in b.say("usual settings")
 
@@ -767,3 +859,10 @@ def test_the_notice_says_when_answers_are_deleted_and_what_is_hidden(lang):
     """L4: the notice and the setting cannot drift."""
     notice = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["notice"]
     assert str(Limits().keep_days) in notice
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_screen_says_how_many_messages_come_back(lang):
+    """The words and the setting cannot drift."""
+    chat = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]
+    assert str(online.MAX_TURNS) in chat["older"]

@@ -72,17 +72,13 @@ from .document_reconciliation import (
     on_grid,
     snapshot_document,
 )
-from .document_text import DocumentTextError, clean_text
+from .document_text import DocumentTextError, check_party, clean_text
 
 _KIND = "payment_receipt"
 _POSTED = 1
 _INCOMING = "Receive"
 _CUSTOMER = "Customer"
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-# Every text field ``_render_party_card`` prints, and those of the address it formats.
-_PARTY_TEXT = ("name_ar", "vat_number", "cr_number", "buyer_id_type", "buyer_id_value")
-_ADDRESS_TEXT = ("building_no", "street", "district", "city", "postal_code", "country_code",
-                 "street_ar", "district_ar", "city_ar")
 
 PAYMENT_RECEIPT_SPEC = _Spec(
     ("header", "seller", "buyer", "payment", "note", "footer"),
@@ -193,19 +189,10 @@ def _date(where: str, value: Any) -> date:
 
 def _check_party(data: Mapping[str, Any], key: str) -> None:
     """Every text the shared card prints is checked here, so the card never sees bad text."""
-    party = data.get(key)
-    if not isinstance(party, Mapping):
-        raise PaymentReceiptRefused("receipt_invalid", f"{key} must be a mapping")
-    _text(f"{key} name", party.get("name"))
-    for field in _PARTY_TEXT:
-        _optional(f"{key} {field}", party.get(field))
-    address = party.get("address")
-    if address is None or address == {}:
-        return
-    if not isinstance(address, Mapping):
-        raise PaymentReceiptRefused("receipt_invalid", f"{key} address must be a mapping")
-    for field in _ADDRESS_TEXT:
-        _optional(f"{key} address {field}", address.get(field))
+    try:
+        check_party(key, data.get(key))
+    except DocumentTextError as exc:
+        raise PaymentReceiptRefused("receipt_invalid", str(exc)) from None
 
 
 def _payment_region(amount: str, currency: str, method: str, reference: str,

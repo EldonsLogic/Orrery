@@ -38,22 +38,18 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import re
 from typing import Any, Mapping
-import unicodedata
 
 from .bilingual_tax_invoice import _esc, _ltr, _render_party_card
 from .brand_tokens import resolve_document_branding
-from .branded_emails import _HIDDEN, _INVISIBLE
 from .branded_documents import (
     _bi,
-    _check_party,
     _footer_region,
     _header_region,
     _lines_head,
     _meta_rows,
-    _need,
     _pair,
-    _parse_date,
     _party_region,
     _title_rows,
 )
@@ -73,11 +69,12 @@ from .document_reconciliation import (
     on_grid,
     snapshot_document,
 )
+from .document_text import MAX_TEXT, DocumentTextError, check_party, clean_text
 
 _KIND = "customer_statement"
 DR, CR = "debit_in_account_currency", "credit_in_account_currency"
 MAX_ENTRIES = 5000
-_MAX_TEXT = 140  # the engine's longest document name
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 # (voucher_type, voucher_subtype) -> label. The subtype is the engine's
 # AccountsController.get_voucher_subtype (controllers/accounts_controller.py L1646-1673): a
 # payment's payment_type, a journal's own voucher type, "Credit Note" or "Debit Note" on a sales
@@ -121,14 +118,29 @@ def verify_customer_statement_layout(document_html: str) -> list[str]:
 
 def _text(where: str, value: Any) -> str:
     """Plain text as in the ERP-017 emails: no control, format, bidi or invisible characters."""
-    if not isinstance(value, str) or not value.strip():
-        raise StatementRefused("statement_invalid", f"{where} is required and must be text")
-    if _INVISIBLE.search(value) or any(unicodedata.category(c) in _HIDDEN for c in value):
-        raise StatementRefused("statement_invalid",
-                               f"{where} contains control, invisible or bidi characters")
-    if len(value.strip()) > _MAX_TEXT:
-        raise StatementRefused("statement_invalid", f"{where} is longer than {_MAX_TEXT}")
-    return value.strip()
+    try:
+        return clean_text(where, value, MAX_TEXT)
+    except DocumentTextError as exc:
+        raise StatementRefused("statement_invalid", str(exc)) from None
+
+
+def _date(where: str, value: Any) -> date:
+    """A real date as YYYY-MM-DD after the text rule; the reason never repeats the value."""
+    text = _text(where, value)
+    try:
+        if _DATE.fullmatch(text):
+            return date.fromisoformat(text)
+    except ValueError:
+        pass
+    raise StatementRefused("statement_invalid", f"{where} must be a real date as YYYY-MM-DD")
+
+
+def _check_party(data: Mapping[str, Any], key: str) -> None:
+    """Every text the shared card prints is checked here, so the card never sees bad text."""
+    try:
+        check_party(key, data.get(key))
+    except DocumentTextError as exc:
+        raise StatementRefused("statement_invalid", str(exc)) from None
 
 
 def _sides(row: Any, where: str, places: int) -> tuple[Decimal, Decimal]:
@@ -137,11 +149,14 @@ def _sides(row: Any, where: str, places: int) -> tuple[Decimal, Decimal]:
         raise StatementRefused("statement_invalid", f"{where} must be a mapping")
     values = []
     for side in (DR, CR):
-        errors: list[str] = []
+        errors: list[str] = []  # these echo the raw value: never part of the reason
         value = _number(row.get(side), f"{where} {side}", errors)
-        if value is None or value < 0 or not on_grid(value, places):
+        if value is None:
             raise StatementRefused("statement_amount_invalid",
-                                   "; ".join(errors) or f"{where} {side} is negative or off grid")
+                                   f"{where} {side} is not a valid amount")
+        if value < 0 or not on_grid(value, places):
+            raise StatementRefused("statement_amount_invalid",
+                                   f"{where} {side} is negative or off grid")
         values.append(value)
     return values[0], values[1]
 
@@ -151,35 +166,31 @@ def _header(data: Mapping[str, Any]) -> tuple[date, date, str, int]:
         raise StatementRefused("statement_party_not_customer", "the party must be a customer")
     for key in ("company", "party", "account"):
         _text(key, data.get(key))
-    errors: list[str] = []
-    start = _parse_date(_need(data, "from_date", errors), "from_date", errors)
-    end = _parse_date(_need(data, "to_date", errors), "to_date", errors)
-    if start and end and end < start:
-        errors.append("to_date is before from_date")
+    start, end = _date("from_date", data.get("from_date")), _date("to_date", data.get("to_date"))
+    if end < start:
+        raise StatementRefused("statement_invalid", "to_date is before from_date")
     for party in ("seller", "customer"):
-        _check_party(data, party, errors)
-    for key in ("opening", "total", "closing"):
-        if not isinstance(data.get(key), Mapping):
-            errors.append(f"{key} must be a mapping")
+        _check_party(data, party)
+    errors = [f"{key} must be a mapping" for key in ("opening", "total", "closing")
+              if not isinstance(data.get(key), Mapping)]
     if not isinstance(data.get("entries"), list):
         errors.append("entries must be a list")
-    if errors or start is None or end is None:
+    if errors:
         raise StatementRefused("statement_invalid", "; ".join(errors))
     currency = data.get("account_currency")
     if not isinstance(currency, str) or currency not in CURRENCY_PLACES:
-        raise StatementRefused("statement_currency_unsupported",
-                               f"currency {currency!r} is not supported")
+        raise StatementRefused("statement_currency_unsupported", "the currency is not supported")
     return start, end, currency, CURRENCY_PLACES[currency]
 
 
-def _document_type(entry: Mapping[str, Any]) -> str:
+def _document_type(entry: Mapping[str, Any], where: str) -> str:
     vtype, subtype = entry.get("voucher_type"), entry.get("voucher_subtype")
     if vtype == _JOURNAL and isinstance(subtype, str) and subtype.strip():
         return "stmt_adjustment"
     key = _DOCUMENT_TYPES.get((vtype, subtype))
     if key is None:
         raise StatementRefused("statement_document_type_unsupported",
-                               f"document type {vtype!r} / {subtype!r} cannot print")
+                               f"{where} document type cannot print")
     return key
 
 
@@ -199,10 +210,7 @@ def _check_entry(idx: int, entry: Any, data: Mapping[str, Any], period: tuple[da
     if entry.get("account_currency") != data.get("account_currency"):
         raise StatementRefused("statement_mixed_currency", f"{where} is in another currency")
     _text(f"{where} voucher_no", entry.get("voucher_no"))
-    errors: list[str] = []
-    posted = _parse_date(_need(entry, "posting_date", errors), f"{where} posting_date", errors)
-    if errors or posted is None:
-        raise StatementRefused("statement_invalid", "; ".join(errors))
+    posted = _date(f"{where} posting_date", entry.get("posting_date"))
     if not period[0] <= posted <= period[1]:
         raise StatementRefused("statement_entry_outside_period", f"{where} is outside the period")
     if previous is not None and posted < previous:
@@ -210,7 +218,7 @@ def _check_entry(idx: int, entry: Any, data: Mapping[str, Any], period: tuple[da
     debit, credit = _sides(entry, where, places)
     if debit == 0 and credit == 0:
         raise StatementRefused("statement_amount_invalid", f"{where} has no amount")
-    return posted, debit, credit, _document_type(entry)
+    return posted, debit, credit, _document_type(entry, where)
 
 
 def _num(value: Decimal, places: int) -> str:

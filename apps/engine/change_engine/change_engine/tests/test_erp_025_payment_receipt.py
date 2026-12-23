@@ -342,6 +342,12 @@ class TestPaymentReceiptText(unittest.TestCase):
                 self.assertEqual(
                     doc.count('<td class="meta-value"><bdi dir="ltr">-</bdi></td>'), 3)
 
+    def test_falsy_non_text_is_refused_not_printed_as_a_dash(self):
+        for value in (0, False, [], {}):
+            for path in (("reference_no",), ("customer", "cr_number")):
+                with self.subTest(path=path, value=value):
+                    self.assertEqual(_code(self, _set(_full(), path, value)), "receipt_invalid")
+
     def test_a_party_that_is_not_a_mapping_or_has_a_bad_address_is_refused(self):
         for party in ("seller", "customer"):
             for value in ("Gulf", ["Gulf"], {"name_ar": "الخليج"}):

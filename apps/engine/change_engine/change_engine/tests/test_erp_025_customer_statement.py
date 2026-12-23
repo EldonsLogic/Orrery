@@ -350,6 +350,136 @@ class TestHostileText(unittest.TestCase):
         self.assertIn("&quot;&gt;&lt;img src=//x&gt;", doc)
 
 
+PARTY_FIELDS = tuple(
+    (party, *key) for party in ("seller", "customer")
+    for key in (("name",), ("name_ar",), ("vat_number",), ("cr_number",), ("buyer_id_type",),
+                ("buyer_id_value",),
+                *(("address", k) for k in ("building_no", "street", "district", "city",
+                                           "postal_code", "country_code", "street_ar",
+                                           "district_ar", "city_ar"))))
+# Header text the entries must repeat ("party" also prints in the title and footer).
+HEADER_FIELDS = (("company",), ("party",), ("account",))
+ENTRY_TEXT = (("entries", 0, "voucher_no"),)
+DATE_FIELDS = (("from_date",), ("to_date",), ("entries", 0, "posting_date"))
+PRINTABLE_HOSTILE = ("<script>alert(1)</script>", '"><img src=//x>')
+REFUSED = ("TRX\u202e321", "Cash\u200b", "a\nb", {"a": 1}, ["a"], True, 12345, 1.5, "x" * 5000,
+           "   ")
+
+
+def _full() -> dict:
+    data = _statement()
+    address = {"building_no": "12", "street": "King Road", "district": "Olaya", "city": "Riyadh",
+               "postal_code": "12211", "country_code": "SA", "street_ar": "طريق الملك",
+               "district_ar": "العليا", "city_ar": "الرياض"}
+    for party in ("seller", "customer"):
+        data[party].update(vat_number="300000000000003", cr_number="1010000000",
+                           buyer_id_type="CRN", buyer_id_value="1010000001",
+                           address=dict(address))
+    return data
+
+
+def _set(data: dict, path: tuple, value) -> dict:
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    if path in HEADER_FIELDS:  # every entry repeats the header's company, party and account
+        for row in data["entries"]:
+            row[path[0]] = value
+    return data
+
+
+def _refusal(test: unittest.TestCase, data) -> StatementRefused:
+    with test.assertRaises(StatementRefused) as caught:
+        render_customer_statement_html(data)
+    return caught.exception
+
+
+class TestPlainTextEverywhere(unittest.TestCase):
+    """The receipt's text rule on every party field and text field the statement prints."""
+
+    def test_the_full_record_prints_every_party_field(self):
+        doc = _doc(self, _full())
+        for text in ("1010000001", "King Road", "الرياض"):
+            self.assertIn(text, doc)
+
+    def test_bidi_invisible_non_text_and_long_values_are_refused_in_every_field(self):
+        for path in PARTY_FIELDS + HEADER_FIELDS + ENTRY_TEXT + DATE_FIELDS:
+            for value in REFUSED:
+                with self.subTest(path=path, value=repr(value)[:20]):
+                    exc = _refusal(self, _set(_full(), path, value))
+                    self.assertEqual(exc.code, "statement_invalid")
+                    self.assertLess(len(str(exc)), 200)
+                    if isinstance(value, str) and value.strip():
+                        self.assertNotIn(value, str(exc))
+
+    def test_markup_in_any_printed_text_field_prints_escaped_and_the_layout_holds(self):
+        for path in PARTY_FIELDS + HEADER_FIELDS + ENTRY_TEXT:
+            for value in PRINTABLE_HOSTILE:
+                with self.subTest(path=path, value=value):
+                    doc = _doc(self, _set(_full(), path, value))
+                    self.assertNotIn("<script", doc)
+                    self.assertNotIn("<img", doc)
+
+    def test_markup_or_another_date_form_is_refused_without_echoing_it(self):
+        for path in DATE_FIELDS:
+            for value in ("<b>2026-11-05</b>", "20261105", "2026-11-05T00:00"):
+                with self.subTest(path=path, value=value):
+                    exc = _refusal(self, _set(_full(), path, value))
+                    self.assertEqual(exc.code, "statement_invalid")
+                    self.assertNotIn(value, str(exc))
+
+    def test_absent_optional_party_text_is_allowed_but_falsy_non_text_is_refused(self):
+        for value in (None, ""):
+            with self.subTest(value=value):
+                _doc(self, _set(_full(), ("customer", "cr_number"), value))
+        for value in (0, False, [], {}):
+            for path in (("customer", "cr_number"), ("seller", "address", "city")):
+                with self.subTest(path=path, value=value):
+                    self.assertEqual(_code(self, _set(_full(), path, value)),
+                                     "statement_invalid")
+
+    def test_a_party_that_is_not_a_mapping_or_has_a_bad_address_is_refused(self):
+        for party in ("seller", "customer"):
+            for value in ("Gulf", ["Gulf"], {"name_ar": "الخليج"}, None):
+                with self.subTest(party=party, value=value):
+                    self.assertEqual(_code(self, _set(_full(), (party,), value)),
+                                     "statement_invalid")
+            with self.subTest(party=party, address="text"):
+                self.assertEqual(_code(self, _set(_full(), (party, "address"), "Riyadh")),
+                                 "statement_invalid")
+
+    def test_refusal_reasons_carry_no_caller_text(self):
+        hostile = "<script>" + "y" * 300
+        cases = []
+        data = _statement()
+        data["account_currency"] = hostile
+        for row in data["entries"]:
+            row["account_currency"] = hostile
+        cases.append(("currency", data))
+        for side in (DR, CR):
+            for where in ("opening", "total", "closing", "entry"):
+                data = _statement()
+                (data["entries"][0] if where == "entry" else data[where])[side] = hostile
+                cases.append((f"{where} {side}", data))
+        for key in ("voucher_type", "voucher_subtype"):
+            data = _statement()
+            data["entries"][0][key] = hostile
+            cases.append((key, data))
+        data = _statement()
+        data["entries"][3]["voucher_subtype"] = 5  # a journal subtype that is not text
+        cases.append(("journal subtype", data))
+        cases.append(("party_type", {**_statement(), "party_type": hostile}))
+        for path in DATE_FIELDS + PARTY_FIELDS[:1] + ENTRY_TEXT:
+            cases.append((path, _set(_statement(), path, hostile)))
+        for name, data in cases:
+            with self.subTest(case=name):
+                exc = _refusal(self, data)
+                self.assertNotIn("<script>", str(exc))
+                self.assertNotIn("yyyy", str(exc))
+                self.assertLess(len(str(exc)), 200)
+
+
 class TestRefusalShape(unittest.TestCase):
     def test_refusals_are_value_errors_with_the_code_first_and_input_must_be_a_mapping(self):
         with self.assertRaises(ValueError) as caught:

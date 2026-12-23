@@ -41,3 +41,10 @@ Unknown.
 
 ## Next step
 ERP-025: the partner confirms or changes option A. Then PDF output (slice 6), checking the header repeat and row breaks in the real print engine. Then wiring with the reader's rights (slice 7), after the CMP-046 and BPL-033 builders finish.
+
+## Shared text rule (coordinator 223)
+- Files touched: print_formats/customer_statement.py, print_formats/document_text.py (adds `check_party`, `optional_text`, `PARTY_TEXT`, `ADDRESS_TEXT`), print_formats/payment_receipt.py (calls the shared check), tests/test_erp_025_customer_statement.py, tests/test_erp_025_payment_receipt.py (one test).
+- After #912's fixed head (1a935cdd5) was merged in: the statement's `_text` now calls `document_text.clean_text`, so the receipt and the statement use one plain-text rule.
+- Both party cards (seller, customer) are checked before anything renders: party and address must be mappings, the name is required, and every other field the shared card prints is optional plain text (only missing, None or "" is absent; 0, False, [] and {} are refused). The check and its field list moved to `document_text.check_party`; the receipt calls it too, with the same code and messages. Code `statement_invalid`; the reason names the field, never the value.
+- Reasons never echo a caller's value: amounts, dates (own strict YYYY-MM-DD parse after the text rule), currency and unknown document type now give fixed text.
+- Tests: statement 36 (29 kept unchanged, 7 new in `TestPlainTextEverywhere`), receipt 35 (1 new: falsy non-text refused), ERP-030 catalogue 12: 83 OK. No existing test or message it checks changed. The statement test file is now 534 lines, over the ~500 guide; splitting it needs a CI step line, outside this task. Mutations in a scratch copy: 15 of 15 caught.

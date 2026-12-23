@@ -34,3 +34,10 @@ The independent review of `fe2a8c35` (another model) asked for one Medium fix; i
 
 ## Update: wording follow-up
 - Updated Q-930, the OPR-021 plan row phrase and the L3 note in `services/operate/README.md` to match the draft-discard rule and the word list. No code change.
+
+## Update: duties and open cases recorded (after an independent read of the two Risky items)
+Wording and records only; `calls.py` changes in its docstring only.
+- Who may cancel is now a written port duty before any route, in `services/operate/README.md`, the `calls.py` docstring and the OPR-004 row (duty (c)): the authorizer checks the record against the caller's scope for the move, with a test, and the audit record names who cancelled.
+- Q-930 corrected: a move into `withdrawn` is rated R3 and refused; `scrap` still passes at R1.
+- Q-930 extended: a cancel out of a live first state (`active`) runs at R1; `revise_order` (approved to draft) then `cancel_draft` reaches `cancelled` although `cancel_approved` is refused; who may cancel someone else's request.
+- Probed with the real generator and `ToolCallService` on variants of the distribution fixture, with a stub engine and authorizer. UNVERIFIED: the same cases against a real authorizer and engine port, because neither is built.

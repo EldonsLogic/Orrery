@@ -10,11 +10,15 @@ registered by this module; the engine, authorizer, audit sink and store are inje
 The engine port gets the caller's tenant and user, never a service identity. An engine failure is stored as the
 outcome and never re-sent (ADR-0069 4.2).
 
-Port duties for workflow moves (no port is built yet; OPR-004 owns them, and no route may run a move before both hold):
+Port duties for workflow moves (no port is built yet; OPR-004 owns them, and no route may run a move before all hold):
 - Authorizer: `authorize_call` and `authorize_replay` check the caller's loaded roles against the narrowed tool's
   `requires.roles` (the move's `allowed_roles`), not only `requires.permission`; a permission-only check would let a
   role outside the move run it. The chat runtime checks move roles too (`runtime/allowlist.py`), but a call that does
   not come through it relies on this port.
+- Authorizer, record scope (who may cancel): the authorizer checks the record against the caller's scope for the move
+  (the narrowed `requires.scopes_by_role`) on `authorize_call` and `authorize_replay`, with a test that an `own_records`
+  role cannot cancel another person's request, while a role with a wider scope that holds the move may, and the audit
+  record names who did.
 - Engine port: a move runs only when the record is in the move's `from` state (the narrowed `transitions[0]["from"]`)
   and at the call's `expected_version`, checked atomically with the write; otherwise nothing is written and the port
   raises `EngineRefused`. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.

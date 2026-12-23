@@ -131,7 +131,7 @@ class DiscoveryRuntime:
                 propose_not_registered(self.interviewer, session, ctx.user_text)
                 self.interviewer.confirm(session, "q_vat_registered")
                 self.interviewer.advance(session)
-                parts.append(words["saved"])
+                parts.append(words["vat_no"])
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
             elif session.state != "complete":

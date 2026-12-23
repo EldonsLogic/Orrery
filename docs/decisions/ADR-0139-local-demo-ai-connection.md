@@ -33,7 +33,8 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
 - (P5) A plain answer to the question on the screen (yes or no, one number without separators, the name of one option,
   "I don't know") is read by code and counts at once; "I don't know" takes the usual setting where there is one. When the
   AI fails, a short message (up to eight words) that code can take as the answer waits for a yes too. One that is
-  flagged, that is a question, or that says "I don't know" and more, is not used. The company name and the country are
+  flagged, that is a question, or that says "I don't know" and more, is not used; at the company name only a question
+  mark makes it a question, because a name may open like one ("May I Foods"). The company name and the country are
   asked until they are answered; another question that code cannot read three times is left open, and the chat says so.
 - (P9) When the owner goes back to an answer that was already confirmed, the change that was waiting for a yes is
   dropped, and the chat says which answer it kept.
@@ -55,7 +56,8 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
   are masked too, and only 75,000 is an amount. In such a message, separate numbers with only such marks between them
   (2019. 3 branches) count as one, and are left out when they have five digits or more together. A message that is only
   one code of five digits or more is not sent at all while such a question is next, or when letters split its digits
-  (1234-CD-56).
+  (1234-CD-56) and it is typed with letters, digits, dashes and slashes only. Typed with spaces around the letters
+  (1234 CD 56), or with another mark such as brackets, quotes, #, dots, underscores or a long dash, it can still be sent.
 - (P6) An amount is 75,000, or a plain 75000 on the same line as a currency beside it or a word such as "above" just
   before it. SR, LE and QR (in capitals) count after the number; SR and LE also count between such a word and the number
   ("above SR 75000"). "SR 75000" without such a word, and a number before "QR code", are masked: they may be codes.

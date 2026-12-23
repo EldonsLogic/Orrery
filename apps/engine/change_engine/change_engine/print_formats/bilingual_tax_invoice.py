@@ -1996,7 +1996,9 @@ def sales_invoice_to_zatca_dict(
 
     if mode == "auto":
         is_ksa_company = seller_country == "SA"
-        is_ksa_sar = currency == "SAR" and bool(_KSA_VAT_RE.fullmatch(seller_vat))
+        # A company recorded in the UAE is never Saudi, whatever its currency and tax number say.
+        is_ksa_sar = (seller_country != "AE" and currency == "SAR"
+                      and bool(_KSA_VAT_RE.fullmatch(seller_vat)))
         resolved_mode = "zatca_sa" if (is_ksa_company or is_ksa_sar) else "neutral"
     else:
         resolved_mode = mode
@@ -2160,6 +2162,14 @@ def render_frappe_sales_invoice_html(
         frappe_module=frappe_module,
         mode=mode,
     )
+    if mode != "neutral" and invoice_dict["seller"].get("country_code") == "AE":
+        # CMP-046: the Company record's country decides, never ``mode``; an explicit "neutral" is
+        # refused below. The UAE layout shows no Hijri date, so the locale settings do not apply.
+        from .uae_invoice_routing import render_uae_sales_invoice_html  # imports this module
+
+        return render_uae_sales_invoice_html(
+            doc, invoice_dict, frappe_module=_resolve_frappe_module(frappe_module),
+            branding=branding)
     if (resolved_mode == "neutral" and _resolve_frappe_module(frappe_module) is not None
             and not _country_key(invoice_dict["seller"].get("country_code"))):
         # On the engine, a blank Company country hides a UAE supplier from the neutral refusal, as

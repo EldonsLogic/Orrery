@@ -1,4 +1,5 @@
-// WEB-062: a deployed build (VERCEL or VERCEL_ENV set) refuses the local live-mode variables read by app/src/lib/live.ts.
+// WEB-062: a deployed build (VERCEL or VERCEL_ENV set) refuses the local live-mode variables read by app/src/lib/live.ts,
+// and the notification stream flag read by app/src/updates/LiveUpdates.tsx.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { liveEnvOnDeployError } from '../app/next.config.mjs';
 const CONFIG = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../app/next.config.mjs')).href;
 
 test('a deployed build with any live variable is refused', () => {
-  for (const key of ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN', 'NEXT_PUBLIC_DEMO_STORE']) {
+  for (const key of ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN', 'NEXT_PUBLIC_DEMO_STORE', 'NEXT_PUBLIC_LIVE_UPDATES']) {
     for (const value of ['http://127.0.0.1:8766', '']) {
       assert.match(liveEnvOnDeployError({ VERCEL_ENV: 'preview', [key]: value }), new RegExp(key));
     }

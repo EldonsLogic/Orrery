@@ -1,7 +1,7 @@
 """The online copy of the interview demo for championship judges (WEB-062, ADR-0141). Made-up data only.
 
 A WSGI app for one gunicorn process (the command is in the Dockerfile, the slow-visitor limits in worker.py), because the
-sealed decisions live in memory; the plan a judge approved is remembered by its digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
+sealed decisions live in memory; the plans a judge approved, rejected or sent back are remembered by their digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
 Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_SECRET (32 random characters or more, known to nobody),
@@ -55,6 +55,7 @@ ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 MAX_RUNTIMES = 200
 MAX_TURNS, MAX_TURNS_TEXT = 100, 40_000  # messages of one conversation that come back, and their characters in all
 SPEAKERS = ("owner", "seshna")
+SENT_BACK = ("rejected", "changes_requested")  # the flow's states that close a plan for good; the first one wins, as in the flow
 TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes; then only the right one is still taken
 GUESSES = 100  # and after this many the right one is not either, so guesses are no longer answered
 # Addresses inside a network: in the visitor's place they name the host's own proxy, the same one for everybody.
@@ -118,7 +119,9 @@ class Space(DiscoveryRuntime):
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
-        self.approved = None  # what this judge approved (see `_seen`): the approval outlives a restart, the sealed log does not
+        # What this judge decided (see `_seen`): it outlives a restart, the sealed log does not. The latest approval, and every
+        # plan that was rejected or sent back, so that no later answer can make one of those open to approval again.
+        self.approved, self.sent_back = None, {state: [] for state in SENT_BACK}
         self.talked = {"turns": [], "older": False}  # what the chat page shows again; replaced whole, never changed in place
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
@@ -132,6 +135,8 @@ class Space(DiscoveryRuntime):
                 self._keep(*(x for x in turns if isinstance(x, list) and len(x) == 2 and x[0] in SPEAKERS and isinstance(x[1], str)),
                            older=saved.get("older") is True)
                 self.approved = saved["approved"] if isinstance(saved.get("approved"), str) else None
+                for state in SENT_BACK:
+                    self.sent_back[state] = [x for x in saved[state] if isinstance(x, str)] if isinstance(saved.get(state), list) else []
                 if isinstance(stamp, str):
                     self._stamps[session.id] = stamp
 
@@ -181,28 +186,50 @@ class Space(DiscoveryRuntime):
                 f["detail"] = mask(f["detail"])
             data["said"] = {k: mask(v) for k, v in data["said"].items()}
             self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
-                                       "approved": self.approved}, self._stamps.get(session.id))
+                                       "approved": self.approved, **self.sent_back}, self._stamps.get(session.id))
 
-    def _seen(self, blueprint: dict) -> str:
-        """What the owner reads and approves, the plan and the planned price, sealed with the host's secret for this
-        space: a value written into the database by hand, or copied from another space, is no approval."""
-        return self._keyed("approval", self.sid, content_digest(blueprint), PLANNED_DIGEST)
+    def _seen(self, blueprint: dict, state: str = "approved") -> str:
+        """What the owner read and decided on, sealed with the host's secret for this space: a value written into the
+        database by hand, or copied from another space or another decision, is none. A rejection closes the plan at any
+        price, the other two hold at the price shown, as in the flow."""
+        price = () if state == "rejected" else (PLANNED_DIGEST,)
+        return self._keyed({"approved": "approval"}.get(state, state), self.sid, content_digest(blueprint), *price)
 
-    def _kept(self, blueprint: dict) -> bool:
-        """This very plan was approved at this price before a restart. A changed answer or price needs a new approval."""
-        return self.approved is not None and hmac.compare_digest(self.approved.encode("utf-8", "surrogatepass"), self._seen(blueprint).encode()) \
-            and not super()._approved(blueprint)
+    def _live(self, blueprint: dict) -> str:
+        """What the sealed log of this process says of this plan."""
+        with self._lock:
+            world = self._worlds.get(content_digest(blueprint))
+        return world.state() if world is not None else "awaiting"
+
+    def _kept(self, blueprint: dict):
+        """What was decided on this very plan before a restart, or None. A changed answer makes another plan, and so does
+        a changed price, except for a rejected plan."""
+        def held(state, seals):
+            seal = self._seen(blueprint, state).encode()
+            return any(hmac.compare_digest(x.encode("utf-8", "surrogatepass"), seal) for x in seals)
+        if self._live(blueprint) != "awaiting":
+            return None  # decided in this process: the flow answers itself
+        return next((s for s in SENT_BACK if held(s, self.sent_back[s])), None) \
+            or ("approved" if self.approved is not None and held("approved", [self.approved]) else None)
 
     def _approved(self, blueprint: dict) -> bool:
-        return super()._approved(blueprint) or self._kept(blueprint)
+        return super()._approved(blueprint) or self._kept(blueprint) == "approved"
+
+    def decided(self, blueprint: dict) -> str:
+        """approved, rejected or changes_requested, whether decided in this process or before; "" while it is open."""
+        state = self._kept(blueprint) or self._live(blueprint)
+        return state if state in ("approved", *SENT_BACK) else ""
 
     def review(self, p) -> dict:
         out, draft = super().review(p), self.draft(p)
-        if out["status"] == "review" and self._kept(draft["blueprint"]):  # as the flow shows an approved plan: nothing left to decide
-            out["view"] = {**out["view"], "state": {"value": "approved", "labelKey": "oa.state.approved"},
-                           "buildState": "owner_approved", "buildStateKey": "oa.build.owner_approved", "canDecide": False,
-                           "decisions": [{**d, "allowed": False} for d in out["view"]["decisions"]],
-                           "blockers": [{"key": "already_decided", "labelKey": "oa.blocker.already_decided"}]}
+        kept = self._kept(draft["blueprint"]) if out["status"] == "review" else None
+        if kept:  # as the flow shows a plan that was decided on: nothing left to decide
+            view = {**out["view"], "state": {"value": kept, "labelKey": f"oa.state.{kept}"}, "canDecide": False,
+                    "decisions": [{**d, "allowed": False} for d in out["view"]["decisions"]],
+                    "blockers": [{"key": b, "labelKey": f"oa.blocker.{b}"} for b in (*(x for x in SENT_BACK if x == kept), "already_decided")]}
+            if kept == "approved":
+                view.update(buildState="owner_approved", buildStateKey="oa.build.owner_approved")
+            out["view"] = view
         return out
 
     def _decision(self, p, body: dict) -> tuple:
@@ -210,9 +237,15 @@ class Space(DiscoveryRuntime):
         if draft["status"] == "draft" and self._kept(draft["blueprint"]):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
-        if status == 200 and draft["status"] == "draft" and super()._approved(draft["blueprint"]):
-            self.approved = self._seen(draft["blueprint"])
-            self._save()
+        if status == 200 and draft["status"] == "draft":
+            state = self._live(draft["blueprint"])
+            seal = self._seen(draft["blueprint"], state) if state in ("approved", *SENT_BACK) else None
+            if state == "approved":
+                self.approved = seal
+            elif seal and seal not in self.sent_back[state]:
+                self.sent_back[state].append(seal)
+            if seal:
+                self._save()
         return status, payload
 
     def stream(self, raw: bytes, language: str) -> tuple:

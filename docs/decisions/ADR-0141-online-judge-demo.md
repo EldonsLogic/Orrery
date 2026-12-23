@@ -36,10 +36,12 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    storing, in the conversation, in the owner's quoted words and in typed answers such as the company name; company
    registration and VAT numbers stay in their answers, because those questions ask for them. A space, with its answers and
    conversation, is deleted 30 days after its last visit; "Start again" deletes both at once. Host backups last 7 more days.
-   The sealed approval log is in memory only. What is stored is a mark: a digest of this space, the approved plan and the
-   planned price, keyed with the host's secret. After a restart the screen shows exactly that plan as approved; a changed
-   answer or price needs a new approval, and a mark written into the database without the secret does not count. The mark
-   shows how the product behaves; it is not evidence of who approved.
+   The sealed approval log is in memory only. What is stored is a mark for each decision: a digest of this space, the kind of
+   decision, the plan and the planned price, keyed with the host's secret. After a restart the screen shows exactly that plan
+   as approved, rejected or sent back for changes, and a plan that was rejected or sent back can never be approved again; a
+   rejection holds at any price, as in the product's flow. A changed answer makes another plan, which needs a decision of its
+   own, and a mark written into the database without the secret does not count. The mark shows how the product behaves; it
+   is not evidence of who decided.
 7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (after 10 only the right one is still taken, after 100 none for 15 minutes, so guesses are not answered without end and

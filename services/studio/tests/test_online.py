@@ -19,9 +19,10 @@ from services.studio.talk import NAMES
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 HOST_KEY = "k" * 40
-STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval."
+STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval, I'm the owner."
 FACTS = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", "ae", "in Dubai"),
-         ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval")]
+         ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval"),
+         ("q_sales_approver", "owner", "need my approval, I'm the owner")]
 
 
 class Provider:
@@ -103,12 +104,19 @@ class Browser:
         self.say("yes")
         return self.say("usual settings")
 
-    def approve(self, code=None):
+    def approve(self, code=None, decision="approve"):
         view = self.call("GET", "/v1/discovery/review").json["view"]
+        reason = next(d for d in view["decisions"] if d["key"] == decision)["reasons"][0]["value"]
         return self.call("POST", "/v1/discovery/decision", {
-            "decision": "approve", "reason": "agree", "note": "",
+            "decision": decision, "reason": reason, "note": "",
             "seenBlueprintDigest": view["blueprintDigest"], "seenQuoteDigest": view["quoteDigest"],
-            "confirmations": [c["key"] for c in view["confirmations"]], "code": code or self.call("GET", "/v1/demo/phone").json["code"]})
+            "confirmations": [c["key"] for c in view["confirmations"]] if decision == "approve" else [],
+            "code": code or self.call("GET", "/v1/demo/phone").json["code"]})
+
+    def answers(self):
+        """The stored interview, for a change of answer without the AI."""
+        space = self.app.spaces.get(self.app.store.space_of(self.cookie.split("=")[1]))
+        return next(iter(space._sessions.values()))[0].answers
 
 
 def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
@@ -354,13 +362,13 @@ def test_an_order_can_be_tried_only_on_the_plan_this_judge_approved(make):
     got = order(b)
     assert got.status == 200 and (got.json["amount"], got.json["limit"], got.json["currency"]) == ("80,000", "75,000", "AED")
     assert b.call("GET", "/v1/discovery/review").json["view"]["currency"] == "AED"
-    assert [s["role"]["en"] for s in got.json["steps"]] == ["General manager"]
+    assert [s["role"]["en"] for s in got.json["steps"]] == ["Owner"]  # as the sample owner said
     assert order(b, "75000").json["steps"] == []
     assert order(b, "lots").status == 400 and b.call("POST", "/v1/discovery/try", {}).status == 400
     assert order(b, 80000).status == 400
     ask = lambda **body: b.call("POST", "/v1/discovery/try", body)  # noqa: E731
     got = ask(kind="discount", percent="12")
-    assert got.status == 200 and [s["then"]["en"] for s in got.json["steps"]] == ["Owner"] and got.json["rules"][0]["en"] == "Discount approval"
+    assert got.status == 200 and [(s["role"]["en"], s["then"]) for s in got.json["steps"]] == [("Owner", None)] and got.json["rules"][0]["en"] == "Discount approval"
     assert [s["role"]["en"] for s in ask(kind="purchase_order", amount="120,000").json["steps"]] == ["General manager", "Owner"]
     assert ask(kind="discount", percent="101").json == {"error": {"code": "percent"}}
     assert ask(kind="refund", amount="5").json == ask(amount="5", role="owner").json == {"error": {"code": "invalid_request"}}
@@ -392,6 +400,58 @@ def test_an_approval_outlives_a_restart_for_that_plan_and_that_judge_only(make):
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
     assert "buildState" not in b.call("GET", "/v1/discovery/draft").json
     assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
+
+
+@pytest.mark.parametrize("decision,state", [("reject", "rejected"), ("request_changes", "changes_requested")])
+def test_a_plan_sent_back_stays_closed_after_a_restart(make, decision, state):
+    app = make(Provider())
+    b, other = Browser(app).sign_in(), Browser(app).sign_in()
+    b.to_plan()
+    other.to_plan()
+    assert b.approve(decision=decision).status == 200
+    same = ("state", "buildState", "decisions", "blockers", "canDecide", "blueprintDigest")
+    before = b.call("GET", "/v1/discovery/review").json["view"]
+    for _ in range(2):  # a second restart too
+        b.app = other.app = make(Provider())  # the same database, a new process
+        after = b.call("GET", "/v1/discovery/review").json["view"]
+        assert {k: after[k] for k in same} == {k: before[k] for k in same}
+        assert after["state"]["value"] == state and after["canDecide"] is False
+        assert b.approve().json == {"error": {"code": "OA-007"}}
+        assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
+        assert "buildState" not in b.call("GET", "/v1/discovery/draft").json
+        b.say("hello")  # the space is saved again
+    assert other.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
+def test_a_rejected_plan_stays_closed_when_the_answers_come_back_to_it(make):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve(decision="reject").status == 200
+    b.app = make(Provider())
+    b.answers()["q_branches"]["values"] = {"branches": 5}  # another plan: open, and approved
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert b.approve().status == 200
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
+    b.answers()["q_branches"]["values"] = {"branches": 2}  # back to the rejected one
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "rejected"
+    assert b.approve().json == {"error": {"code": "OA-007"}}
+
+
+def test_a_rejection_outlives_a_price_change_and_is_no_approval(make, monkeypatch):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    assert b.approve(decision="reject").status == 200
+    space = b.app.spaces.get(b.app.store.space_of(b.cookie.split("=")[1]))
+    space.approved = space.sent_back["rejected"][0]  # copied in the database from one place to the other
+    space.sent_back["rejected"] = []
+    space._save()
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert b.approve(decision="reject").status == 200
+    monkeypatch.setattr(online, "PLANNED_DIGEST", "0" * 64)
+    b.app = make(Provider())
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "rejected"
 
 
 def test_a_refused_decision_or_start_again_leaves_no_approval(make):

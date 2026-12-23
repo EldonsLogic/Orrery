@@ -7,6 +7,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import { access, liveServices } from '../lib/live';
 import { createAguiPort } from '../chat/aguiPort';
+import { createFakePort } from '../chat/fake';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
 import { SessionProvider } from '../components/shell/SessionProvider';
@@ -166,6 +167,36 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(<ChatScreen port={port(sent)} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
     await act(async () => button(d.chat.example).click());
     expect(sent).toEqual([d.chat.exampleText]);
+  });
+
+  it('leads from the first yes to the decision with buttons and links alone', async () => {
+    const n = d.chat.next;
+    const offers = [['confirm'], ['usual'], ['plan', 'approval', 'a-step-this-page-does-not-know']];
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ next: offers.shift() ?? [] }))));
+    const chat = createFakePort(() => [], { manual: true });
+    const answer = async () => {
+      await act(async () => chat.emit({ type: 'run_started', runId: 'r' }));
+      expect(group().childElementCount).toBe(0); // nothing is offered while the reply is on its way
+      await act(async () => chat.emit({ type: 'run_finished', outcome: 'done' }));
+    };
+    const group = () => host.querySelector<HTMLElement>(`[role=group][aria-label="${n.label}"]`)!;
+    await mount(<ChatScreen port={chat} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
+    await act(async () => button(n.confirm).click());
+    expect(document.activeElement).toBe(group()); // the pressed button is gone; the focus stays with the steps
+    expect(button(n.confirm)).toBeUndefined();
+    await answer();
+    await act(async () => button(n.usual).click());
+    await answer();
+    expect(chat.sent.map((r) => r.text)).toEqual([n.confirm, n.usualReply]);
+    expect([...group().querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual([[n.plan, 'blueprint'], [n.approval, 'approval']]);
+    expect(group().childElementCount).toBe(2);
+  });
+
+  it('offers nothing when the next steps could not be read', async () => {
+    vi.stubGlobal('fetch', reply(500, {}));
+    await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
+    expect(host.querySelector(`[aria-label="${d.chat.next.label}"]`)!.childElementCount).toBe(0);
+    expect(host.textContent).toContain(asked);
   });
 
   it('asks once more before Start again deletes anything', async () => {

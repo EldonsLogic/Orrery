@@ -1,10 +1,16 @@
 {
   "en": {
-    "done": "Your plan is ready. Open Business blueprint in the menu to read it, then Owner approval to approve it.",
+    "done": "Your plan is ready. Read it first. Then decide: approve it, ask for changes or reject it.",
+    "done_approved": "You approved this plan. Now you can try it: type an order amount and see who must approve it. If you change an answer here and the plan changes, the new plan needs your approval too.",
+    "done_rejected": "You rejected this plan. To change it, tell me what should be different. When that changes the plan, you get a new version to decide on. I cannot change everything from this chat yet.",
+    "done_changes_requested": "You asked for changes to this plan. Tell me what should be different. When that changes the plan, you get a new version to decide on. I cannot change everything from this chat yet.",
     "incomplete": "The plan is missing some answers. Press Start again and describe the business once more."
   },
   "ar": {
-    "done": "خطتك جاهزة. افتح «مخطط الأعمال» من القائمة لقراءتها، ثم «موافقة المالك» لاعتمادها.",
+    "done": "خطتك جاهزة. اقرأها أولًا، ثم قرّر: اعتمدها أو اطلب تعديلات أو ارفضها.",
+    "done_approved": "اعتمدت هذه الخطة. يمكنك الآن تجربتها: اكتب مبلغ أمر بيع لترى من يجب أن يوافق عليه. وإذا غيّرت إجابة هنا فتغيّرت الخطة، تحتاج الخطة الجديدة إلى اعتمادك أيضًا.",
+    "done_rejected": "رفضت هذه الخطة. لتغييرها، أخبرني بما يجب أن يختلف. عندما يغيّر ذلك الخطة، تظهر لك نسخة جديدة تقرّر بشأنها. لا أستطيع تغيير كل شيء من هذه المحادثة بعد.",
+    "done_changes_requested": "طلبت تعديلات على هذه الخطة. أخبرني بما يجب أن يختلف. عندما يغيّر ذلك الخطة، تظهر لك نسخة جديدة تقرّر بشأنها. لا أستطيع تغيير كل شيء من هذه المحادثة بعد.",
     "incomplete": "تنقص الخطة بعض الإجابات. اضغط «ابدأ من جديد» وصِف الشركة مرة أخرى."
   },
   "alert": {

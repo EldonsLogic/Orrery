@@ -38,6 +38,16 @@ export async function demoConversation(signal?: AbortSignal): Promise<DemoConver
   }
 }
 
+/** Ids of the steps the chat offers after its latest message, in order; none when they could not be read. */
+export async function demoNext(signal?: AbortSignal): Promise<ReadonlyArray<string>> {
+  try {
+    const { status, body } = await call('next', { signal });
+    return status === 200 && Array.isArray(body?.next) ? body.next.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable'] as const;
 export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
 

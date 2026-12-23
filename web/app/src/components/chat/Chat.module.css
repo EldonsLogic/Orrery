@@ -460,6 +460,30 @@
   background: color-mix(in srgb, var(--color-text) 6%, var(--color-surface));
 }
 
+/* The online demo's next steps (src/demo/NextSteps.tsx), in line with the words of the message they follow. */
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-inline-start: calc(var(--control-sm) + var(--space-1_5));
+  outline: none; /* holds the focus between two steps; it is no control */
+}
+
+.next:empty {
+  margin-block-start: calc(-1 * var(--turn-gap)); /* no gap while nothing is offered */
+}
+
+.next .prompt {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.next .prompt:first-child {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
 /* The dock: sticky at the bottom of the screen, the column's width. Below the field's top edge it paints the page colour,
    so turns scroll away behind the glass rim and text never sits under the message box. */
 .dock {

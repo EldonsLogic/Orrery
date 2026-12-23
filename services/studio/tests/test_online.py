@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import threading
 import time
@@ -11,11 +12,12 @@ from types import SimpleNamespace as NS
 import pytest
 
 from services.gateway.router import ProviderNotReached, ProviderResponse, TransportFailure
+from services.studio import _paths as P
 from services.studio import online
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
-from services.studio.talk import NAMES
+from services.studio.talk import NAMES, _norm, plain_yes_no
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 HOST_KEY = "k" * 40
@@ -112,6 +114,11 @@ class Browser:
             "seenBlueprintDigest": view["blueprintDigest"], "seenQuoteDigest": view["quoteDigest"],
             "confirmations": [c["key"] for c in view["confirmations"]] if decision == "approve" else [],
             "code": code or self.call("GET", "/v1/demo/phone").json["code"]})
+
+    def next(self):
+        r = self.call("GET", "/v1/demo/next")
+        assert r.status == 200
+        return r.json["next"]
 
     def answers(self):
         """The stored interview, for a change of answer without the AI."""
@@ -452,6 +459,51 @@ def test_a_rejection_outlives_a_price_change_and_is_no_approval(make, monkeypatc
     monkeypatch.setattr(online, "PLANNED_DIGEST", "0" * 64)
     b.app = make(Provider())
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "rejected"
+
+
+def test_the_chat_offers_every_step_from_the_first_yes_to_the_decision(make):
+    b = Browser(make(Provider())).sign_in()
+    assert b.next() == []
+    assert "Is that right?" in b.say(STORY) and b.next() == ["confirm"]
+    said = b.say("yes")
+    assert "usual settings" in said and not re.search(r"\d+/\d+", said) and b.next() == ["usual"]
+    b.app = make(Provider())  # and after a restart, or a page change
+    assert b.next() == ["usual"]
+    assert "Your plan is ready" in b.say("usual settings") and b.next() == ["plan", "approval"]
+    assert b.approve().status == 200
+    assert b.next() == ["try", "plan"]
+    assert Browser(b.app).call("GET", "/v1/demo/next").status == 401
+
+
+def test_questions_are_counted_until_the_usual_settings_are_offered(make):
+    b = Browser(make()).sign_in()  # no AI: one question at a time
+    b.say("hello")
+    assert re.search(r"\d+/\d+\. ", b.say("Al Noor Trading"))
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+@pytest.mark.parametrize("decision,state", [("reject", "rejected"), ("request_changes", "changes_requested"), ("approve", "approved")])
+def test_the_chat_never_invites_an_approval_of_a_decided_plan(make, decision, state, language):
+    words = online.WORDS[language]
+    b = Browser(make(Provider())).sign_in()
+    for text in (STORY, "yes", words["usual_reply"]):
+        b.send(text, HTTP_ACCEPT_LANGUAGE=language)
+    assert b.conversation()["turns"][-1]["text"].endswith(words["done"])
+    assert b.approve(decision=decision).status == 200
+    for _ in range(2):
+        assert b.conversation()["turns"][-1] == {"role": "seshna", "text": words[f"done_{state}"]}
+        assert b.next() == (["try", "plan"] if decision == "approve" else ["plan"])
+        b.app = make(Provider())
+    b.send("I want a loyalty program and invoices that look different", HTTP_ACCEPT_LANGUAGE=language)  # nothing the plan can hold
+    last = b.conversation()["turns"][-1]["text"]
+    assert words[f"done_{state}"] in last and words["done"] not in last
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_chat_buttons_send_what_the_interview_reads(lang):
+    said = json.loads((P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]["next"]
+    assert plain_yes_no(said["confirm"]) is True
+    assert _norm(said["usualReply"]) == _norm(online.WORDS[lang]["usual_reply"])
 
 
 def test_a_refused_decision_or_start_again_leaves_no_approval(make):

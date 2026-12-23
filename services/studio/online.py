@@ -61,6 +61,7 @@ GUESSES = 100  # and after this many the right one is not either, so guesses are
 # Addresses inside a network: in the visitor's place they name the host's own proxy, the same one for everybody.
 INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
                                            "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
+NEXT = {"": ["plan", "approval"], "approved": ["try", "plan"]}  # the pages worth opening, by what was decided on the plan
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -146,6 +147,9 @@ class Space(DiscoveryRuntime):
         if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
             self._sessions[key] = (session, ctx.thread_id)
         parts = super()._turn(ctx)
+        words = self.labels["ar" if ctx.locale == "ar" else "en"]
+        if words["done"] in parts and (state := self.decided(self.draft(ctx.principal)["blueprint"])):
+            parts[parts.index(words["done"])] = words[f"done_{state}"]  # never "approve it" about a plan that was decided on
         self._keep(("owner", ctx.user_text), ("seshna", "\n\n".join(parts)))
         return parts
 
@@ -159,6 +163,22 @@ class Space(DiscoveryRuntime):
             first -= 1
             size += len(kept[first][1])
         self.talked = {"turns": kept[first:], "older": older or self.talked["older"] or first > 0}
+
+    def next_steps(self) -> list:
+        """What the chat offers after its latest message, in order: ids the screen knows as an answer to send or a page
+        to open (web/app/src/demo/NextSteps.tsx). A page added later is one more id here and one more row there."""
+        with self._lock:
+            session, _ = self._sessions.get((self.tenant, SUBJECT), (None, None))
+            if session is None:
+                return []
+            if self.talk.open(session):
+                return ["confirm"]
+            if self.talk.can_finish(session):
+                return ["usual"]
+        draft = self.draft(self.principal)
+        if draft["status"] != "draft":
+            return []
+        return NEXT.get(self.decided(draft["blueprint"]), ["plan"])
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):
@@ -245,6 +265,8 @@ class Space(DiscoveryRuntime):
             elif seal and seal not in self.sent_back[state]:
                 self.sent_back[state].append(seal)
             if seal:
+                session, _ = self._sessions[(self.tenant, SUBJECT)]
+                self._keep(("seshna", self.labels[session.language][f"done_{state}"]))  # the chat opens on what comes next
                 self._save()
         return status, payload
 
@@ -387,7 +409,8 @@ class App:
                 raise Refused(405, "invalid_request")
             return self._page(path)
         route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
-                 ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
+                 ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/next"): self._next,
+                 ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
                  ("POST", "/v1/discovery/try"): self._try,
                  ("GET", "/v1/discovery/draft"): self._draft, ("GET", "/v1/discovery/review"): self._review,
@@ -506,6 +529,9 @@ class App:
     def _conversation(self, env) -> tuple:
         talked = self._space(env).talked
         return self._json(200, {"turns": [{"role": who, "text": text} for who, text in talked["turns"]], "older": talked["older"]})
+
+    def _next(self, env) -> tuple:
+        return self._json(200, {"next": self._space(env).next_steps()})
 
     def _hold(self, space: Space) -> None:
         if not space.busy.acquire(blocking=False):

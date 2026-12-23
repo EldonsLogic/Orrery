@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { followsStream } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
 import { suggestionKeys } from '../../chat/suggestions';
 import { plainText } from '../../chat/text';
 import type { ChatMessage, ChatPort } from '../../chat/types';
-import type { DemoConversation } from '../../demo/api';
+import { demoNext, type DemoConversation } from '../../demo/api';
+import { NextSteps } from '../../demo/NextSteps';
 import { Mark } from '../../ui';
 import { ApprovalCard, ChatError, ClarifyPrompt, ConfirmCard } from './Cards';
 import { Composer } from './Composer';
@@ -38,6 +39,19 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   const streaming = state.messages.some((m) => m.streaming);
   const last = state.messages.at(-1);
 
+  // The demo offers the next step below the latest message. The service names it, once the reply is complete; the steps
+  // belong to that message alone, so none stands under a newer one.
+  const online = demo !== undefined;
+  const count = state.messages.length;
+  const [offer, setOffer] = useState<{ at: number; steps: ReadonlyArray<string> }>({ at: -1, steps: [] });
+  useEffect(() => {
+    if (!online || running) return;
+    const abort = new AbortController();
+    void demoNext(abort.signal).then((steps) => !abort.signal.aborted && setOffer({ at: count, steps }));
+    return () => abort.abort();
+  }, [online, running, count]);
+  const steps = running || offer.at !== count ? [] : offer.steps;
+
   // Keep the newest turn in view as it arrives: scroll the page to its end, so the last turn sits just above the docked
   // composer (instantly when the reader prefers reduced motion).
   const pinned = useRef(true);
@@ -50,14 +64,14 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   useEffect(() => {
-    if (state.messages.length === 0) return;
+    if (state.messages.length === 0 && steps.length === 0) return;
     // A new turn the reader just sent re-pins; otherwise follow only while pinned (instant, so a smooth scroll in flight cannot unpin).
     const sent = state.messages.length > turns.current && last?.role === 'user';
     turns.current = state.messages.length;
     if (sent) pinned.current = true;
     if (!pinned.current) return;
     window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
-  }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey]);
+  }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey, steps.length]);
 
   // Phones, emails and the like are stored as a marker (services/operate/privacy/mask.py); the reader sees a word.
   const before = useMemo<ChatMessage[]>(
@@ -120,6 +134,7 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
           ) : null}
         </div>
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
+        {online && !empty ? <NextSteps steps={steps} onSend={send} /> : null}
       </div>
       <div className={styles.dock}>
         <Composer ref={input} demo={demo !== undefined} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />

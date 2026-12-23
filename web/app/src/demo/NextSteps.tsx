@@ -1,0 +1,50 @@
+'use client';
+
+import Link from 'next/link';
+import { useRef } from 'react';
+import { useTranslations } from 'next-intl';
+import styles from '../components/chat/Chat.module.css';
+
+type Step = { say: 'confirm' | 'usualReply' } | { href: string };
+/** Every step the service can name (`next_steps` in services/studio/online.py): an answer to send, or a page to open. A new
+ * page is one more row here and its words in the messages; an id without a row is left out. */
+const STEPS: Readonly<Record<string, Step>> = {
+  confirm: { say: 'confirm' },
+  usual: { say: 'usualReply' },
+  plan: { href: '/blueprint/' },
+  approval: { href: '/approval/' },
+  try: { href: '/approval/' },
+};
+
+/** What the visitor can do next, below the latest message (WEB-062): the main step first. */
+export function NextSteps({ steps, onSend }: { steps: ReadonlyArray<string>; onSend: (text: string) => void }) {
+  const t = useTranslations('demo.chat.next');
+  const group = useRef<HTMLDivElement>(null);
+  return (
+    // It stays in place while the reply is on its way and takes the focus of a pressed button, so the next step is one Tab away.
+    <div ref={group} role="group" aria-label={t('label')} tabIndex={-1} className={styles.next}>
+      {steps.map((id) => {
+        const step = Object.hasOwn(STEPS, id) ? STEPS[id] : undefined;
+        if (!step) return null;
+        const label = t(id as 'plan');
+        return 'href' in step ? (
+          <Link key={id} href={step.href} className={styles.prompt}>
+            {label}
+          </Link>
+        ) : (
+          <button
+            key={id}
+            type="button"
+            className={styles.prompt}
+            onClick={() => {
+              group.current?.focus({ preventScroll: true });
+              onSend(t(step.say));
+            }}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

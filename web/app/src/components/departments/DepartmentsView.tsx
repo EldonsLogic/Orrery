@@ -129,7 +129,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
   const [refreshed, setRefreshed] = useState(false);
-  const byRefresh = useRef(false); // the next answer follows a Refresh click
+  const byRefresh = useRef(false); // the next read follows a Refresh click
 
   useEffect(() => {
     let live = true;
@@ -149,11 +149,12 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
     setRefreshed(false);
+    const asked = byRefresh.current; // this read follows a Refresh click
+    byRefresh.current = false;
     loadHome(port, selected).then((a) => {
       if (!live) return;
       setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
-      setRefreshed(a.ok && byRefresh.current);
-      byRefresh.current = false;
+      setRefreshed(a.ok && asked);
     });
     return () => { live = false; };
   }, [port, selected, attempt]);
@@ -196,10 +197,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
             <ul className={styles.tabs}>
               {(ids ?? []).map((id) => (
                 <li key={id}>
-                  <Link className={styles.tab} href={`/departments/${id}/`} aria-current={id === selected ? 'page' : undefined} onClick={() => {
-                    if (id !== selected) byRefresh.current = false;
-                    setSelected(id);
-                  }}>
+                  <Link className={styles.tab} href={`/departments/${id}/`} aria-current={id === selected ? 'page' : undefined} onClick={() => setSelected(id)}>
                     {t(`names.${id}`)}
                   </Link>
                 </li>

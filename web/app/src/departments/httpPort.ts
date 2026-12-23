@@ -6,7 +6,7 @@ import type { AttentionItem, DepartmentHome, DepartmentId, DepartmentsPort, Home
 export const DEPARTMENTS_PATH = '/v1/departments';
 
 const IDS: ReadonlyArray<DepartmentId> = ['sales', 'purchasing', 'inventory', 'accounting'];
-const CODES = ['DEP-001', 'DEP-002', 'DEP-003'];
+export const CODES = ['DEP-001', 'DEP-002', 'DEP-003'];
 const KEY = /^[a-z0-9_]{1,64}$/;
 
 const isDepartment = (v: unknown): v is DepartmentId => isOneOf(v, IDS);

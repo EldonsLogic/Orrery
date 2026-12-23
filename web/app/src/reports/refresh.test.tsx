@@ -177,3 +177,33 @@ for (const locale of ['en', 'ar'] as const) {
     expect(live!.closest('[aria-live="polite"]')).toBeTruthy();
   });
 }
+
+/**
+ * Presses Refresh as soon as the rate-limit answer is in the page: after React's commit and before the effects it left
+ * for after paint. act() would flush those first, so this runs outside it.
+ */
+it('a press in the first frame of a rate limit reads nothing', async () => {
+  const { port, pending, slow } = slowPort();
+  const { button, host: h } = await mount(port);
+  slow();
+  await act(async () => button.click());
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    await new Promise<void>((done) => {
+      const seen = new MutationObserver(() => {
+        if (!h.textContent!.includes(reportMessages.en.errors.rate_limited)) return;
+        seen.disconnect();
+        button.click();
+        done();
+      });
+      seen.observe(h, { childList: true, subtree: true, characterData: true });
+      void pending[0]!.done({ ok: false, code: 'rate_limited', retryAfter: 5 });
+    });
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  expect(pending.length).toBe(1);
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+});

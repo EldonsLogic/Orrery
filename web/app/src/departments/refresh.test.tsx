@@ -130,3 +130,56 @@ it('waits out a rate limit before it reads again', async () => {
   await act(async () => button.click());
   expect(pending.length).toBe(2);
 });
+
+it('a read that starts for another reason during a refresh is a first load, not a refresh', async () => {
+  const { port, pending, slow } = slowPort();
+  const { button, host: h } = await mount(port);
+  slow();
+  await act(async () => button.click());
+  const next = slowPort();
+  await act(async () =>
+    root!.render(
+      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+        <DepartmentsMessages><DepartmentsView port={next.port} department="sales" /></DepartmentsMessages>
+      </NextIntlClientProvider>,
+    ),
+  );
+  await act(async () => {});
+  expect(pending.length).toBe(1);
+  expect(h.textContent).not.toContain(departmentMessages.en.state.loading);
+  expect(announced(h)).toBeUndefined();
+});
+
+/**
+ * Presses Refresh as soon as the rate-limit answer is in the page: after React's commit and before the effects it left
+ * for after paint. act() would flush those first, so this runs outside it.
+ */
+async function pressAtFirstFrame(h: HTMLElement, button: HTMLButtonElement, answer: () => void) {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    await new Promise<void>((done) => {
+      const seen = new MutationObserver(() => {
+        if (!h.textContent!.includes(departmentMessages.en.errors.rate_limited)) return;
+        seen.disconnect();
+        button.click();
+        done();
+      });
+      seen.observe(h, { childList: true, subtree: true, characterData: true });
+      answer();
+    });
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+}
+
+it('a press in the first frame of a rate limit reads nothing', async () => {
+  const { port, pending, slow } = slowPort();
+  const { button, host: h } = await mount(port);
+  slow();
+  await act(async () => button.click());
+  await pressAtFirstFrame(h, button, () => void pending[0]!({ ok: false, code: 'rate_limited', retryAfter: 5 }));
+  expect(pending.length).toBe(1);
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+});

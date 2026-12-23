@@ -19,13 +19,20 @@ import test_plt_028_audit_spool_checks as checks  # noqa: E402
 import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b6b as slice2b6b  # noqa: E402
 
-from gateway.spool import SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
-from gateway.spool import reads  # noqa: E402
+from gateway.spool import EpochFenced, SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
+from gateway.spool import reads, stops  # noqa: E402
 from gateway.spool.reads import ReadCalls  # noqa: E402
 from gateway.spool.spool import _under_one_page  # noqa: E402
 
 FIELDS, TS, OK = slice2b6b.FIELDS, slice2b6b.TS, slice2b6b.OK
-FakeKeys, FakeAuditStore, Case = slice2b6b.FakeKeys, slice2b6b.FakeAuditStore, slice2b6b.Case
+FakeKeys, FakeAuditStore = slice2b6b.FakeKeys, slice2b6b.FakeAuditStore
+
+
+class Case(slice2b6b.Case):
+    def put_copy_in_place(self) -> None:
+        """A copy of the main file renamed over it: the same bytes and owner row, another inode."""
+        shutil.copy(self.db, self.db + ".copy")
+        os.replace(self.db + ".copy", self.db)
 
 
 class TruncateTests(Case):
@@ -194,24 +201,25 @@ class TruncateTests(Case):
 
     def test_a_copy_in_place_of_the_file_is_not_truncated(self) -> None:
         """Its owner row is the same, but the writer keeps the file it opened: a row that is only in the log would never
-        reach the copy. The call is refused, and nothing is stopped."""
+        reach the copy. Eldon's change 1 on #893: it is never opened, and the writer stops as `fenced` at once."""
         s = self.start()
         self.fill_file(s, 2)
-        shutil.copy(self.db, self.db + ".copy")
-        os.replace(self.db + ".copy", self.db)
+        self.put_copy_in_place()
         before = self.files()
-        with self.assertRaisesRegex(SpoolError, "replaced"):
+        with self.assertRaises(EpochFenced):
             s.truncate_wal()
         self.assertTrue(self.files() == before)  # no diff of the bytes
-        self.assertEqual((len(self.slept), s.state, s.pages[-1]),
-                         (10, "serving", ("wal_not_truncated", "tenant: the database file was replaced")))
+        self.assertEqual((self.slept, s.state, s.reason, s.pages[-1]),
+                         ([], "fenced", "main_file_replaced", ("fenced", "main_file_replaced")))
+        self.assertNotIn("wal_not_truncated", [p[0] for p in s.pages])
 
     def test_what_changes_before_the_lock_is_taken(self) -> None:
         """Between the owner check and the checkpoint: a file that stops, one that misses its key, and a main file that
         is cut. The log stays as it is."""
         for change, error, attempts in ((lambda s: s.fail_closed("test"), SpoolNotServing, 0),
                                         (lambda s: s._set_state("key_missing", "test"), SpoolNotServing, 0),
-                                        (lambda s: os.truncate(self.db, 1), SpoolError, 10)):
+                                        (lambda s: os.truncate(self.db, 1), SpoolError, 10),
+                                        (lambda s: self.put_copy_in_place(), EpochFenced, 0)):
             self.clear()
             self.slept.clear()
             s = self.start()
@@ -221,6 +229,8 @@ class TruncateTests(Case):
                 s.truncate_wal()
             self.assertEqual(len(self.slept), attempts)
             self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+            if error is EpochFenced:
+                self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
             s.close()
 
     def test_not_while_the_file_closes(self) -> None:
@@ -426,6 +436,128 @@ class FileGoneTests(Case):
             conn.close()
             os.truncate(path, page - 1)
             self.assertTrue(_under_one_page(path))
+
+
+class ReplacedFileTests(Case):
+    def test_a_copy_in_place_is_never_opened(self) -> None:
+        """Eldon's change 1 on #893: SQLite would take the copy for another database on the same `-shm` and cut that
+        `-shm` under the writer (SIGBUS, seen on macOS). Every call that opens the file stops the writer as `fenced`
+        before the open: one page, no marker, the `-wal` as it was, also after `close()`."""
+        calls = {**slice2b6b.CALLS, "units_per_tenant": (lambda s: s.units_per_tenant(), True),
+                 "truncate_wal": (lambda s: s.truncate_wal(), False),
+                 "step7": (lambda s: self.assertIs(s._step7("serving"), True), False)}
+        for name, (call, _) in calls.items():
+            with self.subTest(call=name):
+                self.clear()
+                s = self.start(store=FakeAuditStore())
+                self.fill_file(s, 2)
+                wal = Path(self.db + "-wal").read_bytes()
+                self.put_copy_in_place()
+                pages = len(s.pages)
+                with mock.patch.object(reads.sqlite3, "connect", side_effect=AssertionError("the copy was opened")), \
+                        mock.patch.object(ReadCalls, "_truncate_wait", lambda *_: self.fail("retried")):
+                    for error in (EpochFenced, SpoolNotServing):  # and again: no second page
+                        call(s) if name == "step7" else self.assertRaises(error, call, s)
+                self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+                self.assertEqual(s.pages[pages:], [("fenced", "main_file_replaced")])
+                s.close()
+                self.assertEqual(s.pages[pages + 1:], [])  # a fenced file is not the writer's to page or mark
+                self.assertEqual(list(Path(self.dir).glob("*.failed")) + list(Path(self.dir).glob("*.corrupt")), [])
+                self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+
+
+class CloseTests(Case):
+    def test_the_wal_stays_if_the_file_at_the_path_is_not_the_one_opened(self) -> None:
+        """Eldon's change 2 (b) on #893: a checkpoint would empty the `-wal` into the file that has no name any more. In
+        his probe 810 records became 10. With the `-wal` kept, a restart on the copy finds every record."""
+        for how in ("replaced", "gone"):
+            with self.subTest(how=how):
+                self.clear()
+                s = self.start()
+                self.fill_file(s, 3)
+                records = self.rows("SELECT seq, body FROM records")
+                wal = Path(self.db + "-wal").read_bytes()
+                self.assertIn(b'"audit_id":"r2"', wal)  # only in the log
+                self.put_copy_in_place() if how == "replaced" else os.rename(self.db, self.db + ".away")
+                pages = len(s.pages)
+                s.close()
+                self.assertEqual(s.pages[pages:], [("main_file_lost", f"tenant: {how}; the -wal is left as it is")])
+                self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+                s = self.start()
+                if how == "replaced":
+                    self.assertEqual((s.state, self.rows("SELECT seq, body FROM records")), ("serving", records))
+                else:
+                    self.assertEqual((s.state, s.reason), ("corrupt", "journal_without_database"))
+                s.close()
+
+    def test_a_file_that_goes_during_the_checkpoint_is_paged(self) -> None:
+        """It cannot be saved, but it is not silent."""
+        s = self.start()
+        self.fill_file(s, 1)
+        real, answers = SpoolFile._main_file_at_close, []
+
+        def check(self_):
+            answers.append(real(self_))
+            if len(answers) == 2:
+                return "gone"
+            return answers[-1]
+
+        with mock.patch.object(SpoolFile, "_main_file_at_close", check):
+            s.close()
+        self.assertEqual(s.pages[-1], ("main_file_lost", "tenant: gone during the checkpoint, so the -wal may be in a "
+                                                         "file without a name"))
+
+    def test_a_marker_that_failed_is_tried_once_more_in_each_state(self) -> None:
+        """Eldon's change 2 (a) on #893: once more by `close()`, with the file lock still held, without a running
+        flusher; never in a fenced file, which may be another writer's. Only a serving file is checkpointed."""
+        missing = FakeKeys(unloadable=("k1",))
+        stop, failed, corrupt = ".wt_stopped.store_mismatch", ".failed", ".corrupt"
+        cases = (  # state, keys, before, call, marker, restart state and reasons
+            ("serving", None, None, lambda s: s.stop_write_through("store_mismatch"), stop, "serving",
+             ("store_mismatch",)),
+            ("key_missing", missing, None, lambda s: s.stop_write_through("store_mismatch"), stop, "serving",
+             ("store_mismatch",)),
+            ("failed_closed", None, None, lambda s: s.fail_closed("test"), failed, "failed_closed", ()),
+            ("corrupt", None, "corrupt", lambda s: s.fail_closed("test"), corrupt, "corrupt", ()),
+            ("fenced", None, None, lambda s: (s.stop_write_through("store_mismatch"), s._stop_writer("fenced", "test")),
+             stop, "serving", ()))
+        for state, keys, before, call, suffix, restart, reasons in cases:
+            for still_failing in (False, True):
+                with self.subTest(state=state, still_failing=still_failing):
+                    self.clear()
+                    self.start().close()
+                    s = self.start(keys)
+                    self.fill_file(s, 1) if keys is None else None
+                    if before:
+                        s._stop_writer(before, "test")
+                    tried, real_open = [], stops.os.open
+
+                    def open_(path, *args, failing=True, **kw):
+                        if str(path).endswith(suffix):
+                            tried.append(path)
+                            if failing:
+                                raise OSError("read-only")
+                        return real_open(path, *args, **kw)
+
+                    with mock.patch.object(stops.os, "open", open_):
+                        call(s)
+                    self.assertEqual((s.state, len(tried)), (state, 1))
+                    wal, pages = Path(self.db + "-wal").read_bytes(), len(s.pages)
+                    with mock.patch.object(stops.os, "open", lambda *a, **kw: open_(*a, failing=still_failing, **kw)):
+                        s.close()
+                    written = state != "fenced" and not still_failing
+                    self.assertEqual((len(tried), Path(self.db + suffix).exists()), (1 + (state != "fenced"), written))
+                    reason = s._ledger.unwritten_markers.get(suffix)
+                    paged = [("marker_unwritten_at_close", f"tenant: {suffix[1:]}: {reason}")] \
+                        if state != "fenced" and still_failing else []
+                    self.assertEqual(s.pages[pages:], paged)
+                    self.assertEqual(Path(self.db + "-wal").read_bytes() == b"", state == "serving")  # checkpointed
+                    if state != "serving":
+                        self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
+                    if not still_failing:
+                        s = self.start()
+                        self.assertEqual((s.state, s.stop_reasons()), (restart, reasons))
+                        s.close()
 
 
 class CorruptFileTests(Case):

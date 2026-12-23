@@ -648,13 +648,28 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def close(self) -> None:
         """Flush what is buffered for at most 30 s, then close. Records left over are paged and counted as dropped:
-        TX10, which would save them in the late file, is not built."""
+        TX10, which would save them in the late file, is not built.
+
+        While this writer still holds the file lock, each marker that could not be written is tried once more, except in
+        a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the file at the
+        path is still the one opened at start and at least one page long: else the checkpoint would empty the `-wal`
+        into a file that has no name any more, and the next start would find nothing. A marker still unwritten (not in
+        a fenced file), and a `-wal` so left alone, are paged after the locks are released, as the lost records are."""
         self._stop_flusher_and_drain()
+        unwritten, main_file = {}, None
         with self._writer_lock:
+            if self._lock_fd is not None and self.state != STATE_FENCED:
+                for suffix, reason in list(self._ledger.unwritten_markers.items()):
+                    self._write_marker(suffix, reason)
             if self._conn is not None:
                 try:
                     if self.state == STATE_SERVING:  # only a healthy file is checkpointed; others stay as found (M4)
-                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                        how = self._main_file_at_close()
+                        main_file = None if how is None else f"{how}; the -wal is left as it is"
+                        if how is None:
+                            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                            if self._main_file_at_close() is not None:  # it went in between: nothing can undo that
+                                main_file = "gone during the checkpoint, so the -wal may be in a file without a name"
                 except sqlite3.Error:
                     pass
                 try:
@@ -670,11 +685,34 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 lost = len(self._ledger.buffer) if self._lock_fd is not None else 0  # counted by the first close only
                 self.audit_drop_count += lost
                 counts = (self._ledger.refused - self._ledger.written).total() if self._lock_fd is not None else 0
+                if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
+                    unwritten = dict(self._ledger.unwritten_markers)
             self._lock_fd = None
         if lost:
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were never written")
         if counts:
             self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
+        for suffix, reason in unwritten.items():
+            self._page("marker_unwritten_at_close", f"{self.stream}: {suffix[1:]}: {reason}")
+        if main_file is not None:
+            self._page("main_file_lost", f"{self.stream}: {main_file}")
+
+    def _main_file_at_close(self) -> str | None:
+        """None: the file at the path is the one opened at start, and at least one page long. A plain `stat`, never an
+        open: closing a descriptor of the file would end the locks of the writer's connection. Not `_find_main_file`,
+        whose flag belongs to `_read_lock`, which is never taken after the writer lock. A file removed between this
+        `stat` and the checkpoint cannot be saved; `close()` asks again after the checkpoint, to page it."""
+        try:
+            found = os.stat(self.path)
+        except FileNotFoundError:
+            return "gone"
+        except OSError as exc:
+            return f"not to be looked at: {type(exc).__name__}"
+        if found.st_size < self._page_bytes:
+            return f"only {found.st_size} bytes long"
+        if (found.st_dev, found.st_ino) != self._main_file_id:
+            return "replaced"
+        return None
 
 
 def _classify(exc: BaseException) -> str:

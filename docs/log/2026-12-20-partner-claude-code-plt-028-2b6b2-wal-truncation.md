@@ -42,3 +42,11 @@ PLT-028 slice 2b-6c: TX5 `apply_ack` with the memory of used ids and keys, after
 Coordinator 218, Claude Opus 5.6. No behaviour of this PR changes.
 - Three commits, so that the merge is git's automatic result: one before it takes #892's text where both PRs changed the same lines, one after it puts this PR's wording back (README 18, Q-926, one import in `reads.py`).
 - README 18 and Q-926 now hold both PRs' sentences: the marker rules of #892 and the truncation, own-file and `late_rows` rules of this PR.
+
+## Eldon's line-by-line review of #893, changes 1 to 4 (2026-12-24)
+Coordinator 220; fixes by Claude Opus 5.5, to be checked by Claude Sonnet 5.5. Change 5 (the writer's own check of Q-927 (5)) is not built, as he asked.
+- Change 1: a read, step 7 and the truncation compare the device and inode at the path with those of the file opened at start, before `sqlite3.connect`. Another file there is never opened: the writer stops as `fenced` (`main_file_replaced`), without a marker, and the call raises `EpochFenced`. The truncation's own second check, under both locks, now stops the same way instead of retrying.
+- Change 2: `close()`, under the writer lock and before the file lock is released, tries each unwritten marker once more (not in a fenced file) and checkpoints a serving file only if the file at the path is the one opened, at least one page long; a second `stat` after the checkpoint pages a file that went in between. Then it pages `marker_unwritten_at_close` and `main_file_lost`. No descriptor of the main file is opened; `_read_lock` is not taken.
+- Change 3: README condition 18 as he wrote it. Change 4: Q-927 (5) as he wrote it, with its new deadline.
+- Also (Eldon, approval of #892): the `_marker_wait` docstring in `stops.py` names both uses.
+- The new tests fail without their change (run on copies): without change 2 the `-wal` was emptied. All 344 spool tests pass.

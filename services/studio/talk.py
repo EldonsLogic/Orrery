@@ -118,7 +118,7 @@ class Talk:
     def summary(self, s, lang: str, words: dict) -> list:
         """What is waiting for a yes, in the order of the questions, each new fact with the owner's words. A choice or a
         yes/no that code could not read in those words asks the owner to check it; a changed one always does, because
-        its words are not kept."""
+        the list shows it without its words."""
         lines = []
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)

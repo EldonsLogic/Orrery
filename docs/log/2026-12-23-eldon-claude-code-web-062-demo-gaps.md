@@ -39,3 +39,16 @@ Closed gaps in the online judge demo (ADR-0140, still Proposed). Nothing is depl
 
 ## Next step
 WEB-062: security review of the service, container file, limit alert, then a PR when one of 896 to 899 is merged.
+
+## Continued the same day: leftovers, security findings, gaps 6, 7 and 8
+- "What we will build" uses plain names in both languages; a code without words is still listed by its id. Limits carry the company's currency, taken by code from the country when the owner names none.
+- The approval is sealed against the plan and the planned price on the screen (`planned_price.json`), no placeholder amount. The mark that outlives a restart is keyed with a host secret and tied to the space, the plan and the price.
+- Security review of 8521cfdec: H1, H2, M1 to M4 and L1 to L6 all confirmed and fixed. M4 was unverified in the review: 20 stalled requests stopped a real gunicorn for as long as they stayed open; with the fix the service answered again when the body limit ran out.
+- One founder is told once a day per limit through a webhook (`notify.py`, tested with a fake only).
+- Container file, pinned packages, licence rows, health and uptime notes (`services/studio/README.md`).
+- Arabic at 375 px and English at 1280 and 375 px, sign-in to "Try your plan": no sideways overflow, no English left in Arabic except names, currency and document codes.
+
+Checks: services/studio and services/discovery 1,772 passed, 5 expected failures; scripts 1,022; web 1,670; web lint and types ok; licence and hygiene checks ok.
+Not checked: the container build itself (Docker is never started here; the same tree was assembled by hand, built and served on macOS), a real webhook, any real host, the real AI after these changes, a native reader for the new Arabic.
+Known limits: stored answers from a database made before today cannot be read (new columns); nothing was online. If the host's address header is wrong, all visitors share one visitor's limits (40 spaces and USD 1 of AI a day), but nobody is locked out by wrong passcodes. The chat still brings back only the latest reply after a page change.
+Next: check the address header on the real host, the partner's review of ADR-0140, then a PR.

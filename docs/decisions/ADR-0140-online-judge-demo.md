@@ -39,7 +39,9 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (the right passcode always works, so nobody can lock the judges out), one message at a time per space, body size per
    route, and 15 seconds for a request body to arrive. An address is stored only as a digest keyed for one day.
-9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode.
+9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode. When a daily or total
+   limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
+   the limit and nothing about a judge.
 10. **Where.** One small container in Frankfurt, deployed by hand from reviewed code on `main`. Made-up data may be hosted
     abroad (ADR-0018 item 5). The AI key and the passcode live only in the host's secret store.
 

@@ -14,7 +14,7 @@ Order: platform staff check, read and verify the record, build the request from 
 
 | Code | Reason | Cause |
 |---|---|---|
-| `FDR-001` | `record_id`, `attempt` | Not a record id (`CR-` and 16 hex characters), or not a whole number from 1 |
+| `FDR-001` | `record_id`, `attempt`, `now`, `schema` | Not a record id (`CR-` and 16 hex characters), not a whole number from 1, a time that is malformed or before the approval, or approved text the drafting schema does not take |
 | `FDR-016` | `record_not_found` | No such record |
 | `FDR-017` | `status_<status>` | Not approved: requested, drafted, in review, rejected, refused, parked, or any status BPL-016 adds later (such as withdrawn) |
 | `FDR-017` | `no_human_decision` | Marked approved, but the decision and the last history event do not name the same human at the same time |
@@ -24,13 +24,14 @@ Order: platform staff check, read and verify the record, build the request from 
 | `FDR-018` | `record_changed_while_drafting` | Still valid, but another version than the one the model was asked about |
 | `FDR-019` | `library_covers_the_need` | Superseded: a component in `components/` or `services/blueprint/library/`, at any level, already provides the need. `hits` names it |
 | `FDR-020` | `record_malformed`, `record_unreadable`, `not_the_request_store` | The record or the store cannot be trusted or read |
+| `FDR-020` | `library_unreadable` | A library folder is missing, empty or not readable, or a file in it is broken |
 
 Codes `FDR-001` to `FDR-015` (content, model, draft, sandbox and staff checks) are listed in `drafting.py` and explained in ADR-0065. Codes are stable: add at the end.
 
 ## What the model is told, and what is recorded
 - The request holds the approved component id, need, English name and description, as one `untrusted` block. The content checks run on it again. Tenant references and evidence stay in the record.
 - Every audit record names the `record_id` that was asked for, refusals included (empty when it is not a valid id).
-- `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, approver and approval time. The seal covers the whole record, so it names one exact version.
+- `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, approver and approval time. The seal covers the whole record. The store can seal an unchanged record again under a new key, so match older audit records by draft digest, approver and approval time.
 - The draft folder and the model call key are bound to the draft digest. One sandbox root never holds two drafts of one approved version. After a refused reply, `attempt=2` asks the model again; the same attempt replays the stored reply for 24 hours.
 
 ## Who approves
@@ -39,9 +40,10 @@ Only the BPL-016 pipeline approves: a verified human reviewer who is not the req
 ## Limits
 - **Tenants.** BPL-016 records are global: they hold hashed tenant references, name no owning tenant, and staff tokens carry no tenant. So any platform staff member can draft from any approved record, and a principal from any tenant is refused (`FDR-015`) before the record is read. A per-tenant rule would need a founder decision and a change in BPL-016.
 - **Superseded** is judged from the library folders. The `component_request.superseded` event (contracts/events.md) has no producer yet, so it is not read.
-- **Stricter than BPL-016.** An approved record can still be refused here: the word lists match its title or description (`FDR-003`, including ordinary words such as `user`, `role` or `price`), a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`). Approval is final and the text cannot be edited, so that need goes to a human-built path.
+- **Stricter than BPL-016.** An approved record can still be refused here: the word lists match its title or description (`FDR-003`, including ordinary words such as `user`, `role` or `price`), a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`). Also refused: a need name with a dot or of one character (`FDR-001`), and instruction-like text that BPL-016 misses, such as Arabic with vowel marks (`FDR-002`). Approval is final and the text cannot be edited, so that need goes to a human-built path.
 - **`codegen` is a second AI path that nothing calls.** Only its own tests import `codegen/generate.py` (checked 2026-12-23). It has its own gate (sealed store, approved record, decision for this draft) but lacks checks made here: platform staff, superseded, the second read of the record, that the decision names the record's need, and that the last history event is the same human's approval. It also accepts a subclass of the store. Add these before anything calls it.
 - The draft must provide exactly the approved need under the approved component id. Its version number, parameters, tests and code are the model's and are not compared with the approved manifest and spec; the reviewer at promotion does that.
+- **Promotion** reads the record again and refuses with `PRM-009` when the approval no longer stands or is not the one the draft names. It trusts the audit store for which files were drafted. It compares the reviewer only with the person who started the draft, not with the person who asked for the component or approved it.
 - The host is trusted to wire the real store, key and principal. After the second read a small window remains until the move; the result is still an unreviewed sandbox draft.
 
 Tests (fake model port, real BPL-016 pipeline): `../tests/factory/test_drafting_approved_record.py`, `test_drafting.py`, `test_promotion.py`.

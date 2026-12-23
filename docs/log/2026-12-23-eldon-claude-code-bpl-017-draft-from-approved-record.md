@@ -72,3 +72,21 @@ Independent review by claude-sonnet-5-6 at 5f364a3a1: FIX NEEDED (2 Medium, 4 Lo
 
 ## Last points after the round 2 review (2026-12-23)
 Round 2 by claude-sonnet-5-6 at a3f80174c: APPROVE with two Lows, both closed here by claude-opus-5-6. Promotion refuses a draft record that names no approval, or the approval of another record (`PRM-004`): 10 cases promoted the draft before the change and are refused after it, and removing any of the three new conditions fails a test. `factory/README.md` lists every check `codegen` lacks, and `component_request/README.md` states the 32-byte key rule. Main had not moved. `services/blueprint/tests` 4640 passed, `services/discovery/gap_analysis/tests` 173 passed; `check_docs`, `check_repo_hygiene`, `check_plan_independence`, `scan_secrets` OK. Promotion trusts the audit record for the approval and does not read the BPL-016 store again. Not run: `finish_session.py` (it needs an open PR), CI. The row stays `doing`.
+
+## Fix round 2, before the PR opens (2026-12-23)
+A second independent read of the risky parts by claude-opus-5-6 at ddb6f52b2 asked for eight small points. No caller of `draft()` got a draft without an approval; the weak place was `promote()`. Fixed by claude-opus-5-6, tests first.
+- **Promotion reads the approval itself.** It no longer rests on the audit copy of the approval. `Promoter` takes the BPL-016 store as `source`, reads the record again just before the `pending` record, and refuses with the new code `PRM-009` when the approval no longer stands or is not the one the draft names. The entry above says `PRM-004` refuses "the approval of another record". That held only when the two ids differed: a draft whose two ids both named another approved record was promoted.
+- **Time.** `draft()` refuses a time that is malformed or before the approval (`FDR-001`, reason `now`), `promote()` one before the draft (`PRM-007`). Audit records keep `at` only in the right form.
+- **Library.** A library folder that is missing, empty or not fully readable, or a broken file in it, is `FDR-020` `library_unreadable`. Before, a missing or locked folder counted as "nothing covers this need". One case beyond the tried patch: a file nested too deep to parse.
+- **Staff check.** An agent run or a delegated session cannot draft (`FDR-015`), as it already could not promote.
+- **`codegen`.** `tests/factory_codegen/test_codegen_not_wired.py` fails when a Python file outside that package loads it. It reads the syntax tree, so an import spread over several lines is seen too.
+- **Text.** `factory/README.md`, the service README and ADR-0065 (Proposed) follow the code and name two more kinds of approved request that drafting refuses (`FDR-001`, `FDR-002`). Both were reproduced through the real pipeline.
+
+### Checks of this round
+- 38 new cases and one changed one (a broken library file) fail on the old behaviour and pass now (for the promotion cases the old class was given an unused `source` field, so the missing argument is not what fails). The other six new cases pass on both by design: a draft at the exact approval time, a promotion after a reseal under a new key, two cases for checks that had no test, and the two `codegen` tests.
+- 30 guards were removed or weakened one at a time; each made a test fail.
+- `services/blueprint/tests` 4684 passed, `services/discovery/gap_analysis/tests` 173 passed. Repo checks: OK. Not run: `finish_session.py` (it needs an open PR), CI, the folder tests as root or on Linux.
+
+### Open after this round
+- A review of this round by a different model, and the line-by-line human review.
+- Later slices, not in this PR: name and description taken from the approved record in code; two approvers and who may promote; the word checks before approval; a `withdraw` step for an approved request; a sealed, append-only audit store; the drafter's audit naming a folder it could not remove.

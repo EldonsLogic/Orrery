@@ -25,9 +25,9 @@ BPL-017 lets the model draft component code and tests from a request (principle 
 
 ## Consequences
 - Safe slice: a draft exists only in the sandbox and cannot reach a tenant. Word lists cause false refusals (fail closed); those go to a human.
-- Promotion is built (`factory/promotion.py`, codes `PRM-001` to `PRM-008`): a verified staff reviewer holding `component_reviewer` (Q-470), not the requester, turns a draft into a candidate that stays `draft`, in a candidates root outside the repo, bound to the hashes reviewed.
+- Promotion is built (`factory/promotion.py`, codes `PRM-001` to `PRM-009`): a verified staff reviewer holding `component_reviewer` (Q-470), not the requester, turns a draft into a candidate that stays `draft`, in a candidates root outside the repo, bound to the hashes reviewed and only while the approval behind the draft still stands.
 - Not built yet: a live gateway adapter, i18n labels for the codes (internal tool today), and running tests under INF-014.
-- An approved record can still be refused by the drafter's stricter checks (`FDR-003`, `FDR-004`, `FDR-014`).
+- An approved record can still be refused by the drafter's stricter checks (`FDR-001` to `FDR-004`, `FDR-014`).
 - BPL-016 records are global, so any platform staff member may draft from any approved record; a tenant rule is an open founder decision.
 
 ## Notes

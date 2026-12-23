@@ -19,9 +19,10 @@ def made(tmp_path):
     """A drafted component in tmp/sbx, the trusted audit store of `drafted` records, and a promoter factory."""
     (tmp_path / "sbx").mkdir()
     (tmp_path / "cand").mkdir()
+    source = T.store()
     port = T.FakeModelCallPort(principal=copy.deepcopy(T.PRINCIPAL), registry=T.REGISTRY, reply_text=T.draft_doc())
     store = []
-    out = T.go(T.D.Drafter(port, copy.deepcopy(T.PRINCIPAL), tmp_path / "sbx", "eldon-test", store.append, T.store()))
+    out = T.go(T.D.Drafter(port, copy.deepcopy(T.PRINCIPAL), tmp_path / "sbx", "eldon-test", store.append, source))
     assert out.status == "drafted", out.reason
     rec = out.record
     review = {"draft": out.draft_dir.name, "manifest_sha256": rec["manifest_sha256"], "files_sha256": rec["files_sha256"]}
@@ -33,7 +34,7 @@ def made(tmp_path):
     def promoter(principal=REVIEWER, sink=None):
         audit = []
         p = P.Promoter(copy.deepcopy(principal) if principal is not None else None, tmp_path / "sbx",
-                       tmp_path / "cand", lookup, sink or audit.append)
+                       tmp_path / "cand", lookup, sink or audit.append, source)
         return p, audit
     return out.draft_dir, review, promoter
 
@@ -156,6 +157,89 @@ def test_promotion_refused_when_the_draft_names_no_matching_approval(made, tmp_p
     out = p.promote(review, LATER)
     assert (out.status, out.code, out.reason) == ("refused", "PRM-004", "no_drafted_record")
     assert nothing_promoted(tmp_path) and [(r["code"], r["promoted"]) for r in audit] == [("PRM-004", False)]
+
+
+def says(made, tmp_path, **change):
+    """Promote a draft whose trusted record and `draft.json` both carry `change`."""
+    d, review, promoter = made
+    rec = dict(json.loads((d / "draft.json").read_text(encoding="utf-8")), **change)
+    (d / "draft.json").write_text(json.dumps(rec), encoding="utf-8")
+    p, audit = promoter()
+    p.drafted = lambda name: copy.deepcopy(rec)
+    return p, audit, review
+
+
+def no_approval(p, audit, review, reason, tmp_path):
+    out = p.promote(review, LATER)
+    assert (out.status, out.code, out.reason) == ("refused", P.NO_APPROVAL, reason)
+    assert nothing_promoted(tmp_path) and [(r["code"], r["promoted"]) for r in audit] == [("PRM-009", False)]
+    return audit[0]
+
+
+@pytest.mark.parametrize("key,value", [("version", "9.9.9"), ("draft_digest", "0" * 64), ("approved_by", "founder-z"),
+                                       ("approved_by", None), ("approved_at", T.CR.T2), (None, None)])
+def test_promotion_refused_when_the_approval_differs_from_the_record(made, tmp_path, key, value):
+    full = json.loads((made[0] / "draft.json").read_text(encoding="utf-8"))["approved_record"]
+    approval = dict(full, **{key: value}) if key else {"id": full["id"]}                      # only an id
+    p, audit, review = says(made, tmp_path, approved_record=approval)
+    no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
+
+
+@pytest.mark.parametrize("rid,reason", [("", "record_id"), ("CR-" + "0" * 16, "record_not_found")])
+def test_promotion_refused_when_both_ids_name_no_record(made, tmp_path, rid, reason):
+    full = json.loads((made[0] / "draft.json").read_text(encoding="utf-8"))["approved_record"]
+    p, audit, review = says(made, tmp_path, record_id=rid, approved_record=dict(full, id=rid))
+    no_approval(p, audit, review, reason, tmp_path)
+
+
+def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_path):
+    """Two approved requests in one store: the draft of the first names the approval of the second."""
+    CR, second = T.CR, T.bpl016_draft(T.REQ)
+    p, audit = made[2]()
+    text = json.dumps(second, ensure_ascii=False).replace("visit_checklist", "visit_note")
+    p.source._drafter.result = json.loads(text)
+    g = CR.gap(ref="visit_note")
+    rid = "CR-" + g["request_key"]
+    CR.ask(p.source, g, CR.T3)
+    p.source.draft(rid, CR.T3, CR.AGENT)
+    p.source.submit_for_review(rid, CR.T3, CR.CLERK)
+    p.source.approve(rid, CR.REVIEWER, CR.T3)
+    other = T.D.record_version(p.source.get(rid))
+    p, audit, review = says(made, tmp_path, record_id=rid, approved_record=other)
+    no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda s: s._records.clear(), "record_not_found"),
+    (lambda s: s._keys.clear() or s._keys.update(k2=b"n" * 32), "wrong_key_or_changed_after_sealing"),
+    (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
+     "status_rejected")])
+def test_promotion_refused_when_the_approval_no_longer_stands(made, tmp_path, change, reason):
+    p, audit = made[2]()
+    change(p.source)
+    no_approval(p, audit, made[1], reason, tmp_path)
+
+
+def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
+    monkeypatch.setattr(T.D, "covered_by", lambda need: ["field.visits"])
+    p, audit = made[2]()
+    assert no_approval(p, audit, made[1], "library_covers_the_need", tmp_path)["hits"] == ["field.visits"]
+
+
+def test_promotion_works_after_the_record_was_sealed_again_under_a_new_key(made):
+    p, _ = made[2]()
+    s = p.source
+    old = s.get(T.CR.RID)["seal"]
+    s._keys["k2"], s._active = b"n" * 32, "k2"
+    T.CR.ask(s, T.CR.gap(), T.CR.T3, tenant=T.CR.TEN2)
+    assert s.get(T.CR.RID)["seal"] != old and p.promote(made[1], LATER).status == "promoted"
+
+
+@pytest.mark.parametrize("now,at", [("1999-01-01T00:00:00Z",) * 2, ("junk", None), (None, None)])
+def test_promotion_time_is_real_and_not_before_the_draft(made, tmp_path, now, at):
+    p, audit = made[2]()
+    out = p.promote(made[1], now)
+    assert (out.code, out.reason, audit[0]["at"]) == (P.INVALID, "now", at) and nothing_promoted(tmp_path)
 
 
 def test_promotion_succeeds_and_is_audited(made, tmp_path):

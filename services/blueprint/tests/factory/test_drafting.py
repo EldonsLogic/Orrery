@@ -422,6 +422,7 @@ def test_staff_principal_may_draft(env):
     {"mfa_satisfied": None},                                  # no MFA marker
     {"mfa_satisfied": False},                                 # MFA not satisfied
     {"mfa_satisfied": "true"},                                # not the boolean True
+    {"agent_id": "ag_1"}, {"on_behalf_of": "u_9"},            # an agent run, a delegated session
 ])
 def test_non_staff_principal_is_refused_before_any_model_call(env, tmp_path, change):
     principal = {k: v for k, v in dict(PRINCIPAL, **change).items() if v is not None}

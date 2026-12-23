@@ -3,6 +3,8 @@ Records come from the real BPL-016 pipeline. `CR.forge` writes to its store: `re
 import copy
 import inspect
 import json
+import os
+import shutil
 
 import pytest
 
@@ -130,10 +132,16 @@ def test_withdrawn_or_superseded_status(env, tmp_path, monkeypatch, status):
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, f"status_{status}", tmp_path)
 
 
-def library(tmp_path, monkeypatch, where, body):
-    p = tmp_path / "repo" / where
-    p.parent.mkdir(parents=True)
-    p.write_text(body, encoding="utf-8")
+FOLDERS = ("components", "services/blueprint/library")
+
+
+def library(tmp_path, monkeypatch, where=None, body=""):
+    """A library of one unrelated component in each folder, plus `body` at `where`."""
+    files = {f"{f}/other/manifest.json": json.dumps({"id": "zeta.other", "provides": []}) for f in FOLDERS}
+    for rel, text in (files | ({where: body} if where else {})).items():
+        p = tmp_path / "repo" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
     monkeypatch.setattr(D, "REPO", tmp_path / "repo")
 
 
@@ -158,10 +166,50 @@ def test_library_component_for_another_need_does_not_supersede(env, tmp_path, mo
     assert go(env()[0]).status == "drafted"
 
 
-def test_unreadable_library_fails_closed(env, tmp_path, monkeypatch):
-    library(tmp_path, monkeypatch, "services/blueprint/library/field.visits.json", "{")
+@pytest.mark.parametrize("body", ["{", "[]", '{"provides": 5}', '{"provides": [{}]}', "[" * 100_000],
+                         ids=["not-json", "not-an-object", "provides-not-a-list", "no-artifacts", "too-deep"])
+def test_unreadable_library_fails_closed(env, tmp_path, monkeypatch, body):
+    library(tmp_path, monkeypatch, "services/blueprint/library/field.visits.json", body)
     e = env()
-    refused(e, go(e[0]), D.INTERNAL, "JSONDecodeError", tmp_path)
+    refused(e, go(e[0]), D.UNREADABLE, "library_unreadable", tmp_path)
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+@pytest.mark.parametrize("how", ["missing", "empty", "locked", "locked-subfolder"])
+def test_a_library_folder_that_cannot_be_read_in_full_fails_closed(env, tmp_path, monkeypatch, folder, how):
+    library(tmp_path, monkeypatch)
+    root = tmp_path / "repo" / folder
+    if how in ("missing", "empty"):
+        shutil.rmtree(root)
+    if how == "empty":
+        root.mkdir()
+    locked = {"locked": root, "locked-subfolder": root / "more"}.get(how)
+    if locked:
+        locked.mkdir(exist_ok=True)
+        locked.chmod(0)
+        if os.access(locked, os.R_OK):
+            pytest.skip("runs as root: folder modes do not apply")
+    e = env()
+    try:
+        refused(e, go(e[0]), D.UNREADABLE, "library_unreadable", tmp_path)
+    finally:
+        if locked:
+            locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("now,at", [("1999-01-01T00:00:00Z",) * 2, ("2026-11-20T10:14:59Z",) * 2, ("junk", None), (None, None),
+                                    (5, None), (NOW + "\n", None), ("2026-11-31T10:00:00Z",) * 2,
+                                    ("\u0662\u0660\u0662\u0666-11-23T10:00:00Z", None)])
+def test_a_time_that_is_malformed_or_before_the_approval_is_refused(env, tmp_path, now, at):
+    e = env()
+    out = e[0].draft(T.approve(e[0].source), now)
+    assert (out.status, out.code, out.reason) == ("refused", D.INVALID, "now") and e[2] == [] and T.empty(tmp_path)
+    assert [(r["at"], r["approved_record"]["approved_at"]) for r in e[3]] == [(at, CR.T3)]
+
+
+def test_a_draft_at_the_time_of_the_approval_is_accepted(env):
+    e = env()
+    assert e[0].draft(T.approve(e[0].source), CR.T3).status == "drafted"
 
 
 def test_record_sealed_by_the_wrong_key(env, tmp_path):
@@ -224,6 +272,10 @@ def test_draft_swapped_under_a_valid_seal(env, tmp_path):
     refused(e, e[0].draft(RID, NOW), D.SEAL_INVALID, "draft_changed_after_sealing", tmp_path)
 
 
+def nobody(rec):
+    rec["decision"]["by"] = rec["history"][-1]["actor"] = ""
+
+
 @pytest.mark.parametrize("change,reason", [
     (set_in("decision", None), "no_human_decision"),
     (set_in("decision", "outcome", "rejected"), "no_human_decision"),
@@ -231,6 +283,8 @@ def test_draft_swapped_under_a_valid_seal(env, tmp_path):
     (set_in("decision", "by", "founder-z"), "no_human_decision"),                    # not who the history names
     (set_in("history", -1, "actor_kind", "agent"), "no_human_decision"),             # an agent's approval is no approval
     (set_in("history", -1, "event", "submitted"), "no_human_decision"),
+    (set_in("decision", "at", CR.T2), "no_human_decision"),                          # not when the history says
+    (nobody, "no_human_decision"),
     (set_in("decision", "draft_digest", "0" * 64), "decision_not_for_this_draft"),
     (set_in("decision", "need", {"kind": "entity", "ref": "visit_log", "kind_hint": "configurable"}), "decision_not_for_this_draft"),
 ])

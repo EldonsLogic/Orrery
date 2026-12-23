@@ -11,6 +11,8 @@ candidates root outside the repo, never `components/` or the library. Fail close
 - the review names the manifest and file hashes the reviewer saw; the draft is copied once into a fresh folder with
   `scan.copy_component` (no symlinks, special files or traversal), hashed there, and that same copy is moved into
   place, so a change after review (an edited, added or removed file) is refused and nothing is copied blindly;
+- the approval behind the draft is read again from the host's BPL-016 store just before the `pending` record and it
+  must be the one the draft names (`PRM-009`); the copy of it in the audit record is never enough;
 - order: a `pending` audit record before anything is placed, then the move, then the final `candidate` record; if the
   sink fails the candidate is removed; if the sink is down altogether, `promote()` raises.
 A draft is promoted at most once per candidates root: an existing target is refused before the move, and the move
@@ -34,17 +36,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .drafting import REPO, STAFF_REALM, Refused, _no_duplicates, _sha
+from component_request import ComponentRequests
+
+from .drafting import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _no_duplicates, _raise, _safe, _sha,
+                       approved_record, check_now, record_version)
 from .errors import FacError
 from .scan import copy_component
 
-(NO_REVIEWER, SELF_REVIEW, CHANGED, NOT_FOUND, EXISTS, SANDBOX, INVALID, INTERNAL) = (
-    f"PRM-{i:03d}" for i in range(1, 9))
+(NO_REVIEWER, SELF_REVIEW, CHANGED, NOT_FOUND, EXISTS, SANDBOX, INVALID, INTERNAL, NO_APPROVAL) = (
+    f"PRM-{i:03d}" for i in range(1, 10))
 DRAFT_RE, SHA_RE = re.compile(r"crq_[a-z0-9_]{1,40}-[0-9a-f]{8}"), re.compile(r"[0-9a-f]{64}")
 REVIEW_KEYS = {"draft", "manifest_sha256", "files_sha256"}
 REVIEWER_ROLE = "component_reviewer"                 # `factory.review` maps to this role only (Q-470)
 MAX_DRAFT_JSON_BYTES = 256_000
-DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent or a delegated session never approves (ADR-0048)
+# What must still be true of the approval. Not the seal or key id: a reseal under a new key changes both, not the approval.
+APPROVAL_KEYS = ("id", "version", "draft_digest", "approved_by", "approved_at")
 STALE_TMP_SECONDS = 3600
 
 
@@ -88,10 +94,6 @@ def files_sha(component: Path) -> str:
     return _sha(sorted(out))
 
 
-def _raise(exc: OSError) -> None:
-    raise exc
-
-
 def _read_record(path: Path) -> dict:
     """`draft.json` sits in the writable sandbox: open it without following a symlink or blocking on a FIFO, require a
     regular file and cap the size, so a planted file cannot hang promotion before its audit record."""
@@ -133,7 +135,8 @@ def _sweep(root: Path) -> None:
 class Promoter:
     """`principal` is the verified reviewer identity the host builds from live claims. `drafted(name)` returns the final
     `drafted` audit record of that draft from the audit store (None if unknown). `audit` receives one record per
-    outcome. The host builds one Promoter per request from live claims, so staff and MFA status are current.
+    outcome. `source` is the host's BPL-016 store, as for the drafter. The host builds one Promoter per request from live
+    claims, so staff and MFA status are current.
     A consumer trusts a candidate only when the latest `factory.promotion` record of the draft is `candidate`: a sink
     that stores the `candidate` record and then raises leaves `candidate` followed by `refused` (the candidate removed).
     `promotion.json` is a copy."""
@@ -142,13 +145,25 @@ class Promoter:
     candidates_root: Path
     drafted: Callable[[str], dict | None]
     audit: Callable[[dict], object]
+    source: ComponentRequests
+
+    def _check_approval(self, d: dict, name: str) -> None:
+        """Read the BPL-016 record again (seal, digest, human decision, library) and require the approval the draft names."""
+        try:
+            live = approved_record(self.source, d["record_id"])
+        except Refused as exc:
+            raise Refused(NO_APPROVAL, exc.reason, hits=exc.hits)
+        want = record_version(live)
+        if any(d["approved_record"].get(k) != want[k] for k in APPROVAL_KEYS) \
+                or name.rsplit("-", 1)[0] != f"crq_{live['request_key']}":
+            raise Refused(NO_APPROVAL, "approval_not_for_this_draft")
 
     def promote(self, review, now: str) -> Outcome:
         p = self.principal if isinstance(self.principal, dict) else {}
-        rec = {"type": "factory.promotion", "at": now, "draft": None, "record_id": None, "approved_record": None,
+        rec = {"type": "factory.promotion", "at": _safe(now, CLOCK_RE), "draft": None, "record_id": None, "approved_record": None,
                "request_id": None, "component_id": None,
                "requester": None, "reviewer": None, "reviewer_role": None, "reviewer_tenant_id": None, "manifest_sha256": None,
-               "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft"}
+               "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft", "hits": []}
         tmp = placed = None
         try:
             rec.update(reviewer=p.get("actor_id") if isinstance(p.get("actor_id"), str) else None,
@@ -177,6 +192,7 @@ class Promoter:
             rec.update(record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
                        request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],
                        manifest_sha256=d["manifest_sha256"], files_sha256=d["files_sha256"])
+            check_now(now, d["at"], INVALID)
             if _norm(p["actor_id"]) == _norm(d["requester"]):
                 raise Refused(SELF_REVIEW, "reviewer_is_requester")
             if (review["manifest_sha256"], review["files_sha256"]) != (d["manifest_sha256"], d["files_sha256"]):
@@ -206,6 +222,7 @@ class Promoter:
                 raise Refused(CHANGED, "draft_content_unreadable_or_special")
             if seen != (d["manifest_sha256"], d["files_sha256"]):
                 raise Refused(CHANGED, "draft_changed_after_review")
+            self._check_approval(d, name)               # at the point of use: the approval itself, not the audit's copy
             rec.update(outcome="promoted", status="candidate", code=None, reason=None, promoted=True,
                        candidate_dir=str(final))
             self.audit(copy.deepcopy(dict(rec, outcome="pending", status="pending", promoted=False)))
@@ -220,8 +237,8 @@ class Promoter:
             placed = None
             return Outcome("promoted", None, None, rec, final)
         except Refused as exc:
-            rec.update(outcome="refused", status="refused", code=exc.code, reason=exc.reason, promoted=False,
-                       candidate_dir=None)
+            rec.update(outcome="refused", status="refused", code=exc.code, reason=exc.reason, hits=exc.hits,
+                       promoted=False, candidate_dir=None)
         except Exception as exc:                        # fail closed: any crash is a refusal with an audit record
             rec.update(outcome="refused", status="refused", code=INTERNAL, reason=type(exc).__name__, promoted=False,
                        candidate_dir=None)

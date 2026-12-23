@@ -26,6 +26,7 @@ import stat
 import time
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -92,6 +93,7 @@ READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
                C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
                C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
+DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
 
 
 class Refused(Exception):
@@ -111,11 +113,26 @@ class Outcome:
 
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
 RECORD_RE = re.compile(r"CR-[0-9a-f]{16}")
+CLOCK_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
 def _safe(v, pattern):
     """An unvalidated request field reaches the audit record only if it already matches the schema pattern (L7)."""
     return v if isinstance(v, str) and pattern.fullmatch(v) else None
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def check_now(now, not_before: str, code: str) -> None:
+    """The host's time is a real UTC time and not earlier than what it follows, so no record is dated before its approval."""
+    try:
+        ok = _safe(now, CLOCK_RE) is not None and bool(datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ")) and now >= not_before
+    except ValueError:
+        ok = False
+    if not ok:
+        raise Refused(code, "now")
 
 
 def _sha(doc) -> str:
@@ -169,13 +186,20 @@ def existing_names() -> set[str]:
 
 def covered_by(need: dict) -> list[str]:
     """Library components, whatever their level, that already provide this need: they supersede the request, and nobody
-    edits its record when that happens (Q-424). A manifest that cannot be read fails closed."""
-    paths = [*(REPO / "components").rglob("manifest.json"), *(REPO / "services/blueprint/library").rglob("*.json")]
+    edits its record when that happens (Q-424). A library folder that is missing, empty or cannot be read in full, or a
+    broken manifest, fails closed: `rglob` would skip it and the need would look uncovered."""
     found = set()
-    for m in (json.loads(p.read_text(encoding="utf-8")) for p in paths):
-        if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
-               for x in m.get("provides", []) for a in x["artifacts"]):
-            found.add(m["id"])
+    try:
+        for root, pattern in ((REPO / "components", "manifest.json"), (REPO / "services/blueprint/library", "*.json")):
+            paths = [Path(d) / n for d, _, names in os.walk(root, onerror=_raise) for n in names if Path(n).match(pattern)]
+            if not paths:
+                raise ValueError("no manifests")
+            for m in (json.loads(p.read_text(encoding="utf-8")) for p in paths):
+                if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
+                       for x in m.get("provides", []) for a in x["artifacts"]):
+                    found.add(m["id"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise Refused(UNREADABLE, "library_unreadable")
     return sorted(found)
 
 
@@ -385,7 +409,7 @@ class Drafter:
     def draft(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
         """Draft from the approved record `record_id`. A higher `attempt` asks the model again after a refused reply (the
         port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
-        rec = {"type": "factory.draft", "at": now, "record_id": None, "approved_record": None, "attempt": None,
+        rec = {"type": "factory.draft", "at": _safe(now, CLOCK_RE), "record_id": None, "approved_record": None, "attempt": None,
                "request_sha256": None, "request_id": None, "component_id": None,
                "tenant_id": None, "requester": None, "owner": self.owner, "call_id": None, "model": None,
                "manifest_sha256": None, "files_sha256": None, "sandbox": None, "hits": [], "draft_dir": None,
@@ -395,8 +419,10 @@ class Drafter:
         try:
             rec["record_id"] = _safe(record_id, RECORD_RE)      # first: every refusal names the record that was asked for
             rec.update(tenant_id=self.principal["tenant_id"], requester=self.principal["actor_id"])
+            # as the flag and review-queue staff gates, and no agent run or delegated session
             if self.principal.get("realm") != STAFF_REALM or self.principal.get("actor_kind") != "user" \
-                    or self.principal.get("mfa_satisfied") is not True:     # as the flag and review-queue staff gates
+                    or self.principal.get("mfa_satisfied") is not True \
+                    or any(self.principal.get(k) is not None for k in DELEGATION_KEYS):
                 raise Refused(NOT_STAFF, "platform_staff_only")
             if type(attempt) is not int or attempt < 1:
                 raise Refused(INVALID, "attempt")
@@ -405,6 +431,7 @@ class Drafter:
             version, req = record_version(record), request_of(record)
             rec.update(approved_record=version, request_sha256=_sha([req, version["draft_digest"]]),
                        request_id=_safe(req["request_id"], ID_RE), component_id=_safe(req["component_id"], CID_RE))
+            check_now(now, version["approved_at"], INVALID)
             check_request(req)
             root = self._root()
             final = root / f"{req['request_id']}-{rec['request_sha256'][:8]}"

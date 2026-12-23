@@ -155,7 +155,7 @@ Gaps I saw in what was fetched (their site doesn't show these):
 2. Deterministic numbers on page: sample invoice, VAT or zakat calc rendered by the same code as the product, with inputs visible. Date every figure.
 3. Country pages as primary entry: one per market (Saudi Arabia, UAE, Egypt, Qatar), in Arabic and English, with an obligations timeline, official source links, a "what Seshna does vs what you still do" table, and a go-live checklist. Mark each regulatory fact with source URL and "verified on" date; state where a fact is pending.
 4. Honest comparisons: name the vendor, cite their public page and date, show "fit if / look elsewhere if", and include where Seshna does not fit.
-5. Owner-led, 10-100 staff language: tasks (chase an unpaid invoice, run payroll for 40 staff, close the month) not accounting jargon.
+5. Owner-led, 10-200 staff language: tasks (chase an unpaid invoice, run payroll for 40 staff, close the month) not accounting jargon.
 6. Interactive simulate-a-month: a small demo on the how-it-works page that steps through a month with approvals.
 7. Trust page that lists controls by what exists today, and marks the rest as planned, never a badge without evidence.
 8. Glossary seeded with Gulf terms (zakat, ZATCA phases, corporate tax, WPS, e-invoicing per country), Arabic and English entries, with definition, formula, worked example, source.

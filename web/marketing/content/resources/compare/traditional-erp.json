@@ -47,13 +47,13 @@
       },
       {
         "label": "Fit",
-        "seshna": "Owner-led companies with 10 to 100 staff in four Middle East markets.",
+        "seshna": "Owner-led companies with 10 to 200 staff in four Middle East markets.",
         "other": "Larger companies, or those with complex needs and an internal team."
       }
     ],
     "pricing": "ERP costs vary widely with the product, the number of users and the partner. Seshna has not published prices yet, so we do not compare cost. Ask any supplier for a written quote that includes setup. (Re-check pending: a person has yet to re-read this page.)",
     "fitSeshna": [
-      "You are an owner-led company with 10 to 100 staff.",
+      "You are an owner-led company with 10 to 200 staff.",
       "You want to approve a plan in plain words instead of a specification."
     ],
     "fitOther": [
@@ -124,13 +124,13 @@
       },
       {
         "label": "الملاءمة",
-        "seshna": "الشركات التي يديرها أصحابها وفيها من 10 إلى 100 موظف في أربعة أسواق بالشرق الأوسط.",
+        "seshna": "الشركات التي يديرها أصحابها وفيها من 10 إلى 200 موظف في أربعة أسواق بالشرق الأوسط.",
         "other": "الشركات الأكبر، أو التي لها احتياجات معقدة وفريق داخلي."
       }
     ],
     "pricing": "تتفاوت تكاليف أنظمة ERP كثيرا بحسب المنتج وعدد المستخدمين والشريك. ولم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارن التكلفة. اطلب من أي مورد عرضا مكتوبا يشمل الإعداد. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
     "fitSeshna": [
-      "شركتك يديرها صاحبها وفيها من 10 إلى 100 موظف.",
+      "شركتك يديرها صاحبها وفيها من 10 إلى 200 موظف.",
       "تريد اعتماد خطة بكلمات واضحة بدل وثيقة مواصفات."
     ],
     "fitOther": [

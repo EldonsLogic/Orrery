@@ -7,7 +7,7 @@ import json
 import re
 
 from interview.extract import (MAX_OWNER_TEXT, _norm, asks, clean_untrusted, is_unknown, parse_deterministic, plain_choice,
-                               plain_yes_no)
+                               plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, number_values, read_by_code, tell
 from interview.session import MAX_QUOTE
 
@@ -134,7 +134,9 @@ class Talk:
             lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
             if q and not waiting and not self.open(s) and not r.suspicious and 0 < len(_norm(text).split()) <= SHORT:
-                lines += [words[again(q)]] if is_unknown(text) or asks(text) else self._answer(s, text, words, sure=False)
+                # a company name may open like a question ("May I Foods"): there only a question mark makes it one
+                question = question_mark(text) if q.id == "q_company_name" else asks(text)
+                lines += [words[again(q)]] if is_unknown(text) or question else self._answer(s, text, words, sure=False)
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
                                         ("hidden_number", r.hidden), ("left_out", r.dropped)) if on] + kept

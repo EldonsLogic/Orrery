@@ -49,11 +49,17 @@ _OPENS = re.compile(r"(?:(?:is|are) (?:it|that|this|there|you|we|they)"
                     r"|هل|ماذا|لماذا|ما (?:هو|هي)) ")
 
 
+def question_mark(text: str) -> bool:
+    """The text holds a question mark, Latin (any width) or Arabic."""
+    marks = comparison_copy(text)
+    return "?" in marks or "\u061f" in marks
+
+
 def asks(text: str) -> bool:
-    """The message is a question: it holds a question mark, Latin (any width) or Arabic, or opens like one ("is that
-    right", "do you ..."). "is" opens a question, but for a name typed "IS Trading"."""
-    n, marks = _norm(text), comparison_copy(text)
-    return ("?" in marks or "\u061f" in marks or bool(_OPENS.match(n))
+    """The message is a question: it holds a question mark, or opens like one ("is that right", "do you ..."). "is" opens
+    a question, but for a name typed "IS Trading"."""
+    n = _norm(text)
+    return (question_mark(text) or bool(_OPENS.match(n))
             or n.split()[:1] == ["is"] and not text.lstrip().startswith("IS "))
 
 
@@ -82,11 +88,12 @@ def is_unknown(text: str) -> bool:
     return any(p in n for p in UNKNOWN)
 
 
-_OVER = re.compile(r"\+|\b(?:over|above|exceed\w*|(?:more|greater|higher) than)\b|اكثر|اكبر|فوق|تجاوز|يزيد|تزيد")
+_OVER = re.compile(r"\+|\b(?:over|above|exceed\w*|(?:more|greater|higher) than|or more)\b|اكثر|اكبر|فوق|تجاوز|يزيد|تزيد"
+                   r"|\b(?:plus|زا[يئ]د|بلس)\b(?! \d)")  # "100 plus", but not "100 people plus 3 branches"
 
 
 def over(text: str) -> bool:
-    """The text says "more than" a number: "100+", "over 100". The bare number is not that."""
+    """The text says "more than" a number: "100+", "over 100", "100 or more". The bare number is not that."""
     return bool(_OVER.search(comparison_copy(text)))
 
 

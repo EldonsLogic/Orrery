@@ -78,6 +78,16 @@ In the local demo an owner can describe the business in their own words. An AI p
 - Checks: new tests failed on 0708d729 first. services/discovery/tests 1,306 passed (5 expected failures) and services/studio/tests 344 passed. In several other runs one or two origin tests in test_apphost_decide.py lost their connection at random, also when that file ran alone and also on 0708d729 (a failure in 10 of 12 runs of the origin tests there, 6 of 12 here). Docs, hygiene, plan, secret, licence and engine-import checks and `compileall` OK.
 - NOT checked: no real AI call; web tests and a browser (no web file changed); the new Arabic lines (`needed`, `no_number`, `refused_vat`, `vat_assumed`, `unregistered_reply`) need a native reader (ADR-0033).
 
+## Review fixes, fifth round, 2026-12-24 (three Low of the check of 36fd7b95, and one gap found while drafting the line-by-line; Opus 5.6)
+- When "we are not registered" sets VAT registration to No, the chat says it by name (`vat_no`) and not only "Saved".
+- "100 or more", "100 plus", "١٠٠ زائد" and "١٠٠ بلس" count as "100+" again; "100", "100 people" and "100 people plus 3 branches" do not.
+- AI down: at the company name question only a question mark makes a question, so "May I Foods" or "How Much Co" is listed and waits for a yes. A question typed there without a mark ("what is this") is listed too, and the owner answers no. The rule for every other question is unchanged.
+- ADR-0139 P1 named the code split by letters without its limits. Probed: 1234-CD-56 and 1234/CD/56 alone are never sent; 1234 CD 56, (1234-CD-56), "1234-CD-56", #1234-CD-56, 1234.CD.56, 1234_CD_56 and the long-dash form are sent. The ADR says so now. The filter is unchanged: the gap is of the same kind as a code inside a sentence, which the ADR already names. P5 has the company-name rule.
+- What leaves for the provider, 36fd7b95 against this change: 5,160 runs through the filters and 1,500 through the chat, AI up and down: no difference.
+- RULES 42 self-review of the diff: no new route, secret or outside call, and nothing new is sent; with `--ai`, what the two looser rules let through still waits for the owner's yes. It does not replace the review by a different model or founder.
+- Checks: 27 of the new and changed test cases failed on 36fd7b95 first (5 in discovery, 22 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,315 passed (5 expected failures) and services/studio/tests 352 passed (this run did not hit the origin tests that lose their connection at random; #899 fixes their cause); docs, hygiene, plan, secret, lane and engine-import checks OK.
+- NOT checked: a real AI call; web tests and a browser (no web file changed); the new Arabic lines, now with `vat_no`, by a native reader (ADR-0033).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

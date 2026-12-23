@@ -522,7 +522,10 @@ def test_a_plain_choice_holds_only_the_name_of_the_option(iv, qid, text, plain):
 @pytest.mark.parametrize("text,read,band", [
     ("100", None, "50-100"), ("100 people", None, "50-100"), ("١٠٠", None, "50-100"), ("we are 100", None, "50-100"),
     ("100+", "100+", "100+"), ("+١٠٠", "100+", "100+"), ("more than 100", "100+", "100+"), ("over 100 staff", "100+", "100+"),
-    ("أكثر من ١٠٠ موظف", "100+", "100+"), ("50-100", "50-100", "50-100"), ("101 people", None, "100+")])
+    ("أكثر من ١٠٠ موظف", "100+", "100+"), ("50-100", "50-100", "50-100"), ("101 people", None, "100+"),
+    ("100 or more", "100+", "100+"), ("100 plus", "100+", "100+"), ("100 staff plus", "100+", "100+"), ("100 and above", "100+", "100+"),
+    ("١٠٠ أو أكثر", "100+", "100+"), ("١٠٠ زائد", "100+", "100+"), ("١٠٠ بلس", "100+", "100+"), ("١٠٠ فما فوق", "100+", "100+"),
+    ("100 people plus 3 branches", None, "50-100")])
 def test_a_hundred_people_are_not_more_than_a_hundred(iv, text, read, band):
     q = iv.catalog.get("q_size_band")
     assert parse_deterministic(q, text) == (read and {"q_size_band": read})

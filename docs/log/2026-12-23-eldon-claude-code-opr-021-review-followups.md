@@ -31,3 +31,6 @@ The independent review of `fe2a8c35` (another model) asked for one Medium fix; i
 - L3 is recorded in `services/operate/README.md` as a condition before any route is wired.
 - Tests first: 31 of the new cases failed before the change because the old code let them run.
 - Still stale, outside this change's paths: Q-930 (`rescind`, `annul`) and the OPR-021 row in `docs/PLAN.md`.
+
+## Update: wording follow-up
+- Updated Q-930, the OPR-021 plan row phrase and the L3 note in `services/operate/README.md` to match the draft-discard rule and the word list. No code change.

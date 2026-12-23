@@ -40,3 +40,18 @@ Unknown.
 
 ## Next step
 WEB-029: open the PR for branch web-029-button-focus-and-crm-tests when there is room under the PR cap.
+
+## Review fixes (same day)
+Review by Claude Opus 5.6; fixes by Claude Sonnet 5.6. Tests written first and seen failing.
+- Flipped icons: the focused faded button isolates and the veil sits at `z-index: 1`, so the right-to-left arrow fades with the label.
+- Card tint: the veil takes `--button-backdrop`, which `Card.module.css` sets to the surface colour; dialogs built on Card inherit it. This replaces the first point under Limits. The date picker popup uses its own buttons.
+- `[aria-busy='true']:disabled` kept: Chromium drops focus there; Firefox and Safari were not tested, and support for dropping it is unconfirmed.
+- Chat mode radios: while a reply runs, the mode names fade instead of the whole group, so the focused option's ring stays at full strength. The track and the chosen pill keep full strength.
+
+| Radio ring | Before | After |
+|---|---|---|
+| light, on surface / on track | 3.07 / 2.86 | 7.53 / 6.66 |
+| dark, on surface / on track | 3.35 / 3.08 | 6.97 / 6.02 |
+
+- After merging main: lint, typecheck, vitest (1644 passed), node --test scripts/*.test.mjs (273 passed), check_docs (0 errors, 1 old warning), check_repo_hygiene: pass.
+- Headless Chromium, busy focused buttons with an arrow, right to left, page and card, light and dark: looked at. Screenshots are kept outside the repo.

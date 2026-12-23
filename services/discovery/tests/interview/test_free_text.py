@@ -1,5 +1,6 @@
 """WEB-062: one owner message can answer several questions. Every port is a fake. Fictional data only."""
 import json
+import re
 
 import pytest
 
@@ -7,7 +8,7 @@ from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy
 from interview import Interviewer, Session, load_catalog
 from interview.extract import parse_deterministic
-from interview.free_text import number_values, tell
+from interview.free_text import hide_registration, number_values, tell
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
       "Customers pay in 45 days.")
@@ -144,6 +145,61 @@ def test_registration_numbers_are_read_here_not_by_the_model(iv):
     s2.current = "q_cr_number"
     _, r = run(iv, port, "1010123456", s2)
     assert s2.answers["q_cr_number"]["values"] == {"cr_number": "1010123456"}
+
+
+def test_the_model_is_not_asked_for_a_registration_number_and_one_it_returns_is_refused(iv):
+    text = "We are Al Noor in Doha, commercial registration 123456, 2 branches"
+    port = Port(fact("q_cr_number", "123456", "commercial registration 123456", "cr_number"),
+                fact("q_vat_number", "123456", "123456", "vat_number"), fact("q_branches", 2, "2 branches", "branches"))
+    s, r = run(iv, port, text)
+    asked = {q["id"] for q in port.calls[0]["questions"]}
+    assert "q_branches" in asked and not asked & {"q_cr_number", "q_vat_number"}
+    assert r.understood == ["q_branches"] and set(s.answers) == {"q_branches"} and r.dropped
+
+
+def test_a_registration_number_code_did_not_read_is_reported_as_left_out(iv):
+    _, r = run(iv, Port(), "Our commercial registration is 123456")
+    assert r.understood == [] and r.dropped == 1
+
+
+def test_a_registration_number_inside_a_sentence_is_read_by_code_when_it_was_asked(iv):
+    s = iv.start("s1")
+    s.current = "q_cr_number"
+    _, r = run(iv, Port(fact("q_branches", 4, "4 branches", "branches")), "It's 123456, and we have 4 branches", s)
+    assert r.understood == ["q_cr_number", "q_branches"] and not r.dropped
+    assert s.answers["q_cr_number"]["values"] == {"cr_number": "123456"}
+    assert s.answers["q_cr_number"]["status"] == "proposed"
+
+
+@pytest.mark.parametrize("asked,text", [
+    ("q_cr_number", "Not sure, but our VAT number is 1234567"), ("q_cr_number", "It's 123456 or maybe 654321"), ("q_cr_number", "It's AB-123456"),
+    ("q_cr_number", "It's 123456 2 branches"), ("q_vat_number", "We only have a registration, 123456")])
+def test_an_unclear_registration_number_is_left_for_the_owner(iv, asked, text):
+    s = iv.start("s1")
+    s.current = asked
+    _, r = run(iv, Port(), text, s)
+    assert s.answers == {} and r.dropped == 1
+
+
+@pytest.mark.parametrize("text", [
+    "commercial registration 123456", "123456 is our CR", "C.R. no. 123456", "CR123456", "licence 12-34/56",
+    "Tax ID: 123 456", "trade license AB12C345", "VAT,123456", "السجل التجاري ١٢٣٤٥٦", "رقمنا الضريبي ١٢٣ ٤٥٦",
+    "رخصة 123456", "registered under 1010.1234", "CR 123456,300 orders", "CR 10,123456", "reg 123_456"])
+def test_a_number_in_a_message_about_registration_or_tax_is_hidden(text):
+    out = hide_registration(text)
+    assert "[pd:number]" in out and not {"123456", "١٢٣٤٥٦", "456", "٤٥٦", "1234", "345"} & set(re.findall(r"\d+", out))
+
+
+@pytest.mark.parametrize("text", [
+    "VAT registered, 2 branches, 40 staff, orders above 75,000 and up to 2,500,000.00", "VAT is 15%, paid in 45 days",
+    "Orders above 75000 need approval", "عندنا سجل تجاري والطلبات فوق ٧٥٬٠٠٠ و٧٥ ألف"])
+def test_other_numbers_stay_readable(text):
+    assert hide_registration(text) == text
+
+
+def test_every_code_is_hidden_while_a_registration_question_is_open():
+    assert hide_registration("it's 123456", "q_cr_number") == "it's [pd:number]"
+    assert hide_registration("it's 123456", "q_branches") == "it's 123456"
 
 
 def test_quotes_survive_saving_and_are_checked_on_load(iv, catalog):

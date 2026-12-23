@@ -41,6 +41,12 @@ _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/ ]{2,23}")
 _VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
 _VAT_NUMBER = re.compile(r"(?<!\d)\d{15}(?!\d)")
+REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
+_REGISTRATION_WORD = re.compile(r"regist|licen[cs]e|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin)(?![a-z]))"
+                                r"|سجل|تسجيل|تجاري|ضريب|رخص|ترخيص")
+_GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount
+_PIECE = r"[^\W\d_]*\d[^\W_]*"
+_LONG_CODE = re.compile(rf"(?P<amount>{_GROUPED})|(?<![^\W_]){_PIECE}(?:[\s_/.\-‐-―]{{1,3}}(?!{_GROUPED}){_PIECE})*")
 
 
 @dataclass
@@ -135,11 +141,40 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     return read is None or read == values
 
 
+def _long_codes(text: str) -> list:
+    """Matches holding five digits or more, thousands-grouped amounts left out."""
+    return [m for m in _LONG_CODE.finditer(text) if not m["amount"] and sum(c.isdigit() for c in m[0]) >= 5]
+
+
+def hide_registration(text: str, asked: Optional[str] = None) -> str:
+    """`text` without the numbers that may be a registration or tax number: every code of five digits or more, when
+    the message mentions registration, a licence or tax, or answers a question about one. A plain "75000" in such a
+    message is hidden too; its question is asked again. Not found: a number in words, one with under five digits, one
+    written like an amount (123,456) or split up in an unusual way, and one in a message with no such word."""
+    if asked not in REGISTRATION and not _REGISTRATION_WORD.search(comparison_copy(text)):
+        return text
+    out, at = [], 0
+    for m in _long_codes(text):
+        out += [text[at:m.start()], "[pd:number]"]
+        at = m.end()
+    return "".join([*out, text[at:]])
+
+
+def _asked_code(s: Session, text: str) -> list:
+    """The company registration number inside a sentence, when that was the question and only one code is there."""
+    codes = [m[0] for m in _long_codes(text)]
+    whole = {w.strip(".,;:!?()،؛؟") for w in text.split()}  # never part of a longer code such as AB-123456
+    if (s.current != "q_cr_number" or len(codes) != 1 or codes[0] not in whole
+            or _VAT_WORD.search(comparison_copy(text))):
+        return []
+    return [{"qid": "q_cr_number", "values": {"cr_number": codes[0]}, "quote": codes[0]}]
+
+
 def _registration_facts(s: Session, catalog, text: str) -> list:
-    """Company registration and VAT numbers are read here: the model never sees them (the caller masks them)."""
+    """Company registration and VAT numbers are read here. The model is not asked for them."""
     q = catalog.get(s.current) if s.current else None
     code = text.strip()
-    if q and q.id in ("q_cr_number", "q_vat_number") and _CODE.fullmatch(code) and sum(c.isdigit() for c in code) >= 5:
+    if q and q.id in REGISTRATION and _CODE.fullmatch(code) and sum(c.isdigit() for c in code) >= 5:
         return [{"qid": q.id, "values": {q.keys[0]: code}, "quote": code}]
     found = _VAT_NUMBER.findall(text)
     if len(set(found)) == 1 and _VAT_WORD.search(comparison_copy(text)):
@@ -175,12 +210,21 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     if not facts:
         reply = iv.call_port(s, port, {
             "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": text,
-            "asked": s.current, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions]})
+            "asked": s.current, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions
+                                              if q.id not in REGISTRATION]})
         if (not isinstance(reply, dict) or set(reply) != {"facts", "other_requests"}
                 or any(not isinstance(v, list) for v in reply.values())):
             out.failed = True
             return out
-        facts = reply["facts"][:MAX_FACTS]
+        facts = _asked_code(s, text)
+        if not facts and hide_registration(text, s.current) != text:
+            out.dropped += 1  # a number was kept from the model and not read here: the chat says so
+        for item in reply["facts"][:MAX_FACTS]:
+            if isinstance(item, dict) and item.get("qid") in REGISTRATION:
+                out.dropped += 1
+                s.flag("ungrounded", None, "fact dropped: a registration number from the model")
+            else:
+                facts.append(item)
         for words in reply["other_requests"][:MAX_OTHER]:
             if isinstance(words, str) and len(words) <= MAX_QUOTE and _within(words, text):
                 s.flag("outside_request", None, words)

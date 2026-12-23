@@ -1,7 +1,8 @@
 """The demo host's AI connection (WEB-062, ADR-0139): off unless `--ai` is given, this machine and made-up data only.
 
 Every call goes through our metered router, so the spending cap refuses a call before it is sent. Identifier shapes
-(phones, e-mails, IBANs, long numbers) are masked before a message leaves. The reply is untrusted: this module only
+(phones, e-mails, IBANs, long numbers) are masked before a message leaves, and so are shorter numbers in a message about
+registration or tax (`hide_registration` states its limits). The reply is untrusted: this module only
 shapes it, and `interview.free_text` decides what is kept. The provider's name is never shown to the owner."""
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import json
 import uuid
 from typing import Any
 
+from interview.free_text import hide_registration
 from privacy.mask import mask
 
 from services.gateway.metering import BudgetPolicy, GatewayContext, GatewayMeter
@@ -126,8 +128,10 @@ class DemoAI:
 
     def extract(self, request: dict) -> dict:
         questions = request["questions"]
+        asked = request["asked"] if request["asked"] in {q["id"] for q in questions} else None
+        message = hide_registration(mask(request["untrusted_text"]), request["asked"])  # after `mask`: it needs whole numbers
         user = json.dumps({"questions": [{k: q[k] for k in ("id", "text", "type", "options")} for q in questions],
-                           "asked": request["asked"], "message": mask(request["untrusted_text"])}, ensure_ascii=False)
+                           "asked": asked, "message": message}, ensure_ascii=False)
         result = self.router.execute(
             GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject,
                            correlation_id=uuid.uuid4().hex),

@@ -9,6 +9,7 @@ import pytest
 
 from services.gateway.metering import BudgetExceededError
 from services.studio import apphost, demo_ai
+from services.studio.talk import tell
 from test_apphost import TOKEN, draft, say
 
 STORY = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -202,6 +203,22 @@ def test_identifiers_never_leave_this_machine():
     connect(c).extract(request("Call me on +971 50 123 4567 or a@b.com. VAT 300012345600003. Orders above 75,000."))
     out = json.dumps(c.sent[0]["messages"])
     assert not any(x in out for x in ("4567", "a@b.com", "300012345600003")) and "75,000" in out
+
+
+@pytest.mark.parametrize("asked,text", [
+    ("q_company_name", "We are Al Noor in Doha, commercial registration 123456, 2 branches"),
+    ("q_company_name", "نحن النور في الدوحة، السجل التجاري ١٢٣٤٥٦ وعندنا فرعين"),
+    ("q_cr_number", "It's 123456 and we have 2 branches")])
+def test_a_short_registration_number_in_a_sentence_never_reaches_the_provider(asked, text):
+    c = Client({"facts": [], "other_requests": []})
+    iv = apphost.Interviewer(apphost.load_catalog())
+    s = iv.start("s1")
+    s.current = asked
+    assert not tell(iv, s, text, connect(c)).failed
+    sent = c.sent[0]
+    out = json.dumps([sent["messages"], sent["system"], sent["output_config"]], ensure_ascii=False)
+    assert "[pd:number]" in out
+    assert not any(x in out for x in ("123456", "١٢٣٤٥٦", "q_cr_number", "q_vat_number"))
 
 
 @pytest.mark.parametrize("client", [Client({"facts": [], "other_requests": []}, stop="max_tokens"),

@@ -26,6 +26,13 @@ In the local demo an owner can describe the business in their own words. An AI p
 - NOT checked: no real AI call has been made (no account yet), so reading quality and real cost are unknown.
 - The new Arabic lines are unreviewed (ADR-0033). A review by a different model is owed.
 
+## Review fix, 2026-12-23 (finding M5 of the partner's review, Opus 5.6)
+- A short registration number inside a sentence reached the provider. The model is no longer asked for the company registration or VAT number, one it returns is refused, and `hide_registration` masks codes of five digits or more in a message about registration, a licence or tax before it leaves. ADR-0139 and the READMEs state the gaps that remain.
+- A plain "75000" in such a message is masked too, so its question is asked again. A company registration number inside a sentence is read by code when it was the question.
+- ADR-0139 records the partner's acceptance. M1 to M4 and the Low findings are not part of this fix.
+- Checks: services/discovery/tests 950 passed (5 expected failures), services/studio/tests 219 passed one at a time. Run in parallel, two origin tests in test_apphost_decide.py sometimes fail with a connection reset; the same two fail on the previous commit f5cd5637.
+- NOT checked: no real provider call since this change, so the trial figures in the second log predate it; the Arabic word list needs a native reader (ADR-0033).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

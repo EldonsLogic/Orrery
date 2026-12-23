@@ -52,6 +52,8 @@ class ReadCalls:
                 self._set_pragmas(conn)
                 conn.execute("BEGIN")
                 self._check_owner(conn)
+                if conn.execute("SELECT 1 FROM checkpoint WHERE one = 1").fetchone() is None:
+                    raise _Fail("checkpoint_missing")  # as in step 4; else `key_dependents` would answer 0
                 yield conn
             finally:
                 conn.close()

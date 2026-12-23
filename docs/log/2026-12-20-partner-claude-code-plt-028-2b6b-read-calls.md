@@ -51,3 +51,11 @@ Coordinator 217, Claude Opus 5.6. No behaviour of this PR changes.
 - Three commits, so that the merge is git's automatic result: one before it takes #890's text where both PRs changed the same lines, one after it puts this PR's wording back (README 17, Q-614).
 - `buffer.py` imports `RECORD_UNITS` (used by #890's code) and no longer `MARKER_RETRY_SECONDS` (this PR moved its use to `stops.py`).
 - README 17 now says that Q-925 is settled (option (a), slice 2b-6c). Q-614: the sentence about Q-910 is marked as not yet agreed by Eldon.
+
+## Eldon's line-by-line review of #892, changes 1 to 4 (2026-12-23)
+Coordinator 219; fixes by Claude Opus 5.5, to be checked by Claude Sonnet 5.5. Q-614 (item 34) stays open as it is.
+- Change 1: a read that finds no `checkpoint` row stops the file as `failed_closed` (`<call>:checkpoint_missing`), right after the owner check. Before, `key_dependents` answered 0 for the active key, `read_batch` and `local_snapshot` raised `TypeError`, and step 7 passed. Test: every read call (also under `key_missing`) and step 7.
+- Change 2: while flushes fail, the flusher waits at most until the next marker retry is due, so a marker is retried 5 s after the last attempt, not after up to about 10 s. Test on a clock that each wait moves on; without the change the second attempt came after 6.5 s. Side effect: such a wake also tries a flush earlier than the backoff would.
+- Change 3: README condition 18 says not to wire before #893.
+- Change 4: Q-926 (10), word for word; the row now says "ten points" instead of "nine".
+- Each new test fails without its change (run on a copy). All 316 spool tests pass.

@@ -150,7 +150,7 @@ class BufferWrites:
 
     def _run_flusher(self) -> None:
         delay, failing = FLUSH_INTERVAL_SECONDS, False
-        while self._flusher_wait(delay, failing):
+        while self._flusher_wait(min(delay, self._marker_wait()), failing):  # a marker is retried 5 s after the last
             self._retry_markers()
             self._alert_undecided()
             try:

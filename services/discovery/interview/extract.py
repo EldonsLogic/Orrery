@@ -43,11 +43,21 @@ def _norm(text: str) -> str:
     return " ".join(_WORD.findall(comparison_copy(text).replace("'", "").replace("\u2019", "")))
 
 
+_OPENS = re.compile(r"(?:(?:is|are) (?:it|that|this|there|you|we|they)"
+                    r"|(?:do|does|can|could|will|would|should|may) (?:you|i|we|they)"
+                    r"|(?:what|which|who|when|where|why|how) (?:is|are|do|does|did|can|should|much|many|long)"
+                    r"|هل|ماذا|لماذا|ما (?:هو|هي)) ")
+
+
 def asks(text: str) -> bool:
-    """The message is a question: it holds a question mark, Latin or Arabic, or opens with "is" ("is that right")."""
-    return "?" in text or "\u061f" in text or _norm(text).split()[:1] == ["is"]
+    """The message is a question: it holds a question mark, Latin (any width) or Arabic, or opens like one ("is that
+    right", "do you ..."). "is" opens a question, but for a name typed "IS Trading"."""
+    n, marks = _norm(text), comparison_copy(text)
+    return ("?" in marks or "\u061f" in marks or bool(_OPENS.match(n))
+            or n.split()[:1] == ["is"] and not text.lstrip().startswith("IS "))
 
 
+_FOLLOWS = {"is": ("it", "that", "all"), "you": ("thank",)}  # "that is right" is a statement; "yes, is that right" asks
 _FILLER = {"thats", "that", "is", "it", "all", "please", "thanks", "thank", "you", "هذا", "كله", "شكرا"}
 
 
@@ -57,6 +67,8 @@ def plain_yes_no(text: str) -> Optional[bool]:
     if asks(text):
         return None
     said = _norm(text).split()
+    if any(t in _FOLLOWS and before not in _FOLLOWS[t] for before, t in zip(["", *said], said)):
+        return None
     toks = [t for t in said if t not in _FILLER]
     if toks and all(t in YES or t in ("right", "صحيح", "مضبوط") for t in toks):
         return True
@@ -68,6 +80,14 @@ def plain_yes_no(text: str) -> Optional[bool]:
 def is_unknown(text: str) -> bool:
     n = _norm(text)
     return any(p in n for p in UNKNOWN)
+
+
+_OVER = re.compile(r"\+|\b(?:over|above|exceed\w*|(?:more|greater|higher) than)\b|اكثر|اكبر|فوق|تجاوز|يزيد|تزيد")
+
+
+def over(text: str) -> bool:
+    """The text says "more than" a number: "100+", "over 100". The bare number is not that."""
+    return bool(_OVER.search(comparison_copy(text)))
 
 
 def number_copy(text: str) -> str:
@@ -115,7 +135,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     elif q.type == "choice":
         hits = ([v for v, _ in q.options if n in _option_names(q, v)]  # "50-100" is not also "100+"
                 or [v for v, _ in q.options if any(_name_in(x).search(n) for x in _option_names(q, v))])
-        if len(hits) == 1:
+        if len(hits) == 1 and (not str(hits[0]).endswith("+") or over(text)):  # "100" does not say "100+"
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)

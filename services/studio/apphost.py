@@ -46,7 +46,7 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .review import owner_view  # noqa: E402
-from .talk import Talk  # noqa: E402
+from .talk import Talk, again, not_registered, propose_not_registered  # noqa: E402
 
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -92,6 +92,7 @@ class DiscoveryRuntime:
         self._deciding_lock = threading.Lock()
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # draft content digest -> Approvals
+        self._vat_asked: dict = {}  # interview session id -> the question asked last to settle a VAT conflict
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
@@ -114,18 +115,31 @@ class DiscoveryRuntime:
             parts = []
             if session is None:
                 session = self.interviewer.start(uuid.uuid4().hex, lang)
+            for q in self.interviewer.catalog.questions:
+                if q.required:  # nothing can be built without it: it is asked until it is answered
+                    session.retries.pop(q.id, None)
+            took = self._took_registered(session)
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
                 fresh = self.talk and not session.answers
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
+            elif not_registered(ctx.user_text) and (took or session.current == "q_vat_registered" and not (
+                    self.talk and self.talk.open(session))):  # a plain "no" to that question, also when Yes was taken
+                self.interviewer.begin_turn(session)
+                propose_not_registered(self.interviewer, session, ctx.user_text)
+                self.interviewer.confirm(session, "q_vat_registered")
+                self.interviewer.advance(session)
+                parts.append(words["saved"])
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
             elif session.state != "complete":
                 asked = session.current
                 if asked not in self.interviewer.answer(session, ctx.user_text).accepted and session.current == asked:
-                    parts.append(words["retry"])
+                    parts.append(words[again(self.interviewer.catalog.get(asked))])
+            if self._took_registered(session) and not took:
+                parts.append(words["vat_assumed"].format(reply=words["unregistered_reply"]))
             self._sessions[key] = (session, ctx.thread_id)
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
@@ -135,6 +149,8 @@ class DiscoveryRuntime:
             if prompt is None:
                 blueprint, refused, error, held = self._build(session)
                 if refused:  # ask that question again rather than promise a draft that cannot be built
+                    if VAT_CONFLICT in error:
+                        self._vat_asked[session.id] = refused
                     session.answers.pop(refused, None)
                     session.retries.pop(refused, None)
                     session.current, session.state = refused, "asking"
@@ -157,6 +173,12 @@ class DiscoveryRuntime:
                 if self.talk and self.talk.can_finish(session):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
+
+    @staticmethod
+    def _took_registered(session) -> bool:
+        """Yes stands for VAT registration only because the owner gave a VAT number (`Interviewer._use_default`)."""
+        a = session.answers.get("q_vat_registered")
+        return bool(a) and a["status"] == "default" and a["values"]["vat_registered"] is True
 
     def _build(self, session) -> tuple:
         """(blueprint, question, error, held): (draft, None, "", questions whose answer still needs a person) when it
@@ -184,10 +206,11 @@ class DiscoveryRuntime:
 
     def _question_for(self, error: str, session):
         """The question to ask again for an instantiator error, or None. A VAT number without VAT registration: the
-        number when the owner said no to the registration, else the registration, whose "no" was only the usual one."""
+        number when the owner said no to the registration, else the registration, whose "no" was only the usual one. An
+        owner who then gives the number again is asked about the registration, so that "no" can change too."""
         if VAT_CONFLICT in error:
             said_no = session.answers.get("q_vat_registered", {}).get("status") == "confirmed"
-            return "q_vat_number" if said_no else "q_vat_registered"
+            return "q_vat_number" if said_no and self._vat_asked.get(session.id) != "q_vat_number" else "q_vat_registered"
         named = re.search(r"answer '(\w+)'", error)
         return next((q.id for q in self.interviewer.catalog.questions if named and named.group(1) in q.keys), None)
 

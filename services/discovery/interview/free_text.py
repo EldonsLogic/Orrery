@@ -10,15 +10,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import islice
 from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, number_copy, parse_deterministic
+from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, number_copy, over, parse_deterministic
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
+MAX_PLACES = 20  # different spellings of one quote that are tried, however often the owner repeats the words
 
 _UNITS = {w: n for n, words in {
     1: "one single واحد واحده", 2: "two اثنان اثنين اتنين", 3: "three ثلاثه ثلاث تلاته تلات",
@@ -185,6 +187,8 @@ def _owner_words(quote: str, text: str) -> Iterator[str]:
 
 def _in_band(band: str, quote: str) -> bool:
     lo, _, hi = band.rstrip("+").partition("-")
+    if not hi and not over(quote):
+        lo = int(lo) + 1  # 100 people are in "50-100"; "100+" starts after them
     return any(int(lo) <= n <= (int(hi) if hi else float("inf")) for n in number_values(quote))
 
 
@@ -225,7 +229,8 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     (`asked`, shown or not) is about them (`_ABOUT_REGISTRATION`): each code of five digits or more in all, also when
     spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
-    is split in a message with none of those words, and one that is split in another way."""
+    is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
+    that one out when it is the whole message)."""
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
     for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):
@@ -235,18 +240,24 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     return "".join([*out, text[at:]])
 
 
+def _code_alone(text: str) -> tuple:
+    """(the code as typed, the code to store) when the whole message is one code of five digits or more. Else both are empty."""
+    code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
+    plain = code.translate(_ASCII_DIGITS)
+    if _DIGITS_AND_MARKS.fullmatch(plain):
+        plain = re.sub(r"\D", "", plain)
+    return (code, plain) if _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5 else ("", "")
+
+
 def _registration_facts(asked: Optional[str], catalog, text: str) -> list:
     """Company registration and VAT numbers are read here, and the model is not asked for them: a number of 5 to 15
     digits sent on its own while its question is on the screen (`asked`), or a single 15-digit number in a message that
     names VAT or tax. One written with only digits, spaces, dots, dashes, slashes and underscores is stored as digits;
     one with letters stays as typed."""
     q = catalog.get(asked) if asked else None
-    code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
-    plain = code.translate(_ASCII_DIGITS)
-    if _DIGITS_AND_MARKS.fullmatch(plain):
-        plain = re.sub(r"\D", "", plain)
+    code, plain = _code_alone(text)
     # over 15 digits (a VAT number's length) it is two numbers, and joining them would make a wrong one
-    if q and q.id in REGISTRATION and _CODE.fullmatch(plain) and 5 <= sum(c.isdigit() for c in plain) <= 15:
+    if q and q.id in REGISTRATION and code and sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]
     found = set(_VAT_NUMBER.findall(text))
     if len(found) == 1 and _VAT_WORD.search(comparison_copy(text)):
@@ -264,7 +275,9 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     if q is None or not isinstance(quote, str) or len(quote) > MAX_QUOTE:
         raise ValueRejected("unknown question, or no usable quote")
     values = validate_values(q, item["values"])
-    for words in dict.fromkeys(_owner_words(quote, heard)):  # words the owner repeats are checked once
+    if q.type in ("text", "text_pair") and q.id not in REGISTRATION and not all(_within(str(v), text) for v in values.values()):
+        raise ValueRejected("the owner did not write the value")  # once here, not again for every place of the quote
+    for words in islice(dict.fromkeys(_owner_words(quote, heard)), MAX_PLACES):  # each spelling is checked once
         if len(words) <= MAX_QUOTE and supported(q, values, words, text):
             return q, values, words
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
@@ -287,9 +300,12 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
     # What the port gets, whatever it masks itself: a port may name a `mask` of its own, which runs first. The next
-    # question counts here even before it is shown: that only hides more.
-    sent = hide_registration(getattr(port, "mask", str)(heard), s.current)
-    out.hidden = len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
+    # question counts here even before it is shown. A message that is only a code is not sent when letters split its digits
+    # ("1234-CD-56"), or when that question is about registration, VAT or e-invoicing.
+    code = "" if own else _code_alone(text)[1]
+    alone = bool(code) and (s.current in _ABOUT_REGISTRATION or any(c.isalpha() for c in re.search(r"\d.*\d", code)[0]))
+    sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), s.current)
+    out.hidden = alone or len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
     if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers
         reply = iv.call_port(s, port, {

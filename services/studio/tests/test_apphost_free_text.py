@@ -345,6 +345,172 @@ def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai,
     assert answers["q_vat_registered"]["values"] == {"vat_registered": registered} and ("q_vat_number" in answers) is registered
 
 
+@pytest.mark.parametrize("ai_on", [True, False])
+@pytest.mark.parametrize("no", ["no", "none", "we are not registered", "we don't have one", "لا", "ليس لدينا رقم",
+                                "نحن غير مسجلين في ضريبة القيمة المضافة"])
+@pytest.mark.parametrize("registered", ["No", "Yes"])
+def test_no_vat_number_is_a_way_out_and_nothing_is_made_up(host, ai, registered, no, ai_on):
+    s = at(host, "q_vat_registered")
+    if ai_on:
+        ai.on(no)
+    say(host, registered)
+    if registered == "No":  # a number after the "no": the number is asked again
+        say(host, VAT)
+        say(host, "yes")
+        assert "31/34" in say(host, "usual settings")
+    reply = say(host, no)
+    assert "I've left that number empty" in reply and ai.calls == [] and "q_vat_number" not in s.answers
+    if registered == "Yes" and "regist" in no + ("regist" if "مسجل" in no else ""):
+        assert "You told me Yes before, and I read No now" in reply
+        say(host, "yes")
+        registered = "No"
+    say(host, "usual settings")
+    assert draft(host)[1]["status"] == "draft"
+    assert s.answers["q_vat_registered"]["values"] == {"vat_registered": registered == "Yes"} and "q_vat_number" not in s.answers
+    assert s.answers["q_vat_registered"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_the_no_about_registration_can_be_changed_when_the_number_is_given_again(host, ai, ai_on):
+    s = at(host, "q_vat_registered")
+    if ai_on:
+        ai.on("hello there")
+        say(host, "hello there")
+    for text in ("No", VAT, "yes", "usual settings"):
+        reply = say(host, text)
+    for _ in range(2):
+        assert "You gave a VAT number" in reply and "31/34" in reply
+        say(host, VAT)
+        reply = say(host, "yes")
+        assert "You gave a VAT number" in reply and "30/34" in reply
+        reply = say(host, "no")  # still not registered: the number is asked again
+    say(host, VAT)
+    say(host, "yes")
+    assert "Your Blueprint draft is ready" in say(host, "yes")
+    assert s.answers["q_vat_registered"]["values"] == {"vat_registered": True} and VAT in json.dumps(draft(host)[1])
+
+
+def test_a_registration_question_the_ai_finds_nothing_for_is_left_open_after_three_tries(host, ai):
+    s = at(host, "q_cr_number")
+    ai.on("our accountant keeps it")
+    for line in ("I didn't find a new fact", "I didn't find a new fact", "left that question open"):
+        assert line in say(host, "our accountant keeps it")
+    assert s.current == "q_size_band" and "q_cr_number" not in s.answers
+
+
+@pytest.mark.parametrize("locale,yes,usual,unread,country", [
+    ("en", "yes", "usual settings", ["We are in Cairo with 3 branches", "we are based in Cairo", "I don't know", "is it Cairo"], "Egypt"),
+    ("ar", "نعم", "الإعدادات المعتادة", ["نحن في القاهرة وعندنا ٣ فروع", "مكتبنا في القاهرة", "لا أعرف", "هل هي القاهرة"], "مصر")])
+@pytest.mark.parametrize("with_ai", [True, False])
+def test_a_required_answer_is_asked_until_it_is_given(ai, locale, yes, usual, unread, country, with_ai):
+    srv = apphost.make_server(port=0, token=TOKEN, ai=ai if with_ai else None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    words = apphost.LABELS[locale]
+    try:
+        say(srv, "hello", locale=locale)
+        if with_ai:
+            say(srv, "Do you support Egypt?", locale=locale)
+            assert session(srv).answers == {}
+        say(srv, "Sample Trading Co.", locale=locale)
+        if with_ai:
+            say(srv, yes, locale=locale)
+        for text in unread * 2:
+            reply = say(srv, text, locale=locale)
+            assert words["needed"] in reply and "2/34" in reply and words["skipped"] not in reply
+        say(srv, country, locale=locale)
+        assert session(srv).answers["q_country"]["values"] == {"country": "eg"}
+        for _ in range(0 if with_ai else 32):
+            say(srv, "لا أعرف", locale=locale)
+        while session(srv).state != "complete":
+            say(srv, usual if with_ai else "لا أعرف", locale=locale)
+        assert draft(srv)[1]["status"] == "draft"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.parametrize("text", ["skip?", "later?", "What if I don't know?", "is it fine to skip", "لاحقا؟"])
+def test_a_question_never_takes_the_usual_setting(host, ai, text):
+    s = at(host, "q_customer_terms")
+    assert apphost.LABELS["en"]["retry"] in say(host, text) and "q_customer_terms" not in s.answers  # the AI is down
+    ai.on(text)
+    say(host, text)
+    assert len(ai.calls) == 2 and "q_customer_terms" not in s.answers
+
+
+@pytest.mark.parametrize("text", ["Do you support Egypt?", "do you support Egypt", "هل تدعمون مصر", "is it Egypt", "what is this"])
+@pytest.mark.parametrize("qid", ["q_company_name", "q_country"])
+def test_with_the_ai_down_a_question_is_never_an_answer(host, qid, text):
+    s = at(host, qid)
+    before = json.dumps(s.answers)
+    reply = say(host, text)
+    assert "I need this answer" in reply and "Is that right?" not in reply and json.dumps(s.answers) == before
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_a_hundred_people_are_asked_about_again(host, ai, ai_on):
+    s = at(host, "q_size_band")
+    if ai_on:
+        ai.on("100", [("q_size_band", {"q_size_band": "100+"}, "100")])
+    reply = say(host, "100")
+    assert "6/34" in reply and "50-100" in reply and "q_size_band" not in s.answers
+    say(host, "50-100")
+    a = s.answers["q_size_band"]
+    assert (a["values"], a["status"]) == ({"q_size_band": "50-100"}, "confirmed")
+
+
+@pytest.mark.parametrize("mode,usual", [("ai", True), ("ai", False), ("ai down", True), ("ai down", False), ("no ai", False)])
+@pytest.mark.parametrize("locale,unknown,no", [("en", "I don't know", "no"), ("ar", "لا أعرف", "لا")])
+def test_a_yes_taken_from_the_vat_number_is_said_and_can_be_taken_back(host, ai, locale, unknown, no, usual, mode):
+    words = apphost.LABELS[locale]
+    s = at(host, "q_vat_registered")
+    s.answers["q_vat_number"] = {"values": {"vat_number": VAT}, "source": "owner", "status": "confirmed"}
+    if mode == "ai":
+        ai.script = {x: {"facts": [], "other_requests": []} for x in (words["unregistered_reply"], no)}
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    told = words["vat_assumed"].format(reply=words["unregistered_reply"])
+    reply = say(host, words["usual_reply"] if usual else unknown, locale=locale)
+    assert told in reply
+    assert s.answers["q_vat_registered"] == {"values": {"vat_registered": True}, "source": "template", "status": "default"}
+    while s.state != "complete":
+        assert told not in say(host, unknown, locale=locale)  # it is said once
+    assert draft(host)[1]["status"] == "draft"
+    s.state, s.current = "asking", "q_vat_filing"
+    s.answers.pop("q_vat_filing", None)
+    s.retries.pop("q_vat_filing", None)
+    assert words["saved"] in say(host, words["unregistered_reply"], locale=locale)
+    a = s.answers["q_vat_registered"]
+    assert (a["values"], a["status"], a["quote"]) == ({"vat_registered": False}, "confirmed", words["unregistered_reply"])
+    for _ in range(9):
+        if draft(host)[1]["status"] != "draft":
+            say(host, no if s.current == "q_vat_number" else unknown, locale=locale)
+    assert draft(host)[1]["status"] == "draft" and "q_vat_number" not in s.answers
+    assert s.answers["q_vat_registered"]["values"] == {"vat_registered": False}
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_the_yes_can_be_taken_back_after_the_last_question(host, ai, ai_on):
+    s = at(host, "q_vat_registered")
+    s.answers["q_vat_number"] = {"values": {"vat_number": VAT}, "source": "owner", "status": "confirmed"}
+    if ai_on:
+        ai.on("we are not registered")
+    assert "I took Yes for VAT registration" in say(host, "usual settings") and s.state == "complete"
+    reply = say(host, "we are not registered")
+    assert "Saved." in reply and "You gave a VAT number" in reply and "31/34" in reply
+    assert "Your Blueprint draft is ready" in say(host, "no") and draft(host)[1]["status"] == "draft"
+    assert s.answers["q_vat_registered"]["values"] == {"vat_registered": False} and ai.calls == []
+
+
+def test_a_yes_the_owner_gave_or_no_vat_number_is_not_called_taken(host):
+    at(host, "q_vat_registered")
+    assert "I took Yes" not in say(host, "yes")
+    session(host).answers.pop("q_vat_registered")
+    at(host, "q_vat_registered")
+    assert "I took Yes" not in say(host, "I don't know")
+    assert session(host).answers["q_vat_registered"]["values"] == {"vat_registered": False}
+
+
 @pytest.mark.parametrize("qid,text,facts", [
     ("q_customer_terms", "60 days later", [("q_customer_terms", {"q_customer_terms": 60}, "60 days later")]),
     ("q_branches", "not sure, maybe 3", [("q_branches", {"branches": 3}, "maybe 3")]),
@@ -369,14 +535,15 @@ def test_a_plain_answer_needs_no_ai_and_no_yes(host, ai, qid, text):
     assert ai.calls == [] and session(host).answers[qid]["status"] in ("confirmed", "default")
 
 
-@pytest.mark.parametrize("text", ["Is that right?", "correct?", "No, that's all", "لا شكرا", "is that right"])
+@pytest.mark.parametrize("text", ["Is that right?", "correct?", "No, that's all", "لا شكرا", "is that right",
+                                  "yes, is that right", "yes\uff1f"])
 def test_what_is_not_a_plain_yes_or_no_leaves_the_list_as_it_is(host, ai, text):
     say(host, "hello")
     say(host, STORY)
     ai.on(text)
     before = json.dumps(session(host).answers)
     assert "Is that right?" in say(host, text) and json.dumps(session(host).answers) == before
-    assert "Saved." in say(host, "yes")
+    assert "Saved." in say(host, "yes, that is right")
 
 
 # ------------------------------------------------------------------ the provider connection

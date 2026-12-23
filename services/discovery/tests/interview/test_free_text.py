@@ -7,8 +7,8 @@ import pytest
 
 from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy
-from interview import Interviewer, Session, load_catalog
-from interview.extract import parse_deterministic, plain_choice, plain_yes_no
+from interview import Interviewer, Session, free_text, load_catalog
+from interview.extract import asks, parse_deterministic, plain_choice, plain_yes_no
 from interview.free_text import hide_registration, number_values, read_by_code, tell
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -192,6 +192,20 @@ def test_a_number_is_a_registration_number_only_when_its_question_is_on_the_scre
     assert s.answers["q_cr_number"]["values"] == {"cr_number": "1010123456"}
 
 
+@pytest.mark.parametrize("waits", [True, False])
+@pytest.mark.parametrize("asked", ["q_cr_number", "q_vat_number", "q_vat_registered", "q_vat_filing", "q_languages", "q_sales_order_threshold"])
+@pytest.mark.parametrize("text", ["1234-CD-56", "AB 1234-CD-56", "12-a-34/567.", "5551234 SAR-99", "١٢٣٤-CD-٥٦",
+                                  "1234-a-5678-b-9012-c-3456", "12345678-CD-56"])
+def test_a_code_that_letters_split_never_reaches_the_model_when_it_is_sent_alone(iv, asked, text, waits):
+    s, port = iv.start("s1"), MaskingPort()
+    s.current = asked
+    if waits:
+        s.answers["q_branches"] = {"values": {"branches": 2}, "source": "owner", "status": "proposed"}
+    _, r = run(iv, port, text, s)
+    assert port.calls == []  # no part of it is sent
+    assert r.hidden is (asked not in s.answers) and not (waits and asked in s.answers)
+
+
 def test_the_model_is_not_asked_for_a_registration_number_and_one_it_returns_is_refused(iv):
     text = "We are Al Noor in Doha, commercial registration 123456, 2 branches"
     port = Port(fact("q_cr_number", "123456", "commercial registration 123456", "cr_number"),
@@ -296,11 +310,42 @@ def test_hiding_stays_fast_on_hostile_text():
         assert time.perf_counter() - start < 0.5, seed
 
 
-def test_words_the_owner_repeats_do_not_make_checking_slow(iv):
-    name = fact("q_company_name", {"name_en": "Noor", "name_ar": "Noor"}, "a")
-    start = time.perf_counter()
-    _, r = run(iv, Port(*[name] * 10), "a " * 2000)
-    assert r.dropped == 10 and time.perf_counter() - start < 3
+@pytest.mark.parametrize("word,qid,values,quote", [
+    ("a", "q_company_name", {"name_en": "Noor", "name_ar": "Noor"}, "a"),
+    ("a", "q_company_name", {"name_en": "Noor", "name_ar": "Noor"}, "a" + " a" * 60),
+    ("a 12345", "q_roles", {"q_roles": "a a"}, "a [pd:number] a"), ("a", "q_roles", {"q_roles": "Noor"}, "a a a"),
+    ("7", "q_branches", {"branches": 2}, "7" + " 7" * 60), ("kg", "q_default_unit", {"q_default_unit": "carton"}, "kg kg")])
+def test_sixty_wrong_facts_about_words_the_owner_repeats_take_few_steps(iv, monkeypatch, word, qid, values, quote):
+    marks = ".,;:!-/_()*&%#@+=~<>|"
+    text = " ".join(f"{word}{marks[i % 21]}{marks[i // 21 % 21]}" for i in range(4000 // (len(word) + 3)))
+    real, steps = (free_text._norm, free_text.supported), {"characters": 0, "places": 0}
+
+    def norm(x):
+        steps["characters"] += len(x)
+        assert steps["characters"] <= 60 * 40_000  # ten times the message for each fact
+        return real[0](x)
+
+    def supported(*args):
+        steps["places"] += 1
+        assert steps["places"] <= 60 * free_text.MAX_PLACES
+        return real[1](*args)
+    monkeypatch.setattr(free_text, "_norm", norm)
+    monkeypatch.setattr(free_text, "supported", supported)
+    _, r = run(iv, Port(*[fact(qid, values, quote)] * 60), text)
+    assert r.dropped == 60
+
+
+def test_a_value_is_still_found_where_the_owner_wrote_it_later(iv):
+    s, _ = run(iv, Port(fact("q_sales_order_threshold", 2500, "2,500")), "2, 500 or 2. 500 or 2; 500, so orders above 2,500")
+    assert s.answers["q_sales_order_threshold"]["quote"] == "2,500"
+
+
+@pytest.mark.parametrize("text", ["SAR 75000", "50-100", "Q1 2026", "2 branches, 45 days"])
+def test_a_short_message_that_is_no_such_code_still_reaches_the_model(iv, text):
+    s, port = iv.start("s1"), Port()
+    s.current = "q_languages"
+    _, r = run(iv, port, text, s)
+    assert port.calls[0]["untrusted_text"] == text and not r.hidden
 
 
 class MaskingPort(Port):
@@ -474,6 +519,26 @@ def test_a_plain_choice_holds_only_the_name_of_the_option(iv, qid, text, plain):
     assert plain_choice(iv.catalog.get(qid), text) is plain
 
 
+@pytest.mark.parametrize("text,read,band", [
+    ("100", None, "50-100"), ("100 people", None, "50-100"), ("١٠٠", None, "50-100"), ("we are 100", None, "50-100"),
+    ("100+", "100+", "100+"), ("+١٠٠", "100+", "100+"), ("more than 100", "100+", "100+"), ("over 100 staff", "100+", "100+"),
+    ("أكثر من ١٠٠ موظف", "100+", "100+"), ("50-100", "50-100", "50-100"), ("101 people", None, "100+")])
+def test_a_hundred_people_are_not_more_than_a_hundred(iv, text, read, band):
+    q = iv.catalog.get("q_size_band")
+    assert parse_deterministic(q, text) == (read and {"q_size_band": read})
+    assert plain_choice(q, text) is (text in ("100+", "+١٠٠", "50-100"))
+    assert _kept(iv, text, ("q_size_band", band, text)) == {"q_size_band": band}  # the model's reading
+    assert band == "100+" or _kept(iv, text, ("q_size_band", "100+", text)) == {}
+
+
+@pytest.mark.parametrize("text,want", [
+    ("skip?", True), ("skip\uff1f", True), ("is it Egypt", True), ("do you support Egypt", True), ("هل تدعمون مصر", True), ("What is this", True),
+    ("is Riyadh fine", True), ("IS IT EGYPT", True), ("IS Trading", False), ("Do It Right LLC", False), ("What If Cafe", False),
+    ("Al Noor", False), ("skip", False), ("شركة هلال", False)])
+def test_a_question_is_known_by_its_mark_or_by_how_it_opens(text, want):
+    assert asks(text) is want
+
+
 def test_every_option_on_the_screen_can_be_typed_as_it_is_shown(catalog):
     for q in catalog.questions:
         for value, labels in q.options if q.type == "choice" else ():
@@ -482,6 +547,8 @@ def test_every_option_on_the_screen_can_be_typed_as_it_is_shown(catalog):
 
 
 @pytest.mark.parametrize("text,want", [
+    ("yes, that is right", True), ("yes, it is", True), ("yes, thank you", True), ("yes, is that right", None), ("yes\uff1f", None),
+    ("yes\ufe56", None), ("ok, is it", None), ("that is right, is it", None), ("yes, you sure", None), ("نعم، هل هذا صحيح", None),
     ("yes", True), ("yes, that's right", True), ("نعم، هذا صحيح", True), ("that is right", True), ("no", False), ("No.", False), ("لا", False),
     ("Is that right?", None), ("is that right", None), ("correct?", None), ("صحيح؟", None), ("No, that's all", None),
     ("no thanks", None), ("لا شكرا", None), ("no, 3 branches", None), ("thanks", None), ("", None)])

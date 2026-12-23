@@ -91,6 +91,19 @@ def test_a_correction_changes_only_that_fact(host, ai):
     assert session(host).answers["q_branches"]["values"] == {"branches": 4}
 
 
+@pytest.mark.parametrize("locale,usual", [("en", "usual settings"), ("ar", "الإعدادات المعتادة")])
+def test_a_change_after_the_usual_settings_shows_the_money_in_the_countrys_currency(host, ai, locale, usual):
+    say(host, "hello", locale=locale)
+    say(host, STORY, locale=locale)
+    say(host, "yes", locale=locale)
+    say(host, usual, locale=locale)  # the currency is now the country pack's, kept as a marker
+    change = "Sales orders above 60,000 need my approval"
+    ai.on(change, [("q_sales_order_threshold", {"q_sales_order_threshold": 60000}, "above 60,000")])
+    reply = say(host, change, locale=locale)
+    assert "country_pack" not in reply
+    assert "AED\u00a075,000" in reply and "AED\u00a060,000" in reply
+
+
 def test_an_invented_fact_is_not_shown_as_understood(host, ai):
     say(host, "hello")
     ai.on("We sell tiles", [("q_customer_terms", {"q_customer_terms": 30}, "customers pay in 30 days")])

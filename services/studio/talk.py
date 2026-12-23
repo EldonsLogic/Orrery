@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from interview.agent import SENTINELS
 from interview.extract import _norm, is_unknown, parse_deterministic, plain_yes_no
 from interview.free_text import tell
 from quote.pricebook import MARKET_CURRENCY
@@ -26,7 +27,8 @@ PERCENT = ("q_discount_threshold",)
 def _currency(s) -> str:
     """The currency the owner named, else the one of the country they named, else none. By code, never by the AI."""
     said = {k: v for q in ("q_country", "q_currency")
-            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **(s.pending.get(q) or {})}.items()}
+            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **(s.pending.get(q) or {})}.items()
+            if v not in SENTINELS}  # a usual setting's marker is no currency
     return str(said.get("currency") or MARKET_CURRENCY.get(str(said.get("country", "")).upper(), ""))
 
 

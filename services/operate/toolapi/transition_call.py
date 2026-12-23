@@ -8,24 +8,28 @@ the narrowed copy. All checks fail closed; nothing here can widen what the tool 
 
 Refused in this slice (the call service has no record reader and no approval store):
 - a move with any guard: guards are evaluated by code on the record, and this service has no record reader yet;
-- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store. A move
-  counts as one when its `kind` or its Blueprint `declared_kind` is approve, reject or a value the contract does not
-  know, or when its id holds a deciding word (approve, authorise, accept, confirm, release, sign off, reject, decline,
-  deny, with their -s, -ing and noun forms, also with a digit or another word glued on: `approve2`, `approveorder`),
-  because on a plain entity a cancel outranks an approve or reject and wins the kind. A move out of a state that an
-  approve, reject or approval-step move of the same tool also leaves is refused whatever its name, because it decides
-  that approval too (#882 item 33). One exception (#882 M1): a draft discard, that is a move of kind `cancel_draft` out
-  of the initial state into a final state named as cancelled, discarded, deleted or another ending, withdraws the draft
-  and decides nothing. Limits: a past-tense word (`approved`, `rejected`) names the state the move leaves, not a
-  decision, so `reopen_rejected` is judged by its kind; only the moves of one tool are seen, and the generator leaves
-  out a move no chat role may run, so such an approve move does not mark its state (needs a contract field);
+- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store. A
+  move counts as one when its `kind` or its Blueprint `declared_kind` is approve, reject or a value the contract does
+  not know, or when its id holds a deciding word (approve, authorise, accept, confirm, release, sign off, reject,
+  decline, deny, with their -s, -ing and noun forms, also with a digit or another word glued on: `approve2`,
+  `approveorder`), because on a plain entity a cancel outranks an approve or reject and wins the kind. A move out of a
+  state that an approve, reject or approval-step move of the same tool also leaves is refused whatever its name,
+  because it decides that approval too (#882 item 33). One exception (#882 M1): a draft discard withdraws the draft and
+  decides nothing. It is a move of kind `cancel_draft` out of the initial state into a final state whose id is exactly
+  `cancelled`, `canceled`, `discarded` or `deleted`, with the word cancel, discard, delete or withdraw in its own id.
+  It then runs on its own risk, guards and approval like any other move (a `withdraw` id is rated R3 by the generator,
+  so the risk gate still refuses it). Any other `cancel_draft` move beside such a deciding move is refused, and so is a
+  draft discard when the `from` of a deciding move cannot be read. Limits: a past-tense word (`approved`, `rejected`)
+  names the state the move leaves, not a decision, so `reopen_rejected` is judged by its kind; only the moves of one
+  tool are seen, and the generator leaves out a move no chat role may run, so such an approve move does not mark its
+  state (needs a contract field);
 - a move of kind `cancel`: it cancels a document after its draft state (an approved sales order, an ordered purchase
-  order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). Draft discards (`cancel_draft`) still
-  run; reversals are rated at least R3 by the generator, so the risk gate refuses them;
+  order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). This rule leaves `cancel_draft` moves
+  alone; reversals are rated at least R3 by the generator, so the risk gate refuses them;
 - a move that ends a document under another word (any form of cancel, revoke, abort, terminate, rescind, annul, lose,
   lost or loss, in its id or its `to` state) out of any state but the initial one: a model-drafted Blueprint may name a
-  cancel that way, and the generator would class it an advance (#882 fix 2). From the initial state it is a draft discard
-  and runs, as `cancel_draft` does. Words outside these lists still pass (Q-930);
+  cancel that way, and the generator would class it an advance (#882 fix 2). Out of the initial state this rule does
+  not apply; the rules above still do. Words outside these lists still pass (Q-930);
 - a cancel verb tool (`<entity>.cancel`, or permission action cancel), made for an entity with no workflow: the same
   rule as a cancel move (#882 fix 2, partner and Eldon 2026-12-20).
 
@@ -54,7 +58,10 @@ _DECIDING = re.compile(r"(?:approve|authori[sz]e|release|decline|denie)(?!(?:d|r
 # words that end a document (#882 fix 2, item 27); `terminal`, `close` and `determination` stay normal completions
 _ENDING = re.compile(r"cancel|revo[kc]|abort|(?<!de)terminat|rescind|resciss|annul|lost"
                      r"|(?:^|_)(?:loss|losses|lose|loses|losing)\d*(?:_|$)")
-_DISCARDED = {"discarded", "deleted"}  # state words that end a draft only (the generator's cancel-named states)
+# A draft discard, exact words only: the generator's plain cancel-named states (shipped workflows use `cancelled`) and
+# the words its id must hold one of
+_DISCARD_STATES = frozenset({"cancelled", "canceled", "discarded", "deleted"})
+_DISCARD_VERBS = frozenset({"cancel", "discard", "delete", "withdraw"})
 
 
 def _strs(v) -> list | None:
@@ -80,11 +87,13 @@ def ends_document(tid: str, to) -> bool:
 
 
 def discards_draft(e: dict) -> bool:
-    """True for a draft discard: kind `cancel_draft`, out of the initial state into a final state with an ending name.
-    All four are checked, so a move that keeps the document alive is never taken for one."""
+    """True for a draft discard: kind `cancel_draft`, out of the initial state, into a final state whose id is exactly one
+    of `_DISCARD_STATES`, with a word of `_DISCARD_VERBS` in its own id. All five are checked on the stored tool entry, so
+    a state that only contains such a word (`cancel_approved`, `uncancelled`) or a neutral id (`process_request`) is not
+    a discard."""
     to = e.get("to")
     return (e.get("kind") == "cancel_draft" and e.get("from_state_kind") == "initial" and e.get("to_state_kind") == "final"
-            and isinstance(to, str) and bool(_ENDING.search(_joined(to)) or set(tokens(to)) & _DISCARDED))
+            and isinstance(to, str) and to in _DISCARD_STATES and bool(set(tokens(e.get("id"))) & _DISCARD_VERBS))
 
 
 def decides(x: dict) -> bool:

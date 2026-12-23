@@ -23,3 +23,11 @@ Unknown.
 
 ## Next step
 Open the PR (Tier 3, line-by-line). Update the interim wording of Q-930 (`rescind` and `annul` are now refused) and decide L3 with the approval-store work.
+
+## Update: independent review fixes (same day)
+The independent review of `fe2a8c35` (another model) asked for one Medium fix; its Lows are handled here too.
+- Medium: the draft discard exception matched the target state by substring, so `cancel_approved` or `uncancelled` counted as a discard. It now needs the exact state `cancelled`, `canceled`, `discarded` or `deleted` (shipped workflows use only `cancelled`; `closed_lost` is left out because the generator never classes it as a draft discard).
+- Low: the move id must also hold the word cancel, discard, delete or withdraw, so `process_request` or `complete` into `cancelled` is refused beside an approval move. The shipped `cancel_draft`, `cancel_po_draft` and `cancel_invoice_draft` still pass. A `withdraw` id is rated R3 by the generator, so it stays refused by the risk gate.
+- L3 is recorded in `services/operate/README.md` as a condition before any route is wired.
+- Tests first: 31 of the new cases failed before the change because the old code let them run.
+- Still stale, outside this change's paths: Q-930 (`rescind`, `annul`) and the OPR-021 row in `docs/PLAN.md`.

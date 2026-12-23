@@ -1072,7 +1072,7 @@ def discard(tid="cancel_draft", **kw):
 
 @pytest.mark.parametrize("decider", [{"kind": "approve"}, {"approval_step": True}, {"declared_kind": "approve"},
                                      {"id": "confirm_small"}, {"id": "release"}, {"id": "request_approval"}])
-@pytest.mark.parametrize("to", ["cancelled", "discarded", "deleted", "closed_lost"])
+@pytest.mark.parametrize("to", ["cancelled", "canceled", "discarded", "deleted"])
 def test_draft_discard_runs_next_to_a_decider(tmp_path, decider, to):
     svc, eng, _ = wf(tmp_path, [discard(to=to), draft(decider.get("id", "submit_small"), **{"to": "approved", **decider})])
     assert svc.call(wreq("cancel_draft"))["status"] == "ok" and len(eng.calls) == 1
@@ -1080,8 +1080,13 @@ def test_draft_discard_runs_next_to_a_decider(tmp_path, decider, to):
 
 @pytest.mark.parametrize("patch", [
     {"kind": "advance"}, {"kind": "reversal"}, {"from_state_kind": "normal"}, {"from_state_kind": None},
-    {"id": "drop_it", "from_state_kind": "normal", "to": "discarded"}, {"to": "approved"},
-    {"to": "returned"}, {"to": None}, {"to_state_kind": "normal"}, {"to_state_kind": None},
+    {"id": "discard_it", "from_state_kind": "normal", "to": "discarded"}, {"to": "approved"},
+    {"to": "returned"}, {"to": None}, {"to": ["cancelled"]}, {"to": {"cancelled": 1}}, {"to": ""},
+    *({"to": x} for x in ("cancel_approved", "cancel_rejected", "cancellation_refused", "uncancelled", "non_cancellable",
+                          "irrevocable", "cancelled_approved", "not_cancelled", "cancelled2", "Cancelled", " cancelled",
+                          "cancelled\n", "undeleted", "not_discarded", "closed_lost", "revoked")),
+    *({"id": x} for x in ("process_request", "close_request", "complete", "keep_order", "uncancel", "cancelling",
+                          "cancel2", "cancellable", "undelete", "cancelorder")), {"to_state_kind": "normal"}, {"to_state_kind": None},
     {"declared_kind": "reject"}, {"approval_step": True}, {"guards": [{"field": "x", "op": "lt", "value": 1}]},
     {"id": "reject_draft"}, {"approval": {"required": True}}, {"risk_class": "R3"}])
 def test_only_a_plain_draft_discard_skips_the_decider_rule(tmp_path, patch):
@@ -1094,6 +1099,59 @@ def test_only_a_plain_draft_discard_skips_the_decider_rule(tmp_path, patch):
 def test_draft_discard_refused_when_a_decider_has_no_readable_from(tmp_path):
     svc, eng, _ = wf(tmp_path, [discard(), draft("submit_small", kind="approve", **{"from": None})])
     assert code(svc.call(wreq("cancel_draft"))) == "approval_required" and eng.calls == []
+
+
+@pytest.mark.parametrize("tid", ["cancel_draft", "cancel_po_draft", "cancel_invoice_draft", "cancel_request", "cancelDraft",
+                                 "discard_draft", "delete", "withdraw_request"])
+def test_draft_discard_with_a_withdraw_word_runs_next_to_a_decider(tmp_path, tid):
+    svc, eng, _ = wf(tmp_path, [discard(tid), draft("submit_small", approval_step=True, to="approved")])
+    assert svc.call(wreq(tid))["status"] == "ok" and len(eng.calls) == 1
+
+
+@pytest.mark.parametrize("tid,to,runs", [
+    ("process_request", "cancel_approved", False), ("keep_order", "cancel_rejected", False),
+    ("cancel_draft", "cancel_approved", False), ("process_request", "cancelled", False),
+    ("close_request", "discarded", False), ("complete", "cancelled", False),
+    ("cancel_request", "cancelled", True), ("discard_request", "discarded", True)])
+def test_generated_draft_discard_needs_an_ending_state_and_a_withdraw_word(tmp_path, tid, to, runs):
+    # the independent review's probe: the real generator classes every one of these as a cancel_draft at R1
+    def change(bp):
+        w = next(x for x in bp["workflows"] if x["entity"] == "sales_order")
+        (small,) = [x for x in w["transitions"] if x["id"] == "submit_small"]
+        small["approval"] = copy.deepcopy(next(x["approval"] for v in bp["workflows"] for x in v["transitions"] if x.get("approval")))
+        (drop,) = [x for x in w["transitions"] if x["id"] == "cancel_draft"]
+        state = copy.deepcopy(next(x for x in w["states"] if x["id"] == "cancelled"))
+        if to != "cancelled":
+            w["states"].append({**state, "id": to})
+        drop.update(id=tid, to=to)
+    t = _variant_tools(change)["sales_order.transition"]
+    (m,) = [x for x in t["transitions"] if x["id"] == tid]
+    assert (m["kind"], m["risk_class"], m["to_state_kind"]) == ("cancel_draft", "R1", "final")
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    r = svc.call(req(tool=t["name"], arguments={"id": "SO-1", "transition_id": tid, "expected_version": 1}))
+    assert (r["status"] == "ok" and len(eng.calls) == 1) if runs else (code(r) == "approval_required" and eng.calls == [])
+
+
+def test_every_shipped_draft_discard_is_recognised():
+    from toolapi.transition_call import discards_draft
+    found = [(e, discards_draft(e)) for name in SETS for t in gen(name).values() for e in t.get("transitions") or []
+             if e["kind"] == "cancel_draft"]
+    assert {e["id"] for e, _ in found} == {"cancel_draft", "cancel_po_draft", "cancel_invoice_draft"}
+    assert all(ok for _, ok in found)
+
+
+def test_generated_withdraw_named_discard_stays_refused_for_its_risk(tmp_path):
+    # `withdraw` is also a money word: the generator rates the move R3, so the risk gate refuses it with no decider near
+    def change(bp):
+        w = next(x for x in bp["workflows"] if x["entity"] == "sales_order")
+        next(x for x in w["transitions"] if x["id"] == "cancel_draft")["id"] = "withdraw_request"
+    t = _variant_tools(change)["sales_order.transition"]
+    assert [x["risk_class"] for x in t["transitions"] if x["id"] == "withdraw_request"] == ["R3"]
+    eng = Engine()
+    svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Auth(), audit=Audit())
+    r = svc.call(req(tool=t["name"], arguments={"id": "SO-1", "transition_id": "withdraw_request", "expected_version": 1}))
+    assert code(r) == "approval_required" and eng.calls == []
 
 
 @pytest.mark.parametrize("edit", ["approval", "rename"])
@@ -1211,7 +1269,9 @@ def expected_allow(t, agent, tainted, tid=None):
                 or m["kind"] not in ("advance", "reversal", "cancel_draft")
                 or m["declared_kind"] in ("approve", "reject") or DECIDING.search(tid.lower())
                 or (m["from_state_kind"] != "initial" and ENDING.search(f"{tid}_{m['to']}".lower()))
-                or (m["kind"] != "cancel_draft" and any(
+                or (not (m["kind"] == "cancel_draft" and m["from_state_kind"] == "initial" and m["to_state_kind"] == "final"
+                         and m["to"] in ("cancelled", "canceled", "discarded", "deleted")
+                         and re.search(r"(^|_)(cancel|discard|delete|withdraw)(_|$)", tid)) and any(
                     x["from"] == m["from"] and (x["kind"] in ("approve", "reject") or x["approval_step"]
                                                 or x["declared_kind"] in ("approve", "reject")
                                                 or DECIDING.search(x["id"].lower())) for x in t["transitions"]))):

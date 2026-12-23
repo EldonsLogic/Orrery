@@ -20,6 +20,10 @@ class LimitReached(Exception):
     """A daily limit is used up."""
 
 
+class SourceLimitReached(LimitReached):
+    """One address opened its share of the day's spaces."""
+
+
 class SpendRefused(Exception):
     """This AI call could pass a spending limit, so it is not sent."""
 
@@ -30,7 +34,8 @@ class Limits:
     day_micro_usd: int = 3_000_000
     total_micro_usd: int = 50_000_000
     messages_per_day: int = 60      # one space
-    new_spaces_per_day: int = 200
+    new_spaces_per_day: int = 1000
+    source_spaces_per_day: int = 40  # one address: a shared office fits, one person cannot fill the day
     keep_days: int = 30
 
 
@@ -45,8 +50,10 @@ class Store:
         self._db.execute("PRAGMA secure_delete = ON")  # deleted answers are overwritten, not only unlinked
         self._db.executescript("""
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
-                seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0);
+                source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
+                PRIMARY KEY (day, source));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
                 micro_usd INTEGER NOT NULL);""")
 
@@ -58,16 +65,24 @@ class Store:
             self._db.close()
 
     # ----- spaces ------------------------------------------------------------------------------------------------
-    def open_space(self) -> tuple:
-        """(space id, cookie value) of a new space. The cookie value exists only in this return value."""
+    def open_space(self, source: str) -> tuple:
+        """(space id, cookie value) of a new space. The cookie value exists only in this return value. `source` is the
+        caller's keyed digest of the visitor's address for today, never the address."""
         now = self._now()
         sid, token = secrets.token_hex(12), secrets.token_urlsafe(32)
         with self._lock:
             row = self._db.execute("SELECT count FROM opened WHERE day = ?", (now // DAY,)).fetchone()
             if row and row[0] >= self.limits.new_spaces_per_day:
                 raise LimitReached()
+            self._db.execute("DELETE FROM sources WHERE day < ?", (now // DAY,))
+            row = self._db.execute("SELECT count FROM sources WHERE day = ? AND source = ?", (now // DAY, source)).fetchone()
+            if row and row[0] >= self.limits.source_spaces_per_day:
+                raise SourceLimitReached()
+            self._db.execute("INSERT INTO sources VALUES (?, ?, 1) ON CONFLICT(day, source) DO UPDATE SET count = count + 1",
+                             (now // DAY, source))
             self._db.execute("INSERT INTO opened VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1", (now // DAY,))
-            self._db.execute("INSERT INTO spaces (id, token, created, seen) VALUES (?, ?, ?, ?)", (sid, _hash(token), now, now))
+            self._db.execute("INSERT INTO spaces (id, token, created, source, seen) VALUES (?, ?, ?, ?, ?)",
+                             (sid, _hash(token), now, source, now))
         return sid, token
 
     def space_of(self, token: Any) -> Optional[str]:

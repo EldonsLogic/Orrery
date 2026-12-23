@@ -17,7 +17,7 @@ class Clock:
 def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp_path):
     path = str(tmp_path / "d.sqlite")
     s = Store(path)
-    sid, token = s.open_space()
+    sid, token = s.open_space("a")
     s.save(sid, {"a": "دبي"}, "stamp")
     s.hold(sid, 400_000)
     s.close()
@@ -33,7 +33,7 @@ def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp
 @pytest.mark.parametrize("limits", [Limits(day_micro_usd=100), Limits(total_micro_usd=100), Limits(space_micro_usd=100)])
 def test_each_spending_limit_refuses_before_the_call(limits):
     s = Store(":memory:", limits)
-    sid, _ = s.open_space()
+    sid, _ = s.open_space("a")
     s.settle(s.hold(sid, 90), 50)
     s.hold(sid, 50)
     with pytest.raises(SpendRefused):
@@ -43,9 +43,9 @@ def test_each_spending_limit_refuses_before_the_call(limits):
 def test_daily_limits_and_deletion():
     clock = Clock()
     s = Store(":memory:", Limits(messages_per_day=1, new_spaces_per_day=1), clock)
-    sid, token = s.open_space()
+    sid, token = s.open_space("a")
     s.count_message(sid)
-    for refused in (s.open_space, lambda: s.count_message(sid)):
+    for refused in (lambda: s.open_space("b"), lambda: s.count_message(sid)):
         with pytest.raises(LimitReached):
             refused()
     clock.t += DAY

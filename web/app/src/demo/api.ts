@@ -19,7 +19,7 @@ export async function demoSession(signal?: AbortSignal): Promise<DemoSession | n
   }
 }
 
-export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today'] as const;
+export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here'] as const;
 export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
 
 /** Null when signed in, otherwise why not. */

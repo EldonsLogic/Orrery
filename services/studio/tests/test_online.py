@@ -16,6 +16,7 @@ from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
+HOST_KEY = "k" * 40
 STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval."
 FACTS = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", "ae", "in Dubai"),
          ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval")]
@@ -56,7 +57,7 @@ def static(tmp_path):
 @pytest.fixture()
 def make(tmp_path, static):
     def build(send=None, limits=Limits(), db="d.sqlite"):
-        return online.App(origin=ORIGIN, passcode=PASS, store=Store(str(tmp_path / db), limits), static=static, send=send)
+        return online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(str(tmp_path / db), limits), static=static, send=send)
     return build
 
 
@@ -138,9 +139,9 @@ def test_wrong_passcodes_are_limited_per_address(make):
     b = Browser(app)
     for bad in [None, 5, "", "x" * 500, *["wrong"] * (online.TRIES - 4)]:
         assert b.call("POST", "/v1/demo/sign-in", {"passcode": bad}).status == 403
-    r = b.call("POST", "/v1/demo/sign-in", {"passcode": PASS})
+    r = b.call("POST", "/v1/demo/sign-in", {"passcode": "wrong"})
     assert r.status == 429 and int(r.headers["Retry-After"]) > 0
-    Browser(app, "203.0.113.10").sign_in()
+    assert Browser(app, "203.0.113.10").call("POST", "/v1/demo/sign-in", {"passcode": "wrong"}).status == 403
 
 
 def test_two_judges_never_see_each_other(make):
@@ -393,7 +394,7 @@ def test_an_ended_phone_session_is_rebuilt(make, monkeypatch):
 
 
 def test_unsafe_settings_stop_the_host(static):
-    ok = dict(origin=ORIGIN, passcode=PASS, store=Store(":memory:"), static=static)
+    ok = dict(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(":memory:"), static=static)
     for bad in ({"origin": "http://demo.example.test"}, {"origin": ORIGIN + "/x"}, {"passcode": "short"}, {"static": static / "chat"}):
         with pytest.raises(StudioConfigError):
             online.App(**{**ok, **bad})
@@ -445,3 +446,49 @@ def test_a_limit_shows_the_currency_only_when_the_country_or_the_owner_gives_it(
     c = Browser(make(Provider(), db="e.sqlite")).sign_in()
     reply = c.say("We are Al Noor Trading and Orders above 75,000 need my approval.")
     assert "Sales orders need approval above: 75,000" in reply
+
+
+def test_one_passcode_holder_cannot_fill_the_demo_for_the_others(make):
+    """H1: sign-in without the cookie opens a space each time, so one address may open only its share of the day."""
+    app = make(Provider())
+    share = app.store.limits.source_spaces_per_day
+    assert share * 5 <= app.store.limits.new_spaces_per_day
+    got = [Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}) for _ in range(share + 5)]
+    assert [r.status for r in got] == [200] * share + [503] * 5
+    assert got[-1].json == {"error": {"code": "full_here"}}
+    app = make(Provider())  # a restart does not reset the share
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 503
+    assert Browser(app, ip="203.0.113.10").sign_in().call("GET", "/v1/demo/session").json["signedIn"]
+
+
+def test_wrong_passcodes_never_lock_out_a_judge_with_the_right_one(make):
+    """H2: visitors behind one address (or a host header we cannot read) share a count of wrong tries."""
+    app = make(Provider())
+    bad = [Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": "x" * 20}).status for _ in range(12)]
+    assert bad == [403] * 10 + [429] * 2
+    Browser(app).sign_in()
+
+
+@pytest.mark.parametrize("raw,source", [
+    ("198.51.100.7", "198.51.100.7"), ("6.6.6.6, 198.51.100.7", "198.51.100.7"), (" 6.6.6.6 ,198.51.100.7 ", "198.51.100.7"),
+    ("junk", "203.0.113.9"), ("198.51.100.7, junk", "203.0.113.9"), ("", "203.0.113.9"), ("2001:db8::1", "2001:db8::/64")])
+def test_the_client_address_is_the_one_the_hosts_proxy_added(make, raw, source):
+    app = make(Provider())
+    app._ip_key = "HTTP_X_CLIENT"
+    assert app._source({"HTTP_X_CLIENT": raw, "REMOTE_ADDR": "203.0.113.9"}) == source
+
+
+def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path, static):
+    env = {"DEMO_ORIGIN": ORIGIN, "DEMO_PASSCODE": PASS, "DEMO_SECRET": HOST_KEY, "DEMO_DB": str(tmp_path / "c.sqlite"),
+           "DEMO_STATIC": str(static)}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DEMO_IP_HEADER", raising=False)
+    with pytest.raises(StudioConfigError, match="DEMO_IP_HEADER"):
+        online.create_app()
+    monkeypatch.setenv("DEMO_IP_HEADER", "X-Client")
+    online.create_app()
+    monkeypatch.setenv("DEMO_SECRET", "short")
+    with pytest.raises(StudioConfigError, match="DEMO_SECRET"):
+        online.create_app()

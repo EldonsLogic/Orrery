@@ -4,8 +4,9 @@ A WSGI app: `gunicorn --workers 1 --threads 16 "services.studio.online:create_ap
 sealed decisions live in memory; the plan a judge approved is remembered by its digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
-Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_DB, DEMO_STATIC, ANTHROPIC_API_KEY (without it the interview
-asks one question at a time) and DEMO_IP_HEADER (the header in which the host's proxy puts the client address)."""
+Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_SECRET (32 random characters or more, known to nobody),
+DEMO_DB, DEMO_STATIC, DEMO_IP_HEADER (the header in which the host's proxy puts the client address; required on a public
+address) and ANTHROPIC_API_KEY (without it the interview asks one question at a time)."""
 from __future__ import annotations
 
 import hashlib
@@ -26,7 +27,7 @@ from . import _paths as P
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, transport
 from .demo_phone import TestPhone
-from .online_store import DAY, Limits, LimitReached, SpendRefused, Store
+from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
 
@@ -42,7 +43,7 @@ from services.gateway.pricing import compute_call_cost  # noqa: E402
 from services.gateway.router import ProviderNotReached  # noqa: E402
 
 COOKIE = "__Host-seshna-demo"
-MIN_PASSCODE, MAX_MESSAGE = 20, 2000
+MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
 PAGES = ("demo", "chat", "blueprint", "approval")
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 MAX_RUNTIMES = 200
@@ -229,7 +230,7 @@ REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: 
 
 
 class App:
-    def __init__(self, *, origin: str, passcode: str, store: Store, static: Path, send=None, ip_header: str = "",
+    def __init__(self, *, origin: str, passcode: str, secret: str, store: Store, static: Path, send=None, ip_header: str = "",
                  clock=time.time):
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
@@ -237,7 +238,9 @@ class App:
             raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
         if len(passcode) < MIN_PASSCODE:
             raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
-        self.origin, self.host = origin, url.netloc
+        if len(secret) < MIN_SECRET:
+            raise StudioConfigError(f"DEMO_SECRET needs at least {MIN_SECRET} characters")
+        self.origin, self.host, self._secret = origin, url.netloc, secret.encode("utf-8")
         self._passcode = hashlib.sha256(passcode.encode("utf-8")).digest()
         self.store, self.static = store, Path(static).resolve()
         if not (self.static / "demo" / "index.html").is_file():
@@ -313,6 +316,9 @@ class App:
             raise Refused(413, "invalid_request")
         return env["wsgi.input"].read(int(length))
 
+    def _keyed(self, *parts: str) -> str:
+        return hmac.new(self._secret, "\0".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
     def _object(self, env) -> dict:
         if (env.get("CONTENT_TYPE") or "").split(";")[0].strip().lower() != "application/json":
             raise Refused(400, "invalid_request")
@@ -335,7 +341,9 @@ class App:
         return self.spaces.get(sid)
 
     def _source(self, env) -> str:
-        for raw in (env.get(self._ip_key, "") if self._ip_key else "", env.get("REMOTE_ADDR", "")):
+        """The client address: the last entry of the host's header (the one its proxy added; a visitor can invent the
+        ones before it), else the connection's."""
+        for raw in (env.get(self._ip_key, "").rpartition(",")[2] if self._ip_key else "", env.get("REMOTE_ADDR", "")):
             try:
                 ip = ipaddress.ip_address(raw.strip())
             except ValueError:
@@ -346,19 +354,22 @@ class App:
     # ----- routes ------------------------------------------------------------------------------------------------
     def _sign_in(self, env) -> tuple:
         source = self._source(env)
-        if self.tries.blocked(source):
-            raise Refused(429, "too_many_tries", TRY_WINDOW)
         given = self._object(env).get("passcode")
         good = type(given) is str and len(given) <= 200 and hmac.compare_digest(
             hashlib.sha256(given.strip().encode("utf-8", "surrogatepass")).digest(), self._passcode)
-        if not good:
+        if not good:  # only a wrong passcode is ever refused for earlier wrong ones: nobody can lock the judges out
+            if self.tries.blocked(source):
+                raise Refused(429, "too_many_tries", TRY_WINDOW)
             self.tries.failed(source)
             log("sign_in_refused")
             raise Refused(403, "wrong_passcode")
         if self._sid(env):
             return self._json(200, {"signedIn": True})
         try:
-            sid, token = self.store.open_space()
+            sid, token = self.store.open_space(self._keyed("source", str(int(self._clock()) // DAY), source))
+        except SourceLimitReached:
+            log("source_limit")
+            raise Refused(503, "full_here") from None
         except LimitReached:
             log("space_limit")
             raise Refused(503, "full_today") from None
@@ -485,15 +496,17 @@ def page_policy() -> str:
 
 def create_app() -> App:
     env = os.environ
-    missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
+    missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_SECRET", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
     if missing:
         raise StudioConfigError("missing settings: " + ", ".join(missing))
+    if env["DEMO_ORIGIN"].startswith("https:") and not env.get("DEMO_IP_HEADER"):
+        raise StudioConfigError("DEMO_IP_HEADER is required on a public address: every limit per visitor depends on it")
     send = None
     if env.get("ANTHROPIC_API_KEY"):
         import anthropic  # only with a key: the interview also runs without the AI library
         from .demo_ai import TIMEOUT_S
         send = transport(anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S), anthropic)
-    app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], store=Store(env["DEMO_DB"], Limits()),
+    app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
               static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""))
     log("started", ai=send is not None, ip_header=bool(env.get("DEMO_IP_HEADER")))
     return app

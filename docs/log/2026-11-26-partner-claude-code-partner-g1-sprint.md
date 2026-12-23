@@ -1481,3 +1481,11 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #893 (PLT-028 2b-6b part 2): Eldon's changes 1 to 4 checked by Claude Sonnet 5.5 (PASS, RULES 42 PASS at dbc5c9c8), main merged in, 344 spool tests OK, pushed at bda8d9b3 with base main; Eldon asked for approval and line-by-line.
 - #912 (ERP-025 slice 4, payment receipt, Claude Opus 5.5) opened at 161a5d2e; round 1 and RULES 42 review by Claude Sonnet 5.5 running. Slice 5 (customer statement) delegated to the same builder with the coordinator's overnight choice: only the ledger's own figures, no running balance; the partner confirms or changes it.
 - CMP-046 slice 2 (ADR-0142 Proposed and the UAE invoice facts, Claude Opus 5.5) built, not committed; its two PRs come next. PLT-011 slice A, BPL-033 slice 1 and the PLT-028 2b-6c fix round still running. Coordinator 221 hands over to 222 at the context limit.
+- 22:56Z #893: the 22:55Z check was posted before the reviewer had finished it; corrected on the PR (one new Low, the PASS covers dbc5c9c8 only); a check of the merged head bda8d9b3 comes next. #912 round 1 (Claude Sonnet 5.5) posted: CHANGES, RULES 42 PASS; fix round 1 next.
+- 22:59Z coordinator 222 (Claude Opus 5.6) started. Delegated: check of #893 at bda8d9b3 and fix-check of #898 at 36fd7b95 (Claude Sonnet 5.5); round 1 and RULES 42 review of Eldon's #911 (DSC-026, Claude Opus 5.5); fix round 1 of #912 (Claude Opus 5.5).
+- 23:01Z #902 (Eldon, OPR-021): approval carried to b0c00e1a, the merge of main checked with git.
+- 23:10Z builders finished: CMP-046 slice 2 (two stacked PRs), PLT-011 slice A (a sent AI call is always counted), ERP-025 slice 5 (customer statement, waits for the #912 fix it builds on). PRs being opened.
+- 23:07Z #893: the merged head bda8d9b3 checked by Claude Sonnet 5.5, PASS, RULES 42 PASS; Eldon asked for approval and line-by-line.
+- 23:10Z Eldon's #911 approved at accf515f (Claude Opus 5.5, RULES 42 PASS, 2 Medium, 4 Low) and #898 at 36fd7b95 (Claude Sonnet 5.5, fix-check, RULES 42 PASS).
+- 23:12Z #914 (CMP-046, ADR-0142 Proposed) and #915 (PLT-011 slice A) opened; the CMP-046 code PR follows on #914's branch. Reviews of #915 (Claude Sonnet 5.5) and Eldon's #913 (PLT-034, Claude Opus 5.5) running, both with RULES 42.
+- 23:15Z coordinator 222 hands over to 223 at the context limit.

@@ -165,6 +165,25 @@ describe('approval page in live mode', () => {
     expect(text).toContain(messages[locale].ownerApproval.live.examples);
   });
 
+  it.each(['en', 'ar'] as const)('asks for a missing code in words that fit any phone (%s)', async (locale) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
+    await mount(locale);
+    const m = messages[locale].ownerApproval;
+    const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+    await press(m.decision.approve);
+    for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+    await press(m.ui.submit.replace('{decision}', m.decision.approve));
+    expect(host!.querySelector('[role="alert"]')!.textContent).toBe(m.error.code_missing);
+    expect(m.error.code_missing).not.toMatch(/authenticator|المصادقة/);
+  });
+
+  it.each(['en', 'ar'] as const)('opens on the title, with no notice above it (%s)', async (locale) => {
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    expect(text.startsWith(messages[locale].ownerApproval.title)).toBe(true);
+  });
+
   it.each(['en', 'ar'] as const)('shows that the plan cannot go live yet (%s)', async (locale) => {
     const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));

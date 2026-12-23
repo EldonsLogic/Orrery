@@ -5,14 +5,11 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useTranslations } from 'next-intl';
 import { Alert, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
-import { PlanOrigins } from '../components/origins/PlanOrigins';
-import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
 import type { LiveServices } from '../lib/live';
-import { messagePath } from './labels';
 import { TryPlan } from './TryPlan';
 import { fetchReview, livePort, type LiveReview } from './live';
-import type { ApprovalPort, ReviewModel } from './types';
+import type { ApprovalPort } from './types';
 
 /** A review the screen cannot draw shows the error instead. */
 class Drawn extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -22,11 +19,6 @@ class Drawn extends Component<{ fallback: ReactNode; children: ReactNode }, { fa
     return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
-
-const goLiveBlocked = (v: ReviewModel) => {
-  const gaps = v.sections.find((s) => s.id === 'gaps');
-  return gaps && gaps.id === 'gaps' && typeof gaps.blocksProductionKey === 'string' ? gaps.blocksProductionKey : null;
-};
 
 /** The owner review of the interview's draft (WEB-062), with decisions behind a fresh code from the owner's app. */
 export function LiveApproval({ services }: { services: LiveServices }) {
@@ -63,8 +55,6 @@ export function LiveApproval({ services }: { services: LiveServices }) {
 
   const failed = <Alert tone="danger" title={t('title')}>{online ? td('error') : t('live.error')}</Alert>;
   if (state.status === 'review') {
-    const blocked = goLiveBlocked(state.view);
-    const say = (key: string) => (t.has(messagePath(key)) ? t(messagePath(key)) : t('ui.unknownLabel'));
     const stepUp = (
       <>
         {online ? <TestPhone decided={decided} /> : null}
@@ -86,11 +76,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <div className={styles.route}>
-          <Alert tone="info" role="status" title={t('live.examples')} />
-          {blocked ? <Alert tone="warning" role="status" title={say(blocked)} /> : null}
-          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} stepUp={stepUp} approved={<TryPlan services={services} />} />
-        </div>
+        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<TryPlan services={services} />} />
       </Drawn>
     );
   }

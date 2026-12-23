@@ -2163,6 +2163,17 @@
       "role": "Job role",
       "component": "Module"
     },
+    "kinds": {
+      "entity": "Records",
+      "workflow": "Processes",
+      "report": "Reports",
+      "role": "Job roles",
+      "component": "Modules",
+      "approval": "Approval rules",
+      "integration": "Connections to other tools",
+      "assistant": "Assistants",
+      "location": "Locations"
+    },
     "state": {
       "approval_spent": "The plan went back to draft. It needs a new version before it can be approved again.",
       "awaiting": "Waiting for your decision.",
@@ -2196,18 +2207,22 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
-      "code_missing": "Type the 6-digit code from your authenticator app first. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code first. Nothing was recorded.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
       "itemsHeading": "Items to cover first",
-      "partial": "Some other items cannot be listed here. The gaps section above shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
+      "partial": "Some other items cannot be listed here. The gaps section below shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
       "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
       "BS-018Some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
     },
     "ui": {
       "actions": "Your decision",
+      "approvedTitle": "Your plan is approved",
+      "glance": "What you are approving",
+      "glanceApproved": "What you approved",
+      "toDecision": "Go to your decision",
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
@@ -2235,7 +2250,6 @@
       "country": "Country",
       "vatRegistered": "VAT registered",
       "eInvoicing": "E-invoicing mode",
-      "counts": "What the plan holds",
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
@@ -2244,6 +2258,12 @@
         "uae_e_invoicing": "UAE e-invoicing",
         "eg_e_invoice": "Egypt e-invoice"
       }
+    },
+    "glance": {
+      "said": "{count} from your words",
+      "held": "{count} for a person to add",
+      "assumed": "{count} assumed",
+      "missing": "{count} not given yet"
     },
     "title": "Approve your plan",
     "intro": "Read this page, then choose. Nothing goes live from here.",
@@ -2300,7 +2320,8 @@
     },
     "gaps": {
       "none": "Everything in your plan is covered.",
-      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft."
+      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft.",
+      "blocks_production_short": "This plan cannot go live yet: some required items are not covered."
     },
     "sim": {
       "intro": "Before anything goes live, we run a test month on made-up data.",

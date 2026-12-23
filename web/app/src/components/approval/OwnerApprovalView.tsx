@@ -1,35 +1,59 @@
 'use client';
 
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
+import { ORIGIN_STATUSES, type Origins } from '../../blueprint/origins';
 import { messagePath, percentText } from '../../approval/labels';
 import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
 import { buildRequest, emptyForm, formKey, nextStatus, submitDecision, type Form, type Status } from '../../approval/decide';
 import type {
   ApprovalPort, CostSection, Detail, DecisionKey, GapsSection, Loc, Money, QuoteLine, ReviewModel, SimulationSection, SummarySection, Totals,
 } from '../../approval/types';
+import { PlanOrigins } from '../origins/PlanOrigins';
 import styles from './Approval.module.css';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 const isolate = (v: string): string => `\u2068${v}\u2069`; // keep untrusted text from reordering what is around it
 
+type Props = {
+  view: ReviewModel;
+  port: ApprovalPort;
+  initialChoice?: DecisionKey | null;
+  /** Where each line came from; null when the host could not say, absent when it has no such list. */
+  origins?: Origins | null;
+  /** What the host says about its list of covered items. */
+  coverageNote?: string;
+  /** What proves the owner is present, shown just above the send button (a code is short-lived). */
+  stepUp?: ReactNode;
+  /** What the owner can do next on an approved plan, in place of the decision. */
+  approved?: ReactNode;
+};
+
+/** The part of the page each confirmation is about. */
+const READ: Record<string, string> = { summary: 'summary', quote: 'cost', gaps: 'gaps' };
+/** The longest part last, so price and gaps are not below it. */
+const ORDER = ['cost', 'gaps', 'simulation', 'summary'];
+
 /**
  * Owner approval screen (WEB-027) over the DSC-009 view model. Port-based: decisions leave through `port` only, no
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
+ * Order: what is being approved, the decision, then the whole plan. Every item is named; a part that folds opens when the
+ * owner picks Approve, so all of it is on the page while the three confirmations are given (OA-017).
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
-export function OwnerApprovalView(props: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; /** What proves the owner is present, shown just above the send button (a code is short-lived). */ stepUp?: ReactNode; /** What the owner can do next on an approved plan, in place of the decision. */ approved?: ReactNode }) {
+export function OwnerApprovalView(props: Props) {
   const v = props.view;
   // The form and its status belong to one review: a different tenant, Blueprint or digest remounts the screen, so a
   // status, a pending call's result or a choice from the earlier review can never show on the new one.
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, approved }: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; stepUp?: ReactNode; approved?: ReactNode }) {
+function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNote, stepUp, approved }: Props) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
+  const to = useTranslations('planOrigins');
   const say = (key: string, values?: Record<string, string | number>) => {
     const p = messagePath(key);
     return t.has(p) ? t(p, values) : t('ui.unknownLabel');
@@ -59,13 +83,32 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
   const opt = view.decisions.find((d) => d.key === choice);
   const stale = status.kind === 'stale';
   const sending = status.kind === 'sending';
-  const next = view.state.value === 'approved' ? approved : null;
+  const isApproved = view.state.value === 'approved';
+  const next = isApproved ? approved : null;
+  // The send button goes away with the form, so focus moves to the heading above what happened. Only after a decision made
+  // here; and the host's own "approved" takes it from there unless the owner has already moved on.
+  const result = useRef<HTMLHeadingElement>(null);
+  const outcome = status.kind === 'done' ? (next ? 'approved' : 'done') : stale ? 'stale' : null;
+  useEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (outcome === 'approved' ? lost : outcome) result.current?.focus();
+  }, [outcome]);
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
   const refused = status.kind === 'error' ? <Alert tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
+  // On a wide screen the form opens under the summary, which can be out of sight: bring it in, so the choice shows an effect.
+  const formBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = formBox.current;
+    if (choice && box && box.getBoundingClientRect().top > window.innerHeight - 128) box.scrollIntoView({ block: 'nearest' });
+  }, [choice]);
   const patch = (p: Partial<Form>) => form && setStored({ ...form, ...p });
 
-  const pickChoice = (d: DecisionKey) => setStored(emptyForm(view, d));
+  const [opened, setOpened] = useState(initialChoice === 'approve');
+  const pickChoice = (d: DecisionKey) => {
+    setStored(emptyForm(view, d));
+    if (d === 'approve') setOpened(true);
+  };
   const send = async () => {
     if (!form || !ready) return;
     setStatus({ kind: 'sending' });
@@ -106,11 +149,19 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
       ))}
     </ul>
   );
+  // "Customer: see and export" on one line; anything a permission says beyond that is shown in full, never dropped
+  const permission = (p: Detail) =>
+    Object.keys(p).every((k) => k === 'entity' || k === 'actions') && typeof p.entity === 'string' && Array.isArray(p.actions)
+      ? <><bdi>{plain('entity', p.entity)}</bdi>: {detailValue(p.actions, 'actions')}</>
+      : detail(p);
   const detailValue = (v: Detail[string], k: string): React.ReactNode => {
     if (typeof v === 'boolean') return t(v ? 'ui.yes' : 'ui.no');
     if (v === null) return null;
     if (k === 'conditions' && Array.isArray(v)) {
       return <ul className={styles.detail}>{v.map((x, i) => <li key={i}>{typeof x === 'object' && x !== null ? condition(x as Detail) : String(x)}</li>)}</ul>;
+    }
+    if (k === 'permissions' && Array.isArray(v)) {
+      return <ul className={styles.detail}>{v.map((x, i) => <li key={i}>{typeof x === 'object' && x !== null ? permission(x as Detail) : String(x)}</li>)}</ul>;
     }
     if (Array.isArray(v)) {
       return v.every((x) => typeof x !== 'object' && x !== null)
@@ -120,6 +171,14 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
     if (typeof v === 'object') return detail(v as Detail, k);
     return <bdi>{plain(k, String(v))}</bdi>;
   };
+
+  const itemTitle = (it: { kind: string; id: string; labels: Loc }) => (
+    <>
+      {itemName(it) ? <bdi className={styles.name}>{itemName(it)}</bdi> : null}
+      {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
+    </>
+  );
+  const kindName = (kind: string) => (t.has(`kinds.${kind}`) ? t(`kinds.${kind}`) : say(`oa.kind.${kind}`));
 
   const summary = (s: SummarySection) => (
     <>
@@ -154,23 +213,31 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
           </p>
         ) : null}
       </Card>
-      <p className={styles.muted}>
-        {t('ui.counts')}: {list(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${say(`oa.kind.${k}`)} ${n}`))}
-      </p>
-      <ul className={styles.rows}>
-        {s.items.length === 0 ? <li className={styles.muted}>{t('ui.noItems')}</li> : null}
-        {s.items.map((it) => (
-          <li key={`${it.kind}:${it.id}`}>
-            <article className={styles.item}>
-              <h3>
-                {itemName(it) ? <><bdi className={styles.name}>{itemName(it)}</bdi> </> : null}<span className={styles.muted}>({say(it.kindKey)})</span>
-                {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
-              </h3>
-              {it.details ? detail(it.details) : null}
-            </article>
-          </li>
-        ))}
-      </ul>
+      {s.items.length === 0 ? <p className={styles.muted}>{t('ui.noItems')}</p> : null}
+      {[...new Set(s.items.map((it) => it.kind))].map((kind) => {
+        const items = s.items.filter((it) => it.kind === kind);
+        const plainItems = items.filter((it) => !it.details);
+        return (
+          <section key={kind} aria-labelledby={`oa-kind-${kind}`} className={styles.group}>
+            <h3 id={`oa-kind-${kind}`} className={styles.subTitle}>
+              {kindName(kind)} <span className={styles.count}>{s.counts[kind] ?? items.length}</span>
+            </h3>
+            {plainItems.length > 0 ? <ul role="list" className={styles.names}>{plainItems.map((it) => <li key={it.id}>{itemTitle(it)}</li>)}</ul> : null}
+            {items.length > plainItems.length ? (
+              <ul role="list" className={styles.rows}>
+                {items.map((it) => it.details ? (
+                  <li key={it.id}>
+                    <details className={styles.fold} open={(opened && !isApproved) || kind === 'approval'}>
+                      <summary>{itemTitle(it)}</summary>
+                      {detail(it.details)}
+                    </details>
+                  </li>
+                ) : null)}
+              </ul>
+            ) : null}
+          </section>
+        );
+      })}
       {s.moreItems > 0 ? <Alert tone="warning" title={t('ui.more', { count: s.moreItems })} /> : null}
       <p className={styles.muted}>
         {say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.
@@ -219,8 +286,13 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
   );
   // Our own open parts have a sentence of their own; anything else shows its kind and reference, so no gap is hidden.
   const gapName = (ref: string) => (/^[a-z_]+\.[a-z_]+$/.test(ref) && t.has(`gap.item.${ref}`) ? t(`gap.item.${ref}`) : null);
+  // The view's own sentence invites a decision on the draft, so an approved plan gets it without that part.
+  const notLive = (s: GapsSection, short: boolean) =>
+    !s.blocksProductionKey ? null : short && s.blocksProductionKey === 'oa.gaps.blocks_production' ? t('gaps.blocks_production_short') : say(s.blocksProductionKey);
   const gaps = (s: GapsSection) => (
     <>
+      {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, isApproved)} /> : null}
+      {coverageNote ? <p className={styles.text}>{coverageNote}</p> : null}
       <p className={styles.text}>{t('ui.gapCounts', s.counts)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
       <ul className={styles.rows}>
@@ -245,27 +317,65 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
     </>
   );
 
+  const priced = (s: CostSection) => (
+    <>
+      {(['recurring', 'one_off'] as const).filter((k) => s.lines[k].length > 0).map((k) => (
+        <p key={k} className={styles.line}><span>{t(k === 'recurring' ? 'ui.recurring' : 'ui.oneOff')}</span>{money(s.totals[k].total)}</p>
+      ))}
+      <p className={styles.muted}>{[s.noticeKey, ...s.notes].map((k) => say(k)).join(' ')}</p>
+    </>
+  );
+  /** One part of the plan in a line or two: what the owner should know of it before deciding. */
+  const inShort = (s: ReviewModel['sections'][number]) =>
+    s.id === 'summary' ? list(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
+      : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
+      : s.id === 'simulation' ? say(s.introKey)
+      : <>{t('ui.gapCounts', s.counts)}{[notLive(s, true), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
+  const company = view.sections.flatMap((s) => (s.id === 'summary' ? [s.company] : []))[0];
+  const parts = [...view.sections].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  const assumed = origins?.rows.some((r) => r.status === 'assumed') ?? false;
+  const originCounts = ORIGIN_STATUSES.map((k) => [k, origins?.rows.filter((r) => r.status === k).length ?? 0] as const);
+  const glance = (
+    <Card as="section" aria-labelledby="oa-glance" className={styles.glance}>
+      <h2 id="oa-glance" className={styles.sectionTitle}>{t(isApproved ? 'ui.glanceApproved' : 'ui.glance')}</h2>
+      <dl>
+        {company ? <div><dt>{say(company.legalNameKey)}</dt><dd><bdi className={styles.name}>{loc(company.legalName)}</bdi></dd></div> : null}
+        {origins === undefined ? null : (
+          <div>
+            <dt><a href="#oa-origins">{to('title')}</a></dt>
+            <dd>
+              {origins === null ? to('unavailable') : list(originCounts.filter(([, n]) => n > 0).map(([k, n]) => t(`glance.${k}`, { count: n })))}
+              {assumed && !isApproved ? <p className={styles.muted}>{to('approving')}</p> : null}
+            </dd>
+          </div>
+        )}
+        {parts.map((s) => (
+          <div key={s.id}><dt><a href={`#oa-${s.id}`}>{say(s.labelKey)}</a></dt><dd>{inShort(s)}</dd></div>
+        ))}
+      </dl>
+    </Card>
+  );
+  const back = next || status.kind === 'done' || !view.decisions.some((d) => d.allowed) ? null : <p><a href="#oa-decide" className={styles.jump}>{t('ui.toDecision')}</a></p>;
+  const deciding = opt && opt.allowed && !stale && !next && status.kind !== 'done' ? opt : null;
+  const onlyReason = deciding?.reasons.length === 1 ? deciding.reasons[0] : null;
+
   return (
     <section aria-labelledby="oa-title" className={styles.page}>
       <header className={styles.header}>
-        <h1 id="oa-title" className={styles.title}>{say(view.titleKey)}</h1>
-        <p className={styles.muted}>{say(view.introKey)}</p>
+        <h1 id="oa-title" ref={next ? result : undefined} tabIndex={-1} className={styles.title}>{isApproved ? t('ui.approvedTitle') : say(view.titleKey)}</h1>
+        <p className={styles.muted}>{isApproved ? `${say(view.evidenceNoticeKey)} ${say(view.commitNoticeKey)}` : say(view.introKey)}</p>
         <p className={styles.badges}>
-          <Badge tone="neutral">{say(view.state.labelKey)}</Badge> <Badge tone="neutral">{say(view.buildStateKey)}</Badge>
+          <Badge tone={isApproved ? 'success' : 'neutral'} icon={isApproved ? <Icon name="statusDone" /> : undefined}>{say(view.state.labelKey)}</Badge> <Badge tone="neutral">{say(view.buildStateKey)}</Badge>
         </p>
+        {back ? <div className={styles.toDecision}>{back}</div> : null}
       </header>
-      <div className={styles.layout}>
-      <div className={styles.doc}>
-      {origins}
-      {view.sections.map((s) => (
-        <section key={s.id} aria-labelledby={`oa-${s.id}`} className={styles.section}>
-          <h2 id={`oa-${s.id}`} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
-          {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <p className={styles.text}>{say(s.plannedKey)}</p> : cost(s)) : s.id === 'gaps' ? gaps(s) : simulation(s)}
-        </section>
-      ))}
-      </div>
+      {next}
+      {next ? glance : (
+      <div className={styles.top}>
+      {glance}
       <section aria-labelledby="oa-decide" className={styles.decide}>
-        <h2 id="oa-decide" className={styles.sectionTitle}>{t('ui.actions')}</h2>
+        <div className={styles.choose}>
+        <h2 id="oa-decide" ref={result} tabIndex={-1} className={styles.sectionTitle}>{t(status.kind === 'done' ? 'ui.done' : 'ui.actions')}</h2>
         {block ? (
           <Alert tone="warning" role="status" title={t('buildBlock.title')}>
             <p>
@@ -288,7 +398,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
             ) : null}
           </Alert>
         ) : null}
-        {view.blockers.length > 0 && status.kind !== 'done' && !next ? (
+        {view.blockers.length > 0 && status.kind !== 'done' ? (
           <Alert tone="warning" title={t('ui.blockers')}>
             <ul className={styles.list}>
               {view.blockers.map((b) => (
@@ -297,71 +407,83 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
             </ul>
           </Alert>
         ) : null}
-        <p className={styles.muted}>{next ? null : `${say(view.stepUpNoticeKey)} `}{say(view.evidenceNoticeKey)} {say(view.commitNoticeKey)}</p>
+        {status.kind === 'done' ? null : <p className={styles.muted}>{say(view.stepUpNoticeKey)}{isApproved ? null : ` ${say(view.evidenceNoticeKey)} ${say(view.commitNoticeKey)}`}</p>}
         {stale ? <Alert tone="danger" title={t('error.OA-006')} /> : null}
-        {opt?.allowed && !stale ? null : refused}
-        {next ? (
-          <>
-            <Alert tone="success" role="status" title={say(view.state.labelKey)} />
-            {next}
-          </>
-        ) : status.kind === 'done' ? (
-          <Alert tone="success" title={t('ui.done')} />
-        ) : (
-          <>
-            <div className={styles.actions} role="group" aria-label={t('ui.actions')}>
-              {view.decisions.map((d) => (
-                <Button
-                  key={d.key}
-                  variant={d.key === 'approve' ? 'primary' : d.key === 'reject' ? 'danger' : 'secondary'}
-                  disabled={!d.allowed || stale || sending}
-                  aria-pressed={choice === d.key}
-                  onClick={() => pickChoice(d.key)}
-                >
-                  {say(d.labelKey)}
-                </Button>
-              ))}
-            </div>
-            {opt && opt.allowed && !stale ? (
-              <div className={styles.form}>
+        {deciding ? null : refused}
+        {status.kind === 'done' ? null : (
+          <div className={styles.actions} role="group" aria-label={t('ui.actions')}>
+            {view.decisions.map((d) => (
+              <Button
+                key={d.key}
+                variant={d.key === 'approve' ? 'primary' : d.key === 'reject' ? 'danger' : 'secondary'}
+                disabled={!d.allowed || stale || sending}
+                aria-pressed={choice === d.key}
+                onClick={() => pickChoice(d.key)}
+              >
+                {say(d.labelKey)}
+              </Button>
+            ))}
+          </div>
+        )}
+        </div>
+        {deciding ? (
+          <div ref={formBox} className={styles.form}>
+            <div className={styles.fields}>
+              {deciding.key === 'approve' ? (
+                <fieldset disabled={sending}>
+                  <legend>{t('ui.confirmHeading')}</legend>
+                  {view.confirmations.map((c) => (
+                    <Checkbox
+                      key={c.key}
+                      label={say(c.labelKey)}
+                      hint={READ[c.key] ? <a href={`#oa-${READ[c.key]}`} className={styles.jump}>{t(`section.${READ[c.key]}`)}</a> : undefined}
+                      checked={form?.confirmed.includes(c.key) ?? false}
+                      onChange={(e) => patch({ confirmed: e.target.checked ? [...(form?.confirmed ?? []), c.key] : (form?.confirmed ?? []).filter((k) => k !== c.key) })}
+                    />
+                  ))}
+                </fieldset>
+              ) : null}
+              {onlyReason ? <p>{t('ui.reason')}: {say(onlyReason.labelKey)}</p> : (
                 <Select label={t('ui.reason')} disabled={sending} value={form?.reason ?? ''} onChange={(e) => patch({ reason: e.target.value })}>
                   <option value="">{t('ui.reasonPick')}</option>
-                  {opt.reasons.map((r) => (
+                  {deciding.reasons.map((r) => (
                     <option key={r.value} value={r.value}>{say(r.labelKey)}</option>
                   ))}
                 </Select>
-                <TextField
-                  id={noteId}
-                  disabled={sending}
-                  label={t('ui.note')}
-                  hint={t('ui.noteHint', { limit: view.noteLimit })}
-                  maxLength={view.noteLimit}
-                  value={form?.note ?? ''}
-                  onChange={(e) => patch({ note: e.target.value })}
-                />
-                {opt.key === 'approve' ? (
-                  <fieldset disabled={sending}>
-                    <legend>{t('ui.confirmHeading')}</legend>
-                    {view.confirmations.map((c) => (
-                      <Checkbox
-                        key={c.key}
-                        label={say(c.labelKey)}
-                        checked={form?.confirmed.includes(c.key) ?? false}
-                        onChange={(e) => patch({ confirmed: e.target.checked ? [...(form?.confirmed ?? []), c.key] : (form?.confirmed ?? []).filter((k) => k !== c.key) })}
-                      />
-                    ))}
-                  </fieldset>
-                ) : null}
-                {stepUp}
-                {refused}
-                <Button disabled={!ready} loading={status.kind === 'sending'} onClick={send}>
-                  {t('ui.submit', { decision: say(opt.labelKey) })}
-                </Button>
-              </div>
-            ) : null}
-          </>
-        )}
+              )}
+              <TextField
+                id={noteId}
+                disabled={sending}
+                label={t('ui.note')}
+                hint={t('ui.noteHint', { limit: view.noteLimit })}
+                maxLength={view.noteLimit}
+                value={form?.note ?? ''}
+                onChange={(e) => patch({ note: e.target.value })}
+              />
+            </div>
+            <div className={styles.fields}>
+              {stepUp}
+              {refused}
+              <Button disabled={!ready} loading={status.kind === 'sending'} onClick={send}>
+                {t('ui.submit', { decision: say(deciding.labelKey) })}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </section>
+      </div>
+      )}
+      <div className={styles.doc}>
+      {origins === undefined ? null : <div id="oa-origins" className={styles.part}><PlanOrigins origins={origins} deciding={!isApproved} />{back}</div>}
+      {parts.map((s) => (
+        <div key={s.id} className={styles.part}>
+          <section aria-labelledby={`oa-${s.id}`} className={styles.section}>
+            <h2 id={`oa-${s.id}`} tabIndex={-1} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
+            {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <p className={styles.text}>{say(s.plannedKey)}</p> : cost(s)) : s.id === 'gaps' ? gaps(s) : simulation(s)}
+          </section>
+          {back}
+        </div>
+      ))}
       </div>
     </section>
   );

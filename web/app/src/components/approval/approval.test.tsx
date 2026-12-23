@@ -220,7 +220,7 @@ describe('owner approval compliance row', () => {
   });
   it('joins lists with the locale list format', () => {
     const en = page(fixtureReview, 'en');
-    expect(en).toContain('Record 1, Process 1, and Job role 1');
+    expect(en).toContain('Records 1, Processes 1, and Job roles 1');
     expect(en).toContain('Logo and colours and Language settings');
   });
 });

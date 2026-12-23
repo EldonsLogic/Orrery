@@ -71,6 +71,14 @@ describe('Try your plan', () => {
     expect(plain()).toContain('48');
   });
 
+  it.each(['en', 'ar'] as const)('comes first on the approved page, under a title that says it is approved (%s)', async (locale) => {
+    serve(approvedView, 200, waits);
+    await mount(locale);
+    const m = messages[locale].ownerApproval;
+    expect([...host.querySelectorAll('h1, h2')].slice(0, 3).map((h) => h.textContent)).toEqual([m.ui.approvedTitle, m.try.title, m.ui.glanceApproved]);
+    expect(plain()).not.toContain(m.title);
+  });
+
   it('says when an order needs no approval, and clears the answer when the amount changes', async () => {
     serve(approvedView, 200, { ...waits, amount: '10', steps: [] });
     await mount('en');

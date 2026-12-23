@@ -27,10 +27,10 @@ export function TryPlan({ services }: { services: LiveServices }) {
   };
   const shown = result !== null && typeof result === 'object' ? result : null;
   return (
-    <Card as="section" className={styles.card} aria-labelledby="try-plan-title">
-      <h3 id="try-plan-title" className={styles.subTitle}>{t('title')}</h3>
+    <Card as="section" className={styles.next} aria-labelledby="try-plan-title">
+      <h2 id="try-plan-title" className={styles.sectionTitle}>{t('title')}</h2>
       <p>{t('intro')}</p>
-      <form className={styles.form} onSubmit={(e) => void submit(e)} noValidate>
+      <form className={styles.fields} onSubmit={(e) => void submit(e)} noValidate>
         <TextField
           label={t('field')}
           hint={t('hint')}

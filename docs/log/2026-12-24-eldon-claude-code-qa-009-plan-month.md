@@ -23,3 +23,10 @@ Unknown.
 
 ## Next step
 Package C (QA-009) reads this month. Open: replay through the Tool API and `SimulatedPort` not run here; Arabic names not read by a native reader.
+
+## Fix round (review by claude-opus-5-6)
+Tool and model: claude-code, claude-sonnet-5-6
+- Closed the five medium findings (typed `money` limits, working days, at least 1 above a limit, `prices_include_vat`, missing tests) and the low ones except 13 (limits of about 2 to 3 units get no order below; no real plan has one).
+- Also changed: the individual customer has an ordinary name; second order and invoice differ; a credit limit rises where an order would pass it; unreadable limits raise `ValueError`.
+- Checks: 190 dataset tests pass, each new test seen failing on weakened code; `--check`, docs, hygiene, plan independence and secret scan pass.
+- Next: package C reads `prices_include_vat`.

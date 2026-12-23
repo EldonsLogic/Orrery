@@ -11,8 +11,10 @@ CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMA = json.loads((CONTRACTS / "report-routes.schema.json").read_text(encoding="utf-8"))
 VECTORS = json.loads((CONTRACTS / "report-routes-conformance.json").read_text(encoding="utf-8"))
 TOKENS = {"owner": "tok-owner", "accountant": "tok-acct", "clerk": "tok-clerk", "none": None}
-EXAMPLES = {"reports-list": "reportsList", "run-request": "runRequest", "run-result": "runResult",
-            "departments-list": "departmentsList", "department-home": "departmentHome", "error": "error"}
+EXAMPLES = sorted((CONTRACTS / "examples").glob("report-routes-*.json"))
+# Told apart by the key only that body has, as in web/app/src/reports/contract.test.ts.
+MARKS = {"reports": "reportsList", "rows": "runResult", "as_of": "runRequest", "departments": "departmentsList",
+         "figures": "departmentHome", "code": "error"}
 
 
 def check(doc, name):
@@ -24,9 +26,16 @@ def test_schema_is_valid():
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
 
 
-@pytest.mark.parametrize("example,name", sorted(EXAMPLES.items()))
-def test_examples_match_the_schema(example, name):
-    check(json.loads((CONTRACTS / "examples" / f"report-routes-{example}.json").read_text(encoding="utf-8")), name)
+def test_examples_are_found():
+    assert EXAMPLES, "no report-routes examples in contracts/examples"
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+def test_examples_match_the_schema(path):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    name = next((kind for key, kind in MARKS.items() if key in doc), None)
+    assert name, f"{path.name} matches no route body"
+    check(doc, name)
 
 
 def test_schema_refuses_extra_keys_and_bad_units():

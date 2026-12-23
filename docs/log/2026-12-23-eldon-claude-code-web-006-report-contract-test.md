@@ -28,3 +28,9 @@ Unknown.
 
 ## Next step
 Open the PR when the PR cap allows (WEB-006).
+
+## Review fixes (independent review, claude-opus-5-6; fixes by Sonnet 5.6)
+- The contract test also runs the web's sample homes (list rows, month basis) and every error code in the schema's enum; bodies are accepted without their optional fields; the header states that schema types are not read.
+- `web/app/src/lib/liveData.ts`: money accepts up to 6 decimals, as the contract's `decimal` allows (tests for 5, 6 and 7). Screen text keeps the decimals of the served string, so current values read the same.
+- `services/operate/tests/readroutes/test_contract.py`: example files are read from the folder; none found fails.
+- Checks: lint, typecheck, vitest (92 files, 1698 tests), readroutes tests, check_docs, check_repo_hygiene pass. Temporary breaks in a scratch copy (renamed attention field, watermark made optional, new code, bad example, no examples) each fail.

@@ -120,7 +120,7 @@ export const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 /** Money stays a decimal string and counts stay integers; anything else is refused. */
 export const isFigure = (unit: unknown, value: unknown, currency: unknown): boolean =>
   unit === 'money'
-    ? isMatch(value, /^-?\d{1,18}(\.\d{1,4})?$/) && isMatch(currency, CURRENCY)
+    ? isMatch(value, /^-?\d{1,18}(\.\d{1,6})?$/) && isMatch(currency, CURRENCY)
     : unit === 'count' && Number.isSafeInteger(value) && currency === null;
 
 /** The last twelve months, newest first. The current month is as of today. UTC. */

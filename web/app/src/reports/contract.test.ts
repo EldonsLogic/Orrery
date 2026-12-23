@@ -1,10 +1,13 @@
-// WEB-006: the contract's own examples (contracts/examples/report-routes-*.json) through the two real HTTP adapters,
-// so the web app and the report service cannot drift apart unnoticed. A new example file is picked up by its shape.
+// WEB-006: the contract's own examples (contracts/examples/report-routes-*.json), the web's sample homes and the schema's
+// error codes through the two real HTTP adapters. Checks key names (against the schema), values passing through unchanged,
+// required and optional fields, and each code. A new example file is picked up by its shape. Schema types are not read
+// here, so a type change made only in the schema on the list rows or the month basis still passes.
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createHttpDepartmentsPort, DEPARTMENTS_PATH } from '../departments/httpPort';
+import { fixtureHomes } from '../departments/fixture';
 import type { DepartmentId } from '../departments/types';
 import { createHttpReportsPort, REPORTS_PATH, RUN_PATH } from './httpPort';
 
@@ -16,6 +19,7 @@ type Schema = {
   additionalProperties?: boolean;
   items?: Schema;
   oneOf?: Schema[];
+  enum?: string[];
 };
 type Kind = 'reportsList' | 'runRequest' | 'runResult' | 'departmentsList' | 'departmentHome' | 'error';
 
@@ -42,10 +46,14 @@ const EXAMPLES = FILES.map((file) => {
   const body = read(`examples/${file}`);
   return { file, body, kind: kindOf(file, body) };
 });
+// The home example has empty lists and no month figure, and there is one error example. The web's own sample homes fill
+// the lists, and the schema names every code. Neither is a contract example, so neither counts as one below.
+const HOMES = fixtureHomes.map((h) => ({ file: `sample home ${h.id}`, body: h as unknown as Json, kind: 'departmentHome' as const }));
+const CODES = DEFS.error.properties!.code.enum!.map((code) => ({ file: `code ${code}`, body: { code } as Json, kind: 'error' as const }));
 
 type Path = Array<string | number>;
-/** Walks an example beside its schema: every key the schema does not name, lacks, or requires. */
-function walk(value: unknown, schema: Schema, at: Path = [], out = { unknown: [] as string[], missing: [] as string[], required: [] as Path[] }) {
+/** Walks a body beside its schema: every key the schema does not name, lacks, requires or leaves optional. */
+function walk(value: unknown, schema: Schema, at: Path = [], out = { unknown: [] as string[], missing: [] as string[], required: [] as Path[], optional: [] as Path[] }) {
   const s = schema.$ref ? DEFS[schema.$ref.split('/').pop()!] : schema;
   if (Array.isArray(value)) {
     value.forEach((v, i) => walk(v, s.items!, [...at, i], out));
@@ -55,7 +63,10 @@ function walk(value: unknown, schema: Schema, at: Path = [], out = { unknown: []
     const shape = s.properties ? s : (s.oneOf!.find((o) => keys.every((k) => k in o.properties!)) ?? s.oneOf![0]);
     for (const k of keys) {
       if (!Object.hasOwn(shape.properties!, k)) out.unknown.push([...at, k].join('.'));
-      else walk((value as Json)[k], shape.properties![k], [...at, k], out);
+      else {
+        if (!shape.required?.includes(k)) out.optional.push([...at, k]);
+        walk((value as Json)[k], shape.properties![k], [...at, k], out);
+      }
     }
     for (const k of shape.required ?? []) {
       if (!keys.includes(k)) out.missing.push([...at, k].join('.'));
@@ -115,7 +126,12 @@ describe('report-routes contract examples', () => {
     expect(new Set(EXAMPLES.map((e) => e.kind))).toEqual(new Set(MARKS.map(([, kind]) => kind)));
   });
 
-  describe.each(EXAMPLES)('$file', ({ body, kind }) => {
+  it('has sample homes that fill every list and a month figure', () => {
+    for (const list of ['attention', 'quick', 'recent'] as const) expect(fixtureHomes.some((h) => h[list].length), list).toBe(true);
+    expect(fixtureHomes.some((h) => h.figures.some((f) => 'period' in f.basis))).toBe(true);
+  });
+
+  describe.each([...EXAMPLES, ...HOMES, ...CODES])('$file', ({ body, kind }) => {
     it('has the schema keys, no more and none missing', () => {
       const { unknown, missing } = walk(body, DEFS[kind]);
       expect({ unknown, missing }).toEqual({ unknown: [], missing: [] });
@@ -159,6 +175,13 @@ describe('report-routes contract examples', () => {
         expect(required.length).toBeGreaterThan(0);
         for (const field of required) {
           await expect(receive(kind, without(body, field), body), `accepted without ${field.join('.')}`).rejects.toThrow();
+        }
+      });
+
+      it('is accepted without any one of its optional fields', async () => {
+        for (const field of walk(body, DEFS[kind]).optional) {
+          const less = without(body, field);
+          await expect(receive(kind, less, body), `refused without ${field.join('.')}`).resolves.toStrictEqual(less);
         }
       });
     }

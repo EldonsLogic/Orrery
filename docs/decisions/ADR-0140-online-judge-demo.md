@@ -38,7 +38,9 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
 7. **Screens.** Only the sign-in page, Chat, Business blueprint and Owner approval are served. Any other page address leads back.
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (the right passcode always works, so nobody can lock the judges out), one message at a time per space, body size per
-   route, and 15 seconds for a request body to arrive. An address is stored only as a digest keyed for one day.
+   route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
+   reply. These let the service recover; they do not stop someone who keeps opening slow connections. A host proxy that
+   receives each whole request before passing it on is therefore required, and is checked before going online. An address is stored only as a digest keyed for one day.
 9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode. When a daily or total
    limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.

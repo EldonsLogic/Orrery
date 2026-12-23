@@ -57,7 +57,7 @@ Open questions are numbered in [`__init__.py`](__init__.py). In short: the first
 `online.py` is a separate WSGI app for championship judges: one passcode, one private space per browser, saved answers and AI spending limits. Made-up data only. Build the screens with `NEXT_PUBLIC_DEMO_ONLINE=1 pnpm build` in `web/app`, set the variables listed at the top of `online.py`, then run one worker:
 
 ```bash
-gunicorn --workers 1 --threads 16 "services.studio.online:create_app()"
+gunicorn --workers 1 --threads 16 --worker-class services.studio.worker.Worker --keep-alive 0 "services.studio.online:create_app()"
 ```
 
 After the approval, `POST /v1/discovery/try` (`{"amount": "80,000"}`) says who must approve a sales order of that amount. `try_plan.py` works it out from the approved plan's own rules; no AI, nothing stored, no system built. The approval screen shows our planned price instead of the placeholder price book's amounts, and the library's report components count as covered. An approval outlives a restart: the space keeps a mark of the approved plan and price, keyed with `DEMO_SECRET`, so any changed answer needs a new approval.
@@ -78,6 +78,15 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 | `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today). Try it once by hand before the event |
 
 `DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI, alerts and the address header are on.
+
+### A proxy in front is required
+
+The host's proxy must receive the whole request, headers and body, before it passes it on, with its own time limit, and
+the container must not be reachable around it. The container has 16 threads. `worker.py` and `--keep-alive 0` limit how long
+one slow visitor holds a thread (5 seconds for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up), so
+the demo recovers by itself. A visitor who keeps opening new slow connections could still fill all 16; only the proxy stops
+that. **Check on the real host before the event:** send a request that trickles its headers and one that trickles its body,
+20 of each at once, for a minute. `/healthz` must keep answering, and the container's log must not show them.
 
 ### Is it up?
 

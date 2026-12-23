@@ -1,0 +1,58 @@
+"""The server process of the online judge demo (WEB-062, ADR-0140): gunicorn's threaded worker with a time limit on each
+step in which it waits for a visitor. Gunicorn has none for slow request headers, for a visitor who does not read the
+reply, or for one who does not hang up. The body has its own limit in online.py.
+
+A visitor who keeps opening new connections can still fill the threads: the demo needs a host proxy that receives the whole
+request before it passes it on (README)."""
+from __future__ import annotations
+
+import socket
+import threading
+import time
+
+from gunicorn.workers.gthread import ThreadWorker
+
+HEADER_SECONDS = 5  # the request line and headers
+SEND_SECONDS = 30  # one read, or one write of the whole reply
+CLOSE_SECONDS = 2  # after the reply: the visitor's time to hang up
+
+
+def cut(sock) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # already closed
+
+
+def _hang_up(sock) -> None:
+    """Ends our side and waits briefly for theirs, so the reply is not lost. Gunicorn does this on its main thread, one
+    connection after the other, where 16 visitors who stay connected stop the service for half a minute."""
+    until = time.monotonic() + CLOSE_SECONDS
+    try:
+        sock.shutdown(socket.SHUT_WR)
+        while (left := until - time.monotonic()) > 0:
+            sock.settimeout(left)
+            if not sock.recv(4096):
+                break
+    except OSError:
+        pass  # gone, or still silent
+    cut(sock)
+
+
+class Worker(ThreadWorker):
+    def handle(self, conn):
+        conn.late = threading.Timer(HEADER_SECONDS, cut, (conn.sock,))
+        conn.late.daemon = True
+        conn.late.start()
+        try:
+            result = super().handle(conn)
+        finally:
+            conn.late.cancel()
+        if result is False:  # answered, or cut off: this connection ends
+            _hang_up(conn.sock)
+        return result
+
+    def handle_request(self, req, conn):
+        conn.late.cancel()
+        conn.sock.settimeout(SEND_SECONDS)
+        return super().handle_request(req, conn)

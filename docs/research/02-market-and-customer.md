@@ -160,7 +160,7 @@ All sources accessed 2026-12-21. This replaces the UAE split in section 1.2, the
 | Egypt | 3.7 million establishments; 2% have 10-19 staff, 0.7% have 20-49, 0.3% have 50 or more | 2017 | 3.743 million x 3% = **~112,000**, a ceiling | Shares read in the OECD report citing CAPMAS (archived copy): https://www.oecd.org/en/publications/2025/06/sme-and-entrepreneurship-policy-in-egypt_cc4bfa71/full-report/sme-and-entrepreneurship-performance-and-characteristics-in-egypt_a963c2a5.html. Includes unregistered sites and some with over 200 staff |
 | Qatar | 10-49: 10,006; 50-99: 1,515; 100 or more: 1,492 | 2015 | sum = **~13,000**, a ceiling | Read from the state open data portal: https://www.data.gov.qa/explore/dataset/distribution-of-business-establishments-by-categories-of-employees-number-between-2010-and-2015/. Includes some with over 200 staff |
 | Two countries | | | **~161,000** (Saudi Arabia and the UAE) | Estimate |
-| Four countries | | | **~285,000** | Estimate; mixes companies with sites, and four different years |
+| Four countries | | | **~286,000** | Estimate; mixes companies with sites, and four different years |
 
 With the same assumptions as section 1.4 (US$4,800 a year, 25%, 30%, 3%), Saudi Arabia and the UAE give:
 

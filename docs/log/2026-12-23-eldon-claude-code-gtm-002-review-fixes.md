@@ -24,3 +24,5 @@ Unknown.
 
 ## Next step
 GTM-002: finding 6 (four-country total written as ~285,000, the rows add to ~286,000) waits for a founder decision.
+
+GTM-002: finding 6 decided by the founder (Eldon, 2026-12-23): use 286,000. Four-country total in docs/research/02-market-and-customer.md changed to ~286,000 (161,000 + 112,000 + 13,000).

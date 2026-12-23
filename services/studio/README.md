@@ -71,13 +71,15 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 | Setting | Secret | Value |
 |---|---|---|
 | `DEMO_ORIGIN` | no | the exact address judges open, for example `https://demo.example.com`, without a path |
-| `DEMO_PASSCODE` | yes | 20 characters or more; a new one ends every session |
+| `DEMO_PASSCODE` | yes | random, 20 characters or more (make one with `openssl rand -hex 16`); a new one ends every session |
 | `DEMO_SECRET` | yes | 32 random characters or more, given to nobody; a new one ends every session and approval |
-| `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. The last entry counts. Check on the real host that two networks give two different last entries, and that a header sent by the visitor does not change it |
+| `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. Its last entry counts and must be the visitor's address alone, without a port. If it is missing, unreadable or an inner network address, every sign-in is refused, the log says `visitor_address_unreadable` and a founder is told. Check on the real host that two networks count apart (see below), and that a header sent by the visitor changes nothing |
 | `ANTHROPIC_API_KEY` | yes | a key used for this demo only, with its own monthly spending limit at the provider |
-| `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today). Try it once by hand before the event |
+| `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today, one address's share, no usable visitor address). Try it once by hand before the event |
 
-`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI, alerts and the address header are on.
+`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, and names the address header.
+
+**Check the address header before the event:** type 11 wrong passcodes on one network; the last one says to wait. A wrong passcode from another network (a phone without Wi-Fi) must then still say "not right". If it says to wait, the header names the same address for everybody. One address may open 40 spaces and use 1 US dollar of AI a day; IPv6 visitors count together per /48 network.
 
 ### A proxy in front is required
 

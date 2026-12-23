@@ -472,11 +472,65 @@ def test_wrong_passcodes_never_lock_out_a_judge_with_the_right_one(make):
 
 @pytest.mark.parametrize("raw,source", [
     ("198.51.100.7", "198.51.100.7"), ("6.6.6.6, 198.51.100.7", "198.51.100.7"), (" 6.6.6.6 ,198.51.100.7 ", "198.51.100.7"),
-    ("junk", "203.0.113.9"), ("198.51.100.7, junk", "203.0.113.9"), ("", "203.0.113.9"), ("2001:db8::1", "2001:db8::/64")])
+    ("2001:db8:1:2::3", "2001:db8:1::/48"), ("2001:db8:1:ffff::3", "2001:db8:1::/48"), ("2001:db8:2::3", "2001:db8:2::/48"),
+    ("::ffff:198.51.100.7", "198.51.100.7")])
 def test_the_client_address_is_the_one_the_hosts_proxy_added(make, raw, source):
+    """N6: one IPv6 customer holds a whole /48, and an IPv4 address may be written as IPv6."""
     app = make(Provider())
     app._ip_key = "HTTP_X_CLIENT"
     assert app._source({"HTTP_X_CLIENT": raw, "REMOTE_ADDR": "203.0.113.9"}) == source
+
+
+@pytest.mark.parametrize("raw", [None, "", "junk", "198.51.100.7, junk", "198.51.100.7:443", "198.51.100.7, 10.0.0.4", "100.64.1.1",
+                                 "127.0.0.1", "169.254.1.1", "fd00::1", "fe80::1", "::1", "::ffff:10.0.0.4", "::", "0.0.0.0"])
+def test_without_a_visitor_address_nobody_signs_in_and_a_founder_hears(make, capfd, raw):
+    """N3: a wrong header setting put all judges in one bucket, unnoticed. An inner address is the host's own proxy."""
+    app, told = make(Provider()), []
+    app._ip_key, app.notify.limit = "HTTP_X_CLIENT", told.append
+    r = Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}, HTTP_X_CLIENT=raw)
+    assert r.status == 503 and r.json == {"error": {"code": "unavailable"}} and "Set-Cookie" not in r.headers
+    assert told == ["address"] and '"event": "visitor_address_unreadable"' in capfd.readouterr().err
+    good = Browser(app)
+    assert good.call("POST", "/v1/demo/sign-in", {"passcode": PASS}, HTTP_X_CLIENT="198.51.100.7").status == 200
+    assert good.call("GET", "/v1/demo/session").json["signedIn"]  # only the sign-in needs the address
+
+
+def test_a_founder_hears_when_one_address_uses_up_its_share(make):
+    """N3: a header that names the same outside address for everyone looks like one busy visitor."""
+    app, told = make(Provider(), Limits(source_spaces_per_day=1)), []
+    app.notify.limit = told.append
+    Browser(app).sign_in()
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 503 and told == ["source"]
+    app, told = make(Provider(), Limits(source_micro_usd=1), db="s.sqlite"), []
+    app.spaces._notify = NS(limit=told.append)
+    Browser(app).sign_in().say(STORY)
+    assert told == ["source"]
+
+
+def test_guesses_from_one_address_stop_being_answered(make, monkeypatch):
+    """N4: after ten wrong passcodes the right one still answered 200, so every guess was still answered."""
+    now = [1_000_000.0]
+    app = make(Provider())
+    app.tries._clock = lambda: now[0]
+    b = Browser(app)
+    codes = [b.call("POST", "/v1/demo/sign-in", {"passcode": "x" * 20}).status for _ in range(online.GUESSES)]
+    assert codes == [403] * online.TRIES + [429] * (online.GUESSES - online.TRIES)
+    assert b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 429
+    Browser(app, ip="203.0.113.10").sign_in()
+    now[0] += online.TRY_WINDOW
+    b.sign_in()
+
+
+@pytest.mark.parametrize("name", ["X Client", "X-Client:", "é", "X-Client, Y"])
+def test_a_header_setting_that_is_no_header_name_stops_the_host(static, name):
+    with pytest.raises(StudioConfigError, match="DEMO_IP_HEADER"):
+        online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(":memory:"), static=static, ip_header=name)
+
+
+@pytest.mark.parametrize("passcode", ["a" * 20, "ab" * 10, "passcodepasscodepasscode"])
+def test_an_easy_passcode_stops_the_host(static, passcode):
+    with pytest.raises(StudioConfigError, match="DEMO_PASSCODE"):
+        online.App(origin=ORIGIN, passcode=passcode, secret=HOST_KEY, store=Store(":memory:"), static=static)
 
 
 def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path, static):

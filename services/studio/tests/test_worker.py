@@ -35,7 +35,7 @@ def port(tmp_path):
         port = s.getsockname()[1]
     flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
     server = subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
-        **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "p" * 20, "DEMO_SECRET": "s" * 32,
+        **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "correct-horse-battery", "DEMO_SECRET": "s" * 32,
         "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out")}, stderr=subprocess.DEVNULL)
     try:
         assert _healthy(port, 20)

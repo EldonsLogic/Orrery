@@ -59,8 +59,7 @@ def test_a_full_demo_and_the_total_limit_have_their_own_message_and_one_judges_s
     Browser(with_hook(make(Provider(), Limits(total_micro_usd=1), db="b.sqlite"), hook)).sign_in().say(STORY)
     settle()
     assert sorted(hook.texts) == sorted([notify.TEXT["spaces"], notify.TEXT["total"]])
-    for lim in (Limits(space_micro_usd=1), Limits(source_micro_usd=1)):
-        Browser(with_hook(make(Provider(), lim, db=f"{lim.space_micro_usd}.sqlite"), hook)).sign_in().say(STORY)
+    Browser(with_hook(make(Provider(), Limits(space_micro_usd=1), db="c.sqlite"), hook)).sign_in().say(STORY)
     settle()
     assert len(hook.texts) == 2
 

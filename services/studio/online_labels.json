@@ -10,6 +10,8 @@
   "alert": {
     "day": "Seshna judge demo: today's AI spending limit is reached. The interview goes on without it, one question at a time. It resets at midnight UTC.",
     "total": "Seshna judge demo: the total AI spending limit for the event is reached. The interview goes on without it, one question at a time. It does not reset by itself.",
-    "spaces": "Seshna judge demo: the limit on new visitors for today is reached. New judges see \"full for today\" until midnight UTC."
+    "spaces": "Seshna judge demo: the limit on new visitors for today is reached. New judges see \"full for today\" until midnight UTC.",
+    "source": "Seshna judge demo: one network address used up its share for today. It may be a busy office. If judges in different places report a full demo, the visitor address setting (DEMO_IP_HEADER) names the same address for everyone: correct it and restart.",
+    "address": "Seshna judge demo: a sign-in was refused, because the host sent no usable visitor address in the header named in DEMO_IP_HEADER. Try to sign in yourself. If that fails, nobody can sign in: correct the setting and restart."
   }
 }

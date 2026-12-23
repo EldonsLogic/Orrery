@@ -16,6 +16,7 @@ import ipaddress
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socket
 import sys
@@ -52,7 +53,11 @@ MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
 PAGES = ("demo", "chat", "blueprint", "approval")
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 MAX_RUNTIMES = 200
-TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes
+TRIES, TRY_WINDOW = 10, 900  # wrong passcodes per address in 15 minutes; then only the right one is still taken
+GUESSES = 100  # and after this many the right one is not either, so guesses are no longer answered
+# Addresses inside a network: in the visitor's place they name the host's own proxy, the same one for everybody.
+INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+                                           "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -75,7 +80,7 @@ def ledger(store: Store, sid: str, send, notify):
             hold = store.hold(sid, worst)
         except SpendRefused as exc:
             log("ai_limit", space=sid[:8], limit=exc.limit)
-            if exc.limit in ("day", "total"):  # one judge's own share is no news
+            if exc.limit != "space":  # one judge's own share is no news
                 notify.limit(exc.limit)
             raise ProviderNotReached("spending limit") from None
         try:
@@ -236,10 +241,10 @@ class Tries:
     def __init__(self, clock=time.time):
         self._clock, self._seen, self._lock = clock, OrderedDict(), threading.Lock()
 
-    def blocked(self, source: str) -> bool:
+    def blocked(self, source: str, most: int = TRIES) -> bool:
         with self._lock:
             count, since = self._seen.get(source, (0, 0))
-            return count >= TRIES and self._clock() - since < TRY_WINDOW
+            return count >= most and self._clock() - since < TRY_WINDOW
 
     def failed(self, source: str) -> None:
         with self._lock:
@@ -279,6 +284,10 @@ class App:
             raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
         if len(passcode) < MIN_PASSCODE:
             raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
+        if len(set(passcode)) < 8:
+            raise StudioConfigError("DEMO_PASSCODE is too easy to guess: use a random one")
+        if ip_header and not re.fullmatch(r"[A-Za-z0-9-]+", ip_header):
+            raise StudioConfigError("DEMO_IP_HEADER must be one header name")
         if len(secret) < MIN_SECRET:
             raise StudioConfigError(f"DEMO_SECRET needs at least {MIN_SECRET} characters")
         self.origin, self.host, self._secret = origin, url.netloc, secret.encode("utf-8")
@@ -398,26 +407,34 @@ class App:
         return self.spaces.get(sid)
 
     def _source(self, env) -> str:
-        """The client address: the last entry of the host's header (the one its proxy added; a visitor can invent the
-        ones before it), else the connection's."""
-        for raw in (env.get(self._ip_key, "").rpartition(",")[2] if self._ip_key else "", env.get("REMOTE_ADDR", "")):
-            try:
-                ip = ipaddress.ip_address(raw.strip())
-            except ValueError:
-                continue
-            return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else str(ip)
-        return "unknown"
+        """The visitor's address: the last entry of the host's header (the one its proxy added; a visitor can invent the
+        ones before it), or the connection's when no header is set (this computer only). Without a readable outside address
+        nobody signs in: all visitors would share one visitor's limits, and nobody would notice."""
+        raw = env.get(self._ip_key, "").rpartition(",")[2] if self._ip_key else env.get("REMOTE_ADDR", "")
+        try:
+            ip = ipaddress.ip_address(raw.strip())
+        except ValueError:
+            ip = None
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip is None or (self._ip_key and any(ip in net for net in INNER)):
+            log("visitor_address_unreadable", header_sent=self._ip_key in env)
+            self.notify.limit("address")
+            raise Refused(503, "unavailable")
+        return str(ipaddress.ip_network(f"{ip}/48", strict=False)) if ip.version == 6 else str(ip)
 
     # ----- routes ------------------------------------------------------------------------------------------------
     def _sign_in(self, env) -> tuple:
         source = self._source(env)
         given = self._object(env, SIGN_IN_BYTES).get("passcode")
+        if self.tries.blocked(source, GUESSES):
+            raise Refused(429, "too_many_tries", TRY_WINDOW)
         good = type(given) is str and len(given) <= 200 and hmac.compare_digest(
             hashlib.sha256(given.strip().encode("utf-8", "surrogatepass")).digest(), self._passcode)
-        if not good:  # only a wrong passcode is ever refused for earlier wrong ones: nobody can lock the judges out
-            if self.tries.blocked(source):
-                raise Refused(429, "too_many_tries", TRY_WINDOW)
+        if not good:  # a few wrong ones never lock out a judge at the same address who has the right one
+            blocked = self.tries.blocked(source)
             self.tries.failed(source)
+            if blocked:
+                raise Refused(429, "too_many_tries", TRY_WINDOW)
             log("sign_in_refused")
             raise Refused(403, "wrong_passcode")
         if self._sid(env):
@@ -426,6 +443,7 @@ class App:
             sid, token = self.store.open_space(self._keyed("source", str(int(self._clock()) // DAY), source))
         except SourceLimitReached:
             log("source_limit")
+            self.notify.limit("source")
             raise Refused(503, "full_here") from None
         except LimitReached:
             log("space_limit")
@@ -569,5 +587,5 @@ def create_app() -> App:
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
               static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
               alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None)
-    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=bool(env.get("DEMO_IP_HEADER")))
+    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""))
     return app

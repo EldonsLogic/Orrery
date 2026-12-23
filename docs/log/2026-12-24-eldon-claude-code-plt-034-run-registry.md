@@ -52,3 +52,4 @@ Made by claude-sonnet-5-6 (worker subagent).
 - `IdentityService.decision` takes the audit reason only from an `IdentityError`, so an outside error cannot put its text in the line (test seen failing first).
 - Correction to Finding 6 above: a clock that goes back below the mint's start, or during a registry call, is refused. A jump back that stays after the start and between two calls is not seen.
 - ADR-0120 (still Proposed): item 6 names the second check of Q-936 as a proposal; Consequences no longer lists the mint caller check as owed and names IDN-079.
+- Second read (claude-opus-5-6), its words applied by claude-sonnet-5-6, text only: Q-936 and the README name the wider risk; the proposed second check now comes before any route accepts a run token (ADR-0120 item 6); README run rules and ADR-0120 Consequences corrected.

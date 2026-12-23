@@ -83,7 +83,7 @@ entity, row or mapping field is accepted.
 | TrialBalance | account, account_type, debit, credit | batch and row index |
 | AR | customer, amount (optional: account) | batch and row index |
 | AP | supplier, amount (optional: account) | batch and row index |
-| Stock | item_code, warehouse, qty, valuation_rate (optional: account) | batch and row index |
+| Stock | item_code, warehouse, qty, amount (optional: account) | batch and row index |
 
 Master keys include tenant and company in storage. Keep the same key field on
 subsequent uploads: switching a name-only record to a new code is a different
@@ -116,12 +116,17 @@ minus credit per account; mismatches or missing reconciliation return
 
 Amounts accept plain ASCII decimal strings, integers or finite `Decimal`.
 Binary floats, booleans, exponent strings, separators, negative amounts, NaN and
-Infinity are refused. Debit, credit, AR/AP amounts and stock valuation rates
+Infinity are refused. Debit, credit, AR/AP amounts and stock line values
 with more decimal places than the server-derived precision return `IMP-PRECISION`,
 including excess trailing zeroes. Stock quantity must exceed zero and supports
-up to 18 decimal places. Stock valuation rate may be zero. The comparison and
-preview sum each derived `qty * valuation_rate` using explicit `ROUND_HALF_UP`
-at currency precision. Source quantities and rates are preserved. Arithmetic
+up to 18 decimal places. Under Q-551 (a) the stated stock line value `amount` is
+authoritative and may be zero; a unit rate is not an input (`IMP-SCHEMA`). The
+comparison and preview sum stated line values exactly; nothing is rounded from
+`qty * rate`. `derived_rate(qty, amount, rate_precision)` derives the unit rate
+half up at the engine's rate precision and refuses a rate that rounds to zero
+for a nonzero value (`IMP-PRECISION`); the engine's rate precision and its own
+stock rounding stay UNVERIFIED until the bench run. The market accountant has
+not yet confirmed this rule (Q-551), so live use stays refused. Arithmetic
 uses up to 38 significant input digits and an independent 128-digit Decimal
 context. Q-478 tracks how to import negative opening balances. No tax,
 exchange conversion or ledger-entry generation is implemented here.
@@ -138,22 +143,31 @@ Standard Arabic directional and joining marks (`\u200c`, `\u200d`, `\u200e`,
 `\u200f`, `\u061c`) are allowed only in name and free-text fields. Any other `Cf`
 or `Cc` character anywhere in text — including `Cf` default-ignorables such as
 `U+200B` (ZWSP), `U+00AD` (SHY), `U+2060` (WJ), `U+FEFF` (BOM), `U+180E` and
-Unicode tag characters — is rejected with `IMP-FORMULA`. Name fields also refuse
-leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`),
-`U+2800` (Braille pattern blank), non-`Cf` Unicode default-ignorable code points
+Unicode tag characters — is rejected with `IMP-FORMULA`. All text also refuses blank-rendering symbols that are neither whitespace nor
+default-ignorable (`U+2800`, `U+1D159`, `U+FFFC`; a non-exhaustive list, UNVERIFIED
+completeness) and unassigned, private-use and surrogate code points (`IMP-SCHEMA`).
+Name fields also refuse
+leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`), non-`Cf` Unicode default-ignorable code points
 (such as `U+034F`, `U+115F`, `U+1160`, `U+3164` and variation selectors), and
 runs of internal ASCII spaces (`IMP-SCHEMA`; refuse, never repair). Names are
 **never modified** and non-`NFC` input (such as vocalised Arabic typed with
 shadda before fatha, combining hamza/madda, or NFD accents) is accepted verbatim;
-name-based master business keys strip the five safe marks and apply Unicode
-`NFC` (never `NFKC`), so canonically equivalent twins are refused as
-`IMP-DUPLICATE` both within a batch and against stored masters while the stored
-value stays byte-identical to the input. Fullwidth forms, Arabic
-presentation-form twins, and blank-rendering symbols such as `U+1D159` remain
-recorded residuals in Q-556 (NFKC is not applied to names). Link fields keep
-the strict rule below, so a reference to a master whose name was typed in
-non-`NFC` form must be given in `NFC`; the as-typed spelling is refused with
-`IMP-SCHEMA` (fails closed). The importer accepts only exact built-in JSON
+under Q-556 name-based master business keys strip the five safe marks and
+apply Unicode `NFKC` (names are never case folded), so canonically and
+compatibility-equivalent twins (fullwidth forms, Arabic presentation forms) are
+refused as `IMP-DUPLICATE` both within a batch and against stored masters while
+the stored value stays byte-identical to the input. Code keys (`customer_code`,
+`supplier_code`, `item_code`, `account_number`, and `warehouse_name`, which is
+treated as a code) compare after case folding, collapsing runs of spaces and
+mapping Arabic-Indic digits (`U+0660` to `U+0669`) to ASCII, so `C1`/`c1`,
+`X Y`/`X  Y` and `C12`/`C١٢` are twins. Extended Arabic-Indic digits (`U+06F0`
+to `U+06F9`) are not named in the answer and are not folded (open residual).
+A batch whose key spelling differs from the stored master with the same key
+is refused (`IMP-DUPLICATE`), never merged. Folding only finds twins: a link
+must spell the master's key exactly (names in `NFC` without the safe marks),
+or it is refused (`IMP-REFERENCE`, or `IMP-SCHEMA` for a non-`NFKC` link).
+Storage keys changed again, so offline stores written before this change must
+be rebuilt (only synthetic offline stores exist). The importer accepts only exact built-in JSON
 types (`dict`, `list`, `str`, numbers, `None`); any subclass is refused with
 `IMP-SCHEMA` before it is copied, so a value cannot answer differently on a
 later read. Codes, account
@@ -164,9 +178,8 @@ numbers, `warehouse_name`, link fields (including `customer_group`, `territory`,
 well as leading or trailing whitespace, any non-ASCII whitespace, `U+2800`,
 non-`Cf` default-ignorable code points, and any value that changes under `NFKC`
 normalization (`IMP-SCHEMA`); it is UNVERIFIED whether the live engine strips
-whitespace on insert, and Q-556 tracks UNVERIFIED live engine collation behavior
-for visible code twins (`C1`/`c1`, `X Y`/`X  Y`, Arabic-Indic vs ASCII digits)
-and residual name twins. Accepted source spelling is unchanged. Numeric fields
+whitespace on insert, and live engine collation is still verified on the bench before
+production wiring (Q-556, ERP-041). Accepted source spelling is unchanged. Numeric fields
 follow their stricter decimal grammar.
 
 ## DSC-011 and DSC-019 integration
@@ -223,6 +236,22 @@ transaction boundaries; a native speaker reviews Arabic. Synthetic arithmetic
 regressions are not official vectors or certification evidence. Production
 posting and any applicable accountant/phase-exit acceptance remain separate
 review evidence. ERP-013 remains `doing` pending review and live posting (Q-303).
+
+## Engine entry point
+
+`entry.load_batch(body)` takes the raw request body (`bytes` or `str`) only and
+returns plain `json.loads` output (Q-303). It refuses an already parsed object
+such as a framework dict, duplicate JSON keys, `NaN`/`Infinity`, invalid UTF-8,
+a body over 8,000,000 bytes and nesting deep enough to exhaust recursion.
+`entry.call(importer, stage, body, ...)` runs one stage on it. No engine endpoint
+calls it yet; production wiring stays refused until the bench evidence is
+recorded and ADR-0039 is Accepted.
+
+## Still open
+
+Q-550 (a), one opening claim with several parts, is not built yet. The
+accountant confirmations named in Q-550 and Q-551 are not done, so live use
+stays refused.
 
 Run from the repository root:
 

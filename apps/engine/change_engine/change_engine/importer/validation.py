@@ -24,7 +24,7 @@ KEYS = {"Customer": ("customer_code", "customer_name"), "Supplier": ("supplier_c
 OPENING_FIELDS = {
     "TrialBalance": {"account", "account_type", "debit", "credit"},
     "AR": {"customer", "amount"}, "AP": {"supplier", "amount"},
-    "Stock": {"item_code", "warehouse", "qty", "valuation_rate"},
+    "Stock": {"item_code", "warehouse", "qty", "amount"},
 }
 OPTIONAL_OPENING_FIELDS = {"AR": {"account"}, "AP": {"account"}, "Stock": {"account"}}
 CONTROL_TYPES = {"AR": "Receivable", "AP": "Payable", "Stock": "Stock"}
@@ -56,6 +56,12 @@ DEFAULT_IGNORABLE_RANGES = (
     (0x1D173, 0x1D17A),
     (0xE0000, 0xE0FFF),
 )
+# Q-556: symbols that render blank yet are neither whitespace nor default-ignorable.
+# Non-exhaustive (UNVERIFIED completeness); unassigned, private-use and surrogate code points are refused too.
+BLANK_RENDERING = frozenset({"\u2800", "\U0001D159", "\uFFFC"})
+# Q-556: code twins compare after case folding, collapsing space runs and Arabic-Indic to ASCII digits.
+CODE_KEY_FIELDS = frozenset({"customer_code", "supplier_code", "item_code", "warehouse_name", "account_number"})
+ARABIC_INDIC_DIGITS = str.maketrans({chr(0x0660 + i): str(i) for i in range(10)})
 NAME_TEXT_FIELDS = frozenset({
     "customer_name", "customer_type",
     "supplier_name", "supplier_type",
@@ -91,7 +97,10 @@ def bounded(value, *, depth=0, budget=None):
     if type(value) not in _PLAIN_TYPES:
         fail()  # exact built-in types only: a subclass could answer differently on a later read
     if isinstance(value, str):
-        budget[1] += len(value.encode("utf-8"))
+        try:
+            budget[1] += len(value.encode("utf-8"))
+        except UnicodeEncodeError:
+            fail()  # a lone surrogate, e.g. from a JSON "\ud800" escape
     elif isinstance(value, dict):
         for k, v in value.items():
             if not isinstance(k, str):
@@ -141,7 +150,8 @@ def text(value, *, allow_format_marks: bool = False):
             fail("IMP-FORMULA")
     if (value != value.strip()
             or any((ch.isspace() and ch != " ")
-                   or ch == "\u2800"
+                   or ch in BLANK_RENDERING
+                   or unicodedata.category(ch) in {"Co", "Cn", "Cs"}
                    or (ch not in SAFE_FORMAT_MARKS and _is_default_ignorable(ch))
                    for ch in value)):
         fail("IMP-SCHEMA")
@@ -185,14 +195,24 @@ def _key_field(entity, row):
     fail()
 
 
-def _key_value(field, value):
+def _spelling(field, value):
+    """Exact spelling a link must match: names drop the five safe marks and compare in NFC."""
     if field in NAME_TEXT_FIELDS:
         return unicodedata.normalize("NFC", "".join(c for c in value if c not in SAFE_FORMAT_MARKS))
     return value
 
 
+def _key_value(field, value):
+    """Twin key (Q-556): names under NFKC, never case folded; codes folded. Stored values never change."""
+    if field in NAME_TEXT_FIELDS:
+        return unicodedata.normalize("NFKC", _spelling(field, value))
+    if field in CODE_KEY_FIELDS:
+        return re.sub(" +", " ", value.translate(ARABIC_INDIC_DIGITS)).casefold()
+    return value
+
+
 def business_key(entity, row):
-    """Prefer stable codes; name fallback keys strip safe marks and key on NFC without altering stored values."""
+    """Prefer stable codes; twins share one key (Q-556) without altering stored values."""
     field = _key_field(entity, row)
     return canonical([field, _key_value(field, row[field])])
 
@@ -218,7 +238,8 @@ def _resolve_master(target, value, incoming, lookup, references):
         master = incoming[target].get(key)
         if master is None:
             master = lookup(target, key)
-        if master is not None:
+        # Folding finds twins only: a link must spell the master's key exactly.
+        if master is not None and _spelling(key_field, master.get(key_field, "")) == _spelling(key_field, value):
             candidates.append(master)
             references[canonical([target, key])] = master
     if len(candidates) != 1:
@@ -241,7 +262,7 @@ def master_context(rows, row_clears, lookup):
             before = lookup(entity, key)
             if before is not None:
                 key_field = _key_field(entity, row)
-                if key_field in NAME_TEXT_FIELDS and before.get(key_field) != row[key_field]:
+                if before.get(key_field) != row[key_field]:
                     fail("IMP-DUPLICATE")
                 after = dict(before)
                 after.update(row)
@@ -306,7 +327,21 @@ def master_context(rows, row_clears, lookup):
     return changes, references, master_update_fields, tb_account_keys, detail_accounts
 
 
-def _reconcile_controls(rows, tb_account_keys, detail_accounts, precision):
+def derived_rate(qty, amount, rate_precision):
+    """Q-551: unit rate derived from the stated line value, half up at the engine's rate precision.
+
+    The engine's rate precision is UNVERIFIED until the bench run; callers pass it in.
+    """
+    if type(rate_precision) is not int or not 0 <= rate_precision <= 18:
+        raise ValueError("rate_precision must be an int from 0 to 18")
+    with localcontext(Context(prec=128)):
+        rate = (amount / qty).quantize(Decimal(1).scaleb(-rate_precision), rounding=ROUND_HALF_UP)
+    if amount and not rate:
+        fail("IMP-PRECISION")
+    return rate
+
+
+def _reconcile_controls(rows, tb_account_keys, detail_accounts):
     """Verify exact TB balance and per-account control reconciliation."""
     with localcontext(Context(prec=128)):
         totals = {k: Decimal(0) for k in ("debit", "credit", "ar", "ap", "stock")}
@@ -329,8 +364,7 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts, precision):
             for row, acct_key in zip(rows.get(entity, []), detail_accounts[entity]):
                 if acct_key is None or acct_key not in controls_for_type:
                     fail("IMP-RECONCILE")
-                val = row["amount"] if entity != "Stock" else (
-                    row["qty"] * row["valuation_rate"]).quantize(Decimal(1).scaleb(-precision), rounding=ROUND_HALF_UP)
+                val = row["amount"]  # Q-551: the stated line value is authoritative, never qty * rate
                 totals[control] += val
                 detail_totals[acct_key] = detail_totals.get(acct_key, Decimal(0)) + val
                 detail_counts[acct_key] = detail_counts.get(acct_key, 0) + 1
@@ -406,7 +440,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                 seen.add(key)
                 row_clears[entity].append(clears)
             else:
-                numeric = {"debit", "credit", "amount", "qty", "valuation_rate"}
+                numeric = {"debit", "credit", "amount", "qty"}
                 row = {k: number(v, positive=k == "qty", currency_precision=None if k == "qty" else precision)
                        if k in numeric else text(v) for k, v in raw.items()}
                 if fields - row.keys():
@@ -423,7 +457,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
     if not raw_rows:
         fail()
     changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
-    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts, precision)
+    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts)
     report = check_report(source["prevalidation"], raw_rows, allow_name_groups=True)
     if duplicate:
         fail("IMP-DUPLICATE")

@@ -122,7 +122,7 @@ def test_similar_codes_are_not_name_findings_in_opening_details(backend):
     datasets["Customer"] = [{"customer_code": f"CUST-{suffix}"} for suffix in ("A", "B")]
     datasets["Item"] = [{"item_code": f"SKU-RED-{size}"} for size in ("S", "M")]
     datasets["AR"] = [{"customer": row["customer_code"], "amount": "25"} for row in datasets["Customer"]]
-    datasets["Stock"] = [{"item_code": row["item_code"], "warehouse": "W1", "qty": "1", "valuation_rate": "50"}
+    datasets["Stock"] = [{"item_code": row["item_code"], "warehouse": "W1", "qty": "1", "amount": "50"}
                          for row in datasets["Item"]]
     assert OpeningImporter(backend).preview(batch(datasets))["ok"]
 
@@ -159,8 +159,8 @@ def _two_control_datasets(entity, link_field, master_entity, master_row,
                           acct1, acct2, acct_type, first_val, second_val):
     side, other = ("credit", "debit") if acct_type == "Payable" else ("debit", "credit")
     val_key = "qty" if entity == "Stock" else "amount"
-    extra = {"warehouse": "W1", "valuation_rate": "10.00"} if entity == "Stock" else {}
-    second_extra = {"warehouse": "W1", "valuation_rate": "25.00"} if entity == "Stock" else {}
+    extra = {"warehouse": "W1", "amount": "50.00"} if entity == "Stock" else {}
+    second_extra = {"warehouse": "W1", "amount": "25.00"} if entity == "Stock" else {}
     t1 = "50.00" if entity == "Stock" else first_val
     t2 = "25.00" if entity == "Stock" else second_val
     total = "75.00" if entity == "Stock" else "100.00"

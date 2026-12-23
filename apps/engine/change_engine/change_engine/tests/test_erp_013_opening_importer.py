@@ -112,7 +112,7 @@ def test_subledger_and_stock_reconciliation(backend, kind):
                               "Stock": ("item_code", "Stock", "1.01")}[kind]
     side, other = ("credit", "debit") if kind == "AP" else ("debit", "credit")
     line = {field: "KEY", "amount": amount} if kind != "Stock" else {
-        "item_code": "KEY", "warehouse": "W1", "qty": "1.005", "valuation_rate": "1.00"}
+        "item_code": "KEY", "warehouse": "W1", "qty": "1.005", "amount": amount}
     source = batch({"TrialBalance": [dict(account="control", account_type=control, **{side: amount, other: "0"}),
                                     dict(account="offset", account_type="Other", **{side: "0", other: amount})],
                     kind: [line],
@@ -124,14 +124,14 @@ def test_subledger_and_stock_reconciliation(backend, kind):
     assert importer.preview(source)["reconciliations"][kind.lower()] is True
     apply(importer, source)
     assert Decimal(importer.preview(source)["totals"][kind.lower()] ) == Decimal(amount)
-    source["datasets"][kind][0]["amount" if kind != "Stock" else "valuation_rate"] = "1.02"
+    source["datasets"][kind][0]["amount"] = "1.02"
     refuses(importer, source, "IMP-RECONCILE")
 
 
-@pytest.mark.parametrize("kind,field,value", [("Stock", "qty", "0"), ("Stock", "valuation_rate", "-1"),
+@pytest.mark.parametrize("kind,field,value", [("Stock", "qty", "0"), ("Stock", "amount", "-1"),
                                                ("AR", "amount", "-1"), ("AP", "amount", "-1")])
 def test_opening_signs(backend, kind, field, value):
-    row = {"item_code": "I1", "warehouse": "W1", "qty": "1", "valuation_rate": "1"} if kind == "Stock" else {
+    row = {"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "1"} if kind == "Stock" else {
         "customer" if kind == "AR" else "supplier": "P1", "amount": "1"}
     row[field] = value
     refuses(OpeningImporter(backend), batch({kind: [row]}), "IMP-NUMBER")
@@ -396,11 +396,11 @@ def test_multicurrency_and_inconsistent_control_classification_rejected(backend)
     refuses(OpeningImporter(backend), source, "IMP-REFERENCE")
 
 
-def test_large_exact_arithmetic_and_rounding_at_currency_precision(backend):
+def test_large_exact_arithmetic_and_stated_stock_value(backend):
     source = batch({"TrialBalance": [
         {"account": "1", "account_type": "Other", "debit": "12345678901234567890.12", "credit": "0"},
         {"account": "2", "account_type": "Other", "debit": "0", "credit": "12345678901234567890.12"}],
-        "Stock": [{"item_code": "I1", "warehouse": "W1", "qty": "1.5", "valuation_rate": "0.01"}],
+        "Stock": [{"item_code": "I1", "warehouse": "W1", "qty": "1.5", "amount": "0.02"}],
         "Account": [{"account_number": "1", "account_type": "Other"}, {"account_number": "2", "account_type": "Other"},
                     {"account_number": "stock", "account_type": "Stock"}, {"account_number": "offset", "account_type": "Other"}],
         "Item": [{"item_code": "I1"}], "Warehouse": [{"warehouse_name": "W1"}]})

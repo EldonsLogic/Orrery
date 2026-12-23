@@ -233,7 +233,7 @@ def test_warehouse_name_accepts_ordinary_ascii_and_clean_arabic(backend, warehou
         ],
         "Item": [{"item_code": "I1"}],
         "Warehouse": [{"warehouse_name": warehouse_name}],
-        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "valuation_rate": "100.00"}],
+        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "amount": "100.00"}],
     }
     source = batch(datasets)
     assert importer.preview(source)["ok"]

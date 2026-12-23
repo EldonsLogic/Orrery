@@ -143,7 +143,7 @@ def test_arabic_names_with_safe_marks_and_single_inner_spaces_pass(backend, mark
     assert stored[("Account", '["account_name","Petty Cash Account"]')]["account_name"] == "Petty Cash Account"
     assert stored[("Customer", '["customer_name","شركة النور للتجارة"]')]["customer_name"] == cust_ar
     assert stored[("Supplier", '["supplier_name","Gulf Trading Partners"]')]["supplier_name"] == supp_en
-    assert stored[("Item", '["item_code","SKU-1"]')]["item_name"] == item_ar
+    assert stored[("Item", '["item_code","sku-1"]')]["item_name"] == item_ar
     # Two name-fallback keys differing only by a safe Arabic mark still collide as IMP-DUPLICATE.
     refuses(importer, batch({
         "Account": [

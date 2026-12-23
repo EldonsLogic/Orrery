@@ -261,15 +261,15 @@ def test_combining_hamza_madda_and_vocalised_tanween_kasra_accepted_verbatim(bac
     ]}, batch_id="madda-dup"), "IMP-DUPLICATE")
 
 
-def test_nfkc_not_applied_to_names(backend):
+def test_nfkc_name_twins_are_refused(backend):
+    """Q-556 answer: names equal under NFKC are twins (was the recorded residual, accepted)."""
     importer = OpeningImporter(backend)
     datasets = {"Account": [
         {"account_name": "Cash", "account_type": "Other"},
         {"account_name": "\uff23\uff41\uff53\uff48", "account_type": "Other"},
     ]}
-    assert apply(importer, batch(datasets, batch_id="nfkc-names"))["status"] == "applied"
-    names = {r["row"]["account_name"] for r in backend.records("tenant-a", "Synthetic Trading")}
-    assert names == {"Cash", "\uff23\uff41\uff53\uff48"}
+    refuses(importer, batch(datasets, batch_id="nfkc-names"), "IMP-DUPLICATE")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
 
 
 class _ShiftyDict(dict):

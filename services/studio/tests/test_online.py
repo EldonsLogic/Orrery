@@ -239,6 +239,26 @@ def test_a_failed_call_stays_charged_unless_the_provider_was_never_reached(make)
     assert b.app.store.spent() > 100_000
 
 
+def test_an_order_can_be_tried_only_on_the_plan_this_judge_approved(make):
+    app = make(Provider())
+    b, other = Browser(app).sign_in(), Browser(app).sign_in()
+    order = lambda who, amount="80,000": who.call("POST", "/v1/discovery/try", {"amount": amount})  # noqa: E731
+    assert order(b).status == 409
+    b.to_plan()
+    other.to_plan()
+    assert order(b).json == {"error": {"code": "not_approved"}}
+    assert b.approve().status == 200
+    got = order(b)
+    assert got.status == 200 and (got.json["amount"], got.json["limit"]) == ("80,000", "75,000")
+    assert [s["role"]["en"] for s in got.json["steps"]] == ["General manager"]
+    assert order(b, "75000").json["steps"] == []
+    assert order(b, "lots").status == 400 and b.call("POST", "/v1/discovery/try", {}).status == 400
+    assert order(b, 80000).status == 400
+    assert order(other).status == 409  # another judge's approval opens nothing here
+    assert b.call("POST", "/v1/discovery/try", {"amount": "1"}, HTTP_ORIGIN="https://evil.test").status == 403
+    assert Browser(app).call("POST", "/v1/discovery/try", {"amount": "1"}).status == 401
+
+
 def test_a_normal_call_is_charged_what_it_cost(make):
     b = Browser(make(Provider())).sign_in()
     b.say(STORY)

@@ -10,6 +10,7 @@ import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
 import type { LiveServices } from '../lib/live';
 import { messagePath } from './labels';
+import { TryPlan } from './TryPlan';
 import { fetchReview, livePort, type LiveReview } from './live';
 import type { ApprovalPort, ReviewModel } from './types';
 
@@ -88,7 +89,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
         <div className={styles.route}>
           <Alert tone="info" role="status" title={t('live.examples')} />
           {blocked ? <Alert tone="warning" role="status" title={say(blocked)} /> : null}
-          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} stepUp={stepUp} />
+          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} stepUp={stepUp} approved={<TryPlan services={services} />} />
         </div>
       </Drawn>
     );

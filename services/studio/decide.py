@@ -133,7 +133,7 @@ class Approvals:
     def __init__(self, blueprint: dict, demo, clock=None):
         clock = clock or (lambda: int(time.time()))
         now = clock()
-        self.blueprint = blueprint
+        self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, library(), "sandbox")
         quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
@@ -151,6 +151,10 @@ class Approvals:
 
     def review(self, claims: StepUp) -> dict:
         return self.flow.review(claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id)
+
+    def approved(self) -> bool:
+        """The flow's own record says the owner approved exactly this plan."""
+        return self.flow.status(self.machine_tenant, self.blueprint_id)["state"] == "approved"
 
     def decide(self, claims: StepUp, body: dict) -> dict:
         return self.flow.decide(

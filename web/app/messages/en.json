@@ -2104,6 +2104,23 @@
     }
   },
   "ownerApproval": {
+    "try": {
+      "title": "Try your plan",
+      "intro": "Type the amount of a sales order to see who must approve it. The answer comes from the plan you approved.",
+      "field": "Order amount",
+      "hint": "For example 80,000. The order has no discount.",
+      "submit": "See who approves",
+      "needed": "An order of {amount} waits for approval from:",
+      "free": "An order of {amount} needs no approval.",
+      "passes": "If there is no answer in {hours, plural, one {# hour} other {# hours}}, it passes to: {role}.",
+      "limit": "Your plan asks for approval above {limit}.",
+      "notBuilt": "No system has been built yet. This only shows what your approved plan says: no order is created and nobody is asked.",
+      "error": {
+        "amount": "Type a number above zero, for example 80,000.",
+        "not_approved": "This plan is not approved. Reload the page and approve it first.",
+        "generic": "That did not work. Wait a few seconds, then try again."
+      }
+    },
     "company": {
       "legal_name": "Company name",
       "trade_name": "Trading name"

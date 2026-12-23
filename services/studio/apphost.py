@@ -48,6 +48,7 @@ from .demo_reports import DemoReports  # noqa: E402
 from .origins import origins  # noqa: E402
 from .review import owner_view, planned_price  # noqa: E402
 from .talk import SHORT, Talk  # noqa: E402
+from .try_plan import read_amount, try_order  # noqa: E402
 
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -216,6 +217,23 @@ class DiscoveryRuntime:
                 self._worlds[key] = Approvals(blueprint, self.identity)
             return self._worlds[key]
 
+    def _approved(self, blueprint: dict) -> bool:
+        with self._lock:
+            world = self._worlds.get(content_digest(blueprint))
+        return world is not None and world.approved()
+
+    def try_plan(self, p: Principal, body: dict) -> tuple:
+        """(status, payload). Who must approve an order of the typed amount, only on the plan the owner approved: a
+        changed answer makes another plan, which has to be approved first. Nothing is stored or built."""
+        draft = self.draft(p)
+        with self._deciding_lock:
+            if draft["status"] != "draft" or not self._approved(draft["blueprint"]):
+                return 409, {"error": {"code": "not_approved"}}
+        amount = read_amount(body.get("amount"))
+        if amount is None:
+            return 400, {"error": {"code": "amount"}}
+        return 200, {"ok": True, **try_order(draft["blueprint"], amount)}
+
     def review(self, p: Principal) -> dict:
         draft = self.draft(p)
         if draft["status"] != "draft":
@@ -378,8 +396,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(int(length))
 
-    def _decision(self, host):
-        # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
+    def _write(self, host, call):
+        # a decision, or an order tried, only from the app's own origin (a missing Origin is refused too) on a loopback socket
         raw = self._body()  # read before refusing: closing on an unread body can drop the answer
         if raw is None:
             return
@@ -391,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if type(body) is not dict:
             return self._json(400, {"error": {"code": "invalid_request"}})
-        self._owner_call(host, lambda p: self.server.deps.runtime.decision(p, body))
+        self._owner_call(host, lambda p: call(p, body))
 
     def do_POST(self):
         host = self._host()
@@ -399,7 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
-            return self._decision(host)
+            return self._write(host, self.server.deps.runtime.decision)
+        if path == "/v1/discovery/try":
+            return self._write(host, self.server.deps.runtime.try_plan)
         if path == "/v1/reports/run":
             raw = self._body()
             if raw is None:

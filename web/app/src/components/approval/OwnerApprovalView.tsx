@@ -20,14 +20,14 @@ const isolate = (v: string): string => `\u2068${v}\u2069`; // keep untrusted tex
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
-export function OwnerApprovalView(props: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; /** What proves the owner is present, shown just above the send button (a code is short-lived). */ stepUp?: ReactNode }) {
+export function OwnerApprovalView(props: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; /** What proves the owner is present, shown just above the send button (a code is short-lived). */ stepUp?: ReactNode; /** What the owner can do next on an approved plan, in place of the decision. */ approved?: ReactNode }) {
   const v = props.view;
   // The form and its status belong to one review: a different tenant, Blueprint or digest remounts the screen, so a
   // status, a pending call's result or a choice from the earlier review can never show on the new one.
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; stepUp?: ReactNode }) {
+function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, approved }: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode; stepUp?: ReactNode; approved?: ReactNode }) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const say = (key: string, values?: Record<string, string | number>) => {
@@ -59,6 +59,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
   const opt = view.decisions.find((d) => d.key === choice);
   const stale = status.kind === 'stale';
   const sending = status.kind === 'sending';
+  const next = view.state.value === 'approved' ? approved : null;
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
   const refused = status.kind === 'error' ? <Alert tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
@@ -260,7 +261,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
             ) : null}
           </Alert>
         ) : null}
-        {view.blockers.length > 0 && status.kind !== 'done' ? (
+        {view.blockers.length > 0 && status.kind !== 'done' && !next ? (
           <Alert tone="warning" title={t('ui.blockers')}>
             <ul className={styles.list}>
               {view.blockers.map((b) => (
@@ -269,10 +270,15 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp }: {
             </ul>
           </Alert>
         ) : null}
-        <p className={styles.muted}>{say(view.stepUpNoticeKey)} {say(view.evidenceNoticeKey)} {say(view.commitNoticeKey)}</p>
+        <p className={styles.muted}>{next ? null : `${say(view.stepUpNoticeKey)} `}{say(view.evidenceNoticeKey)} {say(view.commitNoticeKey)}</p>
         {stale ? <Alert tone="danger" title={t('error.OA-006')} /> : null}
         {opt?.allowed && !stale ? null : refused}
-        {status.kind === 'done' ? (
+        {next ? (
+          <>
+            <Alert tone="success" role="status" title={say(view.state.labelKey)} />
+            {next}
+          </>
+        ) : status.kind === 'done' ? (
           <Alert tone="success" title={t('ui.done')} />
         ) : (
           <>

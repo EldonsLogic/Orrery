@@ -250,6 +250,7 @@ class App:
         route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
+                 ("POST", "/v1/discovery/try"): self._try,
                  ("GET", "/v1/discovery/draft"): self._draft, ("GET", "/v1/discovery/review"): self._review,
                  }.get((method, path))
         if route is None:
@@ -396,6 +397,10 @@ class App:
             log("decision", space=space.sid[:8], status=status)
             return status, payload
         return self._json(*self._fresh(env, decide))
+
+    def _try(self, env) -> tuple:
+        space = self._space(env)
+        return self._json(*space.try_plan(space.principal, self._object(env)))
 
     def _restart(self, env) -> tuple:
         space = self._space(env)

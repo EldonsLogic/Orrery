@@ -23,6 +23,7 @@ MARKER_RETRY_SECONDS = 5.0  # 6.5
 # gives step 7 no values of its own, so it uses the same ones.
 STORE_START_TIMEOUT_SECONDS, STORE_RETRY_SECONDS = 2.0, 5.0
 STORE_ALERT_SECONDS, STORE_PAGE_SECONDS = 60.0, 300.0
+MISSING_PAGE_IDS, MISSING_PAGE_ID_CHARS = 16, 64  # (P), not in the spec: what the page of the missing list shows (4.4)
 STREAMS = frozenset(FILE_NAMES)
 
 # Section 1 (P): pragmas set on every open, each read back. Value set, value expected on read-back.
@@ -128,6 +129,8 @@ KEY_ID_MAX_BYTES = 64
 INSTANCE_ID_MAX_BYTES = 64  # provisional: the spec gives no bound. A longer id can make an aggregate too large
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 MISSING_AT_RECONCILE = "missing_at_reconcile"  # TX11
+# Provisional (D1): a TX3 body says that it is a read, so that step 7 never takes it for the outcome of a write.
+READ_OUTCOME_FIELD = "read_only"
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1
 

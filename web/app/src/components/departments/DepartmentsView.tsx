@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Card, Spinner, Table } from '../../ui';
-import { failureOf, type ListFailure } from '../../lib/liveData';
+import { Alert, Button, Card, Spinner, Table, VisuallyHidden } from '../../ui';
+import { failureOf, useCooldown, type ListFailure } from '../../lib/liveData';
 import { RetryButton } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../departments/format';
 import { departmentMessages } from '../../departments/messages';
@@ -128,6 +128,8 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   const [attempt, setAttempt] = useState(0);
   const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
+  const [refreshed, setRefreshed] = useState(false);
+  const byRefresh = useRef(false); // the next answer follows a Refresh click
 
   useEffect(() => {
     let live = true;
@@ -146,9 +148,19 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
     if (!selected) return;
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
-    loadHome(port, selected).then((a) => { if (live) setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code, retryAfter: a.retryAfter }); });
+    setRefreshed(false);
+    loadHome(port, selected).then((a) => {
+      if (!live) return;
+      setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
+      setRefreshed(a.ok && byRefresh.current);
+      byRefresh.current = false;
+    });
     return () => { live = false; };
   }, [port, selected, attempt]);
+
+  // After a rate limit, Refresh waits out the Retry-After as the Retry button does.
+  const wait = useCooldown(state.kind === 'error' ? state.retryAfter : undefined);
+  const busy = state.kind === 'loading' || !selected || (state.kind === 'error' && wait > 0);
 
   const body = () => {
     if (state.kind === 'loading') return <p role="status" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
@@ -184,14 +196,35 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
             <ul className={styles.tabs}>
               {(ids ?? []).map((id) => (
                 <li key={id}>
-                  <Link className={styles.tab} href={`/departments/${id}/`} aria-current={id === selected ? 'page' : undefined} onClick={() => setSelected(id)}>
+                  <Link className={styles.tab} href={`/departments/${id}/`} aria-current={id === selected ? 'page' : undefined} onClick={() => {
+                    if (id !== selected) byRefresh.current = false;
+                    setSelected(id);
+                  }}>
                     {t(`names.${id}`)}
                   </Link>
                 </li>
               ))}
             </ul>
           </nav>
-          <div className={styles.body} aria-live="polite">{body()}</div>
+          <div className={styles.body} aria-live="polite">
+            {/* No stream surface for these figures yet: read again on demand (ADR-0126 item 11). */}
+            {/* aria-disabled, not disabled: a native disabled button drops keyboard focus to the page. */}
+            <div>
+              <Button
+                variant="secondary"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  byRefresh.current = true;
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                {t('controls.refresh')}
+              </Button>
+            </div>
+            {body()}
+            {refreshed ? <VisuallyHidden role="status">{t('state.refreshed')}</VisuallyHidden> : null}
+          </div>
         </>
       )}
     </section>

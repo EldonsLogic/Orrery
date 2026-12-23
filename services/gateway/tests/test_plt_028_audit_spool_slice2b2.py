@@ -652,6 +652,7 @@ def _child(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point and armed:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     armed: list[int] = []
     with base.roomy_volume():

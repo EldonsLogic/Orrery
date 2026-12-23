@@ -29,6 +29,10 @@
   min-inline-size: 0;
 }
 
+.body a {
+  color: inherit;
+}
+
 .title {
   font-weight: var(--text-h3-weight);
 }

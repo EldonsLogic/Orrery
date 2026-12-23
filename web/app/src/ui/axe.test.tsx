@@ -31,6 +31,13 @@ import { BlueprintView } from '../components/blueprint/BlueprintView';
 import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
 import { fakePort } from '../reports/fixture';
 import { fixtureData } from '../records/fixture/rows';
+import { AuditViewer } from '../components/console/AuditViewer';
+import { ConsoleProvider, type ConsoleProviderProps } from '../components/console/ConsoleProvider';
+import { ConsoleShell } from '../components/console/ConsoleShell';
+import { GrantsScreen } from '../components/console/GrantsScreen';
+import { TenantList } from '../components/console/TenantList';
+import { fixtureData as consoleData, FIXTURE_NOW, fixtureStaffClaims } from '../console/fixture';
+import { placeholderPort, type SupportGrantPort } from '../console/port';
 import { fixtureSession, type SessionState } from '../lib/session';
 
 const screens: [string, (locale: Locale) => ReactElement][] = [
@@ -125,6 +132,8 @@ type Screen = {
   node: (locale: Locale) => ReactElement;
   /** Must exist after the steps: proof that the named state is what was audited. */
   shows: string;
+  /** A message that must be on the screen, where the selector alone would also match a neighbouring state. */
+  says?: (locale: Locale) => string;
   steps?: () => Promise<void>;
   session?: SessionState;
   /** The shell renders its own main landmark; other screens are wrapped in one. */
@@ -194,8 +203,65 @@ const appScreens: Screen[] = [
   reports('report run refused', '[role="alert"] button', {}, () => fakePort(['owner'], { monthly_sales: { ok: false, code: 'network' } })),
 ];
 
+// Console (staff back office): every screen inside its shell, on a fixed clock.
+const staffData = consoleData(FIXTURE_NOW);
+const rejecting: SupportGrantPort = { ...placeholderPort, auditView: async () => Promise.reject(new Error('audit down')) };
+const waiting: SupportGrantPort = { ...placeholderPort, auditView: () => new Promise<void>(() => {}) };
+const entryRefused: SupportGrantPort = { ...placeholderPort, auditView: async (s) => (s === 'tenant_banner' ? Promise.reject(new Error('audit down')) : undefined) };
+const staff = (name: string, shows: string, node: ReactElement, props: Partial<ConsoleProviderProps> = {}, steps?: () => Promise<void>): Screen => ({
+  name: `console ${name}`, shows, steps, shell: true,
+  node: () => (
+    <ConsoleProvider now={FIXTURE_NOW} data={staffData} {...props}>
+      <ConsoleShell>{node}</ConsoleShell>
+    </ConsoleProvider>
+  ),
+});
+const rows = 'main tbody th[scope="row"]';
+const emptyRow = 'main tbody td[colspan]';
+const failed = 'main [role="alert"]';
+const pending = 'main p[role="status"]';
+const banner = 'main [role="status"] [role="timer"]';
+const enter = () => click('main tbody button');
+/** The grant for tenant A runs out 2100 seconds after FIXTURE_NOW. */
+const inTenant = (left: number): Partial<ConsoleProviderProps> => ({ now: FIXTURE_NOW + 2100 - left, initialTenantId: 'tenant-fixture-a' });
+const sendRequest = () => act(async () => void find('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+const validRequest = async () => {
+  await fill('main form select', 'tenant-fixture-a');
+  await fill('main form input:not([inputmode]):not([type="checkbox"])', 'Check a report');
+  await click('main form input[type="checkbox"]');
+  await sendRequest();
+};
+const fullQueue = { ...staffData, grants: Array.from({ length: 5 }, (_, i) => ({ ...staffData.grants[1]!, grantId: `p-${i}`, staffId: 'staff-fixture-1', tenantId: 'tenant-fixture-a' })) };
+
+const consoleScreens: Screen[] = [
+  staff('denied', 'main [role="alert"] p', <TenantList />, { claims: null }),
+  staff('tenants', rows, <TenantList />),
+  staff('tenants empty', emptyRow, <TenantList />, {}, () => fill('main input[type="search"]', 'zzzz')),
+  staff('tenants audit pending', pending, <TenantList />, { port: waiting }),
+  staff('tenants audit failed', failed, <TenantList />, { port: rejecting }),
+  staff('tenant entry refused', failed, <TenantList />, { port: entryRefused }, enter),
+  staff('tenant entered', banner, <TenantList />, {}, enter),
+  staff('grant banner low', 'main [role="status"] p + p + p', <TenantList />, inTenant(300)),
+  { ...staff('grant banner critical', 'main [role="status"] p + p + p', <TenantList />, inTenant(30)), says: (l) => messages[l].console.banner.critical },
+  staff('grants', 'main form + section tbody th', <GrantsScreen />),
+  staff('grants empty', emptyRow, <GrantsScreen />, { data: { ...staffData, grants: [] } }),
+  staff('grants without request right', 'main header + section', <GrantsScreen />, { claims: { ...fixtureStaffClaims, roles: ['security'] } }),
+  staff('grants form errors', '#g-scope-err', <GrantsScreen />, {}, async () => {
+    await fill('main form input[inputmode="decimal"]', '0');
+    await sendRequest();
+  }),
+  staff('grants pending cap', 'main form > [role="alert"]', <GrantsScreen />, { data: fullQueue }, validRequest),
+  staff('grants request not sent', 'main header + [role="status"]', <GrantsScreen />, {}, validRequest),
+  staff('grants audit pending', pending, <GrantsScreen />, { port: waiting }),
+  staff('grants audit failed', failed, <GrantsScreen />, { port: rejecting }),
+  staff('audit', rows, <AuditViewer />),
+  staff('audit empty', emptyRow, <AuditViewer />, { data: { ...staffData, audit: [] } }),
+  staff('audit pending', pending, <AuditViewer />, { port: waiting }),
+  staff('audit failed', failed, <AuditViewer />, { port: rejecting }),
+];
+
 describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
-  it.each(appScreens)('$name has no violations', async ({ node, shows, steps, session, shell }) => {
+  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ name, node, shows, says, steps, session, shell }) => {
     window.localStorage.clear();
     page(locale);
     document.body.innerHTML = '';
@@ -210,6 +276,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       ));
       await steps?.();
       expect(document.querySelector(shows)).not.toBeNull();
+      if (says) expect(document.body.textContent).toContain(says(locale));
       // the screen is in the run's language, not an empty or default-locale render (both carry some text of the other one)
       const text = document.body.textContent ?? '';
       const arabic = text.match(/[\u0600-\u06FF]/g)?.length ?? 0;
@@ -219,6 +286,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       const res = await audit();
       expect(res.passes.length).toBeGreaterThan(3);
       expect(listed(res)).toEqual([]);
+      if (name.startsWith('console ')) expect(res.incomplete.map((r) => r.id)).toEqual([]);
     } finally {
       act(() => root.unmount());
     }

@@ -166,7 +166,8 @@ class WriteStops:
             ledger.unwritten_markers.pop(suffix, None)
 
     def _marker_wait(self) -> float:
-        """For the flusher of a stopped file: 5 s after the last attempt, also if that was made during a wait."""
+        """For the flusher, in a file that has stopped and while flushes fail: 5 s after the last attempt, also if that
+        was made during a wait."""
         if not self._ledger.unwritten_markers:
             return MARKER_RETRY_SECONDS
         return max(0.0, self._marker_tried_at + MARKER_RETRY_SECONDS - _monotonic())

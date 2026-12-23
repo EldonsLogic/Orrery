@@ -2,11 +2,11 @@ import { DAY, ID, isFigure, isGroupKey, isMatch, isObject, isOneOf, isText, List
 import en from './messages/en.json';
 import type { AttentionItem, DepartmentHome, DepartmentId, DepartmentsPort, HomeAnswer, HomeFigure, QuickAction, RecentRecord } from './types';
 
-// UNVERIFIED paths: no route serves them yet (Q-895). Bodies are untrusted and checked whole: one bad part refuses all.
+// Served by services/operate/readroutes (OPR-046, contracts/report-routes.md), off in deployed environments (ADR-0126 item 15). Bodies are untrusted and checked whole: one bad part refuses all.
 export const DEPARTMENTS_PATH = '/v1/departments';
 
 const IDS: ReadonlyArray<DepartmentId> = ['sales', 'purchasing', 'inventory', 'accounting'];
-const CODES = ['DEP-001', 'DEP-002', 'DEP-003'];
+export const CODES = ['DEP-001', 'DEP-002', 'DEP-003'];
 const KEY = /^[a-z0-9_]{1,64}$/;
 
 const isDepartment = (v: unknown): v is DepartmentId => isOneOf(v, IDS);

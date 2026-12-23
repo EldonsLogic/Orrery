@@ -51,7 +51,9 @@ class ReadCalls:
         read-only, so closing it never checkpoints: the file may have failed meanwhile, and must then stay as it is
         (7.4)."""
         with self._read_lock:
-            self._find_main_file()
+            found = self._find_main_file()
+            if (found.st_dev, found.st_ino) != self._main_file_id:  # a copy has the same owner row
+                self._main_file_replaced()
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
@@ -59,6 +61,8 @@ class ReadCalls:
                 self._set_pragmas(conn)
                 conn.execute("BEGIN")
                 self._check_owner(conn)
+                if conn.execute("SELECT 1 FROM checkpoint WHERE one = 1").fetchone() is None:
+                    raise _Fail("checkpoint_missing")  # as in step 4; else `key_dependents` would answer 0
                 yield conn
             finally:
                 conn.close()
@@ -84,6 +88,15 @@ class ReadCalls:
             self._main_file_paged = True
             self._page("main_file_lost", f"{self.stream}: {how}")
         raise SpoolError(f"the database file is {how}")
+
+    def _main_file_replaced(self) -> NoReturn:
+        """Another file is at the path (device and inode). It is never opened: SQLite would take it for another database
+        on the same `-shm`, and cut that `-shm` while the writer has it mapped, which can end the process. This writer
+        stops as in TX0 fencing, without a marker, which would stop the file at the path (Q-927 (5))."""
+        with self._writer_lock:
+            if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_writer(STATE_FENCED, "main_file_replaced")
+        raise EpochFenced(f"{self.stream}: another file is at the path of this writer's file")
 
     def _check_owner(self, conn: sqlite3.Connection) -> None:
         """A read opens the file by its path, and the writer keeps the one it opened first. If another file is there
@@ -266,8 +279,9 @@ class ReadCalls:
                 found = self._find_main_file()
             except SpoolError as exc:
                 return str(exc)
-            if (found.st_dev, found.st_ino) != self._main_file_id:  # a copy has the same owner row
-                return "the database file was replaced"
+            if (found.st_dev, found.st_ino) != self._main_file_id:  # replaced since the read: as in a read
+                self._stop_writer(STATE_FENCED, "main_file_replaced")
+                raise EpochFenced(f"{self.stream}: another file is at the path of this writer's file")
             try:
                 self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:

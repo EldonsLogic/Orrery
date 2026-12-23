@@ -2,7 +2,7 @@
 
 Status: draft
 Owner: eldon
-Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). No screen reader, no browser, no axe run: no a11y test dependency is installed (only vitest), and none was added.
+Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
 Result: 13 findings (0 critical, 3 high, 6 medium, 4 low). 13 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
@@ -29,10 +29,10 @@ Result: 13 findings (0 critical, 3 high, 6 medium, 4 low). 13 fixed. A-09, A-10,
 - Colour is never the only signal (badges and alerts carry text).
 
 ## Not verified
-Screen readers (VoiceOver, NVDA, TalkBack), real-browser keyboard pass, zoom/reflow at 320px and 400%, dark-theme contrast of every pair, marketing site (`web/marketing` not reviewed), `ui/DatePicker` grid semantics, Arabic text rendering. For A-09: drawer Tab order and tap-outside close on a real phone browser, iOS Safari included. For A-10 and A-11: how VoiceOver and NVDA read the diagram name and mixed-language tables. For A-13: how VoiceOver and NVDA announce the table region, and its tab stop in a real browser. Recommended follow-up: an axe run in CI once an a11y test dependency is approved.
+Screen readers (VoiceOver, NVDA, TalkBack), real-browser keyboard pass, zoom/reflow at 320px and 400%, dark-theme contrast of every pair, marketing site (`web/marketing` not reviewed), `ui/DatePicker` grid semantics, Arabic text rendering. For A-09: drawer Tab order and tap-outside close on a real phone browser, iOS Safari included. For A-10 and A-11: how VoiceOver and NVDA read the diagram name and mixed-language tables. For A-13: how VoiceOver and NVDA announce the table region, and its tab stop in a real browser.
 
 ## Automated axe run
-`web/app/src/ui/axe.test.tsx` runs axe-core 4.14.1 (WCAG 2.0 and 2.1 A and AA tags) over the three auth forms, the component preview and the four department homes, in English (LTR) and Arabic (RTL): 0 violations, with a control that proves it can fail. Not covered: colour contrast (jsdom has no paint; `web/scripts/check-contrast.mjs` covers the tokens), the `region` rule (off for every screen, the app shell ones included), the console screens, and anything needing a real browser or screen reader. Next slice: the console screens.
+`web/app/src/ui/axe.test.tsx` runs axe-core 4.14.1 (WCAG 2.0 and 2.1 A and AA tags) over the three auth forms, the component preview and the four department homes, in English (LTR) and Arabic (RTL): 0 violations, with a control that proves it can fail. Not covered: colour contrast (jsdom has no paint; `web/scripts/check-contrast.mjs` covers the tokens), the `region` rule (off for every screen, the app shell ones included), and anything needing a real browser or screen reader.
 
 The same file also mounts these screens in the browser DOM, in Arabic and English, after their data has loaded or the named state has been opened: 0 violations.
 
@@ -43,5 +43,8 @@ The same file also mounts these screens in the browser DOM, in Arabic and Englis
 | Chat | empty, answer with sources, confirmation card, approval waiting, clarifying question, error |
 | Blueprint | owner view, approval confirm step, department view, no access |
 | Reports | table report, dashboard, no visible reports, refused run |
+| Console (inside the staff shell) | denied session; tenants (list, no matches, view audit pending and failed, entry refused, entered with grant banner, banner low and critical); grants (list, empty, without the request right, form errors, pending cap, request not sent, view audit pending and failed); audit (list, empty, view audit pending and failed) |
 
-Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results are dropped without a check. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
+The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are not in this run.
+
+Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.

@@ -23,6 +23,7 @@ import re
 from typing import Any, Mapping
 import unicodedata
 
+from change_engine.i18n import document_label_catalogue
 from change_engine.i18n.hijri import (
     HijriDateError, canonical_date, display_enabled, format_hijri, localise_digits, to_hijri,
 )
@@ -68,54 +69,17 @@ _COUNTRY_CODES: dict[str, str] = {
 
 # Bilingual labels aligned with components/core/trading_ar/translations.json (ERP-006)
 # and docs/brand/05-bilingual-rtl.md (equal size and weight, Arabic right, English left).
-BILINGUAL_LABELS: dict[str, tuple[str, str]] = {
-    "seller": ("المورّد / البائع", "Seller"),
-    "customer": ("العميل", "Customer"),
-    "invoice_number": ("رقم الفاتورة", "Invoice Number"),
-    "issue_date": ("تاريخ الإصدار", "Issue Date"),
-    "issue_time": ("وقت الإصدار", "Issue Time"),
-    "hijri_date": ("التاريخ الهجري", "Hijri Date"),
-    "currency": ("العملة", "Currency"),
-    "vat_number": ("الرقم الضريبي", "VAT Number"),
-    "cr_number": ("السجل التجاري", "CR Number"),
-    "address": ("العنوان", "Address"),
-    "invoice_type": ("نوع الفاتورة", "Invoice Type"),
-    "preceding_invoice": ("مرجع الفاتورة السابقة", "Preceding Invoice Reference"),
-    "amendment_reason": ("سبب التعديل", "Amendment Reason"),
-    "line_no": ("#", "#"),
-    "item_code": ("رمز الصنف", "Item Code"),
-    "description": ("الوصف", "Description"),
-    "quantity": ("الكمية", "Qty"),
-    "unit_price": ("سعر الوحدة", "Unit Price"),
-    "discount": ("الخصم", "Discount"),
-    "vat_rate": ("نسبة الضريبة", "VAT %"),
-    "vat_category": ("فئة الضريبة", "VAT Category"),
-    "line_amount": ("المبلغ", "Amount"),
-    "total_taxable_amount": ("الإجمالي الخاضع للضريبة", "Total Taxable Amount"),
-    "total_vat_amount": ("إجمالي ضريبة القيمة المضافة", "Total VAT"),
-    "grand_total": ("الإجمالي النهائي", "Grand Total"),
-    "notes": ("ملاحظات", "Notes"),
-    "qr_caption": ("رمز الاستجابة السريعة للفاتورة الإلكترونية", "E-Invoice QR Code"),
-    "standard_badge": ("فاتورة ضريبية (B2B)", "Standard (B2B)"),
-    "simplified_badge": ("فاتورة ضريبية مبسطة (B2C)", "Simplified (B2C)"),
-    "neutral_badge": ("فاتورة مبيعات", "Sales Invoice"),
-}
+# ERP-030: read from the i18n catalogue (i18n/document_labels.json), not written here.
+BILINGUAL_LABELS: dict[str, tuple[str, str]] = document_label_catalogue.labels("invoice")
 
+# (mode, transaction type) -> title; the catalogue keys them "mode.transaction_type".
 _DOC_TITLES: dict[tuple[str, str], tuple[str, str]] = {
-    ("zatca_sa", "tax_invoice"): ("فاتورة ضريبية", "Tax Invoice"),
-    ("zatca_sa", "simplified_tax_invoice"): ("فاتورة ضريبية مبسطة", "Simplified Tax Invoice"),
-    ("zatca_sa", "credit_note"): ("إشعار دائن ضريبي", "Tax Credit Note"),
-    ("zatca_sa", "debit_note"): ("إشعار مدين ضريبي", "Tax Debit Note"),
-    ("neutral", "credit_note"): ("إشعار دائن", "Credit Note"),
-    ("neutral", "debit_note"): ("إشعار مدين", "Debit Note"),
+    tuple(key.split(".", 1)): pair  # type: ignore[misc]
+    for key, pair in document_label_catalogue.labels("invoice_titles").items()
 }
+_FALLBACK_LABELS = document_label_catalogue.labels("invoice_fallbacks")
 
-_VAT_CATEGORY_LABELS: dict[str, tuple[str, str]] = {
-    "S": ("خاضع للضريبة الأساسية (S)", "Standard Rate (S)"),
-    "Z": ("خاضع لنسبة الصفر (Z)", "Zero-rated (Z)"),
-    "E": ("معفى من الضريبة (E)", "Exempt (E)"),
-    "O": ("خارج نطاق الضريبة (O)", "Out of Scope (O)"),
-}
+_VAT_CATEGORY_LABELS: dict[str, tuple[str, str]] = document_label_catalogue.labels("vat_categories")
 
 # Supplier country values and the currency that make an invoice a UAE one (ERP-016 round 6).
 # Compared after ``_country_key``: Unicode format characters (such as an invisible RTL mark),
@@ -668,10 +632,13 @@ def _render_party_card(
     title_en: str,
     party: Mapping[str, Any] | None,
     *,
-    fallback_none_ar: str = "عميل نقدي / غير محدد",
-    fallback_none_en: str = "Walk-in / Unspecified",
+    fallback_none_ar: str | None = None,
+    fallback_none_en: str | None = None,
 ) -> str:
     if not isinstance(party, Mapping) or not party:
+        default_ar, default_en = _FALLBACK_LABELS["party_unspecified"]
+        fallback_none_ar = default_ar if fallback_none_ar is None else fallback_none_ar
+        fallback_none_en = default_en if fallback_none_en is None else fallback_none_en
         return (
             '<div class="party-card">'
             f'<div class="card-header"><span class="bi-ar">{_esc(title_ar)}</span>'
@@ -818,7 +785,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
         amendment_reason = validated.get("amendment_reason")
         totals_dict = dict(validated["totals"])
 
-    title_ar, title_en = _DOC_TITLES.get((mode, tx_type), ("فاتورة", "Invoice"))
+    title_ar, title_en = _DOC_TITLES.get((mode, tx_type), _FALLBACK_LABELS["invoice_title"])
     if mode == "zatca_sa":
         badge_key = "standard_badge" if invoice_type == "standard" else "simplified_badge"
     else:

@@ -251,6 +251,28 @@ class EveryReadTests(Case):
                     self.assertFalse(Path(self.db + ".failed").exists())
                     s.close()
 
+    def test_a_missing_checkpoint_row_stops_the_file(self) -> None:
+        """As in step 4: else `key_dependents` answers 0 for the active key, two calls raise `TypeError` and step 7
+        passes. Every read call and step 7, also under `key_missing` where a call answers there."""
+        steps = dict(CALLS, step7=(lambda s: self.assertIs(s._step7("serving"), True), False))
+        for name, (call, counts) in steps.items():
+            for keys in (None, FakeKeys(unloadable=("k1",))) if counts else (None,):
+                with self.subTest(call=name, key_missing=keys is not None):
+                    self.clear()
+                    s = self.start(store=FakeAuditStore())
+                    self.fill_file(s, 2)
+                    if keys is not None:
+                        s.close()
+                        s = self.start(keys, store=FakeAuditStore())
+                        self.assertEqual(s.state, "key_missing")
+                    self.raw().execute("DELETE FROM checkpoint")
+                    if name == "step7":
+                        call(s)
+                    else:
+                        self.assertRaises(SpoolNotServing, call, s)
+                    self.assert_failed_closed(s, f"{name}:checkpoint_missing")
+                    s.close()
+
     def test_after_close_nothing_is_stopped(self) -> None:
         """`close()` during the read: a marker written now would stop the next owner. A closed `key_missing` file keeps
         that state, so the state alone does not tell."""
@@ -554,6 +576,40 @@ class FailClosedTests(Case):
                 s._marker_tried_at = tried
                 self.assertEqual(s._marker_wait(), expected)
         s._ledger.unwritten_markers.clear()
+
+    def test_while_flushes_fail_the_retry_still_comes_5_seconds_after_the_last(self) -> None:
+        """Eldon's change 2 on #892: the backoff of a failing flush (up to 5 s) must not add to the 5 s of a marker,
+        which could make it about 10 s. The flusher's loop in this thread, on a clock that each wait moves on."""
+        s, clock, tried, waits = self.start(store=FakeAuditStore()), [100.0], [], []
+        suffix, real_open = ".wt_stopped.store_mismatch", stops.os.open
+
+        def open_(path, *args, **kw):
+            if str(path).endswith(suffix):
+                tried.append(clock[0])
+                raise OSError("read-only")
+            return real_open(path, *args, **kw)
+
+        def wait(delay: float, failing: bool) -> bool:
+            waits.append(delay)
+            clock[0] += delay + 1e-9
+            return clock[0] < 117.0 and len(waits) < 1000
+
+        def flush() -> int:
+            raise SpoolError("tx9: disk I/O error")
+
+        with mock.patch.object(stops, "_monotonic", lambda: clock[0]), mock.patch.object(stops.os, "open", open_):
+            s.stop_write_through("store_mismatch")
+            s._flusher_wait, s.flush_batch = wait, flush
+            s._write_due_aggregates = s._alert_undecided = lambda: None
+            s._run_flusher()
+        self.assertEqual(s.state, "serving")
+        self.assertEqual([p[0] for p in s.pages].count("buffer_flush_failing"), 1)
+        self.assertEqual(len(tried), 4, tried)
+        for before, after in zip(tried, tried[1:]):
+            self.assertAlmostEqual(after - before, 5.0, places=6)
+        self.assertLessEqual(max(waits), 5.0)
+        s._ledger.unwritten_markers.clear()
+        s.close()
 
     def test_a_marker_that_cannot_be_written(self) -> None:
         """6.5: it returns not ready, pages once, and the retry writes it."""

@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Select, Spinner, Table, VisuallyHidden } from '../../ui';
-import { failureOf, type ListFailure } from '../../lib/liveData';
+import { failureOf, useCooldown, type ListFailure } from '../../lib/liveData';
 import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
@@ -103,7 +103,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const [listFailed, setListFailed] = useState<ListFailure | null>(null);
   const [listAttempt, setListAttempt] = useState(0);
   const [refreshed, setRefreshed] = useState(false);
-  const byRefresh = useRef(false); // the next answer follows a Refresh click
+  const byRefresh = useRef(false); // the next read follows a Refresh click
   const periodId = useId();
 
   useEffect(() => {
@@ -125,16 +125,19 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
     setRefreshed(false);
+    const asked = byRefresh.current; // this read follows a Refresh click
+    byRefresh.current = false;
     runReport(port, selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
       if (!live) return;
       setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code, retryAfter: a.retryAfter });
-      setRefreshed(a.ok && byRefresh.current);
-      byRefresh.current = false;
+      setRefreshed(a.ok && asked);
     });
     return () => { live = false; };
   }, [port, selected, period, periods, currency, attempt]);
 
-  const busy = (state.kind === 'loading' && periods.length > 0) || !selected;
+  // After a rate limit, Refresh waits out the Retry-After as the Retry button does.
+  const wait = useCooldown(state.kind === 'error' ? state.retryAfter : undefined);
+  const busy = (state.kind === 'loading' && periods.length > 0) || !selected || (state.kind === 'error' && wait > 0);
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
 
   const body = () => {

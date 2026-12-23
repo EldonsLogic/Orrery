@@ -2,11 +2,11 @@ import { CURRENCY, DAY, ID, isFigure, isGroupKey, isMatch, isObject, isOneOf, is
 import en from './messages/en.json';
 import type { ReportDefinition, ReportResult, ReportsPort, ResultRow } from './types';
 
-// UNVERIFIED paths: no route serves them yet (Q-895). Bodies are untrusted and checked whole: one bad part refuses all.
+// Served by services/operate/readroutes (OPR-046, contracts/report-routes.md), off in deployed environments (ADR-0126 item 15). Bodies are untrusted and checked whole: one bad part refuses all.
 export const REPORTS_PATH = '/v1/reports';
 export const RUN_PATH = '/v1/reports/run';
 
-const CODES = ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'];
+export const CODES = ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'];
 const DISPLAYS = ['table', 'kpi', 'line', 'bar', 'pie'] as const;
 
 const isLabels = (v: unknown) => isObject(v) && isText(v.ar) && isText(v.en);

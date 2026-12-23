@@ -146,6 +146,20 @@ describe('composer and empty state', () => {
       expect(out).not.toMatch(/>\s*Approve\s*</i);
     });
   }
+  it('on phones the greeting starts at the top, so the docked message box covers none of its buttons (WEB-062)', () => {
+    const phone = sheet.slice(sheet.indexOf('@media (max-width: 47.9375rem) {'));
+    expect(phone).toMatch(/\.empty \{[^}]*margin-block: 0 auto/);
+  });
+  it('lets go of the message box on a short screen or at 200% zoom, and keeps a focused prompt clear of it', () => {
+    expect(sheet).toMatch(/@media \(max-height: 30rem\), \(max-width: 47\.9375rem\) and \(max-height: 36rem\) \{\s*\.dock \{\s*position: relative/);
+    expect(sheet).toMatch(/\.prompt \{[^}]*scroll-margin-block-end:/);
+  });
+  for (const l of ['en', 'ar'] as const) {
+    it(`an empty message box follows the page's direction, so its hint starts where the text will (${l})`, () => {
+      const out = render(l, <Composer mode="ask" running={false} onMode={() => {}} onSend={() => true} onCancel={() => {}} />);
+      expect(/<textarea[^>]*>/.exec(out)?.[0]).not.toContain('dir=');
+    });
+  }
   it('keeps every size on the foundation roles (no px in the stylesheet)', () => {
     expect(sheet).not.toMatch(/\d+px/);
   });
@@ -189,6 +203,13 @@ describe('customer-facing words (round 2)', () => {
     expect(parseChatEvent({ type: 'confirm_required', confirmId: 'k', tool: 't.u', risk: 'R2', changes: [], record: { entity: 'x', id: '../y' } })).toBeNull();
     expect(parseChatEvent({ type: 'approval_pending', approvalId: 'a', tool: 't.u', risk: 'R3', record: { entity: 'sales_order', id: 'SO-1' } })).toMatchObject({ record: { id: 'SO-1' } });
     expect(parseChatEvent({ type: 'confirm_required', confirmId: 'k', tool: 't.u', risk: 'R2', changes: [{ field: 'Bad Field', label: 'x', before: '', after: '' }] })).toBeNull();
+  });
+  it('fades the mode names rather than the whole group while a reply runs, so a focused radio keeps its ring', () => {
+    const busy = render('en', <Composer mode="ask" running onMode={() => {}} onSend={() => true} onCancel={() => {}} />);
+    expect(busy).toMatch(/type="radio"[^>]*\/><span>/);
+    expect(sheet).toMatch(/\.modes\[aria-disabled='true'\] \.modeOption > span \{\s*opacity: 0\.6;\s*\}/);
+    // Opacity on the group or on the option would fade the outline with it (WCAG 1.4.11 asks 3:1).
+    expect(sheet).not.toMatch(/\.(modes|modeOption)[^\s{]* \{[^}]*opacity/);
   });
   it('picks the mode with a segmented radiogroup, one 2px focus ring on the field', () => {
     const out = render('en', <Composer mode="act" running={false} onMode={() => {}} onSend={() => true} onCancel={() => {}} />);

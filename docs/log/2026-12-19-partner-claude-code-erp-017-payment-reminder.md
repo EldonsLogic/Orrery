@@ -49,3 +49,7 @@ Claude Sonnet 5.5 (implementation sub-agent, no sub-agents of its own), after th
 For the sending slice: `amount` and `currency` of a reminder must come from the same posted-ledger open balance. Its currency may not be the invoice's.
 
 Results: the two ERP-017 test files, 67 tests, OK. In a scratch copy, 12 broken guards were each caught by the new or widened tests; the unchanged control passed. Not run: the other files on the CI line, the full suite.
+
+## Line-by-line fix (2026-12-23, coordinator 215, Claude Code)
+Eldon's line-by-line review at 6484aca2 (11 items): only item 3 asked for a change. The docstring now says the balance's currency "can differ from the invoice's currency", not "may not be". No behaviour change.
+- For the next ERP-017 slice (Eldon's late record on #885, item 9): `Layout.__post_init__` must refuse `dates` in another order than in `slots`, with a test per new layout that refuses the later date set before the earlier one.

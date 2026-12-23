@@ -12,8 +12,8 @@ The renderer cannot see the document and has no clock, so the caller must:
 - for a quote, pass as ``amount`` the grand total including tax, in the quote's ``currency``;
 - for a receipt, pass as ``amount`` the amount of the payment, in the payment's ``currency``;
 - for a reminder, pass the posted ledger's open amount of a submitted, not cancelled invoice,
-  never the invoice total, with ``currency`` taken from that same open balance (it may not be the
-  invoice's currency);
+  never the invoice total, with ``currency`` taken from that same open balance (it can differ
+  from the invoice's currency);
 - pass as ``quote_number``, ``receipt_number`` or ``invoice_number`` that document's own number,
   never other text;
 - refuse a ``payment_date`` in the future.

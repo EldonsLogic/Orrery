@@ -1403,3 +1403,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #883 at e600592b: main merged; Eldon accepted all but item 5 (how a row moves to a new version, and its undo). Our check found the same gap. Text written; commit, check at the new head and the question to Eldon are the next steps.
 - Not done: the new High CVEs in the engine image scan and the missing licence rows of the weekly licence run are not triaged.
 - Coordinator 215 hands over to 216; automatic restart stays paused.
+
+### Coordinator 216 (2026-12-23 ~19:17Z; Claude Opus 5.5, advisor Opus 5.5)
+- Partner answers carried from 215, verbatim: "B" on ADR-0139 (#898, local demo may use an outside AI on made-up data) = accepted as written; "2. B" = reorder levels off by default when the owner has no preference (#896, Eldon must agree). Both posted on the PRs by 215.
+- #883 head 82d9f372 (item 5 pushed by 215's background job). Settled 22 retired coordinator threads at the partner's request (admin threads kept).
+- Dispatched: #883 fix-check with RULES 42 (Claude Sonnet 5.5); #897 round 2 fix-check of eacb5991 (Claude Haiku 5.5, round-1 model); #901 round 1 (Claude Opus 5.5; author Claude Sonnet 5.6); #890 fix for the over-long operator id (builder Claude Opus 5.5, security task).
+- Coordinator model changed by the partner to Claude Opus 5.6 during the turn; no advisor from here on.
+- #897 round 2 at 6e40413d: Claude Haiku 5.5, all nine round-1 findings fixed, APPROVE posted. One Low open (the fix log says "Decisions: None" but records one).

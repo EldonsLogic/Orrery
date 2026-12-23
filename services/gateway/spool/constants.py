@@ -16,6 +16,9 @@ FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
+# (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
+CORRUPT_MARKER_SUFFIX = ".corrupt"
+OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5
@@ -101,6 +104,10 @@ FLUSH_INTERVAL_SECONDS = 0.2
 FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
+
+# Section 6.4: the defaults, and here also the most a caller may ask for.
+READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2
+FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
 
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")

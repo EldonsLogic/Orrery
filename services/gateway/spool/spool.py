@@ -1,12 +1,13 @@
-"""PLT-028 slices 1, 2a and 2b-1 to 2b-5: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
+"""PLT-028 slices 1, 2a and 2b-1 to 2b-6b: one spool file (docs/specs/gateway-audit-spool.md revision 2.3).
 
 Built here: start (section 1 version check and pragmas; 4.4 steps 1 to 4 and 6), the first key of a fresh file,
 TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice 2b-1 adds admission W, T, G, K
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
-(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`). Not built: TX5, TX10, the late file and a real
-store. This module is not wired into the edge gateway; the PLT-024 in-memory audit sink is unchanged.
+(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls
+(`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge gateway; the
+PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -21,9 +22,9 @@ import urllib.parse
 import uuid
 
 from .constants import (
-    CHAIN_ZERO, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES, KEY_ID_MAX_BYTES,
-    LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
-    PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
+    KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
 )
@@ -42,10 +43,11 @@ from .errors import (
     SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error,
 )
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
+from .reads import ReadCalls
 from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
 from .stops import WriteStops
-from .store import AuditStore, StoreComparison, read_snapshot
+from .store import AuditStore, StoreComparison
 from .writes import SliceTwoWrites
 
 
@@ -65,7 +67,7 @@ def _present(path: str) -> bool:
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                SliceTwoWrites):
+                ReadCalls, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -88,6 +90,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
+        self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
@@ -186,12 +189,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._lock_fd = fd
 
     def _open(self) -> None:
-        marker = self.path + FAILED_MARKER_SUFFIX
-        if _present(marker):
+        if _present(self.path + CORRUPT_MARKER_SUFFIX):  # first; `quick_check` may find nothing
+            self._stop_writer(STATE_CORRUPT, "corrupt_marker_present")
+            return
+        if _present(self.path + FAILED_MARKER_SUFFIX):
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
         self._read_stop_markers()
-        if self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME)):
+        if self._late_file_present():
             # The late file is slice 2; its presence means the last run failed closed (4.4 step 2, 7.4).
             self._fail_closed("late_file_present")
             return
@@ -228,6 +233,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
         except _Fail as exc:
             self._stop_writer(STATE_CORRUPT, str(exc))
+
+    def _late_file_present(self) -> bool:
+        return self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME))
 
     @staticmethod
     def _set_pragmas(conn: sqlite3.Connection) -> None:
@@ -278,7 +286,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         if owner is None or owner[2] != SCHEMA_VERSION:
             self._stop_writer(STATE_CORRUPT, "schema_version")
         elif owner[0] != self.instance_id or owner[1] != self.stream:
-            self._stop_writer(STATE_CORRUPT, "owner_instance_or_stream")
+            self._stop_writer(STATE_CORRUPT, OWNER_DIFFERS)
 
     def _tx0(self) -> None:
         conn = self._conn
@@ -327,11 +335,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _start_failed(self, step: str, exc: Exception) -> None:
         """7.3: CORRUPT or NOTADB makes the file corrupt; any other error is a local-volume failure (#789 L17)."""
-        name = getattr(exc, "sqlite_errorname", "") or type(exc).__name__
         if is_corrupt(exc):
-            self._stop_writer(STATE_CORRUPT, f"{step}:{name}")
+            self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
         else:
-            self._fail_closed(f"{step}:{name}")
+            self._fail_closed(f"{step}:{_classify(exc)}")
 
     def _step6(self) -> None:
         for audit_id in self._open_ids:  # in seq order
@@ -613,18 +620,6 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
-
-    def local_snapshot(self):
-        """6.2, on the writer connection (the read connection is slice 2)."""
-        with self._writer_lock:
-            if self.state != STATE_SERVING or self._conn is None:  # 4.7 assumes step 4 passed (L4)
-                raise SpoolNotServing(self.state)
-            conn = self._conn
-            conn.execute("BEGIN")
-            try:
-                return read_snapshot(conn)
-            finally:
-                conn.execute("ROLLBACK")
 
     def close(self) -> None:
         """Flush what is buffered for at most 30 s, then close. Records left over are paged and counted as dropped:

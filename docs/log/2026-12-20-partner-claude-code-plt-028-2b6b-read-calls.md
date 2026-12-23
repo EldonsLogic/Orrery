@@ -45,3 +45,9 @@ Changes requested: one Medium to fix here (M1) and three Low. M2 (a read deletes
 - L3: a file that is `corrupt` only because it names another instance or stream gets no marker from `fail_closed`: the call pages and raises.
 - README condition 18 and Q-926 (6) say so.
 - Files also touched: services/gateway/spool/buffer.py, services/gateway/tests/test_plt_028_audit_spool_slice2b2.py and test_plt_028_audit_spool_slice2b3.py.
+
+## Merge of #890 (2026-12-23)
+Coordinator 217, Claude Opus 5.6. No behaviour of this PR changes.
+- Three commits, so that the merge is git's automatic result: one before it takes #890's text where both PRs changed the same lines, one after it puts this PR's wording back (README 17, Q-614).
+- `buffer.py` imports `RECORD_UNITS` (used by #890's code) and no longer `MARKER_RETRY_SECONDS` (this PR moved its use to `stops.py`).
+- README 17 now says that Q-925 is settled (option (a), slice 2b-6c). Q-614: the sentence about Q-910 is marked as not yet agreed by Eldon.

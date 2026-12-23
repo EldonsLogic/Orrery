@@ -18,6 +18,7 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   root = null;
+  vi.useRealTimers();
 });
 
 for (const locale of ['en', 'ar'] as const) {
@@ -66,12 +67,12 @@ async function mount(port: ReturnType<typeof fakePort>, locale: 'en' | 'ar' = 'e
 function slowPort() {
   const port = fakePort(['owner']);
   const real = port.run.bind(port);
-  const pending: Array<{ params: ReportParams; done: () => Promise<void> }> = [];
+  const pending: Array<{ params: ReportParams; done: (answer?: RunAnswer) => Promise<void> }> = [];
   let hold = false;
   port.run = (id, params) => {
     if (!hold) return real(id, params);
     return new Promise<RunAnswer>((resolve) => {
-      pending.push({ params, done: async () => resolve(await real(id, params)) });
+      pending.push({ params, done: async (answer) => resolve(answer ?? (await real(id, params))) });
     });
   };
   return { port, pending, slow: () => { hold = true; } };
@@ -103,18 +104,58 @@ it('a second click while a run is in flight is ignored', async () => {
   expect(pending.length).toBe(1);
 });
 
-it('an answer for an earlier choice does not replace a newer one', async () => {
-  const { port, pending, slow } = slowPort();
-  const { button, host: h } = await mount(port);
-  slow();
-  await act(async () => button.click()); // run A: period 1
+/** The select is controlled by React, so the value goes through the native setter. */
+async function pickOtherPeriod(h: HTMLElement) {
   const select = h.querySelector('select')!;
   const other = [...select.options].find((o) => o.value !== select.value)!.value;
   await act(async () => {
     const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
     set.call(select, other);
     select.dispatchEvent(new Event('change', { bubbles: true }));
-  }); // run B: period 2
+  });
+}
+
+async function pickOtherReport(h: HTMLElement) {
+  const other = [...h.querySelectorAll<HTMLButtonElement>('nav button')].find((b) => b.getAttribute('aria-current') !== 'true')!;
+  await act(async () => other.click());
+}
+
+for (const [what, pick] of [['period', pickOtherPeriod], ['report', pickOtherReport]] as const) {
+  it(`a ${what} picked during a refresh is a first load, not a refresh`, async () => {
+    const { port, pending, slow } = slowPort();
+    const { button, host: h } = await mount(port);
+    slow();
+    await act(async () => button.click());
+    await pick(h);
+    expect(pending.length).toBe(2);
+    await act(async () => { await pending[1]!.done(); });
+    expect([...h.querySelectorAll('[role="status"]')].map((n) => n.textContent)).not.toContain(reportMessages.en.state.refreshed);
+  });
+}
+
+it('waits out a rate limit before it reads again', async () => {
+  const { port, pending, slow } = slowPort();
+  const { button, host: h } = await mount(port);
+  slow();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  await act(async () => button.click());
+  await act(async () => { await pending[0]!.done({ ok: false, code: 'rate_limited', retryAfter: 5 }); });
+  expect(h.textContent).toContain(reportMessages.en.errors.rate_limited);
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => button.click());
+  expect(pending.length).toBe(1);
+  await act(async () => { vi.advanceTimersByTime(5000); });
+  expect(button.getAttribute('aria-disabled')).toBe('false');
+  await act(async () => button.click());
+  expect(pending.length).toBe(2);
+});
+
+it('an answer for an earlier choice does not replace a newer one', async () => {
+  const { port, pending, slow } = slowPort();
+  const { button, host: h } = await mount(port);
+  slow();
+  await act(async () => button.click()); // run A: period 1
+  await pickOtherPeriod(h); // run B: period 2
   expect(pending.length).toBe(2);
   await act(async () => { await pending[1]!.done(); });
   const newer = h.textContent;

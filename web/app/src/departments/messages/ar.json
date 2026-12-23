@@ -26,6 +26,7 @@
     "purchasing": { "spend": "إنفاق المشتريات", "open_orders": "أوامر الشراء المفتوحة" },
     "inventory": { "stock_value": "قيمة المخزون", "low_stock_items": "أصناف توشك على النفاد" }
   },
+  "controls": { "refresh": "تحديث الأرقام" },
   "attention": {
     "empty": "لا شيء يحتاج إلى انتباه الآن.",
     "open": "افتح القائمة",
@@ -71,7 +72,7 @@
     },
     "states": { "draft": "مسودة", "pending_approval": "بانتظار الموافقة", "approved": "معتمد", "delivered": "تم التسليم", "in_transit": "قيد النقل", "ordered": "تم الطلب", "paid": "مدفوع" }
   },
-  "state": { "loading": "جارٍ تحميل القسم", "retry": "حاول مرة أخرى", "retryWait": "يمكنك المحاولة مرة أخرى بعد {n, plural, one {ثانية واحدة} two {ثانيتين} few {# ثوانٍ} other {# ثانية}}.", "retryIn": "حاول مرة أخرى بعد {n, plural, one {ثانية واحدة} two {ثانيتين} few {# ثوانٍ} other {# ثانية}}", "unknownLabel": "رقم بلا اسم", "unknownKind": "سجل", "unknownState": "حالة غير معروفة" },
+  "state": { "refreshed": "تم تحديث الأرقام", "loading": "جارٍ تحميل القسم", "retry": "حاول مرة أخرى", "retryWait": "يمكنك المحاولة مرة أخرى بعد {n, plural, one {ثانية واحدة} two {ثانيتين} few {# ثوانٍ} other {# ثانية}}.", "retryIn": "حاول مرة أخرى بعد {n, plural, one {ثانية واحدة} two {ثانيتين} few {# ثوانٍ} other {# ثانية}}", "unknownLabel": "رقم بلا اسم", "unknownKind": "سجل", "unknownState": "حالة غير معروفة" },
   "empty": "لا يتوفر أي قسم لدورك.",
   "listError": "تعذّر تحميل قائمة الأقسام. تحقق من اتصالك وحاول مرة أخرى.",
   "errors": {

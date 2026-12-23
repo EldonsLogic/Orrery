@@ -151,3 +151,25 @@ describe('SEC-009: wait text uses the plural form of the count', () => {
     expect(wait('ar', 11)).toBe(pre + '11 ثانية.');
   });
 });
+
+describe('direction of the message box (WEB-062)', () => {
+  it('takes the direction of what is typed, and the page direction again once it is empty', () => {
+    media();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <NextIntlClientProvider locale="ar" messages={messages.ar}>
+          <ChatScreen port={createFakePort(() => [])} roles={[]} />
+        </NextIntlClientProvider>,
+      ),
+    );
+    const area = host.querySelector('textarea')!;
+    expect(area.hasAttribute('dir')).toBe(false);
+    act(() => type(area, 'Dubai'));
+    expect(area.getAttribute('dir')).toBe('auto');
+    act(() => type(area, ''));
+    expect(area.hasAttribute('dir')).toBe(false);
+  });
+});

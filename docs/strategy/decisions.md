@@ -41,7 +41,7 @@ Newest at the bottom. Format: date, decision, why, alternatives rejected, impact
 ## 2026-11-04: Phase 2 recommendations (all PROPOSED until the founder approves; details in docs/strategy/01-09)
 - **D-P2-1 Seed:** Frappe Framework (MIT) + ERPNext core (GPL-3) as rigid engine, SaaS-only and undistributed; proprietary AI layer, Blueprint compiler and Arabic-first UI outside the engine behind an adapter. ERPGulf MIT app for ZATCA; not lavaloon (AGPL). HRMS only as skeleton. **Why:** avoids writing a ledger from scratch; reversible via the adapter. **Rejected:** own engine (agent's #1; slower, accounting risk), Odoo CE, Open Mercato, Twenty, NocoBase. Gated by a 2-week spike. See 04.
 - **D-P2-2 Launch country:** KSA first for customers; UAE second (July 2027 wave). Entity setup pending counsel. Flip if Pilot A is UAE. See 02.
-- **D-P2-3 Niche:** trading and distribution firms, 10-100 staff (hypothesis; kill criteria after 25 interviews). See 02.
+- **D-P2-3 Niche:** trading and distribution firms, 10-100 staff (hypothesis; kill criteria after 25 interviews). See 02. (Staff band replaced 2026-12-21, see below.)
 - **D-P2-4 AI-native definition:** conversation compiles to a typed Blueprint; configuration not code; every change is an approved, simulated, reversible diff; scoped agents; evals as an asset. See 03.
 - **D-P2-5 Moat:** compounding library + regulatory freshness + corpus, with the engine replaceable. Honest: no moat at zero clients. See 03.
 - **D-P2-6 Hosting:** isolated tenant on shared in-country infra; reject VPS per client; hybrid and dedicated later. Data export and anonymised-blueprint reuse clause in contracts. See 05.
@@ -62,3 +62,8 @@ Newest at the bottom. Format: date, decision, why, alternatives rejected, impact
 
 ## Update 2026-11-07 (founder, ADR-0024)
 The launch order in this file (KSA first, UAE second, Egypt third) is superseded: phase 1 operates in KSA, UAE, Egypt and Qatar with no fixed order, because the founder's first leads are in Qatar and the founders also want Egypt in phase 1. The niche (trading and distribution) stays a lead hypothesis and the first template, not a restriction: later templates follow the leads. Qatar and Egypt facts are research needed.
+
+## 2026-12-21: Target company size is 10 to 200 staff
+- **Decision (Eldon):** we build for and sell to owner-led companies of 10 to 200 staff. This replaces the 10-100 band in D-P2-3; the first niche (trading and distribution) stays.
+- **Why:** it matches the investor material (Eldon, 2026-12-02) and the band the market sizing already counts (docs/research/02-market-and-customer.md section 1.3). After the company counts were checked against published sources (same file, update of 2026-12-21), the estimate for Saudi Arabia and the UAE moves from ~167,000 to ~161,000.
+- **Open:** no interview has covered a company of 101 to 200 staff, and rules that start above 100 staff have not been checked. Earlier reviews, logs and interview records keep the band they used.

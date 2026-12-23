@@ -8,7 +8,7 @@ Rules that apply: [interview-protocol-v0](../product/interview-protocol-v0.md) s
 
 ## 1. Goal of the two calls
 Learn four things per lead, from what they do and have paid, not from opinions:
-1. Niche fit: do they look like the trading and distribution ICP (10-100 staff, owner-led, spreadsheets or a limiting system)?
+1. Niche fit: do they look like the trading and distribution ICP (10-200 staff, owner-led, spreadsheets or a limiting system)?
 2. Template: which Blueprint template would they need first?
 3. Price signal: what do they pay today and what range feels fair?
 4. What a first Qatar pilot would require: decision maker, accountant role, data they can share, hosting and language worries.
@@ -21,7 +21,7 @@ Per [ADR-0024](../decisions/ADR-0024-four-phase-1-markets.md) the founder's firs
 ## 3. Niche-fit hypotheses (all UNVERIFIED until a call says otherwise)
 | # | Hypothesis | Confirmed if the lead says | Weakens if |
 |---|---|---|---|
-| H1 | Owner-led firm with 10-100 staff | Headcount in that band; owner approves purchases | Group of companies, or under 10 staff |
+| H1 | Owner-led firm with 10-200 staff | Headcount in that band; owner approves purchases | Group of companies, or under 10 staff |
 | H2 | Trading or distribution: buys, stocks, sells, invoices on credit | Describes stock, price lists, customer credit, supplier payments | Services, contracting, manufacturing or retail-only |
 | H3 | Pain with current tools (spreadsheets, WhatsApp, basic accounting, or a limiting ERP) | A concrete last incident with time or cost | "It works fine" |
 | H4 | Would pay to fix it, as a paid pilot | Names what they pay now, or a range | Expects free forever |

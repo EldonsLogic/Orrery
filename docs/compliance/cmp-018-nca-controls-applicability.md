@@ -15,7 +15,7 @@ Labels: **READ** (official NCA file read 2026-12-16; English unless marked Arabi
 | We have a Saudi private entity of that size and NCA notifies it | NCNICC binds that entity | us |
 | We sell to one government body or CNI owner, operator or host | CCC provider controls **and** ECC bind us, even from outside the Kingdom | us |
 
-Recommendation (ours, for the founders): do not sell to Saudi government or CNI customers until a separate ECC and CCC readiness decision; build the v1 baseline so it can meet the NCNICC small-and-medium set, which is what our 10-100 staff customers may be held to.
+Recommendation (ours, for the founders): do not sell to Saudi government or CNI customers until a separate ECC and CCC readiness decision; build the v1 baseline so it can meet the NCNICC small-and-medium set, which is what our 10-200 staff customers may be held to.
 
 ## 2. Documents and scope
 

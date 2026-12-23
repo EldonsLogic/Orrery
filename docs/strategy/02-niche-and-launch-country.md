@@ -5,7 +5,7 @@ Date: 2026-11-04. Status: RECOMMENDATION. The founder said launch country can wa
 ## Launch country: KSA first for customers
 Reasons (evidence in research files):
 - **Demand is forced and dated.** ZATCA Phase 2 now reaches essentially all VAT-registered firms; Wave 25 (SAR 187,500 threshold, integration by 2027-02-01) pulls small firms in (03-regulations; 02-market §1.5, SECONDARY).
-- **Bigger target pool.** ~109k KSA vs ~58k UAE firms with 10-200 staff (ESTIMATE, 02 §1.3). The UAE count is the weaker number.
+- **Bigger target pool.** ~109k KSA vs ~51.5k UAE firms with 10-200 staff (ESTIMATE, 02, update of 2026-12-21). The UAE count is the weaker number.
 - **Arabic matters more.** Owners in KSA are more likely to want Arabic-first; our differentiator is weakest in English-first Dubai.
 - **ZATCA reuse exists** (ERPGulf MIT app, 04 §4.5). UAE has no open-source e-invoicing app and needs an accredited provider partner anyway.
 - **Investor fit.** Raed, Sanabil/500, STV, Shorooq are mostly Riyadh/Dubai; Raed led Wafeq (05-investors).
@@ -20,7 +20,7 @@ Recommended setup (pending lawyer): operate from a UAE entity, sell to KSA firms
 
 Flip triggers: Pilot A and 3 warm leads are UAE; ZATCA tooling cost exceeds the spike estimate; counsel says KSA presence is mandatory before first revenue.
 
-## Niche: trading and distribution firms, 10-100 staff (lead hypothesis)
+## Niche: trading and distribution firms, 10-200 staff (lead hypothesis)
 Profile: wholesale/import-export/distribution, 1-5 branches, credit sales, inventory, multi-currency purchases, VAT, WhatsApp-driven ordering.
 
 Why (02 §Five implications, all hypotheses until interviews):
@@ -37,10 +37,10 @@ Rejected for now: retail/F&B (Foodics, Rewaa, Qoyod, POS-first vendors), clinics
 ## Kill criteria (set before interviews)
 Drop or change the niche if, after 25 interviews: fewer than 8 describe a current ERP/compliance pain they would pay to fix; fewer than 5 would pay at SAR 2K+/month; or the accountant veto appears in more than half.
 
-## Making the venture math work (02-market §1.4 says SOM ~$1.8M ARR)
+## Making the venture math work (02-market §1.4 says SOM ~$1.8M ARR; ~$1.7M since the update of 2026-12-21)
 - Target ACV $10K+ (subscription SAR 2.5-3.5K/mo plus setup), not $4.8K.
 - Show the path to a second wave: GCC (UAE, then Bahrain/Oman/Kuwait), a payments or financing line, and ecosystem add-ons (landing pages, marketing tracking).
-- Investors will ask for a SOM above $10M ARR in 5 years; at ACV $10K that means ~1,000 customers, ~8% of the niche SAM (12.5k firms, ESTIMATE). Plausible only with channel partners.
+- Investors will ask for a SOM above $10M ARR in 5 years; at ACV $10K that means ~1,000 customers, ~8% of the niche SAM (12.5k firms, ESTIMATE; 12,075 since the update of 2026-12-21). Plausible only with channel partners.
 
 ## Update (2026-11-06)
 Egypt is a third operating market alongside KSA and UAE (founder requirement, ADR-0015). Launch order stays KSA, UAE, Egypt; this document's KSA-first analysis is unchanged and Egypt is research needed.

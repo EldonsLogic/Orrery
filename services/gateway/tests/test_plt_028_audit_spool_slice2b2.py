@@ -394,9 +394,9 @@ class PathRTests(Case):
             s = make(base.FakeKeys(unloadable=("k1",)))
             self.assertEqual(s.state, "key_missing")
             self.counted(s, "key_missing")
-            s.start_flusher()  # ends by itself
-            self.join(s._flusher)
+            s.start_flusher()
             s.close()
+            self.assertFalse(s._flusher.is_alive())  # it lived until then: a marker may still need its retry (6.5)
             s = make()
             s._fail_closed("test")
             if s.stream == "tenant":
@@ -652,6 +652,7 @@ def _child(directory: str, point: str) -> None:
     def hook(p: str) -> None:
         if p == point and armed:
             os.kill(os.getpid(), signal.SIGKILL)
+            signal.pause()  # the signal may reach another thread first: this one must not go on
 
     armed: list[int] = []
     with base.roomy_volume():

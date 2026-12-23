@@ -349,14 +349,20 @@ class EngineInvisible(unittest.TestCase):
                         render(lang)
 
     def test_a_source_changed_after_pinning_is_refused(self):
-        for lang in ("ar", "en"):
-            source = be._SOURCES[lang]
-            for part in ("subject", "html", "text", "logo"):
-                with mock.patch.dict(source, {part: source[part] + " "}):
-                    with self.assertRaisesRegex(be.EmailTemplateError,
-                                                "does not match its pinned hash",
-                                                msg=(lang, part)):
-                        render(lang)
+        cases = {"invoice_notice": (be._SOURCES, be.render_invoice_notice_email, PARAMS),
+                 "payment_reminder": (bd.PAYMENT_REMINDER.sources,
+                                      bd.render_payment_reminder_email, PARAMS),
+                 **{name: (template.sources, renderer, params)
+                    for name, (template, renderer, params) in DOCUMENTS.items()}}
+        for name, (sources, renderer, params) in cases.items():
+            for lang in ("ar", "en"):
+                source = sources[lang]
+                for part in ("subject", "html", "text", "logo"):
+                    with mock.patch.dict(source, {part: source[part] + " "}):
+                        with self.assertRaisesRegex(be.EmailTemplateError,
+                                                    "does not match its pinned hash",
+                                                    msg=(name, lang, part)):
+                            renderer(language=lang, params=params, branding=BRAND)
 
     def test_base64_logo_that_spells_an_engine_name_is_not_refused(self):
         logo = SanitizedLogo("data:image/png;base64,QUFBFrappeQUFB", "image/png", "0" * 64)

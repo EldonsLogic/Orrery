@@ -122,7 +122,12 @@ export function Pipeline({ allowed, rows }: { allowed: boolean; rows: readonly O
               className={styles.fit}
               caption={t('outcomes.title')}
               columns={[
-                { key: 'title', header: t('fields.opportunity'), rowHeader: true, wrap: true, render: (o: Opportunity) => <Link href={`/crm/opportunities/${o.id}/`} className={styles.link}><Data>{o.title}</Data></Link> },
+                { key: 'title', header: t('fields.opportunity'), rowHeader: true, wrap: true, render: (o: Opportunity) => (
+                  <>
+                    <Link href={`/crm/opportunities/${o.id}/`} className={styles.link}><Data>{o.title}</Data></Link>
+                    <span className={`${styles.muted} ${styles.phoneOnly}`}><Data>{o.customer}</Data></span>
+                  </>
+                ) },
                 { key: 'customer', header: t('fields.customer'), wrap: true, className: styles.secondary, render: (o: Opportunity) => <Data>{o.customer}</Data> },
                 { key: 'outcome', header: t('fields.outcome'), render: (o: Opportunity) => <Badge tone={kindOf(o) === 'won' ? 'success' : 'danger'}><Data>{label(crm.stages, o.stageId)}</Data></Badge> },
                 { key: 'reason', header: t('fields.lostReason'), className: styles.secondary, render: (o: Opportunity) => (o.lostReasonId ? <Data>{label(crm.lostReasons, o.lostReasonId)}</Data> : null) },

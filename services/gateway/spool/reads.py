@@ -22,8 +22,8 @@ from .constants import (
     WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS,
 )
 from .crypto import key_id_ok
-from .errors import EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
-from .recovery import _Fail, strict_text
+from .errors import EpochFenced, RecordRefused, SpoolError, SpoolNotServing, is_corrupt
+from .recovery import _Fail, _check_record_binding, strict_text
 from .store import read_snapshot
 
 _BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]

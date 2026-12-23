@@ -100,3 +100,10 @@ Review by claude-sonnet-5-6: two findings and text nits, no way past the approva
 - **Open.** A different-model read of this delta and the line-by-line human review.
 
 - **Dead link (line-by-line, 2026-12-24).** Any link in a library folder is refused (`FDR-020`): a link to a missing folder, a link to a file and a link loop are listed with the files, so the drafter skipped them and drafted; the six new cases failed first (claude-sonnet-5-6). `services/blueprint/tests` 4692 passed, gap analysis 173 passed. `factory/README.md` still says "linked folder".
+
+## Fix round 4, findings of the second read (2026-12-24)
+Fixed by claude-sonnet-5-6, tests first (26 drafting and promotion cases and the guard's 9 new forms failed before the change).
+- **Engine name (ADR-0016).** Refused (`FDR-003`, a plain reason, no hits) in the request and in the draft, except the manifest's `engineCompatibility`. `factory/README.md` says which spellings are caught and which are not.
+- **Promotion** reads the approval a second time directly before the move.
+- **`codegen` guard** also sees attributes and any string without spaces that names `codegen` (module names and paths). The CI step runs the same file.
+- **README.** "A link of any kind"; limits on withdrawing an approval and on staff sign-ins without a tenant (`FDR-005`).

@@ -94,6 +94,8 @@ READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
                C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
+ENGINE_NAMES = ("frappe", "erpnext")                # ADR-0016
+ENGINE_NAMED = "the text names the underlying engine, which customers must never see"
 
 
 class Refused(Exception):
@@ -172,6 +174,16 @@ def _deny(code: str, *texts: str) -> None:
     hits = rigid_hits(*texts)
     if hits:
         raise Refused(code, "route_to_human", hits=hits)
+
+
+def _no_engine(*texts: str) -> None:
+    """The engine is invisible (ADR-0016): its name may not reach a component's text, code or paths. Accents and other
+    combining marks are dropped and the words joined, so a space or any other separator inside the name still matches.
+    The refusal and its audit record do not repeat the name."""
+    for t in texts:
+        plain = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.category(c).startswith("M"))
+        if any(x in "".join(tokens(plain)) for x in ENGINE_NAMES):
+            raise Refused(RIGID, ENGINE_NAMED)
 
 
 def existing_names() -> set[str]:
@@ -257,6 +269,7 @@ def check_request(req) -> None:
     if any(personal_data(t) for t in text):
         raise Refused(PERSONAL, "personal_data_or_secret")
     cid, ref = req["component_id"], req["need"]["ref"]
+    _no_engine(*text, cid, ref)
     _deny(RIGID, *text, cid, ref)
     if policy.identifier_hits(cid) or policy.identifier_hits(ref):
         raise Refused(RIGID, "route_to_human", hits=policy.identifier_hits(cid) + policy.identifier_hits(ref))
@@ -304,6 +317,7 @@ def _json_fields(rel: str, content: str) -> None:
         doc = json.loads(content, object_pairs_hook=_no_duplicates)
     except (ValueError, RecursionError):
         raise Refused(MALFORMED, "json_file")
+    _no_engine(*_strings(doc))          # decoded, and before any hit that would quote a name from the file
     _deny(RIGID, *_strings(doc))        # decoded: escapes (\\u007b, Arabic as \\u0636...) cannot hide a word or a mark
     stack = [doc]
     while stack:
@@ -354,6 +368,9 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     if size > MAX_BYTES:
         raise Refused(MALFORMED, "too_big")
     _layout(out)
+    # the manifest's `engineCompatibility` names the engine adapter by contract; everything else may not
+    _no_engine(*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(c for _, c in out),
+               *(r for r, _ in out))
     if any(posixpath.splitext(r)[1].casefold() not in FILE_TYPES for r, _ in out):   # .py and .json only here
         raise Refused(MALFORMED, "file_type")
     if m.get("provides") != expected_provides(req):    # exactly the requested need: no extra artifact or capability

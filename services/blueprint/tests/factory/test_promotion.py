@@ -220,6 +220,24 @@ def test_promotion_refused_when_the_approval_no_longer_stands(made, tmp_path, ch
     no_approval(p, audit, made[1], reason, tmp_path)
 
 
+def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path):
+    _, review, promoter = made
+    audit, source = [], []
+
+    def sink(rec):
+        audit.append(rec)
+        if rec["status"] == "pending":
+            T.CR.forge(source[0], T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"),
+                       True)
+    p, _ = promoter(sink=sink)
+    source.append(p.source)
+    out = p.promote(review, LATER)
+    assert (out.status, out.code, out.reason) == ("refused", P.NO_APPROVAL, "status_rejected")
+    assert [(r["status"], r["code"], r["promoted"]) for r in audit] == [
+        ("pending", None, False), ("refused", P.NO_APPROVAL, False)]
+    assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
+
+
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
     monkeypatch.setattr(T.D, "covered_by", lambda need: ["field.visits"])
     p, audit = made[2]()

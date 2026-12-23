@@ -24,7 +24,9 @@ Order: platform staff check, read and verify the record, build the request from 
 | `FDR-018` | `record_changed_while_drafting` | Still valid, but another version than the one the model was asked about |
 | `FDR-019` | `library_covers_the_need` | Superseded: a component in `components/` or `services/blueprint/library/`, at any level, already provides the need. `hits` names it |
 | `FDR-020` | `record_malformed`, `record_unreadable`, `not_the_request_store` | The record or the store cannot be trusted or read |
-| `FDR-020` | `library_unreadable` | A library folder is missing, empty, not readable or holds a linked folder, or a file in it is broken |
+| `FDR-020` | `library_unreadable` | A library folder is missing, empty, not readable or holds a link of any kind, or a file in it is broken |
+
+`FDR-003` with the reason "the text names the underlying engine" (ADR-0016): the engine's name is in the request, or anywhere in the draft except the manifest's `engineCompatibility`. Caught: any letter case; spaces, hyphens, underscores, invisible characters or other separators inside the name; accents; full-width letters; the Cyrillic and Greek look-alikes of `component_request/text.py`. Not caught: digits for letters, other look-alikes (such as small capitals), Arabic spelling, a name escaped or computed inside Python code. An ordinary word (a cafe's drink) is refused too.
 
 Codes `FDR-001` to `FDR-015` (content, model, draft, sandbox and staff checks) are listed in `drafting.py` and explained in ADR-0065. Codes are stable: add at the end.
 
@@ -43,7 +45,9 @@ Only the BPL-016 pipeline approves: a verified human reviewer who is not the req
 - **Stricter than BPL-016.** An approved record can still be refused here: the word lists match its title or description (`FDR-003`, including ordinary words such as `user`, `role` or `price`), a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`). Also refused: a need name with a dot or of one character (`FDR-001`), and instruction-like text that BPL-016 misses, such as Arabic with vowel marks (`FDR-002`). Approval is final and the text cannot be edited, so that need goes to a human-built path.
 - **`codegen` is a second AI path that nothing calls.** Only its own tests import `codegen/generate.py` (checked 2026-12-23). It has its own gate (sealed store, approved record, decision for this draft) but lacks checks made here: platform staff, superseded, the second read of the record, that the decision names the record's need, and that the last history event is the same human's approval. It also accepts a subclass of the store. Add these before anything calls it.
 - The draft must provide exactly the approved need under the approved component id. Its version number, parameters, tests and code are the model's and are not compared with the approved manifest and spec; the reviewer at promotion does that.
-- **Promotion** reads the record again and refuses with `PRM-009` when the approval no longer stands or is not the one the draft names. It trusts the audit store for which files were drafted. It compares the reviewer only with the person who started the draft, not with the person who asked for the component or approved it.
+- **Promotion** reads the record again, before the `pending` audit record and directly before the move, and refuses with `PRM-009` when the approval no longer stands or is not the one the draft names. It trusts the audit store for which files were drafted. It compares the reviewer only with the person who started the draft, not with the person who asked for the component or approved it.
+- **An approval cannot be taken back and does not expire.** A withdraw step in BPL-016 is needed before any server uses this.
+- **A real staff sign-in cannot draft yet.** Real staff sign-ins carry no tenant today, so the fake model port refuses (`FDR-005`). It fails closed and needs an answer before wiring.
 - The host is trusted to wire the real store, key and principal. After the second read a small window remains until the move; the result is still an unreviewed sandbox draft.
 
 Tests (fake model port, real BPL-016 pipeline): `../tests/factory/test_drafting_approved_record.py`, `test_drafting.py`, `test_promotion.py`.

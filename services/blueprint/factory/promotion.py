@@ -228,6 +228,7 @@ class Promoter:
             self.audit(copy.deepcopy(dict(rec, outcome="pending", status="pending", promoted=False)))
             (tmp / "promotion.json").write_text(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                                                 encoding="utf-8")
+            self._check_approval(d, name)               # again: the audit write above can take long
             try:
                 os.rename(tmp, final)                   # one atomic move; fails on a non-empty target (POSIX)
             except OSError:

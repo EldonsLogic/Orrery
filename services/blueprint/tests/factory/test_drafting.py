@@ -4,6 +4,7 @@ BPL-016 would refuse edits that record as a writer who holds the seal key, so th
 Probes from the Fable review of PR 287 (H1 to H4, M1 to M4, L1, L4) are marked with their finding."""
 import copy
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -529,3 +530,51 @@ def test_ids_in_audit_are_only_copied_when_valid(env):                          
     assert out.code == D.INVALID and audit[0]["record_id"] is None and audit[0]["request_id"] is None and sent == []
     out = go(env()[0], req(component_id="<b>x</b>"))
     assert out.record["component_id"] is None and out.code == D.INVALID
+
+
+# ---- the engine stays invisible (ADR-0016) --------------------------------------------------------------------------
+ENGINE = ["frappe", "Stored as a Frappe DocType", "Runs on ERPNext", "ERP Next", "erp-next", "Fra ppe", "F r a p p e",
+          "Frap\u200bpe", "Frap\u00adpe", "Fr\u0430ppe", "\uff26\uff52\uff41\uff50\uff50\uff45", "Frapp\u00e9", "Fra\u0336ppe",
+          "frappe_like", "ERPNext15"]
+
+
+def engine_refused(out, tmp_path):
+    assert (out.status, out.code, out.reason) == ("refused", D.RIGID, D.ENGINE_NAMED), (out.code, out.reason)
+    assert out.record["hits"] == [] and empty(tmp_path)
+    assert not {"frappe", "erpnext"} & set(re.findall("[a-z]+", json.dumps(out.record).lower()))
+
+
+@pytest.mark.parametrize("name", ENGINE)
+def test_engine_name_in_the_request_is_refused_before_any_model_call(env, tmp_path, name):
+    drafter, _, sent, _ = env()
+    engine_refused(go(drafter, req(description=f"Checklist of field visits. {name}.")), tmp_path)
+    assert sent == []
+
+
+def _py(comment):
+    return [{"path": "visit.py", "content": f"# {comment}\n{CODE}"}, FILES[1]]
+
+
+def _screen(doc):
+    return FILES + [{"path": "screen.json", "content": doc}]
+
+
+@pytest.mark.parametrize("reply", [
+    draft_doc(lambda m: m["name"].update(en="Frappe visit list")),
+    draft_doc(lambda m: m.update(description="Stored as an ERPNext record.")),
+    draft_doc(files=_screen(json.dumps({"fields": [{"fieldname": "note", "label": "Frappe note", "fieldtype": "Data"}]}))),
+    draft_doc(files=_screen('{"title": "\\u0046rappe list"}')),
+    draft_doc(files=_screen(json.dumps({"title": "F\u200brappe list"}))),
+    draft_doc(files=_py("Stored as a Frappe DocType.")),
+    draft_doc(files=_py("Runs on ERP-Next")),
+    draft_doc(files=_py("Fra\u200bppe")),
+    draft_doc(files=_screen(json.dumps({"fields": [{"fieldname": "frappe_total", "fieldtype": "Currency"}]}))),
+], ids=["name", "description", "json-label", "json-escape", "json-zero-width", "comment", "comment-hyphen",
+        "comment-zero-width", "json-field-that-would-be-named-in-hits"])
+def test_engine_name_in_the_draft_is_refused(env, tmp_path, reply):
+    engine_refused(go(env(reply=reply)[0]), tmp_path)
+
+
+def test_engine_compatibility_may_name_the_engine(env):
+    reply = draft_doc(lambda m: m["engineCompatibility"].update(adapter="frappe"))
+    assert go(env(reply=reply)[0]).status == "drafted"

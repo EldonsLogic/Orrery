@@ -72,9 +72,33 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
     setStatus(nextStatus(await submitDecision(port, view, form)));
   };
 
+  // Plain words for the plan's code names: the plan's own label for a record, role or place, or ours for a module, an
+  // action or a test. A code we have no words for stays as it is, so nothing in the plan is hidden.
+  const planItems = view.sections.flatMap((s) => (s.id === 'summary' ? s.items : []));
+  const labelOf = (kind: string, id: string) => {
+    const it = planItems.find((x) => x.kind === kind && x.id === id);
+    return it ? loc(it.labels) : '';
+  };
+  const CODE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/;
+  const ours = (path: string, id: string) => (CODE.test(id) && t.has(`${path}.${id}`) ? t(`${path}.${id}`) : '');
+  const KIND: Record<string, string> = { entity: 'entity', approverRole: 'role', escalateToRole: 'role', roles: 'role', values: 'location' };
+  const plain = (key: string, v: string) => (KIND[key] ? labelOf(KIND[key], v) : ours(`value.${key}`, v)) || v;
+  const itemName = (it: { kind: string; id: string; labels: Loc }) => loc(it.labels) || (it.kind === 'component' ? ours('module', it.id) : '');
+  // the id is shown only where the name alone does not tell which item it is
+  const needsId = (it: { kind: string; id: string; labels: Loc }) => {
+    const name = itemName(it);
+    return !name || planItems.some((x) => x.kind === it.kind && x.id !== it.id && itemName(x) === name);
+  };
+  const condition = (c: Detail) => {
+    const [field, op, raw] = [String(c.field ?? ''), String(c.op ?? ''), String(c.value ?? '')];
+    const number = /^\d{1,15}(\.\d{1,6})?$/.test(raw) ? new Intl.NumberFormat('en', { maximumFractionDigits: 6 }).format(Number(raw)) : raw;
+    const value = field === 'discount_percent' ? `${number}%` : field === 'total_amount' && view.currency ? `${view.currency} ${number}` : number;
+    return <>{plain('field', field)} {plain('op', op)} <bdi dir="ltr">{value}</bdi></>;
+  };
+
   const detail = (d: Detail, key = 'd'): React.ReactNode => (
     <ul className={styles.detail} key={key}>
-      {Object.entries(d).map(([k, v]) => (
+      {Object.entries(d).filter(([k, v]) => k !== 'order' && v !== null && !(Array.isArray(v) && v.length === 0)).map(([k, v]) => (
         <li key={k}>
           {t.has(`detail.${k}`) ? <span className={styles.muted}>{t(`detail.${k}`)}: </span> : null}
           {detailValue(v, k)}
@@ -85,13 +109,16 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
   const detailValue = (v: Detail[string], k: string): React.ReactNode => {
     if (typeof v === 'boolean') return t(v ? 'ui.yes' : 'ui.no');
     if (v === null) return null;
+    if (k === 'conditions' && Array.isArray(v)) {
+      return <ul className={styles.detail}>{v.map((x, i) => <li key={i}>{typeof x === 'object' && x !== null ? condition(x as Detail) : String(x)}</li>)}</ul>;
+    }
     if (Array.isArray(v)) {
       return v.every((x) => typeof x !== 'object' && x !== null)
-        ? <bdi>{new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(v.map(String))}</bdi>
+        ? <bdi>{new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(v.map((x) => plain(k, String(x))))}</bdi>
         : v.map((x, i) => (typeof x === 'object' && x !== null ? detail(x as Detail, `${k}${i}`) : <bdi key={`${k}${i}`}>{String(x)}</bdi>));
     }
     if (typeof v === 'object') return detail(v as Detail, k);
-    return <bdi>{String(v)}</bdi>;
+    return <bdi>{plain(k, String(v))}</bdi>;
   };
 
   const summary = (s: SummarySection) => (
@@ -136,8 +163,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, stepUp, app
           <li key={`${it.kind}:${it.id}`}>
             <article className={styles.item}>
               <h3>
-                <bdi className={styles.name}>{loc(it.labels)}</bdi> <span className={styles.muted}>({say(it.kindKey)})</span>
-                <span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi>
+                {itemName(it) ? <><bdi className={styles.name}>{itemName(it)}</bdi> </> : null}<span className={styles.muted}>({say(it.kindKey)})</span>
+                {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
               </h3>
               {it.details ? detail(it.details) : null}
             </article>

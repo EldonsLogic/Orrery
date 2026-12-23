@@ -30,11 +30,11 @@ def test_a_line_shows_the_owners_words_and_the_rest_is_assumed(host):  # noqa: F
     got = rows(host)
     for qid, _values, quote in FACTS:
         assert (got[qid]["status"], got[qid]["quote"]) == ("said", quote)
-    assert got["q_sales_order_threshold"]["value"]["en"] == "75,000"
+    assert got["q_sales_order_threshold"]["value"]["en"] == "AED 75,000"
     assert got["q_country"]["value"] == {"en": "United Arab Emirates", "ar": "الإمارات العربية المتحدة"}
-    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "100,000", "ar": "100,000"}}
+    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "AED 100,000", "ar": "AED 100,000"}}
     assert got["q_cr_number"] == {"id": "q_cr_number", "status": "missing", "value": None}
-    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] is None  # the country decides
+    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] == {"en": "AED", "ar": "AED"}  # the country decides
     assert "q_vat_filing" not in got  # not registered for VAT: the plan has no such line
 
 
@@ -53,7 +53,7 @@ def test_a_correction_after_the_draft_turns_an_assumed_line_into_the_owners_word
     say(host, words)
     say(host, "yes")
     row = rows(host)["q_po_threshold"]
-    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "20,000", words)
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "AED 20,000", words)
 
 
 def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811

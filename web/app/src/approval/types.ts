@@ -43,6 +43,8 @@ export type ReviewModel = {
   schema: string; titleKey: string; introKey: string; tenantId: string; blueprintId: string; revision: number;
   blueprintDigest: string; quoteDigest: string; buildStateKey: string; state: { value: string; labelKey: string };
   sections: ReadonlyArray<Section>; confirmations: ReadonlyArray<LabelRef>; decisions: ReadonlyArray<DecisionOption>;
+  /** The company's currency, for the limits in the plan; from the host's code, absent when it does not know one. */
+  currency?: string | null;
   canDecide: boolean; blockers: ReadonlyArray<{ key: string; labelKey: string }>; noteLimit: number;
   stepUpNoticeKey: string; evidenceNoticeKey: string; commitNoticeKey: string;
   /** WEB-052: set when the Blueprint build state refused going live (BPL-074, BS-018); `items` are validated identifiers, never content. */

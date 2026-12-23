@@ -5,7 +5,7 @@ plan does not hold: an answer the plan does not show is marked for a person. Rea
 are not touched. Pure code: no model call, no network."""
 from __future__ import annotations
 
-from .talk import _show, _unsendable
+from .talk import MONEY, PERCENT, _show, _unsendable
 
 # said: from the owner's words. assumed: a usual setting, to be confirmed. held: the owner said something the plan does
 # not hold, so a person must act. missing: nobody has given it and there is no usual setting.
@@ -84,8 +84,6 @@ READ = {
     "q_hijri_display": lambda bp: bp["compliance"]["hijriDisplay"]["enabled"],
 }
 VAT_ONLY = ("q_prices_include_vat", "q_vat_number", "q_vat_filing")  # no such line for a company not registered for VAT
-MONEY = ("q_sales_order_threshold", "q_po_threshold")
-PERCENT = ("q_discount_threshold",)
 
 
 def _text(q, value, bp: dict):

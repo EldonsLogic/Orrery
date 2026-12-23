@@ -2368,7 +2368,8 @@
       "timeoutHours": "Hours to answer",
       "escalateToRole": "If no answer, passes to",
       "confirm": "Asks the user before each action",
-      "transitions": "Steps it may take"
+      "transitions": "Steps it may take",
+      "mode": "How many must approve"
     },
     "quote": {
       "line": {
@@ -2394,6 +2395,80 @@
       "code": "Code from your authenticator app",
       "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
       "examples": "The list of covered items is an example, checked against a sample of our parts library."
+    },
+    "module": {
+      "compliance": {
+        "zatca_sa": "E-invoicing for Saudi Arabia"
+      },
+      "core": {
+        "customer": "Customers",
+        "item": "Items you sell",
+        "sales_invoice": "Sales invoices",
+        "sales_order": "Sales orders",
+        "supplier": "Suppliers"
+      },
+      "finance": {
+        "payment_entry": "Payments"
+      },
+      "purchasing": {
+        "purchase_invoice": "Purchase invoices",
+        "purchase_order": "Purchase orders",
+        "purchase_receipt": "Goods received"
+      },
+      "reports": {
+        "my_orders": "Report: my orders",
+        "payables_aging": "Report: what you owe, by age",
+        "receivables_aging": "Report: what customers owe, by age",
+        "sales_overview": "Report: sales overview",
+        "stock_on_hand": "Report: stock by warehouse",
+        "vat_summary": "Report: VAT summary"
+      },
+      "sales": {
+        "credit_note": "Credit notes",
+        "delivery_note": "Delivery notes",
+        "price_list": "Price lists",
+        "quote": "Quotations"
+      },
+      "stock": {
+        "ledger": "Stock movements",
+        "transfer": "Stock transfers between warehouses"
+      }
+    },
+    "value": {
+      "actions": {
+        "approve": "approve",
+        "cancel": "cancel",
+        "create": "create",
+        "export": "export",
+        "read": "see",
+        "submit": "send",
+        "update": "change"
+      },
+      "action": {
+        "submit": "It is sent"
+      },
+      "type": {
+        "branch": "Only these branches",
+        "company": "The whole company",
+        "own_records": "Only their own records",
+        "warehouse": "Only these warehouses"
+      },
+      "field": {
+        "discount_percent": "The discount",
+        "total_amount": "The total"
+      },
+      "op": {
+        "gt": "is more than",
+        "gte": "is at least",
+        "lt": "is less than",
+        "lte": "is at most",
+        "eq": "is",
+        "neq": "is not"
+      },
+      "mode": {
+        "any_one": "One person is enough",
+        "all": "Everyone in this role"
+      }
     }
   },
   "marks": {

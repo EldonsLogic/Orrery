@@ -38,6 +38,7 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
+from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -46,7 +47,7 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .origins import origins  # noqa: E402
-from .review import owner_view, planned_price  # noqa: E402
+from .review import for_screen, owner_view  # noqa: E402
 from .talk import SHORT, Talk  # noqa: E402
 from .try_plan import read_amount, try_order  # noqa: E402
 
@@ -178,6 +179,9 @@ class DiscoveryRuntime:
         # defaults are left out: the template already holds them
         result = apply_answers(blueprint, {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]})
         blueprint = result.blueprint
+        locale = blueprint["company"]["locale"]
+        if not locale.get("currency") and blueprint["company"]["country"] in MARKET_CURRENCY:  # the owner named none: the country's own
+            locale["currency"] = MARKET_CURRENCY[blueprint["company"]["country"]]
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
@@ -240,9 +244,9 @@ class DiscoveryRuntime:
             return draft
         beside = {"status": "review", "origins": draft["origins"], "canCorrect": draft["canCorrect"]}
         if not self._deciding():
-            return {**beside, "view": planned_price(owner_view(draft["blueprint"], p))}
+            return {**beside, "view": for_screen(owner_view(draft["blueprint"], p), draft["blueprint"])}
         with self._deciding_lock:
-            return {**beside, "view": planned_price(self._world(draft["blueprint"]).review(StepUp(self._session())))}
+            return {**beside, "view": for_screen(self._world(draft["blueprint"]).review(StepUp(self._session())), draft["blueprint"])}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked

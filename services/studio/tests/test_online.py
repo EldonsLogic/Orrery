@@ -250,7 +250,8 @@ def test_an_order_can_be_tried_only_on_the_plan_this_judge_approved(make):
     assert order(b).json == {"error": {"code": "not_approved"}}
     assert b.approve().status == 200
     got = order(b)
-    assert got.status == 200 and (got.json["amount"], got.json["limit"]) == ("80,000", "75,000")
+    assert got.status == 200 and (got.json["amount"], got.json["limit"], got.json["currency"]) == ("80,000", "75,000", "AED")
+    assert b.call("GET", "/v1/discovery/review").json["view"]["currency"] == "AED"
     assert [s["role"]["en"] for s in got.json["steps"]] == ["General manager"]
     assert order(b, "75000").json["steps"] == []
     assert order(b, "lots").status == 400 and b.call("POST", "/v1/discovery/try", {}).status == 400
@@ -436,3 +437,11 @@ def test_an_approval_does_not_outlive_a_change_of_the_planned_price(make, monkey
     b.app = make(Provider())
     monkeypatch.setattr(online, "PLANNED_DIGEST", "0" * 64)
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
+def test_a_limit_shows_the_currency_only_when_the_country_or_the_owner_gives_it(make):
+    b = Browser(make(Provider())).sign_in()
+    assert "Sales orders need approval above: AED 75,000" in b.say(STORY)
+    c = Browser(make(Provider(), db="e.sqlite")).sign_in()
+    reply = c.say("We are Al Noor Trading and Orders above 75,000 need my approval.")
+    assert "Sales orders need approval above: 75,000" in reply

@@ -68,9 +68,9 @@ def library() -> Registry:
     return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
 
 
-def planned_price(view: dict) -> dict:
-    """The view with the quote's table replaced by our planned price in words, the same price the quote holds."""
-    return {**view, "sections": [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"}
+def for_screen(view: dict, blueprint: dict) -> dict:
+    """The view with the company's currency for the limits it lists, and with the quote's table replaced by our planned price in words, the same price the quote holds."""
+    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "sections": [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"}
                                  if s["id"] == "cost" else s for s in view["sections"]]}
 
 

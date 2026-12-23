@@ -6,6 +6,7 @@ import json
 
 from interview.extract import _norm, is_unknown, parse_deterministic, plain_yes_no
 from interview.free_text import tell
+from quote.pricebook import MARKET_CURRENCY
 
 from . import _paths as P
 from .server import ENGINE_NAME
@@ -16,6 +17,17 @@ SHORT = 8  # words: longer text is a description, never one answer (a paragraph 
 # The short name of each line, the same words the plan screen uses ("Company name"), so the two cannot drift.
 NAMES = {lang: json.loads((P.REPO / "web" / "app" / "messages" / f"{lang}.json").read_text(encoding="utf-8"))["planOrigins"]["line"]
          for lang in ("en", "ar")}
+
+
+MONEY = ("q_sales_order_threshold", "q_po_threshold")
+PERCENT = ("q_discount_threshold",)
+
+
+def _currency(s) -> str:
+    """The currency the owner named, else the one of the country they named, else none. By code, never by the AI."""
+    said = {k: v for q in ("q_country", "q_currency")
+            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **(s.pending.get(q) or {})}.items()}
+    return str(said.get("currency") or MARKET_CURRENCY.get(str(said.get("country", "")).upper(), ""))
 
 
 def _unsendable(value) -> bool:
@@ -99,14 +111,18 @@ class Talk:
 
     def summary(self, s, lang: str, words: dict) -> list:
         """What is waiting for a yes, each line with the owner's words, in the order of the questions."""
-        lines = []
+        lines, currency = [], _currency(s)
+
+        def value(q, values):
+            text = _show(q, values, lang)
+            return f"{currency} {text}" if currency and q.id in MONEY else f"{text}%" if q.id in PERCENT else text
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
-                lines.append(words["change"].format(label=NAMES[lang][q.id], old=_show(q, a["values"], lang),
-                                                    new=_show(q, new, lang)))
+                lines.append(words["change"].format(label=NAMES[lang][q.id], old=value(q, a["values"]),
+                                                    new=value(q, new)))
             elif a and a["status"] == "proposed":
-                lines.append(words["fact"].format(label=NAMES[lang][q.id], value=_show(q, a["values"], lang),
+                lines.append(words["fact"].format(label=NAMES[lang][q.id], value=value(q, a["values"]),
                                                   quote=a.get("quote", "")))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 

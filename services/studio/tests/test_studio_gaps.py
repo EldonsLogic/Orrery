@@ -44,3 +44,35 @@ def test_a_report_counts_only_while_the_library_holds_it(tmp_path, monkeypatch):
     broken.write_text(json.dumps({**json.loads(broken.read_text(encoding="utf-8")), "licence": None}), encoding="utf-8")
     monkeypatch.setattr(P, "REPORTS_DIR", tmp_path / "reports")
     assert {"reports.sales_overview", "sales_overview", "reports.vat_summary", "vat_summary"} <= open_items("ae", False)
+
+
+@pytest.mark.parametrize("country,vat", PLACES)
+def test_every_code_name_in_the_plan_has_plain_words(country, vat):
+    """What "What we will build" lists: a module by a name of ours, everything else by the plan's own two names."""
+    words = {lang: json.loads((P.REPO / "web" / "app" / "messages" / f"{lang}.json").read_text(encoding="utf-8"))["ownerApproval"]
+             for lang in ("en", "ar")}
+    from agui.ports import Principal
+    for answers in ({}, {q: False for q in DROP}, {q: True for q in DROP}):
+        bp = apphost.instantiate(apphost.TEMPLATE, {"name_en": "A", "name_ar": "ب", "country": country, "vat_registered": vat},
+                                 now="2026-12-23T00:00:00Z")
+        bp = apply_answers(bp, dict(answers)).blueprint
+        view = review.owner_view(bp, Principal(tenant_id="t", subject="u", role_ids=("owner",)))
+        items = next(s for s in view["sections"] if s["id"] == "summary")["items"]
+        named = {(i["kind"], i["id"]) for i in items if i["labels"]["en"] and i["labels"]["ar"]}
+        for lang in ("en", "ar"):
+            value = words[lang]["value"]
+            for i in items:
+                if i["kind"] == "component":
+                    group, name = i["id"].split(".")
+                    assert words[lang]["module"][group][name]
+                else:
+                    assert (i["kind"], i["id"]) in named
+                d = i.get("details") or {}
+                if i["kind"] == "role":
+                    assert all(("entity", p["entity"]) in named and all(value["actions"][a] for a in p["actions"])
+                               for p in d["permissions"])
+                    assert value["type"][d["scope"]["type"]] and all(("location", v) in named for v in d["scope"]["values"])
+                if i["kind"] == "approval":
+                    assert ("entity", d["entity"]) in named and value["action"][d["action"]]
+                    assert all(value["field"][c["field"]] and value["op"][c["op"]] for c in d["conditions"])
+                    assert all(value["mode"][s["mode"]] and ("role", s["approverRole"]) in named for s in d["steps"])

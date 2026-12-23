@@ -1410,3 +1410,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Dispatched: #883 fix-check with RULES 42 (Claude Sonnet 5.5); #897 round 2 fix-check of eacb5991 (Claude Haiku 5.5, round-1 model); #901 round 1 (Claude Opus 5.5; author Claude Sonnet 5.6); #890 fix for the over-long operator id (builder Claude Opus 5.5, security task).
 - Coordinator model changed by the partner to Claude Opus 5.6 during the turn; no advisor from here on.
 - #897 round 2 at 6e40413d: Claude Haiku 5.5, all nine round-1 findings fixed, APPROVE posted. One Low open (the fix log says "Decisions: None" but records one).
+- #883 at 82d9f372: fix-check by Claude Sonnet 5.5, no Blocker, High or Medium, RULES 42 PASS; posted, PR text corrected, Eldon asked once (approval and record with item 5). Three Lows left for the next text change.
+- #901 round 1 at 1a64e310: Claude Opus 5.5, APPROVE posted, two Lows on the tests; tests not run by the reviewer.
+- #890: over-long operator id now refused (Claude Opus 5.5, 2c0535e0b); PR points at main, main merged (0a735dc46, Claude Opus 5.6; one conflict in open-questions, rows of both sides kept); ten PLT-028 suites, 287 passed; pushed. Check by Claude Sonnet 5.5 dispatched, Eldon not asked yet.
+- Partner, verbatim: "from now on, make sure any new seshna coordinator starts with default model as opus 5.6 extra high". Set in the T3 project default and the coordinator's own files.

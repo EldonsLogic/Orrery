@@ -66,10 +66,18 @@ describe('crm fixture follows the BPL-052 contract', () => {
   });
 });
 
+/** Text matched as written inside a regular expression. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const css = () => readFileSync(join(__dirname, 'Crm.module.css'), 'utf8');
-const containerRules = (below: string) => css().split(`@container (width < ${below}) {`)[1]?.split('\n}')[0] ?? '';
+const containerRules = (below: string, source = css()) => source.split(`@container (width < ${below}) {`).slice(1).map((block) => block.split('\n}')[0]).join('\n');
 
 describe('crm layout rules', () => {
+  it('reads every block at the same width', () => {
+    const two = '@container (width < 36rem) {\n  .a {}\n}\n.x {}\n@container (width < 36rem) {\n  .b {}\n}\n';
+    expect(containerRules('36rem', two)).toContain('.a {}');
+    expect(containerRules('36rem', two)).toContain('.b {}');
+    expect(containerRules('36rem', two)).not.toContain('.x {}');
+  });
   it('wraps a fitted table up to the width the won and lost table needs', () => {
     expect(containerRules('48rem')).toMatch(/\.fit :is\(th, td\) \{[^}]*min-inline-size: 0;[^}]*white-space: normal;/);
   });
@@ -169,7 +177,7 @@ describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
     const rows = [...out.matchAll(/<th scope="row"[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1]);
     const closed = opportunities.filter((o) => !openStages.some((s) => s.id === o.stageId));
     expect(rows).toHaveLength(closed.length);
-    closed.forEach((o, i) => expect(rows[i]).toMatch(new RegExp(`<span class="[^"]*phoneOnly[^"]*"><bdi>${o.customer}</bdi></span>`)));
+    closed.forEach((o, i) => expect(rows[i]).toMatch(new RegExp(`<span class="[^"]*phoneOnly[^"]*"><bdi>${literal(o.customer)}</bdi></span>`)));
     // Shown only where the customer column is gone, so it is never there twice.
     expect(css()).toMatch(/^\.phoneOnly \{\s*display: none;/m);
     expect(containerRules('36rem')).toMatch(/\.phoneOnly \{\s*display: block;/);

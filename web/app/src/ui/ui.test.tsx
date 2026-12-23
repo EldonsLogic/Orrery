@@ -78,6 +78,24 @@ describe('Button', () => {
   it('idle button has no aria-busy', () => {
     expect(html(<Button>Go</Button>)).not.toContain('aria-busy');
   });
+  it('keeps the focus ring at full strength on a faded button, with the same fade drawn inside it', () => {
+    const css = readFileSync(join(__dirname, 'Button.module.css'), 'utf8');
+    const faded = ".root:is([aria-disabled='true'], [aria-busy='true']:disabled):focus-visible";
+    const rule = (selector: string) => css.split(`${selector} {`)[1]?.split('}')[0] ?? '';
+    // Element opacity fades the outline with the button, so the focused state takes it back.
+    expect(rule(faded)).toContain('opacity: 1;');
+    // A flipped (right to left) icon or a turning spinner is transformed, so the veil needs its own layer above it.
+    expect(rule(faded)).toContain('isolation: isolate;');
+    const veil = rule(`${faded}::before`);
+    expect(veil).toContain('z-index: 1;');
+    expect(veil).toContain('background: var(--button-backdrop, var(--color-background));');
+    // A card (and a dialog built on one) sits on the surface colour and says so to the buttons on it.
+    expect(readFileSync(join(__dirname, 'Card.module.css'), 'utf8')).toContain('--button-backdrop: var(--color-surface);');
+    expect(veil).toContain('opacity: 0.5;');
+    expect(veil).toContain('inset: calc(-1 * var(--border-width));');
+    // Later in the file than the fade it overrides.
+    expect(css.indexOf(faded)).toBeGreaterThan(css.indexOf(".root[aria-disabled='true'] {"));
+  });
 });
 
 describe('Alert, Badge, Spinner', () => {

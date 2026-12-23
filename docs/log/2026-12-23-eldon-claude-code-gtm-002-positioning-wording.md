@@ -13,6 +13,7 @@ Brought positioning wording in PR #897 in line with Eldon's 2026-12-23 statement
 - docs/RULES.md: rule 18, same wording plus the first test sector (shared file; partner should read)
 - docs/brand/01-foundation.md: audience says any sector
 - docs/gtm/seshna-website-content-v1.md: EN and AR audience list reads as examples of any sector
+- Second push: README.md, docs/00-START-HERE.md, docs/legal/counsel-scope-of-work.md, web/marketing content (platform.json, help.json, facts.json, EN and AR): "AI-native business operating system"; docs/research/marketing-site-internal-pages-benchmark.md: 10-200 staff
 
 ## Decisions
 - Positioning (Eldon, 2026-12-23) as stated in the summary.
@@ -21,4 +22,4 @@ Brought positioning wording in PR #897 in line with Eldon's 2026-12-23 statement
 Unknown.
 
 ## Next step
-GTM-002: "business platform" wording remains in README.md, docs/00-START-HERE.md, docs/legal/counsel-scope-of-work.md and web/marketing content (platform.json, help.json, facts.json).
+GTM-002: partner reads the shared-file wording in PR #897.

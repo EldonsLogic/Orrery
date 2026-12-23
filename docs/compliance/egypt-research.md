@@ -24,7 +24,7 @@ Confidence labels: **VERIFIED** = read on the official primary page on the acces
 ### Not yet read (primary pages to read next)
 Document format and serialisation page, UUID rules, document types (invoice, credit, debit), codes lists, API governance and rate limits, integration practices (404 on guessed URL), cancellation and rejection windows, QR content on receipts, taxpayer eSeal certificate issuers and token rules, ETA news for current phases. Start at https://sdk.invoicing.eta.gov.eg/ navigation.
 
-### What a platform for 10-100 staff companies must do (design position, UNVERIFIED until 1.x are read)
+### What a platform for 10-200 staff companies must do (design position, UNVERIFIED until 1.x are read)
 - Each tenant registers its own ERP system in the ETA portal and holds its own eSeal certificate; per-tenant keys and credentials follow [../security/threat-model.md](../security/threat-model.md) key custody. Whether a vendor-hosted shared signing service is allowed, or each tenant needs its own token or HSM, is open (counsel question 3).
 - Issue immutable documents; corrections by credit or debit note only; submit on the issue day; queue and retry; show ETA rejections as plain messages with the exact field ([e-invoicing.md](e-invoicing.md) common rules).
 - Pull the ETA submission, UUID and status back into the ledger; archive the signed document and rendering for the retention period (section 5).
@@ -67,7 +67,7 @@ Product effect: consent and DSAR tooling, breach log with a 72-hour clock, regio
 | 4.4 | New Labour Law 14 of 2025 in force from 2025-09-01, replaces Law 12 of 2003: longer maternity leave (120 days), dismissal needs a court ruling, permanent contract presumption, at least 3% yearly raise of insurable wage, formal remote and part-time work, defined termination compensation formula. | https://www.ey.com/en_gl/technical/tax-alerts/egypt-enacts-new-labor-law-with-changes-affecting-employers-beginning-1-september-2025 ; https://www.clydeco.com/en/insights/2025/05/egypt-new-labour-law | UNVERIFIED |
 | 4.5 | Not found: wage payment method rules, overtime, end-of-service formula, official payroll reporting formats and portals (social insurance registration and monthly filing), payroll tax withholding filing form and cycle. | n/a | research needed |
 
-Platform position: payroll is "Later" in the matrix (E4) but 10-100 staff owners expect it. Rates, floors, ceilings, bands and exemptions are effective-dated configuration with an update path from the regulation-watch process ([regulation-watch.md](regulation-watch.md)); the calculation (insurable wage clamp, contributions, taxable base, progressive tax, end-of-service) is deterministic, tested code with counsel-signed test cases. Because 4.2 and 4.3 change yearly, nothing is hard-coded.
+Platform position: payroll is "Later" in the matrix (E4) but 10-200 staff owners expect it. Rates, floors, ceilings, bands and exemptions are effective-dated configuration with an update path from the regulation-watch process ([regulation-watch.md](regulation-watch.md)); the calculation (insurable wage clamp, contributions, taxable base, progressive tax, end-of-service) is deterministic, tested code with counsel-signed test cases. Because 4.2 and 4.3 change yearly, nothing is hard-coded.
 
 ## 5. Retention, language, currency, hosting
 | # | Finding | Source | Label |

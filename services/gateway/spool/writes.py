@@ -11,8 +11,8 @@ from typing import Any, Callable, Mapping
 
 from . import rows
 from .constants import (
-    AGGREGATE_COUNTS_FIELD, AGGREGATE_WINDOW_FIELDS, KEY_ROTATION_NEW_KEY_FIELD, RECORD_UNITS, SECURITY_REFUSALS,
-    STATE_SERVING, UNKNOWN_AFTER_RESTART,
+    AGGREGATE_COUNTS_FIELD, AGGREGATE_WINDOW_FIELDS, KEY_ROTATION_NEW_KEY_FIELD, READ_OUTCOME_FIELD, RECORD_UNITS,
+    SECURITY_REFUSALS, STATE_SERVING, UNKNOWN_AFTER_RESTART,
 )
 from .crypto import KeyUnavailable, chain_next, key_id_ok
 from .errors import RecordRefused, SpoolError, SpoolNotServing
@@ -38,7 +38,7 @@ class SliceTwoWrites:
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
         try:
-            record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome))
+            record = dict(rows.intent_fields(fields), **rows.outcome_fields(outcome), **{READ_OUTCOME_FIELD: True})
             if record.get("reason") == UNKNOWN_AFTER_RESTART:
                 raise RecordRefused("unknown_after_restart is written by recovery only")
             return self._transaction("tx3", tx3)

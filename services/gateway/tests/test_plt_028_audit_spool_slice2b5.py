@@ -203,6 +203,7 @@ class StartTests(Case):
         self.assert_missing(self.start(store=FakeAuditStore(at, held=[held("victim")])), {"victim": "t1"})
 
     def test_only_a_write_through_outcome_of_that_tenant_counts(self) -> None:
+        """And only one of a write: a read (TX3) has no intent, so it closes none."""
         s = self.start()
         self.put(s, "ordinary")
         s.flush_batch()
@@ -211,7 +212,8 @@ class StartTests(Case):
         s.write_read_outcome("read", "t1", FIELDS, OK)
         s.close()
         fake = FakeAuditStore(held=[held("ordinary"), held("security"), held("tenant", "t2"), held("read")])
-        self.assert_missing(self.start(store=fake), {"ordinary": "t1", "security": "t1", "tenant": "t2"})
+        self.assert_missing(self.start(store=fake), {
+            "ordinary": "t1", "read": "t1", "security": "t1", "tenant": "t2"})
 
     def test_preauth_has_no_intents_and_is_not_asked(self) -> None:
         """The list is of the whole instance; taken for `preauth`, all of it would be missing."""
@@ -345,6 +347,29 @@ class DeferredTests(Case):
                 with mock.patch.object(reconcile, "read_local", side_effect=error):
                     self.again(ends=True)
                 self.assertEqual((s.state, s.may_forward, s.stream_guard.locked()), (state, False, False))
+                self.assertEqual(s.reason, "step7:" + ("SQLITE_CORRUPT" if state == "corrupt" else "text_not_utf8"))
+
+    def test_the_file_of_another_writer_decides_nothing(self) -> None:
+        """Step 7 reads by path. A file there that is not this writer's could have the outcome of a lost write. At
+        start and later; no marker, which would stop that file's owner."""
+        def swap() -> None:
+            conn = sqlite3.connect(self.db, isolation_level=None)  # in the thread that asks the store
+            conn.execute("UPDATE owner SET epoch = epoch + 1")
+            conn.close()
+
+        for at_start in (True, False):
+            with self.subTest(at_start=at_start):
+                self.clear()
+                fake = FakeAuditStore(list_down=not at_start)
+                if at_start:
+                    fake.on_list = swap
+                s = self.start(store=fake)
+                if not at_start:
+                    fake.list_down, fake.on_list = False, swap
+                    self.again(ends=True)
+                self.assertEqual((s.state, s.reason, s.may_forward), ("fenced", "read_owner_differs", False))
+                self.assertFalse(Path(self.db + ".failed").exists())
+                s.close()
 
     def test_an_end_during_the_store_call_wins(self) -> None:
         """Closed, failed, or a mismatch meanwhile: the answer changes nothing, a marker included."""

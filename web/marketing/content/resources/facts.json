@@ -3,7 +3,7 @@
     "metaTitle": "Seshna at a glance: what it is, who it is for and how the AI is controlled",
     "metaDescription": "One factual page about Seshna: what it is, who it is for, the four markets, the 19 modules, how the AI is controlled and what is not done yet.",
     "h1": "Seshna at a glance",
-    "answer": "Seshna is an AI-native business platform for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar. You describe your company in chat, in Arabic or English, and it sets up the modules you need. It is pre-launch.",
+    "answer": "Seshna is an AI-native business operating system for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar. You describe your company in chat, in Arabic or English, and it sets up the modules you need. It is pre-launch.",
     "reviewed": "2026-12-03",
     "groups": [
       {
@@ -27,7 +27,7 @@
           },
           {
             "label": "Who it is for",
-            "value": "Owner-led companies with 10 to 100 staff."
+            "value": "Owner-led companies with 10 to 200 staff."
           }
         ]
       },
@@ -129,7 +129,7 @@
     "metaTitle": "لمحة عن Seshna: ما هي ولمن هي وكيف يُضبط الذكاء الاصطناعي",
     "metaDescription": "صفحة واحدة بالحقائق عن Seshna: ما هي ولمن هي والأسواق الأربعة والوحدات الـ19 وكيف يُضبط الذكاء الاصطناعي وما لم يُنجز بعد.",
     "h1": "<bdi>Seshna</bdi> في لمحة",
-    "answer": "<bdi>Seshna</bdi> منصة أعمال بالذكاء الاصطناعي للشركات التي يديرها أصحابها في السعودية والإمارات ومصر وقطر. تصف شركتك في محادثة، بالعربية أو الإنجليزية، فتُجهّز الوحدات التي تحتاجها. وهي في مرحلة ما قبل الإطلاق.",
+    "answer": "<bdi>Seshna</bdi> نظام تشغيل للأعمال بالذكاء الاصطناعي للشركات التي يديرها أصحابها في السعودية والإمارات ومصر وقطر. تصف شركتك في محادثة، بالعربية أو الإنجليزية، فتُجهّز الوحدات التي تحتاجها. وهي في مرحلة ما قبل الإطلاق.",
     "reviewed": "2026-12-03",
     "groups": [
       {
@@ -153,7 +153,7 @@
           },
           {
             "label": "لمن هي",
-            "value": "الشركات التي يديرها أصحابها وفيها من 10 إلى 100 موظف."
+            "value": "الشركات التي يديرها أصحابها وفيها من 10 إلى 200 موظف."
           }
         ]
       },

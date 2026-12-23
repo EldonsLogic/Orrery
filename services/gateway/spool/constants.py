@@ -16,6 +16,9 @@ FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
+# (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
+CORRUPT_MARKER_SUFFIX = ".corrupt"
+OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5
@@ -23,6 +26,7 @@ MARKER_RETRY_SECONDS = 5.0  # 6.5
 # gives step 7 no values of its own, so it uses the same ones.
 STORE_START_TIMEOUT_SECONDS, STORE_RETRY_SECONDS = 2.0, 5.0
 STORE_ALERT_SECONDS, STORE_PAGE_SECONDS = 60.0, 300.0
+MISSING_PAGE_IDS, MISSING_PAGE_ID_CHARS = 16, 64  # (P), not in the spec: what the page of the missing list shows (4.4)
 STREAMS = frozenset(FILE_NAMES)
 
 # Section 1 (P): pragmas set on every open, each read back. Value set, value expected on read-back.
@@ -101,6 +105,10 @@ FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
 
+# Section 6.4: the defaults, and here also the most a caller may ask for.
+READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2
+FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
+
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
 # Section 1 and D2: never written. `chain` is kept out of `body` (Q-634).
@@ -128,6 +136,8 @@ KEY_ID_MAX_BYTES = 64
 INSTANCE_ID_MAX_BYTES = 64  # provisional: the spec gives no bound. A longer id can make an aggregate too large
 UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 MISSING_AT_RECONCILE = "missing_at_reconcile"  # TX11
+# Provisional (D1): a TX3 body says that it is a read, so that step 7 never takes it for the outcome of a write.
+READ_OUTCOME_FIELD = "read_only"
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1
 

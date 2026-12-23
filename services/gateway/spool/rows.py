@@ -124,7 +124,7 @@ def outcome_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     if latency is not None and not _int_in(latency, 0, OUTCOME_LATENCY_MS_MAX):
         raise RecordRefused("latency_ms is out of range")
     for name, cap in OUTCOME_STRING_MAX_BYTES.items():
-        if out.get(name) is not None and not _string_within(out[name], cap):
+        if out.get(name) is not None and not string_within(out[name], cap):
             raise RecordRefused(f"{name} must be a string of at most {cap} encoded bytes")
     return out
 
@@ -153,11 +153,11 @@ def names_security_refusal(outcome: Any) -> bool:
 
 def _bound_idempotency_key(out: dict[str, Any]) -> None:
     key = out.get("idempotency_key")
-    if key is not None and not _string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
+    if key is not None and not string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
         out["idempotency_key"] = MALFORMED_PLACEHOLDER
 
 
-def _string_within(value: Any, cap: int) -> bool:
+def string_within(value: Any, cap: int) -> bool:
     """A string whose encoded JSON value (quotes and escapes included) is at most `cap` bytes."""
     try:
         return isinstance(value, str) and len(canonical_body([value])) - 2 <= cap
@@ -191,7 +191,7 @@ def security_fields(fields: Mapping[str, Any], *, verified: bool) -> dict[str, A
     """
     allowed = INTENT_FIELDS + SECURITY_FIELDS if verified else UNVERIFIED_SECURITY_FIELDS
     out = caller_fields(fields, allow=allowed)
-    if out.get("reason") is not None and not _string_within(out["reason"], SECURITY_REASON_MAX_BYTES):
+    if out.get("reason") is not None and not string_within(out["reason"], SECURITY_REASON_MAX_BYTES):
         raise RecordRefused(f"reason must be a string of at most {SECURITY_REASON_MAX_BYTES} encoded bytes")
     named = out.get("named_tenant_id")
     if named is not None and not (isinstance(named, str) and re.fullmatch(TENANT_ID_PATTERN, named)):

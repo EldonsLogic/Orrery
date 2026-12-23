@@ -1,4 +1,4 @@
-"""PLT-028 slices 2b-3 to 2b-5: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
+"""PLT-028 slices 2b-3 to 2b-6b: `writes_ready`, the write-through stops of 4.8 and the marker files of section 1
 (gateway-audit-spool.md 2.3, sections 1, 4.4 step 2, 4.8 and 6.5).
 
 Recovery step 5 sets `store_mismatch` (`store.py`), and step 7 sets and ends `intents_missing` (`reconcile.py`). Not
@@ -10,7 +10,12 @@ import json
 import os
 import time
 
-from .constants import MARKER_RETRY_SECONDS, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS
+from . import rows
+from .constants import (
+    CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS,
+    OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
+)
+from .errors import SpoolNotServing
 
 _monotonic = time.monotonic
 
@@ -45,6 +50,33 @@ class WriteStops:
             self._hold_stop(reason)
         self._page("write_through_stopped", f"{self.stream}: {reason}")
 
+    def fail_closed(self, reason: str) -> None:
+        """6.5, for PLT-032: the file takes nothing more, also after a restart: the `.failed` marker is durable before
+        this returns. If it cannot be written the file is not ready, and the flusher thread retries every 5 s. The call
+        is never refused for its reason: one that is not text, or too long, is replaced.
+
+        A file that has already stopped keeps its state, pages, and gets its marker in the same way. A corrupt file gets
+        `.corrupt` and never `.failed`: it stays corrupt at the next start (7.3), and the exit of 7.4, which destroys a
+        file, is not for it.
+
+        Raises if the file is not this writer's: closed, fenced, or `corrupt` only because it names another instance or
+        stream, which also pages. A marker would stop its owner for good; each start here refuses it again without one.
+        """
+        if not reason or not rows.string_within(reason, FAIL_REASON_MAX_BYTES):
+            reason = MALFORMED_PLACEHOLDER
+        with self._writer_lock:
+            if self._lock_fd is None or self.state == STATE_FENCED:
+                raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+            if self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._fail_closed(reason)
+                return
+            state, of_another = self.state, self.state == STATE_CORRUPT and self.reason == OWNER_DIFFERS
+            if not of_another:
+                self._write_marker(CORRUPT_MARKER_SUFFIX if state == STATE_CORRUPT else FAILED_MARKER_SUFFIX, reason)
+        self._page("fail_closed_after_stop", f"{self.stream}: {state}: {reason}")
+        if of_another:
+            raise SpoolNotServing(f"{self.stream}: the file is another writer's, so it gets no marker")
+
     def _hold_stop(self, reason: str) -> None:
         """With the writer lock held. The caller pages."""
         with self._ledger.mutex:
@@ -52,9 +84,10 @@ class WriteStops:
         self._undeleted_stops.discard(reason)  # or the retry would delete the marker written now
         self._write_marker(STOP_MARKER_INFIX + reason, reason)
 
-    def _release_stop(self, reason: str) -> None:
+    def _release_stop(self, reason: str) -> tuple[str, str] | None:
         """4.8, the exit at step 7, with the writer lock held: delete the marker, fsync the directory, then end the
-        reason. On an error the reason holds, so `writes_ready` stays cleared; it pages once and is retried (N8)."""
+        reason. On an error the reason holds, so `writes_ready` stays cleared; it pages once and is retried (N8).
+        Returns the page, if any: the caller sends it without the lock, so that a slow pager holds up no write."""
         suffix = STOP_MARKER_INFIX + reason
         with self._ledger.mutex:  # a marker still to be written is not wanted any more
             self._ledger.unwritten_markers.pop(suffix, None)
@@ -67,15 +100,15 @@ class WriteStops:
             self._sync_directory()
         except OSError as exc:
             self._marker_tried_at = _monotonic()
-            if reason not in self._undeleted_stops:
-                self._undeleted_stops.add(reason)
-                self._page("stop_marker_undeleted", f"{self.stream}: {reason}: {exc}")
-            return
+            if reason in self._undeleted_stops:
+                return None
+            self._undeleted_stops.add(reason)
+            return "stop_marker_undeleted", f"{self.stream}: {reason}: {exc}"
         self._call_hook(f"{reason}.after_delete")
         self._undeleted_stops.discard(reason)
         with self._ledger.mutex:
             self._ledger.stop_reasons.discard(reason)
-        self._page("write_through_stop_ended", f"{self.stream}: {reason}")
+        return "write_through_stop_ended", f"{self.stream}: {reason}"
 
     def _sync_directory(self) -> None:
         fd = os.open(self.directory, os.O_RDONLY)
@@ -110,24 +143,32 @@ class WriteStops:
                     os.close(fd)
             self._sync_directory()
         except OSError as exc:
+            self._marker_tried_at = _monotonic()  # before the flusher can see the marker, or it would not wait 5 s
             with ledger.mutex:
                 first = suffix not in ledger.unwritten_markers
                 ledger.unwritten_markers[suffix] = reason
-            self._marker_tried_at = _monotonic()
             if first:
-                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else "failed"
+                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else suffix[1:]  # failed, corrupt
                 self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
             return
         with ledger.mutex:
             ledger.unwritten_markers.pop(suffix, None)
 
+    def _marker_wait(self) -> float:
+        """For the flusher of a stopped file: 5 s after the last attempt, also if that was made during a wait."""
+        if not self._ledger.unwritten_markers:
+            return MARKER_RETRY_SECONDS
+        return max(0.0, self._marker_tried_at + MARKER_RETRY_SECONDS - _monotonic())
+
     def _retry_markers(self) -> None:
         if not (self._ledger.unwritten_markers or self._undeleted_stops) \
                 or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
             return
+        pages = []
         with self._writer_lock:
             for suffix, reason in list(self._ledger.unwritten_markers.items()):
                 self._write_marker(suffix, reason)
             if self.state == STATE_SERVING:
-                for reason in list(self._undeleted_stops):
-                    self._release_stop(reason)
+                pages = [self._release_stop(reason) for reason in list(self._undeleted_stops)]
+        for page in filter(None, pages):
+            self._page(*page)

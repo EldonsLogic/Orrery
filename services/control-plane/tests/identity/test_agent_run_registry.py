@@ -12,6 +12,7 @@ import pytest
 
 from identity import IdentityError
 from identity.agent_tokens import RUN_CLAIM_KEYS
+from identity.audit import MAX_DETAIL
 from identity.run_registry import REGISTRY_MAX_WAIT, RUN_MAX_AGE, AgentRun, RunStatus
 from test_agent_run_mint_caller import _last_mint_event, _mint, _run, _service_token, _world
 
@@ -31,6 +32,18 @@ class _Registry:
         return self.claim(self.inner.claim_mint(*args))
 
 
+class _GrantRead:
+    """The grant store, with `event` happening inside its read: after the run was read
+    and before the token is signed."""
+
+    def __init__(self, inner, event):
+        self.inner, self.event = inner, event
+
+    def get_grant(self, *args):
+        self.event()
+        return self.inner.get_grant(*args)
+
+
 def _raise(_):
     raise RuntimeError("registry down: secret-host")
 
@@ -43,7 +56,7 @@ def _refused(w, grants, code, reason, runs=None, **over):
     ev = _last_mint_event(w)
     assert (e.value.code, e.value.reason) == (code, reason)
     assert (ev.decision, ev.code, ev.subject, ev.tenant) == ("deny", code, "svc-runtime", "t-a")
-    assert ev.detail.endswith(f" reason={reason}") and "secret-host" not in ev.detail
+    assert ev.detail.startswith(f"reason={reason} ") and "secret-host" not in ev.detail
     assert len([x for x in w.audit.events()[before:] if x.action == "agent_run.issue"]) == 1
     return e.value, ev
 
@@ -61,6 +74,20 @@ def test_mint_reads_the_run_then_claims_it_last():
 def test_unknown_run_refused():
     w, grants = _world()
     _refused(w, grants, "IDN-079", "run_unknown", run_id="run_none")
+
+
+def test_audit_reason_survives_long_ids_and_an_id_that_looks_like_one():
+    w, grants = _world()
+    _, ev = _refused(w, grants, "IDN-079", "run_unknown", agent_id="a" * 256,
+                     run_id="r reason=run_late " + "r" * 200)
+    assert len(ev.detail) == MAX_DETAIL
+
+
+def test_registry_answering_with_another_run_of_the_same_tenant_refused():
+    w, grants = _world()
+    w.runs.start(_run(w, run_id="run_2"))
+    other = _Registry(w.runs, get=lambda _: w.runs.get_run("t-a", "run_2"))
+    _refused(w, grants, "IDN-079", "run_unknown", runs=other)
 
 
 @pytest.mark.parametrize("status", [RunStatus.FINISHED, RunStatus.CANCELLED])
@@ -127,6 +154,22 @@ def test_late_answer_or_clock_going_back_refused(step, seconds):
     _refused(w, grants, "IDN-078", "run_late", runs=_Registry(w.runs, **{step: late}))
 
 
+def test_only_the_registrys_own_time_counts():
+    """Two answers within the limit and a slow grant store: no late registry."""
+    w, grants = _world()
+
+    def slow(answer):
+        w.clock.advance(REGISTRY_MAX_WAIT)
+        return answer
+    slow_grants = _GrantRead(grants, lambda: w.clock.advance(REGISTRY_MAX_WAIT + 1))
+    assert _mint(w, slow_grants, _service_token(w), runs=_Registry(w.runs, slow, slow))
+
+
+def test_clock_going_back_between_the_two_registry_calls_refused():
+    w, grants = _world()
+    _refused(w, _GrantRead(grants, lambda: w.clock.advance(-1)), "IDN-078", "run_late")
+
+
 def _odd_row(field, value):
     def change(row):
         object.__setattr__(row, field, value)
@@ -166,6 +209,29 @@ def test_other_caller_never_reaches_the_registry():
     with pytest.raises(IdentityError) as e:
         _mint(w, grants, _service_token(w, "svc-other", "wl-other"), runs=runs)
     assert e.value.code == "IDN-070" and runs.calls == []
+
+
+def test_run_that_ends_while_the_token_is_built_gets_none():
+    """Fails when the claim is moved before the signing."""
+    w, grants = _world()
+    ends = _GrantRead(grants, lambda: w.runs.end("t-a", "run_1", RunStatus.CANCELLED))
+    _refused(w, ends, "IDN-079", "run_raced")
+
+
+@pytest.mark.parametrize("field,value", [("tenant_id", "t-b"), ("run_id", "run_2"),
+                                         ("version", 2)])
+def test_row_changed_after_the_read_cannot_move_the_claim(field, value):
+    """The claim names the run that was asked for and the version that was read, even if
+    the port changes its row object meanwhile. Each value here is of a claimable run."""
+    w, grants = _world()
+    w.runs.start(_run(w, tenant_id="t-b"))
+    w.runs.start(_run(w, run_id="run_2"))
+    row = w.runs.get_run("t-a", "run_1")
+
+    def change():
+        assert w.runs.claim_mint("t-a", "run_1", 1)  # another mint: run_1 is now version 2
+        object.__setattr__(row, field, value)
+    _refused(w, _GrantRead(grants, change), "IDN-079", "run_raced")
 
 
 @pytest.mark.parametrize("ends,wins", [(True, 0), (False, 1)])

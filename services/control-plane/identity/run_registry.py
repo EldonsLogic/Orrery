@@ -16,7 +16,7 @@ from .errors import IdentityError
 from .tokens import _is_int, _is_str
 
 RUN_MAX_AGE = 600  # seconds; the longest run the scheduler allows (its MAX_RUN_S)
-REGISTRY_MAX_WAIT = 2  # seconds from the mint's clock reading to a registry answer
+REGISTRY_MAX_WAIT = 2  # whole seconds for one registry call, from asking to its answer
 
 
 class RunStatus(Enum):
@@ -38,7 +38,7 @@ class AgentRun:
     thread_id: Optional[str]
     started_at: int
     status: RunStatus = RunStatus.RUNNING
-    version: int = 1  # raised by every claim and by the end
+    version: int = 1  # raised by every change of the row: a claim, the end
 
     def __post_init__(self):
         if not _well_formed(self):
@@ -56,6 +56,9 @@ def _well_formed(run) -> bool:
 
 
 class AgentRunPort(Protocol):
+    """Each call ends by itself, with an error, in under REGISTRY_MAX_WAIT seconds: the
+    mint can refuse a late answer but cannot stop a call that hangs."""
+
     def get_run(self, tenant_id: str, run_id: str) -> Optional[AgentRun]:
         """The current row of this tenant's run, or None (also for another tenant's)."""
 
@@ -98,19 +101,21 @@ class InMemoryAgentRuns:
 
 def _ask(call, clock, now: int):
     """The registry's answer, or IDN-078 when it fails, answers late or the clock went
-    back. A call that never returns cannot be stopped here: the port owns a time limit."""
+    back since the mint began at `now`. Only this call is timed, not the grant reads or
+    the signing before it."""
+    asked = clock()
     try:
         answer = call()
     except Exception:
         raise IdentityError("IDN-078", "run_lookup") from None
-    if not 0 <= clock() - now <= REGISTRY_MAX_WAIT:
+    if not now <= asked <= clock() <= asked + REGISTRY_MAX_WAIT:
         raise IdentityError("IDN-078", "run_late")
     return answer
 
 
-def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with) -> AgentRun:
-    """The run's row, only if it is running, recent and was started with exactly
-    `started_with`. Reasons are for the audit line; the code is the same for each."""
+def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with) -> int:
+    """The version of the run's row, only if it is running, recent and was started with
+    exactly `started_with`. Reasons are for the audit line; the code is the same for each."""
     if not _is_str(tenant) or not _is_str(run_id):
         raise IdentityError("IDN-051")
     run = _ask(lambda: runs.get_run(tenant, run_id), clock, now)
@@ -126,13 +131,14 @@ def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with
         raise IdentityError("IDN-079", "run_other")
     if not 0 <= now - run.started_at <= RUN_MAX_AGE:
         raise IdentityError("IDN-079", "run_time")
-    return run
+    return run.version
 
 
-def claim(runs, clock, now: int, run: AgentRun) -> None:
+def claim(runs, clock, now: int, tenant: str, run_id: str, version: int) -> None:
     """The mint's last step: refuse if the run ended, or another mint claimed it, since
-    `run` was read. A claim whose token is then refused only costs a version."""
-    won = _ask(lambda: runs.claim_mint(run.tenant_id, run.run_id, run.version), clock, now)
+    `version` was read. It takes no row, so a row the port changes after the read cannot
+    move the claim. A claim whose token is then refused only costs a version."""
+    won = _ask(lambda: runs.claim_mint(tenant, run_id, version), clock, now)
     if type(won) is not bool:
         raise IdentityError("IDN-078", "run_claim")
     if not won:

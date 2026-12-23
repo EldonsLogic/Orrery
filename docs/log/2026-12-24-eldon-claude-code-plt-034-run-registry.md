@@ -29,3 +29,19 @@ Unknown.
 
 ## Next step
 PLT-034: ADR-0120 item 6 text (still says the registry does not exist) and its security review; a durable grant store and run registry (Q-151); verify reads the run state before any route.
+
+## Fix round after the security review (2026-12-24)
+Security review of db29fe0a by claude-sonnet-5-6: three Medium and four Low findings, no way found to get a token without a matching running run. Fixed by claude-opus-5-6 (worker subagent), tests first. This section replaces the third residual risk, the 2 s default and the next step above.
+
+- Finding 1: `IdentityService.decision` writes the reason first, so the 200 character cap of the audit cuts ids and never the reason.
+- Finding 2: tests for a registry that answers with another run of the same tenant, and for a run that ends while its token is built (the claim must come after the signing).
+- Finding 3: ADR-0120 (still Proposed) item 6 says what the run check does and that a durable registry is owed before any route.
+- Finding 4: `read_running` returns only the version that was read, and `claim` takes tenant, run id and version, so a row changed after the read gets no token.
+- Finding 5: the README and the port state each call's own time limit, under 2 s, as a condition for wiring.
+- Finding 6: the 2 s count one registry call; a slow grant store or signer is no longer reported as a late registry. A clock that goes back at any point since the mint began is still refused.
+- Finding 7: Q-934 to Q-937 for the founders. Q-937 adds to the review: the AI gateway refuses a thread id that differs from the token's, so with a null thread id the scheduler has to stop sending the run id as thread id.
+- main was merged into the branch, because both add rows at the end of `docs/open-questions.md`.
+
+Also touched: services/control-plane/identity/service.py, docs/decisions/ADR-0120-agent-run-tokens.md, docs/open-questions.md.
+
+Next step: a short re-check of this head, Eldon's line-by-line review (Tier 3) and the partner's review; ADR-0120 acceptance; answers to Q-934 to Q-937. Before any route: a durable grant store and run registry (Q-151), and verify reads the run state.

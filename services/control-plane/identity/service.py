@@ -97,7 +97,8 @@ class IdentityService:
             subject = ctx.get("subject", subject)
             code = err.code if isinstance(err, IdentityError) else "ERROR"
             why = getattr(err, "reason", "")
-            shown = f"{detail} reason={why}" if why else detail
+            # first, because the audit cuts a long detail at its end
+            shown = f"reason={why} {detail}".rstrip() if why else detail
             self.audit.record(at=self.clock(), action=action, decision=DENY, code=code,
                               realm=realm.value, subject=subject, tenant=tenant, detail=shown)
             raise

@@ -196,16 +196,16 @@ def issue_run_token(identity, cfg: AgentRunConfig, grants, runs, *, caller_token
         if (caller.kind is not PrincipalKind.SERVICE or not cfg.runtime_staff_id
                 or caller.subject != cfg.runtime_staff_id):
             raise IdentityError("IDN-070", "not_agent_runtime")
-        run = read_running(runs, identity.now, now, tenant, run_id, runtime_id=caller.subject,
-                           agent_id=agent_id, grant_id=grant_id, grant_version=grant_version,
-                           on_behalf_of=on_behalf_of, thread_id=thread_id,
-                           obo_session_version=obo_session_version)
+        version = read_running(runs, identity.now, now, tenant, run_id,
+                               runtime_id=caller.subject, agent_id=agent_id, grant_id=grant_id,
+                               grant_version=grant_version, on_behalf_of=on_behalf_of,
+                               thread_id=thread_id, obo_session_version=obo_session_version)
         minted = _sign_run_token(cfg, grants, identity.repo, tenant=tenant, agent_id=agent_id,
                                  grant_id=grant_id, grant_version=grant_version, run_id=run_id,
                                  on_behalf_of=on_behalf_of,
                                  obo_session_version=obo_session_version,
                                  thread_id=thread_id, now=now)
-        claim(runs, identity.now, now, run)
+        claim(runs, identity.now, now, tenant, run_id, version)
         return minted
 
 

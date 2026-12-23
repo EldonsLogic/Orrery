@@ -1,4 +1,4 @@
-"""Checks the online judge demo's host before it opens (WEB-062, ADR-0140): is there a proxy in front that waits for a
+"""Checks the online judge demo's host before it opens (WEB-062, ADR-0141): is there a proxy in front that waits for a
 slow visitor in the container's place? Run it from a founder's computer against the public address:
 
     python3 services/studio/check_proxy.py https://demo.example.com

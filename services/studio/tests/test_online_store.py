@@ -1,4 +1,4 @@
-"""WEB-062, ADR-0140: storage, spending ledger and test phone of the online judge demo."""
+"""WEB-062, ADR-0141: storage, spending ledger and test phone of the online judge demo."""
 import pytest
 
 from services.studio import apphost  # noqa: F401  (puts the packages on the path)

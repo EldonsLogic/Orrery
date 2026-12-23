@@ -1,4 +1,4 @@
-// The online judge demo's own routes (WEB-062, ADR-0140, services/studio/online.py). Same origin; the browser sends the
+// The online judge demo's own routes (WEB-062, ADR-0141, services/studio/online.py). Same origin; the browser sends the
 // session cookie and no script can read it. Every failure is an answer the screen can show.
 const call = async (path: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
   const res = await fetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });

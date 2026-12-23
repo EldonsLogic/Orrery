@@ -17,7 +17,7 @@ export const AGENT_STREAM_PATH = '/v1/agent/stream';
 export type AguiPortOptions = {
   /** Gateway origin plus path, e.g. `${base}${AGENT_STREAM_PATH}`. The tenant comes from the token, never from here. */
   url: string;
-  /** Left out only for the online demo (ADR-0140): same origin, the session cookie says who asks. */
+  /** Left out only for the online demo (ADR-0141): same origin, the session cookie says who asks. */
   getToken?: () => string | Promise<string>;
   locale?: () => string;
   fetch?: typeof fetch;

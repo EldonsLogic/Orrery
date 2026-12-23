@@ -23,7 +23,7 @@ import styles from './Shell.module.css';
  * Top bar, side navigation (a drawer on narrow screens), skip link and the single main landmark. Pages inside render no <main>.
  * The top bar, navigation and the phone "Ask Seshna" dock are glass chrome (styles/foundation.css); content stays solid.
  */
-export function AppShell({ children, brand, updatesPort, demoNotice }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort; /** Set only by the online judge demo (ADR-0140): its notice, and a top bar without the sample account. */ demoNotice?: ReactNode }) {
+export function AppShell({ children, brand, updatesPort, demoNotice }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort; /** Set only by the online judge demo (ADR-0141): its notice, and a top bar without the sample account. */ demoNotice?: ReactNode }) {
   const demo = demoNotice !== undefined;
   const t = useTranslations('shell');
   const pathname = usePathname() ?? '';

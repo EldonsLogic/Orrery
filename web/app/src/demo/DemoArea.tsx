@@ -58,7 +58,7 @@ export function DemoNotice() {
   );
 }
 
-/** The signed-in area of the online judge demo (ADR-0140): a visitor without a session goes to the sign-in page. */
+/** The signed-in area of the online judge demo (ADR-0141): a visitor without a session goes to the sign-in page. */
 export function DemoArea({ brand, children }: { brand: ReactNode; children: ReactNode }) {
   const t = useTranslations('demo');
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');

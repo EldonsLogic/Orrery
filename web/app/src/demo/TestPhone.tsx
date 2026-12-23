@@ -6,7 +6,7 @@ import { Card } from '../ui';
 import { demoPhone, type PhoneCode } from './api';
 import styles from './Demo.module.css';
 
-/** The owner's code, shown to the judge (ADR-0140). `decided` changes after each decision, so a used code goes at once. */
+/** The owner's code, shown to the judge (ADR-0141). `decided` changes after each decision, so a used code goes at once. */
 export function TestPhone({ decided }: { decided: number }) {
   const t = useTranslations('demo.phone');
   const [now, setNow] = useState<PhoneCode | null | undefined>(undefined);

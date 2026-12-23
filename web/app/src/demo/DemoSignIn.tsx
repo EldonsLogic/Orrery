@@ -8,7 +8,7 @@ import { onlineDemo } from '../lib/live';
 import { Alert, Button, Stack, TextField } from '../ui';
 import { demoSession, demoSignIn, type SignInError } from './api';
 
-/** The judges' sign-in page (ADR-0140). Renders nothing in every other build. */
+/** The judges' sign-in page (ADR-0141). Renders nothing in every other build. */
 export function DemoSignIn({ brand }: { brand: ReactNode }) {
   const t = useTranslations('demo');
   const enabled = onlineDemo();

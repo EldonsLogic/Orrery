@@ -1,4 +1,4 @@
-"""The "Test phone" of the online judge demo (WEB-062, ADR-0140): the owner's code, shown to the signed-in judge.
+"""The "Test phone" of the online judge demo (WEB-062, ADR-0141): the owner's code, shown to the signed-in judge.
 
 `TestPhone` is the demo identity of ADR-0133 (the real identity and MFA services with test-only parts) that enrols itself
 in memory. The checks do not change: one fresh code per decision, each code once, a lock after repeated wrong codes.

@@ -376,7 +376,7 @@ def test_the_test_only_identity_parts_stay_inside_the_demo():
     allowed = {
         "TestOnlyHmacSha256Signer": {"services/control-plane/identity/__init__.py", "services/studio/demo_identity.py"},
         "mfa_helpers": {"services/studio/demo_identity.py"},
-        "demo_identity": {"services/studio/apphost.py", "services/studio/demo_phone.py"},  # ADR-0140
+        "demo_identity": {"services/studio/apphost.py", "services/studio/demo_phone.py"},  # ADR-0141
     }
     found = {name: set() for name in allowed}
     for path in P.REPO.rglob("*.py"):

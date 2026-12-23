@@ -1,4 +1,4 @@
-"""The online copy of the interview demo for championship judges (WEB-062, ADR-0140). Made-up data only.
+"""The online copy of the interview demo for championship judges (WEB-062, ADR-0141). Made-up data only.
 
 A WSGI app for one gunicorn process (the command is in the Dockerfile, the slow-visitor limits in worker.py), because the
 sealed decisions live in memory; the plan a judge approved is remembered by its digest. Judges share one passcode; each browser gets its own space with its own interview, approval,

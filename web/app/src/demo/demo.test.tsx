@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// WEB-062, ADR-0140: the online judge demo's screens. The service is a fake; no request leaves the test.
+// WEB-062, ADR-0141: the online judge demo's screens. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

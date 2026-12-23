@@ -1,4 +1,4 @@
-"""Storage of the online judge demo (WEB-062, ADR-0140): spaces, their answers and the AI spending ledger, in SQLite.
+"""Storage of the online judge demo (WEB-062, ADR-0141): spaces, their answers and the AI spending ledger, in SQLite.
 
 One process and one connection, every statement under one lock. A cookie is stored only as its digest. Nothing here is
 logged. Stored answers are untrusted: the caller reads them through `Session.from_dict`."""

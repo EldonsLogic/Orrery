@@ -52,7 +52,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
   const demo = onlineDemo();
-  // The online judge demo has three working screens and lists only those (ADR-0140).
+  // The online judge demo has three working screens and lists only those (ADR-0141).
   const sections = demo ? [{ id: 'workspace' as const, items: [
     { id: 'chat', label: t('chat'), href: '/chat/' },
     { id: 'blueprint', label: t('blueprint'), href: '/blueprint/' },

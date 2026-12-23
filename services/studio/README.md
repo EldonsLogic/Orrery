@@ -52,7 +52,7 @@ Security: loopback bind, `Host` must be loopback, `Origin` (when sent) must matc
 ## Known limits
 Open questions are numbered in [`__init__.py`](__init__.py). In short: the first apply is an initial build, which the contract does not let you roll back; later applies are incremental (against the engine-form Blueprint last applied) and roll back one revision at a time, unless a step is irreversible; the simulated failure shows the automatic undo; the apply path compiles an engine-targeted copy, so its artifact id differs from the Compile tab; compiles run as sandbox; approvals are granted automatically; the QR timestamp is the dataset's invoice date. The figures are synthetic test expectations, not tax output.
 
-## Online judge demo (WEB-062, ADR-0140, not deployed)
+## Online judge demo (WEB-062, ADR-0141, not deployed)
 
 `online.py` is a separate WSGI app for championship judges: one passcode, one private space per browser, saved answers and AI spending limits. Made-up data only. Build the screens with `NEXT_PUBLIC_DEMO_ONLINE=1 pnpm build` in `web/app`, set the variables listed at the top of `online.py`, then run one worker:
 

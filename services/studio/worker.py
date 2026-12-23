@@ -1,4 +1,4 @@
-"""The server process of the online judge demo (WEB-062, ADR-0140): gunicorn's threaded worker with a time limit on each
+"""The server process of the online judge demo (WEB-062, ADR-0141): gunicorn's threaded worker with a time limit on each
 step in which it waits for a visitor. Gunicorn has none for slow request headers, for a visitor who does not read the
 reply, or for one who does not hang up. The body has its own limit in online.py.
 

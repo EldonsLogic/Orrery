@@ -4,7 +4,7 @@
  * (`services/studio/apphost.py`) with its synthetic token. Only a loopback origin is accepted, so a build can never
  * send a token elsewhere; a bad value keeps live mode on and fails, it never falls back to fixtures.
  */
-export type LiveServices = { url: string; token: string; /** The online judge demo (ADR-0140): same origin, session cookie, no token in the page. */ online?: boolean };
+export type LiveServices = { url: string; token: string; /** The online judge demo (ADR-0141): same origin, session cookie, no token in the page. */ online?: boolean };
 
 /** Build-time switch of the online judge demo, off by default. Only `services/studio/online.py` serves such a build. */
 export const onlineDemo = () => process.env.NEXT_PUBLIC_DEMO_ONLINE === '1';

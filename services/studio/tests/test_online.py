@@ -1,4 +1,4 @@
-"""WEB-062, ADR-0140: the online judge demo over WSGI. The provider is a fake: no test calls one."""
+"""WEB-062, ADR-0141: the online judge demo over WSGI. The provider is a fake: no test calls one."""
 from __future__ import annotations
 
 import io

@@ -202,8 +202,11 @@ class DiscoveryRuntime:
             blueprint, _refused, _error, held = self._build(session)
             if not blueprint:
                 return {"status": "incomplete"}
-            return {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
+            sent = {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
                     "origins": origins(self.interviewer.catalog, session, blueprint, held)}
+        if self._approved(blueprint):  # outside the lock, which it takes itself. Beside the plan, never inside it:
+            sent["buildState"] = "owner_approved"  # the approval is bound to the plan's digest
+        return sent
 
     def _deciding(self) -> bool:
         return self.identity is not None and self.identity.ready is True

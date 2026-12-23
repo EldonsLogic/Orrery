@@ -66,6 +66,12 @@ def view(srv):
     return body["view"]
 
 
+def draft_of(srv):
+    status, _, raw = call(srv, "GET", "/v1/discovery/draft", token=TOKEN)
+    assert status == 200
+    return json.loads(raw)
+
+
 def decide(srv, body, headers=None, token=TOKEN):
     status, _, raw = call(srv, "POST", "/v1/discovery/decision", json.dumps(body), token=token,
                           headers={"Content-Type": "application/json", **(headers or {})})
@@ -116,9 +122,12 @@ def test_approve_with_a_fresh_code_reaches_owner_approved(world):
     assert v["canDecide"] is True and [d["allowed"] for d in v["decisions"]] == [True, True, True]
     gaps = next(s for s in v["sections"] if s["id"] == "gaps")
     assert gaps["blocksProductionKey"] == "oa.gaps.blocks_production"  # the sample library never goes live
+    assert "buildState" not in draft_of(srv)
     code_now = fresh(idn, clock)
     status, out = decide(srv, body_for(v, code=code_now))
     assert status == 200 and out["ok"] is True and out["state"]["buildState"] == "owner_approved"
+    sent = draft_of(srv)  # the plan page reads this: approved, and the plan itself is the one that was read
+    assert sent["buildState"] == "owner_approved" and sent["blueprint"]["meta"]["buildState"] == "draft"
     assert code_now not in json.dumps(out)
     after = view(srv)
     assert after["buildState"] == "owner_approved" and len(after["history"]) == 1 and after["canDecide"] is False

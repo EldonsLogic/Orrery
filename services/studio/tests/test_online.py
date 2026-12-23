@@ -382,12 +382,15 @@ def test_an_approval_outlives_a_restart_for_that_plan_and_that_judge_only(make):
     same = ("state", "buildStateKey", "decisions", "blockers", "canDecide", "blueprintDigest")
     assert {k: after[k] for k in same} == {k: before[k] for k in same} and after["state"]["value"] == "approved"
     assert b.approve().json == {"error": {"code": "OA-007"}}
+    assert b.call("GET", "/v1/discovery/draft").json["buildState"] == "owner_approved"
+    assert "buildState" not in other.call("GET", "/v1/discovery/draft").json
     assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 200
     assert other.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
     assert other.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
     space = app.spaces.get(app.store.space_of(b.cookie.split("=")[1]))  # another answer: another plan, not approved
     next(iter(space._sessions.values()))[0].answers["q_branches"]["values"] = {"branches": 5}
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+    assert "buildState" not in b.call("GET", "/v1/discovery/draft").json
     assert b.call("POST", "/v1/discovery/try", {"amount": "80000"}).status == 409
 
 

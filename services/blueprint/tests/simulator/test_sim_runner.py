@@ -79,3 +79,40 @@ def test_planner_never_marks_r3_execute_even_if_tool_set_says_r2_for_create():
     result = run_plan(plan, port)
     assert result.status == "aborted"
     assert all(c["risk_class"] in ("R0", "R1", "R2") for c in port.calls)
+
+
+def test_post_approved_posts_one_held_draft_and_refuses_everything_else():
+    """A person released a posting the plan keeps for a person: exactly that draft posts, once."""
+    port = h.port()
+    report, _ = h.run(p=port)
+    held = {s["sourceId"] for s in report["steps"] if s["outcome"] == "held"}
+    drafts = [s["recordId"] for s in report["steps"] if s["stage"] == "create" and s["sourceId"] in held]
+    before = list(port.post_order)
+    assert len(drafts) > 1 and all(port.docs[d]["status"] == "draft" for d in drafts)
+    assert port.post_approved(drafts[0]) == {"status": "ok", "result": {"id": drafts[0], "state": "posted"}}
+    assert port.post_order == before + [drafts[0]] and [port.docs[d]["status"] for d in drafts[1:]] == ["draft"] * (len(drafts) - 1)
+    for bad, code in ((drafts[0], "conflict"), ("SIM-NOPE-00001", "not_found"), (None, "not_found"), ([drafts[1]], "not_found")):
+        assert port.post_approved(bad)["error"]["code"] == code
+    assert port.post_order == before + [drafts[0]]
+
+
+def test_the_stand_in_rounds_vat_once_per_document_and_tax_code():
+    """The product's rule (ADR-0033), worked out by hand. Net 751.50 + 199.90 = 951.40, x 15% = 142.71; line by line it is
+    112.725 -> 112.73 and 29.985 -> 29.99, together 142.72. A second code on the document is rounded by itself."""
+    port = h.port(rounds_each_line=False)
+    made = port._create("sales_invoice", port.mapping["sales_invoice"], {
+        "posting_date": "2026-03-05", "customer": "C-1", "lines": [
+            {"item": "A", "quantity": "3", "rate": {"currency": "SAR", "value": "250.50"}, "tax_code": "VAT15"},
+            {"item": "B", "quantity": "1", "rate": {"currency": "SAR", "value": "10.00"}, "tax_code": "ZERO"},
+            {"item": "C", "quantity": "2", "rate": {"currency": "SAR", "value": "99.95"}, "tax_code": "VAT15"}]})
+    lines = port.docs[made["result"]["id"]]["lines"]
+    assert [ln["tax_minor"] for ln in lines] == [11273, 0, 2998] and sum(ln["tax_minor"] for ln in lines) == 14271
+    assert port.report_totals("t", {}, ("2026-03-01", "2026-03-31"))["vat_output"]["SAR"] == "142.71"
+
+
+def test_a_correct_month_matches_to_the_last_minor_unit_without_any_tolerance():
+    """SI-1 and SI-2 of the test month differ by a unit when each line is rounded; on the product's rule nothing differs."""
+    report, _ = h.run(ts=h.tool_set(ledger_post="R2"), p=h.port(h.tool_set(ledger_post="R2"), rounds_each_line=False), tolerances={})
+    assert {r["status"] for r in report["comparison"]} == {"match"} and report["summary"]["mismatched"] == 0
+    faulty, _ = h.run(ts=h.tool_set(ledger_post="R2"), p=h.port(h.tool_set(ledger_post="R2")), tolerances={})
+    assert h.metric(faulty, "vat_output")["status"] == "mismatch" and faulty["verdict"] == "blocked"

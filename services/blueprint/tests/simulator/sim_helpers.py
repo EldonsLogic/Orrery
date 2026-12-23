@@ -95,10 +95,23 @@ def month_rows():
     ]
 
 
-def port(ts=None, **kw):
+def port(ts=None, rounds_each_line=True, **kw):
+    """The tenant of these tests rounds VAT on each line, a fault the simulator must show and hold to its tolerance
+    (Q-362). `rounds_each_line=False` is the stand-in as it is: VAT rounded once per document (ADR-0033)."""
     from simulator import SimulatedPort
+    from simulator.money import in_context, round_half_up
 
-    return SimulatedPort(ts or tool_set(), copy.deepcopy(MAPPING), tax_rates=TAX_RATES, **kw)
+    class RoundsEachLine(SimulatedPort):
+        @in_context
+        def _create(self, kind, m, args):
+            made = super()._create(kind, m, args)
+            for ln in self.docs[made["result"]["id"]]["lines"] if made["status"] == "ok" else []:
+                if "tax_minor" in ln:
+                    code = ln.get("tax_code") or self.default_tax_code.get(kind)
+                    ln["tax_minor"] = round_half_up(ln["net_minor"] * self.tax_rates.get(code, self.tax_rates["ZERO"]))
+            return made
+
+    return (RoundsEachLine if rounds_each_line else SimulatedPort)(ts or tool_set(), copy.deepcopy(MAPPING), tax_rates=TAX_RATES, **kw)
 
 
 def run(rows=None, ts=None, p=None, **kw):

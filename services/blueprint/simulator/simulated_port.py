@@ -2,9 +2,9 @@
 
 It behaves like the Tool API gateway in front of a tenant, as far as the simulator can observe: tool set
 lookup, role pre-check, R3 and R4 parked (`pending_approval`), idempotency (same key and arguments: stored
-result, `replayed: true`; other arguments: `idempotency_conflict`), documents in draft or posted state, line
-tax from the tenant's tax rates rounded per line, moving-average stock valuation on posting, aging on posted
-documents. It models behaviour only; nothing here is evidence about the real engine (UNVERIFIED until the
+result, `replayed: true`; other arguments: `idempotency_conflict`), documents in draft or posted state, tax
+from the tenant's tax rates rounded once per document and tax code (half away from zero, as the product does),
+moving-average stock valuation on posting, aging on posted documents. It models behaviour only; nothing here is evidence about the real engine (UNVERIFIED until the
 gateway-backed port runs against a real tenant). Fault hooks let the tests prove the runner fails closed.
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ class SimulatedPort:
         head = {rev[k]: v for k, v in args.items() if k in rev}
         raw_lines = args.get(m["lines"], []) if m.get("lines") else [{k: v for k, v in args.items() if k in lrev}]
         currency = self.base_currency
-        lines = []
+        lines, taxed = [], {}  # taxed: tax code -> (net, tax) of the document so far
         for raw in raw_lines:
             ln = {}
             for k, v in raw.items():
@@ -81,8 +81,11 @@ class SimulatedPort:
             rate = self.tax_rates.get(code, Decimal(0))
             if "qty" in ln and "unit_price" in ln:
                 net = to_minor(ln["qty"] * ln["unit_price"], currency)
-                ln["net_minor"] = net  # line tax rounded per line, in minor units
-                ln["tax_minor"] = round_half_up(Decimal(net) * rate)
+                ln["net_minor"] = net
+                # Rounded on the document's running net, so the lines add up to the document's tax rounded once (ADR-0033).
+                sofar, due = taxed.get(code, (0, 0))
+                taxed[code] = (sofar + net, round_half_up(Decimal(sofar + net) * rate))
+                ln["tax_minor"] = taxed[code][1] - due
             lines.append(ln)
         if kind in ("payment_in", "payment_out") and head.get("against") is not None:
             ref = self.docs.get(head["against"]) if isinstance(head["against"], str) else None
@@ -115,6 +118,12 @@ class SimulatedPort:
         if f["mode"] == "raise":
             raise RuntimeError("simulated port failure")
         return _err("engine_error") if f["mode"] == "error" else {"status": "ok", "result": {}}
+
+    @in_context
+    def post_approved(self, record_id: str) -> dict:
+        """A person released a posting that `execute` keeps for approval: post exactly that draft. An unknown id is
+        `not_found`, a second release is a `conflict`. Not part of EnginePort: the runner never calls it."""
+        return self._post({"id": record_id}) if isinstance(record_id, str) else _err("not_found")
 
     # ---- EnginePort ---------------------------------------------------------------------------------------------
     @in_context

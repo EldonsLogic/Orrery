@@ -236,7 +236,7 @@ Incident path. A confirmed malicious file that reached `active`, or a detection 
 |---|---|---|---|
 | BD-1 | Animated or other formats (GIF, WebP, AVIF)? | Keep PNG, JPG, SVG only (existing rule). Revisit WebP only if a customer need appears | Each decoder is attack surface |
 | BD-2 | Accept ICO for custom favicons? | No: PNG or SVG in, platform builds `favicon.ico` | ICO is a container with several images and a history of parser bugs (UNVERIFIED) |
-| BD-3 | Numeric limits in sections 4, 6.2 and 10 | Table values | All are proposals, not measured against real logos |
+| BD-3 | Numeric limits in sections 4, 6.2 and 10 | Table values. The icon drawing of BRD-008 differs in four: shortest side 128 px (the mark's minimum), 512 MB for PNG and JPEG (the largest accepted pictures take up to 336 MB), 15 s of processor time for SVG (drawing takes 2 to 5 s) and 20 s of total time | All are proposals, not measured against real logos |
 | BD-4 | Exact SVG element and attribute allow-list, and whether any CSS is ever allowed | List in 6.2, no CSS | Too strict rejects real logos (gradients, text); too loose reopens the surface |
 | BD-5 | Scanner signature maximum age and quarantine retention | 24 hours; 30 days | Fail-closed outages vs retention of hostile files |
 | BD-6 | Signed URL lifetime, whether content-hash URLs for published assets count as sufficient access control, and how long the previous logo is kept | 5 minutes; hash URL for published C0 assets only; keep the previous version for the roll-back window | Privacy of unpublished assets vs login-page speed and caching |

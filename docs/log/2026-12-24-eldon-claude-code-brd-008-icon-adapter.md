@@ -26,6 +26,12 @@ Server adapter for BRD-008: an uploaded logo (SVG, PNG, JPEG) becomes the tenant
 - `dependency-audit` is red: Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9 (published 2026-12-22; ImageMath integer divide on mode I, shown with TIFF input; no fixed release on PyPI, read 2026-12-24). The adapter opens PNG and JPEG only and calls no ImageMath. The audit is left as it is; the PR waits for a fixed release or a founder's decision.
 - `web` lint failed on a quote in `favicon.test.ts`; fixed.
 
+## Review round 1 (claude-opus-5-6 at 790fa302: 1 Blocker, 2 High, 7 Medium, 9 Low)
+- All closed but the Blocker: SVG check moved into the child and judged from the XML tree; tile chosen by counting lost pixels; whole-answer check and empty environment for the child; limits per kind of file, SEC-018's number where the file passes with it; `cleaned_logo`; texts, docs, row, workflow path.
+- Blocker stays: no released Pillow is free of GHSA-rr9w-vmjp-9cg9; 13.1.0 is planned for 2027-01-02. The PR stays a draft; the audit is unchanged.
+- Measured (macOS, 4096 px PNG/JPEG: 0.6 s CPU, up to 274 MB resident; SVG: 2.2 to 5 s CPU).
+- Tests: tokens suite and theme surfaces 393 passed, 1 skipped (Linux memory test); each guard taken out turns a test red.
+
 ## Tokens or cost
 Unknown.
 

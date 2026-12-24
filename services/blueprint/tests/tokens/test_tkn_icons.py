@@ -1,17 +1,24 @@
 """BRD-008: the upload-side adapter in front of the tenant icon generator (tokens/icons.py).
 
 The scanner is a fake port: the real one is SEC-006. Every file here is synthetic."""
+import hashlib
 import io
 import json
+import os
 import re
 import struct
+import sys
 import threading
+import time
+import xml.etree.ElementTree as ET
 import zlib
 
 import pytest
 from PIL import Image
 
 from conftest import REPO
+from tokens import brand_tools as B
+from tokens import icon_worker as W
 from tokens import icons as I
 
 PRIMARY = "#0F766E"
@@ -45,7 +52,7 @@ def picture(fmt="PNG", size=(256, 256), colour=RED, mode="RGB", **save):
 
 
 def build(logo, scanner=None, tenant="t-a", **kw):
-    return I.build_icon_set(tenant_id=tenant, display_name="Nile Foods", primary=PRIMARY, logo=logo,
+    return I.build_icon_set(tenant_id=tenant, display_name="Nile Foods", primary=PRIMARY, cleaned_logo=logo,
                             scanner=scanner or FakeScanner(), glyph=glyph, **kw)
 
 
@@ -130,7 +137,6 @@ def test_exif_orientation_applied_and_metadata_gone():
 
 
 @pytest.mark.parametrize("make", [
-    lambda: picture("PNG", mode="I;16", colour=20000),
     lambda: picture("JPEG", mode="CMYK", colour=(0, 200, 200, 0)),
     lambda: picture("PNG", mode="P", colour=3),
 ])
@@ -144,6 +150,15 @@ def test_other_pixel_formats_are_read(make):
     assert not near(png_of(res).getpixel((256, 256)), (255, 255, 255))
 
 
+def test_sixteen_bit_grey_is_not_clipped_to_white():
+    im = Image.new("I;16", (256, 256), 40000)
+    im.paste(Image.new("I;16", (256, 128), 10000), (0, 0))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    big = png_of(build(out.getvalue()), "icon-1024.png")
+    assert near(big.getpixel((512, 250)), (39, 39, 39)) and near(big.getpixel((512, 800)), (156, 156, 156))
+
+
 @pytest.mark.parametrize("verdict", [
     lambda d: "infected", lambda d: None, lambda d: True, lambda d: "CLEAN", lambda d: 1 / 0])
 def test_only_an_exact_clean_verdict_passes_and_nothing_is_decoded(monkeypatch, verdict):
@@ -153,7 +168,7 @@ def test_only_an_exact_clean_verdict_passes_and_nothing_is_decoded(monkeypatch, 
 
 def test_no_scanner_is_refused():
     with pytest.raises(I.IconRefused) as e:
-        I.build_icon_set(tenant_id="t-a", display_name="N", primary=PRIMARY, logo=picture(), scanner=None)
+        I.build_icon_set(tenant_id="t-a", display_name="N", primary=PRIMARY, cleaned_logo=picture(), scanner=None)
     assert e.value.code == "logo_not_verified"
 
 
@@ -238,7 +253,7 @@ BOX = '<rect x="10" y="10" width="50" height="50" fill="#000"/>'
     wrap(BOX + '<rect width="5" height="5" fill="#000"></rect>'),
     wrap(f'<g transform="scale(2)">{BOX}</g>'),
     wrap('<rect width="50" height="50" fill="none"/>'),
-    wrap('<path d="M0 0 L10 10" fill="#000" stroke="#000"/>'),
+    wrap('<path d="M0 0 L90 0 L90 90 Z" fill="#000" stroke="#000"/>'),
     wrap('<path d="M0 0 C1 1 2 2 3 3 Z" fill="#000"/>'),
     wrap(""),
     wrap(BOX) + "<html>",
@@ -248,8 +263,246 @@ def test_unsafe_or_unsupported_svg_is_refused(svg):
     assert refused(svg.encode()) == "logo_svg_unsupported"
 
 
-def test_non_utf8_svg_is_refused():
-    assert refused(b"<svg>\xff\xfe</svg>") == "logo_type"
+@pytest.mark.parametrize("data", [
+    b"<svg>\xff\xfe</svg>",                                             # not UTF-8
+    '<svg xmlns="http://www.w3.org/2000/svg"/>'.encode("utf-16"),       # with a byte order mark
+    "<svg/>".encode("utf-16-le"), "<svg/>".encode("utf-16-be"),
+])
+def test_svg_in_another_encoding_is_refused_as_svg(data):
+    assert refused(data) == "logo_svg_unsupported"
+
+
+L_SHAPE = 'M10 10 L40 10 L40 60 L90 60 L90 90 L10 90 Z'
+
+
+def path(d, fill="#000"):
+    return f'<path d="{d}" fill="{fill}"/>'
+
+
+@pytest.mark.parametrize("svg", [
+    wrap('<rect width="100" height="100" fill="#1d4ed8"/>' + path("M30 20 L50 20 L50 80 Z", "#ffffff")),     # two colours
+    wrap(path("M10 10 L90 90 60 90 60 40 Z")),                                          # points after one L
+    wrap(path("M10 50 A40 15 0 0 1 90 50 Z")),                                          # ellipse
+    wrap(path("M.5 10 L90 10 L90 90 Z")),                                               # number without a leading digit
+    wrap(path("M10 10 L90.5.5 L90 90 Z")),
+    wrap("<rect x='60' y='10' width='30' height='30' fill='#000'/>"),                   # single quotes
+    wrap('<svg x="70" y="70">' + BOX + "</svg>"),                                       # inner svg
+    wrap('<!-- <rect x="1" y="1" width="9" height="9" fill="#000"/> -->'
+         '<rect x="10" y="10" width="50" height="50" fill="#000"></rect>'),             # the comment would be drawn
+    wrap('<rect width="100" height="100" fill="transparent"/>' + path(L_SHAPE)),
+], ids=["two-colours", "points-after-l", "ellipse", "dot-number", "double-dot", "single-quotes", "inner-svg",
+        "comment", "transparent"])
+def test_svg_the_generator_would_draw_wrongly_is_refused(svg):
+    assert refused(svg.encode()) == "logo_svg_unsupported"
+
+
+@pytest.mark.parametrize("svg", [
+    wrap('<rect x = "60" y="10" width="30" height="30" fill="#000"/>'),
+    wrap('<rect x="10" width="30" height="30" ry="9" fill="#000"/>'),
+    wrap('<rect x="10" width="30" height="30" rx="29" fill="#000"/>'),
+    wrap('<rect x="80" width="60" height="30" fill="#000"/>'),                          # outside the viewBox
+    wrap(path("M10 10 L90 10 L90 90 Z L50 50")),                                        # drawing on after Z
+    wrap(path("M10 10 L90 10 L90 90 L10 90 Z") + path("M30 30 L30 70 L70 70 L70 30 Z")),    # opposite turns
+    wrap(f"<title>{BOX}</title>"),
+    wrap(BOX, 'fill="#fff"'),
+])
+def test_svg_other_inexact_drawings_are_refused(svg):
+    assert refused(svg.encode()) == "logo_svg_unsupported"
+
+
+@pytest.mark.parametrize("svg", [
+    "<?xml version='1.0' encoding='UTF-8'?>" + wrap(BOX),
+    wrap(path("M10 10\n  L 90,10\tL90-0 A 20 20 0 0 1 60 40 Z M5 5 L9 5 L9 9 Z")),
+    wrap('<g><rect x="5" y="5" width="40" height="40" rx="8" fill="#AbC"/></g><title>Logo</title>'
+         '<path d="M50 50 L90 50 L90 90 Z" fill="#abc"/>'),
+])
+def test_svg_control_shapes_still_pass(svg):
+    assert build(svg.encode()).source == "mark"
+
+
+def test_svg_check_is_quick_on_a_long_comment_and_runs_in_the_child(monkeypatch):
+    svg = wrap(BOX + "<!--" + "<rect " * 33000 + "-->").encode()
+    assert 190_000 < len(svg) <= 200 * 1024
+    W.check_svg(wrap(BOX).encode())                                     # loads the generator outside the clock
+    started = time.process_time()
+    W.check_svg(svg)
+    assert time.process_time() - started < 0.5
+    monkeypatch.setattr(W, "check_svg", lambda data: pytest.fail("checked in the calling process"))
+    assert build(svg).source == "mark"
+
+
+def test_no_letter_in_place_of_a_logo_the_generator_cannot_read(monkeypatch):
+    monkeypatch.setattr(W, "check_svg", lambda data: wrap(""))        # as if the check had let a bad file through
+    with pytest.raises(W.Refused, match="logo_svg_unsupported"):
+        W._svg_set(b"", "Nile Foods", PRIMARY)
+
+
+def test_doctype_never_reaches_the_xml_reader(monkeypatch):
+    monkeypatch.setattr(ET, "fromstring", lambda *a, **k: pytest.fail("parsed a DOCTYPE"))
+    with pytest.raises(W.Refused):
+        W.check_svg(('<!DOCTYPE svg [<!ENTITY a "b">]>' + wrap(BOX)).encode())
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG"])
+def test_only_the_reader_of_the_checked_type_opens_the_file(monkeypatch, fmt):
+    seen, real = [], Image.open
+    monkeypatch.setattr(Image, "open", lambda f, *a, **k: seen.append(k.get("formats")) or real(f, *a, **k))
+    W._decode(picture(fmt), fmt, [256, 256], 4096 * 4096)
+    assert seen == [[fmt]]
+
+
+def test_the_child_checks_size_and_frame_count_itself():
+    with pytest.raises(W.Refused, match="logo_broken"):
+        W._decode(picture(), "PNG", [200, 200], 4096 * 4096)
+    out = io.BytesIO()
+    Image.new("RGB", (256, 256), RED).save(out, "PNG", save_all=True, append_images=[Image.new("RGB", (256, 256), (0, 0, 0))])
+    with pytest.raises(W.Refused, match="logo_animated"):
+        W._decode(out.getvalue(), "PNG", [256, 256], 4096 * 4096)
+
+
+def test_the_header_check_refuses_animation_before_the_child():
+    out = io.BytesIO()
+    Image.new("RGB", (256, 256), RED).save(out, "PNG", save_all=True, append_images=[Image.new("RGB", (256, 256), (0, 0, 0))])
+    with pytest.raises(I.IconRefused) as e:
+        I._png_size(out.getvalue())
+    assert e.value.code == "logo_animated"
+
+
+def many_passes(count=4000):
+    data = picture("JPEG", size=(2048, 2048), progressive=True)
+    last = data.rindex(b"\xff\xda")
+    assert len(data) - 2 > last
+    return data[:last] + data[last:-2] * count + data[-2:]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no resource limits")
+def test_processor_time_limit_stops_a_slow_file():
+    logo = many_passes()
+    assert len(logo) <= 2 * 1024 * 1024
+    started = time.time()
+    assert refused(logo, limits=I.Limits(cpu_seconds=1, wall_seconds=60)) == "logo_timeout"
+    assert time.time() - started < 30
+
+
+def test_each_kind_of_file_gets_its_own_limits(monkeypatch, tmp_path):
+    seen = tmp_path / "seen.jsonl"
+    script = tmp_path / "worker.py"
+    script.write_text(f"import sys\nopen({str(seen)!r}, 'ab').write(sys.stdin.buffer.readline())\nsys.exit(1)\n", encoding="utf-8")
+    monkeypatch.setattr(I, "WORKER", script)
+    for logo in (picture(), SVG.encode()):
+        with pytest.raises(RuntimeError):
+            build(logo)
+    raster, svg = [json.loads(line) for line in seen.read_text().splitlines()]
+    assert (raster["cpu_seconds"], raster["memory_bytes"]) == (2, 512 * 1024 * 1024)        # SEC-018: 2 s
+    assert (svg["cpu_seconds"], svg["memory_bytes"]) == (15, 256 * 1024 * 1024)             # SEC-018: 256 MB
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux takes an address space limit")
+def test_memory_limit_stops_a_large_file():
+    assert refused(picture(size=(4096, 4096)), limits=I.Limits(memory_bytes=160 * 1024 * 1024)) in ("logo_timeout", "logo_broken")
+
+
+def stand_in(monkeypatch, tmp_path, source):
+    script = tmp_path / "worker.py"
+    script.write_text("import json, os, sys\nsys.stdin.buffer.read()\n" + source, encoding="utf-8")
+    monkeypatch.setattr(I, "WORKER", script)
+
+
+ANSWER = """
+names = %r
+body = b"x" * len(names)
+sys.stdout.buffer.write(json.dumps({"files": [[n, 1] for n in names], "warnings": []}).encode() + b"\\n" + body)
+"""
+
+
+@pytest.mark.parametrize("source", [
+    ANSWER % (["../../other-tenant/favicon.ico"],),
+    ANSWER % (list(I.ICON_FILES[:5]),),
+    (ANSWER % (list(I.ICON_FILES),)).replace('b"x" * len(names)', 'b"x" * 3'),                      # cut off
+    ANSWER % (list(I.ICON_FILES),) + "sys.stdout.flush(); sys.exit(3)\n",
+    'sys.stdout.write("not json\\n")\n',
+    'sys.stdout.write(json.dumps({"refused": "anything"}) + "\\n")\n',
+])
+def test_only_a_whole_answer_from_the_child_is_taken(monkeypatch, tmp_path, source):
+    stand_in(monkeypatch, tmp_path, source)
+    with pytest.raises(RuntimeError, match="icon worker failed"):
+        build(picture())
+
+
+def test_a_child_killed_half_way_gives_no_set(monkeypatch, tmp_path):
+    stand_in(monkeypatch, tmp_path, ANSWER % (list(I.ICON_FILES),) + "sys.stdout.flush(); os.kill(os.getpid(), 9)\n")
+    assert refused(picture()) == "logo_timeout"
+
+
+def test_the_child_sees_no_server_secret_and_runs_isolated(monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_DB_PASSWORD", "not-a-real-secret")
+    seen = tmp_path / "seen.json"
+    stand_in(monkeypatch, tmp_path, f"open({str(seen)!r}, 'w').write(json.dumps([sorted(os.environ), sys.flags.isolated]))\n"
+             + ANSWER % (list(I.ICON_FILES),))
+    build(picture())
+    names, isolated = json.loads(seen.read_text())
+    assert "FAKE_DB_PASSWORD" not in names and "HOME" not in names and "PATH" not in names and isolated == 1
+
+
+def test_only_bytes_are_taken():
+    with pytest.raises(TypeError):
+        build(bytearray(picture()))
+
+
+def test_the_result_names_the_file_it_came_from():
+    logo = picture()
+    assert build(logo).cleaned_logo_sha256 == hashlib.sha256(logo).hexdigest()
+
+
+def test_first_use_from_several_threads_writes_no_bytecode(monkeypatch):
+    for cache in (B.TOOLS_DIR / "__pycache__").glob("build_*.pyc"):
+        cache.unlink()
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    real = B._exec
+
+    def slow(name, at):
+        time.sleep(0.02)
+        return real(name, at)
+
+    monkeypatch.setattr(B, "_exec", slow)
+    for _ in range(3):
+        monkeypatch.setattr(B, "_icon_generator", None)
+        monkeypatch.setattr(B, "_loaded", None)
+        errors, got = [], []
+
+        def load(loader):
+            try:
+                got.append(loader())
+            except Exception as e:
+                errors.append(repr(e))
+
+        threads = [threading.Thread(target=load, args=(f,)) for f in (B.load_icon_generator, B.load) * 3]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert not errors, errors
+    assert not list((B.TOOLS_DIR / "__pycache__").glob("build_*.pyc"))
+    assert sys.dont_write_bytecode is False
+
+
+def two_tone(second, size=(400, 150)):
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    im.paste((37, 99, 235, 255), (0, 25, 100, 125))
+    im.paste(second, (130, 55, 390, 95))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def test_a_white_name_beside_a_mark_stays_visible():
+    tile = png_of(build(two_tone((255, 255, 255, 255))), "apple-touch-icon.png").getpixel((2, 2))
+    assert tile[:3] != (255, 255, 255)
+
+
+def test_a_dark_name_beside_a_mark_keeps_the_white_tile():
+    tile = png_of(build(two_tone((15, 17, 23, 255))), "apple-touch-icon.png").getpixel((2, 2))
+    assert tile[:3] == (255, 255, 255)
 
 
 def test_the_largest_accepted_picture_fits_the_limits():
@@ -262,7 +515,7 @@ def test_time_limit():
 
 def test_monogram_only_without_a_logo_or_by_choice():
     none = build(None)
-    assert none.source == "monogram" and none.warnings == ("monogram_fallback",) and set(none.files) == NAMES and none.logo_sha256 is None
+    assert none.source == "monogram" and none.warnings == ("monogram_fallback",) and set(none.files) == NAMES and none.cleaned_logo_sha256 is None
     scanner = FakeScanner()
     chosen = build(b"rubbish", scanner=scanner, monogram_chosen=True)
     assert chosen.source == "monogram" and chosen.warnings == () and all(d != b"rubbish" for _, d in scanner.calls)
@@ -270,13 +523,13 @@ def test_monogram_only_without_a_logo_or_by_choice():
 
 def test_no_font_is_a_plain_refusal():
     with pytest.raises(I.IconRefused) as e:
-        I.build_icon_set(tenant_id="t-a", display_name="N", primary=PRIMARY, logo=None, scanner=FakeScanner(), glyph=lambda c: None)
+        I.build_icon_set(tenant_id="t-a", display_name="N", primary=PRIMARY, cleaned_logo=None, scanner=FakeScanner(), glyph=lambda c: None)
     assert e.value.code == "monogram_unavailable"
 
 
 def test_bad_colour_and_tenant():
     with pytest.raises(I.IconRefused) as e:
-        I.build_icon_set(tenant_id="t-a", display_name="N", primary="teal", logo=None, scanner=FakeScanner(), glyph=glyph)
+        I.build_icon_set(tenant_id="t-a", display_name="N", primary="teal", cleaned_logo=None, scanner=FakeScanner(), glyph=glyph)
     assert e.value.code == "colour_invalid"
     for tenant in ("", None, 7):
         with pytest.raises(ValueError):

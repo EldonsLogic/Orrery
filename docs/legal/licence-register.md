@@ -89,7 +89,7 @@ npm completeness: the `pnpm licenses list --json` report is checked against `web
 | caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
 | csstools-color-helpers | `@csstools/color-helpers` | `MIT-0` | Transitive dependency of `jsdom` (web unit tests, WEB-027) | MIT-0 is MIT without the attribution condition, so it is more permissive than MIT; dev and test tooling only, not shipped. |
 | cffi | `cffi` | `MIT-0` | Transitive dependency of `cryptography` (signed country pack records, CMP-042); 2.1.1 tested, licence from the `License-Expression` of the installed release, read 2026-12-19 | MIT-0 asks less than MIT (no attribution condition); library only, not modified. Allowed for `cffi` only by the partner on 2026-12-19: "2. A", answering the decision card "Licence of a helper library", whose option A was "allow MIT-0 for this helper". |
-| pillow | `pillow` | `MIT-CMU` | Decodes and draws the tenant's uploaded PNG or JPEG logo into the icon set (BRD-008, `services/blueprint/tokens/icon_worker.py`) | Permissive notice licence, no copyleft; unmodified library. |
+| pillow | `pillow` | `MIT-CMU` | Decodes and draws the tenant's uploaded PNG or JPEG logo into the icon set (BRD-008, `services/blueprint/tokens/icon_worker.py`) | Permissive notice licence, no copyleft; unmodified library. MIT-CMU for this package only. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending. |
 
 ### 1e. Python packages recorded for the licence scanner (QA-027)
 

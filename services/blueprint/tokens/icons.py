@@ -1,8 +1,9 @@
-"""BRD-008: the tenant's uploaded logo in, the favicon and app icon set out.
+"""BRD-008: the tenant's cleaned logo file in, the favicon and app icon set out.
 
-Order, every step failing closed: byte limit, scan of the upload, real file type from the content, structure and pixel
-limits read from the header, then decoding and drawing in a separate process with a time, CPU and memory limit
-(icon_worker.py), then a scan of every produced file. A logo that cannot be used is refused with a reason code; the
+`cleaned_logo` is the file the upload check (SEC-006) has sanitised or re-encoded, never the raw upload (BAU-080).
+Order, every step failing closed: byte limit, scan of that file, real file type from the content, structure and pixel
+limits of a PNG or JPEG read from the header; then, in a separate process with a time, CPU and memory limit and an empty
+environment (icon_worker.py), decoding or the whole SVG check, and drawing; then a scan of every produced file. A logo that cannot be used is refused with a reason code; the
 monogram is made only when there is no logo or the owner chose it.
 
 The scanner is a port and has no implementation here: the real one is SEC-006. There is no default, so without one
@@ -17,7 +18,6 @@ import re
 import struct
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol, Tuple
@@ -29,24 +29,25 @@ HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 PNG_MAGIC, JPEG_MAGIC = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
 SVG_START = re.compile(rb"(?:\xef\xbb\xbf)?\s*<(?:\?xml|svg[\s/>]|!--|!DOCTYPE\s+svg)")
 JPEG_NEXT = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")      # the next marker after entropy-coded data
-SVG_NS = "{http://www.w3.org/2000/svg}"
-SVG_TAGS = {"svg", "g", "title", "desc", "rect", "path"}  # what the generator draws, plus wrappers and labels
-SVG_BANNED_ATTRS = ("transform", "style", "href", "opacity", "fill-opacity", "fill-rule", "clip-path", "mask",
-                    "filter", "display", "visibility")
+UTF16_STARTS = (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<")
+ICON_FILES = ("favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "maskable-512.png", "icon-1024.png")
+WORKER_WARNINGS = {"fine_detail_small", "label_low_contrast"}
 
 
 @dataclass(frozen=True)
 class Limits:
-    """SEC-018 proposals (decision BD-3), in one place. Tenants cannot change them."""
+    """In one place; tenants cannot change them. SEC-018 section 4 (decision BD-3) unless the line says otherwise."""
     raster_bytes: int = 2 * 1024 * 1024
     svg_bytes: int = 200 * 1024
     max_side: int = 4096
     max_pixels: int = 4096 * 4096
-    min_side: int = 128
+    min_side: int = 128                         # SEC-018's minimum for a mark; its 512 px for a logo is SEC-006's
     max_aspect: int = 8
     wall_seconds: float = 20.0
-    cpu_seconds: int = 15
-    memory_bytes: int = 512 * 1024 * 1024       # address space; the kernel enforces it on Linux, not on macOS
+    cpu_seconds: int = 2                        # PNG and JPEG
+    memory_bytes: int = 512 * 1024 * 1024       # over SEC-018's 256 MB: the largest pictures take up to 336 MB
+    svg_cpu_seconds: int = 15                   # over SEC-018's 2 s: drawing an SVG takes 2 to 5 s
+    svg_memory_bytes: int = 256 * 1024 * 1024   # memory is address space; enforced on Linux, not on macOS
 
 
 LIMITS = Limits()
@@ -86,7 +87,7 @@ class IconSet:
     files: Dict[str, bytes]
     source: str                   # "mark" (from the logo) or "monogram"
     warnings: Tuple[str, ...]     # codes of branding.favicon.warning
-    logo_sha256: Optional[str]    # of the upload the set came from
+    cleaned_logo_sha256: Optional[str]    # of the cleaned file the set came from
 
 
 def _scan(scanner: Optional[ScanPort], tenant_id: str, data: bytes) -> None:
@@ -160,69 +161,52 @@ def _check_size(width: int, height: int, limits: Limits) -> None:
         raise IconRefused("logo_dimensions")
 
 
-def _check_svg(data: bytes) -> str:
-    """The text of an SVG the generator can draw completely: it silently skips what it does not know, so refuse that
-    here. UNSAFE (scripts, DTDs, entities, links, url()) is the generator's own rule, checked before any XML parsing."""
-    refuse = IconRefused("logo_svg_unsupported")
-    try:
-        svg = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise IconRefused("logo_type") from None
-    tools = load_icon_generator()
-    if "\x00" in svg or tools.UNSAFE.search(svg):
-        raise refuse
-    try:
-        elements = list(ET.fromstring(svg).iter())
-    except (ET.ParseError, ValueError):
-        raise refuse from None
-    tags = [e.tag[len(SVG_NS):] if e.tag.startswith(SVG_NS) else e.tag for e in elements]
-    if tags[0] != "svg" or not set(tags) <= SVG_TAGS:
-        raise refuse
-    for element, tag in zip(elements, tags):
-        for name, value in element.attrib.items():
-            value = value.strip().lower()
-            if name.rsplit("}", 1)[-1] in SVG_BANNED_ATTRS or "url(" in value or "\\" in value:
-                raise refuse
-            if name == "stroke" and value != "none" or name == "fill" and value == "none" and tag in ("rect", "path"):
-                raise refuse
-    shapes = sum(t in ("rect", "path") for t in tags)
-    if shapes != len(re.findall(r"<(?:rect|path)\b[^>]*/>", svg)):   # the generator reads only self-closing shapes
-        raise refuse
-    return svg
-
-
 def _in_worker(request: dict, payload: bytes, limits: Limits) -> Tuple[Dict[str, bytes], List[str]]:
-    head = dict(request, cpu_seconds=limits.cpu_seconds, memory_bytes=limits.memory_bytes, max_pixels=limits.max_pixels)
+    """Run the child with no environment (a picture reader may be broken into, so it holds no server secret) and accept
+    only a whole answer: exit code 0, the six known files in order and lengths that add up."""
+    svg = request["kind"] == "SVG"
+    head = dict(request, cpu_seconds=limits.svg_cpu_seconds if svg else limits.cpu_seconds,
+                memory_bytes=limits.svg_memory_bytes if svg else limits.memory_bytes, max_pixels=limits.max_pixels)
     try:
         done = subprocess.run([sys.executable, "-I", "-B", str(WORKER)], input=json.dumps(head).encode() + b"\n" + payload,
-                              capture_output=True, timeout=limits.wall_seconds, check=False)
+                              capture_output=True, timeout=limits.wall_seconds, check=False, env={})
     except subprocess.TimeoutExpired:
         raise IconRefused("logo_timeout") from None
+    if done.returncode < 0:                     # killed by a limit
+        raise IconRefused("logo_timeout")
+    failed = RuntimeError("icon worker failed")     # a broken install or answer, not the file's fault
+    if done.returncode != 0:
+        raise failed
     line, _, body = done.stdout.partition(b"\n")
     try:
         reply = json.loads(line)
-    except ValueError:
-        if done.returncode < 0:                 # killed by a limit
-            raise IconRefused("logo_timeout") from None
-        raise RuntimeError("icon worker failed") from None      # a broken install, not the file's fault
-    if "refused" in reply:
-        raise IconRefused(reply["refused"])
+        if "refused" in reply:
+            raise IconRefused(reply["refused"])     # an unknown code is a KeyError: a broken answer
+        names = tuple(name for name, _ in reply["files"])
+        lengths = [length for _, length in reply["files"]]
+        warnings = list(reply["warnings"])
+        if (names != ICON_FILES or any(type(n) is not int or n <= 0 for n in lengths) or sum(lengths) != len(body)
+                or not set(warnings) <= WORKER_WARNINGS):
+            raise failed
+    except (ValueError, TypeError, KeyError):
+        raise failed from None
     files, at = {}, 0
-    for name, length in reply["files"]:
+    for name, length in zip(names, lengths):
         files[name], at = body[at:at + length], at + length
-    return files, reply["warnings"]
+    return files, warnings
 
 
-def build_icon_set(*, tenant_id: str, display_name: str, primary: str, logo: Optional[bytes], scanner: Optional[ScanPort],
+def build_icon_set(*, tenant_id: str, display_name: str, primary: str, cleaned_logo: Optional[bytes], scanner: Optional[ScanPort],
                    monogram_chosen: bool = False, glyph: Optional[Callable] = None, limits: Limits = LIMITS) -> IconSet:
-    """The icon set for one tenant. `logo` is the uploaded bytes, or None when no logo exists; the file's name and
-    declared type are not taken. `glyph` replaces the Cairo font for the monogram (tests)."""
+    """The icon set for one tenant. `cleaned_logo` is the file the upload check (SEC-006) has sanitised or re-encoded
+    (BAU-080), as `bytes`, or None when the tenant has no logo; its name and declared type are not taken. `glyph`
+    replaces the Cairo font for the monogram (tests)."""
     if not isinstance(tenant_id, str) or not tenant_id:
         raise ValueError("tenant_id is required")
     if not isinstance(primary, str) or not HEX.fullmatch(primary):
         raise IconRefused("colour_invalid")
 
-    if logo is None or monogram_chosen:
+    if cleaned_logo is None or monogram_chosen:
         tools = load_icon_generator()
         try:
             files, report = tools.build_tenant_icons(display_name, primary, glyph=glyph)
@@ -231,10 +215,14 @@ def build_icon_set(*, tenant_id: str, display_name: str, primary: str, logo: Opt
         warnings = [w for w in report["warnings"] if not (monogram_chosen and w == "monogram_fallback")]
         source, digest = "monogram", None
     else:
+        logo = cleaned_logo
+        if type(logo) is not bytes:             # a buffer could change between the verdict and the drawing
+            raise TypeError("cleaned_logo must be bytes")
         if not logo:
             raise IconRefused("logo_empty")
         raster = logo.startswith((PNG_MAGIC, JPEG_MAGIC))
-        is_svg = not raster and bool(SVG_START.match(logo[:1024]))
+        utf16 = logo.startswith(UTF16_STARTS)
+        is_svg = not raster and (utf16 or bool(SVG_START.match(logo[:1024])))
         if len(logo) > (limits.svg_bytes if is_svg else limits.raster_bytes):
             raise IconRefused("logo_too_large")
         _scan(scanner, tenant_id, logo)         # before anything parses it (BAU-061)
@@ -243,8 +231,9 @@ def build_icon_set(*, tenant_id: str, display_name: str, primary: str, logo: Opt
             width, height = (_png_size if fmt == "PNG" else _jpeg_size)(logo)
             _check_size(width, height, limits)
             files, warnings = _in_worker({"kind": fmt, "size": [width, height]}, logo, limits)
+        elif utf16:
+            raise IconRefused("logo_svg_unsupported")
         elif is_svg:
-            _check_svg(logo)
             files, warnings = _in_worker({"kind": "SVG", "name": display_name, "primary": primary}, logo, limits)
         else:
             raise IconRefused("logo_type")

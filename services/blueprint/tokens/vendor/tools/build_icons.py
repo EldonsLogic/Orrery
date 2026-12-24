@@ -21,7 +21,7 @@ NUM = r"-?\d+(?:\.\d+)?"
 def parse(svg):
     vb = [float(v) for v in re.search(r'viewBox="([^"]+)"', svg).group(1).split()]
     layers = []
-    for m in re.finditer(r"<(rect|path)\b([^>]*)/>", svg):
+    for m in re.finditer(r"<(rect|path)\b([^<>]*)/>", svg):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(2)))
         if m.group(1) == "rect":
             polys = [rounded_rect(float(a.get("x", 0)), float(a.get("y", 0)), float(a["width"]), float(a["height"]), float(a.get("rx", 0)))]

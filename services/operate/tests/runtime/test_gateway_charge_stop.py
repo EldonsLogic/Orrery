@@ -16,7 +16,7 @@ from evstream import MemoryStore
 from gateway import BudgetPolicy, BudgetRefusedError, GatewayMeter, MeteredGatewayRouter, ModelRoute, ProviderResponse
 
 CODE = "ai_charge_unconfirmed"
-ALICE = Principal("t_acme", "u_1", ("sales",), "sess_1", "tok_1")
+ALICE = Principal("t_acme", "u_1", ("sales",), "sess_1", "tok_1", "human")
 
 
 def _router(meter):

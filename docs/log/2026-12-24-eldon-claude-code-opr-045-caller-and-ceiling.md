@@ -24,6 +24,11 @@ Operate names its verified caller on every model call (Q-905), a run token with 
 - Each guard taken out once in a scratch copy, to see a test turn red: the result is in the text of PR #1004.
 - Not looked at in a browser: one more text in an existing alert, no layout change.
 
+## Review round (claude-sonnet-5-6 on fe1fe85f7: RULES 42 PASS, 1 Medium, 5 Low; all closed here)
+- M1: the actor kind now comes from the verified claims instead of a fixed `user`; the memberRef gap is recorded in ADR-0054 item 11, Q-905 and the row (closes with SEC-024).
+- L1, L3: the audit-id exemption covers one value in the version 4 UUID shape; the scan drops invisible characters and reads Arabic separators (the decimal sign too).
+- L2, L4, L5: contract, ADR-0088, docstrings and the architecture page say exactly what is counted, where the ids come from, and that a total of 1,000,000 or more beside a line count stays personal data.
+
 ## Tokens or cost
 Unknown.
 

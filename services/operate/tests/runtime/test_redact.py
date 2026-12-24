@@ -2,6 +2,7 @@
 Fixtures are synthetic. Every doubt must leave the item PD."""
 import copy
 import json
+import uuid
 from types import MappingProxyType
 
 import pytest
@@ -258,13 +259,26 @@ def test_an_identifier_split_across_number_fields_is_refused(monkeypatch):
     refuses('{"a": 55123, "sub": {"b": 456}}', "residual_identifier", profile="t.v1")      # also across levels
 
 
+def test_with_a_line_count_a_total_of_a_million_stays_personal_data():
+    assert redact_json('{"total": 999999.99, "line_count": 9}', P) == '{"line_count":9,"total":999999.99}'
+    assert redact_json('{"total": 1000000}', P) == '{"total":1000000}'
+    refuses('{"total": 1000000, "line_count": 1}', "residual_identifier")
+
+
 def test_the_gateway_check_applies_the_same_bounds():
     for text in ('{"line_count":10000}', '{"total":10.123}', '{"line_count":6,"total":5512345}'):
         assert not verify_redacted(dict(good(), text=text)), text
 
 
+AUDIT = "aud_ab123456789040008000000000000000"      # the uuid4 shape of toolapi/calls.py; often eight digits in a row
+
+
 @pytest.mark.parametrize("who", ["ali@example.com", "0551234567", "٠٥٥١٢٣٤٥٦٧", "SA0380000000608010167519",
-                                 "aud_0551234567", "aud_" + "5" * 33])
+                                 "aud_0551234567", "aud_" + "5" * 33, "aud_" + "f" * 22 + "0551234567",
+                                 "aud_" + "f" * 9 + "ae070331234567890123456", "aud_" + "f" * 16 + "4111111111111111",
+                                 f"{AUDIT} {AUDIT}",                                # only one audit id is left out
+                                 "0551\u200b234567", "0551\u200f2345 67", "0551\u066c234\u066c567",
+                                 "0551\u060c2345\u060c67", "0551\u066b234567"])      # invisible and Arabic separators
 def test_an_identifier_in_the_source_is_refused(who):
     with pytest.raises(RedactionRefused) as ei:
         redact_item(item('{"status":"paid"}', source=f"tool:mail.get from:{who}"), P, "d_r")
@@ -273,10 +287,9 @@ def test_an_identifier_in_the_source_is_refused(who):
 
 
 def test_the_platform_s_own_audit_id_in_the_source_is_not_an_identifier():
-    audit = "aud_" + "ab12345678" + "0" * 22                             # a uuid4 often holds eight digits in a row
-    assert find_identifiers(audit)
-    out = redact_item(item('{"status":"paid"}', source=f"tool:sales_order.get audit:{audit}"), P, "d_r")
-    assert audit in out["source"] and verify_redacted(out)
+    assert uuid.UUID(AUDIT[4:]).version == 4 and find_identifiers(AUDIT)
+    out = redact_item(item('{"status":"paid"}', source=f"tool:sales_order.get audit:{AUDIT}"), P, "d_r")
+    assert AUDIT in out["source"] and verify_redacted(out)
 
 
 def test_an_unknown_refusal_reason_is_an_error_even_without_asserts():

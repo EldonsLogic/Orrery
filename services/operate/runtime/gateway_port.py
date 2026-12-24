@@ -4,8 +4,10 @@
 A port is bound to one verified caller's `GatewayContext`, so it is built per request: `gateway_model_for(router)`
 returns the `model_for(principal, run_id)` factory the AG-UI adapter takes (H2). The precheck estimate grows with the
 real request size, so the gateway projects the next call's cost from the route's price before it dispatches (M6).
-Every call names its `caller` (contracts/model-call.md section 1 rule 2, Q-905): a copy of the verified context, never of
-the request, so the router refuses a call whose run has no verified token id before it reserves or sends anything.
+Every call names its `caller` (contracts/model-call.md section 1 rule 2, Q-905), a copy of the context. Every identity
+id in it comes from the verified principal; the correlation id is the run id, which an AG-UI client chooses. The router
+refuses a run with no verified token id before it reserves or sends anything. `actor_id` is still the token's subject
+and not the per-tenant memberRef: identity has none until SEC-024 (ADR-0054 item 11).
 The router's transport must return a `ModelReply` as `ProviderResponse.output`. Anything else fails the run closed."""
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from .models import ModelReply, ModelRequest, Usage
 from .ports import BudgetStop
 
 CHARS_PER_TOKEN = 3  # conservative for mixed Arabic and English text
+ACTOR_KINDS = {"human": "user"}  # verified kind -> the contract's actor kind; any other kind gets no model call
 CALLER_IDS = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
               "thread_id", "correlation_id")
 
@@ -72,8 +75,8 @@ class GatewayModelPort:
 def gateway_context(principal, run_id: str):
     """GatewayContext from the verified principal for one run; the correlation id is the run id."""
     from gateway import GatewayContext
-    return GatewayContext(tenant_id=principal.tenant_id, actor_kind="user", actor_id=principal.subject,
-                          correlation_id=run_id, role_ids=tuple(principal.role_ids),
+    return GatewayContext(tenant_id=principal.tenant_id, actor_kind=ACTOR_KINDS.get(principal.kind, ""),
+                          actor_id=principal.subject, correlation_id=run_id, role_ids=tuple(principal.role_ids),
                           session_id=principal.session_id or None, token_id=principal.token_id or None)
 
 

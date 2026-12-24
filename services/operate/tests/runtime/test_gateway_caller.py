@@ -1,6 +1,9 @@
 """OPR-045 (Q-905): every model call of Operate names its `caller`, taken from the verified run. Synthetic data only."""
 import json
+import re
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import CALLER, DEFS, FakeTools, reply
@@ -10,10 +13,11 @@ from runtime.gateway_port import gateway_model_for
 
 from agui import Principal
 from agui.ports import IdentityAdapter
-from gateway import GatewayMeter, MeteredGatewayRouter, ModelRoute, ProviderResponse
+from gateway import GatewayMeter, MeteredGatewayRouter, ModelRoute, ProviderResponse, TenantContextError
 
-SCHEMA = json.loads((Path(__file__).resolve().parents[4] / "contracts/model-call.schema.json").read_text("utf-8"))
-ALICE = Principal("t_acme", "u_1", ("sales",), "sess_1", "tok_1")
+ROOT = Path(__file__).resolve().parents[4]
+SCHEMA = json.loads((ROOT / "contracts/model-call.schema.json").read_text("utf-8"))
+ALICE = Principal("t_acme", "u_1", ("sales",), "sess_1", "tok_1", "human")
 WANTED = {"tenant_id": "t_acme", "actor_kind": "user", "actor_id": "u_1", "role_ids": ["sales"],
           "session_id": "sess_1", "token_id": "tok_1", "correlation_id": "run_1"}
 
@@ -51,14 +55,23 @@ def test_the_text_of_the_request_never_changes_the_caller():
 
 @pytest.mark.parametrize("caller_required", [True, False])
 def test_a_user_without_a_verified_token_id_gets_no_model_call(caller_required):
-    result, sent, meter = _run(Principal("t_acme", "u_1", ("sales",), "sess_1"), caller_required=caller_required)
+    result, sent, meter = _run(replace(ALICE, token_id=""), caller_required=caller_required)
     assert (result.status, result.error_code) == ("failed", "internal_error")
     assert sent == [] and meter.calls_for_tenant("t_acme") == ()
 
 
-def test_the_token_id_and_the_session_come_from_the_verified_claims():
+@pytest.mark.parametrize("kind", ["", "service", "agent", "user"])
+def test_only_a_verified_human_becomes_a_user(kind):
+    with pytest.raises(TenantContextError):  # no port is built, so nothing is reserved or sent
+        gateway_model_for(None)(replace(ALICE, kind=kind), "run_1")
+
+
+def test_the_token_id_the_session_and_the_kind_come_from_the_verified_claims():
+    models = (ROOT / "services/control-plane/identity/models.py").read_text("utf-8")
+    human = SimpleNamespace(value=re.search(r'^    HUMAN = "(\w+)"$', models, re.M)[1])  # as identity itself spells it
+
     class Claims:
-        tenant, subject, token_id, session_id = "t_acme", "u_1", "tok_7", "sess_7"
+        tenant, subject, token_id, session_id, kind = "t_acme", "u_1", "tok_7", "sess_7", human
 
     class Identity:
         def verify_customer_token(self, token, tenant_id):
@@ -67,4 +80,4 @@ def test_the_token_id_and_the_session_come_from_the_verified_claims():
         def caller_roles(self, claims, tenant_id):
             return ("sales",)
     assert IdentityAdapter(Identity()).verify("raw", "t_acme") == Principal("t_acme", "u_1", ("sales",), "sess_7",
-                                                                            "tok_7")
+                                                                            "tok_7", "human")

@@ -10,13 +10,14 @@ Posture: default deny, and when in doubt the item stays PD.
   other key is not kept (a number anywhere that looks like an identifier still refuses the step).
   Arrays are refused, so an identifier cannot be split across elements.
 - Every number field has reviewed bounds (`Num`), and the number fields of one document hold at most
-  MAX_NUMBER_DIGITS digits together, so an identifier cannot be split across them. Digits after the decimal point are
-  not counted (Eldon, PR 490 item 12): a `Num` bounds how many a field may have instead.
+  MAX_NUMBER_DIGITS digits together before their decimal points, so those digits cannot spell an identifier across
+  number fields. Outside this count: digits after the point (Eldon, PR 490 item 12; a `Num` bounds how many) and the
+  digits of a reference or a date.
 - If a kept value still looks like an identifier (email, IBAN, phone, national or Emirates id, card number, any long
   digit run) the step refuses; it never masks and then clears. Masked output would still be PD.
 - The output item records its lineage (`transform: redact`, `parents` holding the source item, the profile id in
   `source`) and carries `pd_none`, meaning no direct identifier found by this step; it does not mean anonymised.
-  The copied `source` is scanned too; only the platform's own audit id is left out of that scan.
+  The copied `source` is scanned too; one value shaped like the platform's audit id is left out of that scan.
   `data_class` and `trust` are unchanged: redaction clears the PD tag only, never the data class.
 `verify_redacted` is the gateway-side residual check of the same rules; labels stay caller-asserted, so it is a
 backstop and not proof."""
@@ -64,7 +65,9 @@ ITEM_FIELDS = ("content_id", "trust", "role", "turn", "text", "data_class", "sou
                "content_hash")
 
 # Arabic-Indic (U+0660..9) and extended Arabic-Indic (U+06F0..9) digits; NFKC does not fold them to ASCII.
-_DIGITS = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)}}
+# The Arabic comma, thousands and decimal signs become the separators they stand for.
+_FOLD = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)},
+         0x060C: ",", 0x066C: ",", 0x066B: "."}
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 _SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015](?=[\s\-.()/_,\u00a0\u2010-\u2015]*\d)")
@@ -72,7 +75,8 @@ _LONG_DIGITS = re.compile(r"\d{8,}")          # covers phones (8 digits in Qatar
 _PHONE = re.compile(r"\+\d{8,}")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_AUDIT_ID = re.compile(r"(?<![A-Za-z0-9_])aud_[0-9a-f]{32}(?![A-Za-z0-9_])")   # made by toolapi/calls.py: random, no person
+# `aud_` + uuid4 hex, as toolapi/calls.py makes it: random, no person. The shape does not prove who made the value.
+_AUDIT_ID = re.compile(r"(?<![A-Za-z0-9_])aud_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}(?![A-Za-z0-9_])")
 PROFILE_SOURCE_RE = re.compile(r"(?:^| )redact:([a-z0-9_.]{1,64})$")
 
 
@@ -87,7 +91,8 @@ class RedactionRefused(Exception):
 
 
 def _fold(s: str) -> str:
-    return unicodedata.normalize("NFKC", s).translate(_DIGITS)
+    s = unicodedata.normalize("NFKC", s).translate(_FOLD)
+    return "".join(c for c in s if unicodedata.category(c) != "Cf")      # invisible: zero-width and direction marks
 
 
 def find_identifiers(s: str) -> list[str]:
@@ -110,7 +115,7 @@ def find_identifiers(s: str) -> list[str]:
 
 def _scan_source(source: str) -> None:
     """`source` is copied to the cleared item, so it must hold no identifier. A random audit id often looks like one."""
-    if find_identifiers(_AUDIT_ID.sub("", source)):
+    if find_identifiers(_AUDIT_ID.sub("", source, count=1)):
         raise RedactionRefused("residual_identifier")
 
 

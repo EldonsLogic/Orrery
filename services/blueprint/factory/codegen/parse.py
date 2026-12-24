@@ -10,7 +10,7 @@ from typing import Any
 from component_request.text import injection, personal_data
 
 from ..approval import Refused
-from ..vet import _deny, _no_duplicates, _no_engine, _strings
+from ..vet import _deny, _no_duplicates, _no_engine, _strings, unverified
 from . import codes
 from .gate import SAFE_PATH, check_approved
 
@@ -77,7 +77,7 @@ def parse_files(text: str, tests: set, i18n_keys: set) -> dict:
 
 def vet(record: dict, text: str) -> tuple[dict, list]:
     """-> (the approved manifest, [(path, content)]). The model never writes the manifest: it is copied from the draft
-    that people approved."""
+    that people approved, without the claims nobody has checked (`unverified`, as for a component)."""
     d = check_approved(record)
     files = parse_files(text, {t["path"] for t in d["manifest"]["tests"]}, set(d["spec"]["i18n_keys"]))
-    return copy.deepcopy(d["manifest"]), sorted(files.items())
+    return unverified(copy.deepcopy(d["manifest"])), sorted(files.items())

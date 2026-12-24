@@ -96,7 +96,8 @@ def check_approved(rec: dict) -> dict:
             raise Refused(codes.FORBIDDEN_SCOPE, "artifact_kind")
         if any(p["action"] not in PERMISSION_ACTIONS or policy.platform_role(str(p["role"])) for p in s["permissions"]):
             raise Refused(codes.FORBIDDEN_SCOPE, "permission")
-        # Proven when it was drafted and proven by today's lists. A person's attestation is not enough here, as for `draft`.
+        # Proven when it was drafted and proven by today's lists. A person's attestation of the draft is not enough here:
+        # its manifest is kept. `draft` writes and checks fields of its own and refuses an attested need (FDR-004).
         if rec["classification"]["draft"]["proven"] is not True or not classify_draft(d)["proven"]:
             raise Refused(codes.NOT_PLAIN, "route_to_human")
         check_identifiers(d)

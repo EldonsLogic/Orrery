@@ -87,6 +87,25 @@ def test_only_a_third_person_promotes_drafted_tests(env, tmp_path, who, code, re
     assert audit[-1]["part"] == (None if code == P.NO_REVIEWER else "tests")
 
 
+def test_a_candidate_never_carries_a_claim_nobody_checked(env, tmp_path):
+    def claim(rec):
+        m = rec["draft"]["manifest"]
+        m["i18n"]["rtlVerified"], m["tests"][0]["blocking"] = True, False
+        m["dataHandling"].update(storesPersonalData=True, promotableToLibrary=True)
+    source, audit = T.store(), []
+    out = S.go(env(source=source)[0], claim)
+    assert out.status == "drafted", out.reason
+    review = {"draft": out.draft_dir.name, **{k: out.record[k] for k in ("manifest_sha256", "files_sha256")}}
+    got = promoter(tmp_path, out, source, audit).promote(review, "2026-11-24T09:00:00Z")
+    assert got.status == "promoted", got.reason
+    for folder in (out.draft_dir, got.candidate_dir):
+        m = json.loads((folder / "component" / "manifest.json").read_text(encoding="utf-8"))
+        assert m["i18n"] == {"locales": ["ar", "en"], "rtlVerified": False} and all(t["blocking"] is True for t in m["tests"])
+        assert m["dataHandling"] == {"storesPersonalData": False, "sendsDataToModels": False, "promotableToLibrary": False}
+    approved = source.get(T.CR.RID)["draft"]["manifest"]
+    assert approved["i18n"]["rtlVerified"] is True                                     # the record itself is not rewritten
+
+
 @pytest.mark.parametrize("part", [None, "", "code", ["tests"]])
 def test_a_draft_of_no_known_part_is_not_promoted(env, tmp_path, part):
     source, audit = T.store(), []

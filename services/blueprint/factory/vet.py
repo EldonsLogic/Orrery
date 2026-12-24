@@ -107,3 +107,12 @@ def _no_duplicates(pairs):
     if len(set(keys)) != len(keys):
         raise ValueError("duplicate key")
     return dict(pairs)
+
+
+def unverified(manifest: dict) -> dict:
+    """The manifest of a draft without claims that nobody has checked, for every part AI drafts: right-to-left not
+    verified, not for the library, nothing to a model, no personal data, and every test blocks. Set here by code, whatever
+    the model or the approved draft says."""
+    return {**manifest, "tests": [{**t, "blocking": True} for t in manifest["tests"]],
+            "dataHandling": {"storesPersonalData": False, "sendsDataToModels": False, "promotableToLibrary": False},
+            **({"i18n": {**manifest["i18n"], "rtlVerified": False}} if isinstance(manifest.get("i18n"), dict) else {})}

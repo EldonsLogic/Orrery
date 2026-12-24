@@ -11,14 +11,14 @@ out = Drafter(port, principal, sandbox_root, owner, audit, source).draft_tests(r
 
 ## `block(record)`: before the model is asked (`gate.py`)
 - **Closed shape.** Only drafted and fixed manifest keys, kind `configurable`, certification exactly `{"level": "draft", "touchesLedgerOrTax": false}`, no data to models (`FGN-001`, `FGN-002`).
-- **Plain scope.** No ledger, tax, e-invoicing, payroll, audit, money or access word anywhere in the approved draft (`FGN-002`), no name of the engine (`FDR-003`), allow-listed artifact kinds and permission actions, no platform role. Every artifact and field is proven plain, when it was drafted and again by today's lists. A person's attestation is not enough (`FGN-003`), as for `draft` (`FDR-004`).
+- **Plain scope.** No ledger, tax, e-invoicing, payroll, audit, money or access word anywhere in the approved draft (`FGN-002`), no name of the engine (`FDR-003`), allow-listed artifact kinds and permission actions, no platform role. Every artifact and field is proven plain, when it was drafted and again by today's lists. A draft that a person only attested as plain is refused (`FGN-003`), because its manifest is kept. `draft` does not look at that attestation: it writes and checks fields of its own. Both refuse a need that a person only attested (`FDR-004`).
 - **Identifiers only.** The model sees capability ids, entity and field names, i18n keys, test ids and paths, in one `untrusted` block. No names, descriptions, summaries, roles or actions. Free text, numbers and personal data are refused (`FGN-014`), which is what makes the block's `pd_none` flag true.
 
 ## `vet(record, text)`: before anything is kept (`parse.py`)
 - **Closed reply.** `{"files": [{path, content}]}`, no key twice, never repaired (`FGN-006`). Paths: the declared tests, `translations.json`, and at most `loader.py`, `__init__.py` and `tests/__init__.py` (`FGN-007`). Every declared test and the translations must be there (`FGN-011`).
 - **Translations.** Exactly `ar` and `en`, each with exactly the approved keys and a text for each.
 - **Hostile text** (`FGN-008`): control, bidi and other invisible characters, injection phrases, personal data, web addresses, secrets. **Forbidden text** (`FGN-009`): the same words as above. Both also read the translations as decoded text, so an escape hides nothing.
-- **The manifest is the approved one.** The model never writes it.
+- **The manifest is the approved one**, and the model never writes it. Four claims nobody has checked are set by code, by the same function as for a component (`vet.unverified`): right-to-left not verified, no personal data, not for the library, every test blocking.
 
 Then `drafting.py` runs the static analysis (`FDR-013`). Nothing generated is run: that waits for INF-014.
 

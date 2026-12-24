@@ -47,7 +47,8 @@ from .errors import FacError
 from .labels import labels_for
 from .runner import check
 from .scan import check_relpath
-from .vet import _FORMAT_CHARS, ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _strings, rigid_hits  # noqa: F401
+from .vet import (_FORMAT_CHARS, ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _strings, rigid_hits,
+                  unverified)  # noqa: F401
 
 REQUEST_SCHEMA = Draft202012Validator(json.loads(Path(__file__).with_name("request.schema.json").read_text("utf-8")))
 TIER, PURPOSE, MAX_OUT, MIN_OUT = "mid", "build", 8000, 2000
@@ -218,12 +219,9 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
         elif _FORMAT_CHARS.search(content) or any(unicodedata.category(c) == "Cf" for c in content):
             raise Refused(MALFORMED, "format_characters")       # bidi and other invisible characters (L3)
     _deny(RIGID, *_strings(m), *(c for _, c in out), *paths)
-    manifest = dict(m, id=req["component_id"], kind="configurable", requires=[], owner={"github": owner},
-                    tests=[dict(t, blocking=True) for t in tests],
-                    **({"i18n": dict(m["i18n"], rtlVerified=False)} if isinstance(m.get("i18n"), dict) else {}), licence={"spdx": "LicenseRef-Proprietary"},
+    manifest = dict(unverified(m), id=req["component_id"], kind="configurable", requires=[], owner={"github": owner},
+                    licence={"spdx": "LicenseRef-Proprietary"},
                     origin={"source": "component_factory", "requestId": req["request_id"]},
-                    dataHandling={"storesPersonalData": False, "sendsDataToModels": False,
-                                  "promotableToLibrary": False},
                     certification={"level": "draft", "touchesLedgerOrTax": False, "reviewedBy": []})
     _, issues = admit([RawManifest("manifest.json", manifest)])
     if any(i.is_error for i in issues):

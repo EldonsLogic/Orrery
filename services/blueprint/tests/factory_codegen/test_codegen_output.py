@@ -287,7 +287,7 @@ def test_an_outcome_says_what_is_wrong_and_what_to_do(env, tmp_path):
     assert out.labels == {x: LABELS[x]["reason.FGN-006"] for x in ("en", "ar")}
     s = T.store()
     T.approve(s)
-    T.CR.forge(s, T.CR.RID, lambda r: r["approvals"][1].update(founder=False), reseal=True)
+    s._founders = lambda: ["founder-a"]
     assert "founder" in env(source=s)[0].draft(T.CR.RID, T.NOW).labels["en"]                     # the text of the reason
     named = go(env(reply=reply_of({**GOOD, "loader.py": "# ERPNext\n"}), root=tmp_path / "second")[0]).labels
     assert named["en"] == LABELS["en"]["reason.FDR-003.engine_named"] != LABELS["en"]["reason.FDR-003"]

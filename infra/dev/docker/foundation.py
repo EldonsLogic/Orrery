@@ -181,6 +181,8 @@ def stack_env(values):
 def run(argv, env=None, timeout=120, stdin=None):
     try:
         return subprocess.run(argv, env=env, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+    except FileNotFoundError as exc:
+        raise Failure(f"The {argv[0]} command was not found. Install Docker Engine with Compose v2.") from exc
     except subprocess.TimeoutExpired as exc:
         raise Failure(f"{' '.join(argv[:6])} ... did not finish within {timeout} s.") from exc
 
@@ -203,7 +205,9 @@ def must(result, what):
 
 def has_volumes(project):
     result = run(["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={project}"])
-    return result.returncode != 0 or bool(result.stdout.strip())
+    if result.returncode != 0:  # fail closed: unknown counts as "may hold data"
+        raise Failure(f"Docker does not answer, so the data volumes of {project} cannot be checked:\n{tail(result)}")
+    return bool(result.stdout.strip())
 
 
 def probe(project, env, mode, timeout=180):
@@ -361,18 +365,38 @@ def start(project, timeout):
             refuse_if_busy(project, env)
             raise Failure(f"Applying the database updates failed ({site}); the worker and the scheduler stay "
                           f"stopped:\n{tail(result)}")
-    else:
-        raise Failure(f"The site {SITE} is {site}. It is not repaired automatically: start over "
+    elif site.startswith("incomplete"):
+        raise Failure(f"The site {SITE} is {site}. A half-made site is not repaired automatically: start over "
                       "(README.md, section 4) or use another --project.")
-    probe(project, env, "enable")
-    deadline = time.monotonic() + timeout  # the site creation above has its own limit
-    wait_for("the engine health check", lambda: containers(project, env).get("engine", {}).get("Health") == "healthy",
-             deadline)
-    must(compose(project, env, "up", "-d", "--no-deps", "worker", "scheduler", timeout=600),
-         "Starting the worker and the scheduler")
-    results = wait_healthy(project, env, max(60, int(deadline - time.monotonic())))
-    report(results)
+    else:  # a failed check can pass by itself; starting over would delete the data
+        raise Failure(f"The site {SITE} could not be checked: {site}. Read the logs (docker compose --project-name "
+                      f"{project} logs engine mariadb), then run start again.")
+    run_background(project, env, timeout)
     say(f"Started project {project} in {int(time.monotonic() - began)} s.")
+
+
+def run_background(project, env, timeout):
+    """After the database is current: enable the scheduler, start worker and scheduler, wait until all works."""
+    probe(project, env, "enable")
+    deadline = time.monotonic() + timeout  # a site creation or load before this has its own limit
+    start_background(project, env, deadline)
+    report(wait_healthy(project, env, max(60, int(deadline - time.monotonic()))))
+
+
+def healthy(project, env, service):
+    return containers(project, env).get(service, {}).get("Health") == "healthy"
+
+
+def start_background(project, env, deadline, services=("worker", "scheduler")):
+    """Each container runs the entrypoint on the shared sites volume (it rewrites common_site_config.json):
+    one at a time, the next only once the last is healthy. The worker check needs its process to run, which
+    happens only after the entrypoint has finished."""
+    wait_for("the engine health check", lambda: healthy(project, env, "engine"), deadline)
+    for service in ("worker", "scheduler"):
+        if service in services:
+            must(compose(project, env, "up", "-d", "--no-deps", service, timeout=600), f"Starting the {service}")
+            if service == "worker":
+                wait_for("the worker health check", lambda: healthy(project, env, "worker"), deadline)
 
 
 def stop(project):
@@ -408,4 +432,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import foundation  # one copy of the module: foundation_backup imports it, and REDACT must be shared
+
+    sys.exit(foundation.main())

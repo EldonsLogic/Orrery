@@ -105,8 +105,10 @@ FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
 
-# Section 6.4: the defaults, and here also the most a caller may ask for.
+# Sections 6.4 (the defaults, and here also the most a caller may ask for) and 3 (M6).
 READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2
+WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS = 10, 1.0
+WAL_TRUNCATE_BUSY_TIMEOUT_MS = 0  # (P), Q-926 (5): not the 5 s of section 1, for which every write would wait
 FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
 
 # Section 1: fields the spool itself writes in every body; a caller may not set them.

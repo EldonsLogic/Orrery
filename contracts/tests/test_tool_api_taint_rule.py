@@ -45,7 +45,7 @@ S10 = _section("## 10. Safety rules for tool inputs", "## 11. Generator risk rul
 
 
 def test_version_and_adr():
-    assert re.search(r"^Version: 0\.6\.0$", DOC, re.M)
+    assert re.search(r"^Version: 0\.7\.0$", DOC, re.M)
     assert "ADR-0132" in S41 and "Q-900" in S41
     assert (ROOT / "docs/decisions/ADR-0132-tainted-human-calls-by-risk-class.md").is_file()
 

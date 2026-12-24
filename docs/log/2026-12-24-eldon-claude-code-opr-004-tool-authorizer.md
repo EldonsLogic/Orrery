@@ -20,7 +20,7 @@ Security review of b03a0856 (Claude Sonnet 5.6): 1 High, 2 Medium, 6 Low, all cl
 - services/operate/toolapi/generate.py, shape.py, result.py: field rules for rows in `field_access` (`lines.unit_price`), set format 0.3.0; a rule for a field that is not there gives no tool set
 - services/operate/privacy/fields.py: the same rule before a result reaches the model
 - services/operate/tests/toolapi/test_authorize_fields.py, test_authorize_agents.py; tests/privacy/test_privacy_fields.py
-- contracts/tool-api.md (0.7.0), contracts/README.md
+- contracts/tool-api.md (0.7.0), contracts/README.md, contracts/tests/test_tool_api_row_fields.py and the three tests that pin the version
 - docs/decisions/ADR-0153-who-may-call-which-tool.md (Proposed), INDEX.md, docs/PLAN.md, README.md, agent-runtime.md
 - evals/harness/tool_catalog.py, evals/sets/agent_behaviour/tools.json, synthetic_tools.json, evals/tests/test_deterministic_boundary.py: the eval tool catalogue carries the generator's `agent_required` and is checked against it; no case, floor or baseline changed
 - .github/workflows/tests.yml, scripts/tests/test_services_ci_filter.py: a change of the Discovery template also runs the operate suite, because the table test reads it
@@ -34,6 +34,7 @@ Security review of b03a0856 (Claude Sonnet 5.6): 1 High, 2 Medium, 6 Low, all cl
 - Records without a place in the table test (customers, items, price lists) showed that a branch sales manager can make no quote, order or credit note: open question 4 of ADR-0153.
 - Eldon's side answered questions 1 to 3 on the general word of 2026-12-24; the partner's answer is pending and the ADR stays Proposed.
 - The live feed (#1013) has its own rule for places. The PR that merges second makes it one rule; this branch does not touch its files.
+- CI at 42f8b0fee: three contract tests pin the version of the Tool API and were still at 0.6.0. Moved to 0.7.0, with a test for the new wording.
 - The publish and apply path for OPR-021 is left out for size; the PR lists what it needs.
 
 ## Tokens or cost

@@ -456,6 +456,40 @@ def test_with_the_ai_down_a_company_name_may_open_like_a_question(host, name):
     assert (a["values"], a["status"]) == ({"name_en": name, "name_ar": name}, "confirmed")
 
 
+@pytest.mark.parametrize("mode", ["ai", "ai down", "no ai"])
+@pytest.mark.parametrize("name", ["شركة التخطيط للتجارة", "شركة مدريد للأثاث", "شركة الأحقاف للتجارة", "Skipper Marine Trading",
+                                  "Collateral Trading", "Slater Brothers", "Piano Ideas Trading"])
+def test_a_company_name_with_skip_or_later_inside_a_word_is_taken(host, ai, name, mode):
+    values = {"name_en": name, "name_ar": name}
+    if mode == "ai":
+        ai.on(name, [("q_company_name", values, name)])
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    say(host, "hello")
+    reply = say(host, name)
+    if mode != "no ai":  # there a typed answer counts at once
+        assert f"(you said: “{name}”)" in reply
+        reply = say(host, "yes")
+    assert "2/34" in reply
+    a = session(host).answers["q_company_name"]
+    assert (a["values"], a["status"], a.get("quote", name)) == (values, "confirmed", name)
+
+
+@pytest.mark.parametrize("mode", ["ai", "ai down", "no ai"])
+@pytest.mark.parametrize("qid,text", [
+    *(("q_vat_registered", x) for x in ("yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا")),
+    ("q_einvoice_environment", "production, not sure"), ("q_vat_filing", "monthly, not sure")])
+def test_an_answer_beside_i_dont_know_never_takes_the_usual_setting(host, ai, qid, text, mode):
+    s = at(host, qid)
+    if mode == "ai":
+        ai.on(text)
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    reply = say(host, text)
+    line = "I didn't find a new fact" if mode == "ai" else apphost.LABELS["en"]["retry"]
+    assert line in reply and s.current == qid and qid not in s.answers and len(ai.calls) == (mode != "no ai")
+
+
 @pytest.mark.parametrize("ai_on", [True, False])
 def test_a_hundred_people_are_asked_about_again(host, ai, ai_on):
     s = at(host, "q_size_band")
@@ -643,6 +677,44 @@ def test_a_short_registration_number_in_a_sentence_never_reaches_the_provider(as
     out = json.dumps([sent["messages"], sent["system"], sent["output_config"]], ensure_ascii=False)
     assert "[pd:number]" in out
     assert not any(x in out for x in ("123456", "١٢٣٤٥٦", "q_cr_number", "q_vat_number"))
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("mail tax@alnoor.com, number 3000.1234.5600.003", "mail [pd:email], number [pd:number]"),
+    ("tax@alnoor.com 3000/1234/5600/003", None),  # nothing is left to send
+    ("licence@alnoor.com 1010.123.456", None),
+    ("راسلنا على tax@alnoor.com ورقمنا ٣٠٠٠.١٢٣٤.٥٦٠٠.٠٠٣", "راسلنا على [pd:email] ورقمنا [pd:number]"),
+    ("Our IBAN is SA03 8000 0000 6080 1016 7519 licence 1234 567", "Our IBAN is [pd:iban] [pd:number]"),
+    ("vat@alnoor.com, limit 75000 SAR, file 12.345", "[pd:email], limit [pd:number] SAR, file [pd:number]"),
+    ("sales@alnoor.com, limit 75000 SAR, file 12.345", "[pd:email], limit 75000 SAR, file 12.345"),
+    ("ID 5551234 SAR 0551234567", "ID [pd:number] SAR [pd:number]"),
+    ("limit 75000 SAR sales@alnoor.com", "limit 75000 SAR [pd:email]")])
+def test_the_rules_read_the_words_that_the_mask_takes_out(text, kept):
+    c = Client({"facts": [], "other_requests": []})
+    iv = apphost.Interviewer(apphost.load_catalog())
+    tell(iv, iv.start("s1"), text, connect(c))
+    assert [json.loads(x["messages"][0]["content"])["message"] for x in c.sent] == [kept] * bool(kept)
+
+
+@pytest.mark.parametrize("text", ["1234-أب-56", "1234/ق/56", "١٢٣٤/ق/٥٦", "1234-CD-56"])
+@pytest.mark.parametrize("qid", ["q_company_name", "q_vat_number"])
+def test_a_code_split_by_letters_of_any_alphabet_stays_here_when_it_is_sent_alone(qid, text):
+    c = Client({"facts": [], "other_requests": []})
+    iv = apphost.Interviewer(apphost.load_catalog())
+    s = iv.start("s1")
+    s.current = qid
+    tell(iv, s, text, connect(c))
+    assert c.sent == []
+    listed = s.answers.get("q_vat_number")
+    assert (listed and listed["status"]) == ("proposed" if (qid, text) == ("q_vat_number", "1234-CD-56") else None)
+
+
+def test_a_number_with_an_arabic_word_is_still_sent():
+    c = Client({"facts": [], "other_requests": []})
+    iv = apphost.Interviewer(apphost.load_catalog())
+    for text in ("10 فروع", "١٠ فروع", "75000 ريال"):
+        tell(iv, iv.start("s1"), text, connect(c))
+        assert json.loads(c.sent[-1]["messages"][0]["content"])["message"] == text
 
 
 def test_a_request_with_a_masked_number_is_noted_without_it():

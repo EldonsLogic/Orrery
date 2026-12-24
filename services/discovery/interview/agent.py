@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
-from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, clean_untrusted, detect_language, grounded, is_unknown,
-                      parse_deterministic)
+from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted, detect_language, grounded,
+                      is_unknown, parse_deterministic)
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
@@ -107,6 +107,8 @@ class Interviewer:
         accepted: list = []
         if not text.strip():
             self._fail(s, q, "empty answer")
+        elif is_unknown(text) and answers_too(q, text):
+            self._fail(s, q, "an answer beside \"I don't know\"")
         elif is_unknown(text):
             self._use_default(s, q, accepted)
         else:

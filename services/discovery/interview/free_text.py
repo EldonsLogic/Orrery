@@ -45,7 +45,8 @@ _TERMS = ("q_customer_terms", "q_supplier_terms")
 _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
 _ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
 # A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
-_CODE = re.compile(r"(?:[A-Z]{1,3} )?[A-Za-z\-/]*\d[A-Za-z0-9\-/]*(?: [A-Za-z\-/]*\d[A-Za-z0-9\-/]*)*")
+# Its letters may be of any alphabet: "1234-أب-56" is one too.
+_CODE = re.compile(r"(?:[A-Z]{1,3} )?(?:[^\W\d_]|[\-/])*\d(?:[^\W_]|[\-/])*(?: (?:[^\W\d_]|[\-/])*\d(?:[^\W_]|[\-/])*)*")
 _DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 003" is one number
 _VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
 _VAT_NUMBER = re.compile(r"(?<!\d)(?![7٧۷][8٨۸][4٤۴])\d{15}(?!\d)")  # 784 starts an Emirates ID, which has 15 digits too
@@ -74,7 +75,7 @@ _PLAIN = r"(?![0٠۰])\d{5,12}(?:[.٫]\d{1,2})?(?![^\W_]|[.٫,٬/\-]\d)"
 _CODE_OR_AMOUNT = re.compile(
     rf"(?P<amount>{_GROUPED}|(?<![^\W_]){_LIMIT}{_GAP}{{1,3}}(?:(?:{_MONEY}|(?-i:SR|LE)){_GAP}?)?{_PLAIN}"
     rf"|(?<![^\W_]){_MONEY}{_GAP}?{_PLAIN}"
-    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?{_GAP}?{_AFTER}(?![^\W_]|[\s:\-]{{0,3}}\d))"
+    rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?{_GAP}?{_AFTER}(?![^\W_]|[\s:\-]{{0,3}}(?:\d|\[pd:(?:number|phone))))"
     rf"|(?<![^\W_]){_PIECE}", re.I)
 
 
@@ -225,8 +226,8 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     In every message: each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
     on the same line as a currency beside it or a word such as "above" just before it. SR, LE and QR count after the
     number, but not in "QR code"; SR and LE also between such a word and the number ("above SR 75000").
-    In a message that has one of the registration, licence or tax words above, or that comes while the next question
-    (`asked`, shown or not) is about them (`_ABOUT_REGISTRATION`): each code of five digits or more in all, also when
+    In a message that has one of the registration, licence or tax words above (`tell` looks for them before a mask can take
+    them out), or that comes while the next question (`asked`, shown or not) is about them (`_ABOUT_REGISTRATION`): each code of five digits or more in all, also when
     spaces, dots, dashes, slashes or underscores split it, and only 75,000 is read as an amount.
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
@@ -304,7 +305,9 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     # ("1234-CD-56"), or when that question is about registration, VAT or e-invoicing.
     code = "" if own else _code_alone(text)[1]
     alone = bool(code) and (s.current in _ABOUT_REGISTRATION or any(c.isalpha() for c in re.search(r"\d.*\d", code)[0]))
-    sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), s.current)
+    # The words are looked up in the owner's text: a mask can take "tax" or "licence" out with an e-mail address or an IBAN.
+    about = REGISTRATION[0] if _REGISTRATION_WORD.search(comparison_copy(text)) else s.current
+    sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), about)
     out.hidden = alone or len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
     if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers

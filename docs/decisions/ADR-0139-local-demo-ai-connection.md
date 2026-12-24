@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon's yes to the new wording, and to the change the partner asked for, is still open. What happened: Eldon asked for this step in chat ("Start step 2", 2026-12-21). The partner (sayegh9) accepted this ADR as written at commit f5cd5637 on 2026-12-23, verbatim "B" (accept as written), relayed on PR #898 by the partner's coordinator. The text changed after that, for the findings of reviews by AI agents and of an agent's second read of the risky parts. The partner (sayegh9) accepted the new wording at commit 0708d729 on 2026-12-23, verbatim "Demo AI rules: A", relayed on PR #898 by the partner's coordinator. A was: accept the new wording with one change, that the chat must say so ("I took Yes") when the owner has confirmed a VAT number, answers "I don't know" to "registered for VAT?" and the system stores Yes. That condition is met at the commit that adds this sentence: the chat then says "I took Yes for VAT registration, because you gave a VAT number" (P8). Parts of P1, P5, P7 and P8 changed after 0708d729, so the partner's answer does not cover them: a message that is only a code is not sent (P1), which questions may stay open and that a question is not an answer (P5), what happens when there is no registration number (P7), how the Yes is taken back and what is asked when the number is given again (P8). The approvals posted from the partner's account at 207d9c5a and 0708d729 were code reviews by an AI agent. The lines that change a promise carry a mark in the Decision. Written by 207d9c5a: P1 (more numbers are masked), P2 (a choice or yes/no may rest on the owner's yes alone), P3 (any company but the demo one is refused), P4 (a flagged message keeps only what code can read). New after 207d9c5a: P5 (a plain answer counts at once; a short message waits for a yes when the AI fails; which questions may stay open), P6 (which plain numbers count as an amount), P7 (when a registration number is read, how it is stored, and what happens when there is none), P8 (the usual answer on VAT registration when there is a VAT number, and what is asked when the two disagree), P9 (going back to a confirmed answer). The other new lines describe the code: the cap as an estimate, the start-up check outside the router, what masking misses and provider retention
+Approved by: Eldon's yes to the new wording, and to the change the partner asked for, is still open. What happened: Eldon asked for this step in chat ("Start step 2", 2026-12-21). The partner (sayegh9) accepted this ADR as written at commit f5cd5637 on 2026-12-23, verbatim "B" (accept as written), relayed on PR #898 by the partner's coordinator. The text changed after that, for the findings of reviews by AI agents and of an agent's second read of the risky parts. The partner (sayegh9) accepted the new wording at commit 0708d729 on 2026-12-23, verbatim "Demo AI rules: A", relayed on PR #898 by the partner's coordinator. A was: accept the new wording with one change, that the chat must say so ("I took Yes") when the owner has confirmed a VAT number, answers "I don't know" to "registered for VAT?" and the system stores Yes. That condition is met at the commit that adds this sentence: the chat then says "I took Yes for VAT registration, because you gave a VAT number" (P8). Parts of P1, P5, P7 and P8 changed after 0708d729, so the partner's answer does not cover them: a message that is only a code is not sent (P1), which questions may stay open, that a question is not an answer, that "100" is not "100+" and that "I don't know" beside an answer takes no usual setting (P5), what happens when there is no registration number (P7), how the Yes is taken back and what is asked when the number is given again (P8). The approvals posted from the partner's account at 207d9c5a and 0708d729 were code reviews by an AI agent. The lines that change a promise carry a mark in the Decision. Written by 207d9c5a: P1 (more numbers are masked), P2 (a choice or yes/no may rest on the owner's yes alone), P3 (any company but the demo one is refused), P4 (a flagged message keeps only what code can read). New after 207d9c5a: P5 (a plain answer counts at once; a short message waits for a yes when the AI fails; which questions may stay open), P6 (which plain numbers count as an amount), P7 (when a registration number is read, how it is stored, and what happens when there is none), P8 (the usual answer on VAT registration when there is a VAT number, and what is asked when the two disagree), P9 (going back to a confirmed answer). The other new lines describe the code: the cap as an estimate, the start-up check outside the router, what masking misses and provider retention
 
 ## Context
 The interview asks 34 questions one at a time. An owner describes a business in a few sentences, in Arabic or English,
@@ -30,12 +30,18 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
 - (P2) A choice or a yes/no is refused when it contradicts what code reads in the quoted words; when code can read
   nothing there, the fact rests on the owner's yes alone, and the chat marks it as a reading to check.
 - (P4) When code finds instruction-like text in a message, only facts that code can read in it are kept.
-- (P5) A plain answer to the question on the screen (yes or no, one number without separators, the name of one option,
-  "I don't know") is read by code and counts at once; "I don't know" takes the usual setting where there is one. When the
-  AI fails, a short message (up to eight words) that code can take as the answer waits for a yes too. One that is
-  flagged, that is a question, or that says "I don't know" and more, is not used; at the company name only a question
-  mark makes it a question, because a name may open like one ("May I Foods"). The company name and the country are
-  asked until they are answered; another question that code cannot read three times is left open, and the chat says so.
+- (P5) A plain answer to the question on the screen (yes or no, one number without separators, the name of one option) is
+  read by code and counts at once. "I don't know", "skip" or "later" in a message of up to five words takes the usual
+  setting at once where there is one, but not beside a number, or beside the yes, the no or the option that the question
+  asks for ("yes, not sure when"); without the flag such a message is asked again too. "skip?" is a question, so it takes
+  no usual setting. A bare "100" is not "100+": code takes no staff band from it, and refuses an AI's "100+" for it. With
+  the AI on, these three go to the AI; when it finds no answer, or is down, the question is asked again.
+  When the AI fails, a short message (up to eight words) that code can take as the answer waits for a yes too; after three
+  that it cannot read, the question is left open, and the chat says so. One that is flagged, that is a question, or that
+  says "I don't know" and more, is not used and not counted; at the company name only a question mark makes it a question,
+  because a name may open like one ("May I Foods"). When the AI works and finds nothing, the question is asked again; only
+  the registration and VAT numbers are left open after three such messages. The company name and the country are asked
+  until they are answered.
 - (P9) When the owner goes back to an answer that was already confirmed, the change that was waiting for a yes is
   dropped, and the chat says which answer it kept.
 - (P7) The model is not asked for the company registration or VAT number, and one it returns is refused. Code reads one
@@ -50,14 +56,15 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
   question still disagree at the end, the chat gives the reason and asks again: for the number when the owner said No,
   and for the registration when the No was only the usual answer or when the owner gives the number once more.
 - (P1) Before a message leaves the machine, these are masked: the common shapes of phone numbers, e-mail addresses and
-  IBANs; most numbers of 8 digits or more; and every unbroken code of five digits or more that does not read as an amount.
-  When the message has one of the registration, licence or tax words in `free_text.py`, or comes while the next question
-  (shown or not) is about registration, VAT or e-invoicing, codes split by spaces, dots, dashes, slashes or underscores
-  are masked too, and only 75,000 is an amount. In such a message, separate numbers with only such marks between them
-  (2019. 3 branches) count as one, and are left out when they have five digits or more together. A message that is only
-  one code of five digits or more is not sent at all while such a question is next, or when letters split its digits
-  (1234-CD-56) and it is typed with letters, digits, dashes and slashes only. Typed with spaces around the letters
-  (1234 CD 56), or with another mark such as brackets, quotes, #, dots, underscores or a long dash, it can still be sent.
+  IBANs; most numbers of 8 digits or more; and every unbroken code of five digits or more that does not read as an
+  amount. When the message, as the owner typed it, has one of the registration, licence or tax words in `free_text.py`
+  (also in an e-mail address: tax@...), or comes while the next question (shown or not) is about registration, VAT or
+  e-invoicing, codes split by spaces, dots, dashes, slashes or underscores are masked too, and only 75,000 is an amount.
+  In such a message, separate numbers with only such marks between them (2019. 3 branches) count as one, and are left
+  out when they have five digits or more together. A message that is only one code of five digits or more is not sent at
+  all while such a question is next, or when letters of any alphabet split its digits (1234-CD-56, 1234-أب-56) and it is
+  typed with letters, digits, dashes and slashes only. Typed with spaces around the letters (1234 CD 56), or with
+  another mark such as brackets, quotes, #, dots, underscores or a long dash, it can still be sent.
 - (P6) An amount is 75,000, or a plain 75000 on the same line as a currency beside it or a word such as "above" just
   before it. SR, LE and QR (in capitals) count after the number; SR and LE also count between such a word and the number
   ("above SR 75000"). "SR 75000" without such a word, and a number before "QR code", are masked: they may be codes.

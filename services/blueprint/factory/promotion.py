@@ -38,10 +38,12 @@ from typing import Callable
 
 from component_request import ComponentRequests
 
-from .drafting import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _no_duplicates, _raise, _safe, _sha,
-                       approved_record, check_now, person, record_version)
+from .approval import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _raise, _safe, approved_record, check_now,
+                       person, record_version)
+from .drafting import _sha
 from .errors import FacError
 from .scan import copy_component
+from .vet import _no_duplicates
 
 (NO_REVIEWER, SELF_REVIEW, CHANGED, NOT_FOUND, EXISTS, SANDBOX, INVALID, INTERNAL, NO_APPROVAL) = (
     f"PRM-{i:03d}" for i in range(1, 10))

@@ -142,7 +142,7 @@ def library(tmp_path, monkeypatch, where=None, body=""):
         p = tmp_path / "repo" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(D, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(T.A, "REPO", tmp_path / "repo")
 
 
 def covering(kind="entity", ref="visit_checklist"):

@@ -256,7 +256,7 @@ def test_copy_that_changes_while_the_pending_record_is_written_is_not_promoted(m
 
 
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
-    monkeypatch.setattr(T.D, "covered_by", lambda need, cid: ["field.visits"])
+    monkeypatch.setattr(T.A, "covered_by", lambda need, cid: ["field.visits"])
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "library_covers_the_need", tmp_path)["hits"] == ["field.visits"]
 
@@ -268,7 +268,7 @@ def test_promotion_refused_when_the_library_gained_the_component_id_for_another_
         f = tmp_path / "repo" / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"id": cid, "provides": []}), encoding="utf-8")
-    monkeypatch.setattr(T.D, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(T.A, "REPO", tmp_path / "repo")
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "reserved_or_existing_component_id", tmp_path)["hits"] == ["field.visit_checklist"]
 

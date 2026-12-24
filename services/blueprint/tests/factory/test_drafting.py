@@ -19,6 +19,7 @@ sys.path.append(str(ROOT / "services" / "operate"))
 import cr_support as CR  # noqa: E402
 from runtime.model_call_fake import FakeModelCallPort  # noqa: E402
 
+from factory import approval as A  # noqa: E402
 from factory import drafting as D  # noqa: E402
 
 PRINCIPAL = {"service": "factory", "tenant_id": "t_platform", "actor_kind": "user", "actor_id": "requester-1",

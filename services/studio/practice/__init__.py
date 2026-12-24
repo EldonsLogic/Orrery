@@ -2,8 +2,13 @@
 on it. Nothing here is evidence about a real system, and the output, its `build` and its `month` say so (`standIn`,
 `realSystemBuilt`); `held` and `released` carry no mark, so a page that shows them also shows `notices.month`.
 
-    practise(blueprint, month)               the build, the month and the postings that wait for a person
-    release(blueprint, month, approved_ids)  the same month with exactly those postings made
+    practise(blueprint, month, approved_digest=d)               the build, the month and the postings that wait for a person
+    release(blueprint, month, approved_ids, approved_digest=d)  the same month with exactly those postings made
+
+`approved_digest` is the `content_digest` (build_state.canon) of the plan the owner approved; a plan with another digest is
+refused before anything runs. That is the only check of approval: this package can't see who approved, or whether anyone did,
+and does not read `meta.buildState`, which the product's approval leaves as it is. The calling server passes the digest its
+approval was given on, never one from a request; one computed from the very plan it passes checks nothing by itself.
 
 Code only: no AI, network, clock, file write or environment switch, and no team review, go-live or build state. Each call
 makes its own objects and keeps nothing, so calls may run side by side; the same input gives the same output."""
@@ -19,8 +24,10 @@ __all__ = ["PracticeError", "practise", "release"]
 _LOG = logging.getLogger(__name__)
 
 
-def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
+def _run(blueprint: dict, month: dict, approved, with_build: bool, approved_digest: str) -> dict:
     plan, digest = check_plan(blueprint)   # first: it runs the plan validator, so the rest may read the plan freely
+    if digest != approved_digest:
+        raise PracticeError("PRACTICE-PLAN", "plan: not the approved one")
     try:
         tools = make_tools(plan)
         sample = check_month(month, plan)
@@ -40,11 +47,13 @@ def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
         raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
 
 
-def practise(blueprint: dict, month: dict) -> dict:
-    """`month` is a sample month in the shape of `services/datasets/plan_month.py`. Raises PracticeError."""
-    return _run(blueprint, month, [], True)
+def practise(blueprint: dict, month: dict, *, approved_digest: str) -> dict:
+    """`month` is a sample month in the shape of `services/datasets/plan_month.py`; `approved_digest` is the digest of the plan
+    the owner approved (see above). Raises PracticeError."""
+    return _run(blueprint, month, [], True, approved_digest)
 
 
-def release(blueprint: dict, month: dict, approved_ids: list) -> dict:
-    """`approved_ids` are ids from `held`. One id that is not waiting refuses the whole call and nothing is posted."""
-    return _run(blueprint, month, approved_ids, False)
+def release(blueprint: dict, month: dict, approved_ids: list, *, approved_digest: str) -> dict:
+    """`approved_ids` are ids from `held`. One id that is not waiting, or a payment whose invoice still waits and is not among
+    them, refuses the whole call and nothing is posted. `approved_digest` as in `practise`."""
+    return _run(blueprint, month, approved_ids, False, approved_digest)

@@ -24,7 +24,8 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
 - The provider adapter lives in `services/studio/demo_ai.py`. It uses `claude-opus-5-5`, low effort, a fixed reply
   shape, no tools and no automatic retry. A refusal, a cut-off reply or an error is never sent again (ADR-0053).
 - The model only points at facts, each with a quote. Code keeps a fact when the quoted words are in the owner's message,
-  and it stores them as the owner typed them. For a number, a text or the staff band, code also finds the value in those
+  and it stores them as the owner typed them, with the rest of their sentence: the chat list and the plan page show the
+  whole sentence, with "…" where something was left out. For a number, a text or the staff band, code also finds the value in those
   words (for the company name, anywhere in the message). Invisible marks are taken out of a text value. Code does not
   check that a value answers the right question. Every fact the model points at waits for the owner's yes.
 - (P2) A choice or a yes/no is refused when it contradicts what code reads in the quoted words; when code can read

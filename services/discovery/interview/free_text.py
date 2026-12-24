@@ -8,6 +8,7 @@ provider: the port is injected, and it is given the message without the numbers 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import islice
@@ -16,7 +17,7 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, _norm, clean_untrusted, detect_language, number_copy, over, parse_deterministic
+from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, number_copy, over, parse_deterministic
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
@@ -173,9 +174,8 @@ def _word_spans(text: str) -> list:
     return out
 
 
-def _owner_words(quote: str, text: str) -> Iterator[str]:
-    """Every place where `text` has the words of `quote`, as the owner typed them: the model's own case, punctuation and
-    invisible marks are never kept. A number that was taken out shows as "…"."""
+def _places(quote: str, text: str) -> Iterator[tuple]:
+    """(start, end) of every place where `text` has the words of `quote`."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
     have = [w for w, _, _ in spans]
     for i in range(len(have) - len(want) + 1 if want else 0):
@@ -183,7 +183,60 @@ def _owner_words(quote: str, text: str) -> Iterator[str]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            yield " ".join(_HIDDEN.sub("…", text[start:end]).split())
+            yield start, end
+
+
+def _typed(text: str) -> str:
+    """The owner's text on one line. A number that was taken out shows as "…"."""
+    return " ".join(_HIDDEN.sub("…", text).split())
+
+
+def _owner_words(quote: str, text: str) -> Iterator[str]:
+    """The words of `quote` at every place in `text`, as the owner typed them: the model's own case, punctuation and
+    invisible marks are never kept."""
+    return (_typed(text[start:end]) for start, end in _places(quote, text))
+
+
+# One thing ends a sentence for certain: a full stop after a word of four letters or more, when the next word can open a
+# sentence and does not take this one back ("We are registered now. No, ..."). After a shorter word, a word with a capital
+# ("Equip. Trading"), a number or one of these forms, the full stop may belong to an abbreviation or a decimal, and after "?"
+# the answer may follow: then the owner is shown more.
+_SHORT_FORMS = set("approx assoc bldg constr contr corp dept dist equip estb excl govt incl intl mgmt misc natl prof sept".split())
+_TAKES_BACK = NO | {"not", "but", "لكن", "ولكن"}
+_STOP = re.compile(r"(?<![\w.])([^\W\d_]{4,})\.(?=\s+([^\W\d_]+))")
+_PAUSE = re.compile(r"[,;:.!?،؛؟](?=\s)|\n")  # a very long sentence is never cut between two of these around the quote
+
+
+def _around(quote: str, words: str, text: str) -> tuple:
+    """(before, after): the rest of the sentence that `words` (the quote as typed) stand in, so that the owner sees a "not"
+    beside them. When they stand in several sentences, all of these are shown. A sentence of over `MAX_QUOTE` characters is
+    cut, with "…", outside the words and the part between two marks that holds them. Empty when nothing is beside them."""
+    ends = [0, *(m.end() for m in _STOP.finditer(text) if not m[1][0].isupper() and m[1] not in _SHORT_FORMS
+                 and not m[2][0].islower() and _norm(m[2]) not in _TAKES_BACK), len(text)]
+    pauses = sorted({*ends, *(m.end() for m in _PAUSE.finditer(text))})
+    places, shown = list(_places(quote, text)), []
+    for start, end in places:
+        a, b = ends[bisect_right(ends, start) - 1], ends[bisect_left(ends, end)]
+        if len(text[a:b].strip()) > MAX_QUOTE:
+            first, last = pauses[bisect_right(pauses, start) - 1], pauses[bisect_left(pauses, end)]
+            room = max(0, MAX_QUOTE - (last - first))
+            left = max(a, first - max(room // 2, room - (b - last)))
+            right = min(b, last + room - (first - left))
+            while a < left < first and not text[left - 1].isspace():  # only whole words
+                left += 1
+            while last < right < b and not text[right].isspace():
+                right -= 1
+            a, b = left, right
+        if shown and a <= shown[-1][1]:
+            shown[-1] = [min(a, shown[-1][0]), max(b, shown[-1][1])]
+        else:
+            shown.append([a, b])
+    start, end = next(p for p in places if _typed(text[slice(*p)]) == words)
+    before = ("" if shown[0][0] in ends else "… ") + " … ".join(text[a:min(b, start)] for a, b in shown if a <= start)
+    after = " … ".join(text[max(a, end):b] for a, b in shown if b >= end) + ("" if shown[-1][1] in ends else " …")
+    before, after = (re.sub(r"\s+", " ", _HIDDEN.sub("…", x)) for x in (before, after))
+    before, after = before.lstrip(), after.rstrip()
+    return (before, after) if before or after not in ("", ".") else ()
 
 
 def _in_band(band: str, quote: str) -> bool:
@@ -338,20 +391,22 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
             q, values, quote = _checked(iv.catalog, item, source, text)
             if hits and not read_by_code(q, values, quote):
                 raise ValueRejected("the message is flagged, and code cannot read this answer in it")
+            # a registration number is read by code and stands alone: the rest of that message may hold other numbers
+            around = () if q.id in REGISTRATION else _around(item["quote"], quote, source)
         except (ValueRejected, OverflowError) as e:
             out.dropped += 1
             s.flag("ungrounded", None, f"fact dropped: {e}")
             continue
-        kept.setdefault(q.id, []).append((q, values, quote))
+        kept.setdefault(q.id, []).append((q, values, quote, around))
     for q in iv.catalog.questions:
         found = kept.get(q.id, [])
-        if len({repr(sorted(v.items())) for _, v, _ in found}) > 1:  # two values: ask rather than choose
+        if len({repr(sorted(v.items())) for _, v, *_ in found}) > 1:  # two values: ask rather than choose
             out.dropped += len(found)
             s.flag("ungrounded", q.id, "two values for one question; both dropped")
         elif found:
-            _, values, quote = found[0]
+            _, values, quote, around = found[0]
             waited = q.id in s.pending
-            if iv.propose(s, q, values, quote):
+            if iv.propose(s, q, values, quote, around):
                 out.understood.append(q.id)
             elif q.id in s.pending:
                 out.changed.append(q.id)

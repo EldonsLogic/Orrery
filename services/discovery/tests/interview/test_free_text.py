@@ -10,6 +10,7 @@ from connectors.sanitise import comparison_copy
 from interview import Interviewer, Session, free_text, load_catalog
 from interview.extract import UNKNOWN, asks, is_unknown, parse_deterministic, plain_choice, plain_yes_no
 from interview.free_text import hide_registration, number_values, read_by_code, tell
+from interview.session import SessionInvalid
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
       "Customers pay in 45 days.")
@@ -415,6 +416,97 @@ def test_code_says_which_answers_it_could_not_read(iv):
 def test_the_quote_kept_is_what_the_owner_typed(iv, text, quote, kept):
     s, _ = run(iv, Port(fact("q_branches", 4, quote, "branches")), text)
     assert s.answers["q_branches"]["quote"] == kept
+
+
+def shown(answer):
+    """What the owner reads as their words: the quoted part with the rest of the sentence around it."""
+    before, after = answer.get("around", ("", ""))
+    return before + answer["quote"] + after
+
+
+SISTER = "We are not registered for VAT yet, only the sister company is registered for VAT"
+FIRST = "We're Al Noor Trading with two shops. "
+
+
+@pytest.mark.parametrize("text,quote,want", [
+    (SISTER, "registered for VAT", SISTER),
+    (FIRST + "We are registered for VAT this year. Customers pay in 45 days.", "registered for VAT", "We are registered for VAT this year."),
+    (FIRST + SISTER + ". Customers pay in 45 days.", "registered for VAT", SISTER + ". Customers pay in 45 days."),  # "VAT." may be short
+    # an answer, a "no" or a "but" after it, no end mark, a small letter, a line break: more is shown, never less
+    ("Registered for VAT? No.", "Registered for VAT", "Registered for VAT? No."),
+    ("Registered for VAT already. No, that is the sister company.", "Registered for VAT", "Registered for VAT already. No, that is the sister company."),
+    ("Registered for VAT already. But not us.", "Registered for VAT", "Registered for VAT already. But not us."),
+    ("we are not\n  registered for VAT", "registered for VAT", "we are not registered for VAT"),
+    ("nobody is ready. registered for VAT is the sister company", "registered for VAT", "nobody is ready. registered for VAT is the sister company"),
+    # abbreviations and decimals
+    ("Not us but Noor Equip. Trading is registered for VAT", "registered for VAT", "Not us but Noor Equip. Trading is registered for VAT"),
+    ("Not us but the dept. Registered for VAT is the sister company", "Registered for VAT", "Not us but the dept. Registered for VAT is the sister company"),
+    ("Not we but Al Noor Co. Ltd. is registered for VAT", "registered for VAT", "Not we but Al Noor Co. Ltd. is registered for VAT"),
+    ("Never above 7.5 percent. 10 is too much, registered for VAT", "registered for VAT", "Never above 7.5 percent. 10 is too much, registered for VAT"),
+    # Arabic marks
+    ("مسجلون في الضريبة؟ لا", "مسجلون في الضريبة", "مسجلون في الضريبة؟ لا"),
+    ("لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة"),
+    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا"),
+    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة حاليا. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليا.")])
+def test_the_owner_is_shown_the_whole_sentence_around_the_quoted_words(iv, text, quote, want):
+    s, r = run(iv, Port(fact("q_vat_registered", True, quote, "vat_registered")), text)
+    assert r.understood == ["q_vat_registered"] and s.answers["q_vat_registered"]["quote"] == quote
+    assert shown(s.answers["q_vat_registered"]) == want
+
+
+def test_words_that_stand_in_two_sentences_show_both(iv):
+    text = ("The sister company is registered for VAT there. Customers of both companies pay late. "
+            "Our own company was never registered for VAT here. We sell tiles.")
+    s, _ = run(iv, Port(fact("q_vat_registered", True, "registered for VAT", "vat_registered")), text)
+    assert shown(s.answers["q_vat_registered"]) == ("The sister company is registered for VAT there. … "
+                                                    "Our own company was never registered for VAT here.")
+
+
+@pytest.mark.parametrize("word", ["tiles and", "بلاط و"])
+def test_a_very_long_sentence_is_cut_outside_the_quoted_words_and_their_part(iv, word):
+    many = " ".join([word] * 60)
+    part = "and in spite of what the accountant says about us we are certainly not registered for VAT at this moment in time"
+    s, _ = run(iv, Port(fact("q_vat_registered", True, "registered for VAT", "vat_registered")), f"We sell {many} more, {part}, {many} more")
+    got = shown(s.answers["q_vat_registered"])
+    assert f" more, {part}, " in got and got.startswith("… ") and got.endswith(" …")
+    assert len(got) <= free_text.MAX_QUOTE + 4 and set(got.replace(part, "").replace(",", "").split()) <= {*word.split(), "more", "…"}
+    text = f"{many} not {many} registered for VAT {many}"  # no mark at all: nothing is cut
+    s, _ = run(iv, Port(fact("q_vat_registered", True, "registered for VAT", "vat_registered")), text)
+    assert shown(s.answers["q_vat_registered"]) == text
+
+
+def test_a_number_that_was_taken_out_is_not_in_the_sentence_and_the_model_gets_the_same_message(iv):
+    port = MaskingPort(fact("q_branches", 4, "4 branches", "branches"))
+    s, _ = run(iv, port, "Our licence is 1010 123 456, call 0551234567 or a@b.com, and we have 4 branches")
+    assert port.calls[0]["untrusted_text"] == "Our licence is [pd:number], call [pd:phone] or [pd:email], and we have 4 branches"
+    assert shown(s.answers["q_branches"]) == "Our licence is …, call … or …, and we have 4 branches"
+    s, _ = run(iv, Port(), "Our VAT number is 300123456789003, call 0551234567")
+    assert s.answers["q_vat_number"]["quote"] == "300123456789003" and "around" not in s.answers["q_vat_number"]
+
+
+def test_the_sentence_goes_with_its_words_through_a_change_and_a_save(iv, catalog):
+    s, _ = run(iv, Port(fact("q_branches", 3, "3 branches", "branches")), "We never closed our 3 branches")
+    iv.confirm(s, "q_branches")
+    run(iv, Port(fact("q_branches", 5, "5 branches", "branches")), "Not 3 but 5 branches", s)
+    s = Session.from_dict(json.loads(json.dumps(s.to_dict())), catalog)
+    assert shown(s.answers["q_branches"]) == "We never closed our 3 branches" and shown(s.said["q_branches"]) == "Not 3 but 5 branches"
+    iv.resolve_contradiction(s, "q_branches", True)
+    assert shown(s.answers["q_branches"]) == "Not 3 but 5 branches" and s.said == {}
+    row = s.to_dict()
+    for bad in ("text", ["one"], ["a", "b", "c"], [1, "b"], {"a": 1}):
+        row["answers"]["q_branches"]["around"] = bad
+        with pytest.raises(SessionInvalid):
+            Session.from_dict(row, catalog)
+    row["answers"]["q_branches"]["around"] = ["x" * 9000, ""]
+    assert len(shown(Session.from_dict(row, catalog).answers["q_branches"])) < 4100
+
+
+def test_going_back_to_the_first_value_shows_the_newest_sentence(iv):
+    s, _ = run(iv, Port(fact("q_branches", 3, "3 branches", "branches")), "We never closed our 3 branches")
+    iv.confirm(s, "q_branches")
+    run(iv, Port(fact("q_branches", 5, "Actually 5", "branches")), "Actually 5", s)
+    run(iv, Port(fact("q_branches", 3, "3 after all", "branches")), "3 after all", s)
+    assert shown(s.answers["q_branches"]) == "3 after all"
 
 
 @pytest.mark.parametrize("name", ["Al\u202e Noor", "Al No\u200bor", "\u2066Al Noor\u2069", "Al  Noor", "Al\u00a0Noor"])

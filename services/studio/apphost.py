@@ -12,6 +12,7 @@ import argparse
 import getpass
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -33,11 +34,12 @@ for _sub in ("services/discovery", "services/discovery/templates", "services/ope
 from agui.audit import Auditor  # noqa: E402
 from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
 from agui.errors import AuthFailure  # noqa: E402
+from agui.events import MAX_FIELD_CHARS, sanitize  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
-from interview.apply_answers import apply_answers  # noqa: E402
+from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -45,9 +47,11 @@ from owner_approval.errors import OwnerApprovalError  # noqa: E402
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
+from .origins import origins  # noqa: E402
 from .review import owner_view  # noqa: E402
-from .talk import Talk, again, not_registered, propose_not_registered  # noqa: E402
+from .talk import Talk, again, not_registered, propose_not_registered, split_own  # noqa: E402
 
+log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
 TENANT, SUBJECT, OWNER = "tnt_demo_synthetic", "usr_demo_owner", "owner"
@@ -96,10 +100,21 @@ class DiscoveryRuntime:
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
-        text = "\n\n".join(self._turn(ctx))
-        mid = f"m-{ctx.run_id}"[:128]
+        text, own = split_own("\n\n".join(self._turn(ctx)))
+        mid = f"m-{uuid.uuid4().hex}"
         yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
-        yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": text}
+        # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
+        parts = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": m[0],
+                  "own": [(a - m.start(), b - m.start()) for a, b in own if a < m.end() and b > m.start()]}
+                 for m in re.finditer(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text)]
+        if any(sanitize(x) is None for x in parts):  # the stream would drop it, and the owner would see nothing
+            log.warning("chat reply refused by the stream's check: a fixed sentence goes out")
+            with self._lock:
+                session = self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)][0]
+                if self.talk and self.talk.open(session):  # a yes counts only for a list that was seen
+                    self.talk._settle(session, False)
+            parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
+        yield from parts
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
 
     def _turn(self, ctx) -> list:
@@ -194,15 +209,15 @@ class DiscoveryRuntime:
         except InstantiationError as exc:
             question = self._question_for(str(exc), session)
             return None, question, str(exc) if question else "", ()
-        # defaults are left out: the template already holds them
-        result = apply_answers(blueprint, {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]})
-        blueprint = result.blueprint
+        said = {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]}
+        result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
+        blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
         if ENGINE_NAME.search(text) or any("\ud800" <= ch <= "\udfff" for ch in text):
             return None, "q_company_name", "", ()
-        return blueprint, None, "", result.held
+        return blueprint, None, "", held
 
     def _question_for(self, error: str, session):
         """The question to ask again for an instantiator error, or None. A VAT number without VAT registration: the
@@ -219,8 +234,11 @@ class DiscoveryRuntime:
             session, _ = self._sessions.get((p.tenant_id, p.subject), (None, None))
             if session is None or session.state != "complete":
                 return {"status": "incomplete"}
-            blueprint, _refused, _error, _held = self._build(session)
-        return {"status": "draft", "blueprint": blueprint} if blueprint else {"status": "incomplete"}
+            blueprint, _refused, _error, held = self._build(session)
+            if not blueprint:
+                return {"status": "incomplete"}
+            return {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
+                    "origins": origins(self.interviewer.catalog, session, blueprint, held)}
 
     def _deciding(self) -> bool:
         return self.identity is not None and self.identity.ready is True
@@ -242,10 +260,11 @@ class DiscoveryRuntime:
         draft = self.draft(p)
         if draft["status"] != "draft":
             return draft
+        beside = {"status": "review", "origins": draft["origins"], "canCorrect": draft["canCorrect"]}
         if not self._deciding():
-            return {"status": "review", "view": owner_view(draft["blueprint"], p)}
+            return {**beside, "view": owner_view(draft["blueprint"], p)}
         with self._deciding_lock:
-            return {"status": "review", "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
+            return {**beside, "view": self._world(draft["blueprint"]).review(StepUp(self._session()))}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
@@ -393,19 +412,20 @@ class Handler(BaseHTTPRequestHandler):
         """The request body, or None after answering 413."""
         length = (self.headers.get("Content-Length") or "").strip()
         # ASCII digits only and a bounded length: isdigit() alone accepts a superscript two, which int() rejects.
-        if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > MAX_BODY_BYTES:
+        known = length.isascii() and length.isdigit() and len(length) <= 8
+        if not known or int(length) > MAX_BODY_BYTES:
             self.close_connection = True
+            left = min(int(length), 4 * MAX_BODY_BYTES) if known else 0  # a bounded amount, as in `server.py`
+            while left > 0 and (chunk := self.rfile.read(min(65536, left))):
+                left -= len(chunk)
             self._json(413, {"error": {"code": "invalid_request"}})
             return None
         return self.rfile.read(int(length))
 
-    def _decision(self, host):
+    def _decision(self, host, raw: bytes):
         # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
         if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
             return self._json(403, {"error": {"code": "forbidden"}})
-        raw = self._body()
-        if raw is None:
-            return
         try:
             body = json.loads(raw)
         except (ValueError, UnicodeDecodeError, RecursionError):
@@ -415,22 +435,23 @@ class Handler(BaseHTTPRequestHandler):
         self._owner_call(host, lambda p: self.server.deps.runtime.decision(p, body))
 
     def do_POST(self):
+        # The body is read before anything is refused: closing on an unread body resets the connection, and the client can
+        # lose the answer. Nothing looks into it before the checks.
+        raw = self._body()
+        if raw is None:
+            return
         host = self._host()
         if host is None:
             return
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
-            return self._decision(host)
+            return self._decision(host, raw)
         if path == "/v1/reports/run":
             if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
                 return self._json(403, {"error": {"code": "forbidden"}})
-            raw = self._body()
-            return None if raw is None else self._reports(host, "POST", raw)
+            return self._reports(host, "POST", raw)
         if path != "/v1/agent/stream":
             return self._json(404, {"error": {"code": "not_found"}})
-        raw = self._body()
-        if raw is None:
-            return
         res = handle_request(self.server.deps, method="POST", headers=dict(self.headers.items()), host=host, body=raw)
         self._head(res.status, [(k.title(), v) for k, v in res.headers])
         for chunk in res.body:

@@ -137,20 +137,45 @@ def _option_names(q: Question, value: Any) -> set:
     return {n for x in (value, labels.get("ar", ""), labels.get("en", ""), *_ALSO.get(value, ())) if (n := _norm(str(x)))}
 
 
+# Short messages that hold a yes or a no word and answer neither.
+_NO_ANSWER = re.compile(r"(?:^| )(?:dunno|maybe|perhaps|probably|no (?:comment|problem|worries|doubt|question|matter|preference)|not (?:no|false)"
+                        r"|ربما|يمكن|ممكن|لا علم|لا شك|مش دلوقتي|(?:ليه|ليش|لم|لما) لا"
+                        r"|(?:لا (?:نعرف|افهم|يهم|باس|مشكل)|(?:مش|مو) (?:فاهم|صحيح|مضبوط|مظبوط|بالضبط|اوي|قوي|كتير|كثير|دا[يئ]م|مهم"
+                        r"|مشكل|فارق))[^\W_]*)(?= |$)")
+_PART = re.compile(r"[^,;:.!?\n،؛؟]+[?؟]?")
+_NOT = re.compile(r"(?:^| )(?:not|never|cannot|no longer|(?:is|are|do|does|did|was|were|ca|wo)nt|مش|مو|ليس|ليست|لسنا"
+                  r"|غير(?! الي )|لا [نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
+_ONLY = re.compile(r"(?:^| )(?:only|just|outside|فقط|بس|الا|سوي|خارج)(?= |$)")  # "we don't sell outside Egypt" is Egypt
+
+
+def _says(text: str, name: str) -> bool:
+    """The text states the option `name`: not in a question ("Do you support Egypt?") and not beside a "not" ("not the
+    owner", "the owner does not"). "Not only Egypt" and "Egypt, not Dubai" state it."""
+    asked, parts = asks(text), []
+    for part in _PART.findall(text):
+        n = _norm(part)
+        if m := _name_in(name).search(n):
+            rest = n[m.end():]
+            n = n[:m.end()] + ("" if rest.startswith((" not ", " مش ", " مو ")) else rest)
+            parts.append(not (asked and asks(part)) and not (_NOT.search(n) and not _ONLY.search(n)))
+    return any(parts) or not parts and bool(_name_in(name).search(_norm(text)))
+
+
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
     n = _norm(text)
     toks = n.split()
     if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:
         return {q.keys[0]: whole}
-    if q.type == "boolean" and 0 < len(toks) <= 3:
+    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n):
         yes, no = any(t in YES for t in toks), any(t in NO for t in toks)
-        if yes != no:
+        if yes != no and not (yes and _NOT.search(n.replace("why not", ""))):  # "not correct", "yes, not really"
             return {q.keys[0]: yes}
     elif q.type == "choice":
         hits = ([v for v, _ in q.options if n in _option_names(q, v)]  # "50-100" is not also "100+"
                 or [v for v, _ in q.options if any(_name_in(x).search(n) for x in _option_names(q, v))])
-        if len(hits) == 1 and (not str(hits[0]).endswith("+") or over(text)):  # "100" does not say "100+"
+        if (len(hits) == 1 and (not str(hits[0]).endswith("+") or over(text))  # "100" does not say "100+"
+                and any(_says(text, x) for x in _option_names(q, hits[0]))):
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)

@@ -9,8 +9,9 @@ from types import SimpleNamespace as NS
 import pytest
 
 from services.gateway.metering import BudgetExceededError
-from services.studio import apphost, demo_ai
-from services.studio.talk import tell
+from services.studio import apphost, demo_ai  # it puts agui on the path
+from agui.events import sanitize
+from services.studio.talk import _own, split_own, tell
 from test_apphost import TOKEN, draft, say
 
 STORY = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -84,7 +85,7 @@ def test_a_correction_changes_only_that_fact(host, ai):
     say(host, STORY)
     ai.on("no, 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "no, 3 branches")
-    assert "“3 branches”" in reply and "“in Dubai”" in reply
+    assert "“no, 3 branches”" in reply and "“We're Al Noor Trading in Dubai with 2 branches.”" in reply
     say(host, "yes")
     ai.on("we opened a fourth, so 4 branches", [("q_branches", {"branches": 4}, "4 branches")])
     reply = say(host, "we opened a fourth, so 4 branches")
@@ -117,13 +118,15 @@ def test_what_only_the_ai_read_is_marked_for_the_owner_to_check(host, ai):
                  ("q_quotes", {"q_quotes": True}, "We send offers first")])
     say(host, "hello")
     reply = say(host, text)
-    assert "my reading of “in Dubai”, please check it" in reply and "my reading of “We send offers first”" in reply
-    assert "2 (you said: “2 branches”)" in reply
+    first = "We're Al Noor in Dubai with 2 branches."
+    assert f"my reading of “{first}”, please check it" in reply and "my reading of “We send offers first”" in reply
+    assert f"2 (you said: “{first}”)" in reply
     say(host, "yes")
     ai.on("actually no offers, and 3 branches", [("q_quotes", {"q_quotes": False}, "no offers"),
                                                  ("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "actually no offers, and 3 branches")
-    assert "I read No now. Please check it." in reply and "You told me 2 before, and 3 now." in reply
+    said = "(you said: “actually no offers, and 3 branches”)."
+    assert f"I read No now {said} Please check it." in reply and f"You told me 2 before, and 3 now {said}" in reply
 
 
 def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_give_it(host, ai):
@@ -178,8 +181,74 @@ def test_arabic(host, ai):
                  ("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "فوق ٧٥ ألف")])
     say(host, "مرحبا", locale="ar")
     reply = say(host, text, locale="ar")
-    assert "«عندنا فرعين»" in reply and "هل هذا صحيح" in reply
+    assert f"2 (قلت: «{text}»)" in reply and "هل هذا صحيح" in reply
     assert "تم الحفظ" in say(host, "نعم", locale="ar")
+
+
+REFUSED = ["Tables", "TABLETS", "Tabuk", "Tabby", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"]  # by the stream
+PLAIN = ["Modules", "Field", "Record", "Desk", "Server", "Form", "Report"]
+
+
+@pytest.mark.parametrize("locale", ["en", "ar"])
+@pytest.mark.parametrize("word", REFUSED + PLAIN)
+def test_the_owners_own_words_never_cost_them_the_reply(host, ai, word, locale):
+    """As a company name, a customer's name and in a free answer, in each place where the chat repeats them."""
+    words, yes = apphost.LABELS[locale], {"en": "yes", "ar": "نعم"}[locale]
+    name, new, us, ask, sell = {
+        "en": (f"Cairo {word}", f"Giza {word}", "We are {}", f"Please write to our customer Nile {word}", f"We sell {word} in 3 branches"),
+        "ar": (f"{word} القاهرة", f"{word} الجيزة", "نحن {}", f"راسلوا عميلنا {word} النيل", f"نبيع {word} في 3 فروع")}[locale]
+    for x in (name, new):
+        ai.on(us.format(x), [("q_company_name", {"name_en": x, "name_ar": x}, x)])
+    ai.on(ask, other=[ask])
+    ai.on(sell, [("q_country", {"country": "eg"}, sell), ("q_branches", {"branches": 3}, sell.split(word)[1].strip())])
+    say(host, "hello", locale=locale)
+    reply = say(host, us.format(name), locale=locale)
+    assert f" {name} (" in reply and us.format(name) in reply and words["check"] in reply
+    say(host, yes, locale=locale)
+    reply = say(host, us.format(new), locale=locale)
+    assert name in reply and new in reply and us.format(new) in reply and words["check"] in reply
+    assert name in say(host, us.format(name), locale=locale)  # back to the first name: "I kept your earlier answer"
+    assert words["outside"] in say(host, ask, locale=locale)
+    assert say(host, sell, locale=locale).count(sell) == 2
+    say(host, yes, locale=locale)
+    assert ask in say(host, words["usual_reply"], locale=locale)
+    assert draft(host)[1]["blueprint"]["company"]["legalName"]["en"] == name
+
+
+def test_a_company_name_with_such_a_word_is_listed_when_the_ai_is_down(host):
+    say(host, "hello")
+    reply = say(host, "Cairo Tables")  # not scripted: the AI fails
+    assert "Cairo Tables (you said: “Cairo Tables”)" in reply and "Is that right?" in reply
+
+
+def test_a_word_that_only_the_ai_wrote_is_not_the_owners(host, ai):
+    """ "site config" is what the owner typed. "site_config" would be a word of ours, so the name is not taken."""
+    ai.on("We are Site Config Trading", [("q_company_name", {"name_en": "Site_Config Trading", "name_ar": "Site Config Trading"}, "Site Config Trading")])
+    say(host, "hello")
+    reply = say(host, "We are Site Config Trading")
+    assert apphost.LABELS["en"]["left_out"] in reply and "ite_" not in reply and session(host).answers == {}
+    say(host, "Site Config Foods")  # not scripted: the AI fails, and the name waits for a yes
+    ai.on("no, Site Config Trading", [("q_company_name", {"name_en": "Site_Config Trading", "name_ar": "Site Config Trading"}, "Site Config Trading")])
+    assert "ite_" not in say(host, "no, Site Config Trading")
+    assert split_own("You: " + _own("a\ufdd0b") + ".") == ("You: ab.", [(5, 7)])  # the mark cannot come from a text
+
+
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_a_reply_that_is_refused_becomes_a_fixed_sentence_and_nothing_unseen_counts(host, ai, monkeypatch, caplog, locale):
+    words = apphost.LABELS[locale]
+    monkeypatch.setitem(words, "understood", "from `tabSales Order`:")  # a word of ours in a fixed text
+    say(host, "hello", locale=locale)
+    assert say(host, STORY, locale=locale) == words["not_shown"]
+    assert "refused" in caplog.text and "tabSales" not in caplog.text and "Al Noor" not in caplog.text
+    assert session(host).answers == {}
+    assert say(host, "yes", locale=locale) != words["saved"]
+
+
+def test_every_fixed_text_of_the_chat_passes_the_stream():
+    questions = apphost.load_catalog().questions
+    for text in [t for words in apphost.LABELS.values() for t in words.values()] + [
+            t for q in questions for t in (*q.text.values(), *(x for _, names in q.options for x in names.values()))]:
+        assert sanitize({"type": "TEXT_MESSAGE_CONTENT", "messageId": "m", "delta": text}), text
 
 
 def test_the_engine_name_is_not_repeated_in_a_change(host, ai):

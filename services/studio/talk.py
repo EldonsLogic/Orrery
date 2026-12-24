@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 
+from agui.events import ENGINE_MARKERS
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, read_by_code, tell
@@ -13,6 +14,7 @@ from interview.session import MAX_QUOTE
 
 from .server import ENGINE_NAME
 
+_MARK = "\ufdd0"  # not a character: no text has it
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
 # What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
 # registered.
@@ -35,6 +37,31 @@ def _unsendable(value) -> bool:
     """The engine's name (ADR-0016) or a character that cannot be sent."""
     text = json.dumps(value, ensure_ascii=False)
     return bool(ENGINE_NAME.search(text)) or any("\ud800" <= c <= "\udfff" for c in text)
+
+
+def sendable(text: str) -> str:
+    """`text` with "…" for each word that cannot be sent (`_unsendable`). The facts beside such a word stay."""
+    return re.sub(rf"(?<![^\W_])[^\W_]*?(?:{ENGINE_NAME.pattern})[^\W_]*|[\ud800-\udfff]+", "…", text, flags=re.I)
+
+
+def _own(text: str) -> str:
+    """Marks the owner's own words in a reply: the chat stream refuses words that name our inner parts, and those of the owner
+    may look like one ("Cairo Tables")."""
+    return _MARK + text.replace(_MARK, "") + _MARK
+
+
+def split_own(text: str) -> tuple:
+    """(the reply without the marks, [start, end] of each place with the owner's own words), as `agui.events` takes them."""
+    out, own = "", []
+    for i, part in enumerate(text.split(_MARK)):
+        own += [(len(out), len(out) + len(part))] if i % 2 else []
+        out += part
+    return out, own
+
+
+def _not_typed(values: dict, text: str) -> bool:
+    """A value of the AI holds a word that the stream refuses, and the owner did not type it so ("site_config" for "site config")."""
+    return any(m[0].lower() not in text.lower() for m in ENGINE_MARKERS.finditer(json.dumps(values, ensure_ascii=False)))
 
 
 def _direct(q, text: str) -> bool:
@@ -83,6 +110,17 @@ def _show(q, values: dict, lang: str) -> str:
     return " / ".join(out)
 
 
+def _value(q, values: dict, lang: str) -> str:
+    """`_show` for a reply: a name or another text is in the owner's own words."""
+    return _own(_show(q, values, lang)) if q.type in ("text", "text_pair") else _show(q, values, lang)
+
+
+def _sentence(said: dict) -> str:
+    """The owner's whole sentence around the quoted words."""
+    before, after = said.get("around", ("", ""))
+    return _own(sendable(before + said.get("quote", "") + after))
+
+
 class Talk:
     def __init__(self, interviewer, port):
         self.iv, self.port = interviewer, port
@@ -120,15 +158,15 @@ class Talk:
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         r = tell(self.iv, s, text, self.port)
-        for qid in [x for x in r.understood if _unsendable(s.answers[x])]:
+        for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
             r.dropped += 1
-        for qid in [x for x in r.changed if _unsendable(s.pending[x])]:
+        for qid in [x for x in r.changed if _unsendable(s.pending[x]) or _not_typed(s.pending[x], text)]:
             self.iv.resolve_contradiction(s, qid, False)
             r.changed.remove(qid)
             r.dropped += 1
-        kept = [words["kept"].format(question=q.text[lang], value=_show(q, s.answers[q.id]["values"], lang))
+        kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang))
                 for q in map(self.iv.catalog.get, r.kept)]
         if r.failed:
             lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
@@ -170,23 +208,22 @@ class Talk:
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
-        """What is waiting for a yes, in the order of the questions, each new fact with the owner's words. A choice or a
-        yes/no that code could not read in those words asks the owner to check it; a changed one always does, because
-        its words are not kept."""
+        """What is waiting for a yes, in the order of the questions, each with the owner's whole sentence. A choice or a yes/no
+        that code could not read in the quoted words asks the owner to check it; a changed one always does."""
         lines = []
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
                 line = words["change" if read_by_code(q, new, "") else "change_unread"]
-                lines.append(line.format(question=q.text[lang], old=_show(q, a["values"], lang), new=_show(q, new, lang)))
+                lines.append(line.format(question=q.text[lang], old=_value(q, a["values"], lang),
+                                         new=_value(q, new, lang), quote=_sentence(s.said.get(q.id, {}))))
             elif a and a["status"] == "proposed":
-                quote = a.get("quote", "")
-                line = words["fact" if read_by_code(q, a["values"], quote) else "fact_unread"]
-                lines.append(line.format(question=q.text[lang], value=_show(q, a["values"], lang), quote=quote))
+                line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
+                lines.append(line.format(question=q.text[lang], value=_value(q, a["values"], lang), quote=_sentence(a)))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 
     @staticmethod
     def noted(s) -> list:
         """Requests for a person, in the owner's words, once each."""
-        return list(dict.fromkeys(f["detail"] for f in s.flags
+        return list(dict.fromkeys(_own(f["detail"]) for f in s.flags
                                   if f["kind"] == "outside_request" and not _unsendable(f["detail"])))

@@ -69,10 +69,11 @@ function Row({ row }: { row: AskRow }) {
           </span>
         ) : null}
       </div>
-      {row.note || row.date || row.due ? (
+      {row.note || row.date || row.due || row.until ? (
         <p className={styles.quiet}>
           {row.date ? <span>{dayText(row.date, locale)}</span> : null}
           {row.due ? <span>{t('due', { day: dayText(row.due, locale) })}</span> : null}
+          {row.until ? <span>{t('until', { day: dayText(row.until, locale) })}</span> : null}
           {row.note ? <span>{row.note}</span> : null}
         </p>
       ) : null}

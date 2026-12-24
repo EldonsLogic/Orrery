@@ -224,6 +224,37 @@ describe('the answers', () => {
   }, 30_000);
 });
 
+describe('stock, bank and until when', () => {
+  it.each([['en', 'Due on '], ['ar', 'موعدها ']] as const)('says on which day an open invoice falls due, and never that it was (%s)', async (locale, words) => {
+    serve(200, fixture.until);
+    await mount(locale);
+    await ask('x');
+    expect(fixture.until.rows.length).toBeGreaterThan(3);
+    expect(card().textContent!.split(words)).toHaveLength(fixture.until.rows.length + 1);
+    expect(card().textContent).not.toContain(messages[locale].practiceAsk.due.split('{')[0]);
+    expect(await axeClean()).toEqual([]);
+  });
+
+  it('shows quantities as numbers without a currency, and leads to the page with the same figure', async () => {
+    serve(200, fixture.stock);
+    await mount();
+    await ask('x');
+    const first = fixture.stock.rows[0]!;
+    expect([...card().querySelectorAll('li')].find((li) => li.textContent!.includes(first.label))!.textContent).toBe(`${first.label}${first.value.count}`);
+    expect(card().textContent).toContain('made up');
+    expect(links()).toEqual(['/departments/inventory/']);
+  });
+
+  it('shows the bank and the cash box apart, and what still waits', async () => {
+    serve(200, fixture.bank);
+    await mount();
+    await ask('x');
+    for (const r of fixture.bank.rows) expect(card().textContent).toContain(r.label);
+    expect(card().textContent).toContain('Waiting for a person');
+    expect(links()).toEqual(['/departments/accounting/']);
+  });
+});
+
 describe('what it does not draw', () => {
   const edit = (change: (d: Record<string, unknown>) => void) => {
     const d = structuredClone(fixture.owes) as Record<string, unknown>;
@@ -298,7 +329,7 @@ describe('the page of an answer', () => {
   it('is a page the demo serves with the own plan or practice company, or no link', () => {
     expect(pageLink({ id: 'home' })).toEqual({ href: '/home/', name: 'home' });
     expect(pageLink({ id: 'records', type: 'sales_invoice', record: 'INV-0001' })).toEqual({ href: '/records/?type=sales_invoice&id=INV-0001', name: 'records' });
-    for (const id of ['home', 'reports', 'purchasing', 'approvals', 'blueprint', 'reminders'] as const) {
+    for (const id of ['home', 'reports', 'purchasing', 'approvals', 'blueprint', 'reminders', 'inventory', 'accounting'] as const) {
       const link = pageLink({ id });
       expect(link, id).not.toBeNull();
       expect(link!.href).toMatch(/^\/[a-z/]+\/$/);

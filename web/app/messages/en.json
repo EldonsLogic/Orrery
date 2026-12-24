@@ -3463,6 +3463,7 @@
     "open": "Open {page}",
     "percent": "{value}%",
     "due": "Was due on {day}",
+    "until": "Due on {day}",
     "rows": "Details",
     "allRows": "Show all {count}",
     "chosen": "An AI picked this question from a fixed list. Code worked out the answer.",
@@ -3487,7 +3488,12 @@
       "purchases_month": "How much did we buy this month?",
       "overdue": "Which invoices are overdue?",
       "customer_orders": "What are the orders of one customer?",
-      "record_state": "What is the state of a document?"
+      "record_state": "What is the state of a document?",
+      "stock_on_hand": "How much stock do we have?",
+      "bank_balance": "How much money is in the bank?",
+      "sales_by_customer": "How much did we sell to each customer?",
+      "sales_by_branch": "How much did each branch sell?",
+      "owed_until": "When do customers have to pay?"
     },
     "pages": {
       "home": "Home",
@@ -3497,7 +3503,9 @@
       "records": "Records",
       "blueprint": "your plan",
       "practice": "Build and test month",
-      "reminders": "Payment reminders"
+      "reminders": "Payment reminders",
+      "inventory": "Inventory",
+      "accounting": "Accounting"
     },
     "notApproved": "Approve your plan first. Then you can ask about your practice company.",
     "toApproval": "Go to Approval",

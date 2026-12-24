@@ -49,6 +49,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merge: the storage branch again (9bd439590). The lock on the database belongs to the process and is dropped when the same process opens and closes the file: a test walks through every route and then tries to take the file from a second process. Host steps and ADR-0141: a disk of its own, only the store opens the file.
 - Stock, bank and cash box, all six reports, and who owes how long: the branch `web-062-practice-splits` (it contains `web-062-practice-stock`) is merged.
   The tests of the demo know the sixteenth waiting item and that quotes and credit notes have days of their own; Home and Departments have words for the new figures.
+- "Ask your practice company" answers five questions more: stock on hand, money in the bank and the cash box, sales by customer, sales by branch, and when
+  customers have to pay. Every figure is the one of Home, Reports and Departments, compared in the tests for each sample plan; opening balances and quantities are
+  called made up. The two sentences that denied a bank account and a stock count are gone. What a button says is understood when it is typed.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

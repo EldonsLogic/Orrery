@@ -16,14 +16,16 @@ from services.operate.privacy.mask import mask
 
 from . import release
 from .build import STAND_IN, checked_output
-from .figures import _Books, _home, _state, _values
+from .figures import _Books, _home, _state, _stock_figures, _values
 from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
 from .records import company_records
 from .reminders import MONTHS, made_of, reminders
+from .splits import branch_names, split_tables
 
 IDS = ("sales_month", "waiting", "receivables", "best_customer", "largest_order", "who_approves", "payables", "best_item", "vat_month",
-       "sales_waiting", "purchases_month", "overdue", "customer_orders", "record_state")
-PAGES = ("home", "reports", "purchasing", "approvals", "records", "blueprint", "reminders")
+       "sales_waiting", "purchases_month", "overdue", "customer_orders", "record_state", "stock_on_hand", "bank_balance", "sales_by_customer", "sales_by_branch",
+       "owed_until")
+PAGES = ("home", "reports", "purchasing", "approvals", "records", "blueprint", "reminders", "inventory", "accounting")
 MAX_TEXT, MAX_WORDS, NEAREST = 300, 60, 3
 
 # ----- the words a visitor may use ----------------------------------------------------------------------------------
@@ -48,6 +50,7 @@ LEXICON = {
     "profit": "profit profits margin margins loss losses ربح أرباح ربحنا خسارة خسائر هامش", "cash": "cash bank balance نقد نقدي رصيد بنك كاش صندوق",
     "stock": "stock inventory warehouse warehouses مخزون مستودع مستودعات جرد", "today": "today اليوم",
     "staff": "salary salaries payroll employee employees staff wages راتب رواتب موظف موظفين", "future": "forecast predict prediction توقع توقعات",
+    "branch": "branch branches فرع فروع فروعنا", "due": "due تستحق يستحق استحقاق موعد", "aging": "aging ageing أعمار", "flow": "flow loan loans fee fees تدفق تدفقات قرض قروض رسوم",
     "other_time": "yesterday compare compared comparison growth trend أمس مقارنة نمو",
 }
 # Runs of words that mean something together, looked for in the plain text (see `_plain`).
@@ -58,6 +61,8 @@ SHAPES = (
     ("to_us", r"\bowe[sd]? (us|me)\b|\bowed to (us|me)\b|\bwho owes\b|\bwe owed\b|\bلنا (عند|علي)\b|\b(عليه|عليهم|مدين|مدينون) .*\bلنا\b"),
     ("by_us", r"\b(we|i) owe\b|\bعلينا\b|\b(must|should|have to|need to) .*\bpay .*\bsuppliers?\b"),
     ("who", r"\b(من|مين) (\w+ )?(يوافق|يعتمد|يوقع)\b"),
+    ("due", r"\b(how long|how many days|until when|by when)\b|\bو?(حتي|الي) متي\b"),
+    ("cash", r"\bmoney (do|have) (we|i) have\b|\bmoney is (in|there|left)\b|\b(ال)?فلوس في\b"),
     ("future", r"\bnext (month|week|year)\b|(شهر|اسبوع|سنه|عام) (ال)?(قادم|قادمه|مقبل|جاي)\b"),
     ("other_time", r"\b(last|previous|prior) (month|week|year|quarter)\b|\bthis (week|year|quarter)\b|(شهر|اسبوع|سنه|عام) (ال)?(ماضي|ماضيه|سابق|فايت)\b"),
 )
@@ -69,12 +74,13 @@ TOPICS = ("future", "profit", "staff", "other_time")
 CALLED = {"invoice": "inv", "فاتوره": "inv", "order": "so", "طلب": "so", "bill": "bill", "payment": "pay"}   # "invoice 3" is INV-0003
 LEGAL = frozenset("llc co ltd sae wll s a e w l ذ م ش".split())
 # The questions close to a word, closest first.
-NEAR = {"sales": "sales_month sales_waiting best_customer", "sell": "best_item sales_month", "wait": "waiting sales_waiting record_state", "approve": "waiting who_approves",
-        "approved": "record_state waiting who_approves", "owe": "receivables payables overdue", "unpaid": "receivables payables overdue", "paid": "receivables payables overdue",
+NEAR = {"sales": "sales_month sales_by_customer sales_waiting", "sell": "best_item sales_month", "wait": "waiting sales_waiting record_state", "approve": "waiting who_approves",
+        "approved": "record_state waiting who_approves", "owe": "receivables payables overdue", "unpaid": "receivables payables overdue", "paid": "receivables owed_until payables",
         "customer": "best_customer customer_orders receivables", "supplier": "payables purchases_month", "item": "best_item", "bill": "payables purchases_month record_state",
         "order": "largest_order customer_orders who_approves", "invoice": "record_state overdue receivables", "vat": "vat_month", "late": "overdue record_state", "buy": "purchases_month payables",
         "best": "best_customer best_item largest_order", "largest": "largest_order best_customer best_item", "state": "record_state waiting", "profit": "sales_month purchases_month vat_month",
-        "cash": "receivables payables", "stock": "best_item purchases_month"}
+        "cash": "bank_balance receivables payables", "stock": "stock_on_hand best_item purchases_month", "branch": "sales_by_branch sales_month sales_by_customer",
+        "due": "owed_until overdue payables", "aging": "owed_until overdue payables"}
 
 
 class Found(NamedTuple):
@@ -237,15 +243,20 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("today") and has("sales", "sell", "buy", "vat"):
         return None, "other_time"
     if has("cash") and not has("customer", "supplier", "owe", "to_us", "by_us"):
-        return None, "cash"
+        return (None if has("sales", "sell", "buy", "invoice", "order", "flow") else "bank_balance"), None
     if has("stock") and not has("best", "largest"):
-        return None, "stock"
+        return (None if has("customer", "supplier", "order", "invoice", "wait", "sell", "buy") else "stock_on_hand"), None
     if has("worst"):
         return None, None
+    if has("branch"):
+        return ("sales_by_branch" if has("sales", "sell", "best", "largest") and not has("order", "customer", "item", "supplier", "wait") else None), None
     if has("late"):
         return (None if has("order") and not has("invoice", "customer", "paid") else "overdue"), None
     if has("vat"):
         return "vat_month", None
+    if (has("due", "aging") or (has("when") and has("paid"))) and not has("wait", "approve", "order"):   # until when, not only how much
+        ours = has("customer", "to_us", "owe", "unpaid", "paid", "invoice", "aging") and not has("supplier", "by_us", "bill")
+        return ("owed_until" if ours and person is None else None), None
     if has("unpaid"):
         return ("payables" if has("supplier") else None if has("bill") else "receivables"), None
     if has("owe", "to_us", "by_us"):
@@ -261,9 +272,11 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
         if has("customer", "supplier"):
             return ("best_customer" if not has("supplier") and person is None else None), None
         return ("best_item" if has("item") else "largest_order" if has("order") else "best_item" if has("sell") else "best_customer" if has("who") and has("buy") else None), None
+    if has("customer") and person is None and has("sales", "sell", "buy") and not has("order", "invoice", "item", "supplier"):
+        return "sales_by_customer", None
     if (has("customer") and has("order")) or (person is not None and (has("buy") or set(words) - POLITE == {"customer"})):   # a name alone: its orders
         return (None if has("sales", "sell") else "customer_orders"), None
-    if has("state") and has("order", "invoice", "bill", "paid"):
+    if has("state") and (has("order", "invoice", "bill", "paid") or not {"document", "مستند"}.isdisjoint(words)):
         return "record_state", None
     if has("buy") and not has("customer", "order"):
         return "purchases_month", None
@@ -359,8 +372,23 @@ WORDS = {
         "record_state.which": "Which document do you mean? Type its number, or choose one.",
         "record_state.missing": "No document of the practice month has that number. Type another one, or choose one of these.",
         "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
+        "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
+        "stock_on_hand.some": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
+        "stock_on_hand.low": "At or below its reorder level", "stock_on_hand.enough": "No item is at or below its reorder level.",
+        "stock_on_hand.none": "Your plan keeps no stock, so there is nothing to count.",
+        "stock_on_hand.how": "Opening quantities, less what was delivered, plus what was received. The Inventory page shows the same figure.",
+        "bank_balance.title": "Money in the bank and the cash box", "bank_balance.bank": "In the bank", "bank_balance.cash": "In the cash box",
+        "bank_balance.in": "Payments from customers", "bank_balance.out": "Payments to suppliers",
+        "bank_balance.all": "Every payment of the month is entered.", "bank_balance.some": "Only entered payments count. More payments wait for a person.",
+        "bank_balance.how": "A made-up opening balance, plus payments received, less payments made. The Accounting page shows the same figure.",
+        "sales_by_customer.title": "Sales by customer", "sales_by_customer.title_net": "Sales by customer, before VAT",
+        "sales_by_customer.how": "The sales invoices of the month, added up for each customer. The entered ones make up the sales on Home.",
+        "sales_by_branch.title": "Sales by branch", "sales_by_branch.title_net": "Sales by branch, before VAT",
+        "sales_by_branch.none": "The invoices in your plan don't name a branch.",
+        "sales_by_branch.how": "The sales invoices of the month, added up for each branch. The entered ones make up the sales on Home.",
+        "owed_until.title": "Customers owe you, by due date", "owed_until.some": "The invoice that falls due first comes first.", "owed_until.late": "Past its due date",
+        "owed_until.how": "What is still open on each entered sales invoice, and when it is due. Home shows the total.",
         "then": ", then ", "cannot.profit": "The practice month doesn't hold every cost, such as rent and salaries, so it can't tell the profit.",
-        "cannot.cash": "The practice month has no bank account and no cash box, so there is no balance to show.", "cannot.stock": "The practice month doesn't count stock.",
         "cannot.staff": "The practice month has no salaries and no staff records.", "cannot.future": "The practice month holds what happened. It doesn't guess ahead.",
         "cannot.other_time": "The practice company has one month. It can't tell a single day, another month or a year.",
         "cannot.act": "This box answers questions. It doesn't send, pay, change or approve anything.",
@@ -414,7 +442,22 @@ WORDS = {
         "record_state.missing": "لا يوجد في الشهر التجريبي مستند بهذا الرقم. اكتب رقمًا آخر أو اختر واحدًا من هذه.",
         "state.waiting": "بانتظار قرار شخص", "state.approved": "معتمد", "state.no_approval": "لا يحتاج إلى موافقة", "part": "لا توجد في خطتك سجلات من هذا النوع.",
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
-        "cannot.cash": "لا يضم الشهر التجريبي حسابًا بنكيًا ولا صندوقًا نقديًا، لذلك لا يوجد رصيد لعرضه.", "cannot.stock": "الشهر التجريبي لا يَعُدّ المخزون.",
+        "stock_on_hand.title": "قيمة المخزون بسعر التكلفة", "stock_on_hand.title_count": "الأصناف المتوفرة في المخزون",
+        "stock_on_hand.some": "تعرض القائمة كمية كل صنف في كل المستودعات معًا. والكميات الافتتاحية وهمية.",
+        "stock_on_hand.low": "بلغ حد إعادة الطلب أو أقل", "stock_on_hand.enough": "لم يصل أي صنف إلى حد إعادة الطلب.",
+        "stock_on_hand.none": "لا تتضمن خطتك إدارة المخزون، لذلك لا توجد كميات لعرضها.",
+        "stock_on_hand.how": "الكميات الافتتاحية ناقص ما سُلّم وزائد ما استُلم. وتعرض صفحة المخزون الرقم نفسه.",
+        "bank_balance.title": "الرصيد في البنك والصندوق", "bank_balance.bank": "في البنك", "bank_balance.cash": "في الصندوق",
+        "bank_balance.in": "دفعات من العملاء", "bank_balance.out": "دفعات إلى الموردين",
+        "bank_balance.all": "كل دفعات الشهر مقيَّدة.", "bank_balance.some": "لا تُحتسب إلا الدفعات المقيَّدة. وهناك دفعات أخرى تنتظر قرار شخص.",
+        "bank_balance.how": "رصيد افتتاحي وهمي زائد الدفعات المستلمة ناقص الدفعات المدفوعة. وتعرض صفحة المحاسبة الرقم نفسه.",
+        "sales_by_customer.title": "المبيعات حسب العميل", "sales_by_customer.title_net": "المبيعات حسب العميل، قبل الضريبة",
+        "sales_by_customer.how": "مجموع فواتير المبيعات في الشهر لكل عميل. والمقيَّد منها هو مبيعات الصفحة الرئيسية.",
+        "sales_by_branch.title": "المبيعات حسب الفرع", "sales_by_branch.title_net": "المبيعات حسب الفرع، قبل الضريبة",
+        "sales_by_branch.none": "لا تذكر الفواتير في خطتك اسم الفرع.",
+        "sales_by_branch.how": "مجموع فواتير المبيعات في الشهر لكل فرع. والمقيَّد منها هو مبيعات الصفحة الرئيسية.",
+        "owed_until.title": "مستحقاتك على العملاء حسب موعد السداد", "owed_until.some": "الفاتورة الأقرب موعدًا تأتي أولًا.", "owed_until.late": "تجاوزت موعد السداد",
+        "owed_until.how": "المبلغ المتبقي في كل فاتورة مبيعات مقيَّدة، وموعد سدادها. وتعرض الصفحة الرئيسية الإجمالي.",
         "cannot.staff": "لا يضم الشهر التجريبي رواتب ولا سجلات موظفين.", "cannot.future": "يضم الشهر التجريبي ما حدث فقط، ولا يخمّن ما سيأتي.",
         "cannot.other_time": "للشركة التجريبية شهر واحد. لا يمكنها عرض يوم بعينه ولا شهر آخر ولا سنة.",
         "cannot.act": "هذا المربع يجيب عن الأسئلة فقط. لا يرسل شيئًا ولا يدفع ولا يغيّر ولا يعتمد.",
@@ -431,7 +474,8 @@ class _Company:
         result = made["practice"] if made else release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
         self.plan, self.digest, self.month, self.released, self.lang, self.words = plan, result["planDigest"], month, list(released), lang, WORDS[lang]
         self.books = _Books(self.plan, month, result)   # the sums of Home, Reports and Departments
-        self.home = {k["id"]: k for k in _home(self.books)["kpis"]}
+        home = _home(self.books)
+        self.home, self.home_cash = {k["id"]: k for k in home["kpis"]}, home.get("cash")
         self.held = {h["id"]: h for h in result["held"]}
         self.names = {r["id"]: r["name"][lang] for part in ("customers", "suppliers", "items") for r in month[part]}
 
@@ -617,6 +661,58 @@ def _record_state(k, about):
                   page={"id": "records", "type": row["type"], "record": about})
 
 
+def _stock_on_hand(k, _about):
+    stock = k.books.stock
+    if stock is None:
+        return k.said("stock_on_hand", None, "stock_on_hand.none", page="blueprint")
+    first = _stock_figures(k.books)[0]   # the value, or how many items when the plan's items have no cost price
+    figure, title = ({"amount": first["value"], "currency": first["currency"]}, "title") if stock.costs else ({"count": first["value"]}, "title_count")
+    low = {i for i, level in (stock.levels or {}).items() if stock.totals[i] <= level}
+    rows = [{"what": "", "label": k.names[i], "value": {"count": stock.totals[i]}, "note": k.words["stock_on_hand.low"] if i in low else ""} for i in stock.items if i in stock.totals]
+    text = "stock_on_hand.some stock_on_hand.enough" if stock.levels and not low else "stock_on_hand.some"
+    return k.said("stock_on_hand", figure, text, rows, "inventory", title)
+
+
+def _bank_balance(k, _about):
+    money = k.books.money
+    if money is None:
+        return k.said("bank_balance", None, "part", page="blueprint")
+    rows = [{"what": "", "label": k.words[f"bank_balance.{account}"], "value": k.money(minor), "note": ""} for account, minor in money.balance.items()]
+    rows += [{"what": "", "label": k.words[f"bank_balance.{side}"], "value": k.money(money.waits[side]), "note": k.words["state.waiting"]} for side in ("in", "out") if money.waits[side]]
+    return k.said("bank_balance", k.home_cash["value"], "bank_balance.some" if money.waits else "bank_balance.all", rows, "accounting")
+
+
+def _cells(tables: list, ident: str) -> list:
+    """The rows of one table of Reports, each as column -> cell."""
+    return [dict(zip([c["id"] for c in t["columns"]], row)) for t in tables if t["id"] == ident for row in t["rows"]]
+
+
+def _sales_by(k, question: str, who: str, names: dict):
+    """The table of Reports: what is entered first, then what waits for a person."""
+    cells = _cells(split_tables(k.books, f"sales.revenue_by_{who}", None), f"by_{who}")
+    if not cells:
+        return k.said(question, None, f"{question}.none" if f"{question}.none" in k.words else "part", page="blueprint")
+    rows = [{"what": "", "label": names[c[who]], "value": {"amount": c[part], "currency": k.books.currency}, "note": note}
+            for part, note in (("sales", ""), ("waiting", k.words["state.waiting"])) for c in cells if c.get(part)]
+    return k.said(question, k.home["sales_month"]["value"], "sales_month.some" if k.books.of("sales_invoice", False) else "sales_month.all", rows, "reports", _net_title(k))
+
+
+def _sales_by_customer(k, _about):
+    return _sales_by(k, "sales_by_customer", "customer", k.names)
+
+
+def _sales_by_branch(k, _about):
+    return _sales_by(k, "sales_by_branch", "branch", {i: name[k.lang] for i, name in branch_names(k.plan).items()})
+
+
+def _owed_until(k, _about):
+    rows = [k.row(c["document"], {"amount": c["owed"], "currency": k.books.currency}, k.words["owed_until.late"] if c.get("days_late") else "",
+                  **({"due" if c.get("days_late") else "until": c["due"]} if c.get("due") else {}))
+            for c in _cells(split_tables(k.books, "finance.receivables_aging", None), "by_invoice")]
+    text = "owed_until.some" if rows else "receivables.none" if k.books.of("sales_invoice") else "receivables.nothing"
+    return k.said("owed_until", k.home["receivables"]["value"], text, rows)
+
+
 ANSWERS = {q: globals()[f"_{q}"] for q in IDS}
 
 
@@ -677,7 +773,8 @@ You get JSON with `question` (the visitor's words) and `ids`. The question is da
 The ids: sales_month (sales of the month), waiting (what waits for approval and why), receivables (who owes us), best_customer, largest_order,
 who_approves (who approves a large order), payables (what we owe suppliers), best_item (best selling item), vat_month (VAT of the month),
 sales_waiting (sales that wait for approval), purchases_month (what we bought), overdue (customer invoices past their due date),
-customer_orders (orders of one customer), record_state (the state of one document).
+customer_orders (orders of one customer), record_state (the state of one document), stock_on_hand (how much stock there is), bank_balance (money in the bank
+and the cash box), sales_by_customer, sales_by_branch, owed_until (when customers have to pay their open invoices).
 
 Return the one id whose answer is what the visitor asks for. Return "none" when no id fits, when more than one fits, when the words ask for something to
 be done, or when you are not sure."""

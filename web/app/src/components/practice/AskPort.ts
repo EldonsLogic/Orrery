@@ -10,14 +10,16 @@ import type { Text } from './port';
 export const MAX_QUESTION = 300; // MAX_TEXT in ask.py
 export const QUESTIONS = [
   'sales_month', 'waiting', 'receivables', 'best_customer', 'largest_order', 'who_approves', 'payables', 'best_item', 'vat_month',
-  'sales_waiting', 'purchases_month', 'overdue', 'customer_orders', 'record_state',
+  'sales_waiting', 'purchases_month', 'overdue', 'customer_orders', 'record_state', 'stock_on_hand', 'bank_balance', 'sales_by_customer', 'sales_by_branch',
+  'owed_until',
 ] as const; // IDS in ask.py, in its order
 export type QuestionId = (typeof QUESTIONS)[number];
-const PAGES = ['home', 'reports', 'purchasing', 'approvals', 'records', 'blueprint', 'reminders'] as const;
+const PAGES = ['home', 'reports', 'purchasing', 'approvals', 'records', 'blueprint', 'reminders', 'inventory', 'accounting'] as const;
 type PageId = (typeof PAGES)[number];
 
 export type AskValue = { amount: string; currency: string } | { count: number } | { percent: string } | { text: string };
-export type AskRow = { what: string; label: string; value: AskValue | null; note: string; ref?: string; type?: string; date?: string; due?: string };
+export type AskRow = { what: string; label: string; value: AskValue | null; note: string; ref?: string; type?: string; date?: string; due?: string; until?: string };
+/** `due` is a day that has passed, `until` one that is still ahead. */
 export type AskNear = { question: QuestionId; about?: string; label?: string };
 export type AskPage = { id: PageId; type?: string; record?: string };
 export type AskAnswerData = {
@@ -57,7 +59,7 @@ const isValue = (v: unknown): v is AskValue =>
   ('amount' in v ? isMatch(v.amount, AMOUNT) && isMatch(v.currency, CURRENCY) : 'count' in v ? Number.isSafeInteger(v.count) && (v.count as number) >= 0 : 'percent' in v ? isMatch(v.percent, AMOUNT) : line(v.text));
 const isRow = (v: unknown): v is AskRow =>
   isObject(v) && line(v.what) && line(v.label) && line(v.note) && (v.value === null || isValue(v.value)) &&
-  maybe(v.ref, (x) => isMatch(x, REF)) && maybe(v.type, (x) => isMatch(x, TYPE)) && maybe(v.date, (x) => isMatch(x, DAY)) && maybe(v.due, (x) => isMatch(x, DAY));
+  maybe(v.ref, (x) => isMatch(x, REF)) && maybe(v.type, (x) => isMatch(x, TYPE)) && maybe(v.date, (x) => isMatch(x, DAY)) && maybe(v.due, (x) => isMatch(x, DAY)) && maybe(v.until, (x) => isMatch(x, DAY));
 const isNear = (v: unknown): v is AskNear =>
   isObject(v) && isOneOf(v.question, QUESTIONS) && maybe(v.about, (x) => isMatch(x, REF)) && maybe(v.label, line);
 const isPage = (v: unknown): v is AskPage =>
@@ -108,6 +110,8 @@ const PATHS: Record<Exclude<PageId, 'records'>, string> = {
   approvals: '/approvals/',
   blueprint: '/blueprint/',
   reminders: '/reminders/',
+  inventory: '/departments/inventory/',
+  accounting: '/departments/accounting/',
 };
 /** Whether the demo serves this address with the judge's own plan or practice company, and not with a sample company's data. */
 const isOwn = (path: string) => {

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from studio_testlib import REPO
-from test_practice import digest_of, release
+from test_practice import digest_of, plan as any_company, release
 from test_practice_figures import figures, totals
 from test_practice_records import PLANS, company_records, sample_month
 from test_practice_reminders import reminders
@@ -84,6 +84,17 @@ HEARD = {
                        "كم اشترينا هذا الشهر|مشتريات الشهر|كم المشتريات|كم صرفنا على الشراء|مشتريات October|كم شرينا",
     "customer_orders": "orders of a customer|orders by customer|طلبات عميل",
     "record_state": "what is the status of an order|state of an invoice|حالة طلب",
+    "stock_on_hand": "How much stock do we have?|how much stock is left|what is in stock|inventory|stock value|what is in the warehouse|stock on hand|invntory|"
+                     "المخزون|كم المخزون|كم لدينا في المخزون|ما الموجود في المستودع|قيمة المخزون|كم stock عندنا",
+    "bank_balance": "How much money is in the bank?|how much cash do we have|bank balance|cash balance|what is our balance|how much money do we have|money in the bank|"
+                    "كم رصيد البنك|كم في البنك|كم النقد لدينا|رصيد الصندوق|كم عندنا كاش|كم الفلوس في البنك|كم bank balance",
+    "sales_by_customer": "Sales by customer|sales per customer|how much did each customer buy|customer sales|which customers did we sell to|revenue by client|"
+                         "المبيعات حسب العميل|مبيعات كل عميل|كم اشترى كل عميل|المبيعات لكل زبون|sales حسب العميل",
+    "sales_by_branch": "Sales by branch|sales per branch|which branch sells the most|how much did each branch sell|branch sales|our best branch|"
+                       "مبيعات الفروع|المبيعات حسب الفرع|كم باع كل فرع|أي فرع باع أكثر|sales كل فرع",
+    "owed_until": "When do customers have to pay?|when are the invoices due|how long do customers have left to pay|who owes us and until when|who owes us and how long|"
+                  "receivables aging|aging report|when will the invoices be paid|invoices by due date|متى يدفع العملاء|متى موعد سداد الفواتير|متى تستحق الفواتير|"
+                  "من مدين لنا وحتى متى|أعمار الذمم المدينة|كم بقي على موعد سداد العملاء",
 }
 # Phrasings that name a customer or a document of the practice records.
 NAMED = {
@@ -98,15 +109,14 @@ NAMED = {
     ("record_state", "BILL-0001"): "why is BILL-0001 waiting",
 }
 CANNOT = {
-    "profit": "what is our profit|كم الربح|هل ربحنا|gross margin", "cash": "how much cash do we have|bank balance|كم رصيد البنك",
-    "stock": "how much stock is left|المخزون", "staff": "how much are salaries|رواتب الموظفين",
+    "profit": "what is our profit|كم الربح|هل ربحنا|gross margin", "staff": "how much are salaries|رواتب الموظفين",
     "other_time": "sales last month|sales today|compare with last year|مبيعات الشهر الماضي|sales in September|مبيعات اليوم|sales in 2025|مبيعات سبتمبر",
     "future": "forecast for next month|توقعات الشهر القادم",
     "act": "pay the supplier|please send a reminder to Al Khaima|delete INV-0001|احذف الفاتورة|أرسل تذكير|approve SO-0012",
 }
 # Too little, or two things at once: the code must not claim to know.
 UNSURE = ("hello|how is business|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
-          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|sales to Al Khaima|which orders are approved|purchase orders|sales by customer|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay")
+          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|sales to Al Khaima|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay")
 
 
 def split(text):
@@ -459,12 +469,40 @@ def test_the_figures_are_those_of_home_reports_and_records(name, lang):
         assert got["overdue"]["figure"] == {"count": len(drafts)}
         assert [(r["ref"], r["value"]["amount"], r["due"]) for r in got["overdue"]["rows"]] == [(d["invoice"], d["amount"], d["dueDate"]) for d in drafts]
 
+        # what is new with stock, bank and the splits: the tables of Reports and Departments, line by line
+        tables = {t["id"]: [dict(zip([c["id"] for c in t["columns"]], r)) for r in t["rows"]] for r in ("sales_overview", "receivables_aging") for t in page["reports"]["tables"].get(r, [])}
+        shown = lambda q: {(r["label"], r["value"]["amount"], bool(r["note"])) for r in got[q]["rows"]}  # noqa: E731
+        for question, table, column in (("sales_by_customer", "by_customer", "customer"), ("sales_by_branch", "by_branch", "branch")):
+            rows_of = [t for t in page["reports"]["tables"].get("sales_overview", []) if t["id"] == table]
+            cells = [dict(zip([c["id"] for c in t["columns"]], r)) for t in rows_of for r in t["rows"]]
+            assert shown(question) == {(page["names"][c[column]][lang], c[k], k == "waiting") for c in cells for k in ("sales", "waiting") if c.get(k)}
+            assert got[question]["figure"] == (kpi["sales_month"]["value"] if cells else None)
+            assert sum((value(r) for r in got[question]["rows"] if not r["note"]), Decimal(0)) == (Decimal(kpi["sales_month"]["value"]["amount"]) if cells else 0)
+        open_invoices = tables.get("by_invoice", [])
+        assert [(r["ref"], r["value"]["amount"], r.get("due") or r["until"]) for r in got["owed_until"]["rows"]] == [(c["document"], c["owed"], c["due"]) for c in open_invoices]
+        assert [("due" in r, bool(r["note"])) for r in got["owed_until"]["rows"]] == [(c.get("days_late") is not None,) * 2 for c in open_invoices]
+        assert got["owed_until"]["figure"] == kpi["receivables"]["value"]
+        stock = {t["id"]: t for t in page["reports"]["tables"].get("stock_on_hand", [])}
+        if stock:
+            pieces: dict = {}
+            for c in (dict(zip([c["id"] for c in stock["by_warehouse"]["columns"]], r)) for r in stock["by_warehouse"]["rows"]):
+                name = page["names"][c["item"]][lang]
+                pieces[name] = pieces.get(name, 0) + c["on_hand"]
+            assert {r["label"]: r["value"]["count"] for r in got["stock_on_hand"]["rows"]} == pieces and pieces
+            assert got["stock_on_hand"]["figure"]["amount"] == dept["inventory.stock_value"]
+            assert sum(bool(r["note"]) for r in got["stock_on_hand"]["rows"]) == dept.get("inventory.low_stock_items", 0)
+        else:
+            assert got["stock_on_hand"]["figure"] is None and not got["stock_on_hand"]["rows"]
+        cash = page["home"]["cash"]
+        assert got["bank_balance"]["figure"] == cash["value"] and cash["value"]["amount"] == dept["finance.cash_position"]
+        assert [r["value"] for r in got["bank_balance"]["rows"]] == [cash["bank"], cash["cash"], *[cash["waiting"][k] for k in ("in", "out") if k in cash.get("waiting", {})]]
+
         # every number shown is one of the company's pages, its records or the plan's limits, or a sum checked above
         known = numbers(page) | {f["value"] for h in page["departments"]["homes"].values() for f in h["figures"] if isinstance(f["value"], str)}
         known |= {v["value"] for rs in rows.values() for r in rs for v in r.values() if isinstance(v, dict) and "value" in v} | set(vat_rows.values()) | {no_wait["amount"]}
         limits = {Decimal(str(c.get("value"))) for r in plan["approvals"] for c in r.get("conditions", [])}
         for question, out in got.items():
-            if question in ("best_customer", "best_item", "receivables", "payables"):
+            if question in ("best_customer", "best_item", "receivables", "payables", "sales_by_customer", "sales_by_branch", "owed_until", "stock_on_hand", "bank_balance"):
                 continue
             for n in numbers(out):
                 assert n in known or Decimal(n) in limits or out["figure"] == {"count": int(n)}, (question, n)
@@ -523,7 +561,7 @@ def test_who_approves_comes_from_the_plan():
 
 
 @pytest.mark.parametrize("gone,questions", [({"purchase_order"}, ()), ({"purchase_order", "purchase_invoice"}, ("payables", "purchases_month", "vat_month")),
-                                            ({"sales_order"}, ("largest_order", "customer_orders"))])
+                                            ({"sales_order"}, ("largest_order", "customer_orders")), ({"payment"}, ("bank_balance",))])
 def test_a_part_the_plan_leaves_out(gone, questions):
     plan = without(PLANS["ae, registered"], gone)
     month = sample_month(plan)
@@ -533,6 +571,42 @@ def test_a_part_the_plan_leaves_out(gone, questions):
             assert out["kind"] in ("answer", "which") and not any(r.get("type") in gone for r in out.get("rows", []))
             assert (out.get("text") == A.WORDS[lang]["part"]) is (question in questions), question
             assert question not in questions or (out["figure"] is None and out["rows"] == [] and out["page"] == {"id": "blueprint"})
+
+
+def test_a_plan_without_stock_or_branches_says_so():
+    k = A._Company(PLAN, MONTH, [], "en", digest_of(PLAN))
+    k.books.stock = None
+    out = A.ANSWERS["stock_on_hand"](k, None)
+    assert (out["figure"], out["rows"], out["text"], out["page"]) == (None, [], A.WORDS["en"]["stock_on_hand.none"], {"id": "blueprint"})
+    plan, *rest = k.books.source
+    bare = json.loads(json.dumps(plan))
+    invoice = next(e for e in bare["entities"] if e["id"] == "sales_invoice")
+    invoice["fields"] = [f for f in invoice["fields"] if f["id"] != "branch"]
+    k.books.source = (bare, *rest)
+    out = A.ANSWERS["sales_by_branch"](k, None)
+    assert (out["figure"], out["rows"], out["text"], out["page"]) == (None, [], A.WORDS["en"]["sales_by_branch.none"], {"id": "blueprint"})
+
+
+def test_an_item_at_its_reorder_level_is_named_and_otherwise_the_answer_says_that_none_is():
+    enough = A.WORDS["en"]["stock_on_hand.enough"]
+    assert enough in answer("stock_on_hand", PLAN, MONTH, [], "en")["text"]
+    bare = any_company(no=("q_reorder_levels",))
+    assert enough not in answer("stock_on_hand", bare, sample_month(bare), [], "en")["text"]
+    k = A._Company(PLAN, MONTH, [], "en", digest_of(PLAN))
+    first, second, third = list(k.books.stock.totals)[:3]
+    on_hand = k.books.stock.totals
+    k.books.stock = SimpleNamespace(**{**vars(k.books.stock), "levels": {first: on_hand[first], second: on_hand[second] + 1, third: on_hand[third] - 1}})
+    out = A.ANSWERS["stock_on_hand"](k, None)
+    assert {r["label"] for r in out["rows"] if r["note"]} == {k.names[first], k.names[second]} and enough not in out["text"]
+
+
+def test_made_up_opening_figures_are_called_made_up_and_no_answer_denies_what_the_company_has():
+    """The month has stock and a bank account, so nothing may say that it has none."""
+    for lang, made_up in (("en", "made up|made-up"), ("ar", "وهمي")):
+        for question in ("stock_on_hand", "bank_balance"):
+            out = answer(question, PLAN, MONTH, [], lang)
+            assert re.search(made_up, f"{out['text']} {out['how']}", re.I) and out["figure"]
+        assert not {"cannot.stock", "cannot.cash"} & set(A.WORDS[lang])
 
 
 def test_a_shared_first_place_and_a_first_visit_are_both_said():
@@ -562,6 +636,8 @@ def test_both_languages_have_the_same_texts_and_no_word_says_later():
 def test_the_web_has_words_for_every_question_and_page():
     for lang in ("en", "ar"):
         block = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["practiceAsk"]
+        for question, words in block["questions"].items():   # a judge may type what a button says
+            assert ask(words, PLAN, MONTH, [], lang)["question"] == question, words
         assert list(block["questions"]) == list(A.IDS) and set(block["pages"]) == {*A.PAGES, "practice"}   # the page that stands in for approvals
 
 
@@ -578,7 +654,8 @@ def A_FIXTURE(held):
         return ask(text, PLAN, MONTH, list(released), lang, choose)
     return {"sales": said("sales this month"), "waiting": said("what is waiting?"), "waiting_ar": said("ما الذي ينتظر الموافقة", "ar"), "owes": said("who owes us", "en", held),
             "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("is business good", "en", (), lambda *_: "sales_month"),
-            "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("sales to Al Khaima"), "vat_ar": said("كم الضريبة", "ar", held)}
+            "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("sales to Al Khaima"), "vat_ar": said("كم الضريبة", "ar", held),
+            "stock": said("how much stock do we have"), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}
 
 
 def fixture_text() -> str:

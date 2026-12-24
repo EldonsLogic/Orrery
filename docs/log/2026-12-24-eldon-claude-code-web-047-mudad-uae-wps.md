@@ -17,6 +17,9 @@ Added the Saudi Mudad and UAE WPS export screens on fixtures, fixed the open rev
 ## Delegated tasks
 None.
 
+## Tests
+PR #1031. Payroll and confirm-focus tests 26 failed before the change, 77 passed after; axe payroll cases 28 passed; lint, typecheck and build passed; 56 pictures (en and ar, light and dark, 375 and 1280) looked at, no overflow or console errors.
+
 ## Decisions
 - Neither official wage file layout is confirmed (docs/research/cmp-001-reverification.md K13 and U10), so both new screens say so and preview only each person and the stored net pay. No file column is named.
 - #729 M1: the focus part was already fixed on main by #929; the rest (keyed steps, focus back after Cancel) is fixed here.

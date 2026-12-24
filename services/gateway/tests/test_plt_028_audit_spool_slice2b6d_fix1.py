@@ -117,7 +117,8 @@ class StatFailsTests(Case):
         s.write_aggregate("", TS, TS, {})
         with mock.patch.object(os, "stat", side_effect=OSError(5, "EIO")):
             self.assertRaises(SpoolError, s.write_aggregate, "", TS, TS, {})
-        self.assertEqual([e for e, _ in s.pages].count("main_file_unseen"), 2)
+        # Eldon's D14 (slice 2b-6e): at most once a minute, also when a look that passes comes in between
+        self.assertEqual([e for e, _ in s.pages].count("main_file_unseen"), 1)
 
     def test_at_tx0_it_ends_the_start_and_pages_without_a_marker(self) -> None:
         self.start().close()
@@ -217,16 +218,17 @@ class ReceiptBoundTests(Case):
 class LockFileTests(Case):
     """Trap (i) of the round-1 review, for the marker of a gone or cut file."""
 
-    def test_no_marker_when_the_lock_file_moved_away_with_the_database(self) -> None:
+    def test_a_marker_when_the_lock_file_moved_away_with_the_database(self) -> None:
+        """Turned round in slice 2b-6e (Eldon's D19 (a)): no other writer holds a lock file that is not there, and
+        withholding the marker let the next start serve a new, empty file."""
         a = self.start()
         for suffix in ("", ".lock"):
             os.rename(self.db + suffix, self.db + suffix + ".away")
         self.assertRaises(SpoolCorrupt, a.write_aggregate, "", TS, TS, {})
-        self.assertEqual((a.state, a.reason, self.marker()), ("corrupt", "main_file_gone", None))
-        self.assertEqual([e for e, _ in a.pages].count("marker_withheld"), 1)
+        self.assertEqual((a.state, a.reason, self.marker()["reason"]), ("corrupt", "main_file_gone", "main_file_gone"))
+        self.assertNotIn("marker_withheld", [e for e, _ in a.pages])
         a.close()
-        self.assertIsNone(self.marker())
-        self.assertNotIn("marker_unwritten_at_close", [e for e, _ in a.pages])
+        self.assertEqual(self.start().reason, "corrupt_marker_present")
 
     def test_a_cut_with_another_lock_file_at_the_path(self) -> None:
         """Another writer's lock file in its place: the file at the path may be that writer's, so no marker."""

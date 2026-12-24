@@ -424,6 +424,7 @@ def test_keyboard_interrupt_still_settles_spend():
 
     def stop(ctx):
         call(ctx)
+        s.announce_stop()                                          # as the host's signal handler does
         raise KeyboardInterrupt
     clock.t = 1000
     with pytest.raises(KeyboardInterrupt):
@@ -1067,7 +1068,7 @@ def test_a_clock_raising_a_base_exception_at_settlement_still_settles_and_frees_
     s.tick(digest_agent)                                           # count the clock reads of a normal run
     per_run = state["n"] - reads
     clock.t = 1000 + DAY
-    state.update(armed=True, n=0, at=per_run)                      # the last read is the settlement read
+    state.update(armed=True, n=0, at=per_run - 1)                  # the settlement read; the last look reads after it
     with pytest.raises(_Stop):
         s.tick(digest_agent)
     key = ("t_acme", "u_1")

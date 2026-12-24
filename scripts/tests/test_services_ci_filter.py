@@ -112,13 +112,27 @@ class ServiceFilterTests(unittest.TestCase):
                 self.assertEqual(self.select(path + '\n')['studio'], 'true')
 
     def test_a_change_to_only_an_example_starts_the_workflow(self):
-        """"!web/**" leaves web out, so the examples are named after it in both triggers."""
+        """On main "!web/**" leaves web out, so the examples are named after it; pull requests have no filter."""
+        on_pull_request, on_push = self.triggers()
+        self.assertNotIn('paths', on_pull_request)
+        self.assertIn('- "!web/**"', on_push)
+        self.assertGreater(on_push.find('- "web/app/src/samples/**"'), on_push.find('- "!web/**"'))
+
+    def triggers(self):
         workflow = (ROOT / '.github/workflows/tests.yml').read_text()
-        triggers = workflow.split('\njobs:')[0].split('paths:')[1:]
-        self.assertEqual(len(triggers), 2)
-        for trigger in triggers:
-            self.assertIn('- "!web/**"', trigger)
-            self.assertGreater(trigger.find('- "web/app/src/samples/**"'), trigger.find('- "!web/**"'))
+        return workflow.split('\n  pull_request:', 1)[1].split('\njobs:')[0].split('\n  push:\n', 1)
+
+    def test_every_pull_request_gets_a_result(self):
+        """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
+        self.assertEqual(self.triggers()[0].strip(), '')
+        job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
+        self.assertNotRegex(job, r'(?m)^    (if|needs):')
+
+    def test_a_change_without_code_selects_no_suite(self):
+        """INF-006: these pull requests now start the job, and it must stay short for them."""
+        for changed in ('docs/PLAN.md\n', 'README.md\nNOTICE.md\ndocs/log/x.md\n', 'web/app/src/page.tsx\nweb/pnpm-lock.yaml\n'):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.select(changed), dict.fromkeys(KEYS, 'false'))
 
     def test_brand_inputs_select_contrast_suite(self):
         """Both theme implementation and token edits affect contrast results."""

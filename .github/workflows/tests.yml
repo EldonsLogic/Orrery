@@ -2,35 +2,15 @@ name: Tests
 
 # Cost control & service CI/CD (INF-003, GOV-049):
 # Runs tests and lint for services/*, apps/engine, components, evals, scripts, and infra.
-# Pull requests use fail-closed path filters with cross-service dependency triggers;
-# pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
+# It runs on every pull request; the job picks the suites by fail-closed path filters with cross-service
+# dependency triggers. Pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
 # falling back to the full suite when that range is unknown; workflow_dispatch runs the full suite.
 # Jobs run on GitHub-hosted ubuntu-latest runners (GOV-049; free once the repo is public).
 # Actions are pinned by commit SHA; deploy-staging skeleton remains disabled (infra/staging.md).
 on:
+  # No path filter here: python-tests must report on every pull request, or it can never be a required check
+  # (INF-006, ADR-0102). The job itself picks the suites; a documentation-only change selects none.
   pull_request:
-    paths:
-      - "**"
-      - "!docs/**"
-      # Executable brand tools and token inputs are tested by QA-007.
-      - "docs/brand/tools/**"
-      - "docs/brand/tokens/**"
-      - "!**.md"
-      # ADR-0086 status is read by the blueprint guard test (BPL-047), so a md-only flip must run it.
-      - "docs/decisions/ADR-0086-*.md"
-      # The pin-copy guard (ERP-040) compares these documents with infra/dev/docker/engine-pins.json.
-      - "NOTICE.md"
-      - "docs/legal/licence-register.md"
-      - "docs/legal/checklist.md"
-      - "docs/architecture/engine-version-policy.md"
-      - "apps/engine/README.md"
-      - "!.github/ISSUE_TEMPLATE/**"
-      - "!web/**"
-      # The demo's examples (WEB-062), compared with the product code by services/studio/tests.
-      - "web/app/src/samples/**"
-      # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
-      - "web/app/public/fonts/**"
-      - "web/app/src/styles/fonts.css"
   push:
     branches:
       - main

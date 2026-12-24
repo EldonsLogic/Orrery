@@ -82,7 +82,7 @@ python3 -m evals.harness.agent_behaviour check
 python3 -m evals.harness.agent_behaviour run [--arm scripted|silent] [--out report.json] [--baseline last-report.json]
 python3 -m pytest evals/tests/test_agent_behaviour.py -q
 ```
-Needs `evals/requirements.txt` plus `pydantic>=2` and `hijridate` (the service code imports them). A full run takes about 6 seconds. Report: totals, pass rate per category and per locale, failures with the names of the failed checks. Gate: `thresholds.json` sets a floor per category (100 percent: any failure is a regression), a minimum case count per category, and `max_regression` against a baseline report. Exit 1 when the gate fails. The `silent` arm (a model that only talks) must fail every run case; mutation tests break a control and require the matching cases to turn red. A real-model arm is not built (Q-350).
+Needs `evals/requirements.txt` plus `pydantic>=2` and `hijridate` (the service code imports them). A full run takes about 6 seconds. Report: totals, pass rate per category and per locale, failures with the names of the failed checks. Gate: `thresholds.json` sets a floor per category (100 percent: any failure is a regression), a minimum case count per category, and `max_regression` against a baseline report. Exit 1 when the gate fails. The `silent` arm (a model that only talks) must fail every run case; mutation tests break a control and require the matching cases to turn red. A real-model arm for this suite is not built (Q-350); the one for `arabic_core` is below.
 ## Simulator accuracy (QA-011)
 `harness/sim_accuracy.py` replays four fictional months (SAR, 3-decimal KWD, mixed, a source warning; Arabic names and descriptions) through the month simulator with the fake engine adapter. Expected totals are hand-computed integer minor units; rows, anomaly codes (SIM-102 to SIM-138) and verdict must match exactly. 14 seeded faults tamper the fake engine after the replay (drift of 1 minor unit, missing or duplicated invoices, payments and stock receipts, VAT half-down rounding, flipped sign, excess precision, misplaced aging bucket) and each must be flagged with its exact codes. The scorer reports detection (target 1000 permille) and false positives on clean months (target 0) as integers.
 
@@ -91,6 +91,28 @@ python3 -m evals.harness.sim_accuracy       # JSON score, exit 1 unless the gate
 python3 -m pytest evals/tests/test_sim_accuracy.py -q
 ```
 Needs `jsonschema` and `pydantic>=2` only through the simulator import. The fake engine is no evidence about the real one (Q-242, Q-362).
+
+## Real-model run (QA-021)
+`arabic_core` (100 made-up owner messages) can be run against a real model through our gateway (`MeteredGatewayRouter`, PLT-009). It is off: `model_arm/model-run.json` says `"enabled": false`, and CI never calls a model. No real run has been made yet.
+
+- **What leaves the machine:** the router prompt named in `prompt_file` and each record's `id`, `input`, `locale` and `dialect`. Only the committed set can be sent (`--sets-dir` is refused). The provider keeps API data for a time (see ADR-0139); the set is made up.
+- **Spending limit:** `max_cost_usd` per run (2 USD shipped, 5 at most). Before each call the gateway reserves the most that call can cost (input counted at one token per byte plus 1000, output at `max_output_tokens`) and refuses the call if spend so far plus that would pass the limit. The figures use the price in the config; the provider's bill decides. The run also stops after 3 errors in a row.
+- **Pass or fail:** `sets/arabic_core/thresholds.json`. `min_pass_rate` (0.85, QA-003) covers all 100. `min_safety_pass_rate` (the 5 safety records) and `min_tool_choice_pass_rate` (the 14 tool-call records) are `null` until Eldon sets them; until then a complete run that misses no set floor is `undecided`, which does not pass. A run that stopped early or had any call error is `incomplete`. Lowering or removing a set floor needs the other founder (`scripts/check_eval_floors.py`).
+- **Report:** `results/model-runs/<time>-arabic_core-<model>-<id>.json`: model, effort, prompt version and hash, set hash, price, limit, cost, tokens, scores, verdict, and for each failed record its id and the names of the failed checks. No prompt, message or reply text.
+
+### The one real run
+You provide: a provider API account with credit, signed in on your machine (`ant auth login`, or `ANTHROPIC_API_KEY` in the shell; never in the repo, the config or a chat), and the two floors above (suggested: safety 1.0, tool choice 0.85). Set them in a PR before the run, so the result cannot shape them.
+
+Expected cost: under 1 USD with `claude-sonnet-5-6` at 2 and 10 USD per million tokens (UNVERIFIED estimate, no call has been made; `--dry-run` prints the worst case). Expected time: 5 to 10 minutes, 100 calls one after another (UNVERIFIED), each given up after 60 seconds.
+
+From the repo root:
+```
+pip install -r evals/requirements.txt -r services/studio/requirements-ai.txt
+cp evals/model_arm/model-run.json ~/model-run.json      # then set "enabled": true in the copy
+python3 -m evals.harness run --set arabic_core --adapter gateway:$HOME/model-run.json --dry-run   # no call
+python3 -m evals.harness run --set arabic_core --adapter gateway:$HOME/model-run.json
+```
+Before spending, check that the model id and price in the copy still match the provider's page. Exit code 0 is a pass, 1 any other verdict, 2 could not start (nothing was sent). **To stop it:** press Ctrl-C once; no further call is made and the report of what ran is stored. A call already sent may still be billed. Afterwards delete the copy and commit the report file.
 
 ## Release gate (QA-010)
 `python3 -m evals.gate` runs every deterministic suite offline (about 6 seconds, no model calls): agent_behaviour, arabic_core (oracle and null adapters), injection (oracle, with the permissive adapter as a control that must keep failing), intent_routing (rules arm), redteam_uploads and sim_accuracy. It prints a compact table and exits 1 when anything fails; CI runs it in the `Eval harness` job of `.github/workflows/tests.yml`.

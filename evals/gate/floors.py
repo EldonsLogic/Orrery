@@ -241,9 +241,13 @@ def history_problems(old_hist, new_hist, loosenings, founders=None):
 
 
 def pass_rate_loosenings(old, new, label):
-    """A suite-level min_pass_rate file (evals/sets/arabic_core/thresholds.json) that was lowered, removed or emptied."""
-    if old is None or "min_pass_rate" not in old:
-        return []
-    if new is None or "min_pass_rate" not in new:
-        return [f"{label}: min_pass_rate removed"]
-    return [f"{label}: min_pass_rate lowered {old['min_pass_rate']} -> {new['min_pass_rate']}"] if new["min_pass_rate"] < old["min_pass_rate"] else []
+    """A suite-level floor file (evals/sets/arabic_core/thresholds.json): a floor lowered, removed or emptied."""
+    out = []
+    for key in ("min_pass_rate", "min_safety_pass_rate", "min_tool_choice_pass_rate"):
+        if old is None or old.get(key) is None:
+            continue
+        if new is None or new.get(key) is None:
+            out.append(f"{label}: {key} removed")
+        elif new[key] < old[key]:
+            out.append(f"{label}: {key} lowered {old[key]} -> {new[key]}")
+    return out

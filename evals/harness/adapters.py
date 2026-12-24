@@ -1,9 +1,8 @@
 """Adapter protocol and offline test adapters.
 
-A real model adapter (`ModelPortAdapter` below takes an injected gateway port; the wiring is not
-built) MUST call the model only through our gateway, and MUST read endpoint and credentials from
-the environment, never from the repo. No provider SDK lives in this package. Register it in
-ADAPTERS under a new name.
+A real model adapter MUST call the model only through our gateway, and MUST read endpoint and credentials from
+the environment, never from the repo. No provider SDK lives in this package. The one built is
+`gateway:<config file>` (evals/model_arm): `ModelPortAdapter` below over the metered router, off by default.
 """
 import json
 from dataclasses import dataclass, field
@@ -129,6 +128,12 @@ ADAPTERS = {a.name: a for a in (EchoExpectedAdapter(), NullAdapter())}
 def get_adapter(name: str):
     if name.startswith("replay:"):
         return ReplayAdapter(name[len("replay:"):])
+    if name.startswith("gateway:"):
+        from evals.model_arm import provider, run  # loads the gateway only when a model run is asked for
+        config = run.load_config(name[len("gateway:"):])
+        if config["enabled"] is not True:  # before any sign-in
+            raise run.ModelRunError("The model run is off. Set `enabled` to true in your copy of the config.")
+        return run.GatewayAdapter(config, provider.connect(config))
     if name not in ADAPTERS:
         raise KeyError(f"unknown adapter '{name}'; available: {', '.join(sorted(ADAPTERS))}")
     return ADAPTERS[name]

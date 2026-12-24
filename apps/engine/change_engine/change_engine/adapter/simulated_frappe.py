@@ -14,6 +14,8 @@ import copy
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
 
@@ -244,7 +246,22 @@ class SimulatedSiteDB:
         self.auth_table: dict[str, str] = {}
         self.email_queue: list[dict[str, Any]] = []
         self.cleared_caches: list[str] = []
+        self._ticks = 0
+        self.db_utc_offset_seconds = 0  # the database session's time zone offset (`NOW()` minus `UTC_TIMESTAMP()`)
         self._init_core_tables()
+
+    def now(self) -> datetime:
+        """The database's `NOW(6)`: one clock in UTC, strictly increasing, one second a reading, shown in the database
+        session's time zone (`db_utc_offset_seconds`). BPL-033 fix round 1."""
+        self._ticks += 1
+        return datetime(2026, 1, 1) + timedelta(seconds=self._ticks + int(self.db_utc_offset_seconds or 0))
+
+    def site_now(self) -> datetime:
+        """The engine's own clock for `creation`: the same reading shown in the site's time zone (System Settings), as
+        the engine stamps it, with microseconds (DATETIME(6), fix round 2)."""
+        utc = self.now() - timedelta(seconds=int(self.db_utc_offset_seconds or 0)) + timedelta(microseconds=self._ticks)
+        zone = ZoneInfo(self.singles["System Settings"].get("time_zone") or "UTC")
+        return utc.replace(tzinfo=timezone.utc).astimezone(zone).replace(tzinfo=None)
 
     def _init_core_tables(self) -> None:
         for dt, spec in self.doctype_meta.items():
@@ -322,7 +339,15 @@ class SimulatedSiteDB:
         self.rows.setdefault(tbl, {})
         self.table_columns.setdefault(tbl, _std_columns())
 
+        if dt in ("Report", "Workflow") and not doc.get("modified"):
+            # BPL-033 slice 3 fix round 2 (Eldon's change 1): the engine's `as_dict` holds `creation` and `modified` as
+            # datetimes (DATETIME(6)). Stamped once, at insert (a saved row carries its own), so tests that compare whole
+            # rows stay equal; the engine moves `modified` on every save.
+            doc["modified"] = self.site_now()
+            doc.setdefault("creation", doc["modified"])
         if dt == "Custom Field":
+            prev = self.rows[tbl].get(name)
+            doc["creation"] = prev.get("creation") if prev is not None else self.site_now()
             target_dt = doc["dt"]
             target_tbl = f"tab{target_dt}"
             fname = doc["fieldname"]
@@ -334,6 +359,7 @@ class SimulatedSiteDB:
                 self.ddl_statements.append(stmt)
                 self.table_columns[target_tbl].append(SimulatedColumnDesc(fname, sql_t))
         elif dt == "DocType":
+            self._check_defaults([SimpleNamespace(**f) for f in doc.get("fields") or []])  # fix round 3 (N1): before any write
             target_dt = name
             target_tbl = f"tab{target_dt}"
             fields = doc.get("fields") or []
@@ -359,8 +385,48 @@ class SimulatedSiteDB:
             doc.setdefault("enabled", 1)
             doc.setdefault("roles", [])
 
+        if dt in ("Custom Field", "Property Setter"):
+            self._check_illegal_default(tbl, name, doc)
         self.rows[tbl][name] = doc
         return doc
+
+    def _check_illegal_default(self, tbl: str, name: str, doc: dict[str, Any]) -> None:
+        """BPL-033 fix round 2: the engine's own default check (`check_illegal_default`, frappe v15.131.0
+        core/doctype/doctype/doctype.py:1370-1391), run as the engine runs it when a Custom Field is inserted or a Property
+        Setter is saved (`validate_fields_for_doctype`): on every field of the type as it would read afterwards (fix round
+        3, N1: the engine checks the whole type, doctype.py:1235-1250, 1734). A refused save raises and stores nothing; a
+        Check default the engine cannot read (`"True"`) passes and reads as 0, as `cint` reads it."""
+        prev = self.rows[tbl].get(name)
+        self.rows[tbl][name] = doc
+        try:
+            fields = SimulatedMeta(self, doc["dt"] if tbl == "tabCustom Field" else doc["doc_type"]).fields
+        finally:
+            if prev is None:
+                del self.rows[tbl][name]
+            else:
+                self.rows[tbl][name] = prev
+        self._check_defaults(fields)
+
+    @staticmethod
+    def _check_defaults(fields: list[Any]) -> None:
+        """The engine's rule on each field; a DocType insert runs it on the fields it carries (fix round 3, N1)."""
+        for field in fields:
+            fieldtype, default, options = (getattr(field, k, None) for k in ("fieldtype", "default", "options"))
+            if fieldtype == "Check" and engine_cint(default or "0") not in (0, 1):
+                raise ValueError("Default for 'Check' type of field must be either '0' or '1'")
+            if fieldtype == "Select" and default:
+                if not options:
+                    raise ValueError("Options must be set before setting the default value.")
+                if default not in str(options).split("\n"):
+                    raise ValueError("Default value must be in the list of options.")
+
+
+def engine_cint(value: Any) -> int:
+    """The engine's `cint`: an integer, or 0 for anything it cannot read as one (`"True"` reads as 0)."""
+    try:
+        return int(float(value))
+    except Exception:  # noqa: BLE001 - as the engine's `cint` (frappe v15.131.0 utils/data.py): "inf" reads as 0 too
+        return 0
 
 
 class SimulatedFrappeDB:
@@ -373,7 +439,8 @@ class SimulatedFrappeDB:
     def _site(self) -> SimulatedSiteDB:
         return self._rt.current_site_db()
 
-    def table_exists(self, doctype: str) -> bool:
+    def table_exists(self, doctype: str, cached: bool = True) -> bool:
+        # `cached`: the engine reads past its table cache when False; one session here, no cache to skip
         tbl = doctype if doctype.startswith("tab") else f"tab{doctype}"
         return tbl in self._site.table_columns
 
@@ -394,8 +461,9 @@ class SimulatedFrappeDB:
             return None
         return name_or_filters if name_or_filters in rows else None
 
-    def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False) -> Any:
-        site = self._site
+    def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False,
+                  for_update: bool = False) -> Any:
+        site = self._site  # `for_update`: the engine's locking read; one session here, nothing to lock
         if doctype in site.singles:
             rec = site.singles[doctype]
             if isinstance(fieldname, list):
@@ -519,7 +587,8 @@ class SimulatedFrappeDB:
         if "FROM `TABDOCFIELD`" in q_upper:  # BPL-048: one row per field a type's own definition declares
             parent, fn = p[0], p[1]
             fields = site.doctype_meta.get(parent, {}).get("fields", [])
-            return [(f["fieldname"],) for f in fields if f.get("fieldname") == fn]
+            col = re.match(r"SELECT `(\w+)` FROM", query)  # BPL-033 fix round 1: one column of the row, as declared
+            return [((f.get(col.group(1)) if col else f["fieldname"]),) for f in fields if f.get("fieldname") == fn]
 
         if q_upper.startswith("DELETE FROM `TABPROPERTY SETTER`"):
             rows = site.rows["tabProperty Setter"]
@@ -562,7 +631,9 @@ class SimulatedFrappeDB:
                     "ddl_plan_statements": p[8],
                     "status": p[9],
                     "outcome_json": None,
+                    "created_at": site.now() if "NOW(6)" in q_upper else None,
                 }
+                rec["updated_at"] = rec["created_at"]
                 tbl[dep_id] = rec
                 return ()
             if q_upper.startswith("UPDATE"):
@@ -570,7 +641,21 @@ class SimulatedFrappeDB:
                 if dep_id in tbl:
                     tbl[dep_id]["status"] = status
                     tbl[dep_id]["outcome_json"] = outcome_json
+                    if "UPDATED_AT = NOW(6)" in q_upper:
+                        tbl[dep_id]["updated_at"] = site.now()
                 return ()
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON") and "FIELDNAME = %S" not in q_upper:
+                # BPL-033 slice 4: the rows `_report_ours` reads (a site and a type)
+                *site_ids, dt = p
+                cols = ("deployment_id", "status", "outcome_json", "site_id")
+                return [tuple(r.get(c) for c in cols) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("doctype") == dt]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON"):
+                # BPL-033 fix round 2: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
+                *site_ids, dt, fn = p
+                cols = ("deployment_id", "status", "outcome_json", "site_id", "doctype", "fieldname")
+                return [tuple(r.get(c) for c in cols) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("doctype") == dt and r.get("fieldname") == fn]
             if "SELECT COUNT(*)" in q_upper:
                 if "IN ('RECOVERY_REQUIRED', 'PREPARED')" in q_upper:
                     cnt = sum(1 for r in tbl.values() if r.get("status") in ("RECOVERY_REQUIRED", "PREPARED"))

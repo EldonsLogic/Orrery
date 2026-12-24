@@ -9,7 +9,7 @@ import re
 import unicodedata
 from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 
-from .errors import ImportFailure
+from .errors import NAME_ROUTE_MESSAGES, ImportFailure
 from .upstream import MAX_PREVALIDATION_ROWS, check_report as _check_report, verify_upstream as _verify_upstream
 
 MASTER_FIELDS = {
@@ -90,6 +90,18 @@ def twin(entity, *rows, existing=False):
     raise ImportFailure("IMP-DUPLICATE", duplicate=where)
 
 
+def at(exc, where):
+    """Eldon D4: add where a refusal sits (list, 1-based row, schema field; never a value) unless it says so already."""
+    if exc.duplicate is not None or (exc.where is not None and "list" in exc.where):
+        return exc
+    return ImportFailure(exc.code, where={**where, **(exc.where or {})}, report_counts=exc.report_counts)
+
+
+def invisible(code):
+    """Eldon D13: the cell holds a sign that does not show (hidden mark, format or control sign, blank symbol)."""
+    raise ImportFailure(code, where={"invisible": True})
+
+
 def canonical(value) -> str:
     """Stable JSON; Decimal values remain exact strings, never floats."""
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
@@ -147,6 +159,8 @@ def text(value, *, name_field: bool = False):
     if not isinstance(value, str) or not value or not value.strip():
         fail()
     if not any(not c.isspace() and c not in ARABIC_FORMAT_MARKS for c in value):
+        if any(c in ARABIC_FORMAT_MARKS for c in value):
+            invisible("IMP-SCHEMA")  # a cell that holds only a hidden mark, e.g. a pasted blank right-to-left cell
         fail()
     if len(value) > 1024:
         fail("IMP-LIMIT")
@@ -157,11 +171,16 @@ def text(value, *, name_field: bool = False):
         fail("IMP-FORMULA")
     for ch in value:
         if ch in ARABIC_FORMAT_MARKS:
-            fail("IMP-SCHEMA")
+            invisible("IMP-SCHEMA")
         elif ch in ("\t", "\n", "\r"):
             fail("IMP-SCHEMA")
-        elif unicodedata.category(ch) in {"Cf", "Cc"}:
-            fail("IMP-FORMULA")
+        elif unicodedata.category(ch) == "Cc" or (
+                unicodedata.category(ch) == "Cf" and (ch in BLANK_RENDERING or _is_default_ignorable(ch))):
+            invisible("IMP-FORMULA")  # a control sign, or a format sign that does not show
+        elif unicodedata.category(ch) == "Cf":
+            fail("IMP-FORMULA")  # Eldon 29: a visible format sign (the Arabic number sign) is not called invisible
+    if any(ch in BLANK_RENDERING or (ch not in ARABIC_FORMAT_MARKS and _is_default_ignorable(ch)) for ch in value):
+        invisible("IMP-SCHEMA")
     if (value != value.strip()
             or any((ch.isspace() and ch != " ")
                    or ch in BLANK_RENDERING
@@ -261,6 +280,20 @@ def _resolve_master(target, value, incoming, lookup, references):
     return candidates[0]
 
 
+def master_twins(rows, lookup=None):
+    """Q-556 twins among one batch's masters, and against stored masters when lookup is given (no writes)."""
+    for entity in MASTER_FIELDS:
+        first_row = {}
+        for idx, row in enumerate(rows.get(entity, []), 1):
+            key = business_key(entity, row)
+            if key in first_row:
+                twin(entity, first_row[key], idx)
+            first_row[key] = idx
+            before = lookup(entity, key) if lookup else None
+            if before is not None and before.get(_key_field(entity, row)) != row[_key_field(entity, row)]:
+                twin(entity, idx, existing=True)
+
+
 def master_context(rows, row_clears, lookup):
     """Resolve tenant/company masters, merge updates, reject duplicates, and capture audit state.
 
@@ -268,7 +301,7 @@ def master_context(rows, row_clears, lookup):
     classifications come from masters, never detail labels.
     """
     incoming = {entity: {} for entity in MASTER_FIELDS}
-    changes = []
+    changes, change_rows = [], []
     master_update_fields = []
     for entity in MASTER_FIELDS:
         first_row = {}
@@ -297,18 +330,22 @@ def master_context(rows, row_clears, lookup):
                 after = dict(row)
             incoming[entity][key] = after
             changes.append({"entity": entity, "key": key, "before": before, "after": after})
-    for change in changes:
+            change_rows.append(idx)
+    for change, idx in zip(changes, change_rows):
         if (change["entity"] == "Account" and change["before"] is not None
                 and change["before"].get("account_type") != change["after"].get("account_type")):
-            fail("IMP-REFERENCE")
+            raise ImportFailure("IMP-REFERENCE", where={"list": "Account", "rows": [idx], "field": "account_type"})
     references = {}
     tb_controls = {kind: [] for kind in ("Receivable", "Payable", "Stock")}
     tb_seen = {}
     tb_account_keys = []
     for idx, row in enumerate(rows.get("TrialBalance", []), 1):
-        master = _resolve_master("Account", row["account"], incoming, lookup, references)
+        try:
+            master = _resolve_master("Account", row["account"], incoming, lookup, references)
+        except ImportFailure as exc:
+            raise at(exc, {"list": "TrialBalance", "rows": [idx], "field": "account"}) from None
         if master.get("account_type") != row["account_type"]:
-            fail("IMP-REFERENCE")
+            raise ImportFailure("IMP-REFERENCE", where={"list": "TrialBalance", "rows": [idx], "field": "account_type"})
         acct_key = business_key("Account", master)
         if acct_key in tb_seen:
             twin("TrialBalance", tb_seen[acct_key], idx)
@@ -325,12 +362,18 @@ def master_context(rows, row_clears, lookup):
         for idx, row in enumerate(rows.get(entity, []), 1):
             resolved_keys = []
             for field, target in fields:
-                master = _resolve_master(target, row[field], incoming, lookup, references)
+                try:
+                    master = _resolve_master(target, row[field], incoming, lookup, references)
+                except ImportFailure as exc:
+                    raise at(exc, {"list": entity, "rows": [idx], "field": field}) from None
                 resolved_keys.append(business_key(target, master))
             if "account" in row:
-                acct_master = _resolve_master("Account", row["account"], incoming, lookup, references)
-                if acct_master.get("account_type") != control_type:
-                    fail("IMP-REFERENCE")
+                try:
+                    acct_master = _resolve_master("Account", row["account"], incoming, lookup, references)
+                    if acct_master.get("account_type") != control_type:
+                        fail("IMP-REFERENCE")
+                except ImportFailure as exc:
+                    raise at(exc, {"list": entity, "rows": [idx], "field": "account"}) from None
                 acct_key = business_key("Account", acct_master)
             elif len(tb_controls[control_type]) == 1:
                 acct_key, acct_master = tb_controls[control_type][0]
@@ -343,6 +386,40 @@ def master_context(rows, row_clears, lookup):
             seen[resolved_key] = idx
             detail_accounts[entity].append(acct_key)
     return changes, references, master_update_fields, tb_account_keys, detail_accounts
+
+
+def name_routes(rows):
+    """Eldon #941 Low 3: lines that name a master by a name that a master with a code in the same batch carries too.
+
+    Such a line goes to the master without a code (the name is its key; the other one is keyed by its code), and the
+    preview says so with list, row and field, never the name. Masters stored earlier are not compared here.
+    """
+    notes = []
+    for entity, links in OPENING_LINKS.items():
+        for field, target in links + ((("account", "Account"),) if entity in CONTROL_TYPES else ()):
+            code_field, name_field = (KEYS[target] + (None,))[:2]
+            if name_field is None:
+                continue
+            masters = rows.get(target, [])
+            coded = {_spelling(name_field, m[name_field]) for m in masters if m.get(code_field) and m.get(name_field)}
+            plain = {_spelling(name_field, m[name_field]) for m in masters if not m.get(code_field) and m.get(name_field)}
+            for idx, row in enumerate(rows.get(entity, []), 1):
+                value = row.get(field)
+                if isinstance(value, str) and _spelling(name_field, value) in coded & plain:
+                    notes.append({"list": entity, "rows": [idx], "field": field})
+    return notes
+
+
+def _route_notes(notes, offsets=None):
+    """The preview's notes, in both languages; in a claim in parts, rows are given per part."""
+    en, ar = NAME_ROUTE_MESSAGES
+    shown = []
+    for where in notes:
+        if offsets is not None:
+            where = _part_pointer(ImportFailure("IMP-REFERENCE", where=where), offsets).where
+        shown.append({"note": "by_name", "messages": {"en": en, "ar": ar}, "ar_review": "unreviewed_arabic",
+                      "where": where})
+    return shown
 
 
 def derived_rate(qty, amount, rate_precision, *, currency_precision):
@@ -377,10 +454,11 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts, currency_precisi
     """Verify exact TB balance and per-account control reconciliation."""
     with localcontext(Context(prec=128)):
         totals = {k: Decimal(0) for k in ("debit", "credit", "ar", "ap", "stock")}
-        tb_controls = {"ar": {}, "ap": {}, "stock": {}}
-        for row, acct_key in zip(rows.get("TrialBalance", []), tb_account_keys):
+        tb_controls, tb_rows = {"ar": {}, "ap": {}, "stock": {}}, {}
+        for idx, (row, acct_key) in enumerate(zip(rows.get("TrialBalance", []), tb_account_keys), 1):
+            tb_rows[acct_key] = idx
             if row["debit"] and row["credit"]:
-                fail()
+                raise ImportFailure("IMP-SCHEMA", where={"list": "TrialBalance", "rows": [idx], "field": "credit"})
             totals["debit"] += row["debit"]
             totals["credit"] += row["credit"]
             control = {"Receivable": "ar", "Payable": "ap", "Stock": "stock"}.get(row["account_type"])
@@ -388,19 +466,19 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts, currency_precisi
                 expected = (row["credit"] - row["debit"]) if control == "ap" else (row["debit"] - row["credit"])
                 tb_controls[control][acct_key] = (expected, bool(row["debit"] or row["credit"]))
         if totals["debit"] != totals["credit"]:
-            fail("IMP-BALANCE")
+            raise ImportFailure("IMP-BALANCE", where={"list": "TrialBalance"})  # the whole list, no one row
         reconciliations = {}
         for control, entity in (("ar", "AR"), ("ap", "AP"), ("stock", "Stock")):
             controls_for_type = tb_controls[control]
             detail_totals, detail_counts = {}, {}
             for idx, (row, acct_key) in enumerate(zip(rows.get(entity, []), detail_accounts[entity]), 1):
                 if acct_key is None or acct_key not in controls_for_type:
-                    fail("IMP-RECONCILE")
+                    raise ImportFailure("IMP-RECONCILE", where={"list": entity, "rows": [idx], "field": "account"})
                 if entity == "Stock":
                     try:  # a check only: the price is never stored or hashed here
                         derived_rate(row["qty"], row["amount"], RATE_PRECISION, currency_precision=currency_precision)
-                    except ImportFailure as exc:
-                        raise ImportFailure(exc.code, where={"list": "Stock", "rows": [idx]}) from None
+                    except ImportFailure as exc:  # field qty: the stock price sentence (Eldon 33)
+                        raise ImportFailure(exc.code, where={"list": "Stock", "rows": [idx], "field": "qty"}) from None
                 val = row["amount"]  # Q-551: the stated line value is authoritative, never qty * rate
                 totals[control] += val
                 detail_totals[acct_key] = detail_totals.get(acct_key, Decimal(0)) + val
@@ -408,10 +486,13 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts, currency_precisi
             for acct_key, (expected, is_nonzero) in controls_for_type.items():
                 has_details = detail_counts.get(acct_key, 0) > 0
                 acct_total = detail_totals.get(acct_key, Decimal(0))
+                # The control line of the trial balance that its details do not add up to.
+                where = {"list": "TrialBalance", "rows": [tb_rows[acct_key]],
+                         "field": "credit" if control == "ap" else "debit"}
                 if is_nonzero and (not has_details or acct_total == 0 or acct_total != expected):
-                    fail("IMP-RECONCILE")
+                    raise ImportFailure("IMP-RECONCILE", where=where)
                 if not is_nonzero and has_details and acct_total != expected:
-                    fail("IMP-RECONCILE")
+                    raise ImportFailure("IMP-RECONCILE", where=where)
             reconciliations[control] = True if controls_for_type else None
         return totals, reconciliations
 
@@ -432,6 +513,48 @@ def part_rows(source):
     return sum(len(dataset_rows(d)) for d in source["datasets"].values())
 
 
+def _parse_row(entity, raw, fields, allowed, meta, precision, row_clears):
+    """One row of one list; a refusal carries the schema field it is about (Eldon D4)."""
+    if not isinstance(raw, dict) or not raw or raw.keys() - allowed:
+        fail()
+    field = None
+    try:
+        if entity in MASTER_FIELDS:
+            clears, row = set(), {}
+            for field, v in raw.items():
+                if v in ("", None):
+                    if field in KEYS[entity] or field == "account_type":
+                        fail()
+                    clears.add(field)
+                else:
+                    row[field] = text(v, name_field=field in NAME_TEXT_FIELDS)
+            field = None
+            if not row:
+                fail()
+            business_key(entity, row)  # a row with no key field fails here, as before
+        else:
+            numeric = {"debit", "credit", "amount", "qty"}
+            row = {}
+            for field, v in raw.items():
+                row[field] = (number(v, positive=field == "qty", currency_precision=None if field == "qty" else precision)
+                              if field in numeric else text(v))
+            field = min(fields - row.keys(), default=None)
+            if field is not None:
+                fail()
+            for field in ("currency", "posting_date"):
+                if row.get(field, meta[field]) != meta[field]:
+                    fail()
+                row[field] = meta[field]
+        field = "account_type"
+        if "account_type" in row and row["account_type"] not in ACCOUNT_TYPES:
+            fail()
+    except ImportFailure as exc:
+        raise at(exc, {"field": field} if field is not None else {}) from None
+    if entity in MASTER_FIELDS:
+        row_clears[entity].append(clears)
+    return row
+
+
 def _parse(source, max_rows, currency_lookup, *, part=False):
     """Phase A: shape, context, text and exact numbers of one batch or one part. No master reads."""
     bounded(source)
@@ -439,21 +562,29 @@ def _parse(source, max_rows, currency_lookup, *, part=False):
     optional = {"currency_precision"} | ({"part"} if part else set())
     if not isinstance(source, dict) or required - source.keys() or source.keys() - required - optional:
         fail()
-    meta = {key: text(source[key]) for key in ("tenant_id", "company", "batch_id", "posting_date", "currency")}
+    meta, key = {}, None
     try:
-        if dt.date.fromisoformat(meta["posting_date"]).isoformat() != meta["posting_date"]:
+        for key in ("tenant_id", "company", "batch_id", "posting_date", "currency"):
+            meta[key] = text(source[key])
+        key = "posting_date"
+        try:
+            if dt.date.fromisoformat(meta["posting_date"]).isoformat() != meta["posting_date"]:
+                fail()
+        except ValueError:
             fail()
-    except ValueError:
-        fail()
-    if meta["currency"] not in CURRENCIES:
-        fail()
-    functional_currency = currency_lookup(meta["tenant_id"], meta["company"])
-    if not isinstance(functional_currency, str) or functional_currency not in CURRENCIES or meta["currency"] != functional_currency:
-        fail("IMP-CURRENCY")
-    precision = CURRENCY_MINOR_UNITS[meta["currency"]]
-    supplied_precision = source.get("currency_precision", precision)
-    if type(supplied_precision) is not int or supplied_precision != precision:
-        fail()
+        key = "currency"
+        if meta["currency"] not in CURRENCIES:
+            fail()
+        functional_currency = currency_lookup(meta["tenant_id"], meta["company"])
+        if not isinstance(functional_currency, str) or functional_currency not in CURRENCIES or meta["currency"] != functional_currency:
+            fail("IMP-CURRENCY")
+        precision = CURRENCY_MINOR_UNITS[meta["currency"]]
+        key = "currency_precision"
+        supplied_precision = source.get("currency_precision", precision)
+        if type(supplied_precision) is not int or supplied_precision != precision:
+            fail()
+    except ImportFailure as exc:
+        raise at(exc, {"field": key}) from None
     meta["currency_precision"] = precision
     datasets = source["datasets"]
     if not isinstance(datasets, dict) or not datasets or set(datasets) - MASTER_FIELDS.keys() - OPENING_FIELDS.keys():
@@ -462,39 +593,15 @@ def _parse(source, max_rows, currency_lookup, *, part=False):
     for entity, dataset in sorted(datasets.items()):
         dataset = dataset_rows(dataset)
         if len(raw_rows) + len(dataset) > max_rows:
-            fail("IMP-LIMIT")
+            raise ImportFailure("IMP-LIMIT", where={"list": entity})
         rows[entity], submitted_rows[entity], row_clears[entity], counts[entity] = [], [], [], len(dataset)
-        for raw in dataset:
+        for idx, raw in enumerate(dataset, 1):
             fields = MASTER_FIELDS.get(entity, OPENING_FIELDS.get(entity))
             allowed = fields if entity in MASTER_FIELDS else fields | {"currency", "posting_date"} | OPTIONAL_OPENING_FIELDS.get(entity, set())
-            if not isinstance(raw, dict) or not raw or raw.keys() - allowed:
-                fail()
-            if entity in MASTER_FIELDS:
-                clears = set()
-                row = {}
-                for k, v in raw.items():
-                    if v in ("", None):
-                        if k in KEYS[entity] or k == "account_type":
-                            fail()
-                        clears.add(k)
-                    else:
-                        row[k] = text(v, name_field=k in NAME_TEXT_FIELDS)
-                if not row:
-                    fail()
-                business_key(entity, row)  # a row with no key field fails here, as before
-                row_clears[entity].append(clears)
-            else:
-                numeric = {"debit", "credit", "amount", "qty"}
-                row = {k: number(v, positive=k == "qty", currency_precision=None if k == "qty" else precision)
-                       if k in numeric else text(v) for k, v in raw.items()}
-                if fields - row.keys():
-                    fail()
-                for key in ("currency", "posting_date"):
-                    if row.get(key, meta[key]) != meta[key]:
-                        fail()
-                    row[key] = meta[key]
-            if "account_type" in row and row["account_type"] not in ACCOUNT_TYPES:
-                fail()
+            try:  # only a field of the schema is ever named, never a key the caller sent
+                row = _parse_row(entity, raw, fields, allowed, meta, precision, row_clears)
+            except ImportFailure as exc:
+                raise at(exc, {"list": entity, "rows": [idx]}) from None
             rows[entity].append(row)
             submitted_rows[entity].append(dict(row))
             raw_rows.append(raw)
@@ -507,15 +614,17 @@ def _upstream(source, datasets, raw_rows, meta):
     """Phase C: the supplied DSC-019 report and the server rerun, within the per-entity limits."""
     report = check_report(source["prevalidation"], raw_rows, allow_name_groups=True)
     detected_groups = verify_upstream(datasets, meta)
+    # The supplied report is held to DSC-019's own groups only, as before Eldon 38: same_name is server-side.
+    dsc019_groups = [g for g in detected_groups if g["rule"] != "same_name"]
     upstream_names = {
-        kind: {n for g in detected_groups if g["kind"] == kind for n in g["members"]}
+        kind: {n for g in dsc019_groups if g["kind"] == kind for n in g["members"]}
         for kind in ("party", "item")
     }
     for kind in ("party", "item"):
         for grp in report["name_groups"][kind]:
             if {m["name"] for m in grp["members"]} - upstream_names[kind]:
                 fail("IMP-REPORT")
-    if report["findings"] and not detected_groups:
+    if report["findings"] and not dsc019_groups:
         fail("IMP-REPORT")
     return report, detected_groups
 
@@ -565,8 +674,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                         "findings": len(detected_groups),
                         "duplicate_groups": len(detected_groups),
                     },
-                    name_groups=[{"id": g["id"], "entity": g["entity"], "rule": g["rule"], "members": g["members"]}
-                                 for g in detected_groups],
+                    name_groups=_shown_groups(detected_groups, rows),  # list, field and rows, never the names
                     plan_hash=pending_hash,
                 )
         plan["owner_confirmed_distinct"] = confirmed_ids
@@ -582,7 +690,8 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                   "reconciliations": reconciliations, "plan_hash": digest,
                   "owner_confirmed_distinct": confirmed_ids,
                   "master_updates": len(master_update_fields),
-                  "master_update_fields": master_update_fields}
+                  "master_update_fields": master_update_fields,
+                  **({"notes": _route_notes(routes)} if (routes := name_routes(rows)) else {})}
 
 
 # Q-550 (a): one opening claim in several parts. A part is a batch with `part: {"number": n, "of": N}`.
@@ -599,24 +708,65 @@ def part_header(source):
     return header["number"], header["of"]
 
 
-def stage_part(source, max_rows, currency_lookup):
+NAME_FIELDS = {"Customer": "customer_name", "Supplier": "supplier_name", "Item": "item_name"}
+
+
+def _shown_groups(detected_groups, rows):
+    """Near-duplicate groups as the owner sees them: list, name field and rows, never the names (Eldon D4)."""
+    shown = []
+    for group in detected_groups:
+        field = NAME_FIELDS[group["entity"]]
+        entity_rows = rows.get(group["entity"], [])
+        found = [[i for i, row in enumerate(entity_rows, 1) if row.get(field) == name] for name in group["members"]]
+        if not all(found):
+            fail("IMP-REPORT")  # a name the rerun reports that no row holds: fail closed
+        shown.append({"id": group["id"], "list": group["entity"], "field": field,
+                      "rows": sorted(i for rows_of in found for i in rows_of)})
+    return sorted(shown, key=lambda g: g["id"])
+
+
+def stage_part(source, max_rows, currency_lookup, lookup=None):
     """Prevalidate one part on its own (phases A and C, per-entity limits as today) and fingerprint it.
 
-    References, twins across parts and reconciliation wait for the overall check. A part whose
-    rerun finds near-duplicate name groups is refused here: owner confirmation of a part is not built.
+    References, twins across parts and reconciliation wait for the overall check. Twin keys
+    (Q-556: the same code, or the same name when there is no code) inside the part, and against stored masters when lookup is given, are refused here,
+    before any near-duplicate group is shown, so they can never be confirmed. Near-duplicate
+    groups are returned for the owner's confirmation; the fingerprint does not depend on it.
     """
-    number, of = part_header(source)
-    meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup, part=True)
-    report, detected_groups = _upstream(source, datasets, raw_rows, meta)
-    if detected_groups:
-        raise ImportFailure("IMP-REPORT", report_counts={
-            "quarantined": 0, "owner_review": sum(len(g["members"]) for g in detected_groups),
-            "findings": len(detected_groups), "duplicate_groups": len(detected_groups)})
+    try:
+        number, of = part_header(source)
+    except ImportFailure as exc:
+        raise at(exc, {"field": "part"}) from None  # Eldon 16: the part header is the field
+    try:
+        meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(
+            source, max_rows, currency_lookup, part=True)
+        master_twins(rows, lookup)
+        report, detected_groups = _upstream(source, datasets, raw_rows, meta)
+        groups = _shown_groups(detected_groups, rows)
+    except ImportFailure as exc:
+        where = exc.duplicate if exc.duplicate is not None else exc.where
+        if where is None or "rows" not in where:
+            raise
+        where = {**where, "parts": [number] * len(where["rows"])}
+        if exc.duplicate is not None:
+            raise ImportFailure("IMP-DUPLICATE", duplicate=where) from None
+        raise ImportFailure(exc.code, where=where) from None
     material = {**meta, "part": {"number": number, "of": of}, "datasets": submitted_rows,
                 "prevalidation": report, "version": 3}
     digest = hashlib.sha256(canonical(material).encode("utf-8")).hexdigest()
-    return {"meta": meta, "number": number, "of": of, "digest": digest,
+    return {"meta": meta, "number": number, "of": of, "digest": digest, "groups": groups,
+            "report_counts": {"quarantined": 0, "owner_review": sum(len(g["members"]) for g in detected_groups),
+                              "findings": len(detected_groups), "duplicate_groups": len(detected_groups)},
             "rows": rows, "clears": row_clears, "counts": counts}
+
+
+def confirmed_groups(staged, confirmation):
+    """The owner's confirmation of a part must name exactly its near-duplicate groups (IMP-REPORT otherwise)."""
+    expected = [g["id"] for g in staged["groups"]]
+    given = sorted(confirmation["groups"]) if confirmation else []
+    if given != expected:
+        raise ImportFailure("IMP-REPORT", report_counts=staged["report_counts"], where={"parts": [staged["number"]]})
+    return given
 
 
 def _part_pointer(exc, offsets):
@@ -632,20 +782,26 @@ def _part_pointer(exc, offsets):
     return ImportFailure(exc.code, where=where)
 
 
-def prepare_parts(parts, max_rows, lookup, currency_lookup):
+def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=None):
     """Overall check of a complete claim: every part again, then one check over all rows together.
 
     `parts` holds the stored part sources in part order. Each part's fingerprint is recomputed
     here from its content, never read from storage. The merged rows then go through the same
     twin, reference, balance and reconciliation checks as a one-part batch, and one plan hash
-    covers every row and every part fingerprint.
+    covers every row and every part fingerprint. `confirmations` holds, per part, the stored
+    owner confirmation of its near-duplicate names ({"groups", "confirmed_by"}) or None; it must
+    name exactly the groups found again here, and it goes into the plan hash.
     """
-    merged, clears, counts, offsets, digests, meta0 = {}, {}, {}, {}, [], None
+    merged, clears, counts, offsets, digests, meta0, confirmed = {}, {}, {}, {}, [], None, []
     for position, source in enumerate(parts, 1):
         staged = stage_part(source, max_rows, currency_lookup)
         meta0 = meta0 or staged["meta"]
         if staged["meta"] != meta0 or staged["number"] != position or staged["of"] != len(parts):
             fail("IMP-CONFLICT")
+        confirmation = (confirmations or [None] * len(parts))[position - 1]
+        ids = confirmed_groups(staged, confirmation)
+        if ids:
+            confirmed.append({"part": position, "groups": ids, "confirmed_by": confirmation["confirmed_by"]})
         digests.append(staged["digest"])
         for entity, entity_rows in staged["rows"].items():
             offsets.setdefault(entity, []).append((position, len(merged.get(entity, []))))
@@ -660,17 +816,21 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup):
         changes, references, master_update_fields, tb_keys, detail_accounts = master_context(merged, clears, lookup)
         totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts, meta0["currency_precision"])
     except ImportFailure as exc:
-        if exc.duplicate is None and exc.where is None:
+        if (exc.duplicate is None and exc.where is None) or "rows" not in (exc.duplicate or exc.where):
             raise
         raise _part_pointer(exc, offsets) from None
     source_digest = hashlib.sha256(canonical({**meta0, "parts": digests, "version": 3}).encode("utf-8")).hexdigest()
     plan = {**meta0, "datasets": merged, "parts": digests, "version": 3,
             "master_changes": changes, "references": references, "source_digest": source_digest}
+    if confirmed:  # only then, so a claim without near-duplicate names keeps its hash
+        plan["part_name_confirmations"] = confirmed
     digest = hashlib.sha256(canonical(plan).encode("utf-8")).hexdigest()
     plan["pending_plan_hash"] = digest
     return plan, {"ok": True, "errors": [], "company": meta0["company"],
                   "posting_date": meta0["posting_date"], "currency": meta0["currency"],
                   "parts": len(digests), "name_check": "per_part", "counts": counts,
                   "totals": {k: format(v, "f") for k, v in totals.items()},
-                  "reconciliations": reconciliations, "plan_hash": digest, "owner_confirmed_distinct": [],
-                  "master_updates": len(master_update_fields), "master_update_fields": master_update_fields}
+                  "reconciliations": reconciliations, "plan_hash": digest,
+                  "owner_confirmed_distinct": sorted(i for c in confirmed for i in c["groups"]),
+                  "master_updates": len(master_update_fields), "master_update_fields": master_update_fields,
+                  **({"notes": _route_notes(routes, offsets)} if (routes := name_routes(merged)) else {})}

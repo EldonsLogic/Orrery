@@ -2,7 +2,7 @@ name: CI
 
 # Cost control (the repo may be private on a free plan; Actions minutes are billed per job):
 # this file holds only the four cheap required checks. Pushes to main are audited by main-guard.yml,
-# tests live in tests.yml and web.yml (skipped for docs-only changes), and audit.yml runs weekly.
+# tests live in tests.yml (a docs-only change selects no suite) and web.yml, and audit.yml runs weekly.
 on:
   pull_request:
 
@@ -36,10 +36,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # the commits step reads the history of the PR
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python3 scripts/scan_secrets.py
+      - name: Lines added by each commit of the PR (a secret removed again stays in the public history, INF-006)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/scan_secrets.py --commits "$BASE_SHA" "$HEAD_SHA"
 
   repo-hygiene:
     runs-on: ubuntu-latest
@@ -64,6 +70,9 @@ jobs:
         run: python3 scripts/check_licences.py
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)
         run: python3 scripts/check_export_allowlist.py
+      - name: Every dependency file is watched and audited (INF-006)
+        # Here and not only in Tests: a pull request that only adds a lockfile does not select the scripts suite.
+        run: python3 -m unittest scripts.tests.test_dependency_updates
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'

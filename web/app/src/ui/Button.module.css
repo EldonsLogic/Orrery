@@ -123,6 +123,20 @@
   background: color-mix(in srgb, var(--color-danger) 76%, var(--color-text));
 }
 
+.dangerQuiet {
+  background: transparent;
+  color: var(--color-danger);
+  border-color: currentColor;
+}
+
+.dangerQuiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+}
+
+.dangerQuiet:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+}
+
 .secondary {
   background: var(--color-surface);
   color: var(--color-text);

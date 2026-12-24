@@ -2,10 +2,12 @@
 
 Design: ADR-0053 decision 4 (Proposed), docs/architecture/model-gateway.md section 3.3, binding contract
 contracts/model-call.md section 6. A call reserves its estimated cost on every budget layer at once (all or
-none), then commits the actual cost or releases the hold. Each hold ends exactly once; an open hold past its
-TTL is released by `sweep`. A commit above the hold, or after a TTL release, is an overrun: it is committed,
-alerted, and refuses later reservations only on layers actually over their cap. On the shared platform layer
-another tenant's overrun never counts against a tenant (contract section 6.4).
+none), then commits the actual cost or releases the hold. Each hold ends exactly once. Before the provider is called the
+gateway marks the hold sent (`mark_sent`); if the mark fails, nothing is sent. Past its TTL a hold that was never sent
+ends free, and a sent one keeps counting at its estimate until a commit corrects it to the actual cost or `sweep`
+charges the estimate once (Q-923, partner 2026-12-20, option A). A commit above the hold, or after a TTL release, is
+an overrun: it is committed, alerted, and refuses later reservations only on layers actually over their cap. On the
+shared platform layer another tenant's overrun never counts against a tenant (contract section 6.4).
 
 The durable regional store is `budget_postgres.PostgresBudgetStore` (ADR-0138); `LocalBudgetStore` is in-process and
 for tests and single-process use only. `RegionalBudgetStores` picks the store for a tenant's region and fails closed.
@@ -13,10 +15,11 @@ for tests and single-process use only. `RegionalBudgetStores` picks the store fo
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections import OrderedDict
 import heapq
 import itertools
+import logging
 import secrets
 import threading
 import time
@@ -25,9 +28,15 @@ from typing import Any, Callable, Mapping
 from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError
 from .pricing import require_non_negative_int
 
+_log = logging.getLogger(__name__)
+
 
 class BudgetStoreUnavailable(GatewayMeteringError):
     """The budget store cannot be reached, has no entry for the tenant's region, or failed a write."""
+
+
+class TenantLatched(BudgetStoreUnavailable):
+    """The tenant has an unsettled charge (`UnsettledCharge`): no new reservation until it is settled."""
 
 
 class HoldNotFound(ValueError):
@@ -97,15 +106,26 @@ class BudgetStore(ABC):
                 attribution: Attribution, ttl_s: float | None) -> Hold: ...
 
     @abstractmethod
-    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
-        """Commit the actual cost once. Raises `HoldNotFound` for an unknown, ended, pruned or other tenant's hold."""
+    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
+               op_id: str | None = None) -> CommitOutcome:
+        """Commit the actual cost once. Raises `HoldNotFound` for an unknown, ended, pruned or other tenant's hold.
+        `op_id` names the operation: the caller keeps it, so a commit whose outcome is unknown can be settled later
+        with the same id (`record_unsettled`) and lands once."""
+
+    @abstractmethod
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        """Record durably that the call of this open hold is about to be sent, before the provider is called. A
+        repeat is harmless. Raises `HoldNotFound` for a hold that may not be sent (ended, past its TTL and never
+        marked, or another tenant's), and `BudgetStoreUnavailable` when the mark is not known to have landed: in
+        both cases the provider must not be called."""
 
     @abstractmethod
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
-                          tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
-        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or a late reply whose
-        TTL-released hold was pruned, `late=True`): no cap check, the whole amount is overrun over a zero hold, so
-        later reservations see it."""
+                          tokens: int, attribution: Attribution, late: bool = False,
+                          op_id: str | None = None) -> CommitOutcome:
+        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or, with `late=True`,
+        what a late reply exceeds the estimate by after its hold was charged at its TTL and pruned): no cap check, the
+        whole amount is overrun over a zero hold, so later reservations see it. `op_id` as for `commit`."""
 
     @abstractmethod
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
@@ -119,10 +139,27 @@ class BudgetStore(ABC):
         dimension has no cap."""
 
     @abstractmethod
-    def sweep(self) -> tuple[str, ...]: ...
+    def sweep(self) -> tuple[str, ...]:
+        """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once. Returns their
+        ids. Caps do not depend on it: a sent hold counts at its estimate until it is charged or committed."""
 
     @abstractmethod
     def attribution(self, tenant_id: str) -> AttributionSummary: ...
+
+    @abstractmethod
+    def record_unsettled(self, charge: "UnsettledCharge") -> None:
+        """Write down an operation that could not be finished after dispatch. From then on `reserve` refuses the
+        charge's tenant (`TenantLatched`) in every process using this store, until the charge is settled. Never
+        raises: a store that cannot take it keeps it in this process and refuses the tenant here (fail closed)."""
+
+    @abstractmethod
+    def settle_unsettled(self, tenant_id: str) -> tuple["UnsettledCharge", ...]:
+        """Replay this tenant's due operations once each, with their original ids, and return what is still due. Safe
+        to repeat and to run in several processes at once. `reserve` calls it first when the tenant is latched."""
+
+    @abstractmethod
+    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
+        """The operator wrote this charge's usage event (README). False for another tenant's or an unknown charge."""
 
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
@@ -152,7 +189,10 @@ class _HoldState:
     keys: tuple[tuple[str, ...], ...]
     policies: tuple[BudgetPolicy, ...]
     attribution: Attribution
-    state: str = "open"  # open -> committed | released (-> committed once, late), then dropped
+    # open -> committed | released (TTL, never sent) | charged (TTL, sent: estimate counted as spent); a released or
+    # charged hold can still take one late commit, then it is dropped.
+    state: str = "open"
+    sent: bool = False
 
 
 def _layer_key(tenant_id: str, layer: BudgetLayer) -> tuple[str, ...]:
@@ -170,10 +210,10 @@ def _add(bucket: dict[str, list[int]], key: str | None, cost: int, tokens: int) 
 class LocalBudgetStore(BudgetStore):
     """Thread-safe in-process store. Holds and counters die with the process: not a durable store.
 
-    A hold released by the TTL sweep is kept so a late reply can still be committed (as an overrun), but only for
-    `released_retention_s` and at most `max_released_holds` of them, oldest pruned first. Both are memory bounds for
-    this in-process store, not a contract value; a late commit after pruning gets `HoldNotFound`, and the router then
-    charges it unreserved (still an overrun, still alerted).
+    A hold ended at its TTL (released, or charged its estimate) is kept so a late reply can still be committed, but
+    only for `released_retention_s` and at most `max_released_holds` of them, oldest pruned first. Both are memory
+    bounds for this in-process store, not a contract value; a late commit after pruning gets `HoldNotFound`, and the
+    router then charges what the cost exceeds the estimate by (an overrun, alerted).
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic, released_retention_s: float = 3600.0,
@@ -189,12 +229,18 @@ class LocalBudgetStore(BudgetStore):
         self._holds: dict[str, _HoldState] = {}
         self._expiries: list[tuple[float, int, str]] = []  # (expires_at, seq, hold_id) of holds with a TTL
         self._ttl_open = 0  # open holds with a TTL, i.e. live entries in `_expiries`
-        self._released: OrderedDict[str, float] = OrderedDict()  # TTL-released hold id -> released at, oldest first
+        self._released: OrderedDict[str, float] = OrderedDict()  # TTL-ended hold id -> ended at, oldest first
+        self._overdue: dict[str, None] = {}  # sent holds past their TTL, charged by the next explicit `sweep`
         self._retention_s = released_retention_s
         self._max_released = max_released_holds
         self._committed: dict[str, dict[str, dict[str, list[int]]]] = {}
         self._held: dict[str, dict[str, dict[str, list[int]]]] = {}
         self.alerts: list[OverrunAlert] = []
+        self._unsettled: dict[str, UnsettledCharge] = {}  # due charges by charge id; a settled one is dropped
+        self._settling = threading.Lock()  # one settler at a time, so an operation is replayed once
+        # Operation id -> (request, outcome), as PostgreSQL keeps a hold's `op_id`: a repeat gets the first answer.
+        self._ops: OrderedDict[str, tuple[tuple[Any, ...], CommitOutcome]] = OrderedDict()
+        self._latch_log = LatchLog(_log)
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
                 attribution: Attribution, ttl_s: float | None) -> Hold:
@@ -202,6 +248,9 @@ class LocalBudgetStore(BudgetStore):
         require_non_negative_int("tokens", tokens)
         if ttl_s is not None and ttl_s <= 0:
             raise ValueError("ttl_s must be positive")
+        if self._due(tenant_id) and self.settle_unsettled(tenant_id):
+            raise TenantLatched("the tenant has an unsettled charge")
+        self._latch_log.clear(tenant_id)
         with self._lock:
             now = self._clock()
             self._sweep_locked(now)
@@ -251,56 +300,95 @@ class LocalBudgetStore(BudgetStore):
         return Spend(-1 if free[0] is None else max(0, free[0]), -1 if free[1] is None else max(0, free[1]))
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
-                          tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
+                          tokens: int, attribution: Attribution, late: bool = False,
+                          op_id: str | None = None) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        request = ("charge", tenant_id, layers, cost_micro_usd, tokens, attribution, late)
         with self._lock:
+            if op_id is not None and op_id in self._ops:
+                return self._repeat_locked(op_id, request)
             keys = tuple(_layer_key(tenant_id, layer) for layer in layers)
             for key in keys:
                 self._layers.setdefault(key, _LayerState())
-            hs = _HoldState(Hold(_new_hold_id(), tenant_id, 0, 0, None), keys,
+            hs = _HoldState(Hold(op_id or _new_hold_id(), tenant_id, 0, 0, None), keys,
                             tuple(layer.policy for layer in layers), attribution,
                             state="released" if late else "open")  # a zero hold: nothing held to end
             self._holds[hs.hold.hold_id] = hs
-            return self._commit_locked(hs, cost_micro_usd, tokens)
+            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, self._clock()))
 
-    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
+    def _repeat_locked(self, op_id: str, request: tuple[Any, ...]) -> CommitOutcome:
+        first, outcome = self._ops[op_id]
+        if first != request:
+            raise ValueError("operation id already used")
+        return outcome  # its alerts were raised the first time
+
+    def _keep_op_locked(self, op_id: str | None, request: tuple[Any, ...], outcome: CommitOutcome) -> CommitOutcome:
+        if op_id is not None:
+            self._ops[op_id] = (request, outcome)
+            for old in list(itertools.islice(self._ops, max(0, len(self._ops) - self._max_released))):
+                if old not in self._unsettled:  # an operation still due keeps its answer, as a due hold its record
+                    del self._ops[old]
+        return outcome
+
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        with self._lock:
+            self._sweep_locked(self._clock())  # an unsent hold past its TTL is released first, so it is refused
+            hs = self._holds.get(hold_id)
+            if hs is None or hs.state != "open" or hs.hold.tenant_id != tenant_id:
+                raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
+            hs.sent = True
+
+    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
+               op_id: str | None = None) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        request = ("commit", hold_id, tenant_id, cost_micro_usd, tokens)
         with self._lock:
-            self._sweep_locked(self._clock())  # a hold past its TTL is released before its commit is judged
+            if op_id is not None and op_id in self._ops:
+                return self._repeat_locked(op_id, request)
+            now = self._clock()
+            self._sweep_locked(now)  # an unsent hold past its TTL is released before its commit is judged
             hs = self._holds.get(hold_id)
             # Checked before any state change; the same error for unknown, ended and other-tenant holds.
-            if hs is None or hs.state not in ("open", "released") or hs.hold.tenant_id != tenant_id:
+            if hs is None or hs.state not in ("open", "released", "charged") or hs.hold.tenant_id != tenant_id:
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
-            return self._commit_locked(hs, cost_micro_usd, tokens)
+            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, now))
 
-    def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int) -> CommitOutcome:
-        hold_id = hs.hold.hold_id
-        late = hs.state == "released"  # released by the TTL sweep: the whole cost is overrun
+    def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
-        if late:
+        hold_id = h.hold_id
+        # Late: the TTL passed first. Only a sent hold can still be open then (an unsent one was released).
+        late = hs.state != "open" or (h.expires_at is not None and h.expires_at <= now)
+        # A charged hold's estimate is already spent: the actual cost corrects it, never adds to it.
+        base = (h.cost_micro_usd, h.tokens) if hs.state == "charged" else (0, 0)
+        if hs.state == "open":
+            self._end_hold_locked(hs, "committed")
+        else:
             hs.state = "committed"  # a late hold ends here too: a second commit is refused, never counted again
             self._released.pop(hold_id, None)
-        else:
-            self._end_hold_locked(hs, "committed")
+        self._overdue.pop(hold_id, None)
         del self._holds[hold_id]  # ended for good: a second commit or a release finds nothing
-        over_cost = cost_micro_usd if late else max(0, cost_micro_usd - h.cost_micro_usd)
-        over_tokens = tokens if late else max(0, tokens - h.tokens)
+        # A released hold's room may have gone to other calls, so its whole late cost is overrun; a sent hold kept
+        # its room, so only what exceeds the estimate is.
+        full = late and not hs.sent
+        over_cost = cost_micro_usd if full else max(0, cost_micro_usd - h.cost_micro_usd)
+        over_tokens = tokens if full else max(0, tokens - h.tokens)
+        add_cost, add_tokens = cost_micro_usd - base[0], tokens - base[1]
         alerts: list[OverrunAlert] = []
         for key, policy in zip(hs.keys, hs.policies):
             st = self._layers.setdefault(key, _LayerState())
             was_over = _strictly_over(policy, st.spent)
-            st.spent[0] += cost_micro_usd
-            st.spent[1] += tokens
+            st.spent[0] += add_cost
+            st.spent[1] += add_tokens
             if over_cost or over_tokens:
                 _add(st.overrun_by_tenant, h.tenant_id, over_cost, over_tokens)
                 if key == ("platform",) and not was_over and _strictly_over(policy, st.spent):
                     alerts.append(OverrunAlert("platform_over_cap", h.tenant_id, hold_id, over_cost,
                                                over_tokens, late))
-        if over_cost or over_tokens:
+        if over_cost or over_tokens or late:  # a late reply always alerts (contract section 6.3)
             alerts.insert(0, OverrunAlert("overrun", h.tenant_id, hold_id, over_cost, over_tokens, late))
-        self._attribute(self._committed, h.tenant_id, hs.attribution, cost_micro_usd, tokens)
+        self._attribute(self._committed, h.tenant_id, hs.attribution, add_cost, add_tokens)
         self.alerts.extend(alerts)
         return CommitOutcome(hold_id, late, over_cost, over_tokens, tuple(alerts))
 
@@ -310,12 +398,13 @@ class LocalBudgetStore(BudgetStore):
             if hs is None or hs.state != "open" or hs.hold.tenant_id != tenant_id:
                 return False
             self._end_hold_locked(hs, "released")
+            self._overdue.pop(hold_id, None)
             del self._holds[hold_id]  # the caller released it: no reply can follow, so no late commit
             return True
 
     def sweep(self) -> tuple[str, ...]:
         with self._lock:
-            return self._sweep_locked(self._clock())
+            return self._sweep_locked(self._clock(), charge=True)
 
     def attribution(self, tenant_id: str) -> AttributionSummary:
         def freeze(src: dict[str, dict[str, dict[str, list[int]]]], dim: str) -> dict[str, Spend]:
@@ -325,17 +414,83 @@ class LocalBudgetStore(BudgetStore):
             return AttributionSummary(tenant_id, freeze(self._committed, "agent"), freeze(self._committed, "grant"),
                                       freeze(self._held, "agent"), freeze(self._held, "grant"))
 
-    def _sweep_locked(self, now: float) -> tuple[str, ...]:
-        # Releases holds whose TTL has passed, then prunes: TTL-released holds past retention or over the count
-        # bound, and heap entries of holds that ended before their TTL.
+    def record_unsettled(self, charge: UnsettledCharge) -> None:
+        with self._lock:
+            new = charge.charge_id not in self._unsettled
+            # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
+            self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
+        if new:
+            self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
+
+    def _due(self, tenant_id: str) -> bool:
+        with self._lock:
+            return any(c.tenant_id == tenant_id for c in self._unsettled.values())
+
+    def settle_unsettled(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        with self._settling:
+            with self._lock:
+                due = sorted((c for c in self._unsettled.values() if c.tenant_id == tenant_id and c.charge_due),
+                             key=lambda c: c.charge_id)
+            for c in due:
+                try:  # the public methods, so a store that still fails keeps the charge due
+                    if c.hold_id is None:
+                        self.charge_unreserved(tenant_id, c.layers, cost_micro_usd=c.cost_micro_usd, tokens=c.tokens,
+                                               attribution=c.attribution, late=c.late, op_id=c.charge_id)
+                    else:
+                        self.commit(c.hold_id, tenant_id=tenant_id, cost_micro_usd=c.cost_micro_usd, tokens=c.tokens,
+                                    op_id=c.charge_id)
+                    done = True
+                except HoldNotFound:  # as in migration 0003: nothing more is owed only within the estimate
+                    done = c.cost_micro_usd <= c.estimate.cost_micro_usd and c.tokens <= c.estimate.tokens
+                except Exception:
+                    continue
+                with self._lock:
+                    if done and not c.event_due:
+                        del self._unsettled[c.charge_id]
+                    else:
+                        self._unsettled[c.charge_id] = replace(c, charge_due=not done, hold_missing=not done)
+            with self._lock:
+                left = tuple(c for c in self._unsettled.values() if c.tenant_id == tenant_id)
+            self._latch_log.tell(tenant_id, left)
+            return left
+
+    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
+        with self._lock:
+            c = self._unsettled.get(charge_id)
+            if c is None or c.tenant_id != tenant_id or not c.event_due:
+                return False
+            if c.charge_due:
+                self._unsettled[charge_id] = replace(c, event_due=False, event=None)
+            else:
+                del self._unsettled[charge_id]
+            return True
+
+    def _sweep_locked(self, now: float, charge: bool = False) -> tuple[str, ...]:
+        # Releases unsent holds whose TTL has passed; sent ones keep counting until an explicit sweep (`charge`)
+        # charges their estimate, as the PostgreSQL store does. Then prunes: ended holds past retention or over the
+        # count bound, and heap entries of holds that ended before their TTL.
         expired: list[str] = []
         while self._expiries and self._expiries[0][0] <= now:
             _, _, hold_id = heapq.heappop(self._expiries)
             hs = self._holds.get(hold_id)
-            if hs is not None and hs.state == "open":
+            if hs is not None and hs.state == "open" and hs.sent:
+                self._overdue[hold_id] = None
+            elif hs is not None and hs.state == "open":
                 self._end_hold_locked(hs, "released")
                 self._released[hold_id] = now
                 expired.append(hold_id)
+        for hold_id in list(self._overdue) if charge else ():
+            hs = self._holds[hold_id]
+            del self._overdue[hold_id]
+            self._end_hold_locked(hs, "charged")
+            for key in hs.keys:
+                spent = self._layers[key].spent
+                spent[0] += hs.hold.cost_micro_usd
+                spent[1] += hs.hold.tokens
+            self._attribute(self._committed, hs.hold.tenant_id, hs.attribution, hs.hold.cost_micro_usd,
+                            hs.hold.tokens)
+            self._released[hold_id] = now
+            expired.append(hold_id)
         while self._released:
             oldest, released_at = next(iter(self._released.items()))
             if len(self._released) <= self._max_released and now - released_at < self._retention_s:
@@ -411,51 +566,66 @@ class SingleBudgetStore:
 
 @dataclass(frozen=True)
 class UnsettledCharge:
-    """A charge the gateway could not finish after dispatch, kept for an operator to settle before clearing.
+    """An operation the gateway could not finish after dispatch (contract section 6.3), kept by the store per tenant.
 
-    `stage` is `commit` (the store write failed: the hold, or the spend of an unreserved call, is not committed) or
-    `meter` (the cost was committed but the `meter.ai_usage` event was not written; `ctx`, `usage` and `call_id`
-    let an operator write it once, with `GatewayMeter.record_call(..., charge_store=False)` so the store is not
-    charged a second time).
+    `charge_id` is the original operation id: the `op_id` of the failed `commit` of `hold_id`, or, with no `hold_id`,
+    of the failed `charge_unreserved` on `layers`. Settling replays exactly that operation, so it lands once.
+    `charge_due`: the operation is not known to have landed. `event_due`: the `meter.ai_usage` event was not written;
+    `event` is that event, built before the first attempt, which the operator sends unchanged (its `event_id` makes a
+    repeat harmless) before calling `mark_event_written`. `hold_missing`: the record of the hold (or of a charge
+    without a hold) is gone and the operation may have landed: an administrator decides (README). `started` is when
+    the operation was first tried (monotonic), so the store can tell a missing record from a pruned one. `ctx` and
+    `usage` are kept only on the object in the process that made it, never stored.
     """
 
-    stage: str
+    charge_id: str
     tenant_id: str
     hold_id: str | None
     cost_micro_usd: int
     tokens: int
-    call_id: str | None
-    ctx: Any = None
-    usage: Any = None
+    estimate: Spend = Spend()  # the hold's estimate; zero without a hold
+    layers: tuple[BudgetLayer, ...] = ()
+    attribution: Attribution = Attribution()
+    late: bool = False
+    call_id: str | None = None
+    charge_due: bool = True
+    event_due: bool = False
+    hold_missing: bool = False
+    event: Mapping[str, Any] | None = None
+    started: float = field(default_factory=time.monotonic, compare=False)
+    ctx: Any = field(default=None, compare=False)
+    usage: Any = field(default=None, compare=False)
+
+    @property
+    def stage(self) -> str:
+        """`stuck` (an administrator decides), `commit` (the cost is not in the store yet) or `meter` (event owed)."""
+        return "stuck" if self.hold_missing else "commit" if self.charge_due else "meter"
 
 
-class StoreFailureLatch:
-    """Stores whose commit or metering failed. Every router in the process refuses calls on a latched store
-    (`meter_unavailable`) until an operator settles its unsettled charges and clears it. In-process only: a durable
-    store must keep this state itself so other processes see it too."""
+class LatchLog:
+    """Error log of a tenant's unsettled charges, ids and a fixed reason code only (never amounts, names or caller
+    text): each charge and reason once per latch, so a refused tenant is not logged once per call. A reservation that
+    goes through clears the tenant, so a later latch is logged again."""
 
-    def __init__(self) -> None:
+    def __init__(self, log: logging.Logger) -> None:
+        self._log = log
         self._lock = threading.Lock()
-        self._failed: dict[int, tuple[BudgetStore, list[UnsettledCharge]]] = {}
+        self._told: dict[str, set[tuple[str, str]]] = {}
 
-    def latch(self, store: BudgetStore, charge: UnsettledCharge) -> None:
+    def tell(self, tenant_id: str, charges: tuple[UnsettledCharge, ...], reason: str | None = None) -> None:
         with self._lock:
-            self._failed.setdefault(id(store), (store, []))[1].append(charge)
+            told = self._told.setdefault(tenant_id, set()) if charges else set()
+            new = [(c.charge_id, reason or c.stage) for c in charges if (c.charge_id, reason or c.stage) not in told]
+            told.update(new)
+        for charge_id, why in new:
+            self._log.error("unsettled budget charge, tenant refused until it is settled: tenant=%s charge=%s "
+                            "reason=%s", tenant_id, charge_id, why)
 
-    def is_latched(self, store: BudgetStore) -> bool:
+    def clear(self, tenant_id: str) -> None:
         with self._lock:
-            return id(store) in self._failed
-
-    def unsettled(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        with self._lock:
-            entry = self._failed.get(id(store))
-            return tuple(entry[1]) if entry else ()
-
-    def clear(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        """Clear the latch and hand back what was unsettled, so the operator's record shows it was seen."""
-        with self._lock:
-            entry = self._failed.pop(id(store), None)
-            return tuple(entry[1]) if entry else ()
+            self._told.pop(tenant_id, None)
 
 
-STORE_FAILURES = StoreFailureLatch()
+def new_op_id() -> str:
+    """An operation id for `commit` or `charge_unreserved`, made once per operation by its caller."""
+    return f"op_{secrets.token_urlsafe(16)}"

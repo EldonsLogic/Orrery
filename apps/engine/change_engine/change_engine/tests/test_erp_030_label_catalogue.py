@@ -65,11 +65,12 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:587953ae37357f4e48300c3922d5890a0d3f0c294c95c95d0d276c3f7e9dd107",
-                        "sha256:3336c9351eebb6c63316c623bbbaf10221ab7ff36f207b5f05612d888b02fb0c"),
+    "DOCUMENT_LABELS": ("sha256:04fd7a9a8e741b17ed0843fd0dc02cf6a09559780e429aaeecc48cc5a3001066",
+                        "sha256:a758ba409820e43a539995b060412d157d2a76e07e3614c12b663bd5ebc47d59"),
 }
-# Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559 and the 8 receipt labels of ERP-025).
-DOCUMENT_KEYS_HASH = "sha256:c63df9702a76bf26dc86c6ea44c0f5e2349abb003e16c136a23babb7d5432d5c"
+# Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
+# labels and the 21 statement labels of ERP-025, the 21 labels of CMP-046).
+DOCUMENT_KEYS_HASH = "sha256:53dd68c67980ed86b80e4163fe541eed3c9c1ffb77f03e61243a5dca699a26d9"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()
@@ -114,12 +115,12 @@ RENDER_HASHES = {
     "erp007_neutral_walk_in": "sha256:b28210f21c9875b5389b580a7a57b1c24b4a88be6bb0244ce6fe8bccc90a8d6c",
     "erp007_zatca_discounted": "sha256:1eac66e24993b4b74b476c4548e1c9e6616f767b7056f4cfb09551ad3f82a49b",
     "erp007_neutral_discounted": "sha256:c7a7ba5f7c24c758610edb71fbe8b810ae4b226028c3ba5eab718ea8611db287",
-    "erp016_tax": "sha256:a4a59be4420f3fa05ad9a4e5444625e6f4701b7ef791a6bc8a5b28b8afcb10b5",
-    "erp016_neutral": "sha256:12f98f2becbc870edc4816410e6229095c29e425e77a36f0064fbbfa30dff898",
-    "erp016_quote": "sha256:f723cbf9cc103d4dd161bf80112c58e81ac36ae957aa6dd7ea885da1091d533c",
-    "erp016_po": "sha256:ffcb9f400f6000e46302cee2a9c3a9f0512cb307b672734c9d5debae6b10bec2",
-    "erp025_delivery_note": "sha256:9d49e702fd67079334edfa3767506437ef1f8322a57984498db662d4833e1e3b",
-    "cmp046_uae": "sha256:02b5cf57d0902c378dd6a8c17080e82830246b9f38e961958884d3523a960744",
+    "erp016_tax": "sha256:57c056fb4fadec8476547d558f50b167270701be3bfaed26c219169728ef59f0",
+    "erp016_neutral": "sha256:8a8184ea4f0a240f45ae8ad4140c225679628e3a0a8ae1ddf9e97974dcab1b1f",
+    "erp016_quote": "sha256:a08280d0c5e9aca141834cff45e4b6c2587aa196f430e22962aba030c2472bb0",
+    "erp016_po": "sha256:e849bda31c60653e09b0a970f161ee3ae773178f60ab2f4c8b6a8744d915bcc2",
+    "erp025_delivery_note": "sha256:4d2661e804d1eb62fba8efa680fd0a5dd76f24136e83cc1ebf01d1f33b618d7a",
+    "cmp046_uae": "sha256:9eac9746c7b5bdb498e2f526778c21e7148bac94f6250a57b9ef4dcd88a57854",
 }
 
 

@@ -16,7 +16,6 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from .budget_store import (
-    STORE_FAILURES,
     Attribution,
     BudgetStore,
     CommitOutcome,
@@ -27,6 +26,7 @@ from .budget_store import (
     RegionalBudgetStores,
     SingleBudgetStore,
     UnsettledCharge,
+    new_op_id,
 )
 from .metering import (
     BudgetLayer,
@@ -350,13 +350,17 @@ class MeteredGatewayRouter:
         self._undelivered: list[OverrunAlert] = []  # alerts with no sink, or whose sink failed
         self._undelivered_lock = threading.Lock()
 
-    def clear_store_failure(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        """Operator step after settling: clears the latch for every router and returns the unsettled charges.
-        A `meter` charge is settled with `record_call(..., charge_store=False)`: its cost is already in the store."""
-        return STORE_FAILURES.clear(store)
+    @staticmethod
+    def unsettled_charges(store: BudgetStore, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        """Settles what it can of the tenant's unsettled charges and returns what is still due (README)."""
+        return store.settle_unsettled(tenant_id)
 
-    def unsettled_charges(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        return STORE_FAILURES.unsettled(store)
+    @staticmethod
+    def event_written(store: BudgetStore, tenant_id: str, charge: UnsettledCharge) -> bool:
+        """Operator step for a charge whose usage event is owed: after the operator sent `charge.event` unchanged to the
+        event sink (its `event_id` makes a copy that did arrive a duplicate), this lifts that part of the tenant's
+        latch. A charge still due keeps it. Never `record_call` again: it would make a new event id."""
+        return store.mark_event_written(tenant_id, charge.charge_id)
 
     def undelivered_alerts(self) -> tuple[OverrunAlert, ...]:
         with self._undelivered_lock:
@@ -378,37 +382,74 @@ class MeteredGatewayRouter:
                 layers: tuple[BudgetLayer, ...] = ()) -> tuple[CommitOutcome, MeteredCallRecord]:
         """Commit the cost once dispatch began, deliver its alerts, then meter it once (contract 6.3, section 8).
 
-        A failed commit or a failed meter write latches the store for every router (`meter_unavailable`, content
-        withheld) and records the unsettled charge for an operator.
+        A failed commit or a failed meter write is written down in the store as an `UnsettledCharge` with the original
+        operation id, and the tenant is refused (`meter_unavailable`, content withheld) in every process until it is
+        settled. The usage event of a failed commit is written at once: the cost is real either way.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
+        op_id = new_op_id()
+        event_id, occurred_at = self._meter.event_ids()  # fixed first: an owed event is kept and sent unchanged
+        charge = UnsettledCharge(op_id, ctx.tenant_id, hold and hold.hold_id, cost, tokens,
+                                 Spend(hold.cost_micro_usd, hold.tokens) if hold else Spend(), () if hold else layers,
+                                 attribution, False, call_id, ctx=ctx, usage=usage)
+
+        def meter() -> MeteredCallRecord:
+            return self._meter.record_call(ctx, usage, call_id=call_id, event_id=event_id, occurred_at=occurred_at,
+                                           enforce_budget=False, charge_store=False)
+
+        def owed(**flags: bool) -> UnsettledCharge:
+            event = None
+            if flags["event_due"]:  # the event is kept only while it is owed (ADR-0138 decision 4)
+                try:
+                    event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
+                except Exception:  # never stops the record (the usage was checked before dispatch, so not expected)
+                    pass
+            return dataclasses.replace(charge, event=event, **flags)
         try:
             if hold is not None:
                 try:
                     outcome = store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost,
-                                           tokens=tokens)
+                                           tokens=tokens, op_id=op_id)
                 except HoldNotFound:
-                    # This router commits each of its holds once, so the hold was released at its TTL and then
-                    # pruned: charge the late reply on the call's own layers (all overrun, alerted) instead of
-                    # latching the store, which would refuse every tenant in the region over one slow reply.
-                    outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
-                                                      attribution=attribution, late=True)
+                    # This router marks every hold sent and commits it once, so the hold ended at its TTL, was
+                    # charged its estimate (Q-923) and then pruned. Charge only what the cost exceeds the estimate
+                    # by (late, overrun, alerted), never the whole cost again; latching instead would refuse every
+                    # tenant in the region over one slow reply. A cost below the estimate cannot be given back.
+                    charge = dataclasses.replace(  # a new operation: only the excess, without a hold
+                        charge, charge_id=new_op_id(), hold_id=None, cost_micro_usd=max(0, cost - hold.cost_micro_usd),
+                        tokens=max(0, tokens - hold.tokens), estimate=Spend(), layers=layers, late=True)
+                    outcome = store.charge_unreserved(
+                        ctx.tenant_id, layers, cost_micro_usd=charge.cost_micro_usd, tokens=charge.tokens,
+                        attribution=attribution, late=True, op_id=charge.charge_id)
             else:
                 outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
-                                                  attribution=attribution)
+                                                  attribution=attribution, op_id=op_id)
         except Exception as exc:
-            STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, hold.hold_id if hold else None,
-                                                        cost, tokens, call_id, ctx, usage))
+            try:
+                meter()
+                written = True
+            except Exception:
+                written = False
+            store.record_unsettled(owed(event_due=not written))
             raise _meter_unavailable(ctx, False) from exc
         self._deliver(outcome.alerts)
         try:
-            record = self._meter.record_call(ctx, usage, call_id=call_id, enforce_budget=False,
-                                             charge_store=False)
+            record = meter()
         except Exception as exc:
-            STORE_FAILURES.latch(store, UnsettledCharge("meter", ctx.tenant_id, outcome.hold_id, cost, tokens,
-                                                        call_id, ctx, usage))
+            store.record_unsettled(owed(charge_due=False, event_due=True))
             raise _meter_unavailable(ctx, False) from exc
         return outcome, record
+
+    @staticmethod
+    def _release(store: BudgetStore, hold: Hold, ctx: GatewayContext) -> bool:
+        """True only when the store confirms the hold ended free."""
+        try:
+            return store.release(hold.hold_id, tenant_id=ctx.tenant_id)
+        except Exception:
+            # Fails closed (a marked hold is charged its estimate after its TTL, an unmarked one ends free; a default
+            # router has no TTL, so it stays until an operator releases it). Logged with ids only, no caller text.
+            _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
+            return False
 
     def _usage(self, request: ModelCallRequest, ctx: GatewayContext, model_id: str, tier: str, inp: int, out: int,
                cached: int, latency_ms: int) -> CallUsage:
@@ -455,9 +496,7 @@ class MeteredGatewayRouter:
             # A zero hold would let any number of concurrent calls past a cap (contract 6.1 and 6.6).
             raise _invalid("schema")
         try:
-            store = self._stores.store_for(ctx.tenant_id)
-            if STORE_FAILURES.is_latched(store):
-                raise _meter_unavailable(ctx, True)
+            store = self._stores.store_for(ctx.tenant_id)  # a latched tenant is refused by `store.reserve`
             out = out_high
             own = tuple(layer for layer in layers if layer.kind != "platform")
             if own and out_low < out_high:
@@ -514,7 +553,8 @@ class MeteredGatewayRouter:
         except (ValueError, TypeError, RecursionError) as exc:
             raise _invalid("schema") from exc
 
-        charged = False  # an earlier attempt was committed and metered (contract 6.5)
+        # An earlier attempt was committed and metered (contract 6.5), or its hold is not known to have ended free.
+        charged = False
         for attempt, (route, rate, template) in enumerate(zip(chain, rates, planned), start=1):
             try:
                 hold, store, layers, out_limit = self._reserve(ctx, route, rate, in_bound, out_high, out_low)
@@ -522,23 +562,26 @@ class MeteredGatewayRouter:
                 if charged:
                     exc.reservation_released = False
                 raise
+            if hold is not None:
+                # The store must know the call is being sent before the provider is: a gateway that dies after this
+                # leaves a hold that is charged its estimate at its TTL, never lost (Q-923). No mark, no send.
+                try:
+                    store.mark_sent(hold.hold_id, tenant_id=ctx.tenant_id)
+                except Exception as exc:
+                    ended = self._release(store, hold, ctx)
+                    raise _meter_unavailable(ctx, ended and not charged) from exc
             sent = request if request.max_output_tokens is None else dataclasses.replace(
                 request, max_output_tokens=out_limit)  # the provider is told the lowered limit
             t0 = time.monotonic()
             try:
                 resp = self._transport(route, sent, ctx)
             except ProviderNotReached:
-                if hold is not None:
-                    try:
-                        store.release(hold.hold_id, tenant_id=ctx.tenant_id)
-                    except Exception:
-                        # Fails closed (the hold over-counts until its TTL; a default router has none, so it stays
-                        # until an operator releases it). Logged with ids only, no caller text.
-                        _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
+                if hold is not None and not self._release(store, hold, ctx):
+                    charged = True  # not known to be free: a marked hold is charged its estimate after its TTL
                 continue  # nothing was sent: fall back (contract section 7)
             except Exception as exc:
-                # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched and its
-                # hold stays open until `release` or the TTL sweep ends it (counted against the caps meanwhile).
+                # Only Exception: an interrupt or exit (KeyboardInterrupt, SystemExit) propagates untouched. Its hold
+                # was marked sent, so it counts against the caps and is charged its estimate after its TTL (Q-923).
                 if hold is None:
                     raise
                 # The request may have reached the provider (a timeout or reset after send): charge the hold and
@@ -594,8 +637,8 @@ class MeteredGatewayRouter:
             except Exception as exc:
                 raise _meter_unavailable(ctx, False) from exc
         if outcome is not None and outcome.late:
-            # The hold was released at its TTL while the call ran: the attempt counts as timed out, the cost
-            # is committed as an overrun, and the late content is discarded (contract section 6.3).
+            # The hold's TTL passed while the call ran: the attempt counts as timed out, the actual cost replaces the
+            # estimate (only what exceeds it is an overrun, Q-923), and the late content is discarded.
             raise ModelCallRefused("late reply after hold release", code="model_unavailable",
                                    reason="chain_exhausted", reservation_released=False)
         return ModelCallResult(

@@ -104,6 +104,36 @@ class ServiceFilterTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.select(path + '\n')[suite], 'true')
 
+    def test_what_the_demo_examples_are_made_from_selects_studio(self):
+        """WEB-062: the studio suite compares web/app/src/samples with what this code produces."""
+        for path in ('web/app/src/samples/documents.json', 'apps/engine/change_engine/change_engine/print_formats/x.py',
+                     'services/control-plane/identity.py'):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path + '\n')['studio'], 'true')
+
+    def test_a_change_to_only_an_example_starts_the_workflow(self):
+        """On main "!web/**" leaves web out, so the examples are named after it; pull requests have no filter."""
+        on_pull_request, on_push = self.triggers()
+        self.assertNotIn('paths', on_pull_request)
+        self.assertIn('- "!web/**"', on_push)
+        self.assertGreater(on_push.find('- "web/app/src/samples/**"'), on_push.find('- "!web/**"'))
+
+    def triggers(self):
+        workflow = (ROOT / '.github/workflows/tests.yml').read_text()
+        return workflow.split('\n  pull_request:', 1)[1].split('\njobs:')[0].split('\n  push:\n', 1)
+
+    def test_every_pull_request_gets_a_result(self):
+        """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
+        self.assertEqual(self.triggers()[0].strip(), '')
+        job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
+        self.assertNotRegex(job, r'(?m)^    (if|needs):')
+
+    def test_a_change_without_code_selects_no_suite(self):
+        """INF-006: these pull requests now start the job, and it must stay short for them."""
+        for changed in ('docs/PLAN.md\n', 'README.md\nNOTICE.md\ndocs/log/x.md\n', 'web/app/src/page.tsx\nweb/pnpm-lock.yaml\n'):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.select(changed), dict.fromkeys(KEYS, 'false'))
+
     def test_brand_inputs_select_contrast_suite(self):
         """Both theme implementation and token edits affect contrast results."""
         for path in ('docs/brand/tools/derive_tenant_theme.py',

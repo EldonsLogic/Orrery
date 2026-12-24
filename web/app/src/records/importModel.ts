@@ -1,9 +1,10 @@
 // Bulk import model (WEB-024): column mapping, per-row validation, preview and error report. Pure; writes nothing.
 // Which fields may be imported follows the create tool's field_access for the caller's roles (deny by default).
 // The same rules apply as in the form: hidden, read-only and computed fields are never importable.
+import { plainText } from '../chat/text';
 import { hiddenFields, readOnlyFields, toolFor, usable } from './access';
 import { executable, modeFor, type ActionModel } from './actions';
-import { csvCell } from './csv';
+import { csvCell, csvValue } from './csv';
 import { pick } from './labels';
 import type { Caller, EntityDef, FieldDef, RecordsData, RiskClass } from './types';
 
@@ -85,10 +86,12 @@ export function checkMapping(mapping: ReadonlyArray<string | null>, plan: Import
 }
 
 // ---- validation ----
-export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone';
+export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone' | 'belowZero' | 'taken';
 export type RowError = { fieldId: string; code: ErrorCode; value: string };
 export type PreviewRow = { line: number; values: Record<string, string>; errors: ReadonlyArray<RowError> };
 export type ImportPreview = { rows: ReadonlyArray<PreviewRow>; validCount: number; invalidCount: number };
+/** What the store of the records refuses beyond a cell's own rules. `keep` is told of each row that will be saved, so that the next one is held against it. */
+export type StoreRules = { refuse: (f: { id: string; type: string }, value: string) => ErrorCode | undefined; keep: (row: Readonly<Record<string, unknown>>) => void };
 
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 /** Arabic-Indic digits and separators to Latin, so a file typed in Arabic still validates. */
@@ -105,10 +108,18 @@ const validDate = (s: string): boolean => {
   return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]!;
 };
 
-/** Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty. */
-export function checkCell(f: ImportField, raw: string, data: RecordsData): { value: string } | { code: ErrorCode } {
-  const text = raw.trim();
-  if (text === '') return f.required ? { code: 'required' } : { value: '' };
+const VISIBLE = /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Z}\u2800]/u;
+
+/**
+ * Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty.
+ * Signs that nobody sees (direction overrides and isolates, zero width, control characters) are taken out first. Joiners and
+ * direction marks stay inside a text, which Arabic needs, but a value with no visible character is an empty one.
+ * `fromFile`: the apostrophes of our own export come off (csvValue), so its files come back in as they went out. A typed value keeps its.
+ */
+export function checkCell(f: ImportField, raw: string, data: RecordsData, fromFile = false): { value: string } | { code: ErrorCode } {
+  const trimmed = plainText(raw).trim();
+  const text = fromFile ? csvValue(trimmed) : trimmed;
+  if (!VISIBLE.test(text)) return f.required ? { code: 'required' } : { value: '' };
   switch (f.type) {
     case 'integer': {
       const v = normalizeDigits(text);
@@ -151,7 +162,7 @@ export function checkCell(f: ImportField, raw: string, data: RecordsData): { val
 
 /** `body` is the file without its header row; `firstLine` is the 1-based file line of body[0]. */
 export function validateRows(
-  body: ReadonlyArray<ReadonlyArray<string>>, mapping: ReadonlyArray<string | null>, plan: ImportPlan, data: RecordsData, firstLine = 2,
+  body: ReadonlyArray<ReadonlyArray<string>>, mapping: ReadonlyArray<string | null>, plan: ImportPlan, data: RecordsData, rules?: StoreRules, firstLine = 2,
 ): ImportPreview {
   const byId = new Map(plan.fields.map((f) => [f.id, f]));
   const rows: PreviewRow[] = body.map((cells, i) => {
@@ -162,10 +173,12 @@ export function validateRows(
       const f = fid ? byId.get(fid) : undefined;
       if (!f) return;
       const raw = cells[col] ?? '';
-      const r = checkCell(f, raw, data);
-      if ('code' in r) errors.push({ fieldId: f.id, code: r.code, value: raw });
-      else values[f.id] = r.value;
+      const r = checkCell(f, raw, data, true);
+      const code = 'code' in r ? r.code : rules?.refuse(f, r.value);
+      if (code) errors.push({ fieldId: f.id, code, value: raw });
+      else if ('value' in r) values[f.id] = r.value;
     });
+    if (!errors.length) rules?.keep(values);
     return { line: firstLine + i, values, errors };
   });
   const invalidCount = rows.filter((r) => r.errors.length > 0).length;

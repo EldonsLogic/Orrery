@@ -30,7 +30,8 @@ entity, row or mapping field is accepted.
    copying raw cells. Validation stops at the first error (maximum one error);
    `errors_truncated: true` means additional errors may remain unchecked. Report
    blockers include safe counts; unresolved near-duplicate name groups also
-   expose `name_groups` and the pending `plan_hash` for `confirm(...)`. Arabic
+   expose `name_groups` (each `{"id", "list", "field", "rows"}`, never the names,
+   since slice 2b) and the pending `plan_hash` for `confirm(...)`. Arabic
    messages carry `ar_review: unreviewed_arabic` pending ADR-0033 native-speaker
    review.
 2. **Preview:** no writes. Return `company`, `posting_date`, `currency`, entity
@@ -58,7 +59,10 @@ entity, row or mapping field is accepted.
    changed master requires a new preview approval. An identical committed batch
    returns `already_applied` using its original hash and source digest, found
    before the master and price checks run, so a batch posted before a stricter
-   check still answers `already_applied` (N2); an
+   check still answers `already_applied` (N2). That lookup reads the journal again
+   under the store's lock, so a posting whose save is still running, or then fails,
+   is never answered as already applied (Eldon 9); a batch id with no journal skips
+   the lock. An
    altered batch returns `IMP-CONFLICT`. A different batch with any opening rows
    for the same `(tenant, company)` returns `IMP-OPENING-CONFLICT`, including
    legacy reference records without a claim; while an unposted claim in parts
@@ -104,6 +108,12 @@ A false twin such as `AB-1` and `ab-1` is solved by giving one of them another
 code, also in every balance line that uses it. A record without a code whose name
 holds a sign such as `™` or `²` (which changes under `NFKC`) needs a code before a
 balance line can point to it: a link must not change under `NFKC` (`IMP-SCHEMA`).
+When a name is carried by a record with a code and by one without, a balance line written
+by that name goes to the record without a code (the name is its key). The preview then
+carries a note (`notes`, `"note": "by_name"`) with list, row and field, never the name, in
+both languages; in a claim in parts the row is given per part. Only records of the same
+batch or claim are compared, not records stored earlier. The note is not part of the plan
+hash.
 An opening batch may contain one trial-balance row per account, one AR row per
 customer and receivable control account, one AP row per supplier and payable
 control account, and one stock row per item and warehouse pair (live per-row
@@ -302,22 +312,63 @@ claim holds at most `max_rows`, 10,000 rows).
    once it posted (Eldon 12). A part that would take the stored parts of the claim
    past `max_rows` rows is refused before it is stored (`IMP-LIMIT`), counted under
    the same write lock as the store, so two parts sent at once cannot both pass; a
-   repeat of a stored part still returns `already_staged` (Eldon 26). A part whose rerun finds
-   near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
-   is not built yet. A batch id that is already in use, by a posted batch or by a
+   repeat of a stored part still returns `already_staged` (Eldon 26). Who sent each
+   part is stored with it; a repeat by someone else does not change it (Eldon 11).
+   Twin keys (the same code, or the same name when there is no code) inside the part, and
+   twins of masters already stored, are refused here (`IMP-DUPLICATE`, with `parts`). A part whose rerun finds near-duplicate names is
+   refused (`IMP-REPORT`, `"where": {"parts": [n]}`) until the owner confirms it (1a).
+   The `IMP-PARTS-WAITING` refusal gives the waiting set's batch id
+   (`"where": {"batch_id": ...}`) to the caller, who is of that company. A batch id that is already in use, by a posted batch or by a
    claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
    which says nothing about who holds it. Staging after the claim posted is refused
    (`IMP-CONFLICT`) even for an identical part, not `already_staged`; harmless.
+   A bad batch number in a call for parts names `"field": "batch_id"` (with `invisible`
+   where it applies), and a bad part header names `"field": "part"` (Eldon 16 of #941).
+1a. Near-duplicate names inside a part (ERP-013 slice 2b). `preview_part(part)` writes
+   nothing and returns the part's fingerprint (`part_hash`) and its groups as
+   `{"id", "list", "field", "rows"}`, never the names. `confirm_part(part, confirmed_by=...,
+   owner_confirmed_distinct=[ids], part_hash=...)` needs the confirm right and the
+   caller's own id. It must name exactly the groups shown, for exactly that part
+   (`IMP-CONFIRM` otherwise). It then stores the part and the confirmation in one
+   transaction, with who and when (the time comes from the store). The fingerprint
+   covers tenant, company, claim, date, currency, part number and every row, so a
+   changed part, another company or one more name in a group voids the confirmation.
+   Twin keys (the same code, or the same name when there is no code; Q-556) are refused
+   before any group is shown, so they can never be confirmed. One name carried letter for
+   letter by two or more rows of one list under different codes, or under a code and
+   without one (Customer, Supplier, Item), is shown as its own group (rule `same_name`;
+   its rows are every row with that name) and refused until the owner confirms it, in a part
+   and in one file alike (Eldon 38 of #941). Spellings that differ yet compare equal after
+   DSC-019's name normalising already form a DSC-019 group, so only letter-for-letter
+   equal names needed this rule; a name already in a DSC-019 group gets no second group.
+   Only the list's own rows are read, never a stored record of any company. This follows
+   Eldon's recommendation of 2026-12-24 07:14Z for Q-556 (show the pair and let the owner
+   confirm it); his own answer follows. An answer "refuse" needs more than turning this rule
+   into `IMP-DUPLICATE`: a name comparison under NFKC beside the code key, since full-width
+   letters and the two Unicode forms of one accented letter would still be a group that can
+   be confirmed. Equal names across parts, and against stored customers, are not
+   compared yet (next slice, Eldon 7 and 41). A supplied DSC-019 report is still held to
+   DSC-019's own groups only. A part stored before this rule that holds such a pair has no
+   confirmation: the overall check refuses the set (`IMP-REPORT` with `parts`), and a stored
+   part cannot take a new confirmation yet (`confirm_part` answers `already_staged`, Eldon 23),
+   so such a set is withdrawn and sent again. Withdraw drops the parts and their confirmations, so a resent set is
+   confirmed again. The overall check finds the groups again and refuses a part whose
+   stored confirmation differs (`IMP-REPORT` with `parts`). The confirmations, with
+   their part, groups and confirmer, go into the plan hash; a claim without any keeps
+   the hash it had. A one-part confirmation now records when, too.
 2. `preview_parts(claim)` and `apply_parts(claim, confirmed_by=..., plan_hash=...)`
    take `{"tenant_id", "company", "batch_id"}`. With a part missing they refuse
-   (`IMP-PARTS`) and nothing posts. Otherwise every stored part is checked again
+   (`IMP-PARTS`, with `"where": {"missing": [n, ...]}`, Eldon 27) and nothing posts. If
+   the company's set waits under another batch id they give `IMP-PARTS-WAITING` with
+   that id; a posted set, or another tenant's, gives a plain `IMP-PARTS`. A busy or
+   broken store gives `IMP-WRITE` in the preview, not `IMP-SCHEMA`. Otherwise every stored part is checked again
    and its fingerprint recomputed from its content (a stored part that changed is
    refused, `IMP-RECOVERY`). Then one overall check runs over all rows together:
    exact balance, each control account against its details, stock against its
    account, twins and references across parts (Q-556 rules). A twin names the
    list, the rows and the parts (`{"list": "Customer", "rows": [2, 2], "parts": [1, 2]}`).
    The preview says `"name_check": "per_part"`: near-duplicate names were compared
-   inside each part only. Two lines of an opening list (TrialBalance, AR, AP, Stock)
+   inside each part only, and lists the confirmed group ids (`owner_confirmed_distinct`). Two lines of an opening list (TrialBalance, AR, AP, Stock)
    for one account, customer, supplier or item are refused with their own text: add
    them together into one line (Eldon D19).
 3. `apply_parts` posts everything in one transaction with the opening claim and
@@ -327,32 +378,212 @@ claim holds at most `max_rows`, 10,000 rows).
    A claim with no opening rows is refused (`IMP-SCHEMA`); masters alone go in one batch.
 4. `withdraw_parts(claim)` drops an unposted claim and its parts, so a corrected set
    can be sent (a part cannot be changed in place). It records who withdrew which
-   part fingerprints. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
+   part fingerprints. With the company's set under another batch id it gives
+   `IMP-PARTS-WAITING` with that id. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
    one-part batch under the claim's id, of any company, is refused instead (see 1),
    so it can no longer lock the company's opening. A repeat `apply_parts` that returns
    `already_applied` compares the plan hash, which covers every part, and the company; harmless.
 
 Near-duplicate names are only compared within a part, never across parts
 (the budget forbids it). Per-customer balances can then be split over two spellings
-of one customer in two parts; the total stays right. Exact twins (Q-556 rules) are
-still refused across parts. A claim in parts and a one-part opening hold the
+of one customer in two parts; the total stays right. Twin keys (the same code, or the
+same name when there is no code; Q-556 rules) are still refused across parts. A claim in parts and a one-part opening hold the
 company in turn. One-part fingerprints, plan hashes and stored records are
 unchanged; the one-part path now refuses more (a batch id held by a claim, a stock
 price that does not give its value back) and may name a row (`where`). The store gains three tables (`import_claims`, `import_claim_parts`,
-`import_claim_withdrawals`).
+`import_claim_withdrawals`); slice 2b adds `staged_by`, `confirmed_groups_json`,
+`confirmed_by` and `confirmed_at` to `import_claim_parts` and `confirmed_at` to
+`import_distinct_confirmations` (old stores are migrated; a store that cannot be
+migrated gives `IMP-RECOVERY` and its connection is closed, D8).
+
+## Where a refusal sits (Eldon D4, D13)
+
+A refusal about a row gives `"where": {"list", "rows", "field"}`: the list, the 1-based
+row and the field of the schema, in parts also `"parts"`. A key the caller made up is
+never named (list and row only), and no cell value is ever returned. A refusal about
+the batch header names the field (`{"field": "posting_date"}`). References name the
+link field; a control account whose details do not add up names its trial balance
+line. A cell refused for a sign that does not show (a control sign, a default-ignorable
+sign such as a hidden direction, joining or zero-width mark, or a blank-looking symbol)
+adds `"invisible": true` and says so in its own sentence; the code stays `IMP-SCHEMA` or
+`IMP-FORMULA`. Any other format sign, such as the visible Arabic number sign, keeps plain
+`IMP-FORMULA` without `invisible` (Eldon 29 of #941). The stock price sentence now comes only with `"field": "qty"`; an
+amount with too many decimals names `amount` and keeps the currency text. Still
+without a row: the balance of the whole trial balance (`{"list": "TrialBalance"}`),
+size limits (`IMP-LIMIT` names the list when one list is too long), the report
+checks (`IMP-REPORT`), authority and store refusals. A twin (`IMP-DUPLICATE`) names
+its list and rows but not yet the field. A cell holding only a hidden mark is named
+as an invisible sign too.
+
+## Live adapter on the engine site (slice B, switched off)
+
+`live.FrappeImportBackend` is the second `ImportBackend`. It runs inside the engine site
+and posts one approved opening (one part or a set of parts) in one database transaction,
+through the engine's own documents only. `LIVE_POSTING_ALLOWED` is `False` in
+`live_store.py`, and a test pins that; the check sits in the state store's own constructor,
+so neither the backend nor a state store built directly writes a row while it is off. Until slice C (bench evidence) is recorded and ADR-0039 is Accepted, the
+class can only be built for a bench run (`bench_evidence=True` on a `dev` or `test`
+engine). Capabilities come only from the trusted session; engine roles are never mapped.
+
+- **State.** `live_store.py` keeps the offline store's rows, refusal codes and
+  idempotency in `ce_import_*` tables on the site database, with times from
+  `UTC_TIMESTAMP(6)`. Keys and ids use a binary collation, so the engine's
+  case-insensitive collation cannot merge two keys the importer keeps apart. The tables
+  are made by `live_schema.ensure_tables` in the install and migrate hooks (`hooks.py`),
+  never during an import, because DDL ends a transaction (`database.py:451-457`). The
+  package loads its names lazily, so the hook imports on an engine without `services/`.
+- **One transaction.** `transaction()` refuses to start if writes are pending, if the
+  engine would commit after many writes (`auto_commit_on_many_writes`,
+  `database.py:443-445`), if the import, test or patch flags are set, or if nested. It
+  takes `SELECT … FOR UPDATE` on the one lock row first, so two callers queue: one site
+  is one tenant. It registers a before-commit callback, so any commit while posting
+  raises instead. A background job left for after the commit is refused. The one commit
+  comes at the end; any error rolls back everything, and a failed rollback gives
+  `IMP-RECOVERY`. Engine pop-up text is cleared (ADR-0016). Journal and claim reads
+  inside it lock.
+- **A rollback by someone else (M1).** A full engine rollback empties the commit queue
+  and drops our lock and rows (`database.py:1201-1216`). A before-rollback watcher then
+  puts the commit guard back and marks the transaction spoilt, so no later commit, ours
+  included, can persist the rest. It re-arms through the after-rollback queue, never the
+  queue it runs from (the engine's queue loop has no bound, `utils/__init__.py:1272-1276`),
+  and the guard re-arms it after a refused commit, because `commit()` empties both rollback
+  queues first (`database.py:1188-1193`). In the pinned frappe, no full rollback sits in the
+  insert, save or submit path: the 28 engine rollbacks among 31 hits (grep of `rollback(`
+  without tests, patches and commands) are in request and job handlers, data import, rename, workflow, email and desk
+  tools. The two in erpnext (`stock_controller.py:2145,2160`) are ledger-preview endpoints.
+  hrms and other apps were not read. A deadlock rolls back on the server with no engine call
+  (`database.py:246-251`, `QueryDeadlockError`), so no callback sees it: before the
+  commit our opening row is read again, and a missing one gives `IMP-RECOVERY`. A batch of
+  masters only has no opening row: there we rely on the deadlock error reaching us.
+- **An error from the commit (M2).** The engine raises from `commit()` either before the
+  COMMIT (a before-commit callback, the SQL) or after it (after-commit callbacks,
+  `database.py:1193-1199`). Our batch row is then read in a new transaction: found with its
+  plan, the opening is booked and the answer is `applied`; not found, it was rolled back
+  (`IMP-WRITE`); not readable, or a transaction without a batch row, the outcome is not known
+  (`IMP-RECOVERY`), never "rolled back".
+- **Masters.** Masters are engine documents saved with the calling user's own rights.
+  Links (groups, territory, unit, parent account or warehouse) are checked first and
+  refused with list, row and field. Any other engine refusal becomes `IMP-AUTH`,
+  `IMP-DUPLICATE` or `IMP-WRITE` with list and row, never engine text. The engine's
+  refusals carry no row or field we can trust (only its own message text, which is never
+  parsed or shown), so every such refusal says what it cannot name: `not_named` is
+  `["field"]` when the row is known (a master, an invoice) and `["rows", "field"]` for a
+  whole document (the journal entry, the stock reconciliation), and the message says so in
+  both languages. An update writes only the fields this file changes against the last
+  import (#967 M1): an empty cell clears the field in the engine too (or puts back its
+  default, such as the group from the selling settings), and a field the file repeats or
+  never gave (a tax id, group, territory or parent set by hand) is left as the engine has
+  it; a file that repeats the old value never overwrites a value set by hand since. If the
+  file changes a field that the books hold with neither the last import's value nor the
+  file's (changed by hand since), the row is refused with `IMP-HAND-CHANGED`, list, row and
+  field, and nothing is written. The way out: put the same value in the books and in the
+  file (or send the last imported value again), then send the file again; resending the
+  file unchanged is refused again, because the refusal keeps the last import as it was.
+  It is refused at apply, not shown in the preview: the
+  preview and its plan hash know only our own record, and only the read of the engine
+  document inside the posting's transaction is current. An earlier value that no longer
+  resolves (a group deleted since) counts as changed by hand; so does a default that the
+  settings changed since. The account type, the item's stock flag and the company of an
+  account or warehouse are written only when the record is made (M2). The caller's write
+  right on the document is checked before anything of it is read. The audit's prior value
+  of an update is the engine document as read in the same transaction, just before our
+  save: every field the update may write (account type in our words, parents as the engine
+  names them); our own codes come from our record. The audit's value after takes what the
+  engine holds for every field the file did not write. The hashed plan is not changed. `master()` reads
+  the importer's own folded key (Q-556). An item is site-wide in the engine, so one that
+  this importer did not make for this company is refused.
+- **Opening.** Each receivable or payable row becomes one opening invoice, in the
+  opening tool's own shape, with its own control account (Q-554). The tool itself is
+  never called: from 50 rows it queues and commits (`opening_invoice_creation_tool.py:247-294`).
+  Stock goes on one opening stock reconciliation at the derived rate (ADR-0045), and its
+  row account must be the warehouse's stock account. All other lines go on one opening
+  journal entry, with the temporary opening account taking the controls' net. Entries are
+  submitted with `_submit()`, frappe's own submit (`document.py:1253-1255`); the journal
+  entry and the stock reconciliation override `submit()` to queue above 100 lines
+  (`journal_entry.py:191-195`, `stock_reconciliation.py:1326-1338`; the queued job then
+  calls `submit()`, `submission_queue.py:95`), so more than 100 lines post in the foreground. A stock quantity with more decimals than the engine keeps
+  (the field's precision, else the site's float precision, else 3: `document.py:2926-2952`,
+  `meta.py:830-842`) is refused before the stock reconciliation is posted (after the invoices,
+  which then roll back) with `IMP-NUMBER` at its row, field `qty`: the engine would round it (`stock_reconciliation.py:621-624`, `:979`) and post another value.
+- **Due dates (M3, open).** Rows may state a date only if it equals the batch date (see
+  above), so every opening invoice gets the batch date as posting and due date: all
+  opening receivables and payables are due from day one, which drives ageing, dunning
+  and credit limits. Per-row due dates need a schema change and the accountant's answer
+  before live use (not in slice B2: it waits for the accountant).
+- **Check before commit.** Before the commit, the ledger of this batch's vouchers is
+  read per account (`CAST … AS CHAR`, never floats). It must equal the approved trial
+  balance, with the temporary account at zero, and no repost or submission-queue row may
+  point at a voucher. Only this batch's vouchers count, by type, number and company.
+  Otherwise everything rolls back (`IMP-RECONCILE` naming the trial balance rows of the
+  accounts that differ, or `IMP-RECOVERY`). The open amount per party and account in the
+  engine's payment ledger (`delinked=0`, this batch's invoices only) must equal the
+  approved receivable and payable rows: the payment ledger books receivables as debit
+  minus credit and payables as credit minus debit (`accounts/utils.py:2004-2011`). A
+  difference rolls back with `IMP-RECONCILE`, list, party rows and field `amount`. Right
+  after the stock reconciliation posts, item-and-warehouse repost rows for its pairs
+  (Queued, In Progress or Failed) refuse the whole opening with `IMP-STOCK-LATER` and the
+  Stock rows: with later stock movements the engine makes them with no voucher number
+  (`stock_controller.py:2057-2068`, `:2569-2601`, `item_based_reposting`), and a background
+  job would change those later movements after our commit. An old row of such a status
+  refuses too; the message says only that a revaluation is waiting, running or failed
+  (#967 L2; the pinned status options are Queued, In Progress, Completed, Skipped and
+  Failed, `repost_item_valuation.json:81`). The stock ledger of the stock reconciliation is
+  then read back per item and warehouse (#967 M3): one row per approved pair, none other,
+  with the quantity after the row equal to the approved quantity and the value and the
+  value difference equal to the approved amount. For a row without batch the engine sets
+  the quantity after the row to the row's quantity (`stock_reconciliation.py:978-979`),
+  asserts quantity and value, value = quantity × rate rounded to the currency
+  (`stock_ledger.py:1415-1428`, `:1449-1452`), and writes quantity, value and difference
+  before the submit returns (`stock_ledger.py:186`, `:220-244`, `:1517-1531`); the quantity
+  moved (`actual_qty`) is 0 there. The difference is what reaches the ledger, so stock held
+  there before the opening is refused too. A difference rolls back with `IMP-RECONCILE`,
+  Stock rows and field `qty` or `amount` (`not_named` for a missing, doubled or stray row).
+  A refusal that spans AR and AP rows names one list (the first, with its rows); `where`
+  carries one list by design and the parts mapping depends on it (#967 L3).
+  The prior-value audit and the journal are written in the same transaction.
+- **What a rollback does not undo (M4).** Only after-commit jobs are caught. The global
+  search entry the engine queues in Redis on every save (`global_search.py:233-277`,
+  `:416-419`) is no longer written during the transaction: the engine's own per-site switch
+  `disable_global_search` (`:239`) is set on a copy of the request's configuration
+  (`frappe/__init__.py:238` builds it per request) and put back afterwards, and the entries
+  of what was committed are queued after the commit (best effort). A direct `enqueue` and
+  caches still survive a rollback; core erpnext at the pins has no direct enqueue in these
+  paths; hrms and other apps were not read. The bench checks the job queue length around
+  every opening it posts or refuses and around master-only batches, applied and refused
+  (test 11).
+- **An opening entered by hand (L3).** Before it writes, the import refuses with
+  `IMP-OPENING-MANUAL` (a plain reason) if the company has an opening journal entry
+  (`is_opening` or voucher type Opening Entry), opening invoices or an opening stock
+  reconciliation, drafts included, or opening rows in the ledger, that the importer did not
+  post. It only reads; it never changes or deletes them. In the claim, inside the posting's
+  own transaction, these reads are locking reads (`FOR UPDATE`, #967): they see what others
+  committed and, under the database's default repeatable read, hold what they read until
+  our commit, so an opening entered by hand meanwhile waits for ours. Cost: sales and
+  purchase invoices and stock reconciliations have no index on `company` at the pins
+  (their doctype files; journal entry and ledger rows have one), so the lock holds those
+  whole tables, and the company's journal entries and ledger rows, while the opening posts;
+  other users' saves of those documents wait. The lock orders the two, it does not refuse
+  the second: an opening entered by hand that waited still saves after our commit, and the
+  books then hold both. Still counted open: the lock is not proven on the engine yet (no
+  bench test with two connections exists). Even once it is, nobody may enter opening
+  documents in the books while an import runs.
+- **Store version.** `ensure_tables` records the store's layout and key-rule versions in
+  `ce_import_meta`, and only on an empty store; the store is refused (`IMP-RECOVERY`) at
+  construction, before any read, if they are missing or differ.
+
+Bench run: `tests/test_erp_013_live_bench.py`, inside the engine container with
+`services/` on the path. No CI job runs it: `.github/workflows/tests.yml` lists it as
+bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (next step). What it showed and what is still open is in the session log
+`docs/log/2026-12-24-partner-claude-code-erp-013-live-adapter.md`.
 
 ## Still open
 
 The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
 rule of Q-551, so live use stays refused. Production wiring waits for the live
-adapter, the bench evidence and ADR-0039. Before a screen uses the importer, every
-refusal must give the list, the row and the field, and name an invisible sign in a
-name as such (Eldon D4, D13); today only twins and stock prices name a row. That
-work is left whole for the next slice, with four more points of Eldon's #932 review:
-note who sent each part (11); `IMP-PARTS` names the missing part numbers, and a busy
-store is not reported as a wrong file (27); the other six tests of item 50; and a
-refusal about a waiting set gives its batch id to people of that company, because
-today nobody without it can withdraw the set.
+adapter, the bench evidence and ADR-0039. Eldon's D4 and D13 and his points 11 and
+27 are in (slice 2b). Left: the other six tests of his item 50 (their text is not in
+this repository), his open answers on item 7 (similar names in different parts are
+not compared) and item 56 (what withdraw may do and who may do it).
 
 Run from the repository root:
 

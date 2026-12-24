@@ -1,9 +1,12 @@
 // WEB-062: the owner review read from the loopback demo host, and the owner's decisions sent back to it (ADR-0133).
 // The host decides what is allowed and repeats every check; anything unexpected is an error, never fixture data.
-import { demoToken, type LiveServices } from '../lib/live';
+import { parseNotCovered } from '../blueprint/notCovered';
+import { parseOrigins, type Origins } from '../blueprint/origins';
+import { patientFetch } from '../demo/patient';
+import { access, type LiveServices } from '../lib/live';
 import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
 
-export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel };
+export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel; origins: Origins | null; notCovered: ReturnType<typeof parseNotCovered> };
 
 const SECTIONS = ['summary', 'cost', 'gaps', 'simulation'];
 const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] as const;
@@ -17,11 +20,10 @@ const reviewShape = (v: unknown): v is ReviewModel => {
 
 export async function fetchReview(live: LiveServices, signal?: AbortSignal): Promise<LiveReview> {
   try {
-    const res = await fetch(`${live.url}/v1/discovery/review`, {
-      headers: { authorization: `Bearer ${await demoToken(live)}` },
+    const res = await patientFetch(`${live.url}/v1/discovery/review`, {
+      ...(await access(live)),
       signal,
       cache: 'no-store',
-      credentials: 'omit',
       redirect: 'error',
     });
     const body = (await res.json().catch(() => null)) as { status?: unknown; view?: unknown; error?: { code?: unknown } } | null;
@@ -30,7 +32,7 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
     if (!res.ok) return { status: 'error' };
     if (body?.status === 'incomplete') return { status: 'incomplete' };
     if (body?.status !== 'review' || !reviewShape(body.view)) return { status: 'error' };
-    return { status: 'review', view: body.view };
+    return { status: 'review', view: body.view, origins: parseOrigins(body), notCovered: parseNotCovered(body) };
   } catch {
     return { status: 'error' };
   }
@@ -47,15 +49,15 @@ export function livePort(live: LiveServices, code: () => string): ApprovalPort {
   return {
     decide: async (req): Promise<DecisionResult> => {
       const otp = code().trim();
-      if (otp === '') return { ok: false, code: 'code_missing' };
-      if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
+      if (!CODE.test(otp)) return { ok: false, code: 'code_missing' };
       try {
-        const res = await fetch(`${live.url}/v1/discovery/decision`, {
+        const { headers, credentials } = await access(live);
+        const res = await patientFetch(`${live.url}/v1/discovery/decision`, {
           method: 'POST',
-          headers: { authorization: `Bearer ${await demoToken(live)}`, 'content-type': 'application/json' },
+          headers: { ...headers, 'content-type': 'application/json' },
           body: JSON.stringify({ ...req, code: otp }),
           cache: 'no-store',
-          credentials: 'omit',
+          credentials,
           redirect: 'error',
         });
         const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown } } | null;

@@ -62,7 +62,7 @@ export function UserMenu({ displayName, claims }: { displayName: string; claims:
         className={styles.userButton}
         aria-expanded={open}
         aria-controls={panelId}
-        aria-label={t('open', { name: `\u2068${displayName}\u2069` })}
+        aria-label={t('open', { name: `${initials(displayName)} \u2068${displayName}\u2069` })}
         onClick={() => setOpen((v) => !v)}
       >
         <span aria-hidden="true">{initials(displayName)}</span>

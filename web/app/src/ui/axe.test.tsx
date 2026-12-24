@@ -39,6 +39,7 @@ import { TenantList } from '../components/console/TenantList';
 import { fixtureData as consoleData, FIXTURE_NOW, fixtureStaffClaims } from '../console/fixture';
 import { placeholderPort, type SupportGrantPort } from '../console/port';
 import { fixtureSession, type SessionState } from '../lib/session';
+import { moreScreens } from './axe.screens';
 
 const screens: [string, (locale: Locale) => ReactElement][] = [
   ['login', () => <LoginForm />],
@@ -48,10 +49,10 @@ const screens: [string, (locale: Locale) => ReactElement][] = [
   ...fixtureHomes.map((h): [string, (locale: Locale) => ReactElement] => [`department ${h.id}`, () => <DepartmentsMessages><HomeView home={h} linkable={['sales_order', 'sales_invoice', 'customer', 'item']} /></DepartmentsMessages>]),
 ];
 
-const audit = () =>
+const audit = (more: axe.RunOptions['rules'] = {}) =>
   axe.run(document.body, {
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
-    rules: { 'color-contrast': { enabled: false }, region: { enabled: false } },
+    rules: { 'color-contrast': { enabled: false }, region: { enabled: false }, ...more },
   });
 const listed = (res: axe.AxeResults) => res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
 const page = (locale: Locale) => {
@@ -127,7 +128,7 @@ const forward = async () => {
   await act(async () => buttons[buttons.length - 1]!.click());
 };
 
-type Screen = {
+export type Screen = {
   name: string;
   node: (locale: Locale) => ReactElement;
   /** Must exist after the steps: proof that the named state is what was audited. */
@@ -138,6 +139,10 @@ type Screen = {
   session?: SessionState;
   /** The shell renders its own main landmark; other screens are wrapped in one. */
   shell?: boolean;
+  /** A document in the other language is the content, so the letter count does not tell the run's language. */
+  bilingual?: boolean;
+  /** Must hold keyboard focus after the steps. */
+  focused?: string;
 };
 
 const inShell = (name: string, shows: string, node: ReactElement, extra: Partial<Screen> = {}): Screen => ({
@@ -261,7 +266,8 @@ const consoleScreens: Screen[] = [
 ];
 
 describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
-  it.each([...appScreens, ...consoleScreens])('$name has no violations', async ({ name, node, shows, says, steps, session, shell }) => {
+  const all: (Screen & { strict?: boolean })[] = [...appScreens, ...consoleScreens, ...moreScreens({ plain, staff, click, fill, find })];
+  it.each(all)('$name has no violations', async ({ name, node, shows, says, steps, session, shell, strict, bilingual, focused }) => {
     window.localStorage.clear();
     page(locale);
     document.body.innerHTML = '';
@@ -281,12 +287,20 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       const text = document.body.textContent ?? '';
       const arabic = text.match(/[\u0600-\u06FF]/g)?.length ?? 0;
       const latin = text.match(/[A-Za-z]/g)?.length ?? 0;
-      if (locale === 'ar') expect(arabic).toBeGreaterThan(10);
+      if (bilingual) expect(document.documentElement.lang).toBe(locale);
+      else if (locale === 'ar') expect(arabic).toBeGreaterThan(10);
       else expect(latin).toBeGreaterThan(arabic);
-      const res = await audit();
+      // The later screens also hold heading levels to no skips and leave nothing for review.
+      const res = await audit(strict ? { 'heading-order': { enabled: true }, 'empty-heading': { enabled: true } } : {});
       expect(res.passes.length).toBeGreaterThan(3);
       expect(listed(res)).toEqual([]);
-      if (name.startsWith('console ')) expect(res.incomplete.map((r) => r.id)).toEqual([]);
+      if (focused) expect(document.activeElement?.matches(focused), `focus on ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+      if (strict) expect(document.querySelectorAll('h1').length).toBeLessThanOrEqual(1);
+      // jsdom has no canvas, so axe cannot finish label-content-name-mismatch: the same rule (2.5.3) is checked here.
+      for (const el of strict ? document.querySelectorAll('a[aria-label], button[aria-label]') : []) {
+        expect(el.getAttribute('aria-label')?.toLowerCase()).toContain(el.textContent!.trim().toLowerCase());
+      }
+      if (strict || name.startsWith('console ')) expect(res.incomplete.map((r) => r.id).filter((id) => id !== 'label-content-name-mismatch')).toEqual([]);
     } finally {
       act(() => root.unmount());
     }

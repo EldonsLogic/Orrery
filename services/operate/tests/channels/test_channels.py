@@ -14,7 +14,7 @@ def test_push_sent_with_consent_and_binding_and_content_free():
     assert d["push"].status == "sent"
     (m,) = r.push.sent
     assert m.link == f"https://{DOMAIN}/n/{LINK_ID}" and "2" in m.text
-    assert m.address == "push-addr-u1"
+    assert m.address == "https://push.example.test/send/push-addr-u1"
     assert "t1" not in m.text and "u1" not in m.text
 
 

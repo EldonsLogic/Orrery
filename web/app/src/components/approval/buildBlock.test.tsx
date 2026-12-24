@@ -155,8 +155,8 @@ describe('blocked-item message (BS-018)', () => {
   });
 });
 
-describe('gap ref cut marker (DSC-032)', () => {
-  it('marks a shortened gap ref and leaves a whole one unmarked, in both languages', () => {
+describe('a long gap ref (DSC-032 sends it shortened, marked `cut`)', () => {
+  it('is never printed: each open item stays listed by its kind, in both languages', () => {
     const ref = 'x'.repeat(120);
     const view: ReviewModel = {
       ...fixtureReview,
@@ -169,9 +169,10 @@ describe('gap ref cut marker (DSC-032)', () => {
     };
     for (const l of ['ar', 'en'] as const) {
       const out = page(view, l);
-      const mark = messages[l].ownerApproval.ui.cut;
-      expect(out).toContain(`<bdi>${ref}</bdi> ${mark}`);
-      expect(out).not.toContain(`<bdi>whole</bdi> ${mark}`);
+      expect(out).not.toContain(ref);
+      expect(out).not.toContain('>whole<');
+      const rows = out.slice(out.indexOf('id="oa-gaps"'), out.indexOf('id="oa-simulation"'));
+      expect(rows.split('<li').length - 1).toBe(2);
     }
   });
 });

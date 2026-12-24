@@ -15,6 +15,8 @@ from owner_approval import OwnerApproval, Principal  # noqa: E402
 from quote import default_price_book, generate_quote  # noqa: E402
 from registry import Registry  # noqa: E402
 
+from .sector import needs  # noqa: E402
+
 
 class _Identity:
     """The caller the demo host already authenticated, for reading only: a step-up is never available."""
@@ -53,9 +55,9 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
-def owner_view(blueprint: dict, principal) -> dict:
+def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox")
+    gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", needs(blueprint, known))
     quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

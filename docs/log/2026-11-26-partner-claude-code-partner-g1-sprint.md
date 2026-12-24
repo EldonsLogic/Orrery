@@ -1822,3 +1822,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 16:11Z: #959 (Eldon, the online demo's figures, server part, Tier 3) APPROVED at 9afc09bc: Sonnet 5.5, RULES 42 PASS, about 6,900 own sums in 11 companies, 0 differ; one Medium (four single figures without the made-up mark), four Low.
 - 16:15Z: #979 all green; Eldon asked for the line-by-line, with one question (after a revert through the endpoint the adapter's own record still says applied).
 - Coordinator 254 retires at its context limit about 16:15Z; 255 carries on in this log. Running: round 1 of #978 and #980 (Eldon's) and of #985 (ours).
+- 16:17Z: #978 (approving a plan on a phone, Tier 3) APPROVED at ee149390 and #980 (the plan page folds its assumed lines) APPROVED at 4a4107ad, both Eldon's: Sonnet 5.5, RULES 42 PASS for #978, one Medium each (a second tap empties the note unseen; "Yes, that's right" can be pressed before the reply is read).
+- 16:20Z: coordinator 255 started (automatic start 122 of 125). Nothing new from Eldon since 15:57Z. Round 1 and RULES 42 of #985 still running.

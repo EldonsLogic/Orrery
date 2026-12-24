@@ -35,7 +35,7 @@ from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
-from .digests import content_digest
+from .digests import content_digest, deciding, worked_out_anew
 from .online_answers import Answers, Refused, accountant_rows, tool_rows
 from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
@@ -226,10 +226,10 @@ class Space(DiscoveryRuntime):
 
     def _build(self, session) -> tuple:
         """The plan these answers make: every page reads it, so it is made once and kept while the answers stay the same. Kept
-        as text, so nobody who gets it can change it. One per space, gone with the space."""
+        as text, so nobody who gets it can change it. One per space, gone with the space. For a decision it is made anew."""
         def answers():
             return json.dumps([session.to_dict(), self._stamps.get(session.id)], sort_keys=True)
-        if self._plan is None or self._plan[0] != answers():
+        if deciding() or self._plan is None or self._plan[0] != answers():
             made = super()._build(session)
             if not made[0]:
                 return made
@@ -903,7 +903,7 @@ class App(Answers):
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
-        with self._turn(space):
+        with self._turn(space), worked_out_anew():
             plan = self._approved_plan(space)
             if body["planDigest"] != content_digest(plan):
                 raise Refused(409, "not_waiting")

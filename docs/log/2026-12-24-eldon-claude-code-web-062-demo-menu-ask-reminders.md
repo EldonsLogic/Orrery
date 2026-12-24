@@ -118,6 +118,8 @@ The online demo now has every page in one menu, questions and payment reminders 
   component library again for each report. The digest is now worked out once for the same content (`services/studio/digests.py`, two hashes, no word of a plan), the state is read
   once a page, the library once an analysis. On this Mac the page needs 0.03 to 0.05 s of processor instead of 0.12 to 0.14 s; for ten judges at the same moment the last page
   comes after 0.4 to 0.7 s instead of 2.4 to 2.5 s.
+- A decision takes nothing from that memory: for Approve, Reject and Ask for changes, and for each approval in the practice company, the plan, its digest and the approval
+  record are read and worked out again in the same step. Seven rules taken out one by one in a copy, each with named tests red (`services/studio/tests/test_digests.py`).
 - The Studio tests: each server a test starts was waited for half a second at its end (320 s in all), and Ask's tests ran the same month again for every question.
 - Merged #954 at 1195ce487 (two example bands, no line about a UAE invoice), then `main` with #955 and #954.
 

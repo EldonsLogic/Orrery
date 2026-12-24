@@ -47,7 +47,7 @@ from interview.free_text import REGISTRATION  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
 
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
-from .digests import content_digest  # noqa: E402
+from .digests import content_digest, worked_out_anew  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from . import sector  # noqa: E402
@@ -374,8 +374,9 @@ class DiscoveryRuntime:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
         without spending before anything is sealed, spent once by the flow or the machine's gate, and burnt if unused.
         A request the flow would refuse on its face is refused before the code is used, so the owner can correct it.
-        Decisions are serialised, so two sent at once are read, checked and sealed one after the other."""
-        with self._deciding_lock:
+        Decisions are serialised, so two sent at once are read, checked and sealed one after the other. The plan, its digest and
+        the approval record are read and worked out here, never taken from an earlier page."""
+        with self._deciding_lock, worked_out_anew():
             return self._decision(p, body)
 
     def _decision(self, p: Principal, body: dict) -> tuple:

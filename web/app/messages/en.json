@@ -2092,7 +2092,10 @@
       "login": "Sign in",
       "reset-password": "Reset password",
       "projects": "Projects",
-      "inbox": "Inbox"
+      "inbox": "Inbox",
+      "tools": "Actions",
+      "search": "Search",
+      "accountant": "For your accountant"
     }
   },
   "notCovered": {
@@ -3610,10 +3613,10 @@
   },
   "demoTools": {
     "title": "What Seshna may do",
-    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4.",
-    "list": "This is a list of the rights in your plan. Nothing runs from this page, and the part that applies these rights in a finished system is not built.",
+    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4. The company in this demo is made up.",
+    "list": "This is a list of what your plan allows through the chat. A role that your plan keeps out of the chat, such as the auditor, is not named here. Nothing runs from this page, and no real system has been built from your plan. Parts of the code that checks these rights exist; they are not connected to a real system.",
     "total": "Actions in your plan",
-    "assistant": "The assistant may use",
+    "assistant": "The assistant may do or prepare",
     "people": "Only a person may do",
     "levels": "Risk levels",
     "level": {
@@ -3632,17 +3635,17 @@
     "levelOf": "Risk {level} of 4",
     "says": {
       "reads": "The assistant may read this for a person whose role allows it.",
-      "does": "The assistant may do this for a person whose role allows it.",
+      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
       "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
       "never": "Only a person may do this. The assistant can't."
     },
-    "roles": "Who may do it",
+    "roles": "Who may use it",
     "someRoles": "Who may do one or more of its steps",
     "approvers": "Who approves it",
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",
     "person": "only a person",
-    "steps": "Some status changes also have steps that only a person may do, such as approving a large order. Choose “All actions” to see them."
+    "needYes": "{count} of them need a yes from a person every time."
   },
   "demoSearch": {
     "title": "Search",
@@ -3661,12 +3664,12 @@
   },
   "demoAccountant": {
     "title": "For your accountant",
-    "intro": "What the plan you approved for {company} sets for your books.",
-    "signs": "These are starting values of the plan, and nobody has checked them. Before a company puts in real data, an accountant checks and signs its tax and account settings. In this demo nobody signs.",
+    "intro": "What the plan you approved for {company} sets for your books. The company in this demo is made up.",
+    "signs": "These values come from the plan you approved, and no accountant has checked them. An accountant must check and sign a company's tax and account settings before it uses real data. In this demo nobody signs.",
     "applies": "Applies to",
     "when": "When",
     "always": "Every time",
-    "steps": "Who approves",
+    "steps": "Who approves, in order",
     "later": "No answer within {hours} hours: it goes to {role}."
   }
 }

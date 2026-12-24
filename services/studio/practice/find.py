@@ -3,6 +3,7 @@
 The words are used for this one search. They are not kept, not logged and not sent back, and no error names them."""
 from __future__ import annotations
 
+import copy
 import sys
 from types import SimpleNamespace
 
@@ -37,15 +38,20 @@ class SearchRefused(PracticeError):
 
 
 def _row(entity: dict, record: dict) -> dict:
-    """The words of a record, a name in both languages as one text. A chosen option is left out: its stored word is not what the page shows."""
-    row = {"id": record["id"]}
-    for f in entity["fields"]:
-        value = record.get(f["id"])
-        if isinstance(value, dict) and {"en", "ar"} <= set(value):
-            value = f"{value['en']} {value['ar']}"
-        if isinstance(value, str) and f["type"] != "select":
-            row[f["id"]] = value
-    return row
+    """The name of a record, both languages as one text. Nothing else of the record is searched."""
+    name = record.get(f"{entity['id']}_name")
+    return {"id": record["id"], **({f"{entity['id']}_name": f"{name['en']} {name['ar']}"} if name else {})}
+
+
+def _names_only(tools: list) -> list:
+    """The plan's tools, with each list tool of these types searching the name alone. The rights stay the tool's own."""
+    tools = copy.deepcopy(tools)
+    for tool in tools:
+        kind = tool["name"].removesuffix(".list")
+        if kind in KINDS and tool["name"] != kind:
+            field = tool["input_schema"]["properties"]["filter"]["items"]["properties"]["field"]
+            field["enum"] = [f for f in field["enum"] if f == f"{kind}_name"]
+    return tools
 
 
 def find(blueprint: dict, records: dict, *, role: str, text: str, approved_digest: str) -> dict:
@@ -64,7 +70,7 @@ def find(blueprint: dict, records: dict, *, role: str, text: str, approved_diges
     for kind, entity in entities.items():
         for record in records["rows"].get(kind, []):
             backend.put(SPACE, kind, _row(entity, record))
-    service = SearchService(SPACE, make_tools(plan)["tools"], backend, audit=seen.append, sources={"names": tuple(entities)})
+    service = SearchService(SPACE, _names_only(make_tools(plan)["tools"]), backend, audit=seen.append, sources={"names": tuple(entities)})
     try:
         hits = service.search(SimpleNamespace(tenant_id=SPACE, subject=SPACE, role_ids=(ROLES[role],)), text.strip(), ["names"], MOST)
     except SearchError as exc:
@@ -75,4 +81,4 @@ def find(blueprint: dict, records: dict, *, role: str, text: str, approved_diges
         **STAND_IN, "company": company_name(plan), "role": role, "roles": [{"role": w, "label": label} for w, label in offered.items()],
         "sees": [entities[kind]["pluralLabels"] for kind in seen[0]["sources"]],
         "hits": [{"kind": h.source, "type": entities[h.source]["labels"], "id": h.id, "name": named[h.source, h.id],
-                  "matched": [fields[h.source, m] for m in sorted(h.matched, key=lambda m: m != f"{h.source}_name")]} for h in hits if f"{h.source}_name" in h.fields]})
+                  "matched": [fields[h.source, m] for m in h.matched]} for h in hits if f"{h.source}_name" in h.fields]})

@@ -16,14 +16,14 @@ TEXTS = {
                       "ar": "ما يُقيَّد في الدفاتر عن كل مستند يتبع قواعد ثابتة في Seshna، خارج هذه الخطة."},
     "numbering": {"en": "The first number of each record type.", "ar": "الرقم الأول لكل نوع من السجلات."},
 }
-CHART = {   # the page shows no accounts; the one list that exists is the Saudi one (CMP-006), and an accountant signs a list before real data
-    "SA": {"en": "This page does not show the list of accounts. The list comes with the Saudi settings of Seshna, outside this plan. "
-                 "An accountant checks it before a company uses real data.",
-           "ar": "لا تعرض هذه الصفحة دليل الحسابات. يأتي الدليل مع إعدادات السعودية في Seshna، خارج هذه الخطة. ويراجعه محاسب قبل أن تستخدم الشركة بيانات حقيقية."},
-    "other": {"en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is for Saudi Arabia. "
-                    "An accountant checks a company's list of accounts before it uses real data.",
-              "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna خاص بالسعودية. "
-                    "ويراجع محاسب دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."},
+CHART = {   # the page shows no accounts; the one list that exists is the Saudi one (CMP-006), a draft that no accountant has signed
+    "SA": {"en": "This page does not show the list of accounts. Seshna has a draft list for Saudi Arabia, outside this plan. "
+                 "An accountant must sign it before a company uses real data.",
+           "ar": "لا تعرض هذه الصفحة دليل الحسابات. لدى Seshna مسودة دليل للسعودية، خارج هذه الخطة. ويجب أن يوقّع عليها محاسب قبل أن تستخدم أي شركة بيانات حقيقية."},
+    "other": {"en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is a draft for Saudi Arabia. "
+                    "An accountant must sign a company's list of accounts before it uses real data.",
+              "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna مسودة خاصة بالسعودية. "
+                    "ويجب أن يوقّع محاسب على دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."},
 }
 EINVOICING = {   # what the plan sets is not what runs: no invoice reaches a tax authority yet (CMP-004, CMP-011)
     "zatca_phase2": {"en": "Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "
@@ -39,6 +39,9 @@ VAT_OPEN = {"en": "You have not said whether you are registered for VAT. Your pl
                   "no VAT registration and no e-invoicing. Check this with your accountant.",
             "ar": "لم تذكر هل شركتك مسجلة في ضريبة القيمة المضافة. وتحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة، لكن ليس فيها "
                   "تسجيل ضريبي ولا فوترة إلكترونية. تأكد من ذلك مع محاسبك."}
+
+
+CONFIRM = {"en": "Confirm", "ar": "تأكيد"}   # "submit" in the plainer word the tool list uses
 
 
 def _say(key: str) -> dict:
@@ -68,7 +71,7 @@ def _facts(items: list) -> list:
 def _rule(rule: dict, plan: dict) -> dict:
     entity = next(e for e in plan["entities"] if e["id"] == rule["entity"])
     fields, roles = {f["id"]: f["labels"] for f in entity["fields"]}, {r["id"]: r["labels"] for r in plan["roles"]}
-    action, steps = _say(f"acv.action_type.{rule['action']}"), []
+    action, steps = CONFIRM if rule["action"] == "submit" else _say(f"acv.action_type.{rule['action']}"), []
     for s in rule["steps"]:
         then = s["escalateToRole"] if s["timeoutHours"] and s["escalateToRole"] != s["approverRole"] else None
         steps.append({"role": roles[s["approverRole"]], "mode": _say(f"acv.mode.{s['mode']}"),

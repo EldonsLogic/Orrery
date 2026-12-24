@@ -1,6 +1,6 @@
 # Accountant review view (DSC-016)
 
-Status: draft. Slice built: the view-model and sign-off service in `services/discovery/accountant_view/`. Not built: the web screen (see Follow-up).
+Status: draft. Slice built: the view-model and sign-off service in `services/discovery/accountant_view/`. The online demo has a read-only page of the plan's six parts (`web/app/src/practice-tools/`). Not built: the signing screen (see Follow-up).
 
 ## What the accountant sees
 Six read-only sections taken from the Blueprint 0.4.0, in this order: chart of accounts, tax and VAT, e-invoicing, approval thresholds, posting rules, document numbering. The owner edits the Blueprint (DSC-004, DSC-009); the accountant never edits it.

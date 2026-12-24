@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 Author: eldon
-Tool and model: Claude Code, claude-sonnet-5-6 (one helper, no sub-agents)
+Tool and model: Claude Code. The code from #956 was written by claude-opus-5-6; brought to main and fixed by claude-sonnet-5-6. Second read: claude-opus-5-6.
 Plan IDs: WEB-062
 
 ## Summary
@@ -35,3 +35,10 @@ Unknown.
 
 ## Next step
 Line-by-line review by the founder (Tier 3), then the partner's review (WEB-062).
+
+## Second push: findings of the second read (1 High, 5 Medium, 11 Low)
+- H1: risk 3 and above is a person's only on the tool list (contracts/tool-api.md 4.1, ADR-0048 item 3). UAE sample: 91 actions, 76 the assistant may do or prepare, 15 a person's, the same 15 the practice page counts. A test compares every action with the chat runtime's own list for every sample plan; the one difference, `approval.agent_required` (OPR-004), is named in it.
+- M1 to M5: new label and a line with how many always need a yes; "Who may use it" and a sentence on roles kept out of the chat; the draft Saudi list and the accountant's signature as a rule; what is built; "The company in this demo is made up." once on each of the two pages.
+- Lows: search matches names only; a service that never answers gives "did not load" with "Try again" after 20 s (all demo company calls); old results cleared on a new search; only the search's own refusal sits on the field; focus stays on the heading; browser tab titles; plainer words for Submit, Propose a Blueprint change and Query a metric on these pages; "Who approves, in order"; rules without a test now have one; `tests.yml` matches every fixture JSON.
+- L1 (ADR-0141 and search words): proposed sentence in the PR text; the ADR is not edited.
+- Checks: the two Python files 321 passed; web practice-tools, demo, practice, approvals, records, home, messages, demoPages and brandName files passed (one records expectation updated for the call's abort signal); lint and typecheck passed. main merged in (tests.yml conflict: main's pull_request trigger kept, the fixture pattern kept).

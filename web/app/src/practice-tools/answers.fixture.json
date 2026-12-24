@@ -37,7 +37,7 @@
    }
   ],
   "total": 91,
-  "assistant": 83,
+  "assistant": 76,
   "levels": [
    31,
    38,
@@ -666,7 +666,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": true,
       "roles": [
        0,
@@ -844,8 +844,8 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 2,
       "assistant": "asks",
@@ -951,7 +951,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1096,11 +1096,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        4
@@ -1208,7 +1208,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": true,
       "roles": [
        0,
@@ -1370,8 +1370,8 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 2,
       "assistant": "asks",
@@ -1470,11 +1470,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1568,11 +1568,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1673,7 +1673,7 @@
        "en": "Dispatch"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        6
@@ -1721,8 +1721,8 @@
      },
      {
       "label": {
-       "ar": "استعلام مقياس",
-       "en": "Query a metric"
+       "en": "Look up a figure",
+       "ar": "الاطلاع على رقم"
       },
       "level": 0,
       "assistant": "reads",
@@ -1777,8 +1777,8 @@
      },
      {
       "label": {
-       "ar": "اقتراح تعديل المخطط",
-       "en": "Propose a Blueprint change"
+       "en": "Propose a change to the plan",
+       "ar": "اقتراح تعديل على الخطة"
       },
       "level": 4,
       "assistant": "never",
@@ -1815,8 +1815,8 @@
        "en": "Large sales order approval"
       },
       "applies": {
-       "en": "Sales order: Submit",
-       "ar": "أمر بيع: إرسال"
+       "en": "Sales order: Confirm",
+       "ar": "أمر بيع: تأكيد"
       },
       "when": [
        {
@@ -1848,8 +1848,8 @@
        "en": "Discount approval"
       },
       "applies": {
-       "en": "Sales order: Submit",
-       "ar": "أمر بيع: إرسال"
+       "en": "Sales order: Confirm",
+       "ar": "أمر بيع: تأكيد"
       },
       "when": [
        {
@@ -1881,8 +1881,8 @@
        "en": "Large purchase order approval"
       },
       "applies": {
-       "en": "Purchase order: Submit",
-       "ar": "أمر شراء: إرسال"
+       "en": "Purchase order: Confirm",
+       "ar": "أمر شراء: تأكيد"
       },
       "when": [
        {
@@ -1923,8 +1923,8 @@
        "en": "Credit note approval"
       },
       "applies": {
-       "en": "Credit note: Submit",
-       "ar": "إشعار دائن: إرسال"
+       "en": "Credit note: Confirm",
+       "ar": "إشعار دائن: تأكيد"
       },
       "when": [],
       "steps": [
@@ -2201,8 +2201,8 @@
      "ar": "دليل الحسابات"
     },
     "text": {
-     "en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is for Saudi Arabia. An accountant checks a company's list of accounts before it uses real data.",
-     "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna خاص بالسعودية. ويراجع محاسب دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."
+     "en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is a draft for Saudi Arabia. An accountant must sign a company's list of accounts before it uses real data.",
+     "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna مسودة خاصة بالسعودية. ويجب أن يوقّع محاسب على دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."
     },
     "rows": [],
     "rules": []
@@ -2271,10 +2271,6 @@
       {
        "ar": "اسم العميل",
        "en": "Customer name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     },
@@ -2293,10 +2289,6 @@
       {
        "ar": "اسم العميل",
        "en": "Customer name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     },
@@ -2315,10 +2307,6 @@
       {
        "ar": "اسم المورد",
        "en": "Supplier name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     }
@@ -2381,10 +2369,6 @@
       {
        "ar": "اسم المورد",
        "en": "Supplier name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     }

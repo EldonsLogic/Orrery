@@ -41,7 +41,7 @@ function ActionRow({ action, roles }: { action: Action; roles: string[] }) {
               {action.moves.map((m, i) => (
                 <dd key={i}>
                   {inLocale(m.label, locale)}
-                  {m.person ? ` (${t('person')})` : null}
+                  {m.person && action.assistant !== 'never' ? ` (${t('person')})` : null}
                 </dd>
               ))}
             </>
@@ -58,7 +58,7 @@ function Tools({ data }: { data: ToolRows }) {
   const [show, setShow] = useState('people');
   const people = data.total - data.assistant;
   const roles = data.roles.map((r) => inLocale(r, locale));
-  const stepsForPeople = data.types.some((type) => type.actions.some((a) => a.assistant !== 'never' && a.moves.some((m) => m.person)));
+  const asks = data.types.reduce((n, type) => n + type.actions.filter((a) => a.assistant === 'asks').length, 0);
   const shown = data.types
     .map((type) => ({ ...type, actions: type.actions.filter((a) => (show === 'people' ? a.assistant === 'never' : show === 'all' || a.level === Number(show))) }))
     .filter((type) => type.actions.length);
@@ -72,7 +72,7 @@ function Tools({ data }: { data: ToolRows }) {
           </div>
         ))}
       </dl>
-      {stepsForPeople ? <p className={practice.quiet}>{t('steps')}</p> : null}
+      <p className={practice.quiet}>{t('needYes', { count: asks })}</p>
       <p className={practice.note}>{t('list')}</p>
       <section className={practice.section} aria-labelledby="tool-levels">
         <h2 id="tool-levels" className={practice.heading}>{t('levels')}</h2>

@@ -18,6 +18,10 @@ Fix the open review findings of #735 (3 Medium, 6 Low) and #798 (1 Low) in the e
 - WEB-037 set to done: the listed screens are on main (#735, #798) and these are the last open findings.
 - #735 L6 (PR size) needs no code. Test limit loop (#798 L1) replaced by a 39-block start.
 
+- Review of acaeee4a (claude-opus-5-6, no Blocker or High, 2 Medium, 5 Low): all fixed, main merged. New tests: 10 red on the old screen code, 58 pass now.
+- Touch browser check at 375 and 1280, both screen languages: block names clear of the arrows, a tap on "Product" keeps the order, the fault line focuses the field, 28px/24px line heights by email language.
+- A failed drop now shows a line. WEB-037 row text says what is left; open items added to Info needed from Eldon (no PR).
+
 ## Files touched
 - web/app/src/components/email-builder/: Builder.tsx, fixture.ts, EmailBuilder.module.css, both test files
 - web/app/messages/{ar,en}.json: newBlock texts, send.abSubjects

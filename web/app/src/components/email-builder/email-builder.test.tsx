@@ -224,6 +224,9 @@ describe('preview line heights follow the email language, not the screen languag
       expect(css).not.toContain(`:lang(ar) .ts_${s}`);
     }
   });
+  it('takes the line height from the direction of the email itself', () => {
+    expect(/\n\.mail \{([^}]*)\}/.exec(css)![1]).toContain('line-height: var(--text-body-line);');
+  });
   it('puts the Latin line heights back on an English email', () => {
     const block = /\.mail:lang\(en\) \{([^}]*)\}/.exec(css)?.[1] ?? '';
     for (const s of [...styleNames, 'small']) {
@@ -234,11 +237,17 @@ describe('preview line heights follow the email language, not the screen languag
 });
 
 describe('touch targets', () => {
+  it('lets the tools of a block row take a second line on touch, so the name stays readable', () => {
+    const css = readFileSync(new URL('./EmailBuilder.module.css', import.meta.url), 'utf8');
+    const block = css.slice(css.indexOf('@media (pointer: coarse)'));
+    expect(block).toMatch(/\.row \{\s*flex-wrap: wrap;/);
+    expect(block).toMatch(/\.rowName \{\s*flex-basis: calc/);
+  });
   it('sizes every builder control for touch, after the rules that size it for a mouse', () => {
     const css = readFileSync(new URL('./EmailBuilder.module.css', import.meta.url), 'utf8');
     const at = css.indexOf('@media (pointer: coarse)');
     const block = css.slice(at, css.indexOf('\n}', at));
-    for (const name of ['.segment', '.rowName', '.tool', '.chip']) {
+    for (const name of ['.segment', '.rowName', '.tool', '.chip', '.fix']) {
       expect(block).toContain(name);
       expect(at, name).toBeGreaterThan(css.indexOf(`\n${name} {`));
     }

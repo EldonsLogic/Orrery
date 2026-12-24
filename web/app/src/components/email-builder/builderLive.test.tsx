@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
+import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { Builder } from './Builder';
 import { MAX_BLOCKS, subjectTest, templates, type Block } from './fixture';
@@ -15,12 +16,15 @@ let host: HTMLElement | null = null;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host = null; });
 
 const T = en.emailBuilder;
-function mount({ initial = templates[0]!, roleIds = ['owner'] } = {}) {
+function mount({ initial = templates[0]!, roleIds = ['owner'], locale = 'en' as 'ar' | 'en' } = {}) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  show(initial, roleIds, locale);
+}
+function show(initial = templates[0]!, roleIds = ['owner'], locale: 'ar' | 'en' = 'en') {
   act(() => root!.render(
-    <NextIntlClientProvider locale="en" messages={{ emailBuilder: T }} timeZone="UTC">
+    <NextIntlClientProvider locale={locale} messages={{ emailBuilder: (locale === 'ar' ? ar : en).emailBuilder }} timeZone="UTC">
       <Builder initial={initial} userName="Sample Person" roleIds={roleIds} />
     </NextIntlClientProvider>,
   ));
@@ -30,7 +34,7 @@ const byText = (text: string) => buttons().find((b) => b.textContent === text)!;
 const byLabel = (start: string) => buttons().filter((b) => b.getAttribute('aria-label')?.startsWith(start));
 const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
 function type(el: Element, value: string) {
-  const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   act(() => {
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
     el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
@@ -43,10 +47,10 @@ const rowIds = () => [...host!.querySelectorAll('li[data-row]')].map((r) => r.ge
 const list = () => host!.querySelector('ol')!;
 const chip = (text: string) => buttons().find((b) => b.getAttribute('draggable') === 'true' && b.textContent === text)!;
 /** jsdom has no DragEvent; every row measures 0, so a pointer at -10 is above the first row and at 10 below the last. */
-function drag(el: Element, type: string, init: MouseEventInit = {}) {
+function drag(el: Element, type: string, init: MouseEventInit = {}, dropEffect = 'move') {
   const sent: string[] = [];
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
-  Object.defineProperty(event, 'dataTransfer', { value: { setData: (kind: string) => sent.push(kind) } });
+  Object.defineProperty(event, 'dataTransfer', { value: { setData: (kind: string) => sent.push(kind), dropEffect } });
   act(() => { el.dispatchEvent(event); });
   return sent;
 }
@@ -107,6 +111,74 @@ describe('email builder drag and drop', () => {
 });
 
 describe('email builder send request', () => {
+  const status = () => host!.querySelector('[role="status"]')!.textContent;
+  const fault = (start: string) => buttons().find((b) => b.textContent!.includes(start))!;
+  it('leads from a fault to the block and the field, whichever block was open', () => {
+    mount();
+    click(byText(T.languages.ar));
+    click([...host!.querySelectorAll('li[data-row] button[data-control="name"]')][1]!);
+    type(host!.querySelector('textarea[data-field="text"]')!, '');
+    click(byText(T.languages.en));
+    click(byText(T.step.send));
+    const link = fault('block 2 (Text): fix Text');
+    expect(link.textContent).toContain(T.languages.ar);
+    click(link);
+    expect(document.activeElement?.getAttribute('data-field')).toBe('text');
+    expect(document.activeElement?.getAttribute('aria-invalid')).toBe('true');
+    expect(byText(T.languages.ar).getAttribute('aria-pressed')).toBe('true');
+    expect(host!.querySelector('button[aria-pressed="true"][data-control="name"]')!.closest('li')!.getAttribute('data-row')).toBe('body');
+  });
+  it('leads from a fault in the subject to the message settings', () => {
+    mount();
+    type(input(T.inspector.subject), '');
+    click([...host!.querySelectorAll('li[data-row] button[data-control="name"]')][0]!);
+    click(byText(T.step.send));
+    click(fault('message settings: fix Subject'));
+    expect(document.activeElement?.getAttribute('data-field')).toBe('subject');
+  });
+  it('announces an added block', () => {
+    mount();
+    click(chip(T.type.divider));
+    expect(status()).toBe('Divider added at position 4 of 4');
+  });
+  it('keeps the keyboard and says why when the last free place is used', () => {
+    const almost = Array.from({ length: MAX_BLOCKS - 1 }, (_, i): Block => ({ id: `divider_x${i}`, type: 'divider' }));
+    const offer = templates[0]!;
+    mount({ initial: { ...offer, variants: offer.variants.map((v) => ({ ...v, blocks: almost })) } });
+    const add = chip(T.type.divider);
+    add.focus();
+    click(add);
+    expect(document.activeElement?.closest('li')?.getAttribute('data-row')).toBe('divider_1');
+    expect(host!.textContent).toContain(T.blocks.full.replace('{max}', String(MAX_BLOCKS)));
+  });
+  it('says so when a dragged block lands nowhere', () => {
+    mount();
+    const add = chip(T.type.text);
+    drag(add, 'dragstart');
+    drag(add, 'dragend', {}, 'none');
+    expect(status()).toBe(T.blocks.notDropped);
+    expect([...host!.querySelectorAll('p')].some((x) => x.textContent === T.blocks.notDropped)).toBe(true);
+    drag(add, 'dragstart');
+    drag(add, 'dragend');
+    expect(host!.textContent).toContain(T.blocks.addHint);
+  });
+  it('follows the screen language until a person picks the email language', () => {
+    mount({ locale: 'ar' });
+    show(templates[0]!, ['owner'], 'en');
+    expect(byText(T.languages.en).getAttribute('aria-pressed')).toBe('true');
+  });
+  it('writes a new block in the language of the email, not of the screen', () => {
+    const real = ar.emailBuilder.newBlock.text;
+    ar.emailBuilder.newBlock.text = 'كلمات من ملف الرسائل';
+    try {
+      mount();
+      click(byText(T.languages.ar));
+      click(chip(T.type.text));
+      expect(host!.querySelector('textarea[data-field="text"]')!.textContent).toBe('كلمات من ملف الرسائل');
+    } finally {
+      ar.emailBuilder.newBlock.text = real;
+    }
+  });
   it('adds a block from the palette by click', () => {
     mount();
     const before = rowIds();
@@ -128,6 +200,9 @@ describe('email builder send request', () => {
     mount();
     fillPlan();
     expect(request().disabled).toBe(false);
+    type(input(T.send.time), '21:00');
+    expect(request().disabled).toBe(true);
+    type(input(T.send.time), '11:00');
     type(input(T.send.date), '2000-01-02');
     expect(request().disabled).toBe(true);
     expect(host!.textContent).toContain(T.send.missing.past);

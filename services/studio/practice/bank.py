@@ -11,7 +11,7 @@ from .month import KIND_LABELS, MONEY, _need, _number, to_minor
 ACCOUNTS = ("bank", "cash")
 CASH = "cash"   # the one method that goes through the cash box
 SIDE = {"payment_in": "in", "payment_out": "out"}
-OPENING = {"opening_balance": {"en": "Opening balance (made up)", "ar": "الرصيد الافتتاحي (افتراضي)"}}
+OPENING = {"opening_balance": {"en": "Opening balance (made up)", "ar": "الرصيد الافتتاحي (تجريبي)"}}
 WORDS = {**OPENING, **{kind: KIND_LABELS[kind] for kind in SIDE}}
 
 

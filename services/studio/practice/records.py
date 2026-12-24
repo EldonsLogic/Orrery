@@ -6,6 +6,7 @@ A name, a city and a `by` are {en, ar}; money is {value, currency}. Text of the 
 field comes along with the plan's own rights for each role: any use outside the demo must filter by role (`field_access`)."""
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -16,6 +17,7 @@ from .month import (ID, INVOICES, MAX_TEXT, MONEY, ORDERS, PERCENT, QUANTITY, UN
                     run_month, to_minor)
 from .stock import count_stock
 
+AMOUNT = re.compile(r"[0-9]{1,16}(\.[0-9]{1,2})?")   # a digit more than a plan's largest limit: a credit limit covers the order just above it
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
 # The keys a record takes from the month as they stand, if the plan has the field. The rest of a record is worked out here.
 TAKEN = {"customer": ("customer_code", "customer_type", "customer_group", "vat_number", "cr_number", "phone", "email", "city",
@@ -46,7 +48,7 @@ def _fits(field: dict, value, where: str):
     """A value of the month, refused when it is not of the field's type."""
     kind = field["type"]
     if kind in ("money", "decimal", "percent"):
-        _number(value, {"money": MONEY, "decimal": QUANTITY, "percent": PERCENT}[kind], where, zero=True)
+        _number(value, {"money": AMOUNT, "decimal": QUANTITY, "percent": PERCENT}[kind], where, zero=True)
     elif kind == "date":
         _date(value, where)
     elif kind in ("integer", "boolean"):
@@ -108,7 +110,6 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
     rows = {i: [] for i, e in entities.items() if e["kind"] != "child"}
     flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
              for w in plan["workflows"]}
-    opened = {"at": sample.period[0], "by": SAMPLE, "event": "created"}
     arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery"} if stock else {}
     beside = month.get("records") or {}   # what enters no books: price lists, quotes, a credit note, a stock transfer
     lists = _names(beside.get("price_list", []), "price lists")
@@ -158,7 +159,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
             values[f"{kind}_name"] = _keep(r["name"], "en", "ar")
             if stock and kind == "item":
                 values["total_stock"] = str(stock.totals[r["id"]])
-            rows[kind].append({**fitting(kind, r["id"], values), "history": [opened]})
+            rows[kind].append(fitting(kind, r["id"], values))   # no history, as for the records of `unasked`
 
     for kind in (*ORDERS, *INVOICES, "payment"):
         if kind not in rows:

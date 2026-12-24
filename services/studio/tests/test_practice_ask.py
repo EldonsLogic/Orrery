@@ -589,15 +589,16 @@ def test_a_plan_without_stock_or_branches_says_so():
 
 def test_an_item_at_its_reorder_level_is_named_and_otherwise_the_answer_says_that_none_is():
     enough = A.WORDS["en"]["stock_on_hand.enough"]
-    assert enough in answer("stock_on_hand", PLAN, MONTH, [], "en")["text"]
     bare = any_company(no=("q_reorder_levels",))
     assert enough not in answer("stock_on_hand", bare, sample_month(bare), [], "en")["text"]
     k = A._Company(PLAN, MONTH, [], "en", digest_of(PLAN))
-    first, second, third = list(k.books.stock.totals)[:3]
-    on_hand = k.books.stock.totals
-    k.books.stock = SimpleNamespace(**{**vars(k.books.stock), "levels": {first: on_hand[first], second: on_hand[second] + 1, third: on_hand[third] - 1}})
+    page = next(f for f in figures(PLAN, MONTH, [])["departments"]["homes"]["inventory"]["figures"] if f["metric_id"] == "inventory.low_stock_items")
     out = A.ANSWERS["stock_on_hand"](k, None)
-    assert {r["label"] for r in out["rows"] if r["note"]} == {k.names[first], k.names[second]} and enough not in out["text"]
+    assert {r["label"] for r in out["rows"] if r["note"]} == {k.names[i] for i in k.books.stock.low} and enough not in out["text"]
+    assert len(k.books.stock.low) == int(page["value"]) > 0  # the number on the Inventory page
+    k.books.stock = SimpleNamespace(**{**vars(k.books.stock), "low": []})
+    out = A.ANSWERS["stock_on_hand"](k, None)
+    assert enough in out["text"] and not any(r["note"] for r in out["rows"])
 
 
 def test_made_up_opening_figures_are_called_made_up_and_no_answer_denies_what_the_company_has():

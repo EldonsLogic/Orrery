@@ -18,6 +18,7 @@ from change_engine.tests.test_sec_022_review_followups_4 import (
     _field_step,
     _inverse_for,
     _relation_step,
+    _older_engine_takes_type,
 )
 
 REFUSED = ("blocked", "unsupported_value_type", "rejected")
@@ -77,14 +78,15 @@ class _RefusalBase(_AdapterPlanBase):
                 nxt = {"hash": "sha256:" + str(n) * 64, "revision": n}
                 inv = _inverse_for(rev1, nxt, [_field_step(1, "customer", "note", kind="field.quarantine")])
                 art = _artifact(steps_n, base=rev1, target=nxt, inverse=inv)
-                pl = adapter.call("plan", _ctx(), {"artifact": art})
-                self.assertTrue(pl["ok"] and pl["result"]["verdict"] != "rejected", pl)
-                ap = adapter.call("apply", _ctx(), {
-                    "idempotencyKey": f"{key}_ap{n}",
-                    "planToken": pl["result"]["planToken"],
-                    "artifact": art,
-                    "approvals": {"changeApproved": "01J00000000000000000000010", "gateApproved": "01J00000000000000000000011"},
-                })
+                with _older_engine_takes_type(adapter, steps_n[0]):  # BPL-033 slice 2: an older site's type change
+                    pl = adapter.call("plan", _ctx(), {"artifact": art})
+                    self.assertTrue(pl["ok"] and pl["result"]["verdict"] != "rejected", pl)
+                    ap = adapter.call("apply", _ctx(), {
+                        "idempotencyKey": f"{key}_ap{n}",
+                        "planToken": pl["result"]["planToken"],
+                        "artifact": art,
+                        "approvals": {"changeApproved": "01J00000000000000000000010", "gateApproved": "01J00000000000000000000011"},
+                    })
                 self.assertTrue(ap["ok"] and ap["result"]["status"] == "applied", ap)
                 rev1 = nxt
         rev3 = {"hash": "sha256:" + "9" * 64, "revision": 4 if with_type_change else 2}

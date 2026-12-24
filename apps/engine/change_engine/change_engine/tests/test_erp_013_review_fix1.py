@@ -449,10 +449,10 @@ def test_a_backend_error_with_a_duplicate_attribute_never_reaches_the_client(bac
 def test_stock_row_whose_price_does_not_give_the_value_back_is_named(backend):
     source = stock_batch(qty="3000000000", amount="100.00")  # 0.000000033 x 3e9 books 99.00
     error = OpeningImporter(backend).preview(source)["errors"][0]
-    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [1]})
+    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [1], "field": "qty"})
     with pytest.raises(ImportFailure) as exc:
         apply_unchecked(backend, source)
-    assert exc.value.where == {"list": "Stock", "rows": [1]}
+    assert exc.value.where == {"list": "Stock", "rows": [1], "field": "qty"}
     assert OpeningImporter(backend).preview(stock_batch(qty="3000000", amount="100.00"))["ok"]
 
 
@@ -461,7 +461,7 @@ def apply_unchecked(backend, source):
 
 
 def test_confirm_and_the_recheck_in_apply_keep_the_named_row(backend, monkeypatch):
-    where = {"list": "Stock", "rows": [1]}
+    where = {"list": "Stock", "rows": [1], "field": "qty"}
     with pytest.raises(ImportFailure) as exc:
         OpeningImporter(backend).confirm(stock_batch(qty="3000000000"), confirmed_by="reviewer",
                                          owner_confirmed_distinct=[], plan_hash="0" * 64)

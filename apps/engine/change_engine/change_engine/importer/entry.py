@@ -14,8 +14,8 @@ from .validation import MAX_BYTES
 
 # Escaped JSON text can be longer than the decoded strings the importer bounds.
 MAX_BODY_BYTES = 4 * MAX_BYTES
-STAGES = frozenset({"validate", "preview", "confirm", "apply", "stage", "preview_parts", "apply_parts",
-                    "withdraw_parts"})
+STAGES = frozenset({"validate", "preview", "confirm", "apply", "stage", "preview_part", "confirm_part",
+                    "preview_parts", "apply_parts", "withdraw_parts"})
 # A JSON number lexeme longer than this is refused before it is converted (no quadratic parse).
 MAX_NUMBER_CHARS = 60
 
@@ -108,7 +108,7 @@ def call(importer, stage: str, body, **kwargs):
         _require_signed_in_human(importer)
         source = load_batch(body)
     except ImportFailure as exc:
-        if stage in {"validate", "preview", "preview_parts"}:
+        if stage in {"validate", "preview", "preview_part", "preview_parts"}:
             return {"ok": False, "errors": [exc.to_dict()], "errors_truncated": True}
         raise
     return getattr(importer, stage)(source, **kwargs)

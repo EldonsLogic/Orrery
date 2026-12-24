@@ -374,7 +374,8 @@ WORDS = {
         "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
         "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
         "stock_on_hand.some": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
-        "stock_on_hand.low": "At or below its reorder level", "stock_on_hand.enough": "No item is at or below its reorder level.",
+        "stock_on_hand.low": "At or below its reorder level, once the goods still to deliver are taken off",
+        "stock_on_hand.enough": "Once the goods still to deliver are taken off, no item is at or below its reorder level.",
         "stock_on_hand.none": "Your plan keeps no stock, so there is nothing to count.",
         "stock_on_hand.how": "Opening quantities, less what was delivered, plus what was received. The Inventory page shows the same figure.",
         "bank_balance.title": "Money in the bank and the cash box", "bank_balance.bank": "In the bank", "bank_balance.cash": "In the cash box",
@@ -444,7 +445,8 @@ WORDS = {
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
         "stock_on_hand.title": "قيمة المخزون بسعر التكلفة", "stock_on_hand.title_count": "الأصناف المتوفرة في المخزون",
         "stock_on_hand.some": "تعرض القائمة كمية كل صنف في كل المستودعات معًا. والكميات الافتتاحية وهمية.",
-        "stock_on_hand.low": "بلغ حد إعادة الطلب أو أقل", "stock_on_hand.enough": "لم يصل أي صنف إلى حد إعادة الطلب.",
+        "stock_on_hand.low": "بلغ حد إعادة الطلب أو أقل بعد خصم المطلوب تسليمه",
+        "stock_on_hand.enough": "بعد خصم المطلوب تسليمه، لم يصل أي صنف إلى حد إعادة الطلب.",
         "stock_on_hand.none": "لا تتضمن خطتك إدارة المخزون، لذلك لا توجد كميات لعرضها.",
         "stock_on_hand.how": "الكميات الافتتاحية ناقص ما سُلّم وزائد ما استُلم. وتعرض صفحة المخزون الرقم نفسه.",
         "bank_balance.title": "الرصيد في البنك والصندوق", "bank_balance.bank": "في البنك", "bank_balance.cash": "في الصندوق",
@@ -666,10 +668,10 @@ def _stock_on_hand(k, _about):
     if stock is None:
         return k.said("stock_on_hand", None, "stock_on_hand.none", page="blueprint")
     first = _stock_figures(k.books)[0]   # the value, or how many items when the plan's items have no cost price
-    figure, title = ({"amount": first["value"], "currency": first["currency"]}, "title") if stock.costs else ({"count": first["value"]}, "title_count")
-    low = {i for i, level in (stock.levels or {}).items() if stock.totals[i] <= level}
+    figure, title = ({"amount": first["value"], "currency": first["currency"]}, "title") if stock.values else ({"count": first["value"]}, "title_count")
+    low = set(stock.low or ())   # the same items that the Inventory page counts
     rows = [{"what": "", "label": k.names[i], "value": {"count": stock.totals[i]}, "note": k.words["stock_on_hand.low"] if i in low else ""} for i in stock.items if i in stock.totals]
-    text = "stock_on_hand.some stock_on_hand.enough" if stock.levels and not low else "stock_on_hand.some"
+    text = "stock_on_hand.some stock_on_hand.enough" if stock.low is not None and not low else "stock_on_hand.some"
     return k.said("stock_on_hand", figure, text, rows, "inventory", title)
 
 

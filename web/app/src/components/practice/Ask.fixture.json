@@ -808,7 +808,7 @@
    "amount": "298609.46",
    "currency": "AED"
   },
-  "text": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up. No item is at or below its reorder level.",
+  "text": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
   "how": "Opening quantities, less what was delivered, plus what was received. The Inventory page shows the same figure.",
   "rows": [
    {
@@ -873,7 +873,7 @@
     "value": {
      "count": 696
     },
-    "note": ""
+    "note": "At or below its reorder level, once the goods still to deliver are taken off"
    },
    {
     "what": "",

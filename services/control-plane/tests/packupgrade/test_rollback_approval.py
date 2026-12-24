@@ -364,6 +364,30 @@ def test_what_changes_during_the_audit_write_still_stops_the_move(c, name):
     assert c.back("req:back-1")["status"] == "moved" and c.pin() == "0.2.0"  # the same request, tried again
 
 
+def test_a_pin_moved_after_an_aborted_try_has_an_audit_id_with_no_aborted_entry(c):
+    """The hold is saved during the audit write, so the step is not: after the release, `advance` sends the same
+    mover request id again. The clock has moved on, and the move gets an audit id of its own."""
+    real = c.r.audit.write
+
+    def slow(audit_id, entry):
+        real(audit_id, entry)
+        if entry["phase"] == "intent":
+            c.w.hold(c.sid)
+
+    c.r.audit.write = slow
+    refused(c.w.advance, c.sid)
+    c.r.audit.write = real
+    assert c.pin() == "0.3.0"
+    c.w.release(c.sid)
+    c.w.at(2)
+    assert c.w.advance(c.sid)["schedule"]["state"] == "rolled_back" and c.pin() == "0.2.0"
+    moved = c.r.store.get_pin("tenant-c1", "SA")["auditId"]
+    aborted = [e for e in c.r.audit.entries.values() if e.get("phase") == "aborted"]
+    assert len(aborted) == 1 and c.r.audit.entries[moved]["phase"] == "intent"
+    assert aborted[0]["requestId"] == c.r.audit.entries[moved]["requestId"]  # the same request, sent again
+    assert moved.replace("audit:pin-", "audit:pin-abort-") not in c.r.audit.entries
+
+
 def test_a_retry_that_wins_during_the_audit_write_is_answered_not_refused(c):
     """Two workers with one request id: b ends the whole roll-back while a writes its audit entry."""
     real, won, commits = c.r.audit.write, [], c.r.store.commits

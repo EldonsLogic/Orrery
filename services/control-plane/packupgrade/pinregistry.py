@@ -184,7 +184,7 @@ class PinRegistry:
         """The audited intent, then the pin's one atomic write. `recheck` runs between the two: what it refuses is
         not written, and the intent gets its `aborted` entry."""
         seq = pin["pinSeq"] + 1
-        audit_id = self._audit_id(op, request_id, tenant_id, country, seq)
+        audit_id = self._audit_id(op, request_id, tenant_id, country, seq, self._now())
         new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store",
                    "countryCode": country, "packId": pin["packId"], "version": entry["version"],
                    "contentDigest": entry["contentDigest"], "publishId": entry["publishId"],

@@ -49,7 +49,9 @@ class StepUpVerifier(Protocol):
 
     def spent_on(self, ref: str, subject: str) -> Optional[str]:
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
-        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047)."""
+        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
+        readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
+        refused `PU-013` for good and its market stays blocked."""
 
 
 class PinMover(Protocol):

@@ -8,6 +8,7 @@ from pp_support import EDITS, HAVE_SCHEMA, schema_errors
 
 from identity import PrincipalKind, Realm
 from packpublish import PublishError
+from packpublish.desk import PackDesk
 from packpublish.stepup import publish_binding, sign_off_binding
 
 HEX = "0" * 64
@@ -263,6 +264,16 @@ def test_signers_see_their_own_countries_and_nobody_else_sees_a_pack(w):
     assert code(w.desk.list_drafts, w.claims(OTHER)) == "PP-017"
     w.trusted.accountants[("AE", OTHER)] = "Accountant of another country"
     assert w.desk.list_drafts(w.claims(OTHER)) == {"me": {"staffId": OTHER}, "drafts": []}
+
+
+def test_a_desk_that_names_no_viewer_role_has_none_and_only_signers_read(w):
+    """The default of `PackDesk` itself: `platform_admin` reads only once both founders have said yes (ADR-0150 item 3)."""
+    desk = PackDesk(publisher=w.pub, drafts=w.drafts, identity=w.idn, step_up=w.desk.step_up, refusals=w.refused.append)
+    assert desk.viewer_role is None
+    w.staff_roles.held[OTHER] = {"platform_admin", "component_reviewer"}
+    assert code(desk.list_drafts, w.claims(OTHER)) == "PP-017"
+    for signer in (FDR, ACC):
+        assert [d["id"] for d in desk.list_drafts(w.claims(signer))["drafts"]] == [D]
 
 
 def test_a_viewer_role_only_reads():

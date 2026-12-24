@@ -8,19 +8,28 @@ the narrowed copy. All checks fail closed; nothing here can widen what the tool 
 
 Refused in this slice (the call service has no record reader and no approval store):
 - a move with any guard: guards are evaluated by code on the record, and this service has no record reader yet;
-- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store. A move
-  counts as one when its `kind` or its Blueprint `declared_kind` is approve or reject, or when its id holds a deciding
-  word (approve, approval, authorise, accept, confirm, release, sign off, reject, decline, deny, with their -s and -ing
-  forms), because on a plain entity a cancel outranks an approve or reject and wins the kind. A move out of a state that
-  an approve, reject or approval-step move of the same tool also leaves is refused whatever its name, because it decides
-  that approval too (#882 item 33; it sees only the moves of one tool). Limit: a past-tense word (`approved`, `rejected`)
-  names the state the move leaves, not a decision, so `reopen_rejected` is judged by its kind;
+- approve and reject moves and Blueprint approval steps: they decide an approval, which needs the approval store. A
+  move counts as one when its `kind` or its Blueprint `declared_kind` is approve, reject or a value the contract does
+  not know, or when its id holds a deciding word (approve, authorise, accept, confirm, release, sign off, reject,
+  decline, deny, with their -s, -ing and noun forms, also with a digit or another word glued on: `approve2`,
+  `approveorder`), because on a plain entity a cancel outranks an approve or reject and wins the kind. A move out of a
+  state that an approve, reject or approval-step move of the same tool also leaves is refused whatever its name,
+  because it decides that approval too (#882 item 33). One exception (#882 M1): a draft discard withdraws the draft and
+  decides nothing. It is a move of kind `cancel_draft` out of the initial state into a final state whose id is exactly
+  `cancelled`, `canceled`, `discarded` or `deleted`, with the word cancel, discard, delete or withdraw in its own id.
+  It then runs on its own risk, guards and approval like any other move (a `withdraw` id is rated R3 by the generator,
+  so the risk gate still refuses it). Any other `cancel_draft` move beside such a deciding move is refused, and so is a
+  draft discard when the `from` of a deciding move cannot be read. Limits: a past-tense word (`approved`, `rejected`)
+  names the state the move leaves, not a decision, so `reopen_rejected` is judged by its kind; only the moves of one
+  tool are seen, and the generator leaves out a move no chat role may run, so such an approve move does not mark its
+  state (needs a contract field);
 - a move of kind `cancel`: it cancels a document after its draft state (an approved sales order, an ordered purchase
-  order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). Draft discards (`cancel_draft`) still
-  run; reversals are rated at least R3 by the generator, so the risk gate refuses them;
-- a move that ends a document under another word (any form of cancel, revoke, abort, terminate, lose or lost, in its id
-  or its `to` state) out of any state but the initial one: a model-drafted Blueprint may name a cancel that way, and the generator would class it
-  an advance (#882 fix 2). From the initial state it is a draft discard and runs, as `cancel_draft` does;
+  order), so it needs a person's approval (#882 M3, founder decision 2026-12-20). This rule leaves `cancel_draft` moves
+  alone; reversals are rated at least R3 by the generator, so the risk gate refuses them;
+- a move that ends a document under another word (any form of cancel, revoke, abort, terminate, rescind, annul, lose,
+  lost or loss, in its id or its `to` state) out of any state but the initial one: a model-drafted Blueprint may name a
+  cancel that way, and the generator would class it an advance (#882 fix 2). Out of the initial state this rule does
+  not apply; the rules above still do. Words outside these lists still pass (Q-930);
 - a cancel verb tool (`<entity>.cancel`, or permission action cancel), made for an entity with no workflow: the same
   rule as a cancel move (#882 fix 2, partner and Eldon 2026-12-20).
 
@@ -31,6 +40,7 @@ discloses that refusal.
 from __future__ import annotations
 
 import copy
+import re
 
 from .classify import tokens
 
@@ -38,18 +48,20 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 # approve and reject decide an approval; a cancel (leaving a state after the draft, such as approved or ordered) needs
 # approval (#882 M3, Eldon 2026-12-20): all three are refused here until the approval store exists
 _MOVES = ("advance", "reversal", "cancel_draft")
-# base, -s and -ing forms (#882 item 26); `sign off` is matched as its two tokens in `deciding_words`
-_DECIDING = {"approve", "approves", "approving", "approval", "approvals", "authorise", "authorises", "authorising",
-             "authorize", "authorizes", "authorizing", "accept", "accepts", "accepting", "confirm", "confirms",
-             "confirming", "release", "releases", "releasing", "signoff", "reject", "rejects", "rejecting", "decline",
-             "declines", "declining", "deny", "denies", "denying"}
-_SIGN_OFF = {("sign", "off"), ("signs", "off"), ("signing", "off")}
-# words that end a document: every form of cancel (the generator knows only cancel, cancelled and canceled) and the
-# other ending words (#882 fix 2, item 27); exact tokens, so `terminal`, `close` and `closeout` stay normal completions
-_ENDING = {"cancel", "cancels", "cancelled", "canceled", "cancelling", "canceling", "cancellation", "cancellations",
-           "cancelation", "cancelations", "revoke", "revokes", "revoked", "revoking", "revocation", "revocations",
-           "abort", "aborts", "aborted", "aborting", "terminate", "terminates", "terminated", "terminating",
-           "termination", "terminations", "lost", "lose", "loses", "losing"}
+_DECLARED = (None, "advance", "cancel", "reversal")  # exact values that decide nothing; anything else counts as deciding
+# Both patterns run on the id's tokens joined with `_` and match inside a token, so a glued digit or word is caught
+# (#882 L1). Deciding: only an exact past tense or agent noun (`approved`, `denied`, `approver`) is left out.
+_DECIDING = re.compile(r"(?:approve|authori[sz]e|release|decline|denie)(?!(?:d|rs?)\d*(?:_|$))"
+                       r"|(?:accept|confirm|reject)(?!ed\d*(?:_|$))"
+                       r"|approv(?:al|ing)|authori[sz](?:ing|ation)|releasing|declining|deny|denial"
+                       r"|sign(?:s|ing)?off|(?:^|_)sign(?:s|ing)?_offs?\d*(?:_|$)")
+# words that end a document (#882 fix 2, item 27); `terminal`, `close` and `determination` stay normal completions
+_ENDING = re.compile(r"cancel|revo[kc]|abort|(?<!de)terminat|rescind|resciss|annul|lost"
+                     r"|(?:^|_)(?:loss|losses|lose|loses|losing)\d*(?:_|$)")
+# A draft discard, exact words only: the generator's plain cancel-named states (shipped workflows use `cancelled`) and
+# the words its id must hold one of
+_DISCARD_STATES = frozenset({"cancelled", "canceled", "discarded", "deleted"})
+_DISCARD_VERBS = frozenset({"cancel", "discard", "delete", "withdraw"})
 
 
 def _strs(v) -> list | None:
@@ -60,24 +72,44 @@ def _rank(v) -> int | None:
     return _RANK.get(v) if isinstance(v, str) else None
 
 
+def _joined(name: str) -> str:
+    return "_".join(tokens(name))
+
+
 def deciding_words(tid: str) -> bool:
-    """True when a move id holds a word that decides an approval (verb forms; past tense names a state)."""
-    toks = tokens(tid)
-    return bool(set(toks) & _DECIDING) or any(pair in _SIGN_OFF for pair in zip(toks, toks[1:]))
+    """True when a move id holds a word that decides an approval (verb and noun forms; past tense names a state)."""
+    return bool(_DECIDING.search(_joined(tid)))
 
 
 def ends_document(tid: str, to) -> bool:
     """True when a move id or its `to` state holds an ending word; a `to` that is not text counts as one (fail closed)."""
-    return not isinstance(to, str) or bool((set(tokens(tid)) | set(tokens(to))) & _ENDING)
+    return not isinstance(to, str) or bool(_ENDING.search(_joined(tid)) or _ENDING.search(_joined(to)))
 
 
-def decides_from(entries: list, frm: str) -> bool:
-    """True when a move of the tool out of state `frm` is an approve or reject (by kind or declared kind) or a Blueprint
-    approval step (anything but `False`): every move out of that state then decides the approval (#882 item 33). Such
-    a move whose `from` is not text counts as leaving every state (fail closed)."""
-    return any((x.get("from") == frm or not isinstance(x.get("from"), str))
-               and (x.get("kind") in ("approve", "reject") or x.get("declared_kind") in ("approve", "reject")
-                    or x.get("approval_step") is not False or deciding_words(str(x.get("id")))) for x in entries)
+def discards_draft(e: dict) -> bool:
+    """True for a draft discard: kind `cancel_draft`, out of the initial state, into a final state whose id is exactly one
+    of `_DISCARD_STATES`, with a word of `_DISCARD_VERBS` in its own id. All five are checked on the stored tool entry, so
+    a state that only contains such a word (`cancel_approved`, `uncancelled`) or a neutral id (`process_request`) is not
+    a discard."""
+    to = e.get("to")
+    return (e.get("kind") == "cancel_draft" and e.get("from_state_kind") == "initial" and e.get("to_state_kind") == "final"
+            and isinstance(to, str) and to in _DISCARD_STATES and bool(set(tokens(e.get("id"))) & _DISCARD_VERBS))
+
+
+def decides(x: dict) -> bool:
+    """True when a move is an approve or reject (by kind, declared kind or a word in its id) or a Blueprint approval step
+    (anything but `False`). A kind or declared kind outside the known values counts as one (fail closed, #882 L2)."""
+    return (x.get("kind") not in (*_MOVES, "cancel") or x.get("declared_kind") not in _DECLARED
+            or x.get("approval_step") is not False or deciding_words(str(x.get("id"))))
+
+
+def decides_from(entries: list, e: dict) -> bool:
+    """True when a deciding move of the tool leaves the same state as `e`: `e` then decides the approval too (#882 item
+    33), unless it discards a draft (#882 M1). A deciding move whose `from` is not text counts as leaving every state,
+    for a draft discard as well (fail closed)."""
+    discard = discards_draft(e)
+    return any(decides(x) and (not isinstance(x.get("from"), str) or (x["from"] == e.get("from") and not discard))
+               for x in entries)
 
 
 def cancel_verb(tool: dict) -> bool:
@@ -144,8 +176,7 @@ def narrow_transition(tool: dict, arguments: dict) -> tuple[dict | None, str | N
         tid_schema["enum"] = [tid]  # the engine and authorizer see only this move
     if isinstance(sbr, dict):
         out["requires"]["scopes_by_role"] = {r: s for r, s in sbr.items() if r in roles}
-    if (e.get("guards") != [] or e.get("kind") not in _MOVES or e.get("approval_step") is not False
-            or e.get("declared_kind") in ("approve", "reject") or deciding_words(tid) or decides_from(entries, frm)
+    if (e.get("guards") != [] or e.get("kind") not in _MOVES or decides(e) or decides_from(entries, e)
             or (e.get("from_state_kind") != "initial" and ends_document(tid, e.get("to")))):
         return out, "approval_required"
     return out, None

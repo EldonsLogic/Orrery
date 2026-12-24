@@ -205,7 +205,8 @@ class DiscoveryRuntime:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
-                    questions = [self.interviewer.catalog.get(q).text[lang] for q in held if q != sector.SECTOR]  # `sector.fit` said it
+                    questions = [" ".join([self.interviewer.catalog.get(q).text[lang], words.get(f"held_why_{q}", "")]).strip()
+                                 for q in held if q != sector.SECTOR]  # `sector.fit` said it
                     if questions:
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
                     if blueprint and vat_open(session, blueprint):

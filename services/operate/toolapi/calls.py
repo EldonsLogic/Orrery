@@ -3,18 +3,22 @@
 Order, all fail closed: authenticate the caller (identity from the request the runtime built from the verified
 principal, never from arguments) -> known tool -> arguments shape and 2-decimal quantities -> a workflow tool is narrowed
 to the one move it names (transition_call.py; later steps see only that move) -> authorizer port (roles and
-scope, OPR-004; missing, raising or non-True denies) -> agent and tainted approval refusal -> audit start -> durable
-deduplication -> a replay is authorised again before it is disclosed -> the engine port runs as the calling user ->
+scope, OPR-004; missing, raising or non-True denies) -> agent eligibility -> agent and tainted approval refusal -> audit
+start -> durable deduplication -> a replay is authorised again before it is disclosed -> the engine port runs as the calling user ->
 the outcome is stored and audited. Every call writes an audit record without raw arguments (hash only). No route is
 registered by this module; the engine, authorizer, audit sink and store are injected, so nothing here reaches a network.
 The engine port gets the caller's tenant and user, never a service identity. An engine failure is stored as the
 outcome and never re-sent (ADR-0069 4.2).
 
-Port duties for workflow moves (no port is built yet; OPR-004 owns them, and no route may run a move before both hold):
+Port duties for workflow moves (no port is built yet; OPR-004 owns them, and no route may run a move before all hold):
 - Authorizer: `authorize_call` and `authorize_replay` check the caller's loaded roles against the narrowed tool's
   `requires.roles` (the move's `allowed_roles`), not only `requires.permission`; a permission-only check would let a
   role outside the move run it. The chat runtime checks move roles too (`runtime/allowlist.py`), but a call that does
   not come through it relies on this port.
+- Authorizer, record scope (who may cancel): the authorizer checks the record against the caller's scope for the move
+  (the narrowed `requires.scopes_by_role`) on `authorize_call` and `authorize_replay`, with a test that an `own_records`
+  role cannot cancel another person's request, while a role with a wider scope that holds the move may, and the audit
+  record names who did.
 - Engine port: a move runs only when the record is in the move's `from` state (the narrowed `transitions[0]["from"]`)
   and at the call's `expected_version`, checked atomically with the write; otherwise nothing is written and the port
   raises `EngineRefused`. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
@@ -297,10 +301,10 @@ class ToolCallService:
             allowed = False
         if allowed is not True:
             return _err("permission_denied")
+        if req.agent_class and tool.get("agent_creatable") is not True:  # before the refusal: an agent-forbidden call
+            return _err("permission_denied")  # must never become a pending approval (#882 L4)
         if refusal:  # disclosed only to a caller the authorizer allows (contract section 4: roles before approval)
             return _err(refusal)
-        if req.agent_class and tool.get("agent_creatable") is not True:
-            return _err("permission_denied")
         if _gate(req, tool, narrowed, whole_risk if narrowed else None):
             return _err("approval_required")
         if not self._audit_start(req, tool, audit_id, ahash):

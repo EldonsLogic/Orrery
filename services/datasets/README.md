@@ -49,3 +49,13 @@ sa = load_market("SA")      # verifies the SHA-256 against manifest.json, raises
 everything = load_all()     # {"SA": ..., "AE": ..., "EG": ..., "QA": ...}
 ```
 Or read `data/<file>.json` directly and check it against the manifest. Seeding a dev bench means mapping these records to the engine's import format, which belongs to the importer that needs it, not here. The data never names the engine. No eval-set export is shipped: `evals/sets` is a JSONL layout for prompt and expected-behaviour records (Arabic core), and the month-simulation replay format is still undefined in [evals/README.md](../../evals/README.md); the first eval that needs this data defines it.
+
+## A sample month for a plan (QA-009)
+`from services.datasets.plan_month import sample_month`; `sample_month(blueprint)` returns October 2026 for one approved plan: customers, suppliers, items and the documents (`sales_order`, `sales_invoice`, `purchase_invoice`, `payment`, `purchase_order`). It is made up (class C1), the same for the same plan, and changes neither the plan nor the data files.
+- From the country's dataset: parties, items, base documents (without their discounts), and the VAT rate. The four edge-case customers and the individual get ordinary names; `ITEM-013` is renamed; the second order and its invoice get another quantity, so they differ from the first. No VAT numbers where the country has no VAT.
+- From the plan: record fields, currency, VAT registered or not, payment terms, branches, the working week (or the country's), prices include VAT, and the approval limits (an order just above and just below each total limit, one above the discount limit). A customer's credit limit goes up where an order would pass it.
+- `prices_include_vat` (true or false) says whether `unit_price` already holds the VAT, for sales and purchase prices alike. Where true, add no tax on top.
+- Document dates are working days. A due date is the date plus the payment terms, so it can fall on a weekend.
+- Limits: each condition of a rule is taken alone, so a rule that needs two (total and discount) may get no order that meets both. A total limit on invoices, bills or payments gets no document. A limit in another currency is skipped; one that is not a number raises `ValueError`.
+- Added here: three supplier bills, at cost price. A payment's `amount` is the invoice total with VAT rounded once per document; an invoice paid in part keeps the dataset's share.
+- Test expectations only, not tax output. Tests: `tests/test_plan_month.py` (they need the Blueprint template and its interview code).

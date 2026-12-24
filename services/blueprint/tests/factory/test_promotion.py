@@ -1,4 +1,4 @@
-"""BPL-017 promotion: a named reviewer who is not the requester turns a sandbox draft into a candidate (ADR-0034,
+"""BPL-017 promotion: a named reviewer, not the requester or an approver, turns a sandbox draft into a candidate (ADR-0034,
 ADR-0065 item 7). Drafts are made by the real drafter through the PLT-026 fake port; no live model calls."""
 import copy
 import json

@@ -10,7 +10,8 @@ folder under the caller's sandbox root (never components/ or the library). Order
 first, then the approved record is read again, then the rename, then the final `drafted` record; a crash never leaves a
 draft without an audit record.
 Candidate code is never run in this slice (no OS sandbox before INF-014). Nothing is promoted: promotion needs a
-named reviewer who is not the requester (ADR-0034). Every outcome, including an internal error, is one audit record.
+named reviewer who is neither the requester nor an approver (ADR-0034, Q-420). Every outcome, including an internal
+error, is one audit record.
 AI drafts two parts: a component (`draft`), and the tests and translations of an approved one (`draft_tests`, `codegen/`).
 Both take the one path `_run`: the same staff check, approval, call, checks, audit and second read (ADR-0065).
 """
@@ -280,7 +281,7 @@ class Drafter:
                "tenant_id": None, "requester": None, "owner": self.owner, "call_id": None, "model": None,
                "manifest_sha256": None, "files_sha256": None, "sandbox": None, "hits": [], "draft_dir": None,
                "replayed": False, "reviewed": False, "promotable": False,
-               "promotion": "manual only: a named reviewer who is not the requester (ADR-0034)"}
+               "promotion": "manual only: a named reviewer, not the requester or an approver (ADR-0034, Q-420)"}
         tmp = placed = None
         try:
             rec["record_id"] = _safe(record_id, RECORD_RE)      # first: every refusal names the record that was asked for

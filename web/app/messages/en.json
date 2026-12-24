@@ -2302,6 +2302,9 @@
       },
       "partly": "Our library has only a part of this yet: {name}.",
       "short": {
+        "business": {
+          "needs": "what this kind of business needs"
+        },
         "platform": {
           "approvals": "approval rules",
           "roles": "job roles"

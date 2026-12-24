@@ -316,6 +316,7 @@ describe('what the owner knows before Send', () => {
     ['platform', 'platform.roles'], ['platform', 'platform.approvals'],
     ['integration', 'integration.bank_feed'], ['integration', 'integration.my-app'], ['integration', 'integration.unmapped.0'],
     ['component', 'core.crm'], ['component', 'core.not_in_our_words'], ['entity', 'sales_invoice'], ['workflow', 'order_to_cash'], ['report', 'aged_receivables'],
+    ['business', 'business.needs'], // #955: a kind of business we have no list for
   ];
   it.each(LOCALES)('no internal key is on the page for any part that is open (%s)', (l) => {
     const m = messages[l].ownerApproval;
@@ -333,6 +334,12 @@ describe('what the owner knows before Send', () => {
       }
     }
     mount(plan, l); // for the shared clean-up
+  });
+  it.each(LOCALES)('the summary names the needs of a kind of business we have no list for (%s)', (l) => {
+    const items = [{ kindKey: 'oa.gap.kind.business', status: 'not_analysed', statusKey: 'oa.gap.status.not_analysed', ref: 'business.needs' }];
+    mount(withSections({ gaps: { blocksProductionKey: 'oa.gaps.blocks_production', items } }), l);
+    const name = l === 'en' ? 'what this kind of business needs' : 'ما يحتاج إليه هذا النوع من النشاط';
+    expect(plain(glance())).toContain(messages[l].ownerApproval.glance.needs.replace('{items}', name));
   });
   it.each(LOCALES)('a part with a name in the plan is called by it (%s)', (l) => {
     const m = messages[l].ownerApproval;

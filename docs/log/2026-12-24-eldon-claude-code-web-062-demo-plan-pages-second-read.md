@@ -10,6 +10,7 @@ The findings of the second read of #957 are closed: a refused Reject or Ask for 
 
 ## Files touched
 - web/app/src/components/approval/OwnerApprovalView.tsx: the refusal stays; open parts and unpriced items in plain words
+- web/app/messages: `gap.short.business.needs` is new, for the row #955 adds; its kind label comes with #955
 - web/app/src/approval/live.ts: a code of the wrong shape gets the same words as no code
 - web/app/messages/en.json, ar.json: `gap.partly` is new; `glance.needs` and `error.code_missing` changed
 - web/app/src/approval/live.test.tsx, components/approval/approvalOrder.test.tsx, buildBlock.test.tsx: tests, with the code field, the test phone and the way on

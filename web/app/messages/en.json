@@ -2939,7 +2939,6 @@
     "loading": "Loading the inbox",
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
-    "instagram": "Instagram messages are not available yet.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -2954,10 +2953,12 @@
     "messages": "Messages",
     "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",
     "unsupported": "The customer sent something other than text. Only text messages can be shown.",
+    "withdrawn": "The customer deleted this message.",
     "templateSent": "Approved template sent",
     "template": "Approved template: <d>{name}</d>",
     "channel": {
       "whatsapp": "WhatsApp",
+      "instagram": "Instagram",
       "messenger": "Facebook Messenger",
       "sms": "SMS"
     },
@@ -2987,6 +2988,8 @@
     "reply": {
       "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
       "noWindow": "Only an approved template can be sent.",
+      "instagramWindow": "Replies are allowed until {time}. After that, wait until the customer writes again.",
+      "instagramNoWindow": "The time to reply is over. You can reply once the customer writes again.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
     }

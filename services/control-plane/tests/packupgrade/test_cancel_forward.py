@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from packupgrade import approval_statement
+from packupgrade import approval_statement, session_ref
 from packupgrade.firstpins import FirstPins
 from packupgrade.fakes import FakeRepoPacks
 from pu_support import D2, D3, FDR, OTHER, T0, stamp
@@ -207,6 +207,16 @@ def test_a_hold_keeps_the_codes_of_the_companies_that_were_refused_in_the_same_s
     assert w.advance(sid)["schedule"]["holdReason"] == "rollback_outcome_unknown"
     hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"][-1]
     assert hold["refusalCodes"] == {"tenant-c1": "approval_invalid", "tenant-c2": "registry_unavailable"}
+
+
+@pytest.mark.parametrize("first", ["-", "_"])
+def test_a_founder_whose_session_id_begins_with_a_dash_or_an_underscore_can_cancel(r, first):
+    raw = first + "kX3vT9qLr0aBcDeFgHiJw"
+    refused(cancel(r, actor={**FOUNDER, "tokenId": raw}), "actor_not_allowed", True)
+    assert cancel(r, actor={**FOUNDER, "tokenId": session_ref(raw)})["status"] == "cancelled"
+    entry = next(e for e in r.audit.entries.values() if e["action"] == "country_pack.pin.cancel")
+    assert "jti:" + raw in json.dumps(entry)
+    refused(r.up("req:up-1"), "request_cancelled", True)
 
 
 # --- the company's own event -----------------------------------------------------------------------------------------

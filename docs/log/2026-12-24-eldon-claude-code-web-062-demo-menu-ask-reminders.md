@@ -76,6 +76,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - The line above a page of the practice company begins with the name on the approved plan (`GET /v1/demo/company`).
 - The practice package remembers the digests of the last 200 plans that passed its check: an approval takes 103 ms of processor time (404 before), a new company 614
   (1,034), the list of actions 17 (118). The hourly clean-up also deletes the counts per address of earlier days.
+- Merged #958 at 24a07b331 (stock, bank and cash box, every report with its tables, ways on from each page). Home has one list of ways on, with "Your records" at
+  `/records/` and the payment reminders in it; its earlier row of two links is gone.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

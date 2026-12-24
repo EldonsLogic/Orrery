@@ -164,8 +164,8 @@ describe('the three pages of the practice company', () => {
   it.each(['en', 'ar'] as const)('home and reports lead to the questions and the reminders, and say one thing about due dates (%s)', async (locale) => {
     const to = (href: string) => [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.replace(/\/?$/, '/') === href).map((a) => a.textContent);
     await mount(<HomeView />, locale);
-    expect(to('/ask/')).toEqual([messages[locale].practiceAsk.title]);
-    expect(to('/reminders/')).toEqual([messages[locale].practiceReminders.title]);
+    expect(to('/ask/')).toEqual([messages[locale].practiceHome.go.ask]); // one way there, not two
+    expect(to('/reminders/')).toEqual([messages[locale].practiceHome.go.reminders]);
     for (const [url, block] of [['aging', messages[locale].practiceHome.aging], ['approvals', messages[locale].approvals.reminders]] as const) {
       expect(block.match(/<link>(.*)<\/link>/)![1], url).toBe(messages[locale].practiceReminders.title); // the name of the page
     }
@@ -215,7 +215,7 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.states.no_approval);
     expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
-    expect(host.querySelector('a[href^="/records"]')).toBeNull();
+    expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();
     expect(await axeClean()).toEqual([]);
     const buying = await mount(<DepartmentPage dept="purchasing" />, locale);

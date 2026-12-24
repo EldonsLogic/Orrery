@@ -14,15 +14,17 @@ export const practiceOn = (path: string) => onlineDemo() && demoPageOf(path)?.gr
 
 export type Waiting = { id: string; kind: string; ref: string; party: LocalText; amount: { amount: string; currency: string }; reason: LocalText };
 type Exact = { amount: string; currency: string };
-export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: Exact | { count: number }; waiting?: Exact };
+export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: Exact | { count: number }; waiting?: Exact; overdue?: number };
 export type Figures = {
   vatRegistered: boolean;
   currency: string;
   period: { period: string; as_of: string };
   waiting: number;
-  home: { asOf: string; kpis: PracticeKpi[]; approvals: Waiting[] };
-  reports: { reports: unknown[]; results: Record<string, unknown> };
-  departments: { departments: string[]; homes: Record<string, unknown> };
+  // The parts marked unknown are absent in an older stored answer; practiceParts.ts checks each where it is drawn.
+  names?: unknown;
+  home: { asOf: string; kpis: PracticeKpi[]; approvals: Waiting[]; cash?: unknown };
+  reports: { reports: unknown[]; results: Record<string, unknown>; tables?: unknown; without?: unknown; waiting?: unknown };
+  departments: { departments: string[]; homes: Record<string, unknown>; tables?: unknown; waiting?: unknown };
 };
 
 export type FiguresAnswer = { kind: 'ready'; data: Figures } | Refusal;
@@ -33,7 +35,7 @@ export const AMOUNT = /^-?\d{1,18}(\.\d{1,6})?$/;
 const isMoney = (v: unknown) => isObject(v) && isMatch(v.amount, AMOUNT) && isMatch(v.currency, CURRENCY);
 const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const isKpi = (v: unknown): v is PracticeKpi =>
-  isObject(v) && isObject(v.value) && (v.waiting === undefined || isMoney(v.waiting)) &&
+  isObject(v) && isObject(v.value) && (v.waiting === undefined || isMoney(v.waiting)) && (v.overdue === undefined || isCount(v.overdue)) &&
   (v.id === 'awaiting_approval' ? isCount(v.value.count) : (v.id === 'sales_month' || v.id === 'receivables') && isMoney(v.value));
 const isWaiting = (v: unknown): v is Waiting =>
   isObject(v) && isText(v.id, 64) && isText(v.kind, 64) && isText(v.ref, 64) && isLocal(v.party) && isMoney(v.amount) && isLocal(v.reason);

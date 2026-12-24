@@ -3427,7 +3427,7 @@
         "payables_outstanding_vat": "You owe suppliers, with VAT",
         "receivables_total_vat": "Customers owe you in total, with VAT",
         "payables_total_vat": "You owe suppliers in total, with VAT",
-        "cash_position": "Money in the bank and the cash box"
+        "cash_position": "Money in the bank and cash"
       },
       "vat": {
         "output_vat": "VAT on sales",
@@ -3435,7 +3435,7 @@
         "net_payable": "VAT on sales less VAT on purchases"
       },
       "inventory": {
-        "stock_value": "Stock value at cost price",
+        "stock_value": "Value of stock, at cost price",
         "items_in_stock": "Items in stock",
         "low_stock_items": "Items at or below their reorder level"
       }
@@ -3468,7 +3468,82 @@
     "entered": "Entered",
     "welcome": "Welcome to your practice company",
     "everyReport": "These are the reports this practice month has figures for. Your plan can have more, such as stock on hand. In real use, each role sees only the reports your plan gives it.",
-    "also": "More about this month:"
+    "partFailed": "This part could not be read",
+    "partFailedBody": "So it is not shown. Reload the page to try again.",
+    "cash": {
+      "title": "Money in the bank and cash",
+      "total": "Bank and cash box together",
+      "bank": "Bank",
+      "cash": "Cash box",
+      "in": "Coming in, waiting for a person",
+      "out": "Going out, waiting for a person"
+    },
+    "cashMadeUp": "The opening balance is made up. A payment counts once a person approves it.",
+    "stockMadeUp": "Made-up stock for the practice month.",
+    "goodsAlone": "Goods count when they are delivered or received. Your plan asks nobody to approve that.",
+    "invoiceCounts": "An invoice counts once a person approves it.",
+    "toDeliver": "\"To deliver\" is what customers ordered and have not received yet. It can be more than you have on hand: then you buy more first. An order that waits for a person is not in it.",
+    "ordersAll": "In real use each sales representative sees only their own orders here. This practice company has no sales representative, so you see all of them.",
+    "beforeVat": "Amounts are before VAT.",
+    "withVat": "Amounts include VAT.",
+    "daysFrom": "Days are counted from {date}, the last day of the month.",
+    "inCurrency": "{name} ({currency})",
+    "allReports": "You see every report of your plan here. In real use, each role sees only the reports your plan gives it.",
+    "someReports": "You see {shown} of your plan's {total} reports here. This practice month has no figures for: {names}. In real use, each role sees only the reports your plan gives it.",
+    "nothingOwed": {
+      "customers": "No customer owes you money on an approved invoice. When you approve an unpaid invoice, you see here who owes what.",
+      "suppliers": "You owe no supplier money on an approved invoice. When you approve an unpaid supplier invoice, you see here whom you owe and how much."
+    },
+    "tables": {
+      "by_warehouse": "Stock on hand by warehouse and item",
+      "by_customer": "Sales by customer",
+      "owedByCustomer": "What each customer owes",
+      "by_branch": "Sales by branch",
+      "by_supplier": "What you owe each supplier",
+      "by_invoice": "Invoices not yet paid, by due date",
+      "orders": "Sales orders of the month",
+      "money_moves": "Money in and out of the bank and cash box"
+    },
+    "columns": {
+      "warehouse": "Warehouse",
+      "item": "Item",
+      "on_hand": "On hand",
+      "to_deliver": "To deliver to customers",
+      "value": "Value at cost price",
+      "customer": "Customer",
+      "supplier": "Supplier",
+      "branch": "Branch",
+      "sales": "Entered",
+      "waiting": "Waiting for a person",
+      "day": "Date",
+      "document": "Document",
+      "amount": "Amount",
+      "state": "Status",
+      "owed": "Owed",
+      "late": "Of this, late",
+      "due": "Due date",
+      "days_left": "Days left",
+      "days_late": "Days late",
+      "what": "What happened",
+      "party": "Who",
+      "in": "Money in",
+      "out": "Money out",
+      "balance": "Balance"
+    },
+    "go": {
+      "title": "Go to",
+      "approvals": "Approvals",
+      "notifications": "Notifications",
+      "records": "Your records",
+      "ask": "Ask",
+      "customers": "Customers",
+      "salesInvoices": "Sales invoices",
+      "suppliers": "Suppliers",
+      "purchaseInvoices": "Supplier invoices",
+      "reports": "Reports",
+      "reminders": "Payment reminders"
+    },
+    "goodsInvoiced": "Goods count once a person approves their invoice."
   },
   "approvals": {
     "title": "Approvals",

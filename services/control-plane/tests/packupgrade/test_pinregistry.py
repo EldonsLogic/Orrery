@@ -86,7 +86,7 @@ class Reg:
                                           schedule_ref=SCHED, actor=actor, approval=approval,
                                           expected_version=expected)
 
-    def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK):
+    def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK, content=None):
         """With the approval stored for SCHED and the registry's own record, as if that schedule had moved the tenant
         from `to` to `expected`."""
         pin = self.store.pins[(tenant, "SA")]
@@ -96,8 +96,9 @@ class Reg:
         statement = action_statement("rollback", SCHED, "req:rb-given", reasonRef="reason:rb-01", approvalRef="appr:rb-01")
         self.reg.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
         assert self.reg.stepups.consume("stepup:rb-01", FDR, statement)
-        with self.stored(id=SCHED, countryCode="SA", targetVersion=expected, contentDigest=CD.get(expected),
-                         state="rolling_back", moves={tenant: {"status": "moved", "fromVersion": to}},
+        with self.stored(id=SCHED, countryCode="SA", targetVersion=expected,
+                         contentDigest=content or CD.get(expected), state="rolling_back",
+                         moves={tenant: {"status": "moved", "fromVersion": to}},
                          rollback={**ROLLBACK, "requestId": "req:rb-given"}):
             return self.reg.rollback(rid, tenant_id=tenant, country="SA", to_version=to, expected_version=expected,
                                      schedule_ref=SCHED, approval=approval, actor=FOUNDER)

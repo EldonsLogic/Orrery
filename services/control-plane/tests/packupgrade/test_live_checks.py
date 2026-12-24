@@ -66,7 +66,7 @@ def test_a_roll_back_is_judged_by_the_version_the_company_leaves(r, name):
     bad = pack("0.3.0", note=name, **{"low": "0.1.0", **change})
     r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", bad, PID["0.3.0"])
     before = world(r)
-    refused(r.back("req:back-1"), code, True)
+    refused(r.back("req:back-1", content=bad), code, True)
     nothing_written(r, before)
 
 

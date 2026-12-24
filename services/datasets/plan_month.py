@@ -7,18 +7,19 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from decimal import ROUND_DOWN, ROUND_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
 
 from .loader import load_market
-from .money import compute_totals, d, s
+from .money import d, s
 from .names import MARKETS
 from .plan_bank import PAID_ON, sample_bank, supplier_payment
-from .plan_stock import order_bills, sample_records, sample_stock
+from .plan_stock import order_bills, reorder_levels, sample_records, sample_stock
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEKEND = {"AE": ("sat", "sun")}  # the others rest on Friday and Saturday (services/blueprint/validator/defaults.py)
 LARGEST_LIMIT = Decimal("1e15")  # the contract's typed money holds 15 digits
 PERIOD = ("2026-10-01", "2026-10-31")
+THREE_DECIMALS = ("KWD", "BHD", "OMR", "JOD")   # the books of the practice company know no other currency with three
 COUNTRIES = ("AE", "SA", "EG", "QA")
 # Stand-ins for the dataset's edge-case customers (very long, punctuation, control characters, digits).
 NORMAL_NAMES = (
@@ -141,6 +142,7 @@ class _Month:
         self.rate_percent = configured if vat.get("registered") else Decimal(0)
         self.included = bool(vat.get("pricesIncludeVat"))
         self.currency = (company.get("locale") or {}).get("currency") or market["meta"]["currency"]
+        self.coin = Decimal("0.001" if self.currency in THREE_DECIMALS else "0.01")
         self.customers = _parties(market, "customer", self.entities.get("customer", {}), language)
         self.suppliers = _parties(market, "supplier", self.entities.get("supplier", {}), language)
         rates = next(p for p in market["price_lists"] if p["is_default"])["rates"]
@@ -152,8 +154,13 @@ class _Month:
                            for r in self.customers + self.suppliers if "payment_terms_days" in r})
 
     def total(self, lines: list) -> Decimal:
-        rate = Decimal(0) if self.included else self.rate_percent
-        return Decimal(compute_totals([(ln["quantity"], ln["unit_price"], "0") for ln in lines], "0", rate)["total"])
+        """With VAT, rounded once for the whole document, as the books do it."""
+        net = sum((d(ln["quantity"]) * d(ln["unit_price"]) for ln in lines), Decimal(0))
+        return self.rounded(net * (1 + (Decimal(0) if self.included else self.rate_percent) / 100))
+
+    def rounded(self, amount: Decimal) -> Decimal:
+        """In the smallest coin of the plan's currency, half away from zero."""
+        return amount.quantize(self.coin, ROUND_HALF_UP)
 
     def document(self, kind: str, ident: str, date: str, party: str, lines, index: int, **more) -> dict:
         prices = self.cost if kind.startswith("purchase") else self.selling
@@ -189,8 +196,9 @@ class _Month:
         return [(item, qty) for item, qty in quantities.items() if qty] or None
 
 
-def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list) -> None:
-    """One order each side of every total limit, and one order above every discount limit."""
+def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list) -> list:
+    """One order each side of every total limit, and one order above every discount limit. Returns the total limits: (entity, op, limit)."""
+    limits = []
     for rule in approvals:
         entity = (rule.get("appliesTo") or {}).get("entity")
         if entity not in ("sales_order", "purchase_order") or entity not in month.entities:
@@ -214,12 +222,14 @@ def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list)
                 continue
             limit = _limit(rule, typed.get("amount") if typed else condition.get("value"))
             if field == "total_amount":
+                limits.append((entity, condition["op"], limit))
                 for other, above in enumerate((True, False)):
                     lines = month.near(prices, limit, above)
                     if lines:
                         add(lines, other)
             elif sales and limit < 100:
                 add([("ITEM-001", 20), ("ITEM-004", 10)], discount_percent=_value(min(limit + 1, Decimal(100))))
+    return limits
 
 
 def _cover_credit(month: _Month, orders: list) -> None:
@@ -261,15 +271,15 @@ def sample_month(blueprint: dict) -> dict:
         total = month.total(billed[p["sales_invoice"]]["lines"])
         share = min(d(p["amount"]) / originals[p["sales_invoice"]], Decimal(1))  # part paid stays part paid
         payments.append({"id": p["id"], "date": _workday(p["posting_date"], month.weekend), "party": p["customer"], "lines": [],
-                         "against": p["sales_invoice"], "amount": s(total * share), "payment_type": "receive",
+                         "against": p["sales_invoice"], "amount": _value(month.rounded(total * share)), "payment_type": "receive",
                          "method": p["method"] if code == "SA" or p["method"] != "mada" else "cheque",
                          "bank_reference": p["bank_reference"]})
     if "purchase_invoice" in month.entities:
-        payments.append(supplier_payment(f"PAY-{len(payments) + 1:04d}", bills[0], s(month.total(bills[0]["lines"])),
+        payments.append(supplier_payment(f"PAY-{len(payments) + 1:04d}", bills[0], _value(month.total(bills[0]["lines"])),
                                          _workday(PAID_ON, month.weekend), f"SYN-{code}-{len(payments) + 1:04d}"))
 
     purchases = []
-    _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)
+    limits = _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)
     order_bills(month, bills, purchases)
     _cover_credit(month, orders)
 
@@ -277,7 +287,10 @@ def sample_month(blueprint: dict) -> dict:
                  "purchase_order": purchases}
     documents = {kind: docs if kind in month.entities else [] for kind, docs in documents.items()}
     rate = month.rate_percent / 100
-    more = {"stock": sample_stock(month.entities, market, documents), "bank": sample_bank(month.entities, code),
+    stock = sample_stock(month.entities, market, documents)
+    if stock:
+        reorder_levels(month, limits, documents, stock)
+    more = {"stock": stock, "bank": sample_bank(month.entities, code),
             "records": sample_records(month, market, documents)}
     return {"period": list(PERIOD), "currency": month.currency, "prices_include_vat": month.included,
             "tax": {"code": "VAT" if rate else "ZERO", "rate": _value(rate) if rate else "0"},

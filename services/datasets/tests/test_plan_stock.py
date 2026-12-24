@@ -105,6 +105,8 @@ def test_the_documents_are_only_read(monkeypatch):
     monkeypatch.setattr(plan_month, "sample_records", lambda *a: None)
     before = sample_month(plan("AE", branches=3))
     assert "stock" not in before
+    for item in (*now["items"], *before["items"]):   # the one value that follows the stock, in an item and in no document
+        item.pop("reorder_level")
     assert json.dumps({k: v for k, v in now.items() if k not in ("stock", "records")}) == json.dumps(before)
 
 

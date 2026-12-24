@@ -109,7 +109,7 @@ def test_the_sample_company_of_the_emirates():
     month = sample_month(bp)
     first, last = figures(bp, month), figures(bp, month, held(bp, month))
     assert {k: [t["id"] for t in v] for k, v in first["reports"]["tables"].items()} == {
-        "sales_overview": ["by_customer", "by_branch"], "stock_on_hand": ["by_warehouse"], "my_orders": ["orders"]}
+        "sales_overview": ["by_customer", "by_branch"], "stock_on_hand": ["low_stock", "by_warehouse"], "my_orders": ["orders"]}
     assert [t["id"] for t in last["reports"]["tables"]["receivables_aging"]] == ["by_customer", "by_invoice"]
     assert [t["id"] for t in last["reports"]["tables"]["payables_aging"]] == ["by_supplier", "by_invoice"]
     [branches] = [t for t in last["reports"]["tables"]["sales_overview"] if t["id"] == "by_branch"]
@@ -177,5 +177,5 @@ def test_the_tables_keep_no_word_of_their_own(country, currency, vat):
     out = figures(*made(country, currency, vat))
     assert not any(isinstance(cell, (dict, float)) for tables in out["reports"]["tables"].values() for t in tables for r in t["rows"] for cell in r)
     assert {c["unit"] for tables in out["reports"]["tables"].values() for t in tables for c in t["columns"]} \
-        <= {"name", "text", "day", "count", "money", "state"}
+        <= {"name", "text", "day", "count", "number", "money", "state"}
     assert "sales_rep" not in json.dumps(out["reports"]["tables"])

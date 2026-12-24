@@ -1,3 +1,4 @@
+import socketserver
 import sys
 from pathlib import Path
 
@@ -10,6 +11,9 @@ for _p in (_HERE, _HERE.parents[2]):
         sys.path.insert(0, str(_p))
 
 import studio_testlib  # noqa: E402
+
+# `shutdown` waits until `serve_forever` looks up again, half a second unless it is told otherwise. Hundreds of tests start a server of their own.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 
 @pytest.fixture(scope="module")

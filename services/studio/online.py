@@ -35,13 +35,13 @@ from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
+from .digests import content_digest
 from .online_answers import Answers, Refused, accountant_rows, tool_rows
 from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
 
-from build_state.canon import content_digest  # noqa: E402  (apphost put the packages on the path)
 from agui.audit import Auditor  # noqa: E402  (apphost put services/operate on the path)
 from agui.core import Dependencies, handle_request  # noqa: E402
 from agui.errors import InputRejected  # noqa: E402
@@ -393,27 +393,30 @@ class Space(DiscoveryRuntime):
             world = self._worlds.get(self._read(draft))
         return world.state() if world is not None else "awaiting"
 
-    def _kept(self, draft: dict):
+    def _kept(self, draft: dict, live: str = ""):
         """What was decided on this very plan before a restart, or None. A changed answer makes another plan, and so does
-        a changed price, except for a rejected plan."""
+        a changed price, except for a rejected plan. `live`: what `_live` just said of it."""
         def held(state, seals):
             seal = self._seen(draft, state).encode()
             return any(hmac.compare_digest(x.encode("utf-8", "surrogatepass"), seal) for x in seals)
-        if self._live(draft) != "awaiting":
+        if (live or self._live(draft)) != "awaiting":
             return None  # decided in this process: the flow answers itself
         return next((s for s in SENT_BACK if held(s, self.sent_back[s])), None) \
             or ("approved" if self.approved is not None and held("approved", [self.approved]) else None)
 
     def _approved(self, draft: dict) -> bool:
-        return super()._approved(draft) or self._kept(draft) == "approved"
+        live = self._live(draft)
+        return live == "approved" or self._kept(draft, live) == "approved"
 
     def decided(self, draft: dict) -> str:
         """approved, rejected or changes_requested, whether decided in this process or before; "" while it is open."""
-        state = self._kept(draft) or self._live(draft)
+        live = self._live(draft)
+        state = self._kept(draft, live) or live
         return state if state in ("approved", *SENT_BACK) else ""
 
     def review(self, p) -> dict:
-        out, draft = super().review(p), self.draft(p)
+        draft = self.draft(p)
+        out = self._review_of(draft, p)
         kept = self._kept(draft) if out["status"] == "review" else None
         if kept:  # as the flow shows a plan that was decided on: nothing left to decide
             view = {**out["view"], "state": {"value": kept, "labelKey": f"oa.state.{kept}"}, "canDecide": False,

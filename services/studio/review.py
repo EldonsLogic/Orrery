@@ -11,13 +11,13 @@ from pathlib import Path
 
 from . import _paths as P  # apphost has put services/discovery on the path
 
-from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval, Principal  # noqa: E402
 from quote import generate_quote  # noqa: E402
 from quote.pricebook import digest, load_price_book  # noqa: E402
 from registry import Registry  # noqa: E402
 
+from .digests import content_digest  # noqa: E402
 from .sector import needs  # noqa: E402
 
 # the one price the screen shows, "AED 2,000 a month, planned", in every country: the owner's decision is bound to a

@@ -44,10 +44,10 @@ from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 from interview.extract import plain_yes_no  # noqa: E402
 from interview.free_text import REGISTRATION  # noqa: E402
 
-from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
 
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
+from .digests import content_digest  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from . import sector  # noqa: E402
@@ -359,7 +359,9 @@ class DiscoveryRuntime:
         return 200, {"ok": True, **try_order(draft["blueprint"], asked)}
 
     def review(self, p: Principal) -> dict:
-        draft = self.draft(p)
+        return self._review_of(self.draft(p), p)
+
+    def _review_of(self, draft: dict, p: Principal) -> dict:
         if draft["status"] != "draft":
             return draft
         beside = {"status": "review", **{k: draft[k] for k in ("origins", "canCorrect", "notCovered")}}

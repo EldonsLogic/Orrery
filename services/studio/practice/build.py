@@ -13,11 +13,12 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 from .. import _paths as P
+from ..digests import content_digest  # the digest the owner approves
 from ..engine import FAKE_UNSUPPORTED_FIELD_TYPES, Engine
 from ..server import ENGINE_NAME
 from ..session import Session, StudioError
 from adapter.harness import FakeHarness  # type: ignore  # noqa: E402
-from build_state.canon import content_digest, plain  # type: ignore  # noqa: E402  (the digest the owner approves)
+from build_state.canon import plain  # type: ignore  # noqa: E402
 from build_state.errors import BuildStateError  # type: ignore  # noqa: E402
 from registry import Registry  # type: ignore  # noqa: E402
 from simulator.plan import AUTO_RUN  # type: ignore  # noqa: E402

@@ -21,7 +21,6 @@ from . import _paths as P  # apphost has put services/discovery on the path
 
 from build_state import BuildStateMachine, SignOffLedger  # noqa: E402
 from build_state import Principal as MachinePrincipal  # noqa: E402
-from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
@@ -30,6 +29,7 @@ from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
 from quote import generate_quote  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
+from .digests import content_digest  # noqa: E402
 from .review import PLANNED, library  # noqa: E402
 from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402

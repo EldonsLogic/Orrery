@@ -114,6 +114,11 @@ The online demo now has every page in one menu, questions and payment reminders 
   now `test_there_are_places_enough_for_ten_judges_in_one_room`; the time belongs to the load test on the host. The Studio step on GitHub prints its 25 slowest tests.
 - A page that is only read asks a busy service again by itself: after the time the answer names, five times with growing gaps, then the page offers Try again. An approval, a
   code, a question or a deletion goes out once and the judge reads the answer.
+- Why a page was slow: the approval page worked out the digest of the same plan 25 times and asked the approval record for its state 6 times, and the gap analysis read the whole
+  component library again for each report. The digest is now worked out once for the same content (`services/studio/digests.py`, two hashes, no word of a plan), the state is read
+  once a page, the library once an analysis. On this Mac the page needs 0.03 to 0.05 s of processor instead of 0.12 to 0.14 s; for ten judges at the same moment the last page
+  comes after 0.4 to 0.7 s instead of 2.4 to 2.5 s.
+- The Studio tests: each server a test starts was waited for half a second at its end (320 s in all), and Ask's tests ran the same month again for every question.
 - Merged #954 at 1195ce487 (two example bands, no line about a UAE invoice), then `main` with #955 and #954.
 
 ## Tokens or cost

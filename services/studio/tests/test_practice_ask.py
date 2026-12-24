@@ -26,6 +26,7 @@ from services.studio.server import ENGINE_NAME
 PLAN = PLANS["ae, registered"]
 MONTH = sample_month(PLAN)
 DIGITS = re.compile(r"\d")
+REAL_RELEASE = A.release
 
 
 def answer(question, plan, month, released, lang, about=None):
@@ -38,8 +39,16 @@ def ask(text, plan, month, released, lang, choose=None):
 
 @pytest.fixture(scope="module", autouse=True)
 def plans_validated_once():
-    """The plan validator is most of the time of an answer. Here it runs once for each plan it accepts; what it refuses it refuses each time."""
+    """The plan validator and the run of the month are most of the time of an answer. Here each runs once for a plan, a month and the documents
+    that are approved; every answer is still worked out from its own copy, and what they refuse they refuse each time."""
     done, real = {}, build.check_plan
+    runs = {}
+
+    def run(plan, month, released, *, approved_digest):
+        key = json.dumps([plan, month, released, approved_digest])
+        if key not in runs:
+            runs[key] = json.dumps(REAL_RELEASE(plan, month, released, approved_digest=approved_digest))
+        return json.loads(runs[key])
 
     def check(plan):
         key = json.dumps(plan)
@@ -47,6 +56,7 @@ def plans_validated_once():
         return json.loads(json.dumps(done[key][0])), done[key][1]
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(practice, "check_plan", check)   # figures and records ask practice for the checked plan
+        patch.setattr(A, "release", run)
         yield
 
 # What a judge may type -> the question it is. "|" separates phrasings.
@@ -748,7 +758,8 @@ def test_a_shared_first_place_and_a_first_visit_are_both_said():
     assert out["text"] == f"{A.WORDS['en']['best_customer.waiting']} {A.WORDS['en']['best_customer.level']}" and len(out["rows"]) == 2
 
 
-def test_the_same_input_gives_the_same_answer_and_changes_nothing():
+def test_the_same_input_gives_the_same_answer_and_changes_nothing(monkeypatch):
+    monkeypatch.setattr(A, "release", REAL_RELEASE)   # the month runs anew for each answer
     before = json.dumps([PLAN, MONTH])
     for question in A.IDS:
         assert answer(question, PLAN, MONTH, [], "ar") == answer(question, PLAN, MONTH, [], "ar")

@@ -26,6 +26,7 @@
     {"package": "@img/sharp-win32-*", "licence": "Apache-2.0 AND LGPL-3.0-or-later"},
     {"package": "@img/sharp-wasm32", "licence": "Apache-2.0 AND LGPL-3.0-or-later AND MIT"},
     {"package": "@img/sharp-*", "licence": "Apache-2.0"},
+    {"package": "@next/safe-image-optimization-*", "licence": "MIT"},
     {"package": "@next/swc-*", "licence": "MIT"},
     {"package": "@parcel/watcher-*", "licence": "MIT"},
     {"package": "@rolldown/binding-*", "licence": "MIT"},
@@ -34,7 +35,8 @@
     {"package": "fsevents", "licence": "MIT"},
     {"package": "@emnapi/*", "licence": "MIT"},
     {"package": "@napi-rs/wasm-runtime", "licence": "MIT"},
-    {"package": "@tybys/wasm-util", "licence": "MIT"}
+    {"package": "@tybys/wasm-util", "licence": "MIT"},
+    {"package": "tslib", "licence": "0BSD"}
   ],
   "python": {
     "_doc": "Declared Python dependencies of our own code. The licence is recorded per package name from package metadata. An exact pin (==X) must be one of the recorded versions; a non-exact spec is allowed and inherits the per-name licence (not re-checked per release). The engine, ERPNext and HRMS come from the pinned bench and are never declared here.",

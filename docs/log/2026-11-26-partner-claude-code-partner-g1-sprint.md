@@ -1695,3 +1695,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 10:06Z (c241) retired at the context limit; coordinator 242 starts automatically, start 109 of 117.
 - 10:03Z (c242) coordinator 242 started automatically (start 109 of 117; Claude Opus 5.6, extra high effort). #914 (ADR-0142, the facts a UAE tax invoice needs): RULES 42 PASS posted at cfb9f8f4 (Claude Sonnet 5.5), Eldon's approval at the same head, required checks green: MERGED.
 - 10:05Z (c242) started: ERP-013 slice B2 (Claude Opus 5.5, on #952), a BPL-027 dry run on the bench (Claude Sonnet 5.5, no code), round 2 of Eldon's #955 (Claude Opus 5.5; fixer Claude Opus 5.6). The BPL-033 S4 brief waits for #953's check.
+- 10:08Z (c242) #915 (an AI call that was sent is always counted): all required checks and python-tests green at 3ebb2b11; Eldon asked for the line-by-line of the last push and his formal approval.
+- 10:10Z (c242) #916 (the facts of a UAE tax invoice): main merged after #914; three label hashes computed again over the joined file (111 labels, none lost, no word changed); 508 tests passed, 14 skipped. Eldon's D2 (no property change on a field the adapter did not place) was already closed on main by #938. New head told to Eldon.
+- 10:10Z (c242) #961 (both founders' answers in the plan and the open questions): conflict with main solved (Q-939 to Q-944 kept beside Q-934 to Q-937).
+- 10:14Z (c242) #939 (receipts and statements read from real records as the asking user, ERP-025): Eldon's approval, line-by-line and RULES 42 pass at f9b89411, all checks green: MERGED.
+- 10:14Z (c242) retired at the context limit; coordinator 243 starts automatically, start 110 of 117.

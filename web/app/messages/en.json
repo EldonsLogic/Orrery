@@ -3323,7 +3323,11 @@
         "many": "{count, plural, one {# item is approved.} other {# items are approved.}}",
         "left": "{count, plural, =0 {Nothing waits for a person now.} one {# item still waits.} other {# items still wait.}}",
         "not": "This did not go through",
-        "failed": "We got no answer from the server. Look at the list below, then try again."
+        "failed": "The list below does not show it. Refresh, or approve again: an item is never approved twice.",
+        "unconfirmed": "We could not confirm your approval",
+        "unknown": "We do not know yet whether your approval went through",
+        "unknownText": "We got no answer from the server, and the list could not be read. What you see is from before. Refresh to see where it stands.",
+        "refresh": "Refresh"
       },
       "decideAny": "In this demo you are the person who decides.",
       "first": "Approve {item} first: this payment is for it.",

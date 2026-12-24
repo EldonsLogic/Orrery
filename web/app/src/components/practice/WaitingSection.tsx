@@ -47,7 +47,7 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
     const below = held.find((x) => x.against === h.id && !isPayment(x));
     return below ? t('invoiceToo', { item: whole(below) }) : null;
   };
-  const together = (h: Held) => (beside(h) ? <span id={`beside-${h.id}`} className={styles.beside}>{beside(h)}</span> : null);
+  const together = (h: Held) => (beside(h) ? <span id={`beside-${h.id}`} className={styles.linked}>{beside(h)}</span> : null);
   const facts = (h: Held) => (
     <>
       <div>
@@ -84,9 +84,20 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
       const what = result.items.length === 1 ? t('said.one', { item: whole(result.items[0]!) }) : t('said.many', { count: result.items.length });
       return <Alert role="presentation" tone="success" icon={<Icon name="statusDone" />} title={what}>{t('said.left', { count: held.length })}</Alert>;
     }
+    if (result.kind === 'refused') {
+      return (
+        <Alert role="presentation" tone="warning" title={t('said.not')}>
+          {inLocale(result.message, locale)}
+        </Alert>
+      );
+    }
+    const unknown = result.kind === 'unknown';
     return (
-      <Alert role="presentation" tone="warning" title={t('said.not')}>
-        {result.kind === 'refused' ? inLocale(result.message, locale) : t('said.failed')}
+      <Alert role="presentation" tone="warning" title={t(unknown ? 'said.unknown' : 'said.unconfirmed')}>
+        <p>{t(unknown ? 'said.unknownText' : 'said.failed')}</p>
+        <Button variant="secondary" size="sm" className={styles.retry} onClick={desk.refresh}>
+          {t('said.refresh')}
+        </Button>
       </Alert>
     );
   };

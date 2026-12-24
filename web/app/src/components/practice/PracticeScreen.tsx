@@ -1,12 +1,12 @@
 'use client';
 
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { BuildSection } from './BuildSection';
+import { CompanyLine } from './CompanyLine';
 import { MonthSection } from './MonthSection';
 import { PracticeStates } from './PracticeStates';
 import { WaitingSection } from './WaitingSection';
 import { usePractice } from './usePractice';
-import { inLocale } from './words';
 import styles from './Practice.module.css';
 
 /**
@@ -15,11 +15,8 @@ import styles from './Practice.module.css';
  */
 export function PracticeScreen() {
   const t = useTranslations('practice');
-  const shared = useTranslations('shell.group.notice');
-  const locale = useLocale();
   const { answer, retry, desk } = usePractice();
   const data = answer?.kind === 'ready' ? answer.data : null;
-  const company = data && inLocale(data.notices.company, locale);
 
   return (
     <div className={styles.page}>
@@ -29,8 +26,7 @@ export function PracticeScreen() {
       </header>
       {data ? (
         <>
-          {/* The line above the page says it already; it is repeated only if the service ever words it differently. */}
-          {company === shared('practice') ? null : <p className={styles.note}>{company}</p>}
+          <CompanyLine company={data.notices.company} />
           <BuildSection data={data} />
           <MonthSection month={data.month} notice={data.notices.month} held={data.held.length} drafts={data.held.some((h) => h.kind.endsWith('_invoice'))} vat={data.vatRegistered} />
           <WaitingSection held={data.held} approved={data.approved.length} vat={data.vatRegistered} desk={desk} />

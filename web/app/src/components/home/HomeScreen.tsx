@@ -57,7 +57,7 @@ export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
   );
 }
 
-function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: NumberingSystem; label?: string }) {
+function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale: Locale; ns: NumberingSystem; label?: string; /** Something waits, so an amount here may not be all of it. */ entered?: boolean }) {
   const t = useTranslations('home.kpis');
   const tp = useTranslations('practiceHome');
   const up = (kpi.change ?? 0) >= 0;
@@ -75,7 +75,7 @@ function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: Num
         ) : (
           <Amount value={kpi.value} locale={locale} ns={ns} className={styles.kpiValue} />
         )}
-        {kpi.waiting ? <span className={cx(styles.caption, styles.under)}>{tp('entered')}</span> : null}
+        {kpi.waiting || (entered && !('count' in kpi.value)) ? <span className={cx(styles.caption, styles.under)}>{tp('entered')}</span> : null}
       </div>
       {kpi.waiting ? (
         <div className={styles.tileValue}>
@@ -297,7 +297,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
           </div>
           <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
-              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} />
+              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
             ))}
           </ul>
           {mine ? (

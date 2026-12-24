@@ -85,7 +85,10 @@ export function Builder({
     const code = fieldFocus.current;
     if (!code) return;
     fieldFocus.current = null;
-    work.current?.querySelector<HTMLElement>(`[data-field="${code}"]`)?.focus();
+    const field = work.current?.querySelector<HTMLElement>(`[data-field="${code}"]`);
+    // Centred, so the bar fixed at the bottom of a phone screen covers neither the field nor its error.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView?.({ block: 'center' });
   });
 
   /** An approval covers exactly what was asked for, so any change withdraws it for good. */
@@ -98,6 +101,7 @@ export function Builder({
 
   const patchVariant = (patch: Partial<Variant>) => {
     setTested(false);
+    setMissed(false);
     withdraw();
     setTemplate((tpl) => ({ ...tpl, variants: tpl.variants.map((v) => (v.locale === variant.locale ? { ...v, ...patch } : v)) }));
   };
@@ -276,6 +280,8 @@ export function Builder({
       ) : null}
       {block.type === 'product' ? <><p className={styles.muted}>{t('inspector.productNote')}</p>{tones(block.tone ?? 'text', (tone) => patchBlock({ tone }))}</> : null}
       {block.type === 'divider' ? tones(block.tone ?? 'text', (tone) => patchBlock({ tone })) : null}
+      {/* The row cuts a long name, so the panel shows it whole. */}
+      {block.type === 'saved' ? <p className={styles.muted}><bdi>{detailOf(block)}</bdi></p> : null}
       {block.type === 'saved' ? (
         <p className={styles.muted} dir="auto">
           {t('inspector.savedNote')}

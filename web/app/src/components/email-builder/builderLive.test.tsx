@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // WEB-037: client behaviour (approval withdrawal, focus after a row moves) needs a DOM.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { Builder } from './Builder';
-import { MAX_BLOCKS, subjectTest, templates, type Block } from './fixture';
+import { MAX_BLOCKS, savedBlocks, subjectTest, templates, type Block } from './fixture';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -135,6 +135,34 @@ describe('email builder send request', () => {
     click(byText(T.step.send));
     click(fault('message settings: fix Subject'));
     expect(document.activeElement?.getAttribute('data-field')).toBe('subject');
+  });
+  it('puts the field a fault leads to in the middle of the screen, clear of the bar at the bottom', () => {
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, how) { scrolled(this.dataset.field, how); };
+    try {
+      mount();
+      type(input(T.inspector.subject), '');
+      click(byText(T.step.send));
+      click(fault('message settings: fix Subject'));
+      expect(scrolled).toHaveBeenCalledWith('subject', { block: 'center' });
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  });
+  it('drops the "nothing changed" line once something changes', () => {
+    mount();
+    const add = chip(T.type.text);
+    drag(add, 'dragstart');
+    drag(add, 'dragend', {}, 'none');
+    click(add);
+    expect(host!.textContent).not.toContain(T.blocks.notDropped);
+    expect(host!.textContent).toContain(T.blocks.addHint);
+  });
+  it('shows the whole name of a saved block in its panel', () => {
+    mount();
+    click(byText(T.languages.ar));
+    click(host!.querySelector('li[data-row="header"] button[data-control="name"]')!);
+    expect(host!.querySelector(`[aria-label="${T.inspector.region}"]`)!.textContent).toContain(savedBlocks[0]!.labels.en);
   });
   it('announces an added block', () => {
     mount();

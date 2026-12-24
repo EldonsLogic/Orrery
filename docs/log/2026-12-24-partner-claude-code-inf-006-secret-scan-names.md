@@ -26,6 +26,7 @@ The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `
 ## Known limits
 - Under a compound name the value must hold a digit next to letters, a capital inside a word or one of `!@#%^&*+=`. A password of plain lower-case words, such as four joined words, still passes there; without this limit 32 ordinary test values and web settings in 16 files would be flagged.
 - A value that contains a word such as `test` or `example` still passes, as before.
+- Lines added only inside a merge of three or more branches are seen by the tree scan, not by the commit scan: git skips them.
 - Not seen: a value under a bare `auth` name, `ENV NAME value` without a sign in a Dockerfile, passwords given as command options.
 - `docs/brand/`, `dist/`, `build/` and image names stay skipped, as before. A pull request runs its own copy of this script, so a change to the script needs a careful review.
 - GitHub's own secret scanning (GOV-026) stays the check for provider tokens.
@@ -45,10 +46,12 @@ The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `
 ## Review from Eldon's side at 8367d360c (Claude Sonnet 5.6): changes requested, 2 Medium, 3 Low, all fixed
 1. The help text told people to edit the line, but the commit scan stays red because the older commit is still read. In that mode it now says to use a new branch and a new pull request.
 2. Nine common forms passed: names with an ending (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`, `DB_PASSWORD_2`), a type between name and value, and default values. All are seen now. On 322,000 random lines nothing found at 8367d360c is lost.
-3. A value added only while resolving a merge was not seen by the commit scan. It is now (`--diff-merges=remerge`, git 2.35 or later), so that limit is gone from the list above.
+3. A value added only while resolving a merge was not seen by the commit scan. It is now (`--diff-merges=remerge`, git 2.36 or later; an older git fails with exit 2), so only merges of three or more branches stay in the list above.
 4. A file name with a quote switched off the rule for settings files. Fixed.
 5. The commit scan now prints `not scanned: <path>` once for each file it skips.
 The remark that the pull request text was out of date did not apply: it had been corrected before the review.
+
+Check of these five changes at dfc6ec1e1 by Claude Sonnet 5.5: approve, 2 Low, both on this log and corrected (the git version, merges of three or more branches).
 
 ## Next step
 INF-006 (b): the Python tests report on every PR. It waits for the open pull requests that change `tests.yml`. Then (c), the dependency audit.

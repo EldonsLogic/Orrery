@@ -72,6 +72,7 @@ class Membership:
     mfa_required: bool = False
     invited_by: Optional[str] = None
     created_at: int = 0
+    owner_role_ending: bool = False  # their owner role is being taken away: not an owner who stays
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,7 @@ class TenantChange:
     approved_by: Optional[str] = None
     apply_id: Optional[str] = None  # random per try, so a store call knows its own write again
     unlogged: tuple = ()  # result records not known to be written: of `TENANT_CHANGE_LOGS`
+    reason: str = ""  # why, for a suspension: for the approver and the platform log, never for the tenant
 
 
 @dataclass(frozen=True)

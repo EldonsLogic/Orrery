@@ -56,6 +56,7 @@ MESSAGES = {
     "IDN-086": "the second approver must be another person",
     "IDN-087": "tenant suspension outcome not fully recorded",
     "IDN-088": "tenant suspension request already applied",
+    "IDN-089": "tenant suspension reason missing or invalid",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -73,12 +74,17 @@ PUBLIC_TEXT = {
     "IDN-073": "This staff change request is no longer open. Ask a platform admin to "
                "send a new request.",
     "IDN-074": "We could not confirm that this staff change was saved and announced. Wait "
-               "a minute, then approve it again to finish it.",
+               "a minute, then do the same step again to finish it.",
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
+    "IDN-013": "This needs a second factor. Set up an authenticator app, sign in again with it, then try "
+               "again.",
+    "IDN-014": "This role needs a second factor. Ask the person to set up an authenticator app first, then "
+               "give them the role.",
     "IDN-080": "Only an owner or an admin of this company can do this for someone else. Ask one of them.",
-    "IDN-081": "This person is an owner. Only another owner can sign them out, pause or remove them.",
+    "IDN-081": "This is about an owner or the owner role, so only an owner can do it. Ask an owner of this "
+               "company.",
     "IDN-082": "This is the last owner who can sign in, and a company needs one. First make another "
                "person an owner who has an authenticator app set up, then try again.",
     "IDN-083": "This person is not a member of this company any more. Reload the list of members.",
@@ -92,13 +98,18 @@ PUBLIC_TEXT = {
                "status of the company, then approve the same request again to finish it.",
     "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
                "of the company shows how it stands now.",
+    "IDN-089": "Write why this company should be suspended: 10 to 500 characters of plain text. Then send "
+               "the request again.",
 }
 # The same in Arabic, for the codes a member or a staff admin gets from ADR-0118. The older
 # codes above have no Arabic text yet; `public_text` answers those with the general line.
 PUBLIC_TEXT_AR = {
+    "IDN-013": "يتطلب هذا عاملًا ثانيًا للتحقق. أعدّ تطبيق المصادقة وسجّل الدخول به من جديد، ثم أعد المحاولة.",
+    "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
+    "IDN-074": "لم نتمكن من تأكيد حفظ هذا التغيير والإعلان عنه. انتظر دقيقة ثم كرّر الخطوة نفسها لإكماله.",
     "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو أحد مشرفيها. اطلب ذلك من أحدهم.",
-    "IDN-081": "هذا الشخص من ملاك الشركة. لا يستطيع إنهاء جلساته أو إيقافه أو إزالته إلا مالك آخر.",
+    "IDN-081": "يخص هذا الإجراء مالكًا أو دور المالك، فلا يستطيع تنفيذه إلا مالك. اطلب ذلك من أحد ملاك الشركة.",
     "IDN-082": "هذا آخر مالك يستطيع تسجيل الدخول، ولا بد للشركة من مالك. عيّن أولًا مالكًا آخر أعدّ تطبيق المصادقة، ثم أعد المحاولة.",
     "IDN-083": "لم يعد هذا الشخص عضوًا في هذه الشركة. أعد تحميل قائمة الأعضاء.",
     "IDN-084": "لا يمكن إيقاف هذه الشركة أو إعادة فتحها الآن. راجع حالتها، فقد تكون موقوفة أو أُعيد فتحها أو أُغلقت.",
@@ -106,6 +117,7 @@ PUBLIC_TEXT_AR = {
     "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
     "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
     "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
+    "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي، ثم أرسل الطلب مرة أخرى.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

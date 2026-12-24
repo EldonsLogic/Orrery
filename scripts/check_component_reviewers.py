@@ -14,12 +14,20 @@ A manifest that cannot be read, is not an object, or lacks a valid certification
 owner.github also fails (fail closed). Unreviewed levels (draft, tested) are not checked further.
 A missing components/, fixtures or library folder fails closed (PR #631 partner review L1).
 
+Personal data (ADR-0065 item 5, BPL-017), for components/ and the library: `dataHandling.storesPersonalData` is only
+taken away from true (or from "not said") in the pull request that moves the component to a reviewed level, where the
+reviewer rule above applies. An AI draft (`origin.source` component_factory) says true until then. `--base <commit>`
+gives the commit to compare with; CI passes the base of the pull request. Without it only the state is checked.
+Not seen: a draft whose `origin` a person removed by hand before it entered components/ for the first time.
+
 Not covered (waits on Q-297): engine-side eligibility or certification binding on compiled artifacts.
 
-Run: python3 scripts/check_component_reviewers.py   (standard library only; exit 1 on any problem)
+Run: python3 scripts/check_component_reviewers.py [--base origin/main]   (standard library only; exit 1 on any problem)
 """
+import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -75,12 +83,54 @@ def check_manifest(data, label):
     return problems
 
 
+def says_personal_data(data):
+    """2 when the manifest says it stores personal data, 1 when it does not say, 0 when it says it does not."""
+    handling = data.get("dataHandling")
+    return {True: 2, False: 0}.get(handling.get("storesPersonalData"), 1) if isinstance(handling, dict) else 1
+
+
+def level_of(data):
+    cert = data.get("certification")
+    return cert.get("level") if isinstance(cert, dict) else None
+
+
+def check_personal_data(data, label, base):
+    """`base` is [(path, manifest)] of the commit to compare with. Return a list of problem strings (ADR-0065 item 5)."""
+    level, says = level_of(data), says_personal_data(data)
+    if level in UNREVIEWED_LEVELS and says < 2 and (data.get("origin") or {}).get("source") == "component_factory":
+        return [f"{label}: this AI draft must say dataHandling.storesPersonalData true until a person has read every field. "
+                "Only the pull request that moves it to 'reviewed', with the reviewer in certification.reviewedBy, may set "
+                "it to false (ADR-0065)"]
+    before = [(path, old) for path, old in base if path == label or old.get("id") == data.get("id")]
+    if says >= max((says_personal_data(old) for _, old in before), default=0):
+        return []
+    was_reviewed = any(level_of(old) in REVIEWED_LEVELS for path, old in before
+                       if path == label or old.get("version") == data.get("version"))
+    if level in REVIEWED_LEVELS and not was_reviewed:
+        return []
+    return [f"{label}: dataHandling.storesPersonalData may only stop being true in the pull request that moves the component "
+            "to 'reviewed', with the reviewer in certification.reviewedBy. Set it back to true, or have the component "
+            "reviewed in this pull request; one that is reviewed already goes back to 'tested' first (ADR-0065)"]
+
+
+def manifests_at(root, commit):
+    """[(path, manifest)] of components/ and the library at `commit`. Raises on anything that cannot be read."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True).stdout.decode("utf-8")
+    names = git("ls-tree", "-r", "-z", "--name-only", f"{commit}^{{commit}}", "--", "components", LIBRARY_DIR).split("\0")
+    wanted = [n for n in names if n.endswith("/manifest.json") or (n.startswith(LIBRARY_DIR) and n.endswith(".json"))]
+    found = [(n, json.loads(git("show", f"{commit}:{n}"), parse_constant=_reject_constant)) for n in wanted]
+    if not all(isinstance(m, dict) for _, m in found):
+        raise ValueError("a manifest is not an object")
+    return found
+
+
 def _reject_constant(name):
     """Strict JSON: NaN, Infinity and -Infinity are not JSON, so the file is malformed."""
     raise ValueError(f"non-standard JSON constant {name}")
 
 
-def run(root=ROOT):
+def run(root=ROOT, base=None):
     root = Path(root)
     if not (root / "components").is_dir():
         print("FAILED: no components/ folder found; nothing to check (fail closed).")
@@ -94,6 +144,11 @@ def run(root=ROOT):
     manifests = sorted((root / "components").glob("**/manifest.json"))
     fixtures = sorted((root / FIXTURES_DIR).glob("*.json"))
     library = sorted((root / LIBRARY_DIR).glob("**/*.json"))
+    try:
+        before = manifests_at(root, base) if base is not None else []
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"FAILED: cannot read the manifests at {base!r} to compare with ({type(exc).__name__}; fail closed).")
+        return 1
     problems = []
     for path in manifests + fixtures + library:
         label = path.relative_to(root).as_posix()
@@ -103,6 +158,8 @@ def run(root=ROOT):
             problems.append(f"{label}: cannot read manifest ({type(exc).__name__})")
             continue
         problems.extend(check_manifest(data, label))
+        if isinstance(data, dict) and path not in fixtures:
+            problems.extend(check_personal_data(data, label, before))
     for line in problems:
         print(line)
     if problems:
@@ -116,4 +173,6 @@ def run(root=ROOT):
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    parser = argparse.ArgumentParser(description="Reviewer and personal-data gate for component manifests")
+    parser.add_argument("--base", help="the commit to compare with; CI passes the base of the pull request")
+    sys.exit(run(base=parser.parse_args().base))

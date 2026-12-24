@@ -16,6 +16,7 @@ Empty until gate G1; each runbook is written when the process first exists, test
 | Periodic plan review | G1 | [plan-review.md](plan-review.md), `scripts/plan_review.py`, GOV-020 |
 | Shipping plan rows with parallel subagents | G0 | [parallel-subagent-delivery.md](parallel-subagent-delivery.md), GOV-053 |
 | Clear `recovery_required` on a tenant site | G1 | [adapter-recovery-required.md](adapter-recovery-required.md), ERP-026 |
+| Gateway audit spool marker or page (`.corrupt`, `.failed`, `main_file_unseen`) | G1 | [gateway-audit-spool-markers.md](gateway-audit-spool-markers.md), PLT-028, keep the evidence, never delete a marker |
 | Rotate secrets and keys | G1 | Includes ZATCA key handling, gateway keys |
 | Public link signing keys (pay, accept, unsubscribe) | G2 | [public-link-keys.md](public-link-keys.md), WEB-056, per-purpose keys, rotation and leak response |
 | Public pages flood limit (WAF rule, optional shared store) | G2 | [public-rate-limit.md](public-rate-limit.md), WEB-055, failure modes, store setup, alarms |

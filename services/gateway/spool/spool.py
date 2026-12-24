@@ -13,6 +13,7 @@ gateway; the PLT-024 in-memory audit sink is unchanged.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import errno
 import fcntl
 import os
 import sqlite3
@@ -60,24 +61,26 @@ def _utc_ms() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _present(path: str) -> bool:
-    """Only `FileNotFoundError` means absent; a dangling link or an unreadable path counts as present (L2)."""
+def _mode(path: str, what: str) -> int | None:
+    """`st_mode` by `lstat`, None if absent. Only `FileNotFoundError` means absent; any other error is no answer and
+    raises `MainFileUnseen`, which ends the start with one page and no marker (items 15 and 17 of #947: before, it
+    counted as present, and one failing look at the late file wrote `.failed` for good)."""
     try:
-        os.lstat(path)
+        return os.lstat(path).st_mode
     except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
+        return None
+    except OSError as exc:
+        raise MainFileUnseen.of(what, exc) from exc
+
+
+def _present(path: str, what: str) -> bool:
+    return _mode(path, what) is not None
 
 
 def _is_link(path: str) -> bool:
-    """Review L1: a symbolic link at the file's path, live or dangling. One that cannot be looked at is left to the
-    open, which then fails as before."""
-    try:
-        return stat.S_ISLNK(os.lstat(path).st_mode)
-    except OSError:
-        return False
+    """Review L1: a symbolic link at the file's path, live or dangling."""
+    mode = _mode(path, "the database file")
+    return mode is not None and stat.S_ISLNK(mode)
 
 
 def _under_one_page(fd: int | str) -> bool:
@@ -110,7 +113,7 @@ def _at_path(path: str, pinned: os.stat_result) -> str | None:
     except FileNotFoundError:
         return "gone"
     except OSError as exc:
-        raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
+        raise MainFileUnseen.of("the database file", exc) from exc
     return None if _identity(found) == _identity(pinned) else "replaced"
 
 
@@ -119,14 +122,43 @@ def _pin(path: str) -> int | None:
     reuses a freed inode number at once, probed). None if nothing is there. The main file's pin is closed before
     SQLite's first statement: `connect` takes no lock (probed in /proc/locks), and closing any descriptor of the file
     after that would end the locks of the writer's connection. The `-wal`'s pin stays open until it is compared after
-    `quick_check`: SQLite holds POSIX locks only on the main file and the `-shm` (probed), none on the `-wal`. Any other error ends the start without a marker, as a look at TX0 does."""
+    `quick_check`: SQLite holds POSIX locks only on the main file and the `-shm` (probed), none on the `-wal`.
+
+    Item 9 of #947 (M1, L3): `O_NONBLOCK`, so a pipe there opens at once instead of hanging the start with the lock held,
+    and then anything but a regular file is refused as `corrupt`, without a marker (`_Fail`); so is a symbolic link
+    (`ELOOP`), which is planted, not a disk fault. Any other error ends the start without a marker, as a look at TX0."""
+    wal = path.endswith("-wal")
+    what, name = ("the -wal file", "wal") if wal else ("the database file", "main_file")
     try:
-        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise MainFileUnseen(f"{'the -wal file' if path.endswith('-wal') else 'the database file'}: "
-                             f"{type(exc).__name__}") from exc
+        if exc.errno == errno.ELOOP:
+            raise _Fail("wal_symlink" if wal else MAIN_FILE_SYMLINK) from exc
+        if exc.errno == errno.ENXIO:  # a socket
+            raise _Fail(f"{name}_not_regular") from exc
+        raise MainFileUnseen.of(what, exc) from exc
+    try:
+        regular = stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError as exc:
+        os.close(fd)
+        raise MainFileUnseen.of(what, exc) from exc
+    if not regular:
+        os.close(fd)
+        raise _Fail(f"{name}_not_regular")
+    return fd
+
+
+def _create_pinned(path: str) -> int:
+    """A fresh file is pinned by its exclusive create. One planted after the look that found none is `corrupt`, without
+    a marker (item 11 of #947, our L2); any other error of the create ends the start as a failing look does."""
+    try:
+        return os.open(path, os.O_RDONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except FileExistsError as exc:
+        raise _Fail("main_file_planted") from exc
+    except OSError as exc:
+        raise MainFileUnseen.of("the database file", exc) from exc
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
@@ -231,11 +263,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._window_start = clock()
         self._take_lock()  # step 1
         try:
-            try:
-                self._open()  # step 2 (and creation of a fresh file)
-            except MainFileUnseen as exc:  # the pin or the look after the open: ends the start as at TX0 (item 16)
-                self._unseen(exc, "open")
-                raise
+            self._open()  # step 2 (and creation of a fresh file)
             if self.state == STATE_STARTING:
                 self._tx0()  # step 3
             if self.state == STATE_STARTING:
@@ -250,7 +278,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if self.state == STATE_STARTING:
                 self._set_state(STATE_SERVING, "")
             self._start_deferred()
-        except BaseException:
+        except BaseException as exc:
+            if isinstance(exc, MainFileUnseen):  # items 10 and 17 of #947: from any step, one page (a step that paged
+                self._unseen(exc, "start")  # already is inside the minute) and no marker; the next start looks again
             self.close()
             raise
         return self
@@ -265,10 +295,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._lock_fd = fd
 
     def _open(self) -> None:
-        if _present(self.path + CORRUPT_MARKER_SUFFIX):  # first; `quick_check` may find nothing
+        if _present(self.path + CORRUPT_MARKER_SUFFIX, "the .corrupt marker"):  # first; `quick_check` may find nothing
             self._stop_writer(STATE_CORRUPT, "corrupt_marker_present")
             return
-        if _present(self.path + FAILED_MARKER_SUFFIX):
+        if _present(self.path + FAILED_MARKER_SUFFIX, "the .failed marker"):
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
         self._read_stop_markers()
@@ -279,8 +309,12 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             # The late file is slice 2; its presence means the last run failed closed (4.4 step 2, 7.4).
             self._fail_closed("late_file_present")
             return
-        fresh = not os.path.exists(self.path)
-        if fresh and (os.path.exists(self.path + "-wal") or os.path.exists(self.path + "-journal")):
+        journal = _mode(self.path + "-journal", "the -journal file")
+        if journal is not None and not stat.S_ISREG(journal):  # SQLite opens it at once to look for a hot journal,
+            self._stop_writer(STATE_CORRUPT, "journal_not_regular")  # and a pipe there would hang the start (#947)
+            return
+        fresh = not _present(self.path, "the database file")  # item 15: `exists` said False for a path not seen
+        if fresh and (journal is not None or _present(self.path + "-wal", "the -wal file")):
             self._stop_writer(STATE_CORRUPT, "journal_without_database")
             return
         if fresh:
@@ -290,11 +324,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             except KeyUnavailable as exc:
                 raise SpoolStartRefused(f"first key of a fresh file does not load: {exc}") from exc
         # Item 14 of #934: the file is pinned before SQLite opens it, and the path is compared with the pin after the
-        # open, so a file swapped in during the open is never served. A fresh file is pinned by its exclusive create;
-        # a file put there before it makes the create fail, and the start with it.
-        main = os.open(self.path, os.O_RDONLY | os.O_CREAT | os.O_EXCL, 0o600) if fresh else _pin(self.path)
-        wal = None
+        # open, so a file swapped in during the open is never served. The `-wal` is pinned first, so a fresh file is
+        # created as late as possible: a start that ends between its create and the COMMIT of `_create` leaves a file
+        # that every later start refuses (the runbook, item 11 of #947).
+        main = wal = None
         try:
+            wal = _pin(self.path + "-wal")  # SQLite opens it at its first statement; compared after `quick_check`
+            main = _create_pinned(self.path) if fresh else _pin(self.path)
             if main is None:  # gone since `fresh` was decided: as a look at TX0 that finds it gone
                 self._stop_writer(STATE_CORRUPT, "main_file_gone")
                 return
@@ -302,7 +338,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if not fresh and _under_one_page(main):  # created owner-only above; SQLite gives -wal and -shm its mode
                 self._stop_writer(STATE_CORRUPT, "file_under_one_page")
                 return
-            wal = _pin(self.path + "-wal")  # SQLite opens it at its first statement; compared after `quick_check`
+            if wal is None and not fresh:  # item 13 of #947: paged before SQLite makes a new one, and only for a file
+                self._page("wal_missing_at_start", self.stream)  # that can hold records; no stop (README 18)
             self._call_hook("open.before_connect")
             uri = "file:" + urllib.parse.quote(self.path) + "?mode=rw"
             conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
@@ -327,7 +364,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
             try:  # a page field of 0 in the header passes `_under_one_page`, and SQLite reads page 1 from the log (N1)
                 cut = os.stat(self.path).st_size < self._page_bytes
-            except OSError:  # gone or not to be looked at: `_find_main_file` raises as before
+            except FileNotFoundError:  # gone: `_find_main_file` raises as before
                 cut = False
             if cut:
                 self._stop_writer(STATE_CORRUPT, "file_under_one_page")
@@ -340,6 +377,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 if self.state == STATE_STARTING:
                     self._stop_writer(STATE_CORRUPT, "wal_gone")
                 return
+            except OSError as exc:  # item 13 of #947: not a raw `OSError`
+                raise MainFileUnseen.of("the -wal file", exc) from exc
             if wal is not None and (found.st_dev, found.st_ino) != _identity(os.fstat(wal)):
                 if self.state == STATE_STARTING:  # swapped during the open: the connection may hold the pinned one
                     self._stop_writer(STATE_CORRUPT, "wal_replaced")
@@ -349,6 +388,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
         except _Fail as exc:
             self._stop_writer(STATE_CORRUPT, str(exc))
+        except OSError as exc:  # any other look in here (an `fstat`, the size): ends the start as a failing look
+            raise MainFileUnseen.of("the database file", exc) from exc
         finally:
             for fd in (main, wal):
                 if fd is not None:
@@ -363,7 +404,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, "main_file_gone")
 
     def _late_file_present(self) -> bool:
-        return self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME))
+        return self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME), "the late file")
 
     @staticmethod
     def _set_pragmas(conn: sqlite3.Connection) -> None:
@@ -921,7 +962,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         except FileNotFoundError:
             return "gone"
         except OSError as exc:
-            raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
+            raise MainFileUnseen.of("the database file", exc) from exc
         if (found.st_dev, found.st_ino) != self._main_file_id:
             return "replaced"
         if found.st_size < max(self._page_bytes, self._main_file_size):
@@ -932,14 +973,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         except FileNotFoundError:
             return "wal gone"
         except OSError as exc:
-            raise MainFileUnseen(f"the -wal file: {type(exc).__name__}") from exc
+            raise MainFileUnseen.of("the -wal file", exc) from exc
         return None if (wal.st_dev, wal.st_ino) == self._wal_id else "wal replaced"
 
     def _wal_left(self) -> str:
         """Eldon's item 20 of #934: "the -wal is left as it is" only if there is something left in it: not when the
-        `-wal` at the path is the writer's own and empty (a checkpoint or the truncation emptied it)."""
+        `-wal` at the path is the writer's own and empty (a checkpoint or the truncation emptied it), and not when there is
+        none (items 18 and 30 of #947, our L4)."""
         try:
             wal = os.stat(self.path + "-wal")
+        except FileNotFoundError:
+            return ""
         except OSError:
             return "; the -wal is left as it is"
         empty = (wal.st_dev, wal.st_ino) == self._wal_id and wal.st_size == 0

@@ -442,8 +442,10 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const dock = host.querySelector('textarea')!.closest<HTMLElement>('section > div')!;
     dock.style.position = position;
     Object.defineProperty(dock, 'offsetHeight', { value: 148 });
+    Object.defineProperty(dock.previousElementSibling, 'offsetHeight', { value: 52 }); // the strip with the next steps
     act(() => fits.forEach((f) => f()));
     expect(dock.closest('section')!.style.getPropertyValue('--dock-block')).toBe(height); // Chat.module.css reads it
+    expect(dock.closest('section')!.style.getPropertyValue('--hold-block')).toBe('52px');
     expect(document.documentElement.style.scrollPaddingBlockEnd).toBeFalsy(); // on the whole page it moves the page with every typed letter
   });
 
@@ -468,6 +470,22 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(chat.sent.map((r) => r.text)).toEqual([n.confirm, n.usualReply]);
     expect([...group().querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual([[n.plan, 'blueprint'], [n.approval, 'approval']]);
     expect(group().childElementCount).toBe(2);
+  });
+
+  it('offers nothing of an older message while the steps of the newest are still asked for', async () => {
+    const n = d.chat.next;
+    const asks: ((r: Response) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise((ok) => asks.push(ok))));
+    const answer = (next: string[]) => act(async () => asks.pop()!(new Response(JSON.stringify({ next }))));
+    const chat = createFakePort(() => [], { manual: true });
+    await mount(<ChatScreen port={chat} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
+    await answer(['confirm']);
+    await act(async () => button(n.confirm).click());
+    await act(async () => chat.emit({ type: 'text_delta', messageId: 'm1', delta: asked }));
+    await act(async () => chat.emit({ type: 'run_finished', outcome: 'done' }));
+    expect(button(n.confirm)).toBeUndefined(); // that yes was for the message before
+    await answer(['usual']);
+    expect(button(n.usual)).toBeDefined();
   });
 
   it('offers nothing when the next steps could not be read', async () => {

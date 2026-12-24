@@ -95,6 +95,7 @@ def test_an_approval_without_its_own_digest_opens_nothing(make, built):
         b.app.store.save(sid(b), {**saved, "approvedDigest": forged}, stamp)
         b.app = make(Provider())
         assert refused(b.call("GET", PATH), 409, "not_approved") and built == []
+        assert b.app.spaces.get(sid(b)).given == []  # so no part is ever asked with it
     b.app.store.save(sid(b), saved, stamp)
     b.app = make(Provider())
     assert b.call("GET", PATH).status == 200

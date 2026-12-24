@@ -77,7 +77,7 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    nobody can lock out judges at other addresses; judges behind one shared address can be locked out together, see the README), one message at a time per space, one practice build at a time with three more waiting (then "busy, try again"), each
    build and each approval in it counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
    reply. The number of requests is limited in three steps (`pace.py`): per space 60 at one moment, 2 a
-   second and 3 being answered; per address 300, 10 a second and 8, wide because judges may sit in one room; and for the whole
+   second and 3 being answered; per address 300, 10 a second and 6 with 4 more waiting, wide because judges may sit in one room; and for the whole
    service 12 of the 16 threads, so that the health check, the pages and signing in always have one. Who is over a limit of
    their own takes nothing from the people at the same address. A chat message counts in the first and the last of the three
    places only, since it waits for the AI for seconds. The time limits hold per connection. More connections than the 16 threads wait their turn, so one burst, with no

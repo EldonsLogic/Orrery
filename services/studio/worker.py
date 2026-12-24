@@ -16,7 +16,7 @@ from gunicorn.workers.gthread import ThreadWorker
 
 HEADER_SECONDS = 5  # the request line and headers
 SEND_SECONDS = 30  # one read, or one write of the whole reply
-TURN_SECONDS = 0.0005  # one thread calculates before another gets its turn; Python's own 5 ms make every short answer wait behind a few long ones
+TURN_SECONDS = 0.0001  # one thread calculates before another gets its turn; Python's own 5 ms make every short answer wait behind a few long ones
 CLOSE_SECONDS = 2  # after the reply: the visitor's time to hang up
 
 

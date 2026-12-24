@@ -93,7 +93,7 @@ The plan and the month are the service's own. `approved_digest` is the digest st
 | 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks once more by itself after two seconds, then offers "Try again" |
 | 429 `daily_limit` | the space's messages of the day are used up; a build and a release count as one each | same shape |
 
-**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 8 being answered, and two more wait up to two seconds for a place. The whole service: 12 of the 16 threads, so that `/healthz`, the pages and signing in always have one. The plan of a space is made once and kept in memory while its answers stay the same.
+**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 6 being answered, and four more wait up to two seconds for a place. The whole service: 12 of the 16 threads, so that `/healthz`, the pages and signing in always have one. The plan of a space is made once and kept in memory while its answers stay the same.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
 

@@ -12,9 +12,9 @@ from collections import Counter, OrderedDict
 from contextlib import contextmanager
 
 SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
-ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 8
+ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
 ALL_AT_ONCE = 12  # of the 16 threads (Dockerfile), counting those that wait
-WAITING, PATIENCE = 2, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
+WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
 

@@ -4,10 +4,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { demoStoreEnabled } from '../../../records/demoStore';
 import { fakePort } from '../../../reports/fixture';
-import { createDemoReportsPort } from '../../../reports/demoPort';
+import { createDemoReportsPort, createPracticeReportsPort } from '../../../reports/demoPort';
+import { practiceOn, type Figures } from '../../../home/practice';
+import { PracticeLabels } from '../../../home/PracticeLabels';
+import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
+import { WaitingCall } from '../../../components/practice/WaitingCall';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
-import { liveServices, type LiveServices } from '../../../lib/live';
+import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
@@ -30,8 +34,39 @@ export default function ReportsPage() {
 
 function Page({ claims }: { claims: SessionClaims }) {
   const live = liveServices();
-  if (live) return <DemoLivePage claims={claims} live={live} />;
+  if (practiceOn('/reports/')) return <PracticePage />;
+  // The online judge demo serves no report route, so it shows the sample figures (WEB-062).
+  if (live && !live.online) return <DemoLivePage claims={claims} live={live} />;
   return liveDataEnabled() ? <LivePage create={createHttpReportsPort} /> : <SamplePage claims={claims} />;
+}
+
+/** WEB-062: the reports of the judge's practice company, for its one month. */
+function PracticePage() {
+  const t = useTranslations('reports');
+  const { state, retry } = usePracticeFigures(true);
+  if (state.kind === 'ready') {
+    return (
+      <PracticeLabels ns="reports">
+        <PracticeReports data={state.data} />
+      </PracticeLabels>
+    );
+  }
+  return (
+    <section className={styles.page} aria-labelledby="reports-title">
+      <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
+      <PracticeState state={state} retry={retry} />
+    </section>
+  );
+}
+
+function PracticeReports({ data }: { data: Figures }) {
+  const tp = useTranslations('practiceHome');
+  const [fresh, setFresh] = useState(data);
+  const port = useMemo(() => createPracticeReportsPort(data, setFresh), [data]);
+  const periods = useMemo(() => [data.period], [data]);
+  const aging = (result: ReportResult) =>
+    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
+  return <ReportsView port={port} periods={periods} notice={<><WaitingCall count={fresh.waiting} /><p className={styles.muted}>{tp('everyReport')}</p></>} after={aging} />;
 }
 
 /** This tab's draft orders for the month of the sales figure on screen (WEB-062). */
@@ -50,7 +85,7 @@ function SamplePage({ claims }: { claims: SessionClaims }) {
   const demo = demoStoreEnabled();
   const td = useTranslations();
   const port = useMemo(() => fakePort(claims.roles), [claims]);
-  if (!demo) return <ReportsView port={port} notice={t('sampleNotice')} />;
+  if (!demo) return <ReportsView port={port} notice={onlineDemo() ? undefined : t('sampleNotice')} />;
   return <ReportsView port={port} notice={td('records.demo.reportsNote')} after={draftLine(claims.tenantId)} />;
 }
 

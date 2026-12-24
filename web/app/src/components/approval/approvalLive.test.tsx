@@ -70,6 +70,15 @@ describe('owner approval screen: review swap and pending lock', () => {
     expect(ui.text()).not.toContain(T.error['OA-006']);
     expect(btn(T.decision.approve).disabled).toBe(false);
   });
+  it('has one main button: the chosen decision\'s form makes its send button the only one', () => {
+    mount(fixtureReview, deferredPort().port);
+    const main = () => [...host!.querySelectorAll('button')].filter((b) => b.className.includes('primary')).map((b) => b.textContent);
+    expect(main()).toEqual([T.decision.approve]);
+    for (const d of ['approve', 'request_changes', 'reject'] as const) {
+      click(btn(T.decision[d]));
+      expect(main()).toEqual([T.ui.submit.replace('{decision}', T.decision[d])]);
+    }
+  });
   it('disables the decision controls while a submission is pending', async () => {
     const d = deferredPort();
     const ui = mount(fixtureReview, d.port);
@@ -78,7 +87,7 @@ describe('owner approval screen: review swap and pending lock', () => {
     expect(host!.querySelector('select')!.disabled).toBe(true);
     expect(host!.querySelector('input[type="text"], input:not([type])')!.hasAttribute('disabled')).toBe(true);
     await d.resolve({ ok: true });
-    expect(ui.text()).toContain(T.ui.done);
+    expect(ui.text()).toContain(T.after.rejected);
   });
 });
 
@@ -98,6 +107,31 @@ describe('owner approval screen: item ids and valid-until', () => {
       expect(out).toContain('cust_alpha');
       expect(out).toContain('cust_beta');
       expect(out).toContain(messages[l].ownerApproval.ui.itemId);
+      act(() => root?.unmount()); host?.remove();
+    }
+  });
+  it('says the plan in plain words: names for modules, records, roles and tests, a limit with its currency, no code names', () => {
+    const loc = (en: string, ar: string) => ({ en, ar, cut: false });
+    const base = fixtureReview.sections.find((s) => s.id === 'summary') as SummarySection;
+    const items = [
+      { ...base.items[0], kind: 'entity', id: 'sales_order', labels: loc('Sales order', 'أمر بيع'), details: undefined },
+      { ...base.items[0], kind: 'component', kindKey: 'oa.kind.component', id: 'core.sales_order', labels: loc('', ''), details: undefined },
+      { ...base.items[0], kind: 'component', kindKey: 'oa.kind.component', id: 'core.unheard_of', labels: loc('', ''), details: undefined },
+      { ...base.items[0], kind: 'role', kindKey: 'oa.kind.role', id: 'general_manager', labels: loc('General manager', 'المدير العام'), details: undefined },
+      {
+        ...base.items[0], kind: 'approval', kindKey: 'oa.kind.approval', id: 'large_sales_order_approval', labels: loc('Large sales order approval', 'اعتماد أمر بيع كبير'),
+        details: {
+          entity: 'sales_order', action: 'submit', selfApproval: false, conditional: true, conditions: [{ field: 'total_amount', op: 'gt', value: '75000' }],
+          steps: [{ order: 1, approverRole: 'general_manager', mode: 'any_one', timeoutHours: 48, escalateToRole: null }],
+        },
+      },
+    ];
+    const view = { ...fixtureReview, currency: 'AED', sections: fixtureReview.sections.map((s) => (s.id === 'summary' ? { ...base, items } : s)) } as unknown as ReviewModel;
+    for (const [l, words] of [['en', ['Sales orders', 'The total is more than AED 75,000', 'General manager']], ['ar', ['أوامر البيع', 'الإجمالي أكبر من AED 75,000', 'المدير العام']]] as const) {
+      const out = mount(view, { decide: async () => ({ ok: true }) }, l).text();
+      for (const w of words) expect(out).toContain(w);
+      for (const code of ['sales_order', 'general_manager', 'total_amount', 'any_one', 'large_sales']) expect(out).not.toContain(code);
+      expect(out).toContain('core.unheard_of'); // no words for it: still listed, never hidden
       act(() => root?.unmount()); host?.remove();
     }
   });

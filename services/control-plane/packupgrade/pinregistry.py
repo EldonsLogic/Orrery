@@ -19,10 +19,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest, semver
 
+from .approval import FOUNDER_ROLLBACK, approval_refusal, move_refusal
 from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
@@ -34,8 +36,8 @@ PUBLISH_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 COUNTRIES = ("SA", "AE", "EG", "QA")
 SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
-TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed"}
-ROLLBACK_KEYS = {"kind", "ref", "approvedBy", "stepUpRef", "reasonRef"}
+TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed",
+             "rollback_held"}
 
 
 class _Refused(Exception):
@@ -71,14 +73,26 @@ def _row_ok(row, tenant_id, country) -> bool:
             and ("pinSeq" not in row or _int(row["pinSeq"])))
 
 
+def schedule_move_key(schedule_ref, tenant_id, country) -> str:
+    """The key of the registry's own record of the last forward move one schedule made for one tenant and market."""
+    return digest(canonical({"op": "schedule_move", "schedule": schedule_ref, "tenantId": tenant_id,
+                             "countryCode": country}))
+
+
+def pin_origin_key(tenant_id, country) -> str:
+    """The key of the record that says which forward move a pin put back by a roll-back stands on again."""
+    return digest(canonical({"op": "pin_origin", "tenantId": tenant_id, "countryCode": country}))
+
+
 def _refusal(code) -> dict:
     return {"status": "refused", "code": code, "permanent": code not in TRANSIENT}
 
 
 class PinRegistry:
-    def __init__(self, *, store, index, audit, trusted, key_env, scheduler_subjects, clock):
+    def __init__(self, *, store, index, audit, trusted, key_env, scheduler_subjects, clock, schedules, stepups):
         self.store, self.index, self.audit, self.trusted = store, index, audit, trusted
         self.key_env, self.services, self.clock = key_env, frozenset(scheduler_subjects), clock
+        self.schedules, self.stepups = schedules, stepups  # read only: the stored approval of a roll-back
 
     # --- reads (the scheduler's Registry and PinMover read side) ----------------------------------------------
 
@@ -170,10 +184,19 @@ class PinRegistry:
         _need(pin.get("source") == "store", "pin_not_store")  # a repo pin is outside upgrade and roll-back
         return row, pin
 
+    def _origin(self, pin):
+        """The `pinSeq` of the forward move this pin stands on: its own, or, when a roll-back put the tenant back, that
+        of the pin which the undone move had replaced."""
+        back = _read(self.store.schedule_move, pin_origin_key(pin["tenantId"], pin["countryCode"]))
+        return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
+
     def _commit(self, request_id, fingerprint, tenant_id, country, row, pin, kind, changed_by, idx, entry,
-                approval, from_version, op) -> dict:
+                approval, from_version, op, *, schedule_ref, approval_use=None, schedule_move=None,
+                recheck=None) -> dict:
+        """The audited intent, then the pin's one atomic write. `recheck` runs between the two: what it refuses is
+        not written, and the intent gets its `aborted` entry."""
         seq = pin["pinSeq"] + 1
-        audit_id = self._audit_id(op, request_id, tenant_id, country, seq)
+        audit_id = self._audit_id(op, request_id, tenant_id, country, seq, secrets.token_hex(16))
         new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store",
                    "countryCode": country, "packId": pin["packId"], "version": entry["version"],
                    "contentDigest": entry["contentDigest"], "publishId": entry["publishId"],
@@ -185,15 +208,20 @@ class PinRegistry:
         result = {"status": "moved", "fromVersion": from_version, "pinSeq": seq, "auditId": audit_id}
         body = {"action": f"country_pack.pin.{kind}", "tenantId": tenant_id, "countryCode": country,
                 "fromVersion": from_version, "toVersion": entry["version"], "pinSeq": seq, "requestId": request_id,
-                "approval": dict(approval), "actor": changed_by}
+                "scheduleRef": schedule_ref, "approval": dict(approval), "actor": changed_by}
         self._audit(audit_id, {**body, "phase": "intent"})
         try:
-            self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result)
-        except StoreConflict:
+            if recheck is not None:
+                recheck()
+            self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
+                                  approval_use, schedule_move)
+        except (StoreConflict, _Refused) as e:
             prior = self.store.get_request(request_id)  # a racing retry of this same request may have won
             if prior is not None and prior[0] == fingerprint:
                 return prior[1]
             self._abort(audit_id, body)
+            if isinstance(e, _Refused):
+                raise
             raise _Refused("pin_changed" if prior is None else "request_reused") from None
         except Exception:
             # the write may have committed with its answer lost: only a stored request proves it did; otherwise the
@@ -205,8 +233,9 @@ class PinRegistry:
         return result
 
     def _abort(self, audit_id, body):
-        """The intent entry stays; a second entry records that the write lost its compare-and-set. Best effort: a
-        failed abort write leaves an intent with no outcome, which the store's state answers."""
+        """The intent entry stays; a second entry records that nothing was written (a lost compare-and-set, or a
+        roll-back whose approval no longer holds). Best effort: a failed abort write leaves an intent with no
+        outcome, which the store's state answers."""
         try:
             self.audit.write(audit_id.replace("audit:pin-", "audit:pin-abort-"),
                              {**body, "phase": "aborted", "at": self._now()})
@@ -234,7 +263,9 @@ class PinRegistry:
     def check_upgrade(self, request_id, *, tenant_id, country, target_version, content_digest, publish_id,
                       schedule_ref, actor, approval, expected_version=None) -> dict:
         """Forward move to a published, allowed version, only from `expected_version` when given (compare-and-set
-        in the same write). Approval: the pin's `accountantBoundary`, bound to `schedule_ref`."""
+        in the same write). Approval: the pin's `accountantBoundary`, bound to `schedule_ref`. The move is recorded
+        for that schedule in the pin's own write (from the pin's real version, never the caller's, with the `pinSeq` it
+        writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that pin."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and _full(SEMVER_RE, target_version) and _full(DIGEST_RE, content_digest)
@@ -263,21 +294,31 @@ class PinRegistry:
             _need(semver(target_version) >= semver(cur), "target_below_pin")
             kind = "republish" if cur == target_version else "upgrade"
             return self._commit(request_id, fp, tenant_id, country, row, pin, kind, changed_by, idx, entry,
-                                approval, cur, "upgrade")
+                                approval, cur, "upgrade", schedule_ref=schedule_ref,
+                                schedule_move=(schedule_move_key(schedule_ref, tenant_id, country),
+                                               {"fromVersion": cur, "toVersion": entry["version"],
+                                                "contentDigest": content_digest, "pinSeq": pin["pinSeq"] + 1,
+                                                "fromSeq": self._origin(pin)}))
         except _Refused as e:
             return _refusal(e.code)
 
     def rollback(self, request_id, *, tenant_id, country, to_version, expected_version, schedule_ref, approval,
                  actor) -> dict:
         """Move back to an older, still allowed version, only from `expected_version` (a newer move is never
-        undone). Approval: exactly the pin's five `founderRollback` fields, `approvedBy` a founder. The step-up's age
-        is judged by the scheduler before it spends it (ADR-0093 section 6), not here."""
+        undone). Approval: exactly the pin's five `founderRollback` fields, `approvedBy` a founder, and the same as
+        the approval stored for `schedule_ref`, read here and again just before the write: given for that schedule and
+        unchanged since, its roll-back running, not yet used for this tenant. The schedule must name this tenant,
+        market, pack content and both versions, and the registry's own record must say that it moved this tenant from
+        `to_version` to `expected_version` for that schedule (the schedule store alone could be changed after the
+        approval) and that the tenant still stands on that pin, not on a later move over the same versions. The use is
+        stored in the pin's own write: never used without its move, nor a move made twice.
+        The step-up's age is judged by the scheduler before it spends it (ADR-0093 section 6), not here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and _full(SEMVER_RE, to_version) and _full(SEMVER_RE, expected_version)
                   and _full(REF_RE, schedule_ref) and semver(to_version) < semver(expected_version), "input_invalid")
             changed_by = self._actor(actor)
-            _need(isinstance(approval, dict) and set(approval) == ROLLBACK_KEYS
+            _need(isinstance(approval, dict) and set(approval) == set(FOUNDER_ROLLBACK)
                   and approval["kind"] == "founder_rollback"
                   and all(_full(REF_RE, approval[k]) for k in ("ref", "stepUpRef", "reasonRef"))
                   and _full(SUBJECT_RE, approval["approvedBy"])
@@ -287,7 +328,19 @@ class PinRegistry:
                                    "approval": approval}))
             replay = self._replay(request_id, fp)
             if replay is not None:
+                # a stored answer is no longer true when the pin is on the bad version again
+                _need(_read(self.current_version, tenant_id, country) != expected_version, "approval_used")
                 return replay
+
+            def approved():
+                s = _read(self.schedules.get_schedule, schedule_ref)
+                code = _read(lambda: approval_refusal(s, schedule_ref, stepups=self.stepups, trusted=self.trusted)
+                             or move_refusal(s, approval, tenant_id=tenant_id, country=country, to_version=to_version,
+                                             expected_version=expected_version))
+                _need(code is None, code)
+                return s
+
+            s = approved()
             row, pin = self._state(tenant_id, country)
             idx = self._index(country)
             entry = self._allowed(idx, to_version)
@@ -296,8 +349,19 @@ class PinRegistry:
             if cur == to_version:
                 return {"status": "current", "fromVersion": cur, "pinSeq": pin["pinSeq"], "auditId": pin["auditId"]}
             _need(cur == expected_version, "pin_changed")
+            _need(pin.get("contentDigest") == s.get("contentDigest"), "approval_not_bound")
+            use = digest(canonical({"op": "rollback_use", "schedule": schedule_ref, "tenantId": tenant_id,
+                                    "countryCode": country}))
+            _need(not _read(self.store.approval_used, use), "approval_used")
+            made = _read(self.store.schedule_move, schedule_move_key(schedule_ref, tenant_id, country))
+            _need(isinstance(made, dict) and made == {
+                "fromVersion": to_version, "toVersion": expected_version, "contentDigest": pin.get("contentDigest"),
+                "pinSeq": self._origin(pin), "fromSeq": made.get("fromSeq")}, "approval_not_bound")
             return self._commit(request_id, fp, tenant_id, country, row, pin, "rollback", changed_by, idx, entry,
-                                approval, cur, "rollback")
+                                approval, cur, "rollback", schedule_ref=schedule_ref, approval_use=use,
+                                schedule_move=(pin_origin_key(tenant_id, country),
+                                               {"pinSeq": pin["pinSeq"] + 1, "origin": made["fromSeq"]}),
+                                recheck=approved)
         except _Refused as e:
             return _refusal(e.code)
 

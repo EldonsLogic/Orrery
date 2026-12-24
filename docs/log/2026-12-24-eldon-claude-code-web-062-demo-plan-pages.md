@@ -13,6 +13,7 @@ Cut the plan page and the approval page of the online demo (Tier 3) out of demo 
 - Three-way merged, base = merge of 55e8599ed and e7ca65660 (#899, already inside the demo commit): `LiveApproval.tsx`, `live.ts`, `OwnerApprovalView.tsx`, `BlueprintView.tsx`, `LiveBlueprint.tsx`, `PlanOrigins.tsx`, `shell.test.tsx`, `lib/live.test.tsx`. No conflicts.
 - By hand: `demo.test.tsx` gets three imports and the two tests at the end; #946's tests stay as they were.
 - By hand, found by `tsc`: `patient.test.ts` gets `const live` back (#946 had removed it as unused); `approval/live.test.tsx` loses the one line that expects the "Try your plan" title, which comes with its server part.
+- Found by the `web` run: `approved` in `LiveApproval.tsx` keeps its fragment. As `null` outside the online demo it put the decision block and the old refusal back on an approved plan.
 - Left out: `TryPlan`, `tryOrder`, the texts `ownerApproval.try.*` and `ownerApproval.live.examples`.
 
 ## Decisions

@@ -104,7 +104,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={online ? <WayOn /> : null} />
+        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}</>} />
       </Drawn>
     );
   }

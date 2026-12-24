@@ -27,7 +27,11 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
   const locale = useLocale();
   const [show, setShow] = useState<Status | 'all'>('all');
   const [open, setOpen] = useState(() => data?.rows.find((r) => r.status === 'stopped')?.row);
-  const rows = (data?.rows ?? []) as Row[];
+  // The import takes an answer only for one name written two ways (importer/upstream.py); a row held for anything else
+  // has to be corrected in the file, so it counts as stopped.
+  const rows = (data?.rows ?? []).map((r) =>
+    r.status === 'ask' && !r.findings.every((f) => f.code === 'PRE-801' || f.code === 'PRE-802') ? { ...r, status: 'stopped' as const } : r,
+  ) as Row[];
   const count = (s: Status) => rows.filter((r) => r.status === s).length;
   const chosen = rows.find((r) => r.row === open && (show === 'all' || r.status === show)) ?? rows.find((r) => r.status === show && r.findings.length > 0);
   const reason = ({ code, params }: Finding) =>
@@ -56,6 +60,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
         ),
     },
     { key: 'number', header: t('number'), render: (r) => <bdi dir="ltr">{r.number}</bdi> },
+    { key: 'date', header: t('date'), render: (r) => <bdi dir="ltr">{r.date}</bdi> },
     { key: 'party', header: t('party'), render: (r) => <bdi>{r.party}</bdi> },
     { key: 'qty', header: t('amount'), numeric: true, render: (r) => <bdi dir="ltr">{`${r.qty} × ${r.unit_price}`}</bdi> },
     { key: 'total', header: t('total'), numeric: true, render: (r) => <bdi dir="ltr">{`${r.total} ${r.currency}`}</bdi> },
@@ -85,8 +90,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
                 {chosen.findings.map((f) => (
                   <p key={f.code}>{reason(f)}</p>
                 ))}
-                {/* The import takes an answer only for one customer written two ways; any other finding is corrected in the file. */}
-                <p>{t(chosen.findings.every((f) => f.code === 'PRE-801' || f.code === 'PRE-802') ? 'askThen' : 'stoppedThen')}</p>
+                <p>{t(chosen.status === 'ask' ? 'askThen' : 'stoppedThen')}</p>
               </Alert>
             ) : null}
           </div>

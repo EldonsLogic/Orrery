@@ -9,10 +9,10 @@ import memoryFile from './memory.json';
 
 export type Qr = { seller: string; vatNumber: string; time: string; total: string; vat: string };
 export type Paper = { html: string; qr: Qr | null };
-export type Documents = { saudi: Paper; uae: Paper; receipt: Paper };
+export type Documents = { saudi: Paper; uae?: Paper; receipt: Paper }; // no UAE invoice until CMP-046 is done
 export type Status = 'ready' | 'ask' | 'stopped';
 export type Finding = { code: string; params: { stated?: string; expected?: string; qty?: string; currency?: string; base?: string; variants?: string[] } };
-export type FileRow = { row: number; number: string; party: string; qty: string; unit_price: string; total: string; currency: string; status: Status; findings: Finding[] };
+export type FileRow = { row: number; number: string; date: string; party: string; qty: string; unit_price: string; total: string; currency: string; status: Status; findings: Finding[] };
 export type Files = { baseCurrency: string; rows: FileRow[] };
 export type Connections = { cases: Array<{ id: string; channel: string; outcome: 'allowed' | 'refused'; code: string | null }> };
 export type Memory = {
@@ -45,12 +45,12 @@ const read =
   (value: unknown): T | null =>
     check(value) ? (value as T) : null;
 
-export const readDocuments = read<Documents>(shape({ saudi: paper, uae: paper, receipt: paper }));
+export const readDocuments = read<Documents>(shape({ saudi: paper, uae: (v) => v === undefined || paper(v), receipt: paper }));
 export const readFiles = read<Files>(
   shape({
     baseCurrency: str,
     rows: list(
-      shape({ row: num, number: str, party: str, qty: str, unit_price: str, total: str, currency: str, status: oneOf('ready', 'ask', 'stopped'), findings: (v) => Array.isArray(v) && v.every(finding) }),
+      shape({ row: num, number: str, date: str, party: str, qty: str, unit_price: str, total: str, currency: str, status: oneOf('ready', 'ask', 'stopped'), findings: (v) => Array.isArray(v) && v.every(finding) }),
     ),
   }),
 );

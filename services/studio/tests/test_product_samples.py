@@ -108,6 +108,10 @@ def _receipt() -> dict:
     }
 
 
+# The documents the web app ships. The UAE invoice waits for CMP-046: add "uae" here and write the files again.
+SHOWN = ("saudi", "receipt")
+
+
 def documents() -> dict:
     with imports(), mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):
         from change_engine.print_formats import render_branded_tax_invoice_html
@@ -128,8 +132,9 @@ def documents() -> dict:
         receipt = render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24))
         tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', saudi).group(1))
         qr = dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))
-    return {"saudi": {"html": saudi, "qr": qr}, "uae": {"html": uae, "qr": None},
-            "receipt": {"html": receipt, "qr": None}}
+    every = {"saudi": {"html": saudi, "qr": qr}, "uae": {"html": uae, "qr": None},
+             "receipt": {"html": receipt, "qr": None}}
+    return {kind: paper for kind, paper in every.items() if kind in SHOWN}
 
 
 # --- bring your files ------------------------------------------------------------------------------------------------
@@ -406,7 +411,7 @@ def test_the_file_of_the_web_page_is_what_the_product_code_produces(name):
     assert json.loads((SAMPLES / f"{name}.json").read_text(encoding="utf-8")) == made(name)
 
 
-@pytest.mark.parametrize("kind", ("saudi", "uae", "receipt"))
+@pytest.mark.parametrize("kind", SHOWN)
 def test_a_document_runs_no_script_loads_nothing_and_names_no_engine(kind):
     html = made("documents")[kind]["html"]
     assert not re.search(r"<script|<link|<iframe|<object|<form|\son\w+=|@import|url\((?!data:)", html, re.I)
@@ -416,9 +421,16 @@ def test_a_document_runs_no_script_loads_nothing_and_names_no_engine(kind):
 
 def test_the_documents_carry_the_dataset_amounts_and_only_the_saudi_one_has_a_qr_code():
     documents_ = made("documents")
-    assert "172.50 SAR" in documents_["saudi"]["html"] and "157.50 AED" in documents_["uae"]["html"]
+    assert "172.50 SAR" in documents_["saudi"]["html"]
     assert documents_["saudi"]["qr"]["total"] == "172.50" and documents_["saudi"]["qr"]["vat"] == "22.50"
-    assert documents_["uae"]["qr"] is None and "data-zatca-tlv" not in documents_["uae"]["html"]
+    assert documents_["receipt"]["qr"] is None and "data-zatca-tlv" not in documents_["receipt"]["html"]
+
+
+def test_no_uae_invoice_is_in_the_samples():
+    """CMP-046 is not done: the web app ships no UAE tax invoice."""
+    text = (SAMPLES / "documents.json").read_text(encoding="utf-8")
+    assert list(json.loads(text)) == list(made("documents")) == ["saudi", "receipt"]
+    assert not re.search(r"\bAED\b|Emirates|الإمارات", text)
 
 
 def test_the_small_file_has_ready_rows_and_each_mistake():

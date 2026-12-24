@@ -7,6 +7,7 @@ import auth from '../components/auth/Auth.module.css';
 import { onlineDemo } from '../lib/live';
 import { Alert, Button, Stack, TextField } from '../ui';
 import { demoSession, demoSignIn, type SignInError } from './api';
+import { DemoNotice } from './DemoNotice';
 
 /** The judges' sign-in page (ADR-0141). Renders nothing in every other build. */
 export function DemoSignIn({ brand }: { brand: ReactNode }) {
@@ -21,7 +22,11 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     void demoSession(abort.signal).then((s) => {
       if (abort.signal.aborted) return;
       if (s?.signedIn) window.location.replace('/chat/');
-      else setReady(true);
+      else {
+        if (!s) setError('generic');
+        else if (s.ended) setError('ended');
+        setReady(true);
+      }
     });
     return () => abort.abort();
   }, [enabled]);
@@ -31,6 +36,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     e.preventDefault();
     const passcode = String(new FormData(e.currentTarget).get('passcode') ?? '');
     setBusy(true);
+    setError(null);
     const failed = await demoSignIn(passcode);
     if (!failed) return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
     setError(failed);
@@ -42,6 +48,8 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       <p className={auth.intro}>{t('signIn.intro')}</p>
       <form className={auth.form} method="post" action="/demo/" onSubmit={(e) => void submit(e)}>
         <Stack gap={2}>
+          <DemoNotice agree />
+          <p className={auth.intro}>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           {error ? (
             <Alert tone="danger" title={t('signIn.errorTitle')}>
               {t(`signIn.error.${error}`)}
@@ -51,7 +59,6 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
           <Button type="submit" size="lg" loading={busy} disabled={!ready}>
             {busy ? t('signIn.submitting') : t('signIn.submit')}
           </Button>
-          <p className={auth.intro}>{t('notice')}</p>
         </Stack>
       </form>
     </AuthShell>

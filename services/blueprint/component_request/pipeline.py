@@ -78,6 +78,7 @@ MAX_DRAFT_ATTEMPTS = 3
 MAX_CLOCK_JUMP = timedelta(hours=1)
 HOST_SKEW = timedelta(minutes=5)
 DEFAULT_MIN_TENANTS = 2
+MIN_KEY_BYTES = 32
 REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "other")
 REOPEN_REJECT_REASONS = {"quality", "other"}
 DEFAULT_REVIEWER_ROLES = frozenset({"component_reviewer", "platform_admin"})
@@ -153,6 +154,20 @@ def _principal(p: Any) -> tuple[str, str, str]:
     return vals[0], vals[1], vals[2]
 
 
+def _key_ring(single: Any, ring: Any, active: Any) -> tuple[dict, str | None]:
+    """(keys by id, active key id), or ValueError: a weak key would let anyone who can write the store forge an approval.
+    Every key given is checked, also one that is not active or that the ring replaces. No message shows a key."""
+    if ring is not None and (type(ring) is not dict or not ring):
+        raise ValueError("integrity_keys must be a dict with at least one key")
+    given = [*([("k1", single)] if single is not None else []), *(ring or {}).items()]
+    if any(type(k) is not str or not k or type(v) is not bytes or len(v) < MIN_KEY_BYTES for k, v in given):
+        raise ValueError(f"every integrity key needs a non-empty text id and must be bytes of at least {MIN_KEY_BYTES} bytes")
+    keys = dict(given)
+    if active is not None and (type(active) is not str or active not in keys):
+        raise ValueError("key_id is not among the integrity keys")
+    return keys, active or (list(keys)[-1] if keys else None)
+
+
 def _sealed(fn: Callable) -> Callable:
     """Reseal every record a mutating call touched, even when it raised half way."""
     @functools.wraps(fn)
@@ -171,7 +186,9 @@ class ComponentRequests:
     """In-memory store and pipeline. A real store replaces `_records`; the rules stay here.
 
     `integrity_key` is required to approve and to trust any stored approval: without it `approve` and the read of an
-    approved record fail closed (CRQ-022). `host_now`, when given, returns the host's UTC time and bounds every `now`.
+    approved record fail closed (CRQ-022). A key that is not bytes of 32 or more, an empty or non-text key id, an empty
+    `integrity_keys` and a `key_id` that names no key are a ValueError here, so a badly configured host does not start.
+    `host_now`, when given, returns the host's UTC time and bounds every `now`.
     """
 
     def __init__(self, drafter: DraftingPort, library: Any, *, owner_github: str, reviewer_roles=DEFAULT_REVIEWER_ROLES,
@@ -183,10 +200,7 @@ class ComponentRequests:
         self._fixed = {"owner": {"github": owner_github}, "licence": {"spdx": licence_spdx}}
         self._engine, self._min_tenants, self._host_now = engine, min_tenants, host_now
         # master keys by id, for rotation: the seal, the draft digest and the tenant hash each use their own derived key (R5)
-        self._keys = {**({"k1": integrity_key} if integrity_key else {}), **(integrity_keys or {})}
-        self._active = key_id or (list(self._keys)[-1] if self._keys else None)
-        if self._keys and self._active not in self._keys:
-            raise ValueError("key_id is not among the integrity keys")
+        self._keys, self._active = _key_ring(integrity_key, integrity_keys, key_id)
         self._records: dict[str, dict] = {}
         self._sessions: dict[tuple[str, str], str] = {}
         self._high: datetime | None = None

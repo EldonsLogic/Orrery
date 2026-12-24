@@ -93,10 +93,17 @@ class PaymentReminder(unittest.TestCase):
         self.assertEqual(ar.text.count("\u2068"), 6)
 
     def test_the_open_amount_is_shown_exactly_as_given(self):
-        for amount in ("1150", "1,150.5", "1,150.000", "007.10", "0.001"):
+        for amount in ("1150", "1,150.00", "007.10", "0.01"):  # on the currency's own grid
             out = remind(params={"amount": amount})
             self.assertIn(f'<bdi dir="ltr">{amount} SAR</bdi>', out.html)
             self.assertIn(f"Open amount: {amount} SAR\n", out.text)
+        out = remind(params={"amount": "1,150.000", "currency": "KWD"})
+        self.assertIn("Open amount: 1,150.000 KWD\n", out.text)
+
+    def test_an_amount_off_its_currencys_grid_is_refused(self):
+        for amount in ("1150.0", "1,150.5", "1,150.000", "0.001"):
+            with self.assertRaisesRegex(be.EmailTemplateError, "decimal places"):
+                remind(params={"amount": amount})
 
     def test_nothing_open_is_refused(self):
         for zero in ("0", "0.00", "0,000.000"):

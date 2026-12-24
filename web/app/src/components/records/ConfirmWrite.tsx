@@ -26,6 +26,7 @@ export type ConfirmWriteProps = {
 export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes, sensitive, busy, onConfirm, onCancel }: ConfirmWriteProps) {
   const t = useTranslations('records.confirm');
   const root = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const live = useRef({ busy, onCancel });
   live.current = { busy, onCancel };
   // Modal behaviour: move focus in, make the rest of the page inert, restore both on close, Escape cancels, Tab stays inside.
@@ -33,7 +34,7 @@ export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const release = root.current ? inertOutside(root.current) : undefined;
-    root.current?.querySelector<HTMLElement>('button')?.focus();
+    title.current?.focus(); // the question, not its answer: a key that is held down must not answer it
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const box = root.current;
       if (!box) return;
@@ -46,7 +47,7 @@ export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes
         if (!items.length) { e.preventDefault(); box.focus(); return; }
         const first = items[0] as HTMLElement;
         const last = items[items.length - 1] as HTMLElement;
-        if (!box.contains(active) || (e.shiftKey && (active === first || active === box))) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        if (!box.contains(active) || (e.shiftKey && (active === first || active === box || active === title.current))) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
         else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
       }
     };
@@ -65,7 +66,7 @@ export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes
     <div className={styles.dialog} ref={root} tabIndex={-1}>
       <Card as="section" role="dialog" aria-modal="true" aria-labelledby="confirm-title" className={styles.dialogBody}>
         <Stack gap={2}>
-          <h2 id="confirm-title" className={styles.dialogTitle}>{t('title', { action: actionLabel })}</h2>
+          <h2 id="confirm-title" ref={title} tabIndex={-1} className={styles.dialogTitle}>{t('title', { action: actionLabel })}</h2>
           <p>{recordId ? t('intro', { action: actionLabel, entity: entityLabel, id: recordId }) : t('introNew', { action: actionLabel, entity: entityLabel })}</p>
           <p>{t('risk', { risk })}</p>
           {sensitive ? <p>{t('sensitive')}</p> : null}

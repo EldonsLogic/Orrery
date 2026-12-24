@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import threading
 
@@ -98,6 +99,25 @@ def test_a_bad_content_length_gets_413_not_a_dead_thread(host, length):
         s.sendall(head.encode("latin-1"))
         assert s.recv(64).split(b" ")[1] == b"413"
 
+
+@pytest.mark.parametrize("path,origin,name,size,status", [
+    ("/v1/discovery/decision", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/reports/run", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/agent/stream", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/agent/stream", ORIGIN, "evil.example", 400, b"421"),
+    ("/v1/nothing", ORIGIN, "127.0.0.1", 400, b"404"),
+    ("/v1/agent/stream", ORIGIN, "127.0.0.1", apphost.MAX_BODY_BYTES + 1, b"413")])
+def test_a_refusal_is_sent_after_the_body_is_read(host, path, origin, name, size, status):
+    """A server that answers and closes on an unread body resets the connection, and the client can lose the answer."""
+    head = (f"POST {path} HTTP/1.1\r\nHost: {name}\r\nOrigin: {origin}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\nContent-Length: {size}\r\n\r\n")
+    with socket.create_connection(("127.0.0.1", host.server_address[1]), timeout=10) as s:
+        s.sendall(head.encode())
+        assert select.select([s], [], [], 0.3)[0] == []  # no answer yet: the body is still to come
+        s.sendall(b"a" * size)
+        assert s.recv(64).split(b" ")[1] == status
+
+
 @pytest.mark.parametrize("locale", ["en", "ar"])
 def test_interview_to_blueprint_draft(host, locale):
     assert draft(host) == (200, {"status": "incomplete"})
@@ -145,6 +165,25 @@ def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, 
     assert draft(host) == (200, {"status": "incomplete"})
     fixed = reply("no" if country == "Qatar" else "Sample Trading Co.")
     assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
+
+
+@pytest.mark.parametrize("quotes", ["yes", "no"])
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_no_price_lists_with_quotes_is_explained_in_one_sentence_and_the_plan_can_be_built(host, locale, quotes):
+    questions = {q.id: q.text[locale] for q in host.deps.runtime.interviewer.catalog.questions}
+    say(host, "hello", locale=locale)
+    say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
+    last = say(host, "Saudi Arabia", locale=locale)
+    for _ in range(150):
+        if draft(host)[1]["status"] == "draft":
+            break
+        last = say(host, quotes if questions["q_quotes"] in last else "no" if questions["q_price_lists"] in last else "I don't know", locale=locale)
+    blueprint, why = draft(host)[1]["blueprint"], apphost.LABELS[locale]["held_why_q_price_lists"]
+    parts = {c["id"] for c in blueprint["components"]}
+    if quotes == "yes":
+        assert f"- {questions['q_price_lists']} {why}" in last.split("\n") and {"sales.quote", "sales.price_list"} <= parts
+    else:
+        assert why not in last and not {"sales.quote", "sales.price_list"} & parts
 
 
 def test_an_over_long_name_names_the_limit_in_arabic_too(host):

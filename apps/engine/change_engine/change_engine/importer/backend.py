@@ -50,7 +50,8 @@ class ImportBackend(Protocol):
     # Q-550 (a): staged parts of one opening claim, written inside transaction(); nothing posts from them.
     def claim_parts(self, tenant_id: str, company: str) -> dict | None: ...
     def stage_part(self, tenant_id: str, company: str, batch_id: str, context: dict,
-                   number: int, of: int, digest: str, source: dict) -> None: ...
+                   number: int, of: int, digest: str, source: dict, *, user_id: str,
+                   confirmed_groups: list[str] | None = None) -> None: ...
     def withdraw_parts(self, tenant_id: str, company: str, batch_id: str, user_id: str) -> None: ...
     def batch_id_staged(self, tenant_id: str, batch_id: str) -> bool: ...
     def opening_posted(self, tenant_id: str, company: str, batch_id: str) -> bool: ...
@@ -91,7 +92,13 @@ class SQLiteImportBackend:
         except BaseException:
             self.conn.close()
             raise
-        self._migrate(company_currencies)
+        try:
+            self._migrate(company_currencies)
+        except BaseException as exc:
+            self.conn.close()  # D8: a store that passes the marker and then cannot be migrated fails closed
+            if isinstance(exc, sqlite3.Error):
+                raise ImportFailure("IMP-RECOVERY") from None
+            raise
 
     def _create_tables(self):
         self.conn.executescript("""
@@ -117,7 +124,7 @@ class SQLiteImportBackend:
                 seq INTEGER PRIMARY KEY,
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, batch_id TEXT NOT NULL,
                 source_digest TEXT NOT NULL, pending_plan_hash TEXT NOT NULL,
-                group_ids_json TEXT NOT NULL, confirmed_by TEXT NOT NULL);
+                group_ids_json TEXT NOT NULL, confirmed_by TEXT NOT NULL, confirmed_at TEXT);
             CREATE TABLE IF NOT EXISTS import_claims (
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, batch_id TEXT NOT NULL,
                 context_json TEXT NOT NULL, part_count INTEGER NOT NULL,
@@ -125,6 +132,7 @@ class SQLiteImportBackend:
             CREATE TABLE IF NOT EXISTS import_claim_parts (
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, number INTEGER NOT NULL,
                 digest TEXT NOT NULL, source_json TEXT NOT NULL,
+                staged_by TEXT, confirmed_groups_json TEXT, confirmed_by TEXT, confirmed_at TEXT,
                 PRIMARY KEY (tenant_id, company, number));
             CREATE TABLE IF NOT EXISTS import_claim_withdrawals (
                 seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, company TEXT NOT NULL,
@@ -164,6 +172,12 @@ class SQLiteImportBackend:
                 self.conn.execute("ALTER TABLE import_distinct_confirmations_v2 RENAME TO import_distinct_confirmations")
             elif "pending_plan_hash" not in confirm_cols:
                 self.conn.execute("ALTER TABLE import_distinct_confirmations ADD COLUMN pending_plan_hash TEXT")
+            if "confirmed_at" not in {r[1] for r in self.conn.execute("PRAGMA table_info(import_distinct_confirmations)")}:
+                self.conn.execute("ALTER TABLE import_distinct_confirmations ADD COLUMN confirmed_at TEXT")
+            part_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(import_claim_parts)")}
+            for column in ("staged_by", "confirmed_groups_json", "confirmed_by", "confirmed_at"):
+                if column not in part_cols:  # parts stored before this slice: sender and confirmation unknown
+                    self.conn.execute(f"ALTER TABLE import_claim_parts ADD COLUMN {column} TEXT")
             if "user_id" not in {r[1] for r in self.conn.execute("PRAGMA table_info(import_failures)")}:
                 # Keep historical failures whose actor was never captured.
                 self.conn.execute("ALTER TABLE import_failures ADD COLUMN user_id TEXT")
@@ -260,11 +274,12 @@ class SQLiteImportBackend:
     def record_distinct_confirmation(self, tenant_id: str, company: str, batch_id: str,
                                      source_digest: str, pending_plan_hash: str,
                                      group_ids: list[str], user_id: str) -> None:
-        """Append owner confirmation of near-duplicate name groups inside a transaction."""
+        """Append owner confirmation of near-duplicate name groups inside a transaction, with who and when."""
         self.conn.execute(
             """INSERT INTO import_distinct_confirmations
-               (tenant_id, company, batch_id, source_digest, pending_plan_hash, group_ids_json, confirmed_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (tenant_id, company, batch_id, source_digest, pending_plan_hash, group_ids_json, confirmed_by,
+                confirmed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
             (tenant_id, company, batch_id, source_digest, pending_plan_hash, canonical(sorted(group_ids)), user_id),
         )
 
@@ -360,15 +375,22 @@ class SQLiteImportBackend:
                                   (tenant_id, company)).fetchone()
         if not claim:
             return None
-        parts = {r["number"]: {"digest": r["digest"], "source": json.loads(r["source_json"])}
+        parts = {r["number"]: {"digest": r["digest"], "source": json.loads(r["source_json"]),
+                               "staged_by": r["staged_by"],
+                               "confirmation": None if r["confirmed_groups_json"] is None else
+                               {"groups": json.loads(r["confirmed_groups_json"]), "confirmed_by": r["confirmed_by"],
+                                "confirmed_at": r["confirmed_at"]}}
                  for r in self.conn.execute("SELECT * FROM import_claim_parts WHERE tenant_id=? AND company=?",
                                             (tenant_id, company))}
         return {"batch_id": claim["batch_id"], "context": json.loads(claim["context_json"]),
                 "of": claim["part_count"], "parts": parts}
 
     def stage_part(self, tenant_id: str, company: str, batch_id: str, context: dict,
-                   number: int, of: int, digest: str, source: dict) -> None:
-        """Store one checked part; the first part opens the claim. A posted opening refuses it."""
+                   number: int, of: int, digest: str, source: dict, *, user_id: str,
+                   confirmed_groups: list[str] | None = None) -> None:
+        """Store one checked part, who sent it and, in the same row, the owner's confirmation of its
+        near-duplicate names (who and when; the time is the store's own). The first part opens the claim.
+        A posted opening refuses it. Withdraw deletes the row, so a confirmation never outlives its set."""
         posted = self.conn.execute("SELECT 1 FROM import_openings WHERE tenant_id=? AND company=?",
                                    (tenant_id, company)).fetchone()
         placeholders = ",".join("?" for _ in OPENING_FIELDS)
@@ -382,8 +404,14 @@ class SQLiteImportBackend:
                                      (tenant_id, company)).fetchone():
                 self.conn.execute("INSERT INTO import_claims VALUES (?,?,?,?,?)",
                                   (tenant_id, company, batch_id, canonical(context), of))
-            self.conn.execute("INSERT INTO import_claim_parts VALUES (?,?,?,?,?)",
-                              (tenant_id, company, number, digest, canonical(source)))
+            confirmed = confirmed_groups is not None
+            self.conn.execute(
+                """INSERT INTO import_claim_parts (tenant_id, company, number, digest, source_json, staged_by,
+                       confirmed_groups_json, confirmed_by, confirmed_at)
+                   VALUES (?,?,?,?,?,?,?,?, CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
+                (tenant_id, company, number, digest, canonical(source), user_id,
+                 canonical(sorted(confirmed_groups)) if confirmed else None, user_id if confirmed else None,
+                 confirmed))
         except sqlite3.IntegrityError:
             raise ImportFailure("IMP-CONFLICT") from None
 

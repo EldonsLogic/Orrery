@@ -162,7 +162,6 @@ def test_verified_hard_bounce_suppresses_before_ack_and_blocks_next_send(scheme)
 
 BAD = [
     ("sns_signature_v2", {}, {"sns_signature_v2": lambda m, s, g: False}),
-    ("sns_signature_v2", {}, {}),  # no verifier configured: refuse
     ("sns_signature_v2", {"version": "1"}, VERIFIERS),
     ("sns_signature_v2", {"cert": "https://sns.me-south-1.amazonaws.com.evil.test/x.pem"}, VERIFIERS),
     ("sns_signature_v2", {"cert": "http://sns.me-south-1.amazonaws.com/x.pem"}, VERIFIERS),
@@ -170,7 +169,6 @@ BAD = [
     ("basic_auth_ip_allowlist", {"password": "wrong-pass"}, VERIFIERS),
     ("basic_auth_ip_allowlist", {"ip": "203.0.113.9"}, VERIFIERS),
     ("ecdsa_signed_timestamp", {}, {"ecdsa_signed_timestamp": lambda m, s, g: False}),
-    ("ecdsa_signed_timestamp", {}, {}),
     ("ecdsa_signed_timestamp", {"signed_at": NOW - timedelta(seconds=301)}, VERIFIERS),
     ("hmac_sha256_timestamp_token", {"key": b"another-key"}, VERIFIERS),
     ("hmac_sha256_timestamp_token", {"signed_at": NOW - timedelta(seconds=301)}, VERIFIERS),
@@ -366,13 +364,49 @@ def test_stuck_in_progress_dedup_claim_is_retaken_after_lease():
     assert receive(s, req, now=NOW + timedelta(minutes=10)) == 200 and len(active(s)) == 1
 
 
-def test_verifier_exception_is_a_refusal_with_audit():
+def not_checked(store, req, verifiers=VERIFIERS, config=CONFIG):
+    """Nothing is processed, an alert is written, and the provider is asked to send again: never 401."""
+    status = receive_webhook(store, EP, req, config, NOW, verifiers)
+    return (status == 503 and audit_codes(store) == ["verification_unavailable"] and store.audit[0]["alert"] is True
+            and active(store) == [] and store.delivery_events == [] and store.dedup == {})
+
+
+class Panic(BaseException):
+    """As a panic in the library's Rust code: not an Exception."""
+
+
+@pytest.mark.parametrize("scheme", ["sns_signature_v2", "ecdsa_signed_timestamp"])
+@pytest.mark.parametrize("fault", [None, RuntimeError("can't start new thread"), ValueError("x"), KeyError("x"), MemoryError(), Panic()])
+def test_a_check_that_could_not_run_is_503_with_an_alert(scheme, fault):
     def boom(*a):
-        raise RuntimeError("invalid signature")
-    for scheme in ("sns_signature_v2", "ecdsa_signed_timestamp"):
+        raise fault
+    assert not_checked(wh_store(scheme), request(scheme, "bounced"), {scheme: boom} if fault else {})
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_stored_secret_that_cannot_be_used_is_503_and_never_lets_a_request_in(scheme):
+    s = wh_store(scheme)
+    good, s.webhook_secrets[(T, "con_main")] = s.webhook_secrets[(T, "con_main")], "text"
+    assert not_checked(s, request(scheme, "bounced"))
+    for name in good:
+        for bad in (None, 7, type(good[name])()):
+            s = wh_store(scheme)
+            s.webhook_secrets[(T, "con_main")] = dict(good, **{name: bad})
+            assert not_checked(s, request(scheme, "bounced", key=b"")), (name, bad)  # b"": signed with an empty key
+
+
+@pytest.mark.parametrize("scheme,name", [("sns_signature_v2", "dedupRetentionHours"), ("hmac_sha256_timestamp_token", "dedupRetentionHours"),
+                                         ("hmac_sha256_timestamp_token", "replayWindowSeconds"), ("ecdsa_signed_timestamp", "replayWindowSeconds")])
+def test_a_limit_missing_from_the_connection_is_503(scheme, name):
+    for bad in (None, "300", 0, True):
         s = wh_store(scheme)
-        assert receive(s, request(scheme, "bounced"), verifiers={scheme: boom}) == 401
-        assert audit_codes(s) == ["EML-001"]
+        s.capabilities[(T, "con_main")]["webhook"][name] = bad
+        assert not_checked(s, request(scheme, "bounced")), bad
+
+
+def test_without_usable_source_ranges_a_postmark_request_is_503():
+    for config in ({}, {"postmark_ip_ranges": []}, {"postmark_ip_ranges": None}, {"postmark_ip_ranges": ["x"]}):
+        assert not_checked(wh_store("basic_auth_ip_allowlist"), request("basic_auth_ip_allowlist", "bounced"), config=config)
 
 
 def test_one_bad_sendgrid_event_does_not_drop_the_batch():

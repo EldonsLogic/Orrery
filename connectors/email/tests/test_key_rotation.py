@@ -1,6 +1,7 @@
 """DSC-026: the address-hash key changes with an overlap (contract section 7, secrets-management S27)."""
 
 import copy
+import itertools
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,8 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, address_hash  # noqa: E402
+from email_connector.gate import SendRefused, address_hash, suppressed  # noqa: E402
 from email_connector.key_rotation import rehash_suppressions, rows_per_version  # noqa: E402
+from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from email_connector.suppression import record_lift  # noqa: E402
 from test_send_gate import KEY, OTHER, T, base, confirm, refused, run  # noqa: E402
 from test_unsubscribe import mailed, post  # noqa: E402
@@ -47,6 +49,79 @@ def test_nobody_who_unsubscribed_is_mailed_before_during_or_after_the_change():
     refused("EML-005", s, again(s, 3))
     drop_old(s)
     refused("EML-005", s, again(s, 4))
+
+
+def change_during(store, at):
+    """Run the four steps of a key change while others read the store: step i just before read number ``at[i]``."""
+    steps = [lambda: store.hash_keys.update({T: dict(store.hash_keys[T], key_v2=NEW)}),
+             lambda: store.hash_key_current.update({T: "key_v2"}), lambda: rehash_suppressions(store, T), lambda: drop_old(store)]
+    plain, reads, todo = (store.get, store.rows), itertools.count(), list(zip(at, steps))
+
+    def counted(read):
+        def call(*args):
+            n = next(reads)
+            while todo and todo[0][0] <= n:
+                watched, (store.get, store.rows) = (store.get, store.rows), plain  # the job's own reads do not count
+                todo.pop(0)[1]()
+                store.get, store.rows = watched
+            return read(*args)
+        return call
+    store.get, store.rows = map(counted, plain)
+    return todo
+
+
+@pytest.mark.parametrize("at", list(itertools.combinations_with_replacement(range(6), 4)))
+def test_the_lookup_finds_an_opt_out_wherever_the_key_changes_and_nobody_else_is_held_back(at):
+    for address, found in ((ADDRESS, True), ("ct_b@inbox.example.test", False)):
+        s, token = mailed()
+        post(s, token)
+        change_during(s, at)
+        assert suppressed(s, T, address, "marketing") is found
+
+
+def test_a_send_never_reaches_an_opted_out_person_wherever_the_key_changes():
+    for n in itertools.count():
+        s, token = mailed()
+        post(s, token)
+        send, provider = again(s, 1), SandboxProvider()
+        todo = change_during(s, (n,) * 4)
+        refused("EML-005", s, send, provider=provider)
+        assert provider.outbox == []
+        if todo:  # the send ended before read n: every read was tried
+            break
+    assert n > 10
+
+
+def test_an_opt_out_under_a_key_that_is_gone_stops_every_send_of_that_company_only():
+    s, token = mailed()
+    post(s, token)
+    s.consents = [c for c in s.consents if c["status"] == "granted"]  # only the list can stop a send here
+    drop_old(s)
+    s.hash_key_current[T] = "key_v2"
+    s.contacts[(T, "ct_a")] = dict(s.contacts[(T, "ct_a")], address="other@inbox.example.test")
+    refused("unavailable", s, again(s, 1))
+    s.suppressions[0]["tenantId"] = OTHER
+    assert run(s, again(s, 2))[0]["sent"] == ["ct_a"]
+
+
+def test_the_address_that_was_checked_is_the_one_that_is_mailed():
+    s, token = mailed()
+    post(s, token)  # ADDRESS opted out
+    was = s.contacts[(T, "ct_a")]
+    new, provider, read = dict(was, address="new@inbox.example.test"), SandboxProvider(), s.get
+    stamp = (NOW + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    s.consents.append(dict(s.consents[0], id="cr_again", recordedAt=stamp, capturedAt=stamp))
+    seen = []
+
+    def get(table, key):
+        if table == "contacts":
+            seen.append(key)
+            return new if len(seen) == 1 else was  # the contact goes back to the old address after the check
+        return read(table, key)
+    send = confirm(s, dict(base(), idempotencyKey="01JF0000000000000000000011", consentRef="cr_again"))
+    s.get = get
+    run(s, send, provider=provider)
+    assert [m["to"] for m in provider.outbox] == ["new@inbox.example.test"]
 
 
 def test_a_link_mailed_before_the_change_still_works_after_it():

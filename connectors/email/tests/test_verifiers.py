@@ -17,13 +17,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pki  # noqa: E402
 from email_connector import sns, verifiers  # noqa: E402
-from email_connector.errors import Unverified, VerificationUnavailable  # noqa: E402
+from email_connector.errors import VerificationUnavailable  # noqa: E402
 from email_connector.webhook import receive_webhook  # noqa: E402
 from test_send_gate import OTHER, T  # noqa: E402
 from test_webhooks import (CERT, CONFIG, EP, NOW, TOPIC, active, audit_codes, iso, request, sns_string,  # noqa: E402
@@ -97,7 +98,8 @@ def test_the_published_sendgrid_sample_verifies_and_its_changed_copies_do_not():
     assert verifiers.verify_sendgrid(v["publicKey"], data, v["otherSignature"]) is False
     assert verifiers.verify_sendgrid(v["publicKey"], ("timestamp" + v["payload"]).encode(), v["signature"]) is False
     assert verifiers.verify_sendgrid(v["publicKey"], data.rstrip(b"\r\n"), v["signature"]) is False  # raw bytes count
-    assert verifiers.verify_sendgrid(pki.public_key_text(pki.rsa_key()), data, v["signature"]) is False
+    with pytest.raises(VerificationUnavailable):
+        verifiers.verify_sendgrid(pki.public_key_text(pki.rsa_key()), data, v["signature"])
 
 
 # --- SendGrid through the receiver ---------------------------------------------------------------------------
@@ -121,10 +123,9 @@ def test_a_sendgrid_batch_signed_with_the_connections_key_is_applied():
     assert receive(s, sendgrid(key), real(Aws())) == 200 and active(s, "hard_bounce")
 
 
-@pytest.mark.parametrize("change", ["key", "body", "timestamp", "signature_text", "old", "stored_rsa_key", "small_curve"])
+@pytest.mark.parametrize("change", ["key", "body", "timestamp", "signature_text", "old"])
 def test_a_sendgrid_request_that_does_not_check_out_changes_nothing(change):
-    from cryptography.hazmat.primitives.asymmetric import ec
-    key = pki.ec_key(ec.SECP192R1()) if change == "small_curve" else pki.ec_key()
+    key = pki.ec_key()
     s = sendgrid_store(key)
     req = sendgrid(pki.ec_key() if change == "key" else key,
                    **({"signed_at": NOW - timedelta(seconds=301)} if change == "old" else {}))
@@ -135,10 +136,18 @@ def test_a_sendgrid_request_that_does_not_check_out_changes_nothing(change):
         headers["x-twilio-email-event-webhook-timestamp"] = str(int(NOW.timestamp()) - 1)
     if change == "signature_text":
         headers["x-twilio-email-event-webhook-signature"] = "not base64 ٣"
-    if change == "stored_rsa_key":
-        s.webhook_secrets[(T, "con_main")] = {"publicKey": pki.public_key_text(pki.rsa_key())}
     assert receive(s, req, real(Aws())) == 401
     assert not s.suppressions and audit_codes(s) == ["EML-001"]
+
+
+@pytest.mark.parametrize("stored", ["rsa", "small_curve", "text", "der"])
+def test_a_stored_sendgrid_key_that_cannot_check_anything_is_503_not_a_refusal(stored):
+    key = pki.ec_key(ec.SECP192R1()) if stored == "small_curve" else pki.ec_key()
+    s = sendgrid_store(key)
+    text = {"rsa": pki.public_key_text(pki.rsa_key()), "small_curve": pki.public_key_text(key), "text": "not base64", "der": "AAAA"}
+    s.webhook_secrets[(T, "con_main")] = {"publicKey": text[stored]}
+    assert receive(s, sendgrid(key), real(Aws())) == 503
+    assert not s.suppressions and audit_codes(s) == ["verification_unavailable"]
 
 
 # --- SNS through the receiver --------------------------------------------------------------------------------
@@ -167,6 +176,13 @@ def test_an_sns_message_changed_after_signing_is_refused(change):
     s, req = wh_store(SNS), signed(bounce())
     req["body"] = json.dumps(dict(json.loads(req["body"]), **change)).encode()
     assert receive(s, req, real(Aws())) == 401 and not s.suppressions
+
+
+@pytest.mark.parametrize("signature", [None, 7, ["x"], "", "not base64 \u0663"])
+def test_an_sns_signature_that_is_no_signature_is_refused(signature):
+    s, req = wh_store(SNS), signed(bounce())
+    req["body"] = json.dumps(dict(json.loads(req["body"]), Signature=signature)).encode()
+    assert receive(s, req, real(Aws())) == 401 and audit_codes(s) == ["EML-001"]
 
 
 def test_an_sns_message_signed_by_another_key_or_with_sha1_is_refused():
@@ -235,29 +251,83 @@ def test_a_kept_certificate_is_checked_again_on_each_use_and_fetched_again_after
     assert len(aws2.calls) == 2
 
 
-def test_only_a_few_certificates_are_fetched_at_the_same_time():
-    inside, leave = threading.Semaphore(0), threading.Event()
+class SlowAws(Aws):
+    """Answers for a ``junk`` file name only once ``leave`` is set."""
 
-    def slow(host, path):
-        inside.release()
-        leave.wait(10)
-        return pki.pem(LEAF)
-    check = real(slow)[SNS]
-    threads = [threading.Thread(target=check, args=((REGION, "a%d.pem" % i, NOW), b"", "")) for i in range(verifiers.FETCHES)]
-    for t in threads:
-        t.start()
-    for _ in threads:
-        assert inside.acquire(timeout=10)
-    with pytest.raises(VerificationUnavailable):
-        check((REGION, "one-more.pem", NOW), b"", "")
-    leave.set()
-    for t in threads:
-        t.join()
+    def __init__(self):
+        super().__init__()
+        self.inside, self.leave, self.threads = threading.Semaphore(0), threading.Event(), []
+
+    def __call__(self, host, path):
+        if "junk" in path:
+            self.inside.release()
+            self.leave.wait(10)
+        return super().__call__(host, path)
+
+    def hold(self, check, tenant, count):
+        """``count`` checks for ``tenant`` that wait for their certificate."""
+        for i in range(count):
+            args = ((tenant, REGION, "junk%d-%s.pem" % (i, tenant), NOW), b"", "")
+            self.threads.append(threading.Thread(target=check, args=args))
+            self.threads[-1].start()
+            assert self.inside.acquire(timeout=10)
+
+    def end(self):
+        self.leave.set()
+        for t in self.threads:
+            t.join()
 
 
-def test_a_topic_outside_the_standard_partition_is_refused():
-    for topic in ("arn:aws-cn:sns:cn-north-1:000000000000:x", "arn:aws:sqs:me-south-1:000000000000:x", "", "x\n"):
-        with pytest.raises(Unverified):
+def test_a_company_that_fills_its_certificate_fetches_holds_back_no_other():
+    aws = SlowAws()
+    checks = real(aws)
+    try:
+        aws.hold(checks[SNS], OTHER, verifiers.FETCHES_EACH)
+        with pytest.raises(VerificationUnavailable):
+            checks[SNS]((OTHER, REGION, "one-more.pem", NOW), b"", "")
+        s = wh_store(SNS)
+        assert receive(s, signed(bounce()), checks) == 200 and active(s, "hard_bounce")
+    finally:
+        aws.end()
+    assert checks[SNS]((OTHER, REGION, "one-more.pem", NOW), b"", "") is False  # its places are free again
+
+
+def test_the_receiver_tells_the_check_which_company_the_endpoint_belongs_to():
+    seen = []
+    assert receive(wh_store(SNS), signed(bounce()), {SNS: lambda signer, *rest: seen.append(signer) or True}) == 200
+    assert seen == [(T, REGION, "SimpleNotificationService-synthetic.pem", NOW)]
+
+
+def test_all_companies_together_have_a_limit_and_a_kept_certificate_still_works_past_it():
+    aws = SlowAws()
+    checks, s = real(aws), wh_store(SNS)
+    later = NOW + verifiers.KEEP + timedelta(minutes=1)
+    assert receive(s, signed(bounce()), checks) == 200  # kept from now on, and due for a new fetch at ``later``
+    fetched = len(aws.calls)
+    try:
+        for n in range(verifiers.FETCHES // verifiers.FETCHES_EACH):
+            aws.hold(checks[SNS], "t_%d" % n, verifiers.FETCHES_EACH)
+        with pytest.raises(VerificationUnavailable):
+            checks[SNS]((T, REGION, "one-more.pem", NOW), b"", "")
+        env = dict(bounce(eid="ev_2"), Timestamp=iso(later))
+        assert receive(s, signed(env), checks, now=later) == 200 and len(aws.calls) == fetched
+    finally:
+        aws.end()
+
+
+def test_a_fetch_that_fails_gives_its_place_back():
+    aws = Aws()
+    aws.fail, check = True, real(aws)[SNS]
+    for n in range(verifiers.FETCHES + 1):
+        with pytest.raises(VerificationUnavailable):
+            check((T, REGION, "a.pem", NOW), b"", "")
+    aws.fail = False
+    assert check((T, REGION, "a.pem", NOW), b"", "") is False
+
+
+def test_a_stored_topic_outside_the_standard_partition_cannot_be_checked():
+    for topic in ("arn:aws-cn:sns:cn-north-1:000000000000:x", "arn:aws:sqs:me-south-1:000000000000:x", "", "x\n", None):
+        with pytest.raises(VerificationUnavailable):
             sns.envelope(json.dumps(dict(bounce(), TopicArn=topic, Signature="")).encode(), topic, NOW, 192)
 
 
@@ -271,21 +341,21 @@ def test_a_line_break_in_a_signed_field_other_than_the_text_is_refused(field):
     assert receive(s, signed(env), real(Aws())) == 401 and not s.suppressions
 
 
-@pytest.mark.parametrize("age,status", [(timedelta(hours=192), 200), (timedelta(hours=192, seconds=1), 401),
+@pytest.mark.parametrize("age,status", [(timedelta(hours=192, seconds=-300), 200), (timedelta(hours=192, seconds=-299), 401),
                                         (timedelta(seconds=-300), 200), (timedelta(seconds=-301), 401)])
 def test_an_sns_message_older_than_the_replay_memory_or_from_the_future_is_refused(age, status):
     s = wh_store(SNS)
     assert receive(s, signed(dict(bounce(), Timestamp=iso(NOW - age))), real(Aws())) == status
 
 
-def test_a_captured_sns_message_never_applies_twice():
-    """Inside the retention the message id is known; after it the signed time is too old. No gap in between."""
-    s, req, checks = wh_store(SNS), signed(bounce()), real(Aws())
-    assert receive(s, req, checks) == 200
-    s.suppressions.clear()
-    for hours in (1, 191, 192):
-        assert receive(s, req, checks, now=NOW + timedelta(hours=hours)) == 200 and not s.suppressions
-    assert receive(s, req, checks, now=NOW + timedelta(hours=192, seconds=1)) == 401 and not s.suppressions
+@pytest.mark.parametrize("ahead", [0, 1, 300])
+def test_a_captured_sns_message_never_applies_twice(ahead):
+    """While its age is allowed the message id is still known, also when our clock was behind at the first delivery."""
+    s, checks = wh_store(SNS), real(Aws())
+    req = signed(dict(bounce(), Timestamp=iso(NOW + timedelta(seconds=ahead))))
+    assert receive(s, req, checks) == 200 and audit_codes(s).count("applied") == 1
+    answers = [receive(s, req, checks, now=NOW + timedelta(hours=192, seconds=n)) for n in range(-301, 302)]
+    assert answers == sorted(answers) and set(answers) == {200, 401} and audit_codes(s).count("applied") == 1
 
 
 # --- the SNS subscription step -----------------------------------------------------------------------------------
@@ -446,6 +516,11 @@ def test_the_fetch_trusts_only_a_certificate_of_the_named_host(server, monkeypat
     other = tmp_path / "other.pem"
     other.write_bytes(pki.pem(STRANGER.cert))
     monkeypatch.setenv("SSL_CERT_FILE", str(other))
+    assert unavailable(server[0], "/good") and server[1] == []
+
+
+def test_a_fetch_that_cannot_start_its_clock_is_unavailable(server, monkeypatch):
+    monkeypatch.setattr(verifiers.threading, "Timer", mock.Mock(side_effect=RuntimeError("can't start new thread")))
     assert unavailable(server[0], "/good") and server[1] == []
 
 

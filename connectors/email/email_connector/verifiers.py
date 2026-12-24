@@ -30,7 +30,7 @@ from .errors import VerificationUnavailable
 
 MAX_ANSWER = 64 * 1024
 STEP_SECONDS, TOTAL_SECONDS = 3, 6  # one network step, one answer: SNS waits about 15 s for us, for at most two answers
-FETCHES = 4  # at the same time, so forged messages cannot tie up every worker
+FETCHES, FETCHES_EACH = 16, 2  # at the same time, in all and for one tenant: forged messages for one hold back no other
 KEEP, KEPT = timedelta(hours=24), 16  # how long, and how many, trusted certificates are remembered
 
 
@@ -49,7 +49,7 @@ def https_get(host, path):
         body = answer.read(MAX_ANSWER + 1)
         if answer.status == 200 and len(body) <= MAX_ANSWER and not answer.length and time.monotonic() < end:
             return body
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, ValueError, http.client.HTTPException, RuntimeError):  # the last: no thread for the timer
         pass
     finally:
         if timer is not None:
@@ -58,26 +58,31 @@ def https_get(host, path):
     raise VerificationUnavailable("no usable answer")
 
 
-def verify_sendgrid(public_key, signed, signature):
-    key = serialization.load_der_public_key(base64.b64decode(public_key, validate=True))
-    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.key_size < 256:
+def _matches(key, signature, signed, *how):
+    """False only for a wrong signature. Whatever else goes wrong is raised: the check did not take place."""
+    try:
+        raw = base64.b64decode(signature, validate=True)
+    except ValueError:
         return False
     try:
-        key.verify(base64.b64decode(signature, validate=True), signed, ec.ECDSA(hashes.SHA256()))
+        key.verify(raw, signed, *how)
     except InvalidSignature:
         return False
     return True
+
+
+def verify_sendgrid(public_key, signed, signature):
+    key = serialization.load_der_public_key(base64.b64decode(public_key, validate=True))
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.key_size < 256:
+        raise VerificationUnavailable("stored key")
+    return _matches(key, signature, signed, ec.ECDSA(hashes.SHA256()))
 
 
 def signed_by(certificate, signed, signature):
     key = certificate.public_key()
     if not isinstance(key, rsa.RSAPublicKey):
-        return False
-    try:
-        key.verify(base64.b64decode(signature, validate=True), signed, padding.PKCS1v15(), hashes.SHA256())
-    except InvalidSignature:
-        return False
-    return True
+        raise VerificationUnavailable("not an RSA certificate")
+    return _matches(key, signature, signed, padding.PKCS1v15(), hashes.SHA256())
 
 
 class SnsSignatures:
@@ -86,23 +91,33 @@ class SnsSignatures:
     def __init__(self, roots, intermediates=b"", get=https_get):
         self._roots = Store(x509.load_pem_x509_certificates(roots))
         self._intermediates = x509.load_pem_x509_certificates(intermediates) if intermediates else []
-        self._get, self._kept = get, {}
-        self._lock, self._free = threading.Lock(), threading.BoundedSemaphore(FETCHES)
+        self._get, self._kept, self._fetching = get, {}, []
+        self._lock = threading.Lock()
 
     def verify(self, signer, signed, signature):
-        """``signer`` is (region of the pinned topic, certificate file name, now), checked by sns.envelope."""
+        """``signer`` is (tenant, region of the pinned topic, certificate file name, now), the last three from sns.envelope."""
         return signed_by(self._certificate(*signer), signed, signature)
 
-    def _certificate(self, region, name, now):
+    def _place(self, tenant):
+        """Take a place for one fetch, given back by ``self._fetching.remove(tenant)``; False if there is none."""
+        with self._lock:
+            if len(self._fetching) >= FETCHES or self._fetching.count(tenant) >= FETCHES_EACH:
+                return False
+            self._fetching.append(tenant)
+            return True
+
+    def _certificate(self, tenant, region, name, now):
         """The certificate, its chain checked at ``now`` on every use, also when its text is remembered."""
         at, pem = self._kept.get((region, name), (None, None))
         if at is None or not at <= now < at + KEEP:
-            if not self._free.acquire(blocking=False):
+            if self._place(tenant):
+                try:
+                    at, pem = now, self._get("sns.%s.amazonaws.com" % region, "/" + name)
+                finally:
+                    with self._lock:
+                        self._fetching.remove(tenant)
+            elif pem is None:  # else the kept text serves a little longer: it is checked below like a new one
                 raise VerificationUnavailable("too many fetches")
-            try:
-                at, pem = now, self._get("sns.%s.amazonaws.com" % region, "/" + name)
-            finally:
-                self._free.release()
         certificate = self._trusted(pem, region, now)
         with self._lock:  # only what passed is remembered, so a forged file name never fills the memory
             if len(self._kept) >= KEPT:

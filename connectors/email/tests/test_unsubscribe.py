@@ -190,6 +190,13 @@ def test_guessing_tokens_is_slowed_but_a_real_token_from_the_same_address_always
     assert post(s, "0" * 32, now=NOW + timedelta(seconds=61))[0] == 404
 
 
+@pytest.mark.parametrize("request_", [{"method": "POST"}, {"method": "POST", "body": None, "headers": None}])
+def test_a_post_without_a_body_is_refused_in_plain_words(request_):
+    s, token = mailed()
+    status, _, page = unsubscribe.handle(s, token, request_, NOW)
+    assert status == 400 and unsubscribe.LABELS["en"]["unreadable"] in page and nothing_written(s)
+
+
 def test_a_label_is_shown_as_text_everywhere_on_the_page(monkeypatch):
     words = {key: "<b>" + text for key, text in unsubscribe.LABELS["en"].items()}
     monkeypatch.setattr(unsubscribe, "LABELS", {"ar": words, "en": words})

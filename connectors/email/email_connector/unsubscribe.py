@@ -44,12 +44,13 @@ def _page(status, *keys, form=False, **headers):
 def _one_click(request):
     """Whether the body is exactly the one field of RFC 8058 section 3.1."""
     kind = {str(k).lower(): v for k, v in (request.get("headers") or {}).items()}.get("content-type") or ""
+    body = request.get("body") or b""
     try:
         if not kind.lower().startswith("multipart/form-data"):
-            return parse_qsl(request["body"].decode("ascii").strip(), keep_blank_values=True, max_num_fields=2) == [("List-Unsubscribe", "One-Click")]
+            return parse_qsl(body.decode("ascii").strip(), keep_blank_values=True, max_num_fields=2) == [("List-Unsubscribe", "One-Click")]
         if "\r" in kind or "\n" in kind:
             return False
-        parts = BytesParser(policy=HTTP).parsebytes(b"Content-Type: " + kind.encode("ascii") + b"\r\n\r\n" + request["body"])
+        parts = BytesParser(policy=HTTP).parsebytes(b"Content-Type: " + kind.encode("ascii") + b"\r\n\r\n" + body)
         [part] = parts.get_payload() if parts.is_multipart() else []
         return (part.get_param("name", header="content-disposition"), part.get_payload(decode=True).strip()) \
             == ("List-Unsubscribe", b"One-Click")

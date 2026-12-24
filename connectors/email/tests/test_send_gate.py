@@ -147,6 +147,15 @@ def test_ref_of_other_tenant_is_not_followed():
     refused("EML-014", s, confirm(s, base()))
 
 
+@pytest.mark.parametrize("purpose", ["marketing", "transactional"])
+def test_a_reply_to_is_refused_until_it_can_be_looked_up_in_the_tenant(purpose):
+    s, provider = make_store(), SandboxProvider()
+    for ref in ("rt_of_another_tenant", "rt_own", ""):
+        send = confirm(s, dict(base(purpose), replyToRef=ref))
+        refused("EML-014", s, send, provider=provider)
+    assert provider.outbox == [] and s.recipient_claims == {}
+
+
 def test_secret_ref_tenant_segment_must_match():
     s = make_store()
     s.capabilities[(T, "con_main")]["apiKeyRef"] = "secret://tenant/t_beta/email/con_main/api_key"

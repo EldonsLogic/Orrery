@@ -8,8 +8,8 @@ releases the dedup claim (and the Mailgun token) so the provider's retry is proc
 
 SNS (RSA, X.509 chain) and SendGrid (ECDSA) signatures need asymmetric verification, which the
 standard library lacks: it is an injected ``verifiers[scheme](material, signed_bytes, signature)``
-port that must return True (verifiers.real_verifiers). With none injected those schemes refuse (EML-001).
-A check that could not be made now (VerificationUnavailable) answers 503, so the provider sends again.
+port that must return True (verifiers.real_verifiers). A check that could not be made (no verifier, one that
+raises, a stored secret or limit that cannot be used) answers 503 with an alert, so the provider sends again.
 Provider body field names were checked against the providers' official docs (all accessed 2026-12-16):
 SES https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html and
 https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html; SNS signing
@@ -49,6 +49,8 @@ REVOKES = {"complained": ("complaint", "all", "provider_block"),
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 SMTP_STATUS = re.compile(r"[245]\.[0-9]{1,3}\.[0-9]{1,3}")
 DIGITS = re.compile(r"[0-9]{1,12}")
+MATERIAL = {"sns_signature_v2": {"topicArn": str}, "ecdsa_signed_timestamp": {"publicKey": str},
+            "hmac_sha256_timestamp_token": {"signingKey": bytes}, "basic_auth_ip_allowlist": {"user": str, "password": str}}
 SECRET_OVERLAP = timedelta(hours=24)  # a planned change keeps the old webhook secret this long (secrets-management S13)
 ODD_INPUT = (Unverified, ValueError, KeyError, TypeError, AttributeError, RecursionError)  # all refused
 
@@ -58,13 +60,21 @@ class Retry(Exception):
 
 
 def _call_verifier(verify, *args):
-    """An injected verifier must return True; anything else, an exception included, is a refusal."""
+    """An injected verifier must return True. A missing or failing one has checked nothing: that is no refusal."""
+    if verify is None:
+        raise VerificationUnavailable("no verifier")
     try:
-        return verify is not None and verify(*args) is True
-    except (VerificationUnavailable, KeyboardInterrupt, SystemExit):
+        return verify(*args) is True
+    except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException:  # a panic in the library's Rust code is not an `Exception`
-        return False
+        raise VerificationUnavailable("check failed") from None
+
+
+def _limit(hook, name):
+    if type(hook.get(name)) is not int or hook[name] <= 0:
+        raise VerificationUnavailable(name)
+    return hook[name]
 
 
 def dedup_key(connector_id, connection_ref, provider_event_id):
@@ -168,12 +178,16 @@ def _verify_any(store, tenant, connection, scheme, request, material, hook, conf
     The end of the overlap is counted here from ``replacedAt``, so no record can stretch it. After a leak the
     old secret is not written as ``previous``, so it ends at once.
     """
+    if not isinstance(material, dict):
+        raise VerificationUnavailable("stored secret")
     materials, old = [material], material.get("previous")
     if isinstance(old, dict):
         replaced = _parse_time(old.get("replacedAt"))
         if replaced is not None and timedelta(0) <= now - replaced < SECRET_OVERLAP:
             materials.append(old)
     for candidate in materials:
+        if any(not isinstance(candidate.get(n), kind) or not candidate[n] for n, kind in MATERIAL[scheme].items()):
+            raise VerificationUnavailable("stored secret")  # an empty one would let anybody sign
         try:
             return _verify(store, tenant, connection, scheme, request, candidate, hook, config, now, verifiers)
         except ODD_INPUT:
@@ -182,7 +196,7 @@ def _verify_any(store, tenant, connection, scheme, request, material, hook, conf
 
 
 def _in_window(ts, window, now):
-    if not isinstance(ts, str) or not DIGITS.fullmatch(ts) or not isinstance(window, int):
+    if not isinstance(ts, str) or not DIGITS.fullmatch(ts):
         raise Unverified()
     if abs(now.timestamp() - int(ts)) > window:
         raise Unverified()
@@ -197,14 +211,14 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
         if not isinstance(sig, dict):
             raise Unverified()
         ts, token, given = sig.get("timestamp"), sig.get("token"), sig.get("signature")
+        window, retention = _limit(hook, "replayWindowSeconds"), timedelta(hours=_limit(hook, "dedupRetentionHours"))
         if not all(isinstance(v, str) for v in (token, given)) or not (1 <= len(token) <= 200):
             raise Unverified()
-        _in_window(ts, hook["replayWindowSeconds"], now)
+        _in_window(ts, window, now)
         expected = hmac.new(material["signingKey"], (ts + token).encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected.encode(), given.encode()):
             raise Unverified()
         key = (tenant, connection, token)
-        retention = timedelta(hours=hook["dedupRetentionHours"])
         if not store.claim("mailgun_tokens", key, {"state": "pending", "at": now},
                            lambda r: now - r["at"] > (LEASE if r["state"] == "pending" else retention)):
             raise Unverified()  # a seen token is refused (replay)
@@ -212,16 +226,22 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
     if scheme == "ecdsa_signed_timestamp":
         ts = headers.get("x-twilio-email-event-webhook-timestamp")
         sig = headers.get("x-twilio-email-event-webhook-signature")
-        _in_window(ts, hook["replayWindowSeconds"], now)
+        _in_window(ts, _limit(hook, "replayWindowSeconds"), now)
         if not isinstance(sig, str) or not _call_verifier(verifiers.get(scheme), material["publicKey"], ts.encode() + body, sig):
             raise Unverified()
         return None
     if scheme == "sns_signature_v2":
-        env, signer, signed = sns.envelope(body, material["topicArn"], now, hook["dedupRetentionHours"])
-        if not _call_verifier(verifiers.get(scheme), signer, signed, env["Signature"]):
+        env, signer, signed = sns.envelope(body, material["topicArn"], now, _limit(hook, "dedupRetentionHours"))
+        if not isinstance(env["Signature"], str) or not _call_verifier(verifiers.get(scheme), (tenant, *signer), signed, env["Signature"]):
             raise Unverified()
         return None
     if scheme == "basic_auth_ip_allowlist":
+        try:
+            ranges = [ipaddress.ip_network(r) for r in config["postmark_ip_ranges"]]
+        except (KeyError, TypeError, ValueError):
+            ranges = []
+        if not ranges:
+            raise VerificationUnavailable("source ranges")
         auth = headers.get("authorization")
         if not isinstance(auth, str) or not auth.startswith("Basic "):
             raise Unverified()
@@ -232,7 +252,6 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
             raise Unverified() from None
         ok_user = hmac.compare_digest(user.encode(), material["user"].encode())
         ok_pass = hmac.compare_digest(password.encode(), material["password"].encode())
-        ranges = [ipaddress.ip_network(r) for r in config.get("postmark_ip_ranges") or []]
         if not (ok_user & ok_pass) or not any(source in r for r in ranges):
             raise Unverified()
         return None

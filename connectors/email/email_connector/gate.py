@@ -109,12 +109,20 @@ def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
+    "No" is said only when the keys that were read cover every active entry: a key change between the two reads
+    moves entries to a version not read yet (key_rotation.py), so both are read again. An entry under a key that
+    is gone could be anyone's: nothing is sent.
     """
-    keys = store.get("hash_keys", tenant) or {}
-    if not keys:
-        raise SendRefused("unavailable", "no address-hash key for tenant")
-    hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
-    return bool(active_matches(store, tenant, hashes, purpose))
+    for _ in range(3):
+        keys = store.get("hash_keys", tenant) or {}
+        if not keys:
+            raise SendRefused("unavailable", "no address-hash key for tenant")
+        rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+        if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
+            return True
+        if all(e.get("addressHashKeyId") in keys for e in rows if e.get("state") == "active"):
+            return False
+    raise SendRefused("unavailable", "an opt-out under a key that is not held")
 
 
 def _when(value):
@@ -198,6 +206,9 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
     domain = store.get("domains", (tenant, send["senderDomainRef"]))
     if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
         raise SendRefused("EML-003")
+
+    if "replyToRef" in send:  # nothing holds a tenant's verified reply-to addresses yet, so no ref can be looked up
+        raise SendRefused("EML-014", "replyToRef")
 
     # Fail closed until the EML-010 per-recipient tracking-consent gate is built.
     if send["tracking"].get("opens") or send["tracking"].get("clicks"):
@@ -331,11 +342,12 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
     for contact_ref in recipients:
         if contact_ref in record["sent"]:
             continue
-        code = _recipient_check(store, tenant, send, contact_ref, allowlist)
+        contact = store.get("contacts", (tenant, contact_ref))  # read once: the address checked is the one mailed
+        code = _recipient_check(store, tenant, send, contact_ref, contact, allowlist)
         if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
-        claim, address = _claim_record(store, send, contact_ref, config) if code is None else (None, None)
+        claim = _claim_record(store, send, contact_ref, contact["address"]) if code is None else None
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
             limits = send_limits(store, send)
             code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
@@ -354,7 +366,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
             store.release_counted(claim_key, refundable(limits))  # no provider call: certainly not sent
             raise
         message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
-                   "to": address,
+                   "to": contact["address"],
                    "from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"]),
                    "templateId": send["templateId"], "templateVersion": send["templateVersion"],
                    "language": send["language"], "subject": content["subject"], "body": content["body"]}
@@ -413,25 +425,18 @@ def _stamped(claim, config):
     return now.timestamp()
 
 
-def _claim_record(store, send, contact_ref, config):
-    """Returns (claim, address): the address is the one hashed and mailed, never stored in the claim.
-
-    The recipient claim, written before the provider call, holds what the send record will hold.
+def _claim_record(store, send, contact_ref, address):
+    """The recipient claim, written before the provider call: what the send record will hold, never the address.
 
     If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
     tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
     """
-    tenant = send["tenantId"]
-    contact = store.get("contacts", (tenant, contact_ref))
-    if contact is None:
-        raise SendRefused("unavailable", "claim")
-    key_id, key = current_key(store, tenant)
-    address = contact["address"]
+    key_id, key = current_key(store, send["tenantId"])
     return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)
             "connectionRef": send["connectionRef"], "senderDomain": send["fromDomain"].lower(),
             "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
-            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}, address
+            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}
 
 
 def _record_message(store, send, claim, provider_message_id):
@@ -450,9 +455,8 @@ def _record_message(store, send, claim, provider_message_id):
                                      "claimedAt")})
 
 
-def _recipient_check(store, tenant, send, contact_ref, allowlist):
+def _recipient_check(store, tenant, send, contact_ref, contact, allowlist):
     """Checked at execution for each recipient; returns a refusal code or None."""
-    contact = store.get("contacts", (tenant, contact_ref))
     if contact is None:
         return "EML-014"
     if not single_address(contact.get("address")):

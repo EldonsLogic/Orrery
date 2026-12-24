@@ -26,20 +26,24 @@ def envelope(body, topic_arn, now, keep_hours):
     """(fields, signer, signed bytes) of a message for the pinned topic, not yet verified; else Unverified.
 
     ``signer`` holds no address from the message: the region is the pinned topic's, only the file name is read.
-    A message older than ``keep_hours`` is refused: its id may have left the replay memory, and Amazon retries
-    for an hour at most (sns-message-delivery-retries.html, 2026-12-24).
+    The replay memory holds a message id for ``keep_hours`` from its first delivery, when the signed time could be
+    ``AHEAD`` of our clock: an older message than that allows is refused, as its id may be forgotten. Amazon
+    retries for an hour at most (sns-message-delivery-retries.html, 2026-12-24).
     """
+    topic = TOPIC.fullmatch(topic_arn) if isinstance(topic_arn, str) else None
+    if topic is None:
+        raise VerificationUnavailable("stored topic")
     env = json.loads(body)
     names = [n for n in SIGNED.get(env["Type"], ()) if n != "Subject" or n in env]
     if not names or not all(isinstance(env.get(n), str) for n in names):
         raise Unverified()
     if any(c in env[n] for n in names if n not in ("Message", "Subject") for c in "\r\n"):
         raise Unverified()
-    topic, certificate = TOPIC.fullmatch(topic_arn), CERTIFICATE.fullmatch(env["SigningCertURL"])
-    if (env["SignatureVersion"] != "2" or topic is None or certificate is None or certificate[1] != topic[1]
+    certificate = CERTIFICATE.fullmatch(env["SigningCertURL"])
+    if (env["SignatureVersion"] != "2" or certificate is None or certificate[1] != topic[1]
             or not hmac.compare_digest(env["TopicArn"].encode(), topic_arn.encode())):
         raise Unverified()
-    if not -AHEAD <= now - when(env["Timestamp"]) <= timedelta(hours=keep_hours):
+    if not -AHEAD <= now - when(env["Timestamp"]) <= timedelta(hours=keep_hours) - AHEAD:
         raise Unverified()
     return env, (topic[1], certificate[2], now), "".join("%s\n%s\n" % (n, env[n]) for n in names).encode()
 

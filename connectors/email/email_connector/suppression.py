@@ -66,9 +66,8 @@ def lift_valid(store, tenant, active, lift):
         return False
 
 
-def active_matches(store, tenant, hashes, purpose):
-    """Active entries for any (keyId, hash) in ``hashes`` covering ``purpose`` and not validly lifted."""
-    rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+def active_matches(store, tenant, rows, hashes, purpose):
+    """Of the tenant's ``rows``, the active ones for any (keyId, hash) covering ``purpose`` and not validly lifted."""
     lifts = [e for e in rows if e.get("state") == "lifted"]
     return [e for e in rows
             if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes

@@ -21,7 +21,7 @@ The Amazon SNS and SendGrid webhooks get their real checks (both refused every r
 
 ## Decisions
 - No ADR: all inside ADR-0081 (Proposed) and the contract. Q-729 and Q-939 to Q-944 stay open; the code keeps refusing or its interim.
-- An SNS message signed longer ago than the dedup memory lasts is refused. Without it a captured message could be applied again after 192 hours.
+- An SNS message signed longer ago than the dedup memory lasts, less five minutes, is refused. Without it a captured message could be applied again after 192 hours.
 - No trusted certificate is 503 with an alert, a wrong signature is 401: Amazon drops a message after any other 4xx.
 - The unsubscribe link counts once per opt-in of the person, so it works again after a new opt-in.
 - `cryptography` keeps its one pin in `components/compliance/country_pack/requirements.txt`; the test step reads that file.
@@ -35,6 +35,16 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 - Guard check on this machine at `647d3e180` (each guard taken out in a copy, five test files run): 49 of 53 removals turn a test red. The other four: the time limit on an answer without a length, the key type of SendGrid, the escaping of the page title (each got a test), and a second contact check in the key change that could never matter (removed).
 - GitHub, `ce0e86775`: all checks green, 812 passed in the connector step.
 - Guard check, second round for those three: all turn a test red. The time limit needed a second test, because on macOS a cut connection is an error while elsewhere it can read as the end of the answer.
+
+## Review round 1 (Claude Sonnet 5.6, at `6323a4718`: 3 Medium, 4 Low, all closed)
+- M1, a key change during a send: "not on the list" counts only if the keys that were read cover every active entry of the tenant, else both are read again, then refused. Tested with the change at every point of the lookup and of a whole send. An entry whose key is gone now stops every send of that tenant.
+- M2, `replyToRef`: refused (`EML-014`) until a tenant's verified reply-to addresses exist.
+- M3: the list of what is left is completed in the README, the plan row and the PR.
+- L1: a missing or failing verifier, and a stored secret, window, retention or source range that cannot be used, answer 503 with an alert. An empty stored secret lets nothing in.
+- L2: 2 certificate fetches at a time for one tenant, 16 in all; a remembered certificate serves on when no place is free. L3: the age limit is 300 s shorter. L4: a missing body is a plain 400.
+- Found while closing M1: the contact was read twice, so a mail could go to an address that had not been checked. It is read once now.
+- The tests were run against the old source first: 19 new or changed ones fail there. Each new guard was then taken out in a copy (26): the first round missed two, which got a test.
+- GitHub installs `cryptography` 51.0.1, the pinned version (job log at `ce0e86775`).
 
 ## Tokens or cost
 Unknown.

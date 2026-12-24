@@ -77,6 +77,9 @@ class IdentityAdapter:
         claims = self._identity.verify_customer_token(token, tenant_id)
         if claims.tenant != tenant_id:
             raise PermissionError("tenant mismatch")
-        roles = tuple(getattr(r, "id", r) for r in self._identity.caller_roles(claims, tenant_id))
+        # a role's `name` is the Blueprint role id: the role store checks it against the applied revision (ADR-0087)
+        roles = tuple(getattr(r, "name", None) for r in self._identity.caller_roles(claims, tenant_id))
+        if not all(isinstance(r, str) and r for r in roles):
+            raise PermissionError("role without a name")
         return Principal(tenant_id=claims.tenant, subject=claims.subject, role_ids=roles,
                          session_id=claims.token_id)

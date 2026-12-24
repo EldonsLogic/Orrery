@@ -36,7 +36,8 @@ MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor 
 @dataclass
 class UpdatesConfig:
     feed: NotificationFeed
-    surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
+    surface_roles: object  # tenant_id -> {surface: roles it is open to}, asked each time, since role ids are the tenant's
+    # own (`rights.FeedRights.surface_roles`); a surface not listed is never served
     cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
     authorize: object = None  # REQUIRED record and field gate: (principal, notification) -> frozenset of param names the
     # principal may see, or None to deny. Called per item with the roles in force now. Without it the endpoint is off.
@@ -201,8 +202,12 @@ def _parse(body: bytes):
     return tuple(dict.fromkeys(s)), cursor
 
 
-def _permitted(cfg, principal, surfaces) -> tuple:
-    return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
+def _screens(cfg, tenant_id: str) -> dict:
+    return cfg.ask("surfaces", tenant_id, cfg.call_seconds, cfg.surface_roles, tenant_id)
+
+
+def _permitted(screens: dict, principal, surfaces) -> tuple:
+    return tuple(s for s in surfaces if set(principal.role_ids) & set(screens.get(s, ())))
 
 
 def _valid_seq(x) -> bool:
@@ -250,13 +255,13 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         return Response(405, (("allow", "POST"),), iter([b""]))
     cfg = getattr(deps, "updates", None)
     if (cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES
-            or not callable(getattr(cfg, "authorize", None))):
+            or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)):
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
     deps = _timed(cfg, deps)
     try:
         principal = authenticate(deps, headers, host)
         surfaces, cursor = _parse(body)
-        allowed = _permitted(cfg, principal, surfaces)
+        allowed = _permitted(_screens(cfg, principal.tenant_id), principal, surfaces)
         if not allowed:
             deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -314,7 +319,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
             raise AuthFailure(401)
         if (fresh.tenant_id, fresh.subject, fresh.session_id) != (p.tenant_id, p.subject, p.session_id):
             raise AuthFailure(401)
-        allowed = frozenset(_permitted(cfg, fresh, requested))
+        allowed = frozenset(_permitted(screens, fresh, requested))
         if not allowed:  # permission to every requested surface was withdrawn: end, do not idle on a slot
             deps.auditor.denied(p.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -324,6 +329,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         for poll in range(max_polls):
             if clock() > deadline:
                 break
+            # once per poll: it changes only when a new Blueprint revision is applied, and the authorizer reads the
+            # definitions again for every item. The person's roles are asked for in `current`, every time.
+            screens = _screens(cfg, p.tenant_id)
             fresh, allowed = current()  # the roles in force now, not those from connect time
             emitted, scanned = False, 0
             read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned

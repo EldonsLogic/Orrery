@@ -187,7 +187,8 @@ class OutboxNotificationFeed:
         return Notification(id=event["event_id"], tenant_id=event["tenant_id"], surface=surface, kind=kind,
                             ref_type=ref_type, ref_id=target.ref_id, seq=event["sequence"], change=change,
                             severity=severity, params=dict(target.params),
-                            audience_subjects=target.audience_subjects, audience_roles=target.audience_roles)
+                            audience_subjects=target.audience_subjects, audience_roles=target.audience_roles,
+                            entity=entity)
 
     def _resolve_failed(self, tenant: str, error: Exception) -> None:
         with self._lock:

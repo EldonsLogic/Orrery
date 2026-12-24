@@ -122,7 +122,7 @@ def test_one_tenants_hanging_authorizer_leaves_another_tenant_alone(make, hang):
     collect(updates(deps, cfg=cfg, polls=4))
     cfg.call_seconds = 5
     cfg.feed.items = [note(1, tenant_id="t_other", audience_roles=("owner",))]
-    cfg.surface_roles = {"inbox": ("owner",)}
+    cfg.surface_roles = lambda tenant_id: {"inbox": ("owner",)}
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-b"}, max_polls=1,
                                  host="other.example.test", body=b'{"surfaces":["inbox"]}', sleep=lambda s: None)
     assert len(notes(collect(res)[0])) == 1

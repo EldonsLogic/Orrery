@@ -49,6 +49,7 @@ class Notification:
     params: dict = field(default_factory=dict)
     audience_subjects: tuple = ()
     audience_roles: tuple = ()
+    entity: str = ""  # the Blueprint entity of the record, for the authorizer; never sent
 
 
 @dataclass(frozen=True)

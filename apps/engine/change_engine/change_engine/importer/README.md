@@ -276,11 +276,51 @@ is read, ADR-0046), then runs one stage on it. No engine endpoint
 calls it yet; production wiring stays refused until the bench evidence is
 recorded and ADR-0039 is Accepted.
 
+## One opening in several parts (Q-550 (a))
+
+A company opening larger than one batch may hold (250 rows per list, about 2,000
+name characters per list for the near-duplicate check) goes in as parts of one
+claim. Each part is a batch with the same `batch_id` (the claim), company, date
+and currency, plus `"part": {"number": n, "of": N}` (2 to 40 parts; the whole
+claim holds at most `max_rows`, 10,000 rows).
+
+1. `stage(part)` checks the part on its own: schema, text, exact numbers, its
+   DSC-019 report and the server rerun, within the per-entity limits as for one
+   batch. It stores the part and its fingerprint (`staged`, with `staged` and
+   `missing` part numbers). The same part again with the same content returns
+   `already_staged`. Other content, another company, date, currency or part count
+   is refused (`IMP-CONFLICT`), and a part of another claim for a company that
+   already has one is refused (`IMP-OPENING-CONFLICT`). A part whose rerun finds
+   near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
+   is not built yet.
+2. `preview_parts(claim)` and `apply_parts(claim, confirmed_by=..., plan_hash=...)`
+   take `{"tenant_id", "company", "batch_id"}`. With a part missing they refuse
+   (`IMP-PARTS`) and nothing posts. Otherwise every stored part is checked again
+   and its fingerprint recomputed from its content (a stored part that changed is
+   refused, `IMP-RECOVERY`). Then one overall check runs over all rows together:
+   exact balance, each control account against its details, stock against its
+   account, twins and references across parts (Q-556 rules). A twin names the
+   list, the rows and the parts (`{"list": "Customer", "rows": [2, 2], "parts": [1, 2]}`).
+3. `apply_parts` posts everything in one transaction with the opening claim and
+   the journal, or nothing. A repeat returns `already_applied`; two callers at
+   once, one posts. The approval hash covers every row and every part
+   fingerprint. Detail keys count rows over all parts, so they never repeat.
+   A claim with no opening rows is refused (`IMP-SCHEMA`); masters alone go in one batch.
+4. `withdraw_parts(claim)` drops an unposted claim and its parts, so a corrected set
+   can be sent (a part cannot be changed in place). It records who withdrew which
+   part fingerprints. A posted claim cannot be withdrawn (`IMP-CONFLICT`).
+
+Near-duplicate names are only compared within a part, never across parts
+(the budget forbids it). A claim in parts and a one-part opening hold the
+company in turn. The one-part path, its fingerprints and its stored records are
+unchanged; the store gains three tables (`import_claims`, `import_claim_parts`,
+`import_claim_withdrawals`).
+
 ## Still open
 
-Q-550 (a), one opening claim with several parts, is not built yet. The
-accountant confirmations named in Q-550 and Q-551 are not done, so live use
-stays refused.
+The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
+rule of Q-551, so live use stays refused. Production wiring waits for the live
+adapter, the bench evidence and ADR-0039.
 
 Run from the repository root:
 

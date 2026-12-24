@@ -33,3 +33,10 @@ The findings of the security review of #942 (RULES 42, read by Claude Sonnet 5.6
 
 ## Next step
 Round 1 of the partner on #942 and Eldon's answers to the three open points of ADR-0144.
+
+## Second round: the fix-check
+Read at dd189e0b by Claude Sonnet 5.6: PASS, 4 Low. All four closed in one push, with main merged again (#995 is in it).
+- The text about approval said too much. A plan the build state machine has already recorded cannot be approved after a migration; one it never recorded can. ADR-0144 (decisions 5 and 6, open point 3), Q-87, the BPL-047 row and `blueprint-versioning.md` say it that way now. `test_bs_migrated_frozen.py` holds both cases.
+- The search for code that migrates (`test_migrate_control_plane_only.py`) looked for the control plane's names only. It now finds imports of the migrate package, `python -m migrate` and its folder, in Python and in scripts and workflows, and names the four files that may do it.
+- `bpdiff/classify.py`: a plan without the `entities` list is compared and no longer ends in an `IndexError`. The whole list added is `data_shape`, removed `destructive`.
+- Seen, older and left alone: other whole lists follow no such rule. When a plan drops the key `workflows`, `components` or `locations`, or an entity drops or gains `relations`, `components` or `fields` as a whole, the diff calls it `config`; the same change item by item is `destructive` or `data_shape`.

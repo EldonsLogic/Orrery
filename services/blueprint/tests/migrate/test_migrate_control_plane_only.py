@@ -1,5 +1,6 @@
 """BPL-047 (Q-87): only the control plane, for a staff operator with step-up and an audit record, may migrate a
 frozen (non-draft) revision. A caller can never switch it on with a plain flag."""
+import ast
 import copy
 import json
 import re
@@ -230,6 +231,7 @@ def test_the_cli_has_no_flag_for_it(tmp_path, capsys):
 # Names of the grant type may appear only in the migrate package, its tests and the control plane's issuer and verifier
 # (BPL-047), the one module outside the migrate package that builds a grant.
 _ALLOWED = ("services/blueprint/migrate/", "services/blueprint/tests/", "services/control-plane/blueprintmigration/service.py")
+_CODE = {".py", ".ts", ".tsx", ".mts", ".js", ".mjs", ".sh", ".yml", ".yaml", ".toml", ".json"}
 _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", ".claude", "dist", "build"}
 
 
@@ -251,15 +253,56 @@ def test_only_the_migrate_package_and_tests_name_the_grant():
     assert hits == []
 
 
+# The files that may reach the migration, and what reaching it looks like: the control plane's service by name, or the
+# migrate package by import, by `python -m migrate` or by its folder. The engine's own `bench migrate` and
+# `frappe.migrate` are something else.
+_MAY_MIGRATE = ["services/blueprint/migrate/__init__.py", "services/blueprint/migrate/__main__.py",
+                "services/control-plane/blueprintmigration/__init__.py",
+                "services/control-plane/blueprintmigration/service.py"]
+_BY_TEXT = re.compile(r"blueprintmigration|MigrationGrantService|migrate_stored|blueprint/migrate\b"
+                      r"|-m[\"',\s]+(?:[\w.]+\.)?migrate\b"
+                      r"|(?:import_module|__import__|run_module|find_spec)\(\s*[\"'](?:[\w.]+\.)?migrate\b")
+
+
+def _reaches_migration(text, python=True):
+    if _BY_TEXT.search(text):
+        return True
+    names = []
+    for node in ast.walk(ast.parse(text)) if python else ():
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names += [f"{node.module or ''}.{a.name}" for a in node.names]
+    return any("migrate" in n.split(".") and not n.startswith("frappe.") for n in names)
+
+
+@pytest.mark.parametrize("text", [
+    "from migrate import migrate", "import json, migrate as m", "from migrate.core import (\n    REGISTRY,\n)",
+    "from services.blueprint.migrate import migrate", "from services.blueprint import (\n    diff,\n    migrate,\n)",
+    "def later():\n    from migrate import migrate", "importlib.import_module('migrate.core')", "__import__(\"migrate\")",
+    "subprocess.run([sys.executable, '-m', 'migrate', path])", "os.system('python3 -m migrate plan.json')",
+    "sys.path.insert(0, 'services/blueprint/migrate')", "from blueprintmigration.service import MigrationGrantService"])
+def test_the_search_finds_code_that_reaches_the_migration(text):
+    assert _reaches_migration(text)
+
+
+@pytest.mark.parametrize("text", [
+    "subprocess.run(['bench', '--site', site, 'migrate'])", "from frappe.migrate import SiteMigration",
+    "def migrate():\n    pass", "# the hooks run at migrate time\nimport json", "SCOPE = 'blueprint.migrate'"])
+def test_the_search_leaves_the_engines_own_migrate_alone(text):
+    assert not _reaches_migration(text)
+
+
 def test_nothing_migrates_a_stored_plan_yet():
-    """The build state machine cannot take a migrated revision, so the control plane's service stays unused until open
-    point 3 of ADR-0144 is answered (BPL-047 row; tests/build_state/test_bs_migrated_frozen.py holds the refusal)."""
-    hits = []
-    for top in ("apps", "connectors", "evals", "scripts", "services"):
-        for path in (REPO / top).rglob("*.py"):
+    """The build state machine cannot take the migrated form of a plan it already recorded, so the control plane's
+    service stays the only caller of `migrate()` and stays unused until open point 3 of ADR-0144 is answered (BPL-047
+    row; tests/build_state/test_bs_migrated_frozen.py holds the refusal)."""
+    found = []
+    for top in (".github", "apps", "components", "connectors", "evals", "infra", "scripts", "services", "web"):
+        for path in (REPO / top).rglob("*"):
             rel = path.relative_to(REPO)
-            if _SKIP_DIRS & set(rel.parts) or "tests" in rel.parts or "blueprintmigration" in rel.parts:
+            if path.suffix not in _CODE or _SKIP_DIRS & set(rel.parts) or "tests" in rel.parts or not path.is_file():
                 continue
-            if re.search(r"blueprintmigration|MigrationGrantService|migrate_stored", path.read_text(encoding="utf-8", errors="ignore")):
-                hits.append(rel.as_posix())
-    assert hits == []
+            if _reaches_migration(path.read_text(encoding="utf-8", errors="ignore"), path.suffix == ".py"):
+                found.append(rel.as_posix())
+    assert sorted(found) == _MAY_MIGRATE

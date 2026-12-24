@@ -303,3 +303,15 @@ def test_only_the_empty_start_of_a_first_build_may_have_no_version():
         with pytest.raises(bpdiff.BpdError) as e:
             bpdiff.diff(a, b, **kw)
         assert e.value.code == "BPD-INPUT-004"
+
+
+def test_a_plan_without_an_entities_list_is_compared_and_not_a_crash():
+    """The whole list is one operation: added it is new data shape, removed it takes every entity with it."""
+    plan, bare = h.base(), h.base()
+    del bare["entities"]
+    for a, b, want in ((bare, plan, ("add", "data_shape")), (plan, bare, ("remove", "destructive"))):
+        d = check(a, b)
+        assert [(o["op"], o["impact"], o["pointer"]) for o in d["ops"]] == [(*want, "/entities")]
+        assert d["risk"]["needsDdlPlanGate"]
+    flags = bpdiff.diff_validated(plan, bare).flags
+    assert [f["code"] for f in flags] == ["BPD-VALID-002"]  # the person reads why the plan is refused

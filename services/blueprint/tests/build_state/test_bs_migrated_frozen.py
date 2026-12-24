@@ -47,9 +47,10 @@ def test_a_step_that_changes_only_meta_still_needs_a_new_approval():
 
 
 @pytest.mark.parametrize("state", ["draft", "owner_approved"])
-def test_a_migrated_revision_can_be_neither_recorded_nor_approved_yet(state):
-    """Why no stored plan is migrated (ADR-0144 decision 5 and open point 3): the machine takes new content only with a
-    higher `revision`, and a migration keeps the number (Q-86). This test changes with the answer to open point 3."""
+def test_a_plan_the_machine_recorded_cannot_be_approved_after_a_migration_yet(state):
+    """Why no stored plan is migrated (ADR-0144 decision 5 and open point 3): once a plan is recorded, the machine takes
+    new content only with a higher `revision`, and a migration keeps the number (Q-86). This test changes with the
+    answer to open point 3."""
     w = World()
     w.bps.d[(T, BP)]["meta"]["schemaVersion"] = "0.1.0"
     w.to(state)
@@ -64,5 +65,18 @@ def test_a_migrated_revision_can_be_neither_recorded_nor_approved_yet(state):
     assert (code(w.approve), code(w.m.revise, "author", **w.args()), w.state()) == ("BS-008", "BS-008", "draft")
     w.bps.d[(T, BP)]["meta"]["revision"] = 4  # only an edit that raises the number is taken
     w.m.revise("author", **w.args())
+    w.approve()
+    assert w.state() == "owner_approved"
+
+
+def test_a_plan_the_machine_never_recorded_is_created_and_approved_after_a_migration():
+    """The limit is about recorded plans only: a plan that is migrated first is new to the machine."""
+    w = World()
+    plan = w.bps.d[(T, BP)]
+    plan["meta"]["schemaVersion"] = "0.1.0"
+    r = migrate(plan, validate_result=False)  # the real chain
+    assert r.ok and r.to_version == "0.16.0"
+    w.bps.d[(T, BP)] = r.blueprint
+    w.to("draft")
     w.approve()
     assert w.state() == "owner_approved"

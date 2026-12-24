@@ -31,7 +31,7 @@ INTEGRATION_ROUTE = {spath("integrations"), spath("integrations/*"), spath("inte
 INTEGRATION_MAPPINGS = spath("integrations/*/mappings")
 META_COSMETIC = [("meta", "revision"), ("meta", "createdAt"), ("meta", "updatedAt")]
 DESTRUCTIVE_NODES = {spath(p) for p in (
-    "locations/*", "components/*", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
+    "locations/*", "components/*", "entities", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
     "entities/*/relations/*", "entities/*/components/*", "workflows/*", "workflows/*/states/*",
     "modules/crm/pipeline/stages/*", "modules/crm/leadSources/*", "modules/crm/lostReasons/*",
     "modules/projects/taskStatuses/*", "modules/projects/views/*", "modules/projects/views/*/board/columns/*",
@@ -133,7 +133,7 @@ def _module_rebind(sp: SPath) -> bool:
 def _data_shape(sp: SPath) -> bool:
     if sp[:1] != ("entities",):
         return False
-    if len(sp) == 2:  # an entity itself
+    if len(sp) <= 2:  # an entity itself, or the whole list
         return True
     if sp[2] == "kind":
         return True

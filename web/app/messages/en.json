@@ -3232,6 +3232,7 @@
     "signIn": {
       "title": "Try Seshna",
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "toPasscode": "To the passcode",
       "passcode": "Passcode",
       "passcodeHint": "It came with the link.",
       "agree": "If you open the demo, you agree to this.",

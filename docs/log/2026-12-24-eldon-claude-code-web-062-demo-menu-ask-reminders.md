@@ -104,6 +104,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merged: `main` with #948 and #957; #955 at cccae5148 (ADR-0146 accepted; what the plan does not cover stands after the summary and before the decision; its tests taken over);
   #954 at 7fecc665e (an example band inside the Saudi invoice and the receipt, the UAE invoice held until CMP-046). The fitted view of a document has the new height, tied to the
   stylesheet by a test, and the band stands in the fitted view, at full size and in print.
+- On a phone: a link in the first lines of the sign-in page leads to the passcode under the notice; the bar on the pages of the practice company opens Ask, on the other pages
+  the interview; Start again and Sign out stand in view on every page, and "More" shows its word.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

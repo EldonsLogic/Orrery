@@ -48,7 +48,7 @@ function BusyLine() {
 
 /**
  * The block above every demo screen: one short line that this is a demo, with what is kept, for how long and where to get
- * help under "More", with Sign out; Start again; then the line that says whose data the page shows. Both ask once more first.
+ * help under "More"; Start again and Sign out; then the line that says whose data the page shows. Both ask once more first.
  */
 export function DemoNotice() {
   const t = useTranslations('demo');
@@ -81,16 +81,18 @@ export function DemoNotice() {
           <NoticePoints />
           <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           <p>
-            {t('signOut.why')}{' '}
-            <Button variant="ghost" size="sm" disabled={step !== 'closed'} onClick={() => ask('signOut')}>
-              {t('signOut.open')}
-            </Button>
+            {t('signOut.why')}
           </p>
         </details>
         {step === 'closed' ? (
-          <Button variant="secondary" size="sm" onClick={() => ask('restart')}>
-            {t('restart.open')}
-          </Button>
+          <div className={styles.actions}>
+            <Button variant="secondary" size="sm" onClick={() => ask('restart')}>
+              {t('restart.open')}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => ask('signOut')}>
+              {t('signOut.open')}
+            </Button>
+          </div>
         ) : (
           <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
             <p id="demo-restart" role={step === 'error' ? 'alert' : undefined}>

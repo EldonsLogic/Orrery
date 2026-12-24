@@ -143,13 +143,23 @@ describe('menu', () => {
     expect(() => AskPage()).toThrow('not found');
   });
   it('keeps the phone dock away from the page that is itself a place to ask', async () => {
-    const dock = () => host.querySelector(`[aria-label="${messages.en.shell.dock.label}"]`)!;
+    const dock = () => host.querySelector(`nav[aria-label="${messages.en.practiceAsk.title}"]`)!;
     path.now = '/reminders/';
     await mount(<Providers initialLocale="en"><DemoArea brand={null}><RemindersPage /></DemoArea></Providers>);
     expect(dock().getAttribute('data-hidden')).toBeNull();
     path.now = '/ask/';
     await mount(<Providers initialLocale="en"><DemoArea brand={null}><AskPage /></DemoArea></Providers>);
     expect(dock().getAttribute('data-hidden')).toBe('true');
+  });
+  it.each(['en', 'ar'] as const)('asks about the figures where the figures are, and opens the interview elsewhere (%s)', async (locale) => {
+    localStorage.setItem('platform.locale.v1', locale);
+    const m = messages[locale];
+    for (const [at, to, words] of [['/home/', '/ask/', m.practiceAsk.title], ['/records/item/', '/ask/', m.practiceAsk.title], ['/blueprint/', '/chat/', m.shell.dock.label], ['/crm/', '/chat/', m.shell.dock.label]] as const) {
+      path.now = at;
+      await mount(<Providers initialLocale={locale}>{page(at)}</Providers>, locale);
+      const dock = host.querySelector(`nav[aria-label="${words}"] a`)!;
+      expect([dock?.getAttribute('href')?.replace(/\/?$/, '/'), dock?.textContent], at).toEqual([to, words]);
+    }
   });
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { AuthShell } from '../components/auth/AuthShell';
 import auth from '../components/auth/Auth.module.css';
@@ -15,6 +15,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
   const t = useTranslations('demo');
   const enabled = onlineDemo();
   const [ready, setReady] = useState(false); // until then the form cannot be sent, so never natively
+  const field = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SignInError | null>(null);
   useEffect(() => {
@@ -45,6 +46,13 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     );
   }
 
+  // On a phone the notice fills the first screen; the field stands under it (ADR-0141 item 11).
+  function toPasscode(e: MouseEvent) {
+    e.preventDefault();
+    field.current?.scrollIntoView({ block: 'center' });
+    field.current?.focus({ preventScroll: true });
+  }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const passcode = String(new FormData(e.currentTarget).get('passcode') ?? '');
@@ -62,6 +70,9 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
   return (
     <AuthShell title={t('signIn.title')} brand={brand}>
       <p className={auth.intro}>{t('signIn.intro')}</p>
+      <p className={auth.intro}>
+        <a href="#demo-passcode" onClick={toPasscode}>{t('signIn.toPasscode')}</a>
+      </p>
       <form className={auth.form} method="post" action="/demo/" onSubmit={(e) => void submit(e)}>
         <Stack gap={2}>
           <DemoNotice agree />
@@ -71,7 +82,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
               {t(`signIn.error.${error}`)}
             </Alert>
           ) : null}
-          <TextField name="passcode" type="password" label={t('signIn.passcode')} hint={t('signIn.passcodeHint')} autoComplete="current-password" required disabled={!ready} dir="ltr" />
+          <TextField ref={field} id="demo-passcode" name="passcode" type="password" label={t('signIn.passcode')} hint={t('signIn.passcodeHint')} autoComplete="current-password" required disabled={!ready} dir="ltr" />
           <Button type="submit" size="lg" loading={busy} disabled={!ready}>
             {busy ? t('signIn.submitting') : t('signIn.submit')}
           </Button>

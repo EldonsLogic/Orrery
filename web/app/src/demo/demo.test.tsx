@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062, ADR-0141: the online judge demo's screens. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -195,6 +197,22 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     host.querySelector('input')!.value = 'right';
     await act(async () => host.querySelector('form')!.requestSubmit());
     await ended();
+  });
+
+  it('leads from its first lines to the passcode, which stands under the notice', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    const field = host.querySelector<HTMLInputElement>('input[name=passcode]')!;
+    const link = [...host.querySelectorAll('a')].find((a) => a.textContent === d.signIn.toPasscode)!;
+    expect(link.getAttribute('href')).toBe(`#${field.id}`);
+    const notice = host.querySelector('dl')!;
+    expect(link.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const seen = vi.fn();
+    field.scrollIntoView = seen; // jsdom has none; it moves the page also while the field still waits for the service
+    act(() => link.click());
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
   });
 
   it('says before the passcode in four labelled points what is typed, kept and copied, and what opening means', async () => {
@@ -487,6 +505,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(more.contains(button(d.restart.open))).toBe(false);
   });
 
+  it('shows the word More on a phone too, not an arrow alone', () => {
+    const css = readFileSync(join(__dirname, 'Demo.module.css'), 'utf8');
+    expect(css).not.toMatch(/clip-path|\.moreWord[^}]*display: none/);
+  });
+
   it('asks once more before Start again deletes anything', async () => {
     const f = reply(429, {});
     vi.stubGlobal('fetch', f);
@@ -500,13 +523,14 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(button(d.restart.open)).toBeTruthy();
   });
 
-  it('signs out from under More, after asking once more, and leads to the sign-in page', async () => {
+  it('signs out beside Start again, in view on every page, after asking once more, and leads to the sign-in page', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, assign });
     const f = reply(200, { signedIn: false });
     vi.stubGlobal('fetch', f);
     await mount(<DemoNotice />, locale);
-    expect(host.querySelector('details')!.contains(button(d.signOut.open))).toBe(true);
+    expect(host.querySelector('details')!.contains(button(d.signOut.open))).toBe(false);
+    expect(button(d.signOut.open).parentElement).toBe(button(d.restart.open).parentElement);
     await act(async () => button(d.signOut.open).click());
     expect(host.textContent).toContain(d.signOut.ask);
     expect(f).not.toHaveBeenCalled();

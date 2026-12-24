@@ -295,7 +295,7 @@ def test_the_search_leaves_the_engines_own_migrate_alone(text):
 
 def test_nothing_migrates_a_stored_plan_yet():
     """The build state machine cannot take the migrated form of a plan it already recorded, so the control plane's
-    service stays the only caller of `migrate()` and stays unused until open point 3 of ADR-0144 is answered (BPL-047
+    service stays the only caller of `migrate()` and stays unused until point 3 of ADR-0144 is built (BPL-047
     row; tests/build_state/test_bs_migrated_frozen.py holds the refusal)."""
     found = []
     for top in (".github", "apps", "components", "connectors", "evals", "infra", "scripts", "services", "web"):

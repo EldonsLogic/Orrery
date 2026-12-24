@@ -48,9 +48,9 @@ def test_a_step_that_changes_only_meta_still_needs_a_new_approval():
 
 @pytest.mark.parametrize("state", ["draft", "owner_approved"])
 def test_a_plan_the_machine_recorded_cannot_be_approved_after_a_migration_yet(state):
-    """Why no stored plan is migrated (ADR-0144 decision 5 and open point 3): once a plan is recorded, the machine takes
-    new content only with a higher `revision`, and a migration keeps the number (Q-86). This test changes with the
-    answer to open point 3."""
+    """Why no stored plan is migrated (ADR-0144 decision 5 and point 3): once a plan is recorded, the machine takes
+    new content only with a higher `revision`, and a migration keeps the number (Q-86). This test changes when
+    point 3 is built."""
     w = World()
     w.bps.d[(T, BP)]["meta"]["schemaVersion"] = "0.1.0"
     w.to(state)

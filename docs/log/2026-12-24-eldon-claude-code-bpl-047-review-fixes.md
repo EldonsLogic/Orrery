@@ -40,3 +40,14 @@ Read at dd189e0b by Claude Sonnet 5.6: PASS, 4 Low. All four closed in one push,
 - The search for code that migrates (`test_migrate_control_plane_only.py`) looked for the control plane's names only. It now finds imports of the migrate package, `python -m migrate` and its folder, in Python and in scripts and workflows, and names the four files that may do it.
 - `bpdiff/classify.py`: a plan without the `entities` list is compared and no longer ends in an `IndexError`. The whole list added is `data_shape`, removed `destructive`.
 - Seen, older and left alone: other whole lists follow no such rule. When a plan drops the key `workflows`, `components` or `locations`, or an entity drops or gains `relations`, `components` or `fields` as a whole, the diff calls it `config`; the same change item by item is `destructive` or `data_shape`.
+
+## The three founder points of ADR-0144
+Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. This holds for all three points; the answers were sent to the partner in [#924](https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8045077854).
+1. Production accepts only the newest format once the templates, the samples and the way of a live plan are ready, not before (Q-89).
+2. Old plans move in one step in place of a chain (Q-141).
+3. The move of a recorded plan is its own recorded step that only the control plane can write, and the owner approves the plan again (Q-87). Built as its own change; until then no stored plan is migrated.
+
+The partner's yes is pending for all three: no word of the partner on them was found on GitHub or in the logs. What is on record is the approval of #371, which holds Q-89 (production accepts only the current version) and Q-141 (a chain of steps) in their first wording. ADR-0144 stays Proposed.
+
+## Next step now
+The partner's yes to the three points, and round 1 on #942.

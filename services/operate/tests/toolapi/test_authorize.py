@@ -238,6 +238,25 @@ def test_a_new_record_stays_inside_the_callers_places(w):
     assert code(w.call("branch", "customer.create", args_for(w.tool("customer.create")))) == "permission_denied"
 
 
+def test_a_place_that_belongs_to_no_branch_is_outside_every_branch(bp, tmp_path):
+    bp["locations"].append({"id": "yard", "kind": "warehouse", "labels": {"ar": "ساحة", "en": "Yard"}})
+    order_fields = next(e for e in bp["entities"] if e["id"] == "sales_order")["fields"]
+    options = next(f for f in order_fields if f["id"] == "warehouse")["options"]
+    options += [{**copy.deepcopy(options[0]), "value": v} for v in ("yard", "supplier_ships")]
+    world = World(bp, tmp_path)
+    world.member("branch", "branch_sales_manager")
+    for entity in ("customer", "item", "price_list", "sales_quote", "sales_order"):
+        world.data.put(entity, "MINE", places=JED)
+    world.data.put("sales_order", "MIXED", places=("branch_jeddah", "yard"))
+    assert code(world.call("branch", "sales_order.get", {"id": "MIXED"})) == "not_found"
+    for warehouse in ("yard", "supplier_ships", "wh_riyadh"):  # one option of the field is no location at all
+        assert code(world.call("branch", "sales_order.create", order(world, warehouse=warehouse))) == "permission_denied"
+        args = {**args_for(world.tool("sales_order.update"), rid="MINE"), "warehouse": warehouse}
+        assert code(world.call("branch", "sales_order.update", args)) == "permission_denied"
+    assert world.data.calls == []
+    assert code(world.call("branch", "sales_order.create", order(world, warehouse="wh_jeddah"))) == "ok"
+
+
 def test_a_transfer_needs_both_warehouses(bp, tmp_path):
     keeper = next(r for r in bp["roles"] if r["id"] == "warehouse_keeper")
     keeper["scope"]["values"] = ["wh_jeddah"]
@@ -312,6 +331,9 @@ def test_the_result_must_be_the_record_that_was_asked_for(w):
     w.data.put("customer", "MINE2", owner="rep")
     w.data.result = {"id": "MINE2", "version": 1}
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) == "not_found"
+    # a write that answers with another record happened, so its outcome is unknown and the answer is not shown
+    r = w.call("rep", "sales_quote.update", args_for(w.tool("sales_quote.update"), rid="MINE"))
+    assert r["error"]["details"]["outcome"] == "unknown" and "MINE2" not in str(r)
 
 
 def test_a_list_with_one_row_outside_the_scope_shows_none(w):

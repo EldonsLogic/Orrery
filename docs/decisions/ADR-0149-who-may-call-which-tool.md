@@ -8,7 +8,7 @@ Plan ID: OPR-004.
 
 ## Context
 - The Tool API contract ([tool-api.md](../../contracts/tool-api.md) section 4) fixes the order of the checks. The call service (OPR-021) had a port for steps 2 to 5 and nothing behind it.
-- [ADR-0060](ADR-0060-caller-role-source.md) and [ADR-0062](ADR-0062-role-assignment-store-design-constraints.md) say where roles come from: a regional assignment store, asked on every call, an empty or failed answer denies. That store is not built (SEC-024). This record adds no store and no cache; the authorizer reads roles through the existing identity service and its injected resolver.
+- [ADR-0060](ADR-0060-role-assignments-in-regional-store.md) and [ADR-0062](ADR-0062-tool-api-roles-from-assignment-store.md) say where roles come from: a regional assignment store, asked on every call, an empty or failed answer denies. That store is not built (SEC-024). This record adds no store and no cache; the authorizer reads roles through the existing identity service and its injected resolver.
 - [ADR-0039](ADR-0039-role-and-permission-mapping.md) (Proposed) forbids mixed scopes and holds back exports for masked or scoped roles.
 
 ## Decision

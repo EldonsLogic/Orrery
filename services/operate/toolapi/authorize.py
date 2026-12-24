@@ -212,9 +212,9 @@ class _Check:
         if not named and stored is not None and stored.get("status") == "ok" \
                 and not self.inside(entity, [stored["result"]["id"]], scope):
             raise Denied("record", "not_found")  # the record this key created has left the caller's scope
-        leaves = [x for x in _leaves(tool["input_schema"], args) if x[1] is not None]
+        leaves = list(_leaves(tool["input_schema"], args))
         self.check_links([(s["x-entity-ref"], v, at) for s, v, at in leaves if "x-entity-ref" in s])
-        typed = [(v, at) for s, v, at in leaves if s.get("enum") and set(s["enum"]) <= set(self.places)]
+        typed = [(v, at) for s, v, at in leaves if set(s.get("enum") or ()) & set(self.places)]
         self.check_place(scope, typed, new=not named)
 
     def check_place(self, scope: _Scope, typed: list, new: bool) -> None:
@@ -273,14 +273,18 @@ class _Check:
                     out.add(i)
                     break
                 i = self.places[i].get("parent")
+            else:
+                if kind == "branch":
+                    out.add(None)  # belongs to no branch: never inside a branch scope
         return out
 
     def show(self, tool: dict, scope: _Scope, hidden: frozenset, result):
         if tool["entity"] is None:
             return result
-        if tool["kind"] == "read":
-            named = "id" in tool["input_schema"]["properties"]
-            ids = [result["id"]] if named else [r["id"] for r in result["rows"]]
-            if (named and ids != [self.req.arguments["id"]]) or not self.inside(tool["entity"], ids, scope):
-                raise Denied("result_outside_scope", "not_found")
+        named = "id" in tool["input_schema"]["properties"]
+        ids = [result["id"]] if named else [r["id"] for r in result["rows"]] if tool["kind"] == "read" else []
+        if named and ids != [self.req.arguments["id"]]:
+            raise Denied("result_other_record", "not_found")
+        if tool["kind"] == "read" and not self.inside(tool["entity"], ids, scope):
+            raise Denied("result_outside_scope", "not_found")
         return _visible(result, tool["output_schema"], hidden)

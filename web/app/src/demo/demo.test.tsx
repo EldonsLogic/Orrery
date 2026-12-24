@@ -382,8 +382,10 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const dock = host.querySelector('textarea')!.closest<HTMLElement>('section > div')!;
     dock.style.position = position;
     Object.defineProperty(dock, 'offsetHeight', { value: 148 });
+    Object.defineProperty(dock.previousElementSibling, 'offsetHeight', { value: 52 }); // the strip with the next steps
     act(() => fits.forEach((f) => f()));
     expect(dock.closest('section')!.style.getPropertyValue('--dock-block')).toBe(height); // Chat.module.css reads it
+    expect(dock.closest('section')!.style.getPropertyValue('--hold-block')).toBe('52px');
     expect(document.documentElement.style.scrollPaddingBlockEnd).toBeFalsy(); // on the whole page it moves the page with every typed letter
   });
 

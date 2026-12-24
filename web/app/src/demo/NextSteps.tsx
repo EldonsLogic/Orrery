@@ -17,7 +17,7 @@ const STEPS: Readonly<Record<string, Step>> = {
   practice: { href: '/practice/' },
 };
 
-/** What the visitor can do next, below the latest message (WEB-062): the main step first. `takeFocus`: the button that
+/** What the visitor can do next, held above the message box (WEB-062): the main step first. `takeFocus`: the button that
  * started the conversation is gone, so the steps take its focus when they appear. */
 export function NextSteps({ steps, onSend, takeFocus = false }: { steps: ReadonlyArray<string>; onSend: (text: string) => void; takeFocus?: boolean }) {
   const t = useTranslations('demo.chat.next');

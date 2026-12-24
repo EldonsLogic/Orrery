@@ -24,9 +24,10 @@ export type ChatScreenProps = {
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-/** Move the page to the newest turn (`landing`). A reply is met below the top bar: its row says how far (scroll margin). */
-function land(dock: HTMLElement | null, behavior: ScrollBehavior) {
-  const row = dock?.closest('section')?.querySelector<HTMLElement>('ol > li:last-child[data-role="assistant"]');
+/** Move the page to the newest turn (`landing`), or to its end (`toEnd`). A reply is met below the top bar: its row says how
+ * far (scroll margin). */
+function land(dock: HTMLElement | null, behavior: ScrollBehavior, toEnd = false) {
+  const row = toEnd ? null : dock?.closest('section')?.querySelector<HTMLElement>('ol > li:last-child[data-role="assistant"]');
   const { innerHeight, scrollY } = window;
   const top = landing({
     innerHeight,
@@ -65,17 +66,22 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   }, [online, running, count]);
   const steps = running || offer.at !== count ? [] : offer.steps;
 
-  // What takes the focus in the messages scrolls clear of the docked message box: Chat.module.css reads the box's real
-  // height, and none on a short screen, where the box is not docked. Set here and not on the whole page, where every typed
+  // What takes the focus in the messages scrolls clear of the docked message box and of the next steps held above it:
+  // Chat.module.css reads their real heights, and none for the box on a short screen, where it is not docked. Set here and not on the whole page, where every typed
   // letter would scroll the page to bring the box clear of itself.
   const dock = useRef<HTMLDivElement>(null);
+  const hold = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = dock.current;
     if (!box || typeof ResizeObserver === 'undefined') return;
     const chat = box.closest('section')!.style;
-    const fit = () => chat.setProperty('--dock-block', getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '');
+    const fit = () => {
+      chat.setProperty('--dock-block', getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '');
+      chat.setProperty('--hold-block', hold.current ? `${hold.current.offsetHeight}px` : '');
+    };
     const watch = new ResizeObserver(fit);
     watch.observe(box);
+    if (hold.current) watch.observe(hold.current);
     window.addEventListener('resize', fit);
     return () => {
       watch.disconnect();
@@ -87,6 +93,8 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   // composer (instantly when the reader prefers reduced motion). A reply longer than the screen lands at its first line.
   const pinned = useRef(true);
   const turns = useRef(0);
+  const landed = useRef(-1);
+  const asked = useRef(state.confirm);
   useEffect(() => {
     const onScroll = () => {
       pinned.current = followsStream({ innerHeight: window.innerHeight, scrollY: window.scrollY, scrollHeight: document.documentElement.scrollHeight });
@@ -99,9 +107,14 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
     // A new turn the reader just sent re-pins; otherwise follow only while pinned (instant, so a smooth scroll in flight cannot unpin).
     const sent = state.messages.length > turns.current && last?.role === 'user';
     turns.current = state.messages.length;
-    if (sent) pinned.current = true;
+    // A card that waits for a yes is met at its buttons, also by a reader who is still where the reply landed: what the
+    // yes is for has to be read with them, so they are never held apart from the card.
+    const asks = state.confirm !== null && state.confirm !== asked.current;
+    asked.current = state.confirm;
+    if (sent || (asks && Math.abs(window.scrollY - landed.current) < 2)) pinned.current = true;
     if (!pinned.current) return;
-    land(dock.current, sent && !reducedMotion() ? 'smooth' : 'auto');
+    land(dock.current, sent && !reducedMotion() ? 'smooth' : 'auto', asks);
+    landed.current = window.scrollY;
   }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey, steps.length]);
 
   // Phones, emails and the like are stored as a marker (services/operate/privacy/mask.py); the reader sees a word.
@@ -169,8 +182,9 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
           ) : null}
         </div>
         {state.errorCode ? <ChatError code={state.errorCode} demo={online} /> : null}
-        {online && !empty ? <NextSteps steps={steps} onSend={send} takeFocus={started.current} /> : null}
       </div>
+      {/* The answer that waits, and the pages to open: in sight while a long reply is read from its first line. */}
+      {online ? <div ref={hold} className={styles.hold}>{empty ? null : <NextSteps steps={steps} onSend={send} takeFocus={started.current} />}</div> : null}
       <div ref={dock} className={styles.dock}>
         <Composer ref={input} demo={demo !== undefined} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>

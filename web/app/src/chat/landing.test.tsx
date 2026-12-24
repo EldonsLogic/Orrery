@@ -16,14 +16,16 @@ import { landing } from './follow';
 const LOCALES = ['en', 'ar'] as const;
 const WORDS = { en: 'Here is what I understood', ar: 'هذا ما فهمته' };
 
-// jsdom lays nothing out: a page in numbers. The screen is 800 high and the reply begins at 700.
-const page = { height: 800, reply: 700, y: 0 };
+// jsdom lays nothing out: a page in numbers. The screen is 800 high and the reply begins at 700; `earlier` is where an older
+// one begins, and `bar` the room a row leaves for the top bar.
+const page = { height: 800, reply: 700, earlier: 100, bar: 0, y: 0 };
+const style = window.getComputedStyle.bind(window);
 const moves: ScrollToOptions[] = [];
 let calm = false;
 let root: Root;
 let host: HTMLElement;
 beforeEach(() => {
-  Object.assign(page, { height: 800, reply: 700, y: 0 });
+  Object.assign(page, { height: 800, reply: 700, earlier: 100, bar: 0, y: 0 });
   moves.length = 0;
   calm = false;
   vi.stubGlobal('innerHeight', 800);
@@ -35,8 +37,9 @@ beforeEach(() => {
     scrolled(Math.max(0, Math.min(to.top!, page.height - 800)));
   });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return { top: (this.dataset.role === 'assistant' ? page.reply : 0) - page.y } as DOMRect;
+    return { top: (this.dataset.role !== 'assistant' ? 0 : this.nextElementSibling ? page.earlier : page.reply) - page.y } as DOMRect;
   });
+  vi.stubGlobal('getComputedStyle', (el: Element) => ((el as HTMLElement).dataset.role ? { scrollMarginTop: `${page.bar}px` } : style(el)));
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -119,11 +122,77 @@ describe('a reply lands', () => {
     expect(page.y).toBe(700);
   });
 
+  it.each(LOCALES)('below the top bar, by the room its row leaves for it (%s)', (l) => {
+    page.bar = 68;
+    const { send, words } = open(l);
+    send();
+    words(2600);
+    expect(page.y).toBe(700 - 68);
+  });
+
+  it.each(LOCALES)('at the newest reply, not at an older one (%s)', async (l) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ next: [] }))));
+    page.height = 2600;
+    open(l, { turns: [{ role: 'assistant', text: WORDS[l] }, { role: 'user', text: WORDS[l] }, { role: 'assistant', text: WORDS[l] }], older: false });
+    await act(async () => {});
+    expect(page.y).toBe(700);
+  });
+
   it('clear of the top bar: the row says how much room that takes', () => {
     const sheet = readFileSync(join(__dirname, '../components/chat/Chat.module.css'), 'utf8');
     expect(sheet).toMatch(/\.row \{[^}]*scroll-margin-block-start: calc\(var\(--shell-bar-offset, 0rem\) \+ var\(--space-\d\)\)/);
     expect(landing({ innerHeight: 800, scrollY: 0, scrollHeight: 2600, replyTop: 700 })).toBe(700);
     expect(landing({ innerHeight: 800, scrollY: 0, scrollHeight: 2600 })).toBe(1800); // the reader's own message: the end
     expect(landing({ innerHeight: 800, scrollY: 900, scrollHeight: 2600, replyTop: 700 })).toBeNull(); // never up
+  });
+});
+
+describe('an answer that waits for a yes', () => {
+  const card = { type: 'confirm_required', confirmId: 'c1', tool: 'sales_order.submit', risk: 'R2', changes: [] } as const;
+
+  it.each(LOCALES)('of the demo has its buttons in a strip of their own above the message box, so they show while the reply is read from its first line (%s)', async (l) => {
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ next: ['confirm'] }))));
+    const m = messages[l].demo.chat;
+    const { port, send, words } = open(l, { turns: [], older: false });
+    send(); // the sample company's button, which goes away
+    words(2600);
+    await act(async () => port.emit({ type: 'run_finished', outcome: 'done' }));
+    const group = document.activeElement as HTMLElement;
+    expect(group.getAttribute('aria-label')).toBe(m.next.label);
+    expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual([m.next.confirm]);
+    const strip = group.parentElement!;
+    expect(strip.parentElement).toBe(host.querySelector('section')); // it can stay in sight along the whole conversation
+    expect(strip.querySelector('ol')).toBeNull();
+    expect(strip.nextElementSibling!.querySelector('textarea')).not.toBeNull();
+    expect(page.y).toBe(700);
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]); // the focus moves nothing
+  });
+
+  it('the strip is held right above the message box, at the bottom of the screen where that is not held, and under it if the two ever meet', () => {
+    const sheet = readFileSync(join(__dirname, '../components/chat/Chat.module.css'), 'utf8');
+    const rule = (name: string) => sheet.slice(sheet.indexOf(`\n.${name} {`)).split('}')[0]!;
+    expect(rule('hold')).toMatch(/position: sticky;\s+inset-block-end: var\(--dock-block, max\(var\(--space-1\), var\(--safe-block-end\)\)\);/);
+    const layer = (name: string) => Number(/z-index: (\d)/.exec(rule(name))![1]);
+    expect(layer('hold')).toBeLessThan(layer('dock'));
+    expect(sheet.split('.hold {')).toHaveLength(2); // no screen lets go of it
+  });
+
+  it.each(LOCALES)('on a card is met at the buttons of the card, also by a reader who is still where the reply landed (%s)', (l) => {
+    const { port, send, words } = open(l);
+    send();
+    words(2600);
+    expect(page.y).toBe(700);
+    act(() => port.emit(card));
+    expect(page.y).toBe(1800); // the end of the page: the card is the last thing in it
+  });
+
+  it.each(LOCALES)('on a card does not move a reader who has scrolled up (%s)', (l) => {
+    const { port, send, words } = open(l);
+    send();
+    words(2600);
+    act(() => scrolled(300));
+    act(() => port.emit(card));
+    expect(page.y).toBe(300);
   });
 });

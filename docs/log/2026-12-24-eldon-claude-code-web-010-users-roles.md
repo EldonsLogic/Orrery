@@ -28,3 +28,9 @@ Unknown.
 
 ## Next step
 WEB-010: live port and role changes once the gateway has them (ERP-008); menu entry in SideNav and demo page list by their owners.
+
+## Fix round after the review (claude-sonnet-5-6; review by claude-opus-5-6)
+- Fixed H1, H2, M1 to M5 and Lows L1 to L7; L8 left (a data question, the Blueprint says what the screen says).
+- `approve_large` is now "Approve large order" / «اعتماد الطلب الكبير» in both web fixtures; no Department row for the owner; the own-role preview states ADR-0060 item 6.
+- Rights: a step or action never shows as done alone where a rule asks for another person; what the reader cannot place shows as "May need an approval". Tests run the sample and the trading template for every role.
+- Open: the record screens still gate the tax invoice submit with "Needs approval" (`RecordForm.tsx`) and offer Export to roles without the right.

@@ -2846,7 +2846,7 @@
     },
     "people": "People",
     "roles": "What each role may do",
-    "rolesNote": "This is what a person may do themselves. The assistant may need an approval for the same thing, for example anything that touches the books or tax.",
+    "rolesNote": "This is what a person may do themselves. The assistant can prepare such work, but a person decides on anything that touches the books or tax.",
     "you": "You",
     "status": {
       "active": "Active",
@@ -2864,8 +2864,10 @@
       "label": "Role to preview",
       "choose": "Choose a role",
       "result": "As {role}: {scope}",
+      "replaces": "As {role} instead of {now}: {scope}",
       "see": "See what this role may do",
-      "unsaved": "Preview only. Nothing is saved or changed."
+      "unsaved": "Preview only. Nothing is saved or changed.",
+      "self": "Nobody can change their own role. An owner asks for the change, and another owner or administrator approves it."
     },
     "admin": "Administrator",
     "holders": "Held by {names}.",
@@ -2883,10 +2885,12 @@
     "hidden": "Cannot see: {fields}.",
     "readOnly": "Cannot change: {fields}.",
     "can": "Can {actions}.",
-    "step": "Step “{step}”.",
+    "step": "Step “{step}”, when the status is {from}.",
+    "posts": "Can issue them for good. This writes to the books and tax.",
     "othersOnly": "Only for someone else’s request.",
     "mustApprove": "{approvers} must approve.",
     "secondPerson": "A second person must approve.",
-    "notOwn": "Nobody approves their own."
+    "notOwn": "Nobody approves their own.",
+    "mayNeed": "May need an approval."
   }
 }

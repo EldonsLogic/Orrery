@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Select } from '../../../ui';
 import { fixtureBlueprint as bp } from '../../../blueprint/fixture';
@@ -44,6 +44,12 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
   const t = useTranslations('settingsUsers');
   const [members, setMembers] = useState<ReadonlyArray<Member> | 'loading' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The retry button goes away once used, so focus moves to what it loaded.
+  const loaded = typeof members !== 'string';
+  useEffect(() => {
+    if (loaded && attempt) heading.current?.focus();
+  }, [loaded, attempt]);
   useEffect(() => {
     let live = true;
     setMembers('loading');
@@ -69,7 +75,7 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
     <>
       <Alert tone="info">{t('sample')}</Alert>
       <section aria-labelledby="users-people" className={styles.stack}>
-        <h2 id="users-people" className={styles.subTitle}>{t('people')}</h2>
+        <h2 id="users-people" ref={heading} tabIndex={-1} className={styles.subTitle}>{t('people')}</h2>
         {members.length === 0 ? (
           <Alert tone="info" title={t('empty.title')}>{t('empty.body')}</Alert>
         ) : (
@@ -107,7 +113,8 @@ function useWords() {
     entity: (id: string) => pick(entity(id)?.pluralLabels, locale, id),
     fields: (e: string, ids: ReadonlyArray<string>) => joinList(ids.map((f) => field(e, f)), locale),
     actions: (ids: ReadonlyArray<string>) => joinList(ids.map((a) => t(`action.${a}`)), locale),
-    step: (id: string) => pick(bp.workflows?.flatMap((w) => w.transitions).find((x) => x.id === id)?.actionLabels, locale, id),
+    step: (e: string, id: string) => pick(bp.workflows?.find((w) => w.entity === e)?.transitions.find((x) => x.id === id)?.actionLabels, locale, id),
+    state: (e: string, id: string) => pick(bp.workflows?.find((w) => w.entity === e)?.states.find((x) => x.id === id)?.labels, locale, id),
     department: (r: BpRole) => t(`function.${r.function}`),
     scope: (r: BpRole) => t(`scope.${r.scope.type}`, { places: joinList((r.scope.values ?? []).map((v) => pick(bp.locations.find((l) => l.id === v)?.labels, locale, v)), locale) }),
     guards: (e: string, guards: ReadonlyArray<BpGuard>) =>
@@ -128,6 +135,9 @@ function Person({ member, self }: { member: Member; self: boolean }) {
   const roles = bp.roles.filter((r) => member.roleIds.includes(r.id));
   const picked = bp.roles.find((r) => r.id === other);
   const name = pick(member.name, w.locale, member.id);
+  // The owner is a person, not a department.
+  const departments = roles.filter((r) => r.function !== 'owner');
+  const now = w.roleList(roles.map((r) => r.id));
   return (
     <li className={styles.person}>
       <div className={styles.who}>
@@ -137,15 +147,23 @@ function Person({ member, self }: { member: Member; self: boolean }) {
       </div>
       <dl className={styles.facts}>
         <dt>{t('role')}</dt>
-        <dd>{roles.length ? w.roleList(roles.map((r) => r.id)) : t('noRole')}</dd>
-        <dt>{t('department')}</dt>
-        <dd>{joinList(roles.map(w.department), w.locale)}</dd>
-        <dt>{t('where')}</dt>
-        <dd>
-          {roles.map((r) => (
-            <span key={r.id} className={styles.line}>{roles.length > 1 ? t('asRole', { role: w.role(r.id), scope: w.scope(r) }) : w.scope(r)}</span>
-          ))}
-        </dd>
+        <dd>{roles.length ? now : t('noRole')}</dd>
+        {departments.length ? (
+          <>
+            <dt>{t('department')}</dt>
+            <dd>{joinList(departments.map(w.department), w.locale)}</dd>
+          </>
+        ) : null}
+        {roles.length ? (
+          <>
+            <dt>{t('where')}</dt>
+            <dd>
+              {roles.map((r) => (
+                <span key={r.id} className={styles.line}>{roles.length > 1 ? t('asRole', { role: w.role(r.id), scope: w.scope(r) }) : w.scope(r)}</span>
+              ))}
+            </dd>
+          </>
+        ) : null}
       </dl>
       {roles.length > 1 ? <p className={styles.muted}>{t('twoRoles')}</p> : null}
       <div className={styles.change}>
@@ -155,20 +173,20 @@ function Person({ member, self }: { member: Member; self: boolean }) {
         <div id={`change-${member.id}`} className={styles.panel} hidden={!open}>
           {open ? (
             <>
-              <Select label={t('change.label')} value={other} onChange={(e) => setOther(e.target.value)}>
+              {self ? <p className={styles.warn}>{t('change.self')}</p> : null}
+              <Select label={t('change.label')} hint={t('change.unsaved')} value={other} onChange={(e) => setOther(e.target.value)}>
                 <option value="">{t('change.choose')}</option>
-                {bp.roles.map((r) => (
+                {bp.roles.filter((r) => !member.roleIds.includes(r.id)).map((r) => (
                   <option key={r.id} value={r.id}>{w.role(r.id)}</option>
                 ))}
               </Select>
               <div role="status">
                 {picked ? (
                   <p className={styles.muted}>
-                    {t('change.result', { role: w.role(picked.id), scope: w.scope(picked) })} <a href={`#role-${picked.id}`} className={styles.link}>{t('change.see')}</a>
+                    {roles.length ? t('change.replaces', { role: w.role(picked.id), now, scope: w.scope(picked) }) : t('change.result', { role: w.role(picked.id), scope: w.scope(picked) })} <a href={`#role-${picked.id}`} className={styles.link}>{t('change.see')}</a>
                   </p>
                 ) : null}
               </div>
-              <p className={styles.warn}>{t('change.unsaved')}</p>
             </>
           ) : null}
         </div>
@@ -196,27 +214,33 @@ function Role({ role, holders }: { role: BpRole; holders: ReadonlyArray<Member> 
     },
     {
       id: 'alone',
-      lines: r.alone.map((a) => [
-        w.entity(a.entity),
-        [
-          ...(a.actions.length ? [t('can', { actions: w.actions(a.actions) })] : []),
-          ...a.steps.map((s) => [t('step', { step: w.step(s.id) }), w.guards(a.entity, s.guards), s.othersOnly ? t('othersOnly') : ''].filter(Boolean).join(' ')),
-        ],
-      ] as const),
+      lines: r.alone.map((a) => {
+        // Issuing what writes to the books gets its own line, out of the list of small words.
+        const words = a.actions.filter((x) => !(a.posts && x === 'submit'));
+        return [
+          w.entity(a.entity),
+          [
+            ...(words.length ? [t('can', { actions: w.actions(words) })] : []),
+            ...(a.posts ? [t('posts')] : []),
+            ...(a.theirs.length ? [`${t('can', { actions: w.actions(a.theirs) })} ${t('othersOnly')}`] : []),
+            ...a.steps.map((s) => [t('step', { step: w.step(a.entity, s.id), from: w.state(a.entity, s.from) }), w.guards(a.entity, s.guards), s.othersOnly ? t('othersOnly') : ''].filter(Boolean).join(' ')),
+          ],
+        ] as const;
+      }),
     },
     {
       id: 'approval',
       lines: r.approval.map((a) => [
         w.entity(a.entity),
         [
-          [a.step ? t('step', { step: w.step(a.step) }) : t('can', { actions: w.actions([a.action!]) }), w.guards(a.entity, a.guards)].filter(Boolean).join(' '),
-          [a.approvers.length ? t('mustApprove', { approvers: w.roleList(a.approvers) }) : t('secondPerson'), a.selfApproval ? '' : t('notOwn')].filter(Boolean).join(' '),
+          [a.step ? t('step', { step: w.step(a.entity, a.step), from: w.state(a.entity, a.from!) }) : t('can', { actions: w.actions([a.action!]) }), w.guards(a.entity, a.guards)].filter(Boolean).join(' '),
+          a.maybe ? t('mayNeed') : [a.approvers.length ? t('mustApprove', { approvers: w.roleList(a.approvers) }) : t('secondPerson'), a.selfApproval ? '' : t('notOwn')].filter(Boolean).join(' '),
         ],
       ] as const),
     },
   ];
   return (
-    <Card as="article" id={`role-${role.id}`} className={styles.role} aria-labelledby={`role-${role.id}-name`}>
+    <Card as="article" id={`role-${role.id}`} tabIndex={-1} className={styles.role} aria-labelledby={`role-${role.id}-name`}>
       <div className={styles.who}>
         <h3 id={`role-${role.id}-name`} className={styles.name}>{w.role(role.id)}</h3>
         {role.isAdmin ? <Badge>{t('admin')}</Badge> : null}

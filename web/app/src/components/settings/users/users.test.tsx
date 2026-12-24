@@ -109,6 +109,69 @@ describe.each(['ar', 'en'] as const)('users and roles screen (%s)', (locale) => 
   });
 });
 
+describe('what the screen says', () => {
+  const t = messages.en.settingsUsers;
+  const li = (name: string) => [...document.querySelectorAll('li')].find((l) => l.querySelector('h3')?.textContent === name)!;
+  const terms = (name: string) => [...li(name).querySelectorAll('dt')].map((d) => d.textContent);
+  async function preview(name: string, to?: string) {
+    await act(async () => li(name).querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    const select = li(name).querySelector('select')!;
+    if (to) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, to);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    return select;
+  }
+
+  it('the person with two roles holds two company-wide roles', () => {
+    expect(sampleMembers[4]!.roleIds).toEqual(['accountant', 'general_manager']);
+  });
+
+  it('gives the owner no department and a person without a role neither department nor scope', async () => {
+    const bare = { id: 'x', name: { en: 'No Role', ar: 'بلا دور' }, roleIds: [], status: 'invited' as const };
+    await mount('en', createFakeUsersPort([...sampleMembers, bare]));
+    expect(terms('Sample Person')).toEqual([t.role, t.where]);
+    expect(terms('No Role')).toEqual([t.role]);
+    expect(terms('Sample Manager')).toEqual([t.role, t.department, t.where]);
+  });
+
+  it('tells a person nobody changes their own role, and only them', async () => {
+    await mount('en');
+    await preview('Sample Person');
+    await preview('Sample Manager');
+    expect(li('Sample Person').textContent).toContain(t.change.self);
+    expect(li('Sample Manager').textContent).not.toContain(t.change.self);
+  });
+
+  it('offers only other roles, says what the new one replaces, and ties the warning to the list', async () => {
+    await mount('en');
+    const select = await preview('Sample Accountant', 'sales_rep');
+    expect([...select.options].map((o) => o.value)).not.toContain('accountant');
+    expect([...select.options].map((o) => o.value)).not.toContain('general_manager');
+    expect(li('Sample Accountant').querySelector('[role="status"]')!.textContent).toContain('instead of General manager and Accountant');
+    expect(document.getElementById(select.getAttribute('aria-describedby')!)!.textContent).toBe(t.change.unsaved);
+  });
+
+  it('gives issuing a tax invoice its own line, names the status of a step, and lists no locked field without a right to change', async () => {
+    await mount('en');
+    const alone = document.querySelector('#role-accountant [data-group="alone"]')!.textContent;
+    expect(alone).toContain(t.posts);
+    expect(alone).not.toContain('send on');
+    expect(card('sales_rep')).toContain('Step “Cancel”, when the status is Draft.');
+    expect(document.querySelector('#role-warehouse_keeper [data-group="see"]')!.textContent).not.toContain('Cannot change');
+    expect(document.getElementById('role-owner')!.tabIndex).toBe(-1);
+  });
+
+  it('keeps the keyboard on the page after a retry', async () => {
+    let calls = 0;
+    await mount('en', { load: () => (calls++ ? createFakeUsersPort().load() : Promise.reject(new Error('down'))) });
+    await act(async () => document.querySelector('button')!.click());
+    expect(document.activeElement?.id).toBe('users-people');
+  });
+});
+
 describe('rights in plain words', () => {
   it('splits what a sales rep does alone from what waits for the owner', async () => {
     await mount('en');

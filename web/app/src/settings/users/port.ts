@@ -13,7 +13,7 @@ export const sampleMembers: ReadonlyArray<Member> = [
   { id: 'sample-2', name: { en: 'Sample Manager', ar: 'مدير تجريبي' }, roleIds: ['general_manager'], status: 'active' },
   { id: 'sample-3', name: { en: 'Sample Seller', ar: 'بائع تجريبي' }, roleIds: ['sales_rep'], status: 'active' },
   { id: 'sample-4', name: { en: 'Sample Keeper', ar: 'أمين تجريبي' }, roleIds: ['warehouse_keeper'], status: 'invited' },
-  { id: 'sample-5', name: { en: 'Sample Accountant', ar: 'محاسب تجريبي' }, roleIds: ['accountant', 'sales_rep'], status: 'active' },
+  { id: 'sample-5', name: { en: 'Sample Accountant', ar: 'محاسب تجريبي' }, roleIds: ['accountant', 'general_manager'], status: 'active' },
 ];
 
 export const createFakeUsersPort = (members: ReadonlyArray<Member> = sampleMembers): UsersPort => ({ load: async () => members });

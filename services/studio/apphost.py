@@ -253,9 +253,8 @@ class DiscoveryRuntime:
             unread = amount and asked == session.current and asked not in session.answers and len(number_spans(text)) == 1 and not asks(text)
             return [words["number_alone"]] if unread else []
         lists = [[int(n) for n in re.findall(r"\d+", m[0])] for m in _LIST.finditer(copy) if unclear in m[0]]
-        digits = re.sub(r"\D", "", unclear)
-        code = (asked in REGISTRATION or len(digits) > 9 or not amount and unclear not in number_copy(hide_registration(text, asked))
-                or any(digits == v for q in REGISTRATION for v in session.answers.get(q, {}).get("values", {}).values()))
+        code = (asked in REGISTRATION or sum(map(str.isdigit, unclear)) > 9
+                or not amount and unclear not in number_copy(hide_registration(text, asked)))
         named = any(isinstance(v, str) and unclear in number_copy(v) for a in session.answers.values() for v in a["values"].values())
         listed = any(items == list(range(items[0], items[0] + len(items))) for items in lists)
         return [] if code or named or listed else [words["number_form"].format(number=unclear)]

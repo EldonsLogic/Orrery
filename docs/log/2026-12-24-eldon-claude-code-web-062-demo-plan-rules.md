@@ -68,3 +68,23 @@ The question about fractions in the first part of this log is settled for this p
 
 ### Next step
 Another model reads this round (RULES 42 for the new head), then the line-by-line review by Eldon and the partner's review. After #978: the exact figure as typed money, and the points for the three approval files in the pull request.
+
+## Third round, after the read by Claude Sonnet 5.6 at dbf4ce81
+RULES 42 PASS, one medium and six low points; all are closed in this round, with `main` merged in (6b64c830f, which has #978, #980, #958 and #959).
+
+- **The AI cannot quote a part of a number.** A quote "5" from "above 2,5" was accepted as 5 %, "50" from "50.000" as 50, and also "75" from a clear "75,000". A place in the owner's text that starts or ends inside a typed number no longer counts (`_places` in `free_text.py`, `number_spans` in `extract.py`), with Western, Arabic, Persian and full-width digits and marks.
+- "50 000" and "50'000" are numbers that can be read in two ways, like "50.000": asked again with how to write it. Before, the AI could read "50 000" as 50, and "50 000SAR" was read as 50 without the AI.
+- "-5" and "minus 5" are not 5: asked again at a number question, and never taken from the AI for a limit.
+- An amount beside another currency word than the company's is asked again (`currency.py`), also when it was said before the country, and when it would change an answer. Nothing is converted. The company's own word is accepted ("1000 riyals" in Saudi Arabia and Qatar). The words are a fixed list: one that is not in it is not noticed.
+- The line on how to write a number no longer appears for a registration number, a list ("1,2 and 3") or a name; one that was not read for another reason ("1,000SAR", "50 thousand") now gets a line of its own.
+- The list of open answers starts with "the draft does not have them exactly as you gave them yet", which also fits a limit that the draft holds as the whole number below.
+- The sealed quote: the sentence of its warning says what the page says (planned, before VAT, no final offer). The code `quote.warning.placeholder_prices`, the quote's status "draft" and the price book's status "placeholder" stay. No file in `contracts/` names them: they belong to the pricing service (`services/discovery/quote`), and the owner approval reads the code (`sections.py`).
+
+### Checks of this round
+- Tests first: 78 of the 205 cases in the three touched test files fail on the code of dbf4ce81 and pass here.
+- 23 rules of this round taken out one at a time: each turns a test red. Five had no test that noticed at first; each got one. A sixth added nothing beside the others and is gone.
+- The number readers before and after on 1,466 sentences with a digit: what differs are codes ("INV-2031" is no longer an amount), registration and phone numbers in groups, and invoice columns, which these readers do not read.
+- The approval pages and the lists of sources: 394 web tests and the types pass. No web code changes in this round. The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's review; another model has not read this round yet. #978 is on `main` now, so the exact figure as typed money and the points for the three approval files can follow in the next PR.

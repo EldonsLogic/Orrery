@@ -38,7 +38,8 @@ def test_a_clear_number_is_read_as_typed(text, value):
 
 @pytest.mark.parametrize("said,claimed", [("discounts above 7,5", 75), ("discounts above 7,5", 7), ("discounts above 7,5", 5),
                                           ("discounts above 7,5", 7.5), ("orders above 1000,50", 100050), ("orders above 1000,50", 1000),
-                                          ("orders above 50.000", 50), ("orders above ٥٠٠،٥", 500), ("orders above 1,000,50", 100050)])
+                                          ("orders above 50.000", 50), ("orders above ٥٠٠،٥", 500), ("orders above 1,000,50", 100050),
+                                          ("orders above 50 000SAR", 50), ("orders above 50 000SAR", 0)])
 def test_the_ai_cannot_choose_a_reading_either(said, claimed):
     for q in (LIMIT, PERCENT):
         assert not grounded(q, {q.keys[0]: claimed}, said) and not supported(q, {q.keys[0]: claimed}, said, said)
@@ -94,6 +95,10 @@ def test_a_dash_that_is_no_minus_takes_nothing_away():
     assert told("- 5% is the largest discount", PERCENT, 5, "5% is the largest discount")["values"] == {PERCENT.id: 5}
     assert told("-3 branches\n-orders above 5000", LIMIT, 5000, "orders above 5000")["values"] == {LIMIT.id: 5000}
     assert told("In 2020-2025 orders above 2025 needed me", LIMIT, 2025, "above 2025")["values"] == {LIMIT.id: 2025}
+
+
+def test_two_numbers_with_a_period_between_them_stay_two():
+    assert day_values("branch 5 2 months 300") == {5, 60, 300}  # what is left without the period is not "5 300"
 
 
 @pytest.mark.parametrize("text", ["1010 123 456", "+971 50 123 4567", "050 123 4567", "055 123 456", "3000 1234 5600 003", "we have 3 branches 120 staff",

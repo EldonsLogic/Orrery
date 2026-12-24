@@ -140,7 +140,10 @@ def test_a_number_that_was_read_or_is_no_amount_gets_no_such_line(plain, talking
     assert s.current == "q_vat_number"
     reply = say(talking, "300.000.000.000.003")
     assert s.answers["q_vat_number"]["values"] == {"vat_number": "300000000000003"} and "1000.50" not in reply
+    at(plain, "q_cr_number")
+    assert not [t for t in ("1.234.567", "1.234") if "1000.50" in say(plain, t)]
     s = at(plain, "q_branches")
+    assert "1000.50" not in say(plain, "300.000.000.000.003")
     for text in ("our branches are 1,2 and 3", "1,2,3", "3,4 و 5"):
         assert "1000.50" not in say(plain, text) and "q_branches" not in s.answers
     assert FORM["en"].format(number="2,5") in say(plain, "2,5 and 10")
@@ -176,6 +179,8 @@ def test_that_line_is_for_a_number_question_and_a_message_with_one_number(plain,
     at(talking, LIMIT)
     ai.on("We have 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     assert ALONE["en"] not in say(talking, "We have 3 branches")  # the AI read the message
+    assert session(talking).answers["q_branches"]["status"] == "proposed" and session(talking).current == LIMIT
+    assert ALONE["en"] not in say(talking, "-5")  # the AI is down, and the chat waits for a yes to the list
 
 
 # ---- a currency word beside the amount

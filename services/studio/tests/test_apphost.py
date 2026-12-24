@@ -347,10 +347,10 @@ def test_the_owners_answers_reach_the_draft(host):
     approval = next(a for a in bp["approvals"] if a["id"] == "large_sales_order_approval")
     assert approval["conditions"][0]["value"] == 75000
     assert "sales_quote" not in [e["id"] for e in bp["entities"]]
-    assert "is ready" in last and "not in the draft" not in last
+    assert "is ready" in last and apphost.LABELS["en"]["held"] not in last
 
 
 def test_an_answer_the_draft_cannot_take_yet_is_named_to_the_owner(host):
     last = interview(host, {**BASICS, "issue credit notes": "no"})
-    assert "not in the draft" in last and "Do you issue credit notes" in last
+    assert apphost.LABELS["en"]["held"] in last and "Do you issue credit notes" in last
     assert "credit_note" in [e["id"] for e in draft(host)[1]["blueprint"]["entities"]]

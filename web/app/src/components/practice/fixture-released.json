@@ -1,0 +1,239 @@
+{
+ "standIn": true,
+ "realSystemBuilt": false,
+ "notices": {
+  "company": {
+   "en": "Sample records for your plan. No real system has been built.",
+   "ar": "سجلات تجريبية لخطتك. لم يُبنَ أي نظام حقيقي بعد."
+  },
+  "build": {
+   "en": "Built on a practice system inside this demo, to show the steps. The real build runs on our business system.",
+   "ar": "بُني على نظام تجريبي داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."
+  },
+  "teamCheck": {
+   "en": "In real use our team checks the plan before building. This demo skips that check.",
+   "ar": "في الاستخدام الفعلي يراجع فريقنا الخطة قبل البناء. هذا العرض يتجاوز هذه المراجعة."
+  },
+  "month": {
+   "en": "A made-up month, run on the same practice system. It shows how we test a plan. It does not test the real system.",
+   "ar": "شهر تجريبي على النظام التجريبي نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."
+  }
+ },
+ "planDigest": "717bd683067c67c3bc4f7f37e97d664024bb6cd102ea7b41795bf229b2badf55",
+ "released": [
+  "BILL-0001",
+  "INV-0001",
+  "INV-0002",
+  "BILL-0002",
+  "INV-0003",
+  "INV-0004",
+  "INV-0005",
+  "INV-0006",
+  "PAY-0001",
+  "BILL-0003",
+  "INV-0007",
+  "PAY-0002"
+ ],
+ "month": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "verdict": "pass",
+  "verdictLabel": {
+   "en": "Every figure matches. Some items still wait for a person.",
+   "ar": "كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص."
+  },
+  "documents": 12,
+  "orders": 16,
+  "rows": [
+   {
+    "metric": "payables",
+    "label": {
+     "en": "Money owed to suppliers",
+     "ar": "مبالغ مستحقة للموردين"
+    },
+    "expected": "6444.28",
+    "actual": "6444.28",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "purchases_net",
+    "label": {
+     "en": "Purchases (net)",
+     "ar": "المشتريات (الصافي)"
+    },
+    "expected": "6444.28",
+    "actual": "6444.28",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "receivables",
+    "label": {
+     "en": "Money customers owe",
+     "ar": "مبالغ مستحقة على العملاء"
+    },
+    "expected": "3202.75",
+    "actual": "3202.75",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "sales_net",
+    "label": {
+     "en": "Sales (net)",
+     "ar": "المبيعات (الصافي)"
+    },
+    "expected": "9604.68",
+    "actual": "9604.68",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "vat_input",
+    "label": {
+     "en": "VAT on purchases",
+     "ar": "ضريبة القيمة المضافة على المشتريات"
+    },
+    "expected": "0.00",
+    "actual": "0.00",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "vat_output",
+    "label": {
+     "en": "VAT on sales",
+     "ar": "ضريبة القيمة المضافة على المبيعات"
+    },
+    "expected": "0.00",
+    "actual": "0.00",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   }
+  ],
+  "warnings": [],
+  "notTested": [
+   {
+    "en": "Orders: checked against the plan's approval rules, but not entered in the books. The test month starts at the invoice.",
+    "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."
+   },
+   {
+    "en": "Due dates: the plan's invoices keep payment terms in days, and the practice system doesn't work out a due date from them.",
+    "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام التجريبي لا يحسب منها تاريخ الاستحقاق."
+   }
+  ]
+ },
+ "held": [
+  {
+   "id": "SO-0012",
+   "kind": "sales_order",
+   "label": {
+    "en": "Sales order",
+    "ar": "أمر بيع"
+   },
+   "date": "2026-10-26",
+   "party": "CUST-004",
+   "partyName": {
+    "en": "Al Khaima General Trading LLC",
+    "ar": "الخيمة للتجارة العامة ذ.م.م"
+   },
+   "amount": "75001.12",
+   "currency": "AED",
+   "reason": {
+    "en": "Large sales order approval",
+    "ar": "اعتماد أوامر البيع الكبيرة"
+   },
+   "approvers": [
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  },
+  {
+   "id": "PO-0001",
+   "kind": "purchase_order",
+   "label": {
+    "en": "Purchase order",
+    "ar": "أمر شراء"
+   },
+   "date": "2026-10-27",
+   "party": "SUP-002",
+   "partyName": {
+    "en": "Al Mina Imports LLC",
+    "ar": "الميناء للاستيراد ذ.م.م"
+   },
+   "amount": "100002.00",
+   "currency": "AED",
+   "reason": {
+    "en": "Large purchase order approval",
+    "ar": "اعتماد أوامر الشراء الكبيرة"
+   },
+   "approvers": [
+    {
+     "en": "General manager",
+     "ar": "المدير العام"
+    },
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  },
+  {
+   "id": "SO-0014",
+   "kind": "sales_order",
+   "label": {
+    "en": "Sales order",
+    "ar": "أمر بيع"
+   },
+   "date": "2026-10-28",
+   "party": "CUST-004",
+   "partyName": {
+    "en": "Al Khaima General Trading LLC",
+    "ar": "الخيمة للتجارة العامة ذ.م.م"
+   },
+   "amount": "419.19",
+   "currency": "AED",
+   "reason": {
+    "en": "Discount approval",
+    "ar": "اعتماد الخصم"
+   },
+   "approvers": [
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  }
+ ]
+}

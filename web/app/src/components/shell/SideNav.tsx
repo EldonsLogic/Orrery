@@ -47,6 +47,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   payroll: 'receipt',
   onboarding: 'statusDone',
   console: 'lock',
+  practice: 'departments',
 };
 
 /** The online judge demo's menu (WEB-062): the product's own links, regrouped by demo-pages.json, in its order. */
@@ -61,6 +62,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const t = useTranslations('shell.nav');
   const tg = useTranslations('shell.group');
   const tp = useTranslations('marks.progress');
+  const tpr = useTranslations('practice');
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
@@ -93,10 +95,11 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
-  // Getting started and the staff console are not in the product's menu; the demo shows them too.
+  // The practice company, Getting started and the staff console are not in the product's menu; the demo shows them too.
   const sections = demo
     ? demoSections([
         ...product.flatMap((s) => s.items),
+        { id: 'practice', label: tpr('nav'), href: '/practice/' },
         { id: 'onboarding', label: tg('onboarding'), href: '/onboarding/' },
         { id: 'console', label: tg('console'), href: '/console/' },
       ]).map((s) => ({ ...s, heading: tg(`heading.${s.id}`) }))

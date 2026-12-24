@@ -1,0 +1,567 @@
+/* The judge demo's practice company (WEB-062). Foundation roles and tokens only (styles/foundation.css). Sections with a
+   hairline above each, like the plan; the month's table turns into one card per figure in a narrow column. */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  min-inline-size: 0;
+}
+
+.page h1,
+.page h2,
+.page h3,
+.page p,
+.page dl,
+.page dd,
+.page ol,
+.page ul {
+  margin: 0;
+}
+
+.head,
+.section,
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.section {
+  padding-block-start: var(--space-4);
+  border-block-start: var(--hairline);
+}
+
+.title {
+  font-family: var(--font-heading);
+  font-size: var(--text-h1-fluid);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
+}
+
+.heading {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+.subheading {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h1-line-ar);
+}
+
+:lang(ar) .heading {
+  line-height: var(--text-h2-line-ar);
+}
+
+:lang(ar) .subheading {
+  line-height: var(--text-h3-line-ar);
+}
+
+.intro {
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.done,
+.status,
+.sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.done {
+  padding-block: var(--space-0_5);
+  padding-inline: var(--space-1_5);
+  border: var(--hairline);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  font-weight: var(--text-label-weight);
+}
+
+.skip {
+  margin-inline-start: auto;
+}
+
+.done > svg,
+.status > svg,
+.sub > svg,
+.verdict > svg {
+  flex: none;
+}
+
+.good {
+  color: var(--color-success);
+}
+
+.warn {
+  color: var(--color-warning);
+}
+
+.bad {
+  color: var(--color-danger);
+}
+
+.quiet {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+.link {
+  color: var(--color-primary);
+}
+
+.page .link {
+  display: inline-block;
+  margin-block-start: var(--space-1);
+}
+
+.retry {
+  margin-block-start: var(--space-1);
+}
+
+/* The service's own notices: what this is and is not, right beside what they are about. */
+.note {
+  max-inline-size: var(--measure);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-inline-start: calc(var(--border-width) * 3) solid var(--color-primary);
+  background: var(--page-band);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .note,
+:lang(ar) .quiet {
+  line-height: var(--text-small-line-ar);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.beside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+@container (min-width: 56rem) {
+  .split {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .beside {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .split > .stack {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+.page .steps {
+  list-style: none;
+  padding: 0;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-block-end: var(--hairline);
+  transition: opacity var(--motion-slow) var(--motion-ease);
+}
+
+.step:last-child {
+  border-block-end: 0;
+}
+
+/* Not yet reached by the first visit's reveal. It stays in the page, so nothing moves and it is read as usual. */
+.step[data-waiting],
+.totals[data-waiting],
+.result[data-waiting] {
+  opacity: 0;
+}
+
+.number {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+  border: var(--border-width) solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.stepName {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.stepCount {
+  font-family: var(--font-heading);
+  font-weight: var(--text-strong-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--space-2);
+  transition: opacity var(--motion-slow) var(--motion-ease);
+}
+
+.total,
+.card,
+.aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-inline-size: 0;
+}
+
+.total dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
+}
+
+.figure {
+  font-family: var(--font-heading);
+  font-size: var(--text-kpi-size);
+  line-height: var(--text-kpi-line);
+  font-weight: var(--text-kpi-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub {
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--text-strong-weight);
+}
+
+.note .result {
+  margin-block-start: var(--space-1);
+  transition: opacity var(--motion-slow) var(--motion-ease);
+}
+
+.result > svg {
+  flex: none;
+}
+
+.aside {
+  gap: var(--space-1);
+  border-style: dashed;
+}
+
+.page .plain {
+  padding-inline-start: var(--space-2);
+  max-inline-size: var(--measure);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .plain {
+  line-height: var(--text-small-line-ar);
+}
+
+.verdict {
+  display: flex;
+  gap: var(--space-1_5);
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.verdictText {
+  font-weight: var(--text-strong-weight);
+}
+
+.table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .table {
+  line-height: var(--text-small-line-ar);
+}
+
+.caption {
+  padding-block-end: var(--space-1);
+  text-align: start;
+  color: var(--color-text-muted);
+}
+
+.table th,
+.table td {
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  text-align: start;
+  vertical-align: middle;
+  border-block-end: var(--hairline);
+}
+
+.table tbody tr:last-child > * {
+  border-block-end: 0;
+}
+
+.table thead th {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-label-weight);
+}
+
+.table thead .amount {
+  font-family: var(--font-body);
+}
+
+.table tbody th {
+  font-weight: var(--text-label-weight);
+}
+
+.table .amount {
+  text-align: end;
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+.currency {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.cellLabel {
+  display: none;
+}
+
+@container (max-width: 39.999rem) {
+  .table,
+  .table tbody,
+  .table tbody tr,
+  .table tbody th,
+  .table tbody td,
+  .caption {
+    display: block;
+  }
+
+  .table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The border goes round the figures, so the caption stands above it like any other line. */
+  .table {
+    border: 0;
+    background: transparent;
+  }
+
+  .table tbody {
+    border: var(--hairline);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+  }
+
+  .table tbody tr {
+    padding-block: var(--space-1);
+    border-block-end: var(--hairline);
+  }
+
+  .table tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .table tbody th,
+  .table tbody td {
+    padding-block: var(--space-0_5);
+    border-block-end: 0;
+  }
+
+  .table tbody td.amount {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .cellLabel {
+    display: inline;
+    color: var(--color-text-muted);
+    font-family: var(--font-body);
+  }
+}
+
+.page .cards {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+  gap: var(--space-2);
+}
+
+.cardTop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+}
+
+.kind {
+  font-weight: var(--text-strong-weight);
+}
+
+.sum {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  font-weight: var(--text-strong-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  margin-block-start: var(--space-1);
+  padding-block-start: var(--space-1);
+  border-block-start: var(--hairline);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .facts {
+  line-height: var(--text-small-line-ar);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+/* The reason and the approver that every entry below shares, said once. */
+.shared {
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .shared {
+  line-height: var(--text-small-line-ar);
+}
+
+/* It runs as one line of text and wraps only where the column is too narrow for it. */
+.page .shared dd,
+.shared > div,
+.shared dt {
+  display: inline;
+}
+
+.shared > div {
+  margin-inline-end: var(--space-3);
+}
+
+.shared dt {
+  margin-inline-end: var(--space-1);
+}
+
+.shared dt {
+  color: var(--color-text-muted);
+}
+
+.date,
+.ref {
+  white-space: nowrap;
+}
+
+/* A phone: two short lines per entry, the document and the amount first, then who and when. */
+@container (max-width: 39.999rem) {
+  .table.entries tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-1_5);
+  }
+
+  .table.entries tbody th {
+    grid-area: 1 / 1;
+    padding-block-end: 0;
+  }
+
+  .table.entries tbody td.amount {
+    grid-area: 1 / 2;
+    display: block;
+    padding-block-end: 0;
+  }
+
+  .table.entries tbody td.party,
+  .table.entries tbody td.date {
+    grid-area: 2 / 1;
+    padding-block-start: 0;
+    color: var(--color-text-muted);
+    font-size: var(--text-caption-size);
+  }
+
+  .table.entries tbody td.date {
+    grid-area: 2 / 2;
+    text-align: end;
+  }
+
+  .table.entries tbody td.why {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+}
+
+@media (forced-colors: active) {
+  .note {
+    border-inline-start-color: CanvasText;
+  }
+}

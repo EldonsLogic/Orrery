@@ -9,7 +9,7 @@ Plan IDs: OPR-027
 Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on are closed: a bounded retry of items nobody could decide, alert hooks that cannot hold the feed, and a time limit on every outside call. The route stays off.
 
 ## Files touched
-- services/operate/agui/calls.py: new; runs an outside call on a thread of its own with a time limit, stuck calls capped per tenant and kind and in total.
+- services/operate/agui/calls.py: new; runs an outside call on a thread of its own with a time limit, four places per tenant and kind of call, limits on stuck calls in the process.
 - services/operate/agui/alerts.py: new; hands alerts to the hook on one thread of its own, limited per name and tenant and in all.
 - services/operate/agui/updates.py: every call to the verifier, feed, authorizer, audit store and tenant lookup goes through the time limit; an undecided item holds the position and is asked about again, up to `undecided_tries` polls; a page that takes long is continued on the next poll.
 - services/operate/agui/outbox.py: a resolver that fails or does not answer gives an `Unresolved` in the event's place; a first backlog is looked up newest first and only as far as it is shown.
@@ -30,6 +30,7 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - Low, updates.py: roles taken away while the record is read stopped the next frame only. The identity is now the last question before a frame leaves. This needs no further call.
 - Added beyond the finding: a ceiling of 256 stuck calls. The tenant lookup is keyed by host name, so without a ceiling nothing would limit the threads while that lookup hangs.
 - main merged.
+- Checked locally: the agui tests (323 passed), and each of the 10 new guards taken out once: every one turns a test red.
 
 ## Tokens or cost
 Unknown.

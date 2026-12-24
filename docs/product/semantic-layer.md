@@ -28,7 +28,7 @@ The model sees `catalog(principal)`: ids, label keys, units and grains the calle
 Permission is checked before any data is read, and again on every cache hit. Eldon, 2026-11-26: sales_rep gets no company-wide metrics; own-sales figures are a follow-up. The tenant comes from the verified principal. The event loader is not trusted: one event with a different `tenant_id` refuses the whole call. Duplicate `event_id`s count once (delivery is at-least-once).
 
 ## 5. Caching
-Per tenant, keyed by metric id and canonical params, valid while the highest event `sequence` is unchanged; any new event recomputes. Caches never cross tenants. A shared cache and a TTL come with the platform cache (Q-562).
+Per tenant, keyed by metric id and canonical params, valid while the highest event `sequence` is unchanged; any new event recomputes. Caches never cross tenants. A request that asks for several figures from one load reads each date once and computes each distinct uncached figure once; both stay with that request (OPR-046). A shared cache and a TTL come with the platform cache (Q-562).
 
 ## 6. Refusal codes
 `MET-001` unknown metric; `MET-002` permission denied; `MET-003` invalid params; `MET-004` tenant mismatch; `MET-005` currency mismatch; `MET-006` bad event data (malformed amount or time; a negative `total`; a missing, malformed or larger-than-total `tax_total` on net revenue; a credit note in the window whose filtered `customer_id` or `branch_id` is missing or not a valid id); `MET-007` no verified principal. Messages carry no data; customer text comes from the catalog by code. Every refusal fails closed.

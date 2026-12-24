@@ -25,9 +25,10 @@ function Draft({ draft, label, ahead, heading: Heading }: { draft: ReminderDraft
   const [lang, setLang] = useState(draft.lang); // the customer's language first
   const [copied, setCopied] = useState<'copied' | 'notCopied' | null>(null);
   const other = lang === 'ar' ? 'en' : 'ar';
+  const mark = t(`copyMark.${lang}`); // in the language of the letter, so that the text says what it is wherever it is pasted
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(`${draft.subject[lang]}\n\n${draft.text[lang]}`);
+      await navigator.clipboard.writeText(`${mark}\n\n${draft.subject[lang]}\n\n${draft.text[lang]}`);
       setCopied('copied');
     } catch {
       setCopied('notCopied');
@@ -64,12 +65,13 @@ function Draft({ draft, label, ahead, heading: Heading }: { draft: ReminderDraft
         <p>{draft.text[lang]}</p>
       </div>
       <div className={styles.actions}>
-        <Button size="sm" variant="secondary" onClick={() => void copy()}>
+        <Button size="sm" variant="secondary" aria-label={t('named', { button: t('copy'), invoice: draft.invoice })} onClick={() => void copy()}>
           {t('copy')}
         </Button>
         <Button
           size="sm"
           variant="ghost"
+          aria-label={t('named', { button: t(`showIn.${other}`), invoice: draft.invoice })}
           onClick={() => {
             setLang(other);
             setCopied(null);
@@ -266,6 +268,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
           {t('title')}
         </Heading>
         <p className={styles.intro}>{t('intro')}</p>
+        <p className={styles.intro}>{t('madeUp')}</p>
       </header>
       {body()}
       <VisuallyHidden role="status">{said()}</VisuallyHidden>

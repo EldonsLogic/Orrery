@@ -95,8 +95,11 @@ function PracticeReports({ data }: { data: Figures }) {
       <>
         {broken(result.report_id) ? <BrokenPart /> : null}
         {/* An older answer has no tables at all; a newer one leaves them out of an aging report only when nothing is owed. */}
-        {party && found === undefined ? <p className={styles.muted}>{tables === undefined ? tp.rich('aging', { link: (c) => <Link href="/reminders/" className={practiceStyles.inlineLink}>{c}</Link> }) : tp(`nothingOwed.${party}`)}</p> : null}
+        {party && found === undefined ? <p className={styles.muted}>{tables === undefined ? tp('aging') : tp(`nothingOwed.${party}`)}</p> : null}
         <PracticeTables found={found} currency={fresh.currency} vat={fresh.vatRegistered} asOf={fresh.period.as_of} />
+        {party === 'customers' && practiceOn('/reminders/') ? (
+          <p className={styles.muted}>{tp.rich('remind', { link: (c) => <Link href="/reminders/" className={practiceStyles.inlineLink}>{c}</Link> })}</p>
+        ) : null}
       </>
     );
   };

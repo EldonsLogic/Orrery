@@ -79,17 +79,30 @@ describe('the drafts', () => {
     expect(await axeClean()).toEqual([]);
   });
 
+  it.each(['en', 'ar'] as const)('says that every name and figure is made up, and each button names its invoice (%s)', async (locale) => {
+    serve(200, fixture.drafts);
+    await mount(locale);
+    expect(host.textContent!.split(messages[locale].practiceReminders.madeUp)).toHaveLength(2);
+    const names = [...host.querySelectorAll('li button')].map((b) => b.getAttribute('aria-label')!);
+    expect(new Set(names).size).toBe(2 * fixture.drafts.drafts.length);
+    for (const [i, b] of [...host.querySelectorAll('li button')].entries()) {
+      expect(names[i]).toContain(b.textContent); // what is seen is part of what is heard
+      expect(names[i]).toContain(fixture.drafts.drafts[Math.floor(i / 2)]!.invoice);
+    }
+    for (const lang of ['en', 'ar'] as const) expect(messages.en.practiceReminders.copyMark[lang]).toBe(messages.ar.practiceReminders.copyMark[lang]);
+  });
+
   it('copies the text that is on the page and says that nothing was sent', async () => {
     serve(200, fixture.drafts);
     await mount();
     await press('Copy the text');
-    expect(writeText).toHaveBeenCalledWith(`${first.subject[mine]}\n\n${first.text[mine]}`);
+    expect(writeText).toHaveBeenCalledWith(`${messages[mine].practiceReminders.copyMark[mine]}\n\n${first.subject[mine]}\n\n${first.text[mine]}`);
     expect(host.querySelector('li [role="status"]')!.textContent).toBe('Copied. Nothing was sent.');
     await press(messages.en.practiceReminders.showIn[other]);
     expect(letter().lang).toBe(other);
     expect(host.querySelector('li [role="status"]')!.textContent).toBe('');
     await press('Copy the text');
-    expect(writeText).toHaveBeenLastCalledWith(`${first.subject[other]}\n\n${first.text[other]}`);
+    expect(writeText).toHaveBeenLastCalledWith(`${messages[other].practiceReminders.copyMark[other]}\n\n${first.subject[other]}\n\n${first.text[other]}`);
   });
 
   it('says so when the browser does not let it copy', async () => {

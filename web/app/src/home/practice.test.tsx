@@ -167,7 +167,7 @@ describe('the three pages of the practice company', () => {
     await mount(<HomeView />, locale);
     expect(to('/ask/')).toEqual([messages[locale].practiceHome.go.ask]); // one way there, not two
     expect(to('/reminders/')).toEqual([messages[locale].practiceHome.go.reminders]);
-    for (const [url, block] of [['aging', messages[locale].practiceHome.aging], ['approvals', messages[locale].approvals.reminders]] as const) {
+    for (const [url, block] of [['remind', messages[locale].practiceHome.remind], ['approvals', messages[locale].approvals.reminders]] as const) {
       expect(block.match(/<link>(.*)<\/link>/)![1], url).toBe(messages[locale].practiceReminders.title); // the name of the page
     }
     expect(messages[locale].practiceHome.aging).toMatch(locale === 'en' ? /Each invoice has its own due date/ : /لكل فاتورة تاريخ استحقاقها/);

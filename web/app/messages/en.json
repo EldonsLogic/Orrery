@@ -3331,7 +3331,8 @@
       "accounting": "Invoices and payments of the practice month."
     },
     "stock": "The practice month does not count stock, so there are no stock figures.",
-    "aging": "What is owed is one total here, not split by age. Each invoice has its own due date, and <link>Payment reminders</link> shows the sales invoices that are late.",
+    "aging": "What is owed is one total here, not split by age. Each invoice has its own due date.",
+    "remind": "<link>Payment reminders</link> has a draft for each sales invoice that is late.",
     "absent": "Your plan has nothing for this department: {name}.",
     "metrics": {
       "sales": {
@@ -3516,6 +3517,7 @@
     "rows": "Details",
     "allRows": "Show all {count}",
     "chosen": "An AI picked this question from a fixed list. Code worked out the answer.",
+    "chosenWhich": "An AI picked this question from a fixed list.",
     "other": "Did you mean something else?",
     "cannot": "The practice month can't answer this",
     "canAsk": "You can ask:",
@@ -3571,6 +3573,7 @@
   "practiceReminders": {
     "title": "Payment reminders",
     "intro": "For each invoice past its due date, code writes a reminder from a fixed text. Read it, copy it if you like. This page can't send it.",
+    "madeUp": "These are the invoices of your practice company. Every name and figure here is made up.",
     "loading": "Preparing the reminder drafts…",
     "open": "Still open",
     "due": "Was due on {day}",
@@ -3584,6 +3587,11 @@
       "ar": "Show it in Arabic"
     },
     "copy": "Copy the text",
+    "copyMark": {
+      "en": "DRAFT of a made-up practice company. Do not send.",
+      "ar": "مسودة من شركة تجريبية وهمية. لا ترسلها."
+    },
+    "named": "{button}, invoice {invoice}",
     "copied": "Copied. Nothing was sent.",
     "notCopied": "The text could not be copied. Select it and copy it yourself. Nothing was sent.",
     "payment": "A payment for this invoice waits for a person: <doc>{payment}</doc>. Check it before you write to the customer.",

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062: "Ask your practice company" of the online judge demo. The service is a fake; no request leaves the test. The fixture is
 // real output of services/studio/practice/ask.py (its test test_the_fixture_of_the_web_tests_is_real_output keeps it so).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -168,12 +170,34 @@ describe('the answers', () => {
   it('says when an AI chose the question, and offers others', async () => {
     const f = serve(200, fixture.chosen);
     await mount();
-    await ask('is business good');
+    await ask('how much money do we make');
     expect(card().textContent).toContain('An AI picked this question from a fixed list. Code worked out the answer.');
     const other = fixture.chosen.near![0]!.question as (typeof QUESTIONS)[number];
     await act(async () => [...card().querySelectorAll('button')].find((b) => b.textContent === messages.en.practiceAsk.questions[other])!.click());
     await settle();
     expect(sent(f, 1)).toEqual({ question: other, lang: 'en' });
+  });
+
+  it.each(['en', 'ar'] as const)('says that an AI picked the question also when a customer has to be chosen, and only then (%s)', async (locale) => {
+    const words = messages[locale].practiceAsk.chosenWhich;
+    serve(200, { ...fixture.which, by: 'ai' });
+    await mount(locale);
+    await ask('orders');
+    expect(host.textContent).toContain(words);
+    serve(200, fixture.which);
+    await ask('orders');
+    expect(host.textContent).not.toContain(words);
+  });
+
+  it('a link that stands alone is as high as a finger needs', async () => {
+    serve(200, fixture.sales);
+    await mount();
+    await ask('sales');
+    const sheet = readFileSync(join(__dirname, 'Ask.module.css'), 'utf8');
+    expect(sheet).toMatch(/\.target \{[^}]*min-block-size: var\(--touch-target\)/);
+    const alone = [...card().querySelectorAll('a')];
+    expect(alone.length).toBeGreaterThan(0);
+    for (const a of alone) expect(a.className).toContain('target');
   });
 
   it('lets a visitor choose the customer, and asks with the id the service gave', async () => {

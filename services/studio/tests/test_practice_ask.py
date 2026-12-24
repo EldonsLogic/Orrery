@@ -888,7 +888,7 @@ def A_FIXTURE(held):
     def said(text, lang="en", released=(), choose=None):
         return ask(text, PLAN, MONTH, list(released), lang, choose)
     return {"sales": said("sales this month"), "waiting": said("what is waiting?"), "waiting_ar": said("ما الذي ينتظر الموافقة", "ar"), "owes": said("who owes us", "en", held),
-            "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("is business good", "en", (), lambda *_: "sales_month"),
+            "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("how much money do we make", "en", (), lambda *_: "sales_month"),
             "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("give me the phone of Al Khaima"),
             "one_customer": said("sales to Al Khaima"), "one_item": said("stock of Notebook A5"), "vat_ar": said("كم الضريبة", "ar", held),
             "stock": said("how much stock do we have"), "low": said("what is running low"), "low_after": said("what is running low", "ar", held), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}

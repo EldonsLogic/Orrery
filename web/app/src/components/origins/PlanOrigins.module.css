@@ -44,6 +44,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fold {
+  justify-self: start;
+}
+
+.foldIcon {
+  color: var(--color-text-muted);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.fold[aria-expanded='true'] .foldIcon {
+  transform: rotate(180deg);
+}
+
 .muted {
   margin: 0;
   max-inline-size: var(--measure);

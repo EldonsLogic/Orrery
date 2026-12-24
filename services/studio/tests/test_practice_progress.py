@@ -11,8 +11,9 @@ import pytest
 from studio_testlib import REPO
 
 from services.studio.practice import ask, figures, progress, records
-from test_practice import digest_of, plan as any_plan, practise
+from test_practice import digest_of, plan as any_plan, practise, sample_month
 from test_practice_figures import COMPANIES, made
+from test_practice_stock import cut
 
 WORDS = {lang: json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["practiceHome"]["states"] for lang in ("en", "ar")}
 KINDS = {"sales_order": "sales_order", "purchase_order": "purchase_order", "sales_invoice": "sales_invoice", "purchase_invoice": "purchase_invoice", "payment": "payment"}
@@ -136,6 +137,14 @@ def test_goods_that_did_not_all_move_keep_an_order_from_reading_invoiced():
     part["lines"][0]["quantity"] = "1"   # one of twelve is delivered, all are invoiced
     out = steps(plan, whole)
     assert out["SO-0002"] == ["no_approval", "part_delivered"] and out["SO-0001"] == ["no_approval", "delivered", "invoiced"]
+
+
+def test_goods_that_move_with_an_invoice_wait_for_its_approval():
+    """A plan without delivery notes: the invoice moves the goods, so a draft of it has delivered nothing yet."""
+    plan = cut(any_plan(), "delivery_note")
+    month = sample_month(plan)
+    assert steps(plan, month, waiting=["INV-0001"])["SO-0001"] == ["no_approval"]
+    assert steps(plan, month, released=["INV-0001"])["SO-0001"] == ["no_approval", "delivered", "invoiced"]
 
 
 def test_two_deliveries_and_two_invoices_are_taken_together():

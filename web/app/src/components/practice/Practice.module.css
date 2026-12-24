@@ -230,7 +230,8 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.step details ul {
+/* The names stand under the name of their row. */
+.step details .plain {
   padding-block: var(--space-1);
   padding-inline-start: var(--space-6);
 }

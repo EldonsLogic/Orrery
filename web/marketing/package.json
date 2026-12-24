@@ -3,20 +3,20 @@
   "private": true,
   "scripts": {
     "dev": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next dev",
-    "build": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next build && node ../scripts/externalize-inline-scripts.mjs out vercel.json && node ../scripts/check-export-csp.mjs out vercel.json && node ../scripts/check-export-escaped-tags.mjs out",
+    "build": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next build && node ../scripts/externalize-inline-scripts.mjs out vercel.json && node ../scripts/check-export-csp.mjs out vercel.json && node ../scripts/check-export-escaped-tags.mjs out && node scripts/check-export-legal.mjs out",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "lucide-react": "1.84.0",
-    "next": "16.4.6",
-    "next-intl": "4.15.1",
+    "lucide-react": "1.94.0",
+    "next": "16.5.3",
+    "next-intl": "4.17.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
     "vitest": "4.1.12"

@@ -117,7 +117,7 @@ def test_a_service_principal_or_plain_object_cannot_issue(w):
 
 def test_a_revoked_staff_session_cannot_issue_or_spend(w):
     staff, gid, grant = _issue(w)
-    w.idn.revoke_staff_sessions("s-1")
+    w.repo.bump_staff_session("s-1")
     assert _v(w, staff, gid, TENANT)(grant) is False
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
@@ -262,7 +262,8 @@ def test_a_revoked_support_grant_or_role_stops_the_verifier(w):
 
 def test_a_suspended_tenant_stops_the_run(w):
     staff, gid, grant = _issue(w)
-    w.idn.suspend_tenant(TENANT)
+    from identity import TenantStatus
+    w.repo.put_tenant(dataclasses.replace(w.repo.get_tenant(TENANT), status=TenantStatus.SUSPENDED))
     with pytest.raises(MigrationGrantError):
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _status(w, grant) == "issued"
@@ -556,7 +557,7 @@ def test_a_retry_after_the_support_grant_or_session_is_revoked_is_refused(w):
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-002"
-    w.idn.revoke_staff_sessions("s-1")
+    w.repo.bump_staff_session("s-1")
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-001"

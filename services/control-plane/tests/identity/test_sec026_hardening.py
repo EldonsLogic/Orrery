@@ -64,8 +64,8 @@ def racing(w):
 
 # -- N2: the session bump changes only the session version, on the current row ----
 @pytest.mark.parametrize("revoke", [
-    lambda w: w.idn.revoke_sessions("p-clerk", "t-a", "admin"),
-    lambda w: w.idn.end_person_sessions("p-clerk"),
+    lambda w: w.repo.bump_membership_session("p-clerk", "t-a"),
+    lambda w: w.idn._end_person_sessions("p-clerk"),
 ])
 def test_session_bump_keeps_a_concurrent_suspension(w, revoke):
     repo = racing(w)
@@ -83,7 +83,7 @@ def test_suspension_bump_keeps_a_concurrent_session_bump(w):
     before = repo.get_membership("p-clerk", "t-a").session_version
     repo.member_hook = lambda row: InMemoryRepository.put_membership(
         repo, replace(row, session_version=row.session_version + 5))
-    w.idn.suspend_membership("p-clerk", "t-a")
+    w.repo.bump_membership_session("p-clerk", "t-a", status=MembershipStatus.SUSPENDED)
     after = repo.get_membership("p-clerk", "t-a")
     assert after.status is MembershipStatus.SUSPENDED
     assert after.session_version == before + 6  # never down, never a lost bump
@@ -339,7 +339,7 @@ def test_one_busy_membership_does_not_spare_the_others(w):
             return super()._cas_membership(expected, new)
     w.repo.__class__ = Busy
     before = w.repo.get_membership("p-acct", "t-b").session_version
-    assert code(lambda: w.idn.end_person_sessions("p-acct")) == "IDN-075"
+    assert code(lambda: w.idn._end_person_sessions("p-acct")) == "IDN-075"
     assert w.repo.get_membership("p-acct", "t-b").session_version == before + 1
 
 
@@ -348,7 +348,7 @@ def test_bump_retry_exhaustion_is_idn_075(w):
         def _cas_membership(self, expected, new):
             return False
     w.repo.__class__ = Never
-    assert code(lambda: w.idn.revoke_sessions("p-clerk", "t-a", "admin")) == "IDN-075"
+    assert code(lambda: w.as_owner("revoke_sessions", "p-clerk", reason="admin")) == "IDN-075"
 
 
 def test_repository_misuse_is_a_configuration_error(w):
@@ -362,7 +362,7 @@ def test_remove_membership_counts_a_bump_that_lands_after_its_read(w):
     v = repo.get_membership("p-clerk", "t-a").session_version
     repo.member_hook = lambda row: InMemoryRepository.put_membership(
         repo, replace(row, session_version=row.session_version + 5))
-    w.idn.remove_membership("p-clerk", "t-a")
+    w.repo.remove_membership_recording_version("p-clerk", "t-a")
     assert repo.get_membership("p-clerk", "t-a") is None
     assert repo.get_session_high_water("p-clerk", "t-a") == v + 5
 
@@ -420,7 +420,7 @@ def _change_starts_during_mint(m, realm):
     def racing_issue(subject, *a, **k):
         m.factors.begin_change(realm.value, subject, "racing-1", m.w.clock())
         if realm is Realm.CUSTOMER:
-            idn.end_person_sessions(subject)
+            idn._end_person_sessions(subject)
         else:
             idn.repo.bump_staff_session(subject)
         setattr(idn, name, original)
@@ -473,14 +473,14 @@ def test_remove_membership_retries_when_a_bump_lands_after_the_repository_read(w
         def get_membership(self, person_id, tenant_id):
             row = super().get_membership(person_id, tenant_id)
             self.reads += 1
-            if self.reads == 2 and row is not None:  # the repository's own read
+            if self.reads == 1 and row is not None:
                 InMemoryRepository.put_membership(
                     self, replace(row, session_version=row.session_version + 5))
             return row
     w.repo.__class__ = Late
     v = w.repo._members[("p-clerk", "t-a")].session_version
-    w.idn.remove_membership("p-clerk", "t-a")
-    assert w.repo.reads == 3  # lost the compare once, re-read, deleted
+    w.repo.remove_membership_recording_version("p-clerk", "t-a")
+    assert w.repo.reads == 2  # lost the compare once, re-read, deleted
     assert w.repo.get_session_high_water("p-clerk", "t-a") == v + 5
     assert w.repo._members.get(("p-clerk", "t-a")) is None
 

@@ -32,7 +32,10 @@ reclaimed after the lease, while an applied one is never applied again. A real s
 must re-check the last-founder and human-kind rules inside that same transaction (the
 service checks them under its process lock) and compare the claim's random
 `claim_id`. `put_staff_audited` and `put_staff_pair` also compare against the rows the
-caller read (ADR-0110)."""
+caller read (ADR-0110). ADR-0118: a write that suspends or removes an owner checks inside
+the same transaction that another owner's membership and person are active (lock those
+rows), and `apply_tenant_change` writes the tenant row and the change row in one
+transaction. Who is an owner comes from the tenant's own role store, outside it."""
 
 import threading
 from abc import ABC, abstractmethod
@@ -40,9 +43,9 @@ from dataclasses import replace
 from typing import Optional
 
 from .errors import IdentityError
-from .models import (GrantStatus, Invite, Membership, Person, PrincipalKind, RefreshRecord,
-                     StaffChange, StaffChangeStatus, StaffIdentity, SupportGrant, TenantState,
-                     TenantStatus)
+from .models import (OPEN_TENANT, GrantStatus, Invite, Membership, MembershipStatus, Person,
+                     PrincipalKind, RefreshRecord, StaffChange, StaffChangeStatus, StaffIdentity,
+                     SupportGrant, TenantChange, TenantState, TenantStatus)
 
 
 class _AuditedAuthority:
@@ -171,10 +174,29 @@ class Repository(ABC):
         atomic step (a conditional UPDATE); `new` None deletes it (a conditional
         DELETE). False otherwise."""
     @abstractmethod
+    def _cas_membership_keeping_owner(self, expected, new, other_owners) -> bool:
+        """`_cas_membership`, and in the same atomic step IDN-082 with nothing written
+        unless `has_active_member(tenant, other_owners)`."""
+    @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected`, atomically."""
 
-    def bump_membership_session(self, person_id: str, tenant_id: str, **fields) -> bool:
+    def has_active_member(self, tenant_id: str, person_ids) -> bool:
+        """One of these people is active and has an active membership in the tenant."""
+        for pid in person_ids:
+            m, p = self.get_membership(pid, tenant_id), self.get_person(pid)
+            if m is not None and m.status is MembershipStatus.ACTIVE and p is not None and p.active:
+                return True
+        return False
+
+    def _write_membership(self, cur, new, other_owners) -> bool:
+        """`other_owners`: the tenant's other owners when `cur` is an owner's, else None."""
+        if other_owners is None:
+            return self._cas_membership(cur, new)
+        return self._cas_membership_keeping_owner(cur, new, other_owners)
+
+    def bump_membership_session(self, person_id: str, tenant_id: str, other_owners=None,
+                                **fields) -> bool:
         """End every session of this membership: raise its session version by one
         (and set `status` or `mfa_required` when given) on the current row, changing
         nothing else, so a concurrent suspension or bump is never undone (N2). False
@@ -186,7 +208,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             new = replace(cur, session_version=cur.session_version + 1, **fields)
-            if self._cas_membership(cur, new):
+            if self._write_membership(cur, new, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -222,28 +244,60 @@ class Repository(ABC):
         INSERT that fails on the key plus a plain read of the mark is not enough
         under the usual isolation level (#673 review F8)."""
 
-    def set_tenant_fields(self, tenant_id: str, refuse_from=frozenset(), **fields) -> bool:
-        """Set only `status` (a `TenantStatus`) or `mfa_for_all` (a bool) on the
-        current tenant row, so a concurrent suspension or tenant-wide MFA change is
-        never undone (N2). False if there is no row or if the row read on the try
-        that writes has a status in `refuse_from` (decided inside the retry loop,
-        so a close landing meanwhile is seen). IDN-075 after the bounded retries:
-        nothing was written."""
-        if not fields or not set(fields) <= {"status", "mfa_for_all"}:
+    def set_tenant_fields(self, tenant_id: str, **fields) -> bool:
+        """Set only `mfa_for_all` (a bool) on the current tenant row, so a concurrent
+        suspension is never undone (N2); the status changes only through
+        `apply_tenant_change`. False if there is no row. IDN-075 after the bounded
+        retries: nothing was written."""
+        if set(fields) != {"mfa_for_all"} or type(fields["mfa_for_all"]) is not bool:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
-        if ("status" in fields and type(fields["status"]) is not TenantStatus
-                or "mfa_for_all" in fields and type(fields["mfa_for_all"]) is not bool):
-            raise IdentityError("IDN-051")
         for _ in range(self._CAS_TRIES):
             cur = self.get_tenant(tenant_id)
-            if cur is None or cur.status in refuse_from:
+            if cur is None:
                 return False
             new = replace(cur, **fields)
             if new == cur or self._cas_tenant(cur, new):
                 return True
         raise IdentityError("IDN-075")
 
-    def remove_membership_recording_version(self, person_id: str, tenant_id: str) -> bool:
+    @abstractmethod
+    def put_tenant_change(self, change: TenantChange) -> None:
+        """Create a new change row; an existing id is refused (IDN-085), never overwritten."""
+    @abstractmethod
+    def get_tenant_change(self, change_id: str) -> Optional[TenantChange]: ...
+    @abstractmethod
+    def _cas_tenant_change(self, exp_tenant, new_tenant, exp_change, new_change) -> bool:
+        """One transaction: both rows, each written only if it still equals its expected
+        row; False (nothing written) otherwise."""
+
+    def apply_tenant_change(self, change: TenantChange, approver: str, authority) -> Optional[TenantChange]:
+        """Suspend the tenant, or lift it to the status it had, and mark the change applied
+        in ONE transaction, on the current tenant row (a concurrent MFA change is kept).
+        None, with nothing written, if the change is no longer `change` or the tenant was
+        suspended, lifted or closed since it was asked for. Audited service methods only."""
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        done = replace(change, status=StaffChangeStatus.APPLIED, approved_by=approver)
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_tenant(change.tenant_id)
+            if (cur is None or cur.suspension_seq != change.seq
+                    or self.get_tenant_change(change.change_id) != change
+                    or change.status is not StaffChangeStatus.PENDING):
+                return None
+            if change.suspend and cur.status in OPEN_TENANT:
+                to, was = TenantStatus.SUSPENDED, cur.status
+            elif (not change.suspend and cur.status is TenantStatus.SUSPENDED
+                  and cur.suspended_from in OPEN_TENANT):
+                to, was = cur.suspended_from, None
+            else:
+                return None
+            new = replace(cur, status=to, suspended_from=was, suspension_seq=cur.suspension_seq + 1)
+            if self._cas_tenant_change(cur, new, change, done):
+                return done
+        raise IdentityError("IDN-075")
+
+    def remove_membership_recording_version(self, person_id: str, tenant_id: str,
+                                            other_owners=None) -> bool:
         """Raise the session high-water mark to the current row's version, then
         delete that row only if it is unchanged, so a bump landing in between is
         never lost from the mark. False if there is no row."""
@@ -252,7 +306,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             self.raise_session_high_water(person_id, tenant_id, cur.session_version)
-            if self._cas_membership(cur, None):
+            if self._write_membership(cur, None, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -428,7 +482,7 @@ class InMemoryRepository(Repository):
         self._persons, self._staff, self._tenants = {}, {}, {}
         self._members, self._invites, self._refresh, self._grants = {}, {}, {}, {}
         self._revoked_families, self._high_water = set(), {}
-        self._changes = {}
+        self._changes, self._tenant_changes = {}, {}
         self._staff_lock = threading.Lock()
 
     def get_person(self, person_id):
@@ -528,21 +582,48 @@ class InMemoryRepository(Repository):
 
     def _cas_membership(self, expected, new):
         with self._staff_lock:
-            row = new if new is not None else expected
-            key = (row.person_id, row.tenant_id)
-            if self._members.get(key) != expected:
-                return False
-            if new is None:
-                del self._members[key]
-            else:
-                self._members[key] = new
-            return True
+            return self._swap_membership(expected, new)
+
+    def _cas_membership_keeping_owner(self, expected, new, other_owners):
+        with self._staff_lock:
+            if not self.has_active_member(expected.tenant_id, other_owners):
+                raise IdentityError("IDN-082")
+            return self._swap_membership(expected, new)
+
+    def _swap_membership(self, expected, new):
+        row = new if new is not None else expected
+        key = (row.person_id, row.tenant_id)
+        if self._members.get(key) != expected:
+            return False
+        if new is None:
+            del self._members[key]
+        else:
+            self._members[key] = new
+        return True
 
     def _cas_tenant(self, expected, new):
         with self._staff_lock:
             if self._tenants.get(new.tenant_id) != expected:
                 return False
             self._tenants[new.tenant_id] = new
+            return True
+
+    def put_tenant_change(self, change):
+        with self._staff_lock:
+            if change.change_id in self._tenant_changes:
+                raise IdentityError("IDN-085", "change_exists")
+            self._tenant_changes[change.change_id] = change
+
+    def get_tenant_change(self, change_id):
+        return self._tenant_changes.get(change_id)
+
+    def _cas_tenant_change(self, exp_tenant, new_tenant, exp_change, new_change):
+        with self._staff_lock:
+            if (self._tenants.get(new_tenant.tenant_id) != exp_tenant
+                    or self._tenant_changes.get(new_change.change_id) != exp_change):
+                return False
+            self._tenants[new_tenant.tenant_id] = new_tenant
+            self._tenant_changes[new_change.change_id] = new_change
             return True
 
     def insert_membership(self, membership):

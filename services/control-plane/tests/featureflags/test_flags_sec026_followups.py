@@ -33,7 +33,7 @@ def test_a_right_lost_during_the_last_answer_lifts_nothing(w, who, code, lost, s
     t = w.ticket(c, approve_binding(p))
     calls = during_the_last_question(w, lambda: {
         "role": lambda: w.roles.held.discard((who, "platform_admin")),
-        "sessions": lambda: w.idn.revoke_staff_sessions(who),
+        "sessions": lambda: w.repo.bump_staff_session(who),
         "account": lambda: staff_row(w, who, active=False)}[lost]())
     assert refusal(lambda: w.admin.approve(c, p.proposal_id, t)) == (code or second)
     assert len(calls) == 2 and stopped(w) and w.store.denials()[-1]["step_up_paid"] is True

@@ -237,7 +237,7 @@ class MfaService:
             if not self._io(repo.set_person_mfa, subject_id,
                             lambda: bool(self._active(realm, subject_id))):
                 raise IdentityError("IDN-010")
-            self._io(self.idn.end_person_sessions, subject_id)
+            self._io(self.idn._end_person_sessions, subject_id)
         else:
             # only these fields, on the current row: a concurrent revocation is kept
             if not self._io(repo.set_staff_mfa, subject_id,
@@ -246,7 +246,7 @@ class MfaService:
 
     def _end_sessions(self, realm: Realm, subject_id: str) -> None:
         if realm is Realm.CUSTOMER:
-            self._io(self.idn.end_person_sessions, subject_id)
+            self._io(self.idn._end_person_sessions, subject_id)
         elif not self._io(self.idn.repo.bump_staff_session, subject_id):
             raise IdentityError("IDN-010")
 

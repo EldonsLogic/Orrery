@@ -1,5 +1,5 @@
-"""SEC-026 (#651 follow-up): the last whole-row writers. Tenant suspension and
-tenant-wide MFA change only their own field on the current tenant row, and an
+"""SEC-026 (#651 follow-up): the last whole-row writers. The
+tenant-wide MFA change writes only its own field on the current tenant row, and an
 accepted invite inserts its membership only if none exists and its session
 version is above every version used before (ADR-0047 N2)."""
 
@@ -52,32 +52,12 @@ def test_tenant_mfa_change_keeps_a_concurrent_suspension(w):
     assert t.mfa_for_all is True
 
 
-def test_tenant_suspension_keeps_a_concurrent_mfa_change(w):
-    repo = racing(w)
-    repo.tenant_hook = lambda row: InMemoryRepository.put_tenant(
-        repo, replace(row, mfa_for_all=True))
-    w.idn.suspend_tenant("t-a")
-    t = repo.get_tenant("t-a")
-    assert t.status is TenantStatus.SUSPENDED
-    assert t.mfa_for_all is True
-
-
-def test_tenant_suspension_still_ends_every_session(w):
-    before = w.repo.get_membership("p-owner", "t-a").session_version
-    w.idn.suspend_tenant("t-a")
-    assert w.repo.get_membership("p-owner", "t-a").session_version == before + 1
-
-
 def test_tenant_mfa_change_for_a_missing_tenant_is_refused(w):
     owner = w.claims("p-owner")
     w.idn.step_up_redeemer = lambda *binding: None
     w.idn.caller_roles = lambda caller, tenant_id: w.resolver.roles[("t-a", "p-owner")]
     del w.repo._tenants["t-a"]
     assert code(lambda: w.idn.set_tenant_mfa_for_all(owner, "t-a", True)) == "IDN-011"
-
-
-def test_suspending_a_missing_tenant_is_refused(w):
-    assert code(lambda: w.idn.suspend_tenant("t-none")) == "IDN-011"
 
 
 def test_tenant_field_write_names_only_tenant_fields(w):
@@ -89,12 +69,10 @@ def test_tenant_field_write_gives_up_after_bounded_retries(w):
     repo = racing(w)
 
     def always(row):
-        InMemoryRepository.put_tenant(repo, replace(row, mfa_for_all=not row.mfa_for_all))
+        InMemoryRepository.put_tenant(repo, replace(row, suspension_seq=row.suspension_seq + 1))
         repo.tenant_hook = always
     repo.tenant_hook = always
-    assert code(lambda: w.idn.suspend_tenant("t-a")) == "IDN-075"
-    repo.tenant_hook = None
-    assert repo.get_tenant("t-a").status is TenantStatus.ACTIVE
+    assert code(lambda: repo.set_tenant_fields("t-a", mfa_for_all=True)) == "IDN-075"
 
 
 # -- invite acceptance: insert only if absent, above the high-water mark ---------
@@ -162,25 +140,7 @@ def test_insert_membership_refuses_an_existing_row_or_a_used_version(w):
 
 
 # -- review of #673: closed tenants, value types ---------------------------------
-@pytest.mark.parametrize("closed", [TenantStatus.DELETED, TenantStatus.EXPORTED])
-def test_suspending_a_closed_tenant_is_refused_and_leaves_it_closed(w, closed):
-    InMemoryRepository.put_tenant(w.repo, replace(w.repo.get_tenant("t-a"), status=closed))
-    assert code(lambda: w.idn.suspend_tenant("t-a")) == "IDN-011"
-    assert w.repo.get_tenant("t-a").status is closed
-
-
-@pytest.mark.parametrize("closed", [TenantStatus.DELETED, TenantStatus.EXPORTED])
-def test_a_tenant_closed_during_the_suspension_write_stays_closed(w, closed):
-    """Decided on the row read inside the retry loop: a close landing between the
-    first read and the write is seen on the retry and refused."""
-    repo = racing(w)
-    repo.tenant_hook = lambda row: InMemoryRepository.put_tenant(
-        repo, replace(row, status=closed))
-    assert code(lambda: w.idn.suspend_tenant("t-a")) == "IDN-011"
-    assert repo.get_tenant("t-a").status is closed
-
-
-@pytest.mark.parametrize("fields", [{"status": "suspended"}, {"status": "active"},
+@pytest.mark.parametrize("fields", [{"status": "suspended"}, {"status": TenantStatus.SUSPENDED},
                                     {"mfa_for_all": 1}, {"mfa_for_all": "yes"},
                                     {"mfa_for_all": None}])
 def test_tenant_field_write_refuses_a_wrong_value_type(w, fields):

@@ -29,7 +29,7 @@ def readmit(w, pid="p-clerk", addr="clerk@example.test"):
 # -- HIGH-1: a re-added member must not revive old sessions ---------------
 def test_readded_member_old_tokens_stay_dead(w):
     old = w.login("p-clerk", mfa=False)
-    w.idn.remove_membership("p-clerk", "t-a")
+    w.as_owner("remove_membership", "p-clerk")
     m = readmit(w)
     assert m.session_version > 1
     assert code(lambda: w.idn.verify_customer_token(old.access_token, "t-a")) == "IDN-009"
@@ -41,15 +41,15 @@ def test_readded_member_old_tokens_stay_dead(w):
 def test_readd_continues_after_bumps(w):
     old = w.login("p-clerk", mfa=False)
     for _ in range(3):
-        w.idn.revoke_sessions("p-clerk", "t-a", "logout")
-    w.idn.remove_membership("p-clerk", "t-a")
+        w.as_owner("revoke_sessions", "p-clerk", reason="logout")
+    w.as_owner("remove_membership", "p-clerk")
     assert readmit(w).session_version == 5
     assert code(lambda: w.idn.verify_customer_token(old.access_token, "t-a")) == "IDN-009"
 
 
 def test_remove_revokes_refresh_families(w):
     pair = w.login("p-clerk", mfa=False)
-    w.idn.remove_membership("p-clerk", "t-a")
+    w.as_owner("remove_membership", "p-clerk")
     rec = w.repo.get_refresh(secret_hash(pair.refresh_token))
     assert w.repo.is_family_revoked(rec.family_id)
 
@@ -125,7 +125,7 @@ def _approved(w):
 def test_check_access_after_staff_sessions_revoked(w):
     gid = _approved(w)
     staff = w.staff_claims()
-    w.idn.revoke_staff_sessions("s-1")
+    w.repo.bump_staff_session("s-1")
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-009"
     assert code(lambda: w.support.request(staff, "t-a", "x", SCOPE, 60)) == "IDN-009"
 
@@ -141,7 +141,7 @@ def test_check_access_after_staff_deactivated(w):
 def test_check_access_tenant_not_open(w):
     gid = _approved(w)
     staff = w.staff_claims()
-    w.idn.suspend_tenant("t-a")
+    w.suspend_tenant("t-a")
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-011"
     assert code(lambda: w.support.request(staff, "t-a", "x", SCOPE, 60)) == "IDN-011"
     w.repo.put_tenant(replace(w.repo.get_tenant("t-b"), status=TenantStatus.DELETED))

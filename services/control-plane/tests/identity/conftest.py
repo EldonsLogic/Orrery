@@ -1,5 +1,6 @@
 import secrets
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # services/control
 from identity import (AuditLog, Channel, IdentityService, InMemoryRepository,  # noqa: E402
                       InviteService, Membership, Person, Realm, RealmConfig, RoleInfo,
                       StaffIdentity, SupportGrantService, TenantState,
-                      TestOnlyHmacSha256Signer)
+                      TenantStatus, TestOnlyHmacSha256Signer)
+from identity.bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, SESSION_REVOKE,  # noqa: E402
+                               member_act_digest)
 from identity.mfa.stepup import StepUpGrant, ticket_hash  # noqa: E402
 from identity.service import (STAFF_APPROVE_ACTION, STAFF_REQUEST_ACTION,  # noqa: E402
                               staff_change_digest, staff_request_digest)
@@ -176,6 +179,20 @@ class World:
             digest = support_grant_digest((repo or self.repo).get_grant(grant_id))
         return self.mfa.svc.step_up_for(claims, self.mfa.code(self.factor[claims.subject]),
                                         action, grant_id, digest)
+
+    def suspend_tenant(self, tenant_id="t-a"):
+        """Set-up only: the state an approved suspension leaves (the flow: `test_sec026_tenant_suspension.py`)."""
+        self.repo.put_tenant(replace(self.repo.get_tenant(tenant_id), status=TenantStatus.SUSPENDED))
+        for m in self.repo.memberships_for_tenant(tenant_id):
+            self.repo.bump_membership_session(m.person_id, tenant_id)
+
+    def as_owner(self, act, person_id, tenant_id="t-a", reason=""):
+        """One of `revoke_sessions`, `suspend_membership`, `remove_membership` by the owner, with a ticket."""
+        action = {"revoke_sessions": SESSION_REVOKE, "suspend_membership": MEMBER_SUSPEND,
+                  "remove_membership": MEMBER_REMOVE}[act]
+        c = self.claims("p-owner", tenant_id)
+        t = self.put_ticket(c, action, person_id, member_act_digest(action, tenant_id, person_id, reason))
+        getattr(self.idn, act)(c, person_id, tenant_id, *((reason,) if reason else ()), t)
 
     def staff_claims(self, sid="s-1"):
         token = self.idn.issue_staff_token(sid, mfa_satisfied=True, auth_time=self.clock())

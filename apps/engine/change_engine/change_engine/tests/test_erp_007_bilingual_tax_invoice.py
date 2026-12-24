@@ -1076,7 +1076,7 @@ def _card(**fields) -> SimpleNamespace:
     """An engine record: attributes, ``get`` and the field levels a user may read (level 0)."""
     card = SimpleNamespace(**fields)
     card.get = lambda key, default=None: getattr(card, key, default)
-    card.get_permlevel_access = lambda ptype: [0]
+    card.get_permlevel_access = lambda ptype: [0] if ptype == "read" else [0, 1]  # only read levels count
     return card
 
 
@@ -1275,6 +1275,34 @@ class TestInvoiceRecordsReadWithTheUsersRights(unittest.TestCase):
         self.assertEqual(self._sha_of_print(invoice, engine), self._PINS["ksa"])
         engine, invoice = self._engine(user="Administrator", levels={"Company": {"tax_id": 1}})
         self.assertEqual(self._sha_of_print(invoice, engine), self._PINS["ksa"])
+
+    def test_a_person_who_holds_the_level_prints_and_a_hidden_zero_is_refused(self):
+        """#965 review, point 3: a level the person may read hides nothing; 0 is a value, not a blank."""
+        engine, invoice = self._engine(levels={"Company": {"tax_id": 1}})
+        engine.records[("Company", "Al-Noor Trading Est")].get_permlevel_access = (
+            lambda ptype: [0, 1] if ptype == "read" else [0])
+        self.assertEqual(self._sha_of_print(invoice, engine), self._PINS["ksa"])
+        engine, invoice = self._engine(levels={"Sales Invoice Item": {"rate": 1}})
+        invoice.items[0].rate = 0
+        self._refused("invoice_field_not_readable", engine, invoice)
+
+    def test_a_lost_or_busy_database_is_raised_again_never_a_refusal(self):
+        """ERP-025 slice 8b, review M2: a retry can clear it, so it is no final answer."""
+        lost = type("OperationalError", (Exception,), {})
+
+        def gone(*args, **kwargs):
+            raise lost(2013, "Lost connection")
+
+        for target in ("has_permission", "get_meta", "get_doc"):
+            with self.subTest(target=target):
+                engine, invoice = self._engine()
+                engine.db.OperationalError = lost
+                if target == "get_doc":
+                    engine.get_doc = gone
+                else:
+                    setattr(engine, target, gone)
+                with self.assertRaises(lost):
+                    render_frappe_sales_invoice_html(invoice, frappe_module=engine)
 
     def test_an_engine_error_while_checking_is_a_refusal(self):
         engine, invoice = self._engine()

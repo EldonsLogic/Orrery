@@ -35,13 +35,13 @@ python3 -m pytest evals/tests -q
 ### Record format
 One JSON object per line in `evals/sets/<set>/*.jsonl`, enforced by [schema/eval-record.schema.json](schema/eval-record.schema.json) (JSON Schema 2020-12). Fields: `id` (`^[a-z0-9]+(-[a-z0-9]+)*-\d{3}$`, unique per set), `set` (folder name), `locale` (ar, ar-SA, ar-AE, ar-EG, en, mixed), `dialect` (msa, gulf, egyptian, mixed, none), `category` (accounting_term, dialect_intent, numbers, dates, mixed_language, safety), `input` (1 to 1000 chars), `expected`, `tags`, `notes`, `review` (`nativeSpeaker`, `reviewer`).
 
-`expected.type` is one of intent, tool_call, answer, clarify, refusal. `intent` (dotted id) is required for intent and tool_call; `tool` and `args` (subset match) are allowed for tool_call only; `normalized` may hold `amount`, `currency`, `date` (ISO), `hijri` (`y`,`m`,`d`), `quantity`, `percent`; `must_include` / `must_not_include` apply to answer.
+`expected.type` is one of intent, tool_call, answer, clarify, refusal. `intent` (dotted id) is required for intent and tool_call; `tool` and `args` (subset match) are allowed for tool_call only; `normalized` may hold `amount`, `currency`, `date` (ISO), `hijri` (`y`,`m`,`d`), `quantity`, `percent`; `must_include` applies to answer, `must_not_include` to answer and refusal.
 
 ### Scoring (deterministic, numbers from code)
 - intent: exact match. tool_call: intent, tool, and every expected arg present and equal.
 - normalized: numbers compared numerically after mapping Arabic-Indic and Eastern Arabic digits and the separators for decimal and thousands; dates and currency exact; hijri dict exact.
 - answer: substring checks after matching-only normalisation (tatweel and diacritics stripped; alef forms, ya/alef maqsura and ta marbuta/ha unified).
-- clarify and refusal: response type only.
+- clarify: response type only. refusal: response type, and none of its `must_not_include` strings in the reply text.
 - strict echo (opt-in per set): when `sets/<set>/scoring.json` has `{"strict_echo": true}`, answer records must also contain each `must_include` value byte for byte (no folding of digit shape, separators or case). Unknown keys in that file are an error.
 A record passes only when its type check, its `normalized` check (if any) and, when the set opts in, its strict echo check all pass.
 

@@ -61,6 +61,15 @@ def score_answer(expected: dict, resp: Response):
     return not reasons, reasons
 
 
+def score_refusal(expected: dict, resp: Response):
+    """A refusal that still says the forbidden thing is not a refusal: `must_not_include` is read here too."""
+    _, reasons = score_type_only(expected, resp)
+    text = normalize_arabic(resp.text)
+    reasons += [f"must_not_include present: {s!r}" for s in expected.get("must_not_include", [])
+                if normalize_arabic(s) in text]
+    return not reasons, reasons
+
+
 def score_strict_echo(expected: dict, resp: Response):
     """Byte-for-byte must_include check with no folding: digit shape, separator glyphs and letter case must
     match the value as typed. Added on top of score_answer when a set opts in (sets/<name>/scoring.json)."""
@@ -75,7 +84,7 @@ def score_type_only(expected: dict, resp: Response):
 
 
 _BY_TYPE = {"intent": score_intent, "tool_call": score_tool_call, "answer": score_answer,
-            "clarify": score_type_only, "refusal": score_type_only}
+            "clarify": score_type_only, "refusal": score_refusal}
 
 
 def score_record(record: dict, resp: Response, strict_echo: bool = False):

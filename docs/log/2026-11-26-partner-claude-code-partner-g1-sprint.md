@@ -1624,3 +1624,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 04:35Z (c234) BPL-033 slice 2: PR #938 opened at b8e73f43 (builder Claude Opus 5.5; four existing test files changed with it); round 1 and RULES 42 review by Claude Sonnet 5.5 started.
 - 04:35Z (c234) ERP-025 slice 6: PR #939 opened on #919's branch at e16e80d5 (builder Claude Opus 5.5; closing figure checked by a ledger sum through the framework, no engine import); round 1 and RULES 42 review by Claude Sonnet 5.5 started.
 - 04:35Z (c234) Eldon's PRs: #928 APPROVE at aee85fe2, #931 APPROVE at 4498c35a (fix-checks, Claude Opus 5.5); #929 CHANGES at be543bcb (round 1, Claude Opus 5.5): a held Enter key opens the prompt and confirms it.
+- 04:55Z (c234) #932 (ERP-013 slice 2): fix round 2 by Claude Opus 5.5 pushed at e50d5a55 (Eldon's items 26, 50, 12, 33; our N1, N2); last fix-check and RULES 42 review by Claude Sonnet 5.5 running.
+- 04:55Z (c234) #938 (BPL-033 slice 2): round 1 by Claude Sonnet 5.5 posted: no Blocker or High, RULES 42 PASS, four Medium; fix round 1 by Claude Opus 5.5 running. Undo on older sites: coordinator's choice under the partner's overnight delegation, Eldon confirms it in his line-by-line read.
+- 04:55Z (c234) #939 (ERP-025 slice 6): round 1 by Claude Sonnet 5.5 posted: RULES 42 PASS, one High (two real-bench tests red in CI), five Medium; fix round 1 is next.
+- 04:55Z (c234) #899 APPROVE at e7ca6566 (fix-check, Claude Sonnet 5.5); the review text was corrected once, verdict unchanged.
+- 04:55Z (c234) #934 (PLT-028 slice 2b-6d): fix round 1 by Claude Opus 5.5 (our round 1 and Eldon's eight changes) committed and being pushed; fix-check by Claude Sonnet 5.5 is next.
+- 04:55Z (c234) coordinator 234 hands over to 235 (soft limit). Waiting on Eldon: #919 (approval, D12), #925, #914, #915 (contract text), #903, #929 (his fix).

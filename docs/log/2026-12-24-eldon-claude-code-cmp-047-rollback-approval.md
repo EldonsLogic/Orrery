@@ -44,3 +44,13 @@ Unknown.
 - For the founders: Q-947 (approve a running roll-back again) and Q-948 (emergency roll-back without a schedule).
 - CMP-054: the real `StepUpVerifier` must provide `spent_on`, the real `PinStore` `approval_used` and `schedule_move`; an alert on `PU-013`, as for `PU-030` and `PU-031`.
 - CMP-047 stays `doing`: live checks for overrides, `compatibilityRange` and `migrationRequired`; the answer or cancel for a forward request id and its race; the tenant-side `country_pack.pin_changed` event; initial and repo pins.
+
+## Review round 2 (partner's review of 8005efd2d: approved, one Medium, two Lows)
+Done by one worker (Claude Opus 5.6), tests first, no sub-agents. These three points and nothing else.
+- M1: the CMP-054 row and the `rollback_pin` docstring name Q-947 and Q-948 as preconditions, with the duties for `spent_on`, `approval_used` and `schedule_move`. Both questions stay open.
+- L1: `test_pinstore_contract.py` (new) writes to a `PinStore` directly, twice with one approval and a correct `rowSeq`; CMP-054 adds its real store to the list in that file.
+- L2: the forward-move record also holds the content, the pin's new `pinSeq` and the one it replaced; a roll-back needs the tenant to stand on that pin, else `approval_not_bound`. A roll-back writes a new pin, so it stores which move the tenant stands on again. Without that, an earlier schedule could not be rolled back after a later one was, and its market would be held.
+- Records from before the field: none exist (no real `PinStore`); one would be refused `approval_not_bound`, with a test.
+- Read for L2: a retry replays before the record is read; the record, the pin and the use are one write, so a crash leaves all or none; a hold changes no pin; a roll-back that ended `current` or superseded no longer lets the approval undo a later move.
+- Files: `pinregistry.py`, `ports.py`, `README.md`, `packpublish/workflow.py` (docstring), `docs/PLAN.md` (CMP-054), `test_rollback_moved_pin.py` (new), `test_pinstore_contract.py` (new), two existing test files (the record's new fields).
+- Checks: 8 new tests; 6 failed on the code of 8005efd2d, the other 2 hold rules that worked (the store's refusal, schedules rolled back one after the other). 7 rule removals, one at a time: each fails at least one test. `packupgrade` 311 passed, `packpublish` 49 passed. The full suites run on GitHub.

@@ -301,7 +301,8 @@ def test_the_record_is_written_with_the_pin_or_not_at_all():
     assert r.store.schedule_moves == {}
     r.store.fail_commit, r.store.lose_answer = False, True  # the write lands, its answer is lost
     assert r.up("req:up-1")["status"] == "moved"
-    assert list(r.store.schedule_moves.values()) == [{"fromVersion": "0.2.0", "toVersion": "0.3.0"}]
+    assert list(r.store.schedule_moves.values()) == [{"fromVersion": "0.2.0", "toVersion": "0.3.0",
+                                                      "contentDigest": D3, "pinSeq": 2, "fromSeq": 1}]
     assert r.up("req:up-2", expected="0.3.0")["status"] == "current" and len(r.store.schedule_moves) == 1
 
 

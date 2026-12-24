@@ -52,7 +52,10 @@ class Reg:
     def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK):
         """With the approval stored for SCHED and the registry's own record, as if that schedule had moved the tenant
         from `to` to `expected`."""
-        self.store.schedule_moves[schedule_move_key(SCHED, tenant, "SA")] = {"fromVersion": to, "toVersion": expected}
+        pin = self.store.pins[(tenant, "SA")]
+        self.store.schedule_moves[schedule_move_key(SCHED, tenant, "SA")] = {
+            "fromVersion": to, "toVersion": expected, "contentDigest": pin["contentDigest"], "pinSeq": pin["pinSeq"],
+            "fromSeq": 1}
         statement = action_statement("rollback", SCHED, "req:rb-given", reasonRef="reason:rb-01", approvalRef="appr:rb-01")
         self.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
         assert self.stepups.consume("stepup:rb-01", FDR, statement)

@@ -42,7 +42,8 @@ class FakeDB:
     """commit and rollback in the order of the pinned database.py:1188-1216."""
 
     def __init__(self):
-        self.log, self.answers = [], {}
+        self.log, self.answers = [], {"FROM `ce_import_meta`": [{"name": "schema", "value": "1"},
+                                                                {"name": "key_rules", "value": "1"}]}
         self.before_commit, self.after_commit = Callbacks(), Callbacks()
         self.before_rollback, self.after_rollback = Callbacks(), Callbacks()
         self.transaction_writes, self.auto_commit_on_many_writes = 0, False
@@ -95,7 +96,8 @@ class DuplicateEntryError_(Exception):
 
 
 def fake_frappe(user="owner@example.invalid"):
-    return SimpleNamespace(db=FakeDB(), flags={}, local=SimpleNamespace(message_log=[]), conf={"tenant_id": "t_erp013a"},
+    return SimpleNamespace(db=FakeDB(), flags={}, local=SimpleNamespace(message_log=[], conf={}),
+                           conf={"tenant_id": "t_erp013a"},
                            session=SimpleNamespace(user=user), PermissionError=PermissionError_,
                            DuplicateEntryError=DuplicateEntryError_)
 
@@ -107,7 +109,9 @@ SESSION = {"user_id": "owner@example.invalid", "human": True, "tenant_id": "t_er
 @pytest.fixture
 def backend(monkeypatch):
     monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")
-    return FrappeImportBackend(lambda: dict(SESSION), bench_evidence=True, frappe_module=fake_frappe())
+    made = FrappeImportBackend(lambda: dict(SESSION), bench_evidence=True, frappe_module=fake_frappe())
+    made.frappe.db.log.clear()  # the store version read at construction (B2 item 8)
+    return made
 
 
 # -- item 6: switched off -------------------------------------------------------------------------------
@@ -264,7 +268,7 @@ def test_an_engine_refusal_names_list_and_row_never_engine_text(backend, error, 
     with pytest.raises(ImportFailure) as exc:
         backend._engine_call(where, call)
     shown = exc.value.to_dict()
-    assert shown["code"] == code and shown["where"] == where
+    assert shown["code"] == code and shown["where"] == {**where, "not_named": ["field"]}  # B2 item 3
     assert "tab" not in str(shown) and "Synthetic buyer" not in str(shown)
 
 
@@ -272,7 +276,7 @@ def test_an_engine_refusal_names_list_and_row_never_engine_text(backend, error, 
                                           ("Supplier", "supplier_name")])
 def test_a_site_wide_master_the_importer_did_not_make_for_this_company_is_refused(backend, entity, field):
     backend.frappe.db.exists = lambda doctype, filters: doctype == entity and filters == {field: "Delta"}
-    backend._master_values = lambda *a: {}
+    backend._master_values = lambda *a, **k: {}
     with pytest.raises(ImportFailure) as exc:
         backend._write_master("t_erp013a", "Co", entity, "k", {field: "Delta"}, {"list": entity, "rows": [1]})
     assert exc.value.code == "IMP-DUPLICATE" and exc.value.where == {"list": entity, "rows": [1], "field": field}
@@ -463,10 +467,10 @@ def test_an_opening_posted_in_the_engine_by_hand_holds_the_company(backend):
     db.answers["is_opening='Yes'"] = [{"x": 1}]
     with pytest.raises(ImportFailure) as exc:
         backend.claim_opening("t_erp013a", "Co", "b1")
-    assert exc.value.code == "IMP-OPENING-CONFLICT"
+    assert exc.value.code == "IMP-OPENING-MANUAL"  # B2 item 6: its own plain reason
     with pytest.raises(ImportFailure) as exc:
         backend.stage_part("t_erp013a", "Co", "b1", {}, 1, 2, "d" * 64, {}, user_id="u")
-    assert exc.value.code == "IMP-OPENING-CONFLICT"
+    assert exc.value.code == "IMP-OPENING-MANUAL"
     del db.answers["is_opening='Yes'"]
     backend.claim_opening("t_erp013a", "Co", "b1")
     assert any(q.startswith("INSERT INTO `ce_import_openings`") for q in db.log)
@@ -545,8 +549,36 @@ class PostingDB(FakeDB):
         super().__init__()
         self.gl, self.queued = [], {"Repost Item Valuation": set(), "Submission Queue": set()}
         self.warehouse_account = "1300 - Stock"
+        self.ple, self.item_reposts = [], []  # B2: payment ledger rows; item-and-warehouse repost rows
+        self.sle = []  # #967 M3: stock ledger rows of submitted stock reconciliations
 
     def sql(self, query, values=(), as_dict=False):
+        if "FROM `tabPayment Ledger Entry`" in query:
+            self.log.append("PLE READ")
+            rest = list(values)
+            company = rest.pop(0) if "company=%s" in query else None  # filters the query leaves out are not applied
+            live_only = "delinked=0" in query
+            pairs = {(rest[i], rest[i + 1]) for i in range(0, len(rest), 2)}
+            net = {}
+            for row in self.ple:
+                if (company in (None, row["company"]) and not (live_only and row["delinked"])
+                        and (row["voucher_type"], row["voucher_no"]) in pairs):
+                    key = (row["voucher_type"], row["voucher_no"], row["party_type"], row["party"], row["account"])
+                    net[key] = net.get(key, Decimal(0)) + row["amount"]
+            return [dict(zip(("voucher_type", "voucher_no", "party_type", "party", "account"), k), net=str(n))
+                    for k, n in net.items()]
+        if "`tabRepost Item Valuation` riv" in query:
+            return [dict(item_code=i, warehouse=w) for i, w, status in self.item_reposts
+                    if f"'{status}'" in query]  # the statuses the query names
+        if "FROM `tabStock Ledger Entry`" in query:
+            self.log.append("SLE READ")
+            rest = list(values)  # filters the query leaves out are not applied
+            company = rest.pop(0) if "company=%s" in query else None
+            pair = tuple(rest[:2]) if "voucher_type=%s AND voucher_no=%s" in query else None
+            return [{"item_code": r["item_code"], "warehouse": r["warehouse"], "qty": str(r["qty"]),
+                     "value": str(r["value"]), "difference": str(r["difference"])} for r in self.sle
+                    if company in (None, r["company"]) and pair in (None, (r["voucher_type"], r["voucher_no"]))
+                    and not ("is_cancelled=0" in query and r["is_cancelled"])]
         if "FROM `tabGL Entry`" in query and "voucher_no" in query:
             self.log.append("GL READ")
             values = list(values)
@@ -584,6 +616,8 @@ class Doc(SimpleNamespace):
 
     def _submit(self):
         engine = self.engine
+        if self.doctype in engine.fail_submit:
+            raise ValueError("Row 3: engine text tabJournal Entry Account")
         engine.submitted.append(self.doctype)
         def book(account, debit, credit):
             engine.db.gl.append({"company": self.company, "voucher_type": self.doctype, "voucher_no": self.name,
@@ -595,10 +629,21 @@ class Doc(SimpleNamespace):
                 book(self.debit_to, amount, 0), book(item["income_account"], 0, amount)
             else:
                 book(self.credit_to, 0, amount), book(item["expense_account"], amount, 0)
+            sales = self.doctype == "Sales Invoice"
+            party = engine.ple_party.get(self.doctype) or (self.customer if sales else self.supplier)
+            engine.db.ple.append(engine.ple_edit({
+                "company": self.company, "voucher_type": self.doctype, "voucher_no": self.name,
+                "party_type": "Customer" if sales else "Supplier", "party": party,
+                "account": self.debit_to if sales else self.credit_to, "delinked": 0,
+                "amount": amount + engine.ple_skew.get(self.doctype, Decimal(0))}))
         elif self.doctype == "Stock Reconciliation":
             for item in self.items:
                 value = (Decimal(item["qty"]) * Decimal(item["valuation_rate"])).quantize(Decimal("0.01"))
                 book(engine.db.warehouse_account, value, 0), book(self.expense_account, 0, value)
+                engine.db.sle.extend(engine.sle_edit([{
+                    "company": self.company, "voucher_type": self.doctype, "voucher_no": self.name,
+                    "item_code": item["item_code"], "warehouse": item["warehouse"], "is_cancelled": 0,
+                    "qty": Decimal(item["qty"]), "value": value, "difference": value}]))
         else:
             for line in self.accounts:
                 book(line["account"], line["debit_in_account_currency"], line["credit_in_account_currency"])
@@ -620,6 +665,8 @@ def posting_engine(qty_places=3):
     f = fake_frappe()
     f.db = PostingDB()
     f.submitted, f.skew, f.queue_after_submit, f.made = [], {}, [], []
+    f.ple_skew, f.ple_party, f.ple_edit, f.fail_submit = {}, {}, (lambda row: row), set()
+    f.sle_edit = lambda rows: rows  # #967 M3: change, add or drop the stock ledger rows a submit makes
 
     def get_doc(values):
         doc = Doc(engine=f, **values)
@@ -636,6 +683,7 @@ def posting_engine(qty_places=3):
 def posting_backend(monkeypatch, f):
     monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")
     backend = FrappeImportBackend(lambda: dict(SESSION), bench_evidence=True, frappe_module=f)
+    f.db.log.clear()
     names = {"Account": {"1100": "1100 - Debtors", "2100": "2100 - Creditors", "1300": "1300 - Stock",
                          "3000": "3000 - Equity"},
              "Customer": {"C1": "Buyer One"}, "Supplier": {"S1": "Vendor"}, "Warehouse": {"Main": "Main - Co"},
@@ -677,7 +725,9 @@ def test_a_ledger_one_cent_off_the_approved_balance_is_refused_and_rolled_back(m
     with pytest.raises(ImportFailure) as exc:
         with backend.transaction():
             live_post.post_opening(backend, OPENING, pending())
-    assert (exc.value.code, exc.value.where) == ("IMP-RECONCILE", {"list": "TrialBalance"})
+    # B2 item 3: the approved row of the account that differs (the temporary account has none)
+    assert (exc.value.code, exc.value.where) == ("IMP-RECONCILE", {"list": "TrialBalance", "rows": [1],
+                                                                   "not_named": ["field"]})
     assert "COMMIT" not in f.db.log and f.db.log[-1] == "ROLLBACK"
 
 

@@ -223,9 +223,11 @@ class GuardRunsInCi(unittest.TestCase):
         self.text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
 
     def test_every_checked_document_starts_the_workflow(self):
-        """In a paths list the last matching pattern wins, so each document must follow the exclusions."""
+        """Every pull request starts it. On main, the last matching pattern of a paths list wins, so each document must
+        follow the exclusions."""
+        self.assertRegex(self.text, r"(?m)^  pull_request:\n  push:\n", "pull_request has no filter (INF-006)")
         blocks = re.findall(r"^    paths:\n((?:      .*\n)+)", self.text, re.M)
-        self.assertEqual(len(blocks), 2, "pull_request and push")
+        self.assertEqual(len(blocks), 1, "push only")
         for block in blocks:
             patterns = re.findall(r'^      - "(.+)"$', block, re.M)
             self.assertEqual(patterns[0], "**")  # the manifest: nothing below excludes infra/

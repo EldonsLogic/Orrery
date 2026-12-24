@@ -439,7 +439,8 @@ class SimulatedFrappeDB:
     def _site(self) -> SimulatedSiteDB:
         return self._rt.current_site_db()
 
-    def table_exists(self, doctype: str) -> bool:
+    def table_exists(self, doctype: str, cached: bool = True) -> bool:
+        # `cached`: the engine reads past its table cache when False; one session here, no cache to skip
         tbl = doctype if doctype.startswith("tab") else f"tab{doctype}"
         return tbl in self._site.table_columns
 
@@ -460,8 +461,9 @@ class SimulatedFrappeDB:
             return None
         return name_or_filters if name_or_filters in rows else None
 
-    def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False) -> Any:
-        site = self._site
+    def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False,
+                  for_update: bool = False) -> Any:
+        site = self._site  # `for_update`: the engine's locking read; one session here, nothing to lock
         if doctype in site.singles:
             rec = site.singles[doctype]
             if isinstance(fieldname, list):
@@ -642,6 +644,12 @@ class SimulatedFrappeDB:
                     if "UPDATED_AT = NOW(6)" in q_upper:
                         tbl[dep_id]["updated_at"] = site.now()
                 return ()
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON") and "FIELDNAME = %S" not in q_upper:
+                # BPL-033 slice 4: the rows `_report_ours` reads (a site and a type)
+                *site_ids, dt = p
+                cols = ("deployment_id", "status", "outcome_json", "site_id")
+                return [tuple(r.get(c) for c in cols) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("doctype") == dt]
             if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON"):
                 # BPL-033 fix round 2: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
                 *site_ids, dt, fn = p

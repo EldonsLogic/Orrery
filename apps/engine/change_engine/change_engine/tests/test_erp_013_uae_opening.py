@@ -6,7 +6,8 @@ two CMP-046 hooks registered in hooks.py on Sales Invoice (validate on insert an
 before_submit, before the ledger is booked); the record-event hooks are left out. Synthetic data only.
 
 On a UAE company CMP-046 refuses the importer's opening invoices (fail closed): the importer fills none of the
-facts, and the rule for opening invoices is a later slice. The caller sees only IMP-WRITE with list and row.
+facts, and the rule for opening invoices is a later slice. The caller sees only IMP-WRITE with list and row
+(and, since slice B2 item 3, that the field is not named).
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import pytest
 
 from change_engine import hooks
 from change_engine.importer import ImportFailure
+from change_engine.importer import live_schema
 from change_engine.patches import cmp_046_uae_invoice_facts as patch_module
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS
@@ -99,10 +101,15 @@ def test_after_install_runs_the_uae_invoice_facts_and_the_importer_tables_in_tha
     assert steps.index("create_custom_fields") < steps.index("updatedb") < steps.index("ddl")
     assert log[steps.index("create_custom_fields")][1] == facts.INSTALLED_FIELDS
     made = {entry[1] for entry in log if entry[0] == "ddl"}
-    assert made == {f"ce_import_{name}" for name in ("lock", "records", "batches", "openings", "master_changes",
+    assert made == {f"ce_import_{name}" for name in ("lock", "meta", "records", "batches", "openings", "master_changes",
                                                      "distinct_confirmations", "claims", "claim_parts",
                                                      "claim_withdrawals", "failures")}
-    assert log[-1] == ("commit",) and "INSERT IGNORE INTO `ce_import_lock`" in log[-2][1]
+    assert log[-1] == ("commit",)
+    sqls = [entry[1] for entry in log if entry[0] == "sql"]
+    assert "INSERT IGNORE INTO `ce_import_lock`" in sqls[0]
+    # Slice B2: an empty store is stamped with its versions after the lock row, before the commit.
+    stamps = [q for q in sqls if q.startswith("INSERT INTO `ce_import_meta`")]
+    assert len(stamps) == len(live_schema.STORE_VERSIONS) and sqls[-len(stamps):] == stamps
 
 
 # -- an opening invoice on a site where CMP-046 is installed --------------------------------------------
@@ -182,7 +189,7 @@ def test_a_uae_companys_opening_invoice_is_refused_with_cmp_046s_reasons_and_the
     with pytest.raises(ImportFailure) as exc:
         _apply(backend)
     # The importer's answer: list and row, never the engine's words.
-    assert (exc.value.code, exc.value.where) == ("IMP-WRITE", {"list": "AR", "rows": [1]})
+    assert (exc.value.code, exc.value.where) == ("IMP-WRITE", {"list": "AR", "rows": [1], "not_named": ["field"]})
     assert _label("uae_supply_date_missing") not in str(exc.value.to_dict())
     # CMP-046's own refusal, in the catalogue's words: the facts the importer does not give.
     assert len(f.thrown) == 1

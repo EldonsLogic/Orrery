@@ -52,7 +52,7 @@ VALUATION_LAYERS = (
 )
 # BPL-046: only the bench class (the module's offline tests are not part of this phase), and all of its tests.
 BPL027_LIVE_CLASS = "change_engine.tests.test_bpl_027_fixture_real_adapter.TestBpl027FixtureRealAdapter"
-BPL027_MINIMUM_TESTS = 11
+BPL027_MINIMUM_TESTS = 19
 # ERP-046 slice 2: the engine adapter's fail-closed component-level refusal (contract 4.4, ADP-C-074 to ADP-C-076) on the
 # real engine. The case is a script run inside the engine container (like the index sync), on the CE-SEC-005 site.
 ERP046_MINIMUM_TESTS = 6

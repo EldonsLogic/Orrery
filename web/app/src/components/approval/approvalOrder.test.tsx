@@ -133,6 +133,13 @@ describe('the whole plan stays on the page', () => {
     expect(folds()[0]!.textContent).toContain('own_branch');
     expect(folds()[0]!.textContent).toContain('Supplier');
   });
+  it('shows who approves first above who approves next, whatever the order of the list', () => {
+    const [first, next] = [{ ...rule.steps[0]!, order: 1, approverRole: 'manager' }, { ...rule.steps[0]!, order: 2 }];
+    mount(withSections({ items: [...items.slice(0, 3), item('role', 'manager', 'Sales manager', role), item('approval', 'big', 'Large orders', { ...rule, steps: [next, first] })] }));
+    const text = folds().find((d) => d.querySelector('summary')!.textContent === 'Large orders')!.textContent!;
+    expect(text).toContain('Sales manager');
+    expect(text.indexOf('Sales manager')).toBeLessThan(text.indexOf('Owner'));
+  });
   it('opens every fold when the owner picks Approve, so all of it is shown while the three ticks are given', async () => {
     mount(plan);
     await click(button(T.decision.reject));
@@ -223,6 +230,28 @@ describe('an approved plan', () => {
     expect(button(T.decision.reject).disabled).toBe(false);
     expect(host.textContent).toContain(T.step_up_notice);
   });
+  it.each(LOCALES)('a second owner who may still reject it can, also where the page has a way on (%s)', async (l) => {
+    const m = messages[l].ownerApproval;
+    const port = fakePort();
+    mount({ ...approvedPlan, blockers: [], decisions: plan.decisions.map((d) => ({ ...d, allowed: d.key !== 'approve' })) }, l, { port, approved: <h2>Next</h2> });
+    expect(host.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+    await click(button(m.decision.reject));
+    const reason = host.querySelector('select')!;
+    await act(async () => {
+      reason.value = reason.options[1]!.value;
+      reason.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click(button(m.ui.submit.replace('{decision}', m.decision.reject)));
+    expect(port.calls.map((c) => c.decision)).toEqual(['reject']);
+    expect(host.querySelector('h1')!.textContent).toBe(m.after.rejected);
+  });
+  it.each(LOCALES)('says why it cannot go live, once and above the way on (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    mount({ ...approvedPlan, buildBlock: { code: 'BS-018', items: ['vat:vat.sa'] } }, l, { approved: <h2>Next</h2> });
+    expect(host.textContent!.split(m.buildBlock.title)).toHaveLength(2);
+    const next = [...host.querySelectorAll('h2')].find((h) => h.textContent === 'Next')!;
+    expect(before([...host.querySelectorAll('[role="status"]')].find((e) => e.textContent!.includes(m.buildBlock.title))!, next)).toBe(true);
+  });
 });
 
 describe('what the owner knows before Send', () => {
@@ -231,9 +260,11 @@ describe('what the owner knows before Send', () => {
   it.each(LOCALES)('the price summary names what has no price yet, and how long the price is valid (%s)', (l) => {
     const m = messages[l].ownerApproval.ui;
     const cost = plan.sections.find((s) => s.id === 'cost') as CostSection;
-    const none = { ...cost, lines: { recurring: [], one_off: [] }, unpriced: [{ requirement: 'core.crm' }, { requirement: 'core.fleet' }] };
+    const none = { ...cost, lines: { recurring: [], one_off: [] }, unpriced: [{ requirement: 'component:core.customer' }, { requirement: 'payroll:payroll.sa' }] };
     mount({ ...plan, sections: plan.sections.map((s) => (s.id === 'cost' ? none : s)) }, l);
-    for (const ref of ['core.crm', 'core.fleet']) expect(plain(glance())).toContain(m.unpricedItem.replace('{ref}', ref));
+    const kinds = messages[l].ownerApproval.gap.kind;
+    for (const name of [`${kinds.component}: ${messages[l].ownerApproval.module.core.customer}`, kinds.payroll]) expect(plain(glance())).toContain(m.unpricedItem.replace('{ref}', name));
+    expect(host.textContent).not.toMatch(/core\.customer|payroll\.sa/);
     const until = new Intl.DateTimeFormat(l, { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' }).format(new Date(cost.validUntil));
     expect(glance()).toContain(`${m.validUntil}: ${until}`);
   });
@@ -257,24 +288,64 @@ describe('what the owner knows before Send', () => {
     expect(glance()).toContain(m.glance.assumedMeans);
     const needs = plain(glance()).split(m.glance.needs.split('{items}')[0]!)[1]!;
     expect(needs).toContain(m.gap.short.platform.approvals);
-    expect(needs).toContain('platform.other'); // no words for it: still named
+    expect(needs).toContain(m.gap.kind.platform); // no words for it: still counted, by its kind
+    expect(needs).not.toContain('platform.');
     expect(needs).not.toContain(m.gap.short.platform.roles); // partly covered does not keep the plan back
     act(() => root?.unmount());
     host.remove();
     const legal = { ...row('vat.return', 'partial'), kindKey: 'oa.gap.kind.vat' };
     mount(withSections({ gaps: { ...gaps, items: [...gaps.items, legal] } }), l, { origins });
-    expect(plain(glance())).toContain('vat.return'); // a legal part does, even when partly covered
+    expect(plain(glance())).toContain(m.gap.kind.vat); // a legal part does, even when partly covered
   });
   it('counts what does not fit in the sentence on what is missing, and leaves the sentences out where nothing is', () => {
     const items = Array.from({ length: 7 }, (_, i) => ({ kindKey: 'oa.gap.kind.report', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref: `r${i}` }));
     mount(withSections({ gaps: { blocksProductionKey: 'oa.gaps.blocks_production', items, moreItems: 2 } }), 'en', { origins: { canCorrect: false, rows: origins.rows.slice(0, 1) } });
-    expect(plain(glance())).toContain('Report: r3, and 5 more.');
+    expect(plain(glance())).toContain('Report, Report, Report, Report, and 5 more.');
     expect(glance()).not.toContain(T.glance.assumedMeans);
     expect(glance()).not.toContain(messages.en.planOrigins.correct);
     act(() => root?.unmount());
     host.remove();
     mount(withSections({ gaps: { blocksProductionKey: null } }));
-    expect(glance()).not.toContain('our library');
+    expect(glance()).not.toContain(T.glance.needs.split('{items}')[0]!);
+  });
+
+  // Every ref the gap report can carry (services/discovery/gap_analysis/analyse.py), as owner_approval sends it on.
+  const SENT: ReadonlyArray<readonly [kind: string, ref: string]> = [
+    ...['zatca_phase1', 'zatca_phase2', 'uae_e_invoicing', 'eg_e_invoice', 'unknown'].map((mode) => ['compliance', `einvoicing.${mode}`] as const),
+    ...['vat', 'payroll', 'wps'].flatMap((k) => ['sa', 'ae', 'eg', 'qa', 'unmapped'].map((c) => [k, `${k}.${c}`] as const)),
+    ['platform', 'platform.roles'], ['platform', 'platform.approvals'],
+    ['integration', 'integration.bank_feed'], ['integration', 'integration.my-app'], ['integration', 'integration.unmapped.0'],
+    ['component', 'core.crm'], ['component', 'core.not_in_our_words'], ['entity', 'sales_invoice'], ['workflow', 'order_to_cash'], ['report', 'aged_receivables'],
+    ['business', 'business.needs'], // a kind of business we have no list for (PR 955)
+  ];
+  it.each(LOCALES)('no internal key is on the page for any part that is open (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    for (const status of ['uncovered', 'partial', 'not_analysed']) {
+      for (const [kind, ref] of SENT) {
+        const gaps = { blocksProductionKey: 'oa.gaps.blocks_production', items: [{ kindKey: `oa.gap.kind.${kind}`, status, statusKey: `oa.gap.status.${status}`, ref }] };
+        const cost = { id: 'cost' as const, labelKey: 'oa.section.cost', plannedKey: 'oa.cost.planned' };
+        const view = withSections({ gaps });
+        mount({ ...view, sections: view.sections.map((s) => (s.id === 'cost' ? cost : s)) }, l);
+        expect(host.querySelectorAll('section[aria-labelledby="oa-gaps"] li'), ref).toHaveLength(1); // never hidden
+        expect(plain(glance()), ref).toContain(m.glance.needs.split('{items}')[0]); // and counted
+        expect(/.{0,40}(_|[a-z]\.[a-z0-9]).{0,40}/i.exec(host.innerHTML.replace(/<[^>]*>/g, ' '))?.[0], `${status} ${ref}`).toBeUndefined();
+        act(() => root?.unmount());
+        host.remove();
+      }
+    }
+    mount(plan, l); // for the shared clean-up
+  });
+  it.each(LOCALES)('the summary names the needs of a kind of business we have no list for (%s)', (l) => {
+    const items = [{ kindKey: 'oa.gap.kind.business', status: 'not_analysed', statusKey: 'oa.gap.status.not_analysed', ref: 'business.needs' }];
+    mount(withSections({ gaps: { blocksProductionKey: 'oa.gaps.blocks_production', items } }), l);
+    const name = l === 'en' ? 'what this kind of business needs' : 'ما يحتاج إليه هذا النوع من النشاط';
+    expect(plain(glance())).toContain(messages[l].ownerApproval.glance.needs.replace('{items}', name));
+  });
+  it.each(LOCALES)('a part with a name in the plan is called by it (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    const gap = (kind: string, ref: string) => ({ kindKey: `oa.gap.kind.${kind}`, status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref });
+    mount(withSections({ items, gaps: { blocksProductionKey: 'oa.gaps.blocks_production', items: [gap('entity', 'customer')] } }), l);
+    for (const at_ of [plain(glance()), plain(host.querySelector('section[aria-labelledby="oa-gaps"] li')!.textContent!)]) expect(at_).toContain(`${m.gap.kind.entity}: Customer`);
   });
 
   it.each(LOCALES)('the first tick names how many lines are assumed, and what is sent stays the same (%s)', async (l) => {

@@ -2322,7 +2322,7 @@
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
-      "generic": "Something went wrong. Nothing was recorded.",
+      "generic": "Something went wrong, and we cannot tell whether your decision was recorded. Reload this page before you try again.",
       "OA-001": "This input is not valid.",
       "OA-002": "The time is not valid.",
       "OA-003": "You are not allowed to do this.",
@@ -2337,7 +2337,7 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
-      "code_missing": "Type the 6-digit code first. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
@@ -2399,7 +2399,7 @@
       "assumed": "{count} assumed",
       "missing": "{count} not given yet",
       "assumedMeans": "“Assumed” means you did not talk about it, so the plan uses a usual setting.",
-      "needs": "To go live, our library still needs the parts for {items}.",
+      "needs": "To go live, these still have to be covered or checked: {items}.",
       "others": "{count} more"
     },
     "after": {
@@ -2444,7 +2444,11 @@
           "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
         }
       },
+      "partly": "Our library has only a part of this yet: {name}.",
       "short": {
+        "business": {
+          "needs": "what this kind of business needs"
+        },
         "platform": {
           "approvals": "approval rules",
           "roles": "job roles"
@@ -2578,7 +2582,7 @@
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
       "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
-      "examples": "The list of covered items is an example, checked against a sample of our parts library."
+      "examples": "The list of covered items and the prices are examples."
     },
     "module": {
       "compliance": {

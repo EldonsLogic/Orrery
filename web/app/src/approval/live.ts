@@ -49,8 +49,7 @@ export function livePort(live: LiveServices, code: () => string): ApprovalPort {
   return {
     decide: async (req): Promise<DecisionResult> => {
       const otp = code().trim();
-      if (otp === '') return { ok: false, code: 'code_missing' };
-      if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
+      if (!CODE.test(otp)) return { ok: false, code: 'code_missing' };
       try {
         const { headers, credentials } = await access(live);
         const res = await patientFetch(`${live.url}/v1/discovery/decision`, {

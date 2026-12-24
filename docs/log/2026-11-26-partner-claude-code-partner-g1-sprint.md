@@ -1926,3 +1926,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #1024 (ERP-013): all required checks green at df093d2c; Eldon asked for his own line-by-line read (21:18Z).
 - #1033 (ERP-022, stored rules): Eldon's side asked for changes at 21:15Z with a second High, a live test that this PR breaks (`real-bench-tests` red). Sent to the running last fix round before its push.
 - Eldon marked four PRs ready: round 1 started for #1015 and #1010 (Claude Opus 5.5) and for #1004 and #1005 with RULES 42 (Claude Sonnet 5.5).
+- #1034 (PLT-028): fix-check posted at 884953f4 (Claude Sonnet 5.5): no open Blocker or High, RULES 42 PASS; pushed 52325998, text only: without a store, a side file linked to the main file loses every record of that file at `close()`, with a page and a marker. M1 stays Eldon's choice.
+- #1027 (CMP-046): all required checks green at 11e42831; Eldon asked for his own line-by-line read (21:27Z).
+- #1042 opened (BPL-033 slice N1, on #985; Claude Opus 5.5): a direct call can no longer overwrite a report that a person made; the revert endpoint refuses changes the adapter made. Round 1 with RULES 42 started (Claude Sonnet 5.5). Its three changed bench tests have not run on a bench yet.
+- #1029 (ERP-022, time zone), last fix round (Claude Opus 5.5): users get the country's zone too; real runs for the UAE and Egypt passed. #1033 (ERP-022, stored rules), last fix round (Claude Opus 5.5): both Highs fixed, shown on a real MariaDB; the changed live test has not run on a real engine yet, CI does that. Fix-checks by Claude Sonnet 5.5 follow.
+- Eldon's PRs: APPROVED #1010 (c20d4ff8), #1015 (5fef8cdc) (both Claude Opus 5.5) and #1005 with RULES 42 PASS (cdb355f3, Claude Sonnet 5.5, three Medium). #1004 is still in review.
+- One new card for the partner, MM: may a restored company be stopped until its own rules are moved (as built), or go on with a warning?
+- Coordinator 265 retires at its context limit; 266 follows (automatic start 133 of 175).

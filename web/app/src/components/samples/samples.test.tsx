@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062: the online demo's pages of made-up examples, and its notifications page. No request leaves the test: the
 // practice company is the fixture of components/practice (real output of services/studio/practice).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -149,27 +151,63 @@ describe('the example files', () => {
 });
 
 describe('tax invoice and receipt', () => {
+  const frame = () => host.querySelector('iframe')!;
+  const doc = () => new DOMParser().parseFromString(frame().getAttribute('srcdoc')!, 'text/html');
+  const { saudi, receipt } = documents!;
+
   it('shows one document in a frame that runs nothing, and another when another is chosen', async () => {
     await mount(<DocumentSamples />);
-    const frame = () => host.querySelector('iframe')!;
     expect(frame().getAttribute('sandbox')).toBe('');
-    // The product's own document, with only a margin above and below it on screen.
-    const shown = (html: string) => expect(frame().getAttribute('srcdoc')!.replace(/<style>@media screen[^<]*<\/style>/, '')).toBe(html);
-    shown(documents!.saudi.html);
+    // The product's own document; on screen a margin above and below it, and the band that marks it as an example.
+    const shown = (html: string) => expect(frame().getAttribute('srcdoc')!.replace(/<style>[^<]*sample-band[^<]*<\/style>/, '').replace(/<div class="sample-band"[\s\S]*?<\/div>/, '')).toBe(html);
+    shown(saudi.html);
     expect(frame().getAttribute('srcdoc')).toContain('body{padding-block:14mm}');
     const paper = host.querySelector<HTMLElement>('[role="region"]')!; // scrolls sideways on a phone, by keyboard too
     expect(paper.tabIndex).toBe(0);
     expect(paper.dir).toBe('rtl'); // the paper reads from the right, so a phone opens on its title and totals
     expect(paper.getAttribute('aria-label')).toBe(frame().title);
     expect(frame().title).toBe('The document: Tax invoice, Saudi Arabia');
-    expect(host.querySelector('dl')!.textContent).toContain(documents!.saudi.qr!.vatNumber);
+    expect(host.querySelector('dl')!.textContent).toContain(saudi.qr!.vatNumber);
     expect(host.querySelector('dl')!.parentElement!.textContent).toContain('This is the phase 1 QR code of the Saudi e-invoicing rules.');
-    expect(text()).toContain('Preview: companies can print these documents once a native Arabic reader, and for the UAE a tax lawyer, have checked them.');
-    choose('uae');
-    shown(documents!.uae.html);
-    expect(host.querySelector('dl')).toBeNull();
     choose('receipt');
-    shown(documents!.receipt.html);
+    shown(receipt.html);
+    expect(host.querySelector('dl')).toBeNull();
+  });
+
+  it.each(['en', 'ar'] as const)('carries inside each document, on screen and in print, the band in both languages (%s)', async (locale) => {
+    await mount(<DocumentSamples />, locale);
+    for (const kind of values()) {
+      choose(kind);
+      const band = doc().body.firstElementChild!;
+      expect(band.getAttribute('role')).toBe('note');
+      expect([...band.querySelectorAll('p')].map((p) => [p.lang, p.dir, p.textContent])).toEqual([
+        ['ar', 'rtl', 'مثال، ليست وثيقة ضريبية صالحة'],
+        ['en', 'ltr', 'Example, not a valid tax document'],
+      ]);
+      const css = [...doc().querySelectorAll('style')].map((e) => e.textContent!).find((c) => c.includes('.sample-band'))!;
+      expect(css.split('@media screen')[0]).toContain('.sample-band{'); // outside the screen rules, so it prints too
+      expect(css).not.toMatch(/#[0-9a-f]{3}|rgb|display:\s*none/i);
+    }
+  });
+
+  it('offers the documents the samples hold, and says so when the UAE invoice is not one of them (CMP-046)', async () => {
+    await mount(<DocumentSamples data={{ saudi, receipt }} />);
+    expect(values()).toEqual(['saudi', 'receipt']);
+    expect(text()).toContain('The UAE tax invoice follows once its checks are done.');
+    await mount(<DocumentSamples data={{ saudi, uae: saudi, receipt }} />);
+    expect(values()).toEqual(['saudi', 'uae', 'receipt']);
+    expect(text()).not.toContain('follows once');
+    choose('uae');
+    expect(doc().querySelector('.sample-band')).not.toBeNull();
+  });
+
+  it.each([
+    ['en', 'Preview: these examples were made in a test. A native Arabic reader has not yet checked the wording. This example was not sent to a tax authority.'],
+    ['ar', 'معاينة: أُعدّت هذه الأمثلة في اختبار. لم يراجع قارئ لغته الأم العربية صياغتها بعد. لم يُرسل هذا المثال إلى أي هيئة ضريبية.'],
+  ] as const)('says above the document that it was made in a test (%s)', async (locale, note) => {
+    await mount(<DocumentSamples />, locale);
+    const p = [...host.querySelectorAll('p')].find((e) => e.textContent === note)!;
+    expect(p.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([
@@ -186,11 +224,15 @@ describe('tax invoice and receipt', () => {
     await mount(<DocumentSamples />, locale);
     const paper = host.querySelector<HTMLElement>('[role="region"]')!;
     const frame = host.querySelector('iframe')!;
-    expect([frame.style.transform, paper.style.blockSize]).toEqual(['scale(0.5)', '480px']); // the whole page, half as large
+    const sheet = readFileSync(join(__dirname, 'Samples.module.css'), 'utf8').match(/\.sheet \{[^}]*?block-size: (\d+)px/)!;
+    expect([frame.style.transform, paper.style.blockSize]).toEqual(['scale(0.5)', `${Number(sheet[1]) / 2}px`]); // the whole page, half as large
+    const banded = () => doc().body.firstElementChild!.className === 'sample-band';
+    expect(banded()).toBe(true);
     expect(text()).not.toContain(sideways);
     const button = [...host.querySelectorAll('button')].find((b) => b.textContent === full)!;
     act(() => button.click());
     expect([frame.style.transform, paper.style.blockSize, button.textContent]).toEqual(['', '', fit]);
+    expect(banded()).toBe(true);
     expect(text()).toContain(sideways);
     expect(paper.tabIndex).toBe(0); // the arrow keys move it
     act(() => button.click());
@@ -204,7 +246,7 @@ describe('tax invoice and receipt', () => {
 describe('bring your files', () => {
   it('counts the rows, opens a stopped one and filters', async () => {
     await mount(<FileCheck />);
-    expect(text()).toContain('Ready: 3. Needs your answer: 4. Stopped: 3.');
+    expect(text()).toContain('Ready: 3. Needs your answer: 2. Stopped: 5.');
     const why = () => host.querySelector('[role="status"]')!.textContent;
     expect(why()).toContain('This row is in the file twice.');
     expect(button('Stopped: row 11').children.length).toBe(1); // an icon and the words: no chip inside the button
@@ -215,8 +257,8 @@ describe('bring your files', () => {
     act(() => button('Needs your answer: row 4').click());
     expect(why()).toContain('شركة الأفق and شركه الافق');
     expect(why()).toContain('It waits for your answer before it goes in.');
-    for (const row of [9, 10]) { // a Hijri date and another currency: the file has to be corrected
-      act(() => button(`Needs your answer: row ${row}`).click());
+    for (const row of [9, 10]) { // a Hijri date and another currency: held, and the import takes no answer for either
+      act(() => button(`Stopped: row ${row}`).click());
       expect(why()).toContain('The file goes in only after this row is corrected or taken out.');
     }
     act(() => button('Needs your answer: row 4').click());
@@ -224,9 +266,14 @@ describe('bring your files', () => {
     expect(host.querySelectorAll('tbody tr')).toHaveLength(3);
     expect(why()).toBe('');
     choose('ask');
-    expect(host.querySelectorAll('tbody tr')).toHaveLength(4);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(why()).toContain('one customer spelled two ways');
     expect(host.querySelector('a[href^="/records/customer"]')).not.toBeNull();
+  });
+  it.each([['en', 'Date'], ['ar', 'التاريخ']] as const)('shows the date of each row, so the Hijri one can be seen (%s)', async (locale, header) => {
+    await mount(<FileCheck />, locale);
+    expect([...host.querySelectorAll('thead th')].map((th) => th.textContent)).toContain(header);
+    expect(host.querySelector('tbody')!.textContent).toContain('1448-04-28');
   });
 });
 
@@ -334,6 +381,13 @@ describe('the cases', () => {
       ),
     );
     expect(select().value).toBe('en');
+  });
+  it.each([
+    ['en', 'The lasting audit log, the feature switch and the plan limits are not in use yet.'],
+    ['ar', 'أما سجل التدقيق الدائم ومفتاح الميزة وحدود الباقات فلم تدخل الاستخدام بعد.'],
+  ] as const)('name what is not in use yet (%s)', async (locale, words) => {
+    await mount(<Controls />, locale);
+    expect(text()).toContain(words);
   });
   it('show each control stopping something', async () => {
     await mount(<Controls />);

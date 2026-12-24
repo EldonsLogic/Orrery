@@ -46,7 +46,7 @@
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 720px; /* at full size a narrower screen scrolls the frame */
-  block-size: 960px; /* the height these one-line examples need */
+  block-size: 1040px; /* the height these one-line examples and their band need */
   transform-origin: 100% 0; /* the paper starts at its right edge in both languages */
   border: var(--hairline);
 }

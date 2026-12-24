@@ -98,9 +98,15 @@ The online demo now has every page in one menu, questions and payment reminders 
   where that record stands. "Including VAT" and "without VAT" stay with the amount that was asked for, and amounts say whether they include VAT. Every answer names the last day
   of its month. The AI reads a question once, also when the page sends it again after "busy", and at most 20 questions of one company a day; no question takes the room of an
   approval, and an approval goes on while the AI reads. A test now holds that emails and bank numbers are hidden from the AI. Headings have no gap, and a draft of a look ahead says so.
+- The notice before the passcode says the same as ADR-0141 in both languages (review of #946, M3): 7 more days in backups, the AI provider's copy abroad in the United States,
+  the scrambled address until 30 days after the last visit, that the host may log the address itself, and where to ask about data. Tests hold the days, the names of the two
+  buttons and that Start again and Sign out delete the words at once.
+- Merged: `main` with #948 and #957; #955 at cccae5148 (ADR-0146 accepted; what the plan does not cover stands after the summary and before the decision; its tests taken over);
+  #954 at 7fecc665e (an example band inside the Saudi invoice and the receipt, the UAE invoice held until CMP-046). The fitted view of a document has the new height, tied to the
+  stylesheet by a test, and the band stands in the fitted view, at full size and in print.
 
 ## Tokens or cost
 Unknown. No real AI call was made.
 
 ## Next step
-WEB-062: security review and line-by-line review of the new addresses, then the sector and VAT branch when the coordinator says so.
+WEB-062: security review and line-by-line review of the new addresses, then the last heads of the reports branches (#959, #958).

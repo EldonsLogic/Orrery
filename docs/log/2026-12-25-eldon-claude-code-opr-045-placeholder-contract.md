@@ -23,6 +23,12 @@ Stacked on PR #1004 (which stays as it is). The follow-ups of its two reviews in
 
 - ADR-0160 (Proposed) asks both founders two questions; recommended: option A for the gateway, and up to C3. Until then a placeholder item is refused like any personal data.
 
+- One schema clause (no `pd_none` on a placeholder item) did nothing: the older rule "parents and `pd_none` only with `redact`" refuses the same items. Deleted; the tests still cover the case.
+
+## Checks
+- Commit 1 on the old code: 24 new cases failed. On the new code: 290 passed (redaction step, chat, fake port, the gateway's redaction check). 37 of 37 guards taken out turned a test red.
+- Commit 2 on the old schema: 33 cases failed. On the new one: 572 passed; one test needs a web file that the copy did not hold (GitHub runs it). 11 of 12 schema rules taken out turned a test red; the 12th is the deleted clause.
+
 ## Tokens or cost
 Unknown.
 

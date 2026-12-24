@@ -105,7 +105,7 @@
         { "if": { "properties": { "transform": { "const": "redact" } }, "required": ["transform"] }, "then": { "required": ["parents", "flags"], "properties": { "parents": { "minItems": 1 }, "flags": { "contains": { "const": "pd_none" }, "not": { "contains": { "const": "pd" } } } } } },
         { "if": { "properties": { "transform": { "const": "placeholder" } }, "required": ["transform"] },
           "then": { "required": ["parents", "flags", "source"], "properties": { "parents": { "minItems": 1 }, "source": { "pattern": "(^| )placeholder:[a-z0-9_.]{1,64}$" },
-            "flags": { "contains": { "const": "pd" }, "not": { "contains": { "const": "pd_none" } } } } } }
+            "flags": { "contains": { "const": "pd" } } } } }
       ]
     },
     "block": {

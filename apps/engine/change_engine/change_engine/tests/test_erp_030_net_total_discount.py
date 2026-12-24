@@ -145,7 +145,7 @@ class TestSalesDiscountRuleOffline(unittest.TestCase):
     def test_installing_and_migrating_both_set_the_rule_and_a_migration_cannot_skip_it(self) -> None:
         self.assertIn(f"{PATCH}.execute", hooks.after_install)
         self.assertIn("change_engine.patches.erp_009_create_event_outbox.execute", hooks.after_install)
-        self.assertEqual(hooks.never_skip_patches, [PATCH])
+        self.assertEqual(hooks.never_skip_patches, [PATCH, "change_engine.patches.cmp_046_uae_invoice_facts"])
         lines = (backend_module.Path(hooks.__file__).parent / "patches.txt").read_text(encoding="utf-8").splitlines()
         self.assertGreater(lines.index(PATCH), lines.index("[post_model_sync]"))
 

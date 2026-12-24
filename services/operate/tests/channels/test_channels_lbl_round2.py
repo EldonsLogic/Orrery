@@ -34,9 +34,9 @@ def test_bad_binding_address_refuses_before_claim_and_spend(address):
 
 
 def test_address_limit_is_config_and_a_long_valid_address_passes():
-    r = Rig(whatsapp=True)
-    r.opt_in("whatsapp", address="https://push.example.test/send/" + "A" * 400)
-    assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
+    r = Rig()
+    r.opt_in("push", address="https://push.example.test/send/" + "A" * 400)
+    assert by_channel(r.svc.notify(note()))["push"].status == "sent"
     for bad in (0, -1, None, True, 1.5):
         with pytest.raises(ValueError):
             ChannelConfig(platform_domain=DOMAIN, address_max_len=bad)

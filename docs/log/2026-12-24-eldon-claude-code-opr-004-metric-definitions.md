@@ -22,6 +22,7 @@ Plan IDs: OPR-004
 - For an owner, 500 drafts and runs (valid and refused) give the same output with the old and the new builder.
 - `services/operate/tests` 3961 passed, 1 skipped; `services/operate/memory/tests` 174 passed; `services/studio/tests/test_apphost_reports.py` 8 passed.
 - Review by Claude Sonnet 5.6 (RULES 42 pass), two Low fixed: a test pins that `definition()` gets the caller's own principal on draft and run, and the README states the refusal codes (reports and readroutes 341 passed, 1 skipped).
+- After the second read, by Claude Sonnet 5.6: the form check of a definition answer is inside the `try`, so an answer that raises when read is `RPT-007`; new tests pin that neither a definition nor the readable list is kept between callers, each red on a copy that keeps it.
 
 ## Decisions
 - None.

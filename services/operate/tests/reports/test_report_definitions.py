@@ -44,9 +44,12 @@ class Public:
         return self._real["get"](p, ref, *a, **k)
 
 
-def act(how, svc, who, rep):
-    b = ReportBuilder(svc, lambda p, t, c: rep)
+def use(b, how, who, rep):
     return b.draft(who, "x") if how == "draft" else b.run(who, rep, PARAMS)
+
+
+def act(how, svc, who, rep):
+    return use(ReportBuilder(svc, lambda p, t, c: rep), how, who, rep)
 
 
 def refusal(how, svc, who, rep):
@@ -100,12 +103,18 @@ def raises(exc):
     return define
 
 
+class Hostile(dict):  # passes the dict check, then raises when a field is read
+    def get(self, *a):
+        raise RuntimeError("db secret")
+
+
 @both
 @pytest.mark.parametrize("define,code", [
     (raises(MetricError("MET-001")), "RPT-004"), (raises(MetricError("MET-002")), "RPT-004"),
     (raises(MetricError("MET-007")), "RPT-007"), (raises(OSError("db secret")), "RPT-007"),
     (lambda p, ref: None, "RPT-007"), (lambda p, ref: {}, "RPT-007"), (broken(id="sales.order_count"), "RPT-007"),
     (broken(unit="percent"), "RPT-007"), (broken(grain="year"), "RPT-007"), (broken(roles="owner"), "RPT-007"),
+    (lambda p, ref: Hostile(), "RPT-007"),
 ])
 def test_a_definition_that_raises_or_is_malformed_refuses(how, define, code):
     got, text, calls = refusal(how, Public(define=define), OWNER, report("sales.revenue", viewers=("owner",)))
@@ -141,3 +150,54 @@ def test_a_draft_runs_with_the_rights_of_the_person_who_runs_it():
         b.run(ACCT, drafted, PARAMS)
     assert e.value.code == "RPT-004" and {c[1] for c in svc.calls if c != "load"} == {"u3"}
     assert len(b.run(OWNER, drafted, PARAMS)["rows"]) == 2
+
+
+# Holds no right to HIDDEN; the second one is of another tenant and has the owner's user id.
+NO_RIGHT = [ACCT, Principal(tenant_id="t_xyz", user_id="u1", role_ids=frozenset({"accountant"}))]
+others = pytest.mark.parametrize("other", NO_RIGHT, ids=["same_tenant", "other_tenant"])
+
+
+def one_figure(how):
+    return report(HIDDEN, viewers=("owner",) if how == "draft" else ("owner", "accountant"))
+
+
+def next_refusal(b, how, svc, who, rep):
+    """The refusal of the next call on a builder that was already used; notes only that call."""
+    svc.calls.clear()
+    with pytest.raises(ReportError) as e:
+        use(b, how, who, rep)
+    return e.value.code, svc.calls
+
+
+@both
+@others
+def test_the_readable_list_is_not_kept_between_callers(how, other):
+    svc, rep = Public(), one_figure(how)
+    b = ReportBuilder(svc, lambda p, t, c: rep)
+    use(b, how, OWNER, rep)
+    assert next_refusal(b, how, svc, other, rep) == ("RPT-004", [("catalog", other.user_id)])
+    b = ReportBuilder(svc, lambda p, t, c: rep)  # the other way round
+    assert next_refusal(b, how, svc, other, rep)[0] == "RPT-004"
+    use(b, how, OWNER, rep)  # a list kept from `other` would refuse the owner
+
+
+@both
+@others
+def test_a_definition_is_not_kept_between_callers(how, other):
+    real = MetricService(default_registry(), None)
+
+    def define(p, ref):  # `other` still has the figure on the list; the right is gone when the definition is read
+        if p != OWNER:
+            raise MetricError("MET-002")
+        return real.definition(p, ref)
+
+    svc, rep = Public(default_registry(), define), one_figure(how)
+    b = ReportBuilder(svc, lambda p, t, c: rep)
+    refused = ("RPT-004", [("catalog", other.user_id), ("definition", other.user_id, HIDDEN)])
+    use(b, how, OWNER, rep)
+    assert next_refusal(b, how, svc, other, rep) == refused
+    b = ReportBuilder(svc, lambda p, t, c: rep)  # the other way round
+    assert next_refusal(b, how, svc, other, rep) == refused
+    svc.calls.clear()
+    use(b, how, OWNER, rep)
+    assert ("definition", "u1", HIDDEN) in svc.calls

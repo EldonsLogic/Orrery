@@ -193,13 +193,13 @@ class ReportBuilder:
         any other id a failure here (RPT-007) would tell `p` that the id exists. Any doubt refuses."""
         try:
             d = self._svc.definition(p, ref)
+            if not (isinstance(d, dict) and d.get("id") == ref and d.get("grain") in ("month", "as_of")
+                    and d.get("unit") in ("money", "count") and isinstance(d.get("roles"), (set, frozenset))):
+                raise ReportError("RPT-007")
         except MetricError as e:
             raise ReportError("RPT-004" if e.code in ("MET-001", "MET-002") else "RPT-007") from None
         except Exception:
             raise ReportError("RPT-007") from None
-        if not (isinstance(d, dict) and d.get("id") == ref and d.get("grain") in ("month", "as_of")
-                and d.get("unit") in ("money", "count") and isinstance(d.get("roles"), (set, frozenset))):
-            raise ReportError("RPT-007")
         return d
 
     @staticmethod

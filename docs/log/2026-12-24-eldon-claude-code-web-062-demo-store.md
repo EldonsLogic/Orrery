@@ -23,6 +23,7 @@ In the WEB-062 demo logs of 21 to 23 December, ADR-0140 means ADR-0141.
 - Item 8: the promise to neighbours at one address holds for the request rate, not for requests being answered at once.
 - Item 9: logs also hold counts, timings and the start of a space's id.
 - INDEX row: four groups.
+- After the security read of the same day: item 7 lists what a typed question sends to the AI, and item 8 gains the rule for questions, reminders and Sign out. Both hold only with the fix made on the demo branch.
 
 ## Checks
 - `test_online_store.py` and `test_apphost_decide.py`: 43 passed (2 workers).

@@ -63,8 +63,11 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    - *Your practice company*: practice build, test month, approvals, payment reminders, home, questions about the company,
      records, reports and departments. Here the judge decides in the place of the plan's own approvers, and the page says so and that the decision changes
      this practice company only. These open only after this space's owner has approved the plan. Code computes them from that plan and made-up
-     sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the masked
-     words and our list of questions, nothing of the company. The words of a question are not stored. A reminder is a text to
+     sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the words and our list
+     of questions. Phone numbers, e-mails, IBANs, long numbers, the names of the practice company's customers, suppliers and
+     items, and its document numbers are hidden; other words a judge types, people's names and misspelt names included, go
+     as typed. Records, figures, the plan and other judges' data are never sent with a question. The words of a question are
+     not stored. A reminder is a text to
      read and copy; nothing can send it. The build and the test month run on an in-memory
      stand-in for the engine, and every page says that no real system has been built. The checks a practice build counts are
      checks inside the practice company; they say nothing about the real system. The build tracker never shows Build,
@@ -94,6 +97,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    is therefore required that receives each whole request before passing it on, takes the whole reply from the service at
    once, caps connections and is the only way in. `services/studio/check_proxy.py` must pass on the real address before
    going online. An address is stored only as a digest keyed for one day.
+   Rule: questions and payment reminders have a line and a pace of their own, so that they can never hold up another
+   judge's approval, and Sign out works at once, also while the AI is answering.
 9. **Logs** hold event names, counts, timings, the start of a space's id and error types: no message, name, code, cookie
    or passcode. When a daily or total limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.

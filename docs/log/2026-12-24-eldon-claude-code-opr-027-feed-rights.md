@@ -10,15 +10,20 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 
 ## Files touched
 - services/operate/agui/rights.py: new; the map from screen to role, the resolver and the authorizer, from the generated Tool API definitions and a record reader.
-- services/operate/agui/updates.py: `surface_roles` is asked per tenant and once per poll, under the time limit; without a callable the route answers 404.
+- services/operate/agui/updates.py: `surface_roles` is asked per tenant and once per poll, under the time limit; without a callable the route answers 404. 16 shared threads instead of 8.
 - services/operate/agui/ports.py: `IdentityAdapter` read a role's `id`, which the identity service does not have, so real roles never matched. It reads `name` and refuses a role without one. The chat stream uses the same adapter.
 - services/operate/agui/notifications.py, outbox.py: a notification carries the Blueprint entity of its record for the authorizer; it is never sent.
 - services/operate/tests/agui/: new test_updates_rights.py (real generator, real identity service), updates_load.py (the measurement) and test_updates_load.py; two older tests use the map as a function.
-- docs/decisions/ADR-0097 (Proposed): items 3 and 8, new item 10.
+- docs/decisions/ADR-0097 (Proposed): items 3, 8 and 9, new item 10.
 
 ## Decisions
 - Rights come from the `<entity>.get` definition of the applied revision, the source the chat's tools and the search use, so the feed cannot show more than they do. No role list of its own.
 - The record is read again for every item and frame. Price: about three identity checks, three definition look-ups and three record reads per item and stream. The measurement shows what that costs.
+
+## Checks
+- The suites ran on GitHub (PR #1013). First run: the tests with the real identity service gave its two sign-in realms the same audience, which it refuses; the fixture was wrong and is corrected.
+- Load measurement, on a busy laptop, 30 streams, 5 ms per outside call. First run, with 8 shared threads: one of five cells failed. While one tenant's identity service hung, the other tenants waited 4.30 s (95 of 100 events; the limit is 4 s). Its ten streams held every shared thread. With 16 threads all five cells pass; the same figure is 2.30 s. The limit was not changed.
+- Each of 17 guards of this part, the thread count and the sum of the time limits taken out once: every one turns a test red.
 
 ## Tokens or cost
 Unknown.

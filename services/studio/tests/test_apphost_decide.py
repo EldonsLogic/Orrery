@@ -379,13 +379,15 @@ def test_the_draft_the_owner_reads_does_not_change_with_the_clock(world):
 
 
 def test_the_test_only_identity_parts_stay_inside_the_demo():
-    """ADR-0133: only demo_identity.py imports the test-only signer and test helpers, and only apphost.py and demo_phone.py import it."""
+    """ADR-0133: only demo_identity.py imports the test-only signer and test helpers, and only apphost.py and demo_phone.py import it.
+    ADR-0141: nothing on main imports demo_phone.py, the class that shows the code; the online service will."""
     import ast
     from services.studio import _paths as P
     allowed = {
         "TestOnlyHmacSha256Signer": {"services/control-plane/identity/__init__.py", "services/studio/demo_identity.py"},
         "mfa_helpers": {"services/studio/demo_identity.py"},
         "demo_identity": {"services/studio/apphost.py", "services/studio/demo_phone.py"},  # ADR-0141
+        "demo_phone": {"services/studio/online.py"},
     }
     found = {name: set() for name in allowed}
     for path in P.REPO.rglob("*.py"):

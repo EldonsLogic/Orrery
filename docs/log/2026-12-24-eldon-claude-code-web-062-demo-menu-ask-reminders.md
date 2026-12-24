@@ -44,7 +44,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - `online.py`: the session cookie is set again at each visit, so it lasts as long as the stored words.
 - `online.py`: the end day (`DEMO_END_DAY`), asked for by the partner on ADR-0141. The service does not start without it. From that day on every request but "Sign out" is answered with `ended`, and the sign-in page says it (`DemoSignIn.tsx`). After it, a start asks the AI provider nothing.
 - Merge: the practice pages branch (PR 951, 6932f57a9) with its review fixes. The line that says whose records these are is one part now (`CompanyLine.tsx`): in the demo's frame it shows once.
-- `demo.notice`: the safety checks are named as an example of why the AI provider may keep something longer.
+- Merge: the storage branch (PR 943, d2fa6e37e). One process holds the database: the tests that act a restart close the old one first; two new tests with the container's own command (a second container stops by itself; a server that dies comes back and the judge is still signed in). Host steps: the old container stops before the new one starts, and what a judge sees meanwhile.
+- GitHub's run of 712900f4d (PR 950): 1 of 1,972 Studio tests failed, `test_the_proxy_check_fails_without_a_proxy`: Linux took a reply of 2 MB into its send buffer for a visitor who does not read. The test server has one fixed send buffer now. All other steps green.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

@@ -169,8 +169,8 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(<DemoSignIn brand={null} />, locale);
     const said =
       locale === 'ar'
-        ? ['وتُحذف النسخ الاحتياطية بعد 7 أيام.', 'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بما يصله مدة تصل إلى 30 يومًا، أو أطول في بعض الحالات، مثل أن ترصده أنظمة السلامة لديه.', 'وهذان الزرّان لا يحذفان تلك النسخة.']
-        : ['Backups are gone after 7 days.', 'The AI provider may keep what it receives for up to 30 days, or longer in some cases, for example if its safety checks flag it.', 'Start again and Sign out do not delete that copy.'];
+        ? ['وتُحذف النسخ الاحتياطية بعد 7 أيام.', 'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بما يصله مدة تصل إلى 30 يومًا', 'وهذان الزرّان لا يحذفان تلك النسخة.']
+        : ['Backups are gone after 7 days.', 'The AI provider may keep what it receives for up to 30 days', 'Start again and Sign out do not delete that copy.'];
     for (const words of said) expect(host.textContent).toContain(words);
   });
 

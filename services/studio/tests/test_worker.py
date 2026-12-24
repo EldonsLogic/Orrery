@@ -1,8 +1,10 @@
 """WEB-062: as many slow visitors as it has threads cannot stop the online demo. Runs the container's own command on this machine, no Docker."""
 import errno
+import json
 import os
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -42,7 +44,14 @@ def test_a_short_answer_does_not_wait_behind_long_calculations(monkeypatch):
         sys.setswitchinterval(before)
 
 
+PASSCODE = "correct-horse-battery"
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # whatever proxy this computer uses
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.fixture()
@@ -51,23 +60,40 @@ def port(tmp_path):
     (tmp_path / "out" / "demo").mkdir(parents=True)
     (tmp_path / "out" / "demo" / "index.html").write_text('<script src="/_next/big.js"></script>')
     (tmp_path / "out" / "_next").mkdir()
-    (tmp_path / "out" / "_next" / "big.js").write_bytes(b"1" * 2_000_000)  # more than a connection takes in unread; 48 of them fit into the network memory of a laptop
-    (tmp_path / "conf.py").write_text(  # the same limits, shorter
-        "from services.studio import online, worker\n"
-        "worker.HEADER_SECONDS = worker.SEND_SECONDS = online.BODY_SECONDS = 1\nworker.CLOSE_SECONDS = 0.5\n")
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
-    server = subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
-        **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "correct-horse-battery", "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
-        "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out"), "DEMO_END_DAY": "9999-12-31"}, stderr=(tmp_path / "log").open("wb"))
+    (tmp_path / "out" / "_next" / "big.js").write_bytes(b"1" * 2_000_000)  # more than a connection takes in unread
+    # The same limits, shorter, and one size of send buffer: Linux would take all of big.js in for a visitor who does not read.
+    (tmp_path / "conf.py").write_text(
+        "import socket\nfrom services.studio import online, worker\n"
+        "worker.HEADER_SECONDS = worker.SEND_SECONDS = online.BODY_SECONDS = 1\nworker.CLOSE_SECONDS = 0.5\n"
+        "def when_ready(server):\n    for s in server.LISTENERS:\n"
+        "        s.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)  # each connection starts with this\n")
+    port = _free_port()
+    server = _start(port, tmp_path, "log")
     try:
         assert _healthy(port, 20)
         yield port
     finally:
         server.terminate()
         server.wait(40)
+
+
+def _start(port, tmp_path, log):
+    flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
+    with (tmp_path / log).open("wb") as err:
+        return subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
+            **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": PASSCODE, "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
+            "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out"), "DEMO_END_DAY": "9999-12-31"}, stderr=err)
+
+
+def _ask(port, method, path, body=None, cookie=""):
+    r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, data=None if body is None else json.dumps(body).encode(), headers={
+        "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})})
+    with DIRECT.open(r, timeout=5) as answer:
+        return json.loads(answer.read()), (answer.headers["Set-Cookie"] or "").split(";")[0]
+
+
+def _signed_in(port, cookie) -> bool:
+    return _ask(port, "GET", "/v1/demo/session", cookie=cookie)[0]["signedIn"]
 
 
 def _healthy(port, seconds) -> bool:
@@ -118,6 +144,39 @@ def test_a_slow_visitor_on_every_thread_does_not_stop_the_demo(port, tmp_path, f
     log = (tmp_path / "log").read_text(encoding="utf-8")
     assert "Traceback" not in log
     assert ("reply_not_read" in log) == ("big.js" in first)
+
+
+def test_a_second_container_cannot_open_the_disk_and_after_the_first_ends_it_finds_every_judge(port, tmp_path):
+    """One process has the file (ADR-0141). While it runs, a second container stops by itself and the judges notice nothing."""
+    _, cookie = _ask(port, "POST", "/v1/demo/sign-in", {"passcode": PASSCODE})
+    other = _free_port()
+    second = _start(other, tmp_path, "second")
+    try:
+        assert second.wait(30) != 0
+    finally:
+        second.kill()
+    assert "database is locked" in (tmp_path / "second").read_text(encoding="utf-8")
+    assert _signed_in(port, cookie)
+    first = int(re.search(r"Listening at: \S+ \((\d+)\)", (tmp_path / "log").read_text(encoding="utf-8"))[1])
+    os.kill(first, signal.SIGTERM)  # as a host stops a container; the new one may start in the same moment
+    third = _start(other, tmp_path, "third")
+    try:
+        assert _healthy(other, 20) and _signed_in(other, cookie)
+    finally:
+        third.terminate()
+        third.wait(40)
+
+
+def test_a_server_that_dies_is_started_again_and_the_judge_goes_on(port, tmp_path):
+    """The container's main process starts another worker; the lock of the dead one is gone with it."""
+    _, cookie = _ask(port, "POST", "/v1/demo/sign-in", {"passcode": PASSCODE})
+    worker = int(re.findall(r"Booting worker with pid: (\d+)", (tmp_path / "log").read_text(encoding="utf-8"))[-1])
+    os.kill(worker, signal.SIGKILL)
+    until = time.monotonic() + 20
+    while (tmp_path / "log").read_text(encoding="utf-8").count('"event": "started"') < 2 and time.monotonic() < until:
+        time.sleep(0.1)
+    assert _healthy(port, 5) and _signed_in(port, cookie)
+    assert "database is locked" not in (tmp_path / "log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("fault,said", [

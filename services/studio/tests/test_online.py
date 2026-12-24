@@ -62,8 +62,13 @@ def static(tmp_path):
 
 @pytest.fixture()
 def make(tmp_path, static):
+    stores = {}
+
     def build(send=None, limits=Limits(), db="d.sqlite"):
-        return online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=Store(str(tmp_path / db), limits), static=static, send=send)
+        if db in stores:
+            stores[db].close()  # a restart: one process has the file, so the old one ends first
+        stores[db] = Store(str(tmp_path / db), limits)
+        return online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=stores[db], static=static, send=send)
     return build
 
 
@@ -813,7 +818,7 @@ def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path
     with pytest.raises(StudioConfigError, match="DEMO_IP_HEADER"):
         online.create_app()
     monkeypatch.setenv("DEMO_IP_HEADER", "X-Client")
-    online.create_app()
+    online.create_app().store.close()
     monkeypatch.setenv("DEMO_SECRET", "short")
     with pytest.raises(StudioConfigError, match="DEMO_SECRET"):
         online.create_app()
@@ -866,7 +871,7 @@ def test_an_approval_written_into_the_database_by_hand_does_not_count(make):
     for forged in (mark, online.content_digest(plan), f"{online.content_digest(plan)}.{online.PLANNED_DIGEST}", "\ud800"):
         saved, stamp = app.store.load(sids[1])
         app.store.save(sids[1], {**saved, "approved": forged}, stamp)
-        other.app = make(Provider())
+        app = other.app = make(Provider())
         assert other.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
 
 

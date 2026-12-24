@@ -447,11 +447,56 @@ FIRST = "We're Al Noor Trading with two shops. "
     ("مسجلون في الضريبة؟ لا", "مسجلون في الضريبة", "مسجلون في الضريبة؟ لا"),
     ("لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة"),
     ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا"),
-    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة حاليا. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليا.")])
+    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة حاليا. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليا."),
+    # vowel marks: a word that ends in one, or has one inside, ends a sentence as well; a "no" or a "but" with marks is still shown
+    ("نحن في دبي منذ 20 يومًا. لسنا مسجلين في الضريبة حاليًا. العملاء يدفعون نقدًا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليًا."),
+    ("نحن في دبي منذ 20 يوماً. لسنا مسجلين في الضريبة حالياً. العملاء يدفعون نقداً", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حالياً."),
+    ("نحن مسجلون في الضريبة حاليًا. لا، الشركة الشقيقة", "مسجلون في الضريبة", "نحن مسجلون في الضريبة حاليًا. لا، الشركة الشقيقة"),
+    ("نحن مسجلون في الضريبة حاليًا. لَا، الشركة الشقيقة", "مسجلون في الضريبة", "نحن مسجلون في الضريبة حاليًا. لَا، الشركة الشقيقة"),
+    ("نحن مسجلون في الضريبة الآن. وَلَكِنْ ليس كلنا", "مسجلون في الضريبة", "نحن مسجلون في الضريبة الآن. وَلَكِنْ ليس كلنا"),
+    # abbreviations, decimals and short words, with marks and without
+    ("لسنا نحن بل النور ش.م.م. مسجلة في الضريبة", "مسجلة في الضريبة", "لسنا نحن بل النور ش.م.م. مسجلة في الضريبة"),
+    ("ليس نحن بل د. أحمد مسجل في الضريبة", "مسجل في الضريبة", "ليس نحن بل د. أحمد مسجل في الضريبة"),
+    ("ليس نحن بل دُ. أحمد مسجل في الضريبة", "مسجل في الضريبة", "ليس نحن بل دُ. أحمد مسجل في الضريبة"),
+    ("ليس نحن أبدا بعمولة 1.5 بل الشقيقة مسجلة في الضريبة", "مسجلة في الضريبة", "ليس نحن أبدا بعمولة 1.5 بل الشقيقة مسجلة في الضريبة"),
+    ("لسنا كبارا جدًّا. مسجلون في الضريبة", "مسجلون في الضريبة", "لسنا كبارا جدًّا. مسجلون في الضريبة")])
 def test_the_owner_is_shown_the_whole_sentence_around_the_quoted_words(iv, text, quote, want):
     s, r = run(iv, Port(fact("q_vat_registered", True, quote, "vat_registered")), text)
     assert r.understood == ["q_vat_registered"] and s.answers["q_vat_registered"]["quote"] == quote
     assert shown(s.answers["q_vat_registered"]) == want
+
+
+EXAMPLE = {  # the example of the online demo: each sentence with words from it that a fact may quote
+    "en": [("We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people.",
+            ["Al Noor Trading", "in Dubai", "a wholesale company", "two branches", "40 people"]),
+           ("Any sales order above 75,000 needs my approval, I'm the owner.", ["Any sales order above 75,000 needs my approval", "I'm the owner"]),
+           ("Customers pay within 45 days.", ["Customers pay within 45 days"]), ("We are registered for VAT.", ["We are registered for VAT"])],
+    "ar": [("نحن شركة النور للتجارة في دبي، نبيع بالجملة ولدينا فرعان و40 موظفًا.",
+            ["النور للتجارة", "في دبي", "نبيع بالجملة", "لدينا فرعان", "40 موظفًا"]),
+           ("أي طلب بيع فوق 75,000 يحتاج موافقتي، فأنا المالك.", ["أي طلب بيع فوق 75,000 يحتاج موافقتي", "فأنا المالك"]),
+           ("ويدفع العملاء خلال 45 يومًا.", ["ويدفع العملاء خلال 45 يومًا"]),
+           ("نحن مسجلون في ضريبة القيمة المضافة.", ["نحن مسجلون في ضريبة القيمة المضافة"])]}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_each_fact_of_the_example_is_shown_in_its_own_sentence(lang):
+    text = " ".join(sentence for sentence, _ in EXAMPLE[lang])
+    for sentence, quotes in EXAMPLE[lang]:
+        for quote in quotes:
+            words = next(free_text._owner_words(quote, text))
+            before, after = free_text._around(quote, words, text) or ("", "")
+            # "VAT" is short, so a full stop after it is no sure end; it is the last sentence here
+            assert (before + words + after).removesuffix(".") == sentence.removesuffix("."), quote
+
+
+@pytest.mark.parametrize("text", ["مَ" * 50_000, ("م" + "َ" * 5) * 16_667, "م" + "َ" * 100_000, "موظفًا. " + "مَ" * 50_000, "موظفًا. لَا " * 9_000],
+                         ids=["a mark on every letter", "five marks on every letter", "one letter", "as the next word", "many sentences"])
+def test_a_long_word_with_many_vowel_marks_is_read_fast(text):
+    start = time.perf_counter()
+    list(free_text._STOP.finditer(text[:20_000]))  # first a part: a slow rule fails here and not after minutes
+    assert time.perf_counter() - start < 0.5
+    list(free_text._STOP.finditer(text))
+    assert time.perf_counter() - start < 1
 
 
 def test_words_that_stand_in_two_sentences_show_both(iv):

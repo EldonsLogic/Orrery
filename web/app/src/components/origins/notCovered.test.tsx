@@ -9,6 +9,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../i18n';
 import { fixtureReview } from '../../approval/fixture';
 import { LiveApproval } from '../../approval/LiveApproval';
+import approval from '../approval/Approval.module.css';
 import { fixtureBlueprint } from '../../blueprint/fixture';
 import { parseNotCovered, type NotCovered as Data } from '../../blueprint/notCovered';
 import { parseOrigins } from '../../blueprint/origins';
@@ -143,6 +144,27 @@ describe('on the plan screens', () => {
     const el = await mount(<LiveApproval services={services} />);
     expect(before(el.querySelector('#oa-glance')!, block(el)!)).toBe(true);
     expect(before(block(el)!, el.querySelector('#oa-origins')!)).toBe(true);
+  });
+  it.each([
+    ['missing', undefined],
+    ['broken', { ...listed, needs: [{ ref: 'x' }] }],
+  ])('warns before the approve button when the list is %s, once', async (_, notCovered) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'review', view: review, origins: [], canCorrect: true, notCovered }))));
+    const el = await mount(<LiveApproval services={services} />);
+    expect(count(el, messages.en.notCovered.unavailable)).toBe(1);
+    const warning = [...el.querySelectorAll('[role="alert"]')].find((x) => x.textContent!.includes(messages.en.notCovered.unavailable))!;
+    const approve = [...el.querySelectorAll('button')].find((b) => b.textContent === messages.en.ownerApproval.decision.approve)!;
+    expect(before(el.querySelector('#oa-glance')!, warning)).toBe(true);
+    expect(before(warning, approve)).toBe(true);
+  });
+  it.each([
+    ['stands below the summary at every width when there is such a list', listed, true],
+    ['keeps its place beside the summary when there is none', null, false],
+  ] as const)('the decision %s', async (_, notCovered, stacked) => {
+    serve({ status: 'review', view: review }, notCovered);
+    const page = (await mount(<LiveApproval services={services} />)).querySelector('section[aria-labelledby="oa-title"]')!;
+    expect(approval.stacked).toBeTruthy();
+    expect(page.classList.contains(approval.stacked!)).toBe(stacked);
   });
   it.each(['en', 'ar'] as const)('leaves no empty block on either screen when the plan covers the kind of business (%s)', async (l) => {
     serve({ status: 'review', view: fixtureReview }, null);

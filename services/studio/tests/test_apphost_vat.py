@@ -453,6 +453,20 @@ def test_a_taken_yes_is_not_replaced_beside_a_list_that_waits(host, ai, ai_on): 
     assert W["en"]["vat_no"] not in reply and "3 branches" in reply and vat_answer(s) == ((NO, "proposed") if ai_on else (YES, "default"))
 
 
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_the_reply_to_the_offer_counts_at_once_beside_a_list_that_waits(host, ai, mode, locale):  # noqa: F811
+    """The one exception to the test above. Without the AI only a yes or a no is read while a list waits, so there the Yes stays."""
+    s, typed = with_a_taken_yes(host, mode, locale), W[locale]["unregistered_reply"]
+    s.answers["q_branches"] = {"values": {"branches": 3}, "source": "owner", "status": "proposed", "quote": "3 branches"}  # by hand
+    if mode == "ai":  # the AI could read the reply as well, but then it would wait for a yes
+        ai.on(typed, [("q_vat_registered", NO, typed)])
+    reply = say(host, typed, locale=locale)
+    at_once = mode != "no ai"
+    assert vat_answer(s) == ((NO, "confirmed") if at_once else (YES, "default")) and (W[locale]["vat_no"] in reply) is at_once
+    assert "3 branches" in reply and s.answers["q_branches"]["status"] == "proposed" and ai.calls == []  # the list still waits
+
+
 def test_at_no_other_question_is_a_taken_yes_replaced_at_once(plain_host):  # noqa: F811
     s, ids, asked = with_a_taken_yes(plain_host, "no ai"), apphost.load_catalog().ids(), 0
     say(plain_host, "I don't know")  # the message after the offer

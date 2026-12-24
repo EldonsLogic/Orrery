@@ -20,6 +20,7 @@ The practice company of the online judge demo counts its stock and knows its ban
 - tests beside each of them
 
 ## Correction
+- The commit for the partner's review refused the records of a plan without sales orders, because its invoices still name one. A commit of its own puts that right, with a test for every type of record a plan can leave out.
 - The logs `web-062-practice-records` and `web-062-practice-figures` of #945 name web files that are not in that pull request.
 
 ## Decisions

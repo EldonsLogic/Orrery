@@ -275,6 +275,32 @@ def test_an_id_that_does_not_wait_and_the_engines_name_are_refused():
         company_records(bp, sample_month(bp))
 
 
+def without(part, gone):
+    """The plan without one type of record: every entry that names it goes too, and the start page."""
+    def names(x):
+        return x == gone if isinstance(x, str) else isinstance(x, dict) and any(map(names, x.values()))
+    if isinstance(part, list):
+        return [without(x, gone) for x in part if not names(x)]
+    if not isinstance(part, dict):
+        return part
+    return {k: [] if "layout" in part and k != "layout" else without(v, gone) for k, v in part.items()}
+
+
+@pytest.mark.parametrize("gone", [e["id"] for e in plan()["entities"] if e["kind"] != "child"])
+def test_a_plan_without_one_type_of_record_works_or_is_refused_plainly(gone):
+    bp = without(plan(branches=2), gone)
+    practice.check_plan(bp)
+    month = sample_month(bp)
+    if gone == "sales_invoice":   # a practice month is about its sales invoices
+        with pytest.raises(PracticeError, match="PRACTICE-MONTH"):
+            company_records(bp, month)
+        return
+    for released in ([], [h["id"] for h in release(bp, month, [])["held"]]):
+        rows = company_records(bp, month, released)["rows"]
+        assert gone not in rows and rows["sales_invoice"] and not any(gone in r for found in rows.values() for r in found)
+        assert figures_mod.figures(bp, month, released, approved_digest=digest_of(bp))["reports"]["reports"]
+
+
 def test_the_largest_plan_stays_within_the_size_the_route_may_send():
     sizes = {n: len(json.dumps(company_records(bp, sample_month(bp)))) for n, bp in (("two", plan(branches=2)), ("fifty", plan(branches=50)))}
     assert sizes["two"] < 140_000 and sizes["fifty"] < 200_000, sizes

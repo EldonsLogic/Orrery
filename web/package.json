@@ -21,7 +21,7 @@
     "eslint": "9.39.5",
     "jsdom": "26.1.0",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.73.0",
+    "typescript-eslint": "8.76.0",
     "vitest": "4.1.12"
   }
 }

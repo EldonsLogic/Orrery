@@ -6,7 +6,7 @@ const BROKEN = `<!doctype html><html lang="en"><head><title>broken</title><style
   .quiet:focus { outline: none }
   .wide { width: 900px }
   .cut { width: 60px; overflow: hidden; white-space: nowrap }
-  .cover { position: fixed; inset: 0 0 auto 0; height: 80px; background: #fff }
+  .cover { position: fixed; inset: 0 0 auto 0; height: 80px; background: #fff; z-index: 1 }
   .faint { color: #ccc; background: #fff }
   .under { position: absolute; top: 20px; left: 8px }
 </style></head><body>

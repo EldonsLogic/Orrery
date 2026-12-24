@@ -48,7 +48,11 @@ export async function launch() {
     const gone = new Promise((resolve) => child.once('exit', resolve));
     child.kill();
     await gone;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      /* Chrome's helpers can still be writing as they exit; a left-over temporary profile must not fail the pass */
+    }
   };
   const version = (await send('Browser.getVersion')).product;
   return { send, close, version };

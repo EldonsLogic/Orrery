@@ -38,6 +38,9 @@ export function install() {
       const el = document.activeElement;
       if (!el || el === document.body || el === document.documentElement) return { end: true };
       const again = el.hasAttribute('data-qa014-seen');
+      // Tab may wrap from the last control to the first one; a return to any other control is a trap.
+      const wrapped = again && el.hasAttribute('data-qa014-first');
+      if (!document.querySelector('[data-qa014-first]')) el.setAttribute('data-qa014-first', '');
       el.setAttribute('data-qa014-seen', '');
       const r = el.getBoundingClientRect();
       const points = [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]];
@@ -50,6 +53,7 @@ export function install() {
       window.qa014prev = el;
       return {
         again,
+        wrapped,
         who: describe(el),
         hidden: r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= document.documentElement.clientWidth || r.bottom <= 0 || r.top >= innerHeight,
         obscured: !hit,

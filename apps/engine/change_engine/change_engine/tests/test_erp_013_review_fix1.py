@@ -510,3 +510,38 @@ def test_write_protected_store_without_meta_fails_closed(tmp_path, monkeypatch):
     assert exc.value.code == "IMP-RECOVERY"
     with pytest.raises(sqlite3.ProgrammingError):
         opened[0].execute("SELECT 1")  # closed
+
+
+# PR #932 fix round 2: Eldon 33 and our N2.
+
+PRICE_EN = ("For this stock line the price per piece, worked out from value and quantity, does not give the value back. "
+            "Check the quantity, or use a bigger unit.")
+
+
+def test_stock_price_refusal_has_its_own_sentence(backend):
+    error = OpeningImporter(backend).preview(stock_batch(qty="3000000000"))["errors"][0]
+    assert (error["code"], error["messages"]["en"]) == ("IMP-PRECISION", PRICE_EN)
+    assert error["messages"]["ar"] and error["ar_review"] == "unreviewed_arabic"
+    plain = OpeningImporter(backend).preview(stock_batch(amount="100.001"))["errors"][0]
+    assert plain["code"] == "IMP-PRECISION" and plain["messages"]["en"] == "An amount exceeds the currency precision."
+
+
+def test_exact_retry_of_a_stock_batch_posted_before_the_price_check_is_already_applied(backend, monkeypatch):
+    from change_engine.importer import validation
+    source = stock_batch(qty="3000000000")  # refused at 9 price decimals, passes at 18
+    with monkeypatch.context() as before_d20:  # a store written before Eldon D20
+        before_d20.setattr(validation, "RATE_PRECISION", 18)
+        first = apply(OpeningImporter(backend), source)
+    stored = backend.records(*COMPANY)
+    importer = OpeningImporter(backend)
+    again = importer.apply(stock_batch(qty="3000000000"), confirmed_by="reviewer", plan_hash=first["plan_hash"])
+    assert again == {"status": "already_applied", "plan_hash": first["plan_hash"]}
+    for who, plan_hash in (("someone", first["plan_hash"]), ("reviewer", "0" * 64)):  # not an exact retry
+        with pytest.raises(ImportFailure) as exc:
+            importer.apply(stock_batch(qty="3000000000"), confirmed_by=who, plan_hash=plan_hash)
+        assert _code(exc) == "IMP-PRECISION"
+    for changed, code in ((stock_batch(qty="3000000001"), "IMP-PRECISION"), (stock_batch(), "IMP-CONFLICT")):
+        with pytest.raises(ImportFailure) as exc:  # other content under the same batch id: refused as before
+            importer.apply(changed, confirmed_by="reviewer", plan_hash=first["plan_hash"])
+        assert _code(exc) == code
+    assert backend.records(*COMPANY) == stored

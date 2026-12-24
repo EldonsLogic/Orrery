@@ -56,10 +56,13 @@ entity, row or mapping field is accepted.
    are preserved; explicit `""` or `None` clears optional fields) before details,
    and journal the hash, source digest, approver, distinct confirmer and before/after snapshots. A
    changed master requires a new preview approval. An identical committed batch
-   returns `already_applied` using its original hash and source digest; an
+   returns `already_applied` using its original hash and source digest, found
+   before the master and price checks run, so a batch posted before a stricter
+   check still answers `already_applied` (N2); an
    altered batch returns `IMP-CONFLICT`. A different batch with any opening rows
    for the same `(tenant, company)` returns `IMP-OPENING-CONFLICT`, including
-   legacy reference records without a claim. There is no supersede/reversal
+   legacy reference records without a claim; while an unposted claim in parts
+   holds the company it returns `IMP-PARTS-WAITING` (see the parts section). There is no supersede/reversal
    path; master-only batches remain possible. Write/journal failure and
    confirmation (`IMP-CONFIRM`) failures roll back inserts **and
    prior-record updates** and record a sanitized failed attempt with the
@@ -145,7 +148,7 @@ apply call it for every stock row at 9 price decimals (Eldon D20), as a check on
 the price is neither stored nor hashed, so plan hashes do not change. A row whose
 price does not give its value back is refused and named
 (`IMP-PRECISION` with `"where": {"list": "Stock", "rows": [n]}`, plus `"parts"` for
-a claim in parts). The bench proof of how many price decimals the engine keeps, and
+a claim in parts), with its own sentence: check the quantity, or use a bigger unit (Eldon 33). The bench proof of how many price decimals the engine keeps, and
 its own stock rounding, stay UNVERIFIED and belong to the posting slice. The market accountant has
 not yet confirmed this rule (Q-551), so live use stays refused. Arithmetic
 uses up to 38 significant input digits and an independent 128-digit Decimal
@@ -294,7 +297,12 @@ claim holds at most `max_rows`, 10,000 rows).
    `missing` part numbers). The same part again with the same content returns
    `already_staged`. Other content, another company, date, currency or part count
    is refused (`IMP-CONFLICT`), and a part of another claim for a company that
-   already has one is refused (`IMP-OPENING-CONFLICT`). A part whose rerun finds
+   already has one is refused: `IMP-PARTS-WAITING` while that set has not posted
+   (send the missing parts and post it, or withdraw it first), `IMP-OPENING-CONFLICT`
+   once it posted (Eldon 12). A part that would take the stored parts of the claim
+   past `max_rows` rows is refused before it is stored (`IMP-LIMIT`), counted under
+   the same write lock as the store, so two parts sent at once cannot both pass; a
+   repeat of a stored part still returns `already_staged` (Eldon 26). A part whose rerun finds
    near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
    is not built yet. A batch id that is already in use, by a posted batch or by a
    claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
@@ -322,7 +330,7 @@ claim holds at most `max_rows`, 10,000 rows).
    part fingerprints. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
    one-part batch under the claim's id, of any company, is refused instead (see 1),
    so it can no longer lock the company's opening. A repeat `apply_parts` that returns
-   `already_applied` compares the plan hash only, which covers every part; harmless.
+   `already_applied` compares the plan hash, which covers every part, and the company; harmless.
 
 Near-duplicate names are only compared within a part, never across parts
 (the budget forbids it). Per-customer balances can then be split over two spellings
@@ -340,7 +348,11 @@ rule of Q-551, so live use stays refused. Production wiring waits for the live
 adapter, the bench evidence and ADR-0039. Before a screen uses the importer, every
 refusal must give the list, the row and the field, and name an invisible sign in a
 name as such (Eldon D4, D13); today only twins and stock prices name a row. That
-work is left whole for the next slice.
+work is left whole for the next slice, with four more points of Eldon's #932 review:
+note who sent each part (11); `IMP-PARTS` names the missing part numbers, and a busy
+store is not reported as a wrong file (27); the other six tests of item 50; and a
+refusal about a waiting set gives its batch id to people of that company, because
+today nobody without it can withdraw the set.
 
 Run from the repository root:
 

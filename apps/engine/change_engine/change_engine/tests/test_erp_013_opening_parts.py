@@ -130,9 +130,15 @@ def test_part_over_the_per_entity_limits_is_refused(store):
     assert code_of(importer.stage, part({"Customer": names}, 1, 2)).code == "IMP-LIMIT"
     rows = [{"customer_code": f"C{i:04d}"} for i in range(251)]
     assert code_of(importer.stage, part({"Customer": rows}, 1, 2)).code == "IMP-LIMIT"
-    narrow = OpeningImporter(store, max_rows=5)  # each part fits, the claim of 8 rows does not
-    stage_all(narrow, small())
-    assert narrow.preview_parts(dict(CLAIM))["errors"][0]["code"] == "IMP-LIMIT"
+    narrow, parts = OpeningImporter(store, max_rows=5), small()  # each part fits, the claim of 8 rows does not
+    assert narrow.stage(parts[0])["status"] == "staged"  # 4 rows
+    assert code_of(narrow.stage, parts[1]).code == "IMP-LIMIT"  # Eldon 26: 4 stored + 2 refused before storing
+    with store.transaction():
+        assert sorted(store.claim_parts("tenant-a", "Synthetic Trading")["parts"]) == [1]
+    importer.withdraw_parts(dict(CLAIM))
+    stage_all(importer, parts)  # a store filled under a wider limit
+    assert narrow.stage(parts[0])["status"] == "already_staged"  # a repeat is not counted again
+    assert narrow.preview_parts(dict(CLAIM))["errors"][0]["code"] == "IMP-LIMIT"  # the overall check stays
 
 
 # Part identity: once, never changed, same claim context.
@@ -149,7 +155,7 @@ def test_same_part_again_is_accepted_once(store):
     ({"posting_date": "2026-01-02"}, "IMP-CONFLICT"),
     ({"company": "Other Co"}, "IMP-CONFLICT"),
     ({"currency": "AED"}, "IMP-CURRENCY"),
-    ({"batch_id": "opening-2"}, "IMP-OPENING-CONFLICT"),
+    ({"batch_id": "opening-2"}, "IMP-PARTS-WAITING"),
     ("count", "IMP-CONFLICT"),
     ("content", "IMP-CONFLICT"),
 ])
@@ -373,7 +379,7 @@ def test_two_stagers_of_one_part_one_wins(store, tmp_path):
     a, b = OpeningImporter(reopen(tmp_path)), OpeningImporter(reopen(tmp_path))
     assert race(lambda: a.stage(small()[2]), lambda: b.stage(small(ar1="11.00")[2])) == ["IMP-CONFLICT", "staged"]
     other = [dict(small()[0], company="Other Co", batch_id=b_id) for b_id in ("claim-x", "claim-y")]
-    assert race(lambda: a.stage(other[0]), lambda: b.stage(other[1])) == ["IMP-OPENING-CONFLICT", "staged"]
+    assert race(lambda: a.stage(other[0]), lambda: b.stage(other[1])) == ["IMP-PARTS-WAITING", "staged"]
     [i.backend.close() for i in (a, b)]
 
 
@@ -398,7 +404,7 @@ def test_one_part_and_parts_hold_the_company_in_turn(store):
     importer = OpeningImporter(store)
     importer.stage(small()[0])
     for one_part in (batch(batch_id="single"), batch()):  # batch() reuses the claim's batch_id
-        assert code_of(apply, importer, one_part).code == "IMP-OPENING-CONFLICT"
+        assert code_of(apply, importer, one_part).code == "IMP-PARTS-WAITING"
     with pytest.raises(ImportFailure), store.transaction():
         store.claim_opening("tenant-a", "Synthetic Trading", "single")  # the store refuses it too
     other = batch(company="Other Co", batch_id="single")
@@ -533,3 +539,88 @@ def test_twin_lines_across_parts_get_the_line_text(store):
     error = importer.preview_parts(dict(CLAIM))["errors"][0]
     assert error["duplicate"]["list"] == "AR" and error["messages"]["en"].startswith("Two lines are")
     assert error["ar_review"] == "unreviewed_arabic"
+
+
+# PR #932 fix round 2: Eldon 26, 50, 12.
+
+# Eldon 26: the row limit is checked when a part arrives, under the store's write lock.
+
+def test_row_limit_counts_stored_parts_sent_with_the_rows_wrapper(store):
+    narrow, parts = OpeningImporter(store, max_rows=7), small()
+    parts[1]["datasets"]["Customer"] = {"rows": parts[1]["datasets"]["Customer"]}  # 2 rows, one dict
+    assert narrow.stage(parts[1])["status"] == "staged"
+    assert narrow.stage(parts[0])["status"] == "staged"  # 2 + 4 rows
+    assert code_of(narrow.stage, parts[2]).code == "IMP-LIMIT"  # 6 + 2 > 7
+    with store.transaction():
+        assert sorted(store.claim_parts("tenant-a", "Synthetic Trading")["parts"]) == [1, 2]
+
+
+def test_two_parts_sent_at_once_cannot_both_pass_the_row_limit(store, tmp_path):
+    parts = small()
+    OpeningImporter(store).stage(parts[0])  # 4 rows; 2 more fit in 7, 4 more do not
+    a, b = OpeningImporter(reopen(tmp_path), max_rows=7), OpeningImporter(reopen(tmp_path), max_rows=7)
+    assert race(lambda: a.stage(parts[1]), lambda: b.stage(parts[2])) == ["IMP-LIMIT", "staged"]
+    [i.backend.close() for i in (a, b)]
+
+
+# Eldon 50 (a): two tenants with the same company name and batch id never touch each other's claim.
+
+def tenant_b(tmp_path):
+    return SQLiteImportBackend(str(tmp_path / "claim.db"), company_currencies={("tenant-b", "Synthetic Trading"): "SAR"},
+                               session=lambda: {"user_id": "b-user", "human": True, "tenant_id": "tenant-b",
+                                                "companies": ["Synthetic Trading"], "roles": ["Accounts Manager"]})
+
+
+def test_two_tenants_with_the_same_company_and_batch_id_keep_their_claims_apart(store, tmp_path):
+    importer = OpeningImporter(store)
+    stage_all(importer, small())
+    b_claim = dict(CLAIM, tenant_id="tenant-b")
+    with tenant_b(tmp_path) as b_store:
+        other = OpeningImporter(b_store)
+        assert code_of(other.withdraw_parts, dict(b_claim)).code == "IMP-PARTS"
+        assert other.preview_parts(dict(b_claim))["errors"][0]["code"] == "IMP-PARTS"
+        assert other.stage(dict(small()[0], tenant_id="tenant-b"))["status"] == "staged"
+        assert other.withdraw_parts(dict(b_claim))["status"] == "withdrawn"
+        assert apply_as(other, batch(tenant_id="tenant-b"))["status"] == "applied"  # an opening under opening-1
+        b_rows = b_store.records("tenant-b", "Synthetic Trading")
+        assert {r["entity"] for r in b_rows} >= {"TrialBalance", "AR"}
+    assert importer.preview_parts(dict(CLAIM))["ok"]
+    assert importer.withdraw_parts(dict(CLAIM))["status"] == "withdrawn"
+    stage_all(importer, small())
+    assert post(importer)["status"] == "applied" and len(posted(store)) == 8
+    assert store.records("tenant-b", "Synthetic Trading") == b_rows
+
+
+# Eldon 50 (b): a posted claim's approval does not answer for another company.
+
+def test_posted_claim_hash_sent_for_another_company_is_refused(store):
+    importer = OpeningImporter(store)
+    stage_all(importer, small())
+    plan_hash = importer.preview_parts(dict(CLAIM))["plan_hash"]
+    assert post(importer)["status"] == "applied"
+    other = dict(CLAIM, company="Other Co")
+    assert code_of(importer.apply_parts, other, confirmed_by="reviewer", plan_hash=plan_hash).code == "IMP-CONFLICT"
+    assert posted(store, "Other Co") == []
+
+
+# Eldon 12: a waiting set is named as waiting; a posted opening keeps IMP-OPENING-CONFLICT.
+
+def test_waiting_set_has_its_own_sentence_and_tells_other_companies_nothing(store, tmp_path):
+    importer = OpeningImporter(store)
+    importer.stage(small()[0])
+    error = code_of(importer.stage, dict(small()[0], batch_id="opening-2")).to_dict()
+    assert error["messages"]["en"] == ("An opening in parts is waiting for this company. Nothing of it has been posted. "
+                                       "Send the missing parts and post it, or withdraw it first.")
+    assert error["ar_review"] == "unreviewed_arabic" and error["messages"]["ar"]
+    with other_co_user(tmp_path) as other_store:
+        other = OpeningImporter(other_store)
+        assert code_of(other.stage, dict(small()[0], batch_id="opening-2")).code == "IMP-AUTH"
+        assert apply_as(other, batch(company="Other Co", batch_id="other-1"))["status"] == "applied"
+
+
+def test_posted_opening_in_parts_keeps_the_opening_conflict(store):
+    importer = OpeningImporter(store)
+    stage_all(importer, small())
+    assert post(importer)["status"] == "applied"
+    assert code_of(apply, importer, batch(batch_id="single")).code == "IMP-OPENING-CONFLICT"
+    assert code_of(importer.stage, dict(small()[0], batch_id="opening-2")).code == "IMP-OPENING-CONFLICT"

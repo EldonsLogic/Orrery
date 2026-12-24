@@ -8,7 +8,7 @@ import re
 from .backend import ImportBackend
 from .errors import ImportFailure
 from .validation import (MASTER_FIELDS, OPENING_FIELDS, bounded, business_key, canonical, prepare,
-                         prepare_parts, stage_part, text)
+                         one_part_source_digest, part_rows, prepare_parts, stage_part, text)
 
 
 class OpeningImporter:
@@ -190,6 +190,9 @@ class OpeningImporter:
                     or detached["tenant_id"] != tenant
                     or detached_batch_id != batch_id):
                 raise ImportFailure("IMP-AUTH")
+            retry = self._exact_retry(detached, tenant, batch_id, user_id, confirmed_by, plan_hash)
+            if retry is not None:
+                return retry
             initial, _ = self._prepare(detached)
             if initial["tenant_id"] != tenant or initial["batch_id"] != batch_id:
                 raise ImportFailure("IMP-AUTH")
@@ -219,8 +222,9 @@ class OpeningImporter:
                 if plan["tenant_id"] != tenant or plan["batch_id"] != batch_id:
                     raise ImportFailure("IMP-AUTH")
                 if any(plan["datasets"].get(entity) for entity in OPENING_FIELDS):
-                    if self.backend.claim_parts(tenant, plan["company"]) is not None:
-                        raise ImportFailure("IMP-OPENING-CONFLICT")  # an opening in parts holds the company
+                    held = self.backend.claim_parts(tenant, plan["company"])
+                    if held is not None:
+                        raise ImportFailure(self._held_by_parts(tenant, plan["company"], held))
                     self.backend.claim_opening(tenant, plan["company"], batch_id)
                 if self.backend.batch_id_staged(tenant, batch_id):
                     # A claim in parts holds this batch id (any company, masters-only batches too):
@@ -235,6 +239,37 @@ class OpeningImporter:
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
             fields = {"duplicate": exc.duplicate, "where": exc.where} if isinstance(exc, ImportFailure) else {}
             raise ImportFailure(code, **fields) from None
+
+    def _exact_retry(self, detached, tenant, batch_id, user_id, confirmed_by, plan_hash):
+        """N2: an exact retry of a posted batch answers already_applied before the master and price checks.
+
+        Only the same user's confirmation with the posted plan hash, company and source digest of an
+        applied journal entry counts. Anything else, an error included, returns None and apply runs as before.
+        """
+        try:
+            if (confirmed_by != user_id or not isinstance(plan_hash, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", plan_hash)):
+                return None
+            meta, digest = one_part_source_digest(detached, self.max_rows, self.backend.company_currency)
+            if (meta["tenant_id"], meta["batch_id"], meta["company"]) != (tenant, batch_id, detached["company"]):
+                return None
+            previous = self.backend.journal(tenant, batch_id)  # a read, as _prepare reads it; never rewritten
+            if (previous and previous["status"] == "applied" and previous["company"] == meta["company"]
+                    and previous.get("source_digest") == digest
+                    and hmac.compare_digest(previous["plan_hash"], plan_hash)):
+                return {"status": "already_applied", "plan_hash": plan_hash}
+        except Exception:
+            return None
+        return None
+
+    def _held_by_parts(self, tenant, company, claim):
+        """Eldon 12: a claim in parts holds the company; caller holds the transaction and is of that company.
+
+        The claim's rows stay after it posts, so only an unposted set is reported as waiting.
+        """
+        if self.backend.opening_posted(tenant, company, claim["batch_id"]):
+            return "IMP-OPENING-CONFLICT"
+        return "IMP-PARTS-WAITING"
 
     def _write(self, tenant, plan, plan_hash, user_id):
         """Write masters, then details, then the journal, inside the caller's transaction."""
@@ -319,7 +354,7 @@ class OpeningImporter:
                 held = {}
                 if claim is not None:
                     if claim["batch_id"] != batch_id:
-                        raise ImportFailure("IMP-OPENING-CONFLICT")
+                        raise ImportFailure(self._held_by_parts(tenant, meta["company"], claim))
                     if claim["context"] != context or claim["of"] != of:
                         raise ImportFailure("IMP-CONFLICT")
                     held = claim["parts"]
@@ -327,6 +362,10 @@ class OpeningImporter:
                     raise ImportFailure("IMP-CONFLICT")  # the same part number with other content
                 status = "already_staged" if number in held else "staged"
                 if status == "staged":
+                    # Eldon 26: the claim's row limit before storing, counted under the same write lock.
+                    stored = sum(part_rows(p["source"]) for p in held.values())
+                    if stored + sum(part["counts"].values()) > self.max_rows:
+                        raise ImportFailure("IMP-LIMIT")
                     self.backend.stage_part(tenant, meta["company"], batch_id, context, number, of,
                                             part["digest"], detached)
             staged = sorted(set(held) | {number})

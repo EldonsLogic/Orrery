@@ -106,3 +106,40 @@ Builder: Claude Opus 5.5; advisor consulted twice. Points from the round 1 revie
   - D19 text choice -> CAUGHT by test_twin_lines_of_an_opening_list_get_their_own_text, test_twin_lines_across_parts_get_the_line_text, test_balance_rows_twice_for_one_account_or_party_name_both_rows
   - D8 IMP-RECOVERY removed -> CAUGHT by test_write_protected_store_without_meta_fails_closed
   - D8 close removed -> CAUGHT by test_write_protected_store_without_meta_fails_closed
+
+## Fix round 2 (coordinator 234)
+Builder: Claude Opus 5.5; advisor consulted twice. Eldon's line-by-line of #932 (items 26, 50, 12, 33) and our own N1, N2.
+- Eldon 26: `stage` refuses `IMP-LIMIT` before storing when the stored parts plus this one exceed `max_rows`,
+  counted from the stored part sources inside the same `BEGIN IMMEDIATE` transaction as the store (no new column,
+  no migration). A repeat of a stored part still answers `already_staged`; the check in `prepare_parts` stays.
+  The rows wrapper of DSC-019 is unwrapped by one shared helper (`dataset_rows`), so a wrapped list counts its rows.
+  Two parts sent at once on two connections: one `staged`, one `IMP-LIMIT` (race test).
+- Eldon 50: test (a) two tenants with the same company name and batch id; it also closes our N1 (breaking the
+  tenant out of `batch_id_staged` or out of `opening_posted` turns it red). Test (b) a posted claim's hash sent
+  for Other Co gives `IMP-CONFLICT`.
+- Eldon 12: new code `IMP-PARTS-WAITING` with his sentence (Arabic unreviewed), at the one-part apply and at
+  staging, only while the waiting set has not posted; a posted opening keeps `IMP-OPENING-CONFLICT`. The batch-id
+  refusal (`IMP-CONFLICT`, says nothing) is unchanged. Only a caller of that company and tenant can reach it.
+- Eldon 33: `IMP-PRECISION` with `where` gets his stock price sentence (Arabic unreviewed); the code stays.
+- N2: one-part `apply` first looks for an exact retry of a posted batch (same user, plan hash, company and source
+  digest, journal applied), computing the source digest from phases A and C only, so a stock batch posted before
+  the price check answers `already_applied`. Anything else falls through to the old path unchanged (codes recorded
+  at HEAD and asserted after: other content gives `IMP-PRECISION` or `IMP-CONFLICT` as before).
+- One-part digests and plan hashes: unchanged (pinned test passes; the digest code moved into one shared function).
+- Eldon's "Next slice" list (11, 27, the other six tests of item 50, the waiting-set number) is left whole; README names it.
+- Tests: ERP-013 suites 715 passed (707 before, plus 8 new tests).
+- Breaks, one at a time in one scratch copy (deleted after), all caught:
+  - M1 stage limit check removed -> test_part_over_the_per_entity_limits_is_refused, test_row_limit_counts_stored_parts_sent_with_the_rows_wrapper, test_two_parts_sent_at_once_cannot_both_pass_the_row_limit
+  - M2 limit also counts a repeat -> test_part_over_the_per_entity_limits_is_refused
+  - M3 stored rows ignored -> the same three as M1
+  - M4 wrapper counted with len(dict) -> test_row_limit_counts_stored_parts_sent_with_the_rows_wrapper
+  - M5 prepare_parts limit removed -> test_part_over_the_per_entity_limits_is_refused
+  - M6a apply: posted gate dropped -> test_posted_opening_in_parts_keeps_the_opening_conflict
+  - M6b stage: posted gate dropped -> test_posted_opening_in_parts_keeps_the_opening_conflict
+  - M6c never WAITING -> 4 tests (the three Eldon named plus test_waiting_set_has_its_own_sentence_and_tells_other_companies_nothing)
+  - M7 WAITING at the batch-id refusal -> the three H1 tests
+  - M8 tenant out of batch_id_staged -> test_two_tenants_with_the_same_company_and_batch_id_keep_their_claims_apart
+  - M9 tenant out of opening_posted -> the same test
+  - M10 apply_parts company check removed -> test_posted_claim_hash_sent_for_another_company_is_refused
+  - M11 stock price sentence removed -> test_stock_price_refusal_has_its_own_sentence
+  - M12 to M15 N2 shortcut removed, its user gate, its plan hash and its digest compare -> test_exact_retry_of_a_stock_batch_posted_before_the_price_check_is_already_applied

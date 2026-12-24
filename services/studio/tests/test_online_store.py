@@ -1,4 +1,6 @@
 """WEB-062, ADR-0141: storage, spending ledger and test phone of the online judge demo."""
+import sqlite3
+
 import pytest
 
 from services.studio import apphost  # noqa: F401  (puts the packages on the path)
@@ -12,6 +14,22 @@ class Clock:
 
     def __call__(self):
         return self.t
+
+
+def test_a_disk_of_an_earlier_version_keeps_its_answers_and_takes_a_practice_company(tmp_path):
+    path = str(tmp_path / "d.sqlite")
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, source TEXT NOT NULL, "
+                "seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0)")
+    old.execute("INSERT INTO spaces (id, token, created, source, seen, answers) VALUES ('s', 't', 1, 'a', 1, '{\"n\": 1}')")
+    old.commit()
+    old.close()
+    for _ in range(2):  # the first start adds what is missing, the next one finds it
+        s = Store(path)
+        assert s.load("s")[0] == {"n": 1}
+        s.keep_practice("s", "{}", "seal", "[]", "seal")
+        assert s.practice("s") == ("{}", "seal", "[]", "seal")
+        s.close()
 
 
 def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp_path):

@@ -111,6 +111,32 @@ class _NoAI:
         raise RuntimeError("no AI connection")
 
 
+class _Answers:
+    """The lock of one judge's answers. A message keeps it while the AI thinks, for seconds. A page that needs it then is
+    refused as busy and asks again by itself, so it holds none of the places that all judges share (pace.py)."""
+
+    def __init__(self):
+        self._held, self.asking = threading.Lock(), False
+
+    def __enter__(self):
+        while self.asking or not self._held.acquire(timeout=0.2):
+            if self.asking:
+                raise Refused(429, "busy", 2)
+
+    def __exit__(self, *_):
+        self._held.release()
+
+    def during(self, send):
+        """`send` to the AI, called by the message that has the lock."""
+        def ask(*request):
+            self.asking = True
+            try:
+                return send(*request)
+            finally:
+                self.asking = False
+        return ask
+
+
 class Space(DiscoveryRuntime):
     """One judge's interview, plan, approval and test phone. Built from the stored answers after a restart."""
 
@@ -120,8 +146,10 @@ class Space(DiscoveryRuntime):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
-        ai = DemoAI(ledger(store, sid, send, notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        lock = _Answers()
+        ai = DemoAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
+        self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
         self.closed = False  # dropped: a request that still holds this object must not save its answers back
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
@@ -758,14 +786,17 @@ class App:
 
     def _release(self, env) -> tuple:
         """The judge, in the place of the plan's approvers, approves items that wait in their own practice company. The browser
-        names ids and nothing else; what an id is, and what its approval changes, comes from the company's own month."""
+        names ids and the plan they were shown for, and nothing else; what an id is, and what its approval changes, comes from the
+        company's own month. The numbers repeat from plan to plan, so a list of an earlier plan approves nothing."""
         space = self._space(env)  # signed in before the body is read
         body = self._object(env)
         ids = body.get("ids")
-        if set(body) != {"ids"} or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
+        if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
         with self._turn(space):
             plan = self._approved_plan(space)
+            if body["planDigest"] != content_digest(plan):
+                raise Refused(409, "not_waiting")
             made = space.kept_practice(plan) or self._build(space, plan)
             if made.get("ok") is False:
                 return self._json(409, made)

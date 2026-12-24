@@ -14,18 +14,19 @@ In the online judge demo, everything under "Your practice company" now comes fro
 - `services/studio/demo_ai.py`: the key and the model are checked at the start; a refused key costs our ledger nothing.
 - `services/studio/requirements-online.txt`, `Dockerfile`: packages with hashes.
 - `services/studio/README.md`: the addresses, the limits, and the steps for the person who sets up the host.
-- `web/app/src/demo/{company,patient}.ts` (new): one reader for all pages of the practice company; a busy service is asked once more, then "Try again".
+- `web/app/src/demo/{company,patient}.ts` (new): one reader for all pages of the practice company; a busy service is asked up to three more times, then "Try again".
 - `web/app/src/components/practice/`, `components/approvals/` (new), `app/(app)/approvals/`: approve one item or all of them.
 - `web/app/src/components/home/`, `components/reports/`, `components/departments/`, `components/records/`: what waits, with the way to the approvals.
 - `web/app/demo-pages.json`: approvals, home, reports and departments belong to the practice company.
 - Tests: `services/studio/tests/test_online_approvals.py`, `test_online_limits.py` (new), `web/app/src/components/approvals/approvals.test.tsx`, `web/app/src/demo/patient.test.ts` (new), and the tests of the files above.
 
 - After the reviews of the records and the figures (24 December): `web/app/src/records/`, `web/app/src/home/`, `components/practice/WaitingSection.tsx`, `services/studio/practice/{figures,records}.py` and their tests. Names head the records, every amount says which side of VAT it is on, long amounts fit their tile, an item that belongs to another names it, a payment waits for its invoice.
+- After the second security review (24 December): an approval names the plan its list belongs to, a disk of an earlier version gets the missing columns at the start, and judges who wait for the AI keep nobody from the pages, also when they open pages while they wait.
 - Merged: `qa-009-practice-company` at aee85fe2f, its final head. The service passes the digest stored at the approval to every part of the practice company.
 
 ## Decisions
 - ADR-0141 (still Proposed): item 6 says what is stored for the approvals and what signing out does, item 7 which pages belong to the practice company, item 8 the limits on requests.
-- A chat message takes no place of its address in the limits, because it waits for the AI for seconds and judges may share one address.
+- A chat message has a place of its own in the limits (one per space, 24 in all), because it waits for the AI for seconds. The container runs 48 threads for that.
 
 - One address works on six requests at once and four more wait, so that the health check and judges elsewhere are answered sooner; four practice companies being made leave places for reading.
 

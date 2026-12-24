@@ -33,10 +33,10 @@ export function usePractice() {
   }, [attempt, show]);
 
   const approve = async (items: ReadonlyArray<Held>) => {
-    if (busy.current || items.length === 0) return;
+    if (busy.current || items.length === 0 || answer?.kind !== 'ready') return;
     busy.current = true;
     setSending(items.map((i) => i.id));
-    const said = await approveItems(items.map((i) => i.id));
+    const said = await approveItems(items.map((i) => i.id), answer.data.planDigest);
     // Read again whatever the answer was: the list on screen is then what the service holds.
     const now = said.kind === 'signedOut' ? said : await readPractice();
     busy.current = false;

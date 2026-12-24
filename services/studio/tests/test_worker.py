@@ -1,4 +1,5 @@
-"""WEB-062: 16 slow visitors cannot stop the online demo. Runs the container's own command on this machine, no Docker."""
+"""WEB-062: as many slow visitors as it has threads cannot stop the online demo. Runs the container's own command on this machine, no Docker."""
+import errno
 import os
 import re
 import shlex
@@ -10,17 +11,23 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
 from services.studio import _paths as P
-from services.studio import check_proxy
+from services.studio import check_proxy, pace
 
 COMMAND = re.search(r'"exec (gunicorn .*)"\]', (P.REPO / "services/studio/Dockerfile").read_text(encoding="utf-8")).group(1)
+THREADS = int(re.search(r"--threads (\d+) ", COMMAND).group(1))
 
 
 def test_the_container_starts_the_worker_that_limits_slow_visitors():
     assert "--worker-class services.studio.worker.Worker " in COMMAND and "--keep-alive 0 " in COMMAND
+
+
+def test_the_health_check_the_pages_and_signing_in_always_have_threads():
+    assert THREADS >= pace.ALL_AT_ONCE + pace.MESSAGES_AT_ONCE + 12
 
 
 def test_a_short_answer_does_not_wait_behind_long_calculations(monkeypatch):
@@ -44,7 +51,7 @@ def port(tmp_path):
     (tmp_path / "out" / "demo").mkdir(parents=True)
     (tmp_path / "out" / "demo" / "index.html").write_text('<script src="/_next/big.js"></script>')
     (tmp_path / "out" / "_next").mkdir()
-    (tmp_path / "out" / "_next" / "big.js").write_bytes(b"1" * 20_000_000)
+    (tmp_path / "out" / "_next" / "big.js").write_bytes(b"1" * 2_000_000)  # more than a connection takes in unread; 48 of them fit into the network memory of a laptop
     (tmp_path / "conf.py").write_text(  # the same limits, shorter
         "from services.studio import online, worker\n"
         "worker.HEADER_SECONDS = worker.SEND_SECONDS = online.BODY_SECONDS = 1\nworker.CLOSE_SECONDS = 0.5\n")
@@ -81,11 +88,11 @@ def _healthy(port, seconds) -> bool:
     ("GET /_next/big.js HTTP/1.1\r\n{host}\r\n", False),  # a reply that is not read
     ("GET /healthz HTTP/1.1\r\n{host}\r\n", False),  # an answered visitor who does not hang up
 ], ids=["refused", "body", "headers", "unread", "stays"])
-def test_sixteen_slow_visitors_do_not_stop_the_demo(port, tmp_path, first, trickle):
+def test_a_slow_visitor_on_every_thread_does_not_stop_the_demo(port, tmp_path, first, trickle):
     stop, origin = threading.Event(), f"http://127.0.0.1:{port}"
     opening = first.format(host=f"Host: 127.0.0.1:{port}\r\n", origin=origin).encode()
     visitors = []
-    for _ in range(16):
+    for _ in range(THREADS):
         c = socket.socket()
         c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         c.connect(("127.0.0.1", port))
@@ -113,10 +120,30 @@ def test_sixteen_slow_visitors_do_not_stop_the_demo(port, tmp_path, first, trick
     assert ("reply_not_read" in log) == ("big.js" in first)
 
 
+@pytest.mark.parametrize("fault,said", [
+    (TimeoutError(), ["reply_not_read"]), (OSError(errno.ENOBUFS, "No buffer space available"), ["reply_not_sent ENOBUFS"]), (BrokenPipeError(errno.EPIPE, "gone"), None)])
+def test_a_reply_that_cannot_be_sent_is_one_line_in_the_log(monkeypatch, fault, said):
+    pytest.importorskip("gunicorn")
+    from services.studio import worker
+
+    def send(self, req, conn):
+        raise fault
+    monkeypatch.setattr(worker.ThreadWorker, "handle_request", send)
+    lines, w = [], worker.Worker.__new__(worker.Worker)
+    w.log = SimpleNamespace(warning=lambda text, *more: lines.append(text % more))
+    conn = SimpleNamespace(late=SimpleNamespace(cancel=lambda: None), sock=SimpleNamespace(settimeout=lambda s: None))
+    if said is None:  # gunicorn knows a visitor who left, and is silent
+        with pytest.raises(BrokenPipeError):
+            w.handle_request(None, conn)
+    else:
+        assert w.handle_request(None, conn) is False
+    assert lines == (said or [])
+
+
 @pytest.fixture()
 def quick_check(monkeypatch):
     """The founder's check, shortened like the server's limits."""
-    for name, value in {"HEADERS_OVER": 3, "BODY_OVER": 3, "REPLY_AFTER": 3, "VISITORS": 64, "HOLD": 3, "QUICK": 1.5}.items():
+    for name, value in {"HEADERS_OVER": 3, "BODY_OVER": 3, "REPLY_AFTER": 3, "VISITORS": 4 * THREADS, "HOLD": 3, "QUICK": 1.5}.items():
         monkeypatch.setattr(check_proxy, name, value)
     said = []
     return said, lambda port: check_proxy.check(f"http://127.0.0.1:{port}", said.append)

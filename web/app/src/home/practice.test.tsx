@@ -229,7 +229,7 @@ describe('when there are no figures', () => {
     fetched.mockImplementation(async () => answer({ standIn: true }));
     expect(await mount(page())).toContain(messages.en.practiceHome.failed);
   });
-  it.each(pageList)('%s: a busy service is asked once more, then its words and Try again are shown', async (_, page) => {
+  it.each(pageList)('%s: a busy service is asked again by itself, then its words and Try again are shown', async (_, page) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     host = document.body.appendChild(document.createElement('div'));
@@ -237,8 +237,11 @@ describe('when there are no figures', () => {
     for (const [locale, words] of [['en', 'Many people are here now.'], ['ar', 'العرض مشغول الآن.']] as const) {
       fetched.mockReset().mockImplementation(async () => answer({ error: { code: 'busy', message: { en: 'Many people are here now.', ar: 'العرض مشغول الآن.' } } }, 429));
       await act(async () => root!.render(<NextIntlClientProvider key={locale} locale={locale} messages={messages[locale]} timeZone="UTC"><SessionProvider initial={session}>{page()}</SessionProvider></NextIntlClientProvider>));
-      await pass(5000);
+      await pass(2100);
       expect(fetched).toHaveBeenCalledTimes(2);
+      expect(host.textContent).not.toContain(words);
+      await pass(8000);
+      expect(fetched).toHaveBeenCalledTimes(4);
       expect(host.textContent).toContain(words);
       expect(host.textContent).not.toContain(messages[locale].practiceHome.refused);
       expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practiceHome.retry);

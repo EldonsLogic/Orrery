@@ -85,7 +85,7 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
     expect(sent.map((s) => s.path)).toEqual([PRACTICE, RELEASE, PRACTICE]);
     const { init } = releases()[0]!;
     expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', headers: { 'content-type': 'application/json' } });
-    expect(JSON.parse(String(init.body))).toEqual({ ids: ['BILL-0001'] });
+    expect(JSON.parse(String(init.body))).toEqual({ ids: ['BILL-0001'], planDigest: first.planDigest });
     expect(button('Approve Supplier invoice BILL-0001')).toBeUndefined();
     const status = host.querySelector('[role="status"]')!;
     expect(status.textContent).toBe('Supplier invoice BILL\u20110001 is approved.14 items still wait.');
@@ -97,7 +97,7 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
   it('approves all of them with one button, and then leads to what changed', async () => {
     await mount(page());
     await press(m.waiting.approveAll);
-    expect(JSON.parse(String(releases()[0]!.init.body))).toEqual({ ids });
+    expect(JSON.parse(String(releases()[0]!.init.body))).toEqual({ ids, planDigest: first.planDigest });
     expect(host.textContent).toContain('15 items are approved.');
     expect(host.textContent).toContain('Nothing waits for a person now.');
     expect(host.textContent).not.toContain(m.waiting.empty); // said once
@@ -208,7 +208,7 @@ describe('the decision', () => {
 });
 
 describe('a service that is busy', () => {
-  it('is asked once more by itself, then the page offers to try again', async () => {
+  it('is asked again by itself, then the page offers to try again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const busy = vi.fn(async () => refusal('busy', 429, 'Many people are here now.'));
     vi.stubGlobal('fetch', busy);
@@ -221,8 +221,9 @@ describe('a service that is busy', () => {
     expect(host.textContent).not.toContain('Many people');
     await pass(200);
     expect(busy).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain('Many people');
     await pass(10_000);
-    expect(busy).toHaveBeenCalledTimes(2);
+    expect(busy).toHaveBeenCalledTimes(4);
     expect(host.textContent).toContain('Many people are here now.');
     expect(host.querySelector('a[href^="/chat"]')).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => reply(first)));

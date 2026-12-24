@@ -21,7 +21,7 @@ from .practice.records import company_records
 import simulator  # noqa: E402  (practice put services/blueprint on the path)
 
 PARTS = ("practice", "records", "figures")  # one page address each: /v1/demo/<part>
-WAITING = 3  # builds that may wait behind the one that runs: about two seconds, and never more than 4 of the 16 threads
+WAITING = 3  # builds that may wait behind the one that runs: about two seconds, and never more than 4 of the 12 places of pace.py
 MOST = 400_000  # characters of one stored answer; the largest plans of the interview need under 260,000
 MOST_IDS = 200  # of one approval: more documents than a sample month may have (practice/month.py)
 

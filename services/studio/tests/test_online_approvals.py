@@ -31,8 +31,15 @@ def small(monkeypatch):
     return calls
 
 
-def release(b, *ids, **env):
-    return b.call("POST", RELEASE, {"ids": list(ids)}, **env)
+def digest(b):
+    """Of the plan whose list this judge sees."""
+    space = b.app.spaces.get(sid(b)) if sid(b) else None
+    plan = space and space.approved_plan()
+    return online.content_digest(plan) if plan else "0" * 64
+
+
+def release(b, *ids, plan=None, **env):
+    return b.call("POST", RELEASE, {"ids": list(ids), "planDigest": plan or digest(b)}, **env)
 
 
 def waiting(b):
@@ -123,13 +130,29 @@ def test_an_id_that_does_not_wait_here_approves_nothing(make, small, ids):
     assert refused(r, 409, "not_waiting") and kept(b) == row and waiting(b) == ["INV-1", "INV-2", "SO-1"]
 
 
+def test_a_list_of_an_earlier_plan_approves_nothing(make, small):
+    """The numbers repeat from plan to plan: what the judge saw in one tab is no decision on the plan approved in another."""
+    b = approved(make(Provider()))
+    seen = b.call("GET", PATH).json["planDigest"]
+    assert seen == digest(b)
+    b.app.store.close()
+    b.app = make(Provider())  # a fresh test phone too, whose code can be used at once
+    b.answers()["q_branches"]["values"] = {"branches": 3}
+    assert b.approve().status == 200 and waiting(b) == ["INV-1", "INV-2", "SO-1"] and digest(b) != seen
+    row = kept(b)
+    for other in (seen, "0" * 64, "\ud800"):
+        assert refused(release(b, "INV-1", plan=other), 409, "not_waiting") and kept(b) == row
+    assert release(b, "INV-1").status == 200
+
+
 @pytest.mark.parametrize("body", [
     {}, [], {"ids": []}, {"ids": "INV-1"}, {"ids": {"INV-1": 1}}, {"ids": [1]}, {"ids": [None]}, {"ids": [["INV-1"]]},
     {"ids": ["INV-1"] * (online_practice.MOST_IDS + 1)}, {"ids": ["INV-1"], "amount": "1.00"}, {"ids": ["INV-1"], "month": {}},
-    {"ids": ["INV-1"], "planDigest": "x"}, b"not json", b""])
-def test_the_browser_sends_ids_and_nothing_else(make, small, body):
+    {"ids": ["INV-1"], "planDigest": 1}, {"ids": ["INV-1"], "planDigest": None}, b"not json", b""])
+def test_the_browser_sends_ids_and_their_plan_and_nothing_else(make, small, body):
     b = approved(make(Provider()))
-    r = b.call("POST", RELEASE, body)
+    r = b.call("POST", RELEASE, {"planDigest": digest(b), **body} if isinstance(body, dict) else body)
+    assert b.call("POST", RELEASE, {"ids": ["INV-1"]}).status == 400
     assert r.status in (400, 413) and r.json["error"]["code"] == "invalid_request" and small == []
 
 

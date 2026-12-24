@@ -152,25 +152,80 @@ def test_ten_judges_in_one_room_are_never_refused(make):
         assert [r.status for r in got] == [200] * 10, path
 
 
-def test_ten_judges_in_one_room_can_all_wait_for_the_ai(make):
-    """A message takes seconds; it takes no place of its address, so the pages of the others still open."""
-    ai = Provider()
-    app = make(ai, Limits(source_micro_usd=3_000_000))  # money enough for ten calls at once
-    judges = [Browser(app).sign_in() for _ in range(10)]
-    ai.gate, out = threading.Event(), []
+class Held(threading.Event):
+    """The scripted AI answers when the test says so, however slow this machine is."""
+
+    def wait(self, timeout=None):
+        return super().wait(120)
+
+
+def test_many_judges_wait_for_the_ai_and_every_page_still_opens(make):
+    """A message takes seconds and costs little here, so it takes none of the places that the pages share."""
+    ai, most = Provider(), pace.MESSAGES_AT_ONCE
+    app = make(ai, Limits(source_micro_usd=9_000_000, day_micro_usd=9_000_000))  # money enough for all these calls at once
+    judges = [Browser(app).sign_in() for _ in range(most)]
+    ai.gate, out = Held(), []
     threads = [threading.Thread(target=lambda j=j: out.append(j.send("hello there, this is a longer story of our small company in Dubai today").status))
                for j in judges]
     for t in threads:
         t.start()
-    end = time.monotonic() + 10
-    while app.pace._inside["all"] < 10 and time.monotonic() < end:
+    end = time.monotonic() + 60
+    while len(ai.calls) < most and time.monotonic() < end:
         time.sleep(0.01)
-    assert app.pace._inside["all"] == 10
-    assert Browser(app).sign_in().call("GET", "/v1/demo/next").status == 200
+    assert app.pace._inside["messages"] == most > 16 and not app.pace._inside["all"]
+    other = Browser(app).sign_in()
+    assert other.call("GET", "/v1/demo/next").status == other.call("GET", "/v1/discovery/draft").status == 200
+    assert busy(other.send("hello")) and busy(judges[0].send("and one more thing"))
     ai.gate.set()
     for t in threads:
-        t.join(30)
-    assert out == [200] * 10
+        t.join(60)
+    assert out == [200] * most and not app.pace._inside
+
+
+def test_a_page_opened_while_the_ai_thinks_keeps_no_place(make):
+    """The message has the answers for itself until the AI is done. Pages of the same judge do not queue behind it."""
+    ai = Provider()
+    b = Browser(make(ai)).sign_in()
+    ai.gate, out = Held(), []
+    t = threading.Thread(target=lambda: out.append(b.send("hello there, this is a longer story of our small company in Dubai today").status))
+    t.start()
+    assert ai.inside.wait(60)
+    began = time.monotonic()
+    for path in ("/v1/demo/next", "/v1/discovery/draft", "/v1/discovery/review", "/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures"):
+        assert busy(b.call("GET", path)), path
+    assert b.call("GET", "/v1/demo/conversation").status == 200  # what was said so far needs no wait
+    assert time.monotonic() - began < 30 and not b.app.pace._inside["all"]
+    ai.gate.set()
+    t.join(60)
+    assert out == [200] and b.call("GET", "/v1/discovery/draft").status == b.call("GET", "/v1/demo/next").status == 200
+
+
+def test_pages_that_wait_when_the_ai_is_asked_leave_the_line():
+    lock, said = online._Answers(), []
+
+    def page():
+        try:
+            with lock:
+                said.append("read")
+        except online.Refused as exc:
+            said.append(exc.code)
+    with lock:
+        t = threading.Thread(target=page)
+        t.start()
+        time.sleep(0.3)
+        assert said == []  # a short piece of work is waited for
+        assert lock.during(lambda: t.join(30) or list(said))() == ["busy"]
+    page()
+    assert said == ["busy", "read"]
+
+
+def test_one_space_waits_for_the_ai_with_one_message():
+    p = pace.Pace()
+    with p.one("a", "x", long=True):
+        with pytest.raises(pace.Busy), p.one("a", "x", long=True):
+            pass
+        with p.one("b", "x", long=True), p.one("a", "x"):
+            pass
 
 
 def test_the_memory_of_visitors_has_an_end(monkeypatch):

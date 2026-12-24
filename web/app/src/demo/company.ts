@@ -1,6 +1,6 @@
 // WEB-062: how every page of the judge's practice company talks to the service: `GET /v1/demo/practice`, `records` and
 // `figures`, and `POST /v1/demo/practice/release`. Same origin, proved by the session cookie. The browser names the items to
-// approve and nothing else; every figure is the service's own.
+// approve and the plan they were shown for; every figure is the service's own.
 import { isBusy, patientFetch } from './patient';
 
 export type Text = { en: string; ar: string };
@@ -38,7 +38,7 @@ export const readCompany = <T>(part: Part, sound: (body: unknown) => boolean, si
   ask(`/v1/demo/${part}`, { signal }, (body) => (sound(body) ? (body as T) : undefined));
 
 /** Approves items that wait. The pages read their figures again afterwards; asking twice for the same item changes nothing. */
-export const approveItems = (ids: ReadonlyArray<string>) =>
-  ask('/v1/demo/practice/release', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) }, (body) =>
+export const approveItems = (ids: ReadonlyArray<string>, planDigest: string) =>
+  ask('/v1/demo/practice/release', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, planDigest }) }, (body) =>
     record(body) && Number.isSafeInteger(body.waiting) ? (body.waiting as number) : undefined,
   );

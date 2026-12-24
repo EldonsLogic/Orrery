@@ -2,11 +2,12 @@
 step in which it waits for a visitor. Gunicorn has none for slow request headers, for a visitor who does not read the
 reply, or for one who does not hang up. The body has its own limit in online.py.
 
-These limits hold per connection. Connections beyond the 16 threads wait their turn and each may use its full limit, so one
-burst, opened once, stops the service for about (connections / 16) x limit. Only a host proxy that takes in whole requests
+These limits hold per connection. Connections beyond the 48 threads wait their turn and each may use its full limit, so one
+burst, opened once, stops the service for about (connections / 48) x limit. Only a host proxy that takes in whole requests
 and whole replies, and caps connections, prevents that (README, "A proxy in front is required")."""
 from __future__ import annotations
 
+import errno
 import socket
 import sys
 import threading
@@ -66,4 +67,9 @@ class Worker(ThreadWorker):
             return super().handle_request(req, conn)
         except TimeoutError:  # one line; gunicorn would log a full traceback for each such visitor
             self.log.warning("reply_not_read")
+            return False
+        except OSError as exc:
+            if exc.errno in (errno.EPIPE, errno.ECONNRESET, errno.ENOTCONN):  # the visitor left: gunicorn says nothing
+                raise
+            self.log.warning("reply_not_sent %s", errno.errorcode.get(exc.errno, "?"))  # such as no network memory left (ENOBUFS)
             return False

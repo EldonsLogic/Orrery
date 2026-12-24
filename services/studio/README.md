@@ -62,7 +62,7 @@ Open questions are numbered in [`__init__.py`](__init__.py). In short: the first
 `online.py` is a separate WSGI app for championship judges: one passcode, one private space per browser, saved answers and AI spending limits. Made-up data only. Build the screens with `NEXT_PUBLIC_DEMO_ONLINE=1 pnpm build` in `web/app`, set the variables listed at the top of `online.py`, then run one worker:
 
 ```bash
-gunicorn --workers 1 --threads 16 --worker-class services.studio.worker.Worker --keep-alive 0 "services.studio.online:create_app()"
+gunicorn --workers 1 --threads 48 --worker-class services.studio.worker.Worker --keep-alive 0 "services.studio.online:create_app()"
 ```
 
 The chat page opens on the visitor's conversation so far (`GET /v1/demo/conversation`, the cookie's own space only). The latest
@@ -80,21 +80,21 @@ The practice company of the approved plan ("Practice company" above) has three a
 | `GET /v1/demo/practice` | `practise(plan, sample_month(plan), approved_digest=…)`: build steps, checks, the month, what waits; plus `approved`, the ids approved so far, `vatRegistered`, and on each waiting item `against`, the id of an invoice's order or a payment's invoice |
 | `GET /v1/demo/records` | `company_records(plan, month, approved, approved_digest=…)`: the record types of the plan and their rows |
 | `GET /v1/demo/figures` | `figures(plan, month, approved, approved_digest=…)`: home, reports and departments |
-| `POST /v1/demo/practice/release` with `{"ids": [...]}` | approves those items and answers `{"approved": n, "waiting": n}`, counts of all of them. Read the three addresses again for the new figures |
+| `POST /v1/demo/practice/release` with `{"ids": [...], "planDigest": "..."}` | approves those items and answers `{"approved": n, "waiting": n}`, counts of all of them. Read the three addresses again for the new figures |
 
-The plan and the month are the service's own. `approved_digest` is the digest stored when the judge approved. The browser names ids and nothing else; an id that the space's own month does not hold as waiting refuses the whole request, and one that was approved before changes nothing. All three parts are worked out together from one month and one list of approved ids, so no two pages can disagree. That takes about one second for a new plan and half a second for an approval, one at a time for all judges with three more waiting. It is stored with the space (at most 400,000 characters, sealed for this space, plan and code version; the approved ids have a seal of their own and outlive a new code version) and deleted with it: at once with "Start again" and "Sign out", else 30 days after the last visit. A new approval of a plan starts with nothing approved. The checks it counts are checks inside the practice company, not on a real system.
+The plan and the month are the service's own. `approved_digest` is the digest stored when the judge approved. The browser names ids and the `planDigest` of the list it shows, and nothing else. Document numbers repeat from plan to plan, so a list of another plan is refused as a whole. An id that the space's own month does not hold as waiting refuses the whole request, and one that was approved before changes nothing. All three parts are worked out together from one month and one list of approved ids, so no two pages can disagree. That takes about one second for a new plan and half a second for an approval, one at a time for all judges with three more waiting. It is stored with the space (at most 400,000 characters, sealed for this space, plan and code version; the approved ids have a seal of their own and outlive a new code version) and deleted with it: at once with "Start again" and "Sign out", else 30 days after the last visit. A new approval of a plan starts with nothing approved. The checks it counts are checks inside the practice company, not on a real system.
 
 | Answer | When | Body |
 |---|---|---|
 | 200 | the plan is approved | see above |
 | 409 `not_approved` | no plan, no decision yet, sent back, or an answer changed since | `{"error": {"code", "message": {"en", "ar"}}}` |
-| 409 `not_waiting` | an id of the release waits no longer, or never did; nothing was approved | same shape |
+| 409 `not_waiting` | an id of the release waits no longer, or never did, or the list belongs to another plan; nothing was approved | same shape |
 | 409 `PRACTICE-PAYMENT` | a payment without its invoice; nothing was approved | the practice package's own words, same shape |
 | 409 `PRACTICE-...` | this approved plan or its month cannot be run | the practice package's own plain text, same shape: show it as it is |
-| 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks once more by itself after two seconds, then offers "Try again" |
+| 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks up to three more times by itself, two seconds apart, then offers "Try again" |
 | 429 `daily_limit` | the space's messages of the day are used up; a build and a release count as one each | same shape |
 
-**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 6 being answered, and four more wait up to two seconds for a place. The whole service: 12 of the 16 threads, so that `/healthz`, the pages and signing in always have one. The plan of a space is made once and kept in memory while its answers stay the same.
+**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 6 being answered, and four more wait up to two seconds for a place. The whole service: 12 of the 48 threads. A chat message waits for the AI for seconds, so it has a place of its own: one per space, 24 in all, and nobody who waits for the AI keeps another judge from the pages. While the AI thinks, that judge's own plan and practice pages answer `busy` and ask again, so they hold no place either. The last 12 threads are for `/healthz`, the pages and signing in. The plan of a space is made once and kept in memory while its answers stay the same.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
 
@@ -140,10 +140,10 @@ The host's proxy must:
 5. keep the browsers' connections open itself. The container answers one request per connection and then closes it, so nobody holds
    one open there; between proxy and container a new connection costs about 2 ms a file (measured on macOS over localhost).
 
-**Why.** The container has 16 threads. `worker.py` and `--keep-alive 0` limit how long one slow visitor holds a thread: 5 seconds
-for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up. Connections beyond 16 wait their turn, and each may
+**Why.** The container has 48 threads. `worker.py` and `--keep-alive 0` limit how long one slow visitor holds a thread: 5 seconds
+for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up. Connections beyond 48 wait their turn, and each may
 use its full limit. So without the proxy one burst from one computer is enough, with no reconnecting, and the outage lasts about
-(connections / 16) x limit. Measured without a proxy, on macOS over localhost only:
+(connections / 48) x limit. Measured without a proxy, on macOS over localhost only, when it had 16 threads:
 
 | Connections opened once | `/healthz` answered again after |
 |---|---|
@@ -151,7 +151,7 @@ use its full limit. So without the proxy one burst from one computer is enough, 
 | 64 with a slow sign-in body | about 60 s |
 | 64 that do not read a 20 MB reply | about 98 s |
 
-By the same sum 1,000 slow bodies would take about 15 minutes (not run).
+With 48 threads the same sum gives about a third of these times, and 1,000 slow bodies would take about 5 minutes (not run).
 
 **Check on the real host before the event.** On a founder's computer with Python 3.9 or later, from the repo root, with the exact
 address judges open:

@@ -49,7 +49,7 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    each part compares the plan with the digest stored at the approval and refuses any other. It comes back only for exactly that plan and to the space's own cookie. A seal keyed with the host's secret ties the
    stored text to the space, the plan and the version of the code.
    Beside it are stored the numbers of the documents the judge approved in it, for example `INV-0003`, with a seal of their
-   own for this space and plan: no time, no name and no amount. The browser sends such numbers and nothing else; the server
+   own for this space and plan: no time, no name and no amount. The browser sends such numbers and the digest of the plan they were shown for, and nothing else; the server
    takes only those its own month holds for a person, a payment only with or after its invoice, and works out every page again from the month and this one list, so no
    two pages can disagree. A newly approved plan starts with an empty list. All of it lives in the space's own row, so "Start
    again", "Sign out" and the 30 days delete it with everything else.
@@ -78,10 +78,11 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    build and each approval in it counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
    reply. The number of requests is limited in three steps (`pace.py`): per space 60 at one moment, 2 a
    second and 3 being answered; per address 300, 10 a second and 6 with 4 more waiting, wide because judges may sit in one room; and for the whole
-   service 12 of the 16 threads, so that the health check, the pages and signing in always have one. Who is over a limit of
-   their own takes nothing from the people at the same address. A chat message counts in the first and the last of the three
-   places only, since it waits for the AI for seconds. The time limits hold per connection. More connections than the 16 threads wait their turn, so one burst, with no
-   reconnecting, stops the service for about (connections / 16) x limit: without a proxy, on macOS over localhost, 160
+   service 12 of the 48 threads, so that the health check, the pages and signing in always have one. Who is over a limit of
+   their own takes nothing from the people at the same address. A chat message waits for the AI for seconds, so it takes
+   a place of its own, one per space and 24 in all, and none of the pages; until the AI has answered, a page of the same judge
+   that needs the answers is refused as busy and holds no place. The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
+   reconnecting, stops the service for about (connections / 48) x limit: with 16 threads and without a proxy, on macOS over localhost, 160
    unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy
    is therefore required that receives each whole request before passing it on, takes the whole reply from the service at
    once, caps connections and is the only way in. `services/studio/check_proxy.py` must pass on the real address before

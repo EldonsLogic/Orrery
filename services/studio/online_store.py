@@ -62,6 +62,10 @@ class Store:
                 sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
                 micro_usd INTEGER NOT NULL);""")
+        there = {row[1] for row in self._db.execute("PRAGMA table_info(spaces)")}
+        for column in ("practice", "practice_seal", "approvals", "approvals_seal"):  # a disk of an earlier version has its table without them
+            if column not in there:
+                self._db.execute(f"ALTER TABLE spaces ADD COLUMN {column} TEXT")
 
     def _hash(self, token: str) -> str:
         return hashlib.sha256(f"{self.gate}.{token}".encode("utf-8")).hexdigest()

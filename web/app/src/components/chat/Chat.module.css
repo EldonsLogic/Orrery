@@ -53,6 +53,7 @@
 .row {
   display: flex;
   min-inline-size: 0;
+  scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-2)); /* where a long reply lands (ChatScreen.tsx) */
 }
 
 .row[data-role='user'] {

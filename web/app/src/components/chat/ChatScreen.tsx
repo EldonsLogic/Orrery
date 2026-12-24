@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { followsStream } from '../../chat/follow';
+import { followsStream, landing } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
 import { suggestionKeys } from '../../chat/suggestions';
@@ -23,6 +23,19 @@ export type ChatScreenProps = {
 };
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+/** Move the page to the newest turn (`landing`). A reply is met below the top bar: its row says how far (scroll margin). */
+function land(dock: HTMLElement | null, behavior: ScrollBehavior) {
+  const row = dock?.closest('section')?.querySelector<HTMLElement>('ol > li:last-child[data-role="assistant"]');
+  const { innerHeight, scrollY } = window;
+  const top = landing({
+    innerHeight,
+    scrollY,
+    scrollHeight: document.documentElement.scrollHeight,
+    replyTop: row ? row.getBoundingClientRect().top + scrollY - (parseFloat(getComputedStyle(row).scrollMarginTop) || 0) : undefined,
+  });
+  if (top !== null) window.scrollTo?.({ top, behavior });
+}
 
 /**
  * One chat for every role (ADR-0004). It shows what the server streams and decides nothing itself. Layout: one calm
@@ -71,7 +84,7 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   }, []);
 
   // Keep the newest turn in view as it arrives: scroll the page to its end, so the last turn sits just above the docked
-  // composer (instantly when the reader prefers reduced motion).
+  // composer (instantly when the reader prefers reduced motion). A reply longer than the screen lands at its first line.
   const pinned = useRef(true);
   const turns = useRef(0);
   useEffect(() => {
@@ -88,7 +101,7 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
     turns.current = state.messages.length;
     if (sent) pinned.current = true;
     if (!pinned.current) return;
-    window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
+    land(dock.current, sent && !reducedMotion() ? 'smooth' : 'auto');
   }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey, steps.length]);
 
   // Phones, emails and the like are stored as a marker (services/operate/privacy/mask.py); the reader sees a word.
@@ -96,11 +109,11 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
     () => (demo?.turns ?? []).map((m, i) => ({ id: `before-${i}`, role: m.role, text: plainText(m.text).replace(/\[pd:[a-z]+\]/g, () => td('chat.hidden')), streaming: false })),
     [demo, td],
   );
-  // A conversation that comes back opens on its latest message.
+  // A conversation that comes back opens on its latest message, at its first line when it is long.
   const returning = before.length > 0;
   const started = useRef(false); // by the sample company's button, which goes away with the greeting
   useEffect(() => {
-    if (returning) window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+    if (returning) land(dock.current, 'auto');
   }, [returning]);
   const messages = before.length ? [...before, ...state.messages] : state.messages;
   const empty = messages.length === 0 && !running;

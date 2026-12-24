@@ -359,7 +359,7 @@ def test_a_rename_that_reads_like_a_result_or_hides_the_report_is_refused(name):
 
 
 def test_a_rename_cannot_add_a_language_the_report_screens_do_not_have():
-    refused("change_report_name", rename("Ventes", ("labels", "fr"))[0].propose, OWNER, SESSION, "x", change_decision())
+    refused("change_report_name", rename({**FULL["labels"], "fr": "Ventes"}, ("labels",))[0].propose, OWNER, SESSION, "x", change_decision())
 
 
 @pytest.mark.parametrize("name", ["Sales overview", " sales  OVERVIEW", "Sales\u200b overview"])

@@ -40,6 +40,14 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - Merged tree with #1004 at 26a063835, tried locally: the agui tests pass; test_gateway_caller.py fails in the one named test and passes with the one line changed.
 - Load measurement again, because calls.py changed: all five cells pass, 95 of 100 events within 2.21 to 2.93 s, longest silence 4.0 s.
 
+## After the re-check (Claude Sonnet 5.6)
+- The two Mediums (places for calls, spellings of a host) are fixed on #1003 and came in through it.
+- Low, audit numbers: one check covers every screen of its stream, so the numbers are added up for one screen and never across screens; the code, identity/service.py and ADR-0097 item 11 say so. A lost number stands in the log line with person, screens, minute and number. A yes after which the roles cannot be read is counted (`RolesUnread`); a yes after the time limit is in no number, and item 11 says that.
+- updates_load.py: `--identity-seconds` measures a slow identity service of one tenant; a column for stuck calls. The plan row names `product_domain`.
+- Checked locally: the agui tests (447 passed) and the identity tests (731 passed); each of the 4 new guards taken out once turns a test red. Merged tree with #1004 at 481013655: test_gateway_caller.py fails in its three cases of one test and passes with the one line changed; of the agui tests one failed there and here, a wrong minute in a new test, corrected since.
+- Identity service of one tenant, ten streams, limit 2 s. Failed streams of the ten with four places: 0 at 0.1 s, 4 at 0.7 s, 10 at 2 s. With a place for every step thread: 0, 0 and 10. At most 10 calls were stuck. The other tenants: 95 of 100 events within 2.43 s.
+- Load measurement again: all five cells pass, 95 of 100 events within 2.20 to 3.04 s, longest silence 4.1 s.
+
 ## Tokens or cost
 Unknown.
 

@@ -33,7 +33,7 @@ export function PracticeScreen() {
           {company === shared('practice') ? null : <p className={styles.note}>{company}</p>}
           <BuildSection data={data} />
           <MonthSection month={data.month} notice={data.notices.month} held={data.held.length} vat={data.vatRegistered} />
-          <WaitingSection held={data.held} approved={data.approved.length} desk={desk} />
+          <WaitingSection held={data.held} approved={data.approved.length} vat={data.vatRegistered} desk={desk} />
         </>
       ) : (
         <PracticeStates answer={answer?.kind === 'ready' ? null : answer} retry={retry} />

@@ -6,7 +6,7 @@ import { readCompany, type Refusal, type Text } from '../../demo/company';
 export type { Text };
 export type Step = { kind: string; label: Text; count: number };
 export type Row = { metric: string; label: Text; expected: string; actual: string | null; currency: string; status: string; statusLabel: Text };
-export type Held = { id: string; kind: string; label: Text; date: string; partyName: Text; amount: string; currency: string; reason: Text; approvers: Text[] };
+export type Held = { id: string; kind: string; label: Text; date: string; partyName: Text; amount: string; currency: string; reason: Text; approvers: Text[]; /** The order of an invoice, the invoice of a payment. */ against: string | null };
 export type Practice = {
   standIn: true;
   realSystemBuilt: false;
@@ -57,7 +57,7 @@ const practice = shape({
     warnings: list(shape({ label: text })),
     notTested: list(text),
   }),
-  held: list(shape({ id: str, kind: str, label: text, date: day, partyName: text, amount, currency, reason: text, approvers: list(text) })),
+  held: list(shape({ id: str, kind: str, label: text, date: day, partyName: text, amount, currency, reason: text, approvers: list(text), against: (v) => v === null || str(v) })),
   approved: list(str),
 });
 

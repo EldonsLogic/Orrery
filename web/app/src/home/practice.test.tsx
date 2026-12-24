@@ -78,6 +78,9 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.line);
     expect(out).toContain(p.kpis.salesNet);
     expect(out).toContain(p.approvals.title);
+    expect(out).toContain(p.kpis.receivablesVat);
+    expect(out).toContain(p.approvals.vat);
+    expect(host.querySelector('h1')!.textContent).toBe(p.welcome);
     if (locale === 'en') {
       expect(out).toContain(shown(kpi('sales_month')));
       expect(out).toContain(shown(kpi('receivables')));
@@ -92,6 +95,13 @@ describe('the three pages of the practice company', () => {
     expect(await axeClean()).toEqual([]);
   });
 
+  it('names no VAT in a company without it', async () => {
+    fetched.mockImplementation(async () => answer({ ...data, vatRegistered: false }));
+    const out = await mount(<HomeView />);
+    expect(out).toContain(messages.en.practiceHome.kpis.receivables);
+    expect(out).not.toContain('VAT');
+  });
+
   it('a first visit, with nothing approved, shows what waits beside the sales', async () => {
     const kpis = data.home.kpis.map((k) => (k.id === 'sales_month' ? { ...k, value: { amount: '0.00', currency: 'AED' }, waiting: { amount: '9604.68', currency: 'AED' } } : k));
     fetched.mockImplementation(async () => answer({ ...data, home: { ...data.home, kpis } }));
@@ -104,7 +114,7 @@ describe('the three pages of the practice company', () => {
     expect(tile.textContent).toContain(messages.en.practiceHome.entered);
     const call = host.querySelector('section[aria-labelledby="waiting-call"]')!;
     expect(call.textContent).toContain(`${data.waiting} items wait for your decision`);
-    expect(call.textContent).toContain('9,604.68 AED of sales is not counted yet.');
+    expect(call.textContent).toContain('9,604.68 AED of sales, before VAT, is not counted yet.');
     expect(call.querySelector('a[href^="/approvals"]')!.textContent).toBe('Approve what is waiting');
     expect(call.compareDocumentPosition(tile)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(out).not.toContain('NaN');
@@ -135,7 +145,7 @@ describe('the three pages of the practice company', () => {
     };
     const homes = data.departments.homes;
     const changed = { ...homes.sales, figures: homes.sales.figures.map((f) => (f.unit === 'money' ? { ...f, value: '1234.56' } : f)) };
-    fetched.mockImplementation(async () => answer({ ...data, waiting: 0, departments: { ...data.departments, homes: { ...homes, sales: changed } } }));
+    fetched.mockImplementation(async () => answer({ ...data, waiting: 0, home: { ...data.home, approvals: [] }, departments: { ...data.departments, homes: { ...homes, sales: changed } } }));
     const before = fetched.mock.calls.length;
     await press();
     expect(fetched.mock.calls.length).toBe(before + 1);
@@ -156,8 +166,18 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.metrics.sales.order_count);
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
     expect(host.querySelectorAll('select option')).toHaveLength(1);
+    expect(out).toContain(p.everyReport);
     onlyFigures();
     expect(await axeClean()).toEqual([]);
+  });
+
+  it('a report that cannot be read again names no other period, because there is none', async () => {
+    await mount(<ReportsPage />);
+    fetched.mockImplementation(async () => answer({}, 500));
+    await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === 'Refresh figures')!.click());
+    await settle();
+    expect(host.textContent).toContain(messages.en.practiceHome.failedBody);
+    expect(host.textContent).not.toContain('another period');
   });
 
   it.each(['en', 'ar'] as const)('a department shows its figures, queues and documents (%s)', async (locale) => {
@@ -173,7 +193,8 @@ describe('the three pages of the practice company', () => {
     onlyFigures();
     expect(await axeClean()).toEqual([]);
     const buying = await mount(<DepartmentPage dept="purchasing" />, locale);
-    expect(buying).toContain(p.metrics.purchasing.spend);
+    expect(buying).toContain(p.metrics.purchasing.spend_vat);
+    expect(buying).toContain(p.metrics.finance.payables_outstanding_vat);
     expect(buying).not.toContain(messages[locale].practiceHome.metrics.sales.revenue_net);
     expect(await mount(<DepartmentPage dept="inventory" />, locale)).toContain(p.stock);
   });
@@ -208,8 +229,24 @@ describe('when there are no figures', () => {
     fetched.mockImplementation(async () => answer({ standIn: true }));
     expect(await mount(page())).toContain(messages.en.practiceHome.failed);
   });
+  it.each(pageList)('%s: a busy service is asked once more, then its words and Try again are shown', async (_, page) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    for (const [locale, words] of [['en', 'Many people are here now.'], ['ar', 'العرض مشغول الآن.']] as const) {
+      fetched.mockReset().mockImplementation(async () => answer({ error: { code: 'busy', message: { en: 'Many people are here now.', ar: 'العرض مشغول الآن.' } } }, 429));
+      await act(async () => root!.render(<NextIntlClientProvider key={locale} locale={locale} messages={messages[locale]} timeZone="UTC"><SessionProvider initial={session}>{page()}</SessionProvider></NextIntlClientProvider>));
+      await pass(5000);
+      expect(fetched).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain(words);
+      expect(host.textContent).not.toContain(messages[locale].practiceHome.refused);
+      expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practiceHome.retry);
+    }
+    vi.useRealTimers();
+  });
   it('refuses an answer that does not call itself a stand-in', async () => {
-    for (const bad of [{ ...data, standIn: false }, { ...data, realSystemBuilt: true }, { ...data, currency: 'x' }]) {
+    for (const bad of [{ ...data, standIn: false }, { ...data, realSystemBuilt: true }, { ...data, currency: 'x' }, { ...data, waiting: data.waiting + 1 }]) {
       fetched.mockImplementation(async () => answer(bad));
       expect((await readFigures()).kind).toBe('error');
     }

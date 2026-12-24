@@ -71,7 +71,9 @@ def _company(plan: dict, month: dict, approved, before) -> dict:
     if approved:
         now = release(plan, month, list(approved))
         made = {**made, "month": now["month"], "held": now["held"]}
-    return {**made, "vatRegistered": plan["compliance"]["vat"]["registered"] is True, "approved": list(approved)}
+    of = {d["id"]: d["against"] for kind in month["documents"].values() for d in kind if d.get("against")}  # an invoice's order, a payment's invoice
+    return {**made, "held": [{**h, "against": of.get(h["id"])} for h in made["held"]],
+            "vatRegistered": plan["compliance"]["vat"]["registered"] is True, "approved": list(approved)}
 
 
 def make(plan: dict, digest: str, approved=(), before=None) -> tuple:

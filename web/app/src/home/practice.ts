@@ -42,7 +42,7 @@ function isFigures(v: unknown): boolean {
   return (
     typeof v.vatRegistered === 'boolean' && isMatch(v.currency, CURRENCY) && isCount(v.waiting) &&
     isObject(period) && isMatch(period.period, MONTH) && isMatch(period.as_of, DAY) &&
-    isObject(home) && isMatch(home.asOf, DAY) && listOf(home.kpis, isKpi, 3) && listOf(home.approvals, isWaiting, 200) &&
+    isObject(home) && isMatch(home.asOf, DAY) && listOf(home.kpis, isKpi, 3) && listOf(home.approvals, isWaiting, 200) && (home.approvals as unknown[]).length === v.waiting &&
     isObject(reports) && Array.isArray(reports.reports) && isObject(reports.results) &&
     isObject(departments) && Array.isArray(departments.departments) && isObject(departments.homes)
   );

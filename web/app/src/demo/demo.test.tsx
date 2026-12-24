@@ -282,6 +282,19 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(assign).toHaveBeenCalledWith('/demo/');
   });
 
+  it.each(['restart', 'signOut'] as const)('forgets what was added to the records once the service has deleted the rest (%s)', async (what) => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() });
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', reply(500, {}));
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d[what].open).click());
+    await act(async () => button(d[what].yes).click());
+    expect(sessionStorage.length).toBe(1);
+    vi.stubGlobal('fetch', reply(200, {}));
+    await act(async () => button(d[what].yes).click());
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it('shows the code, says it proves nothing, and fetches the next one in time', async () => {
     vi.useFakeTimers();
     let n = 0;

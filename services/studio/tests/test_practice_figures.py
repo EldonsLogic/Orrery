@@ -162,6 +162,20 @@ def test_shapes_are_those_of_the_read_routes(country, currency, vat):
     assert out["standIn"] is True and out["realSystemBuilt"] is False
 
 
+@pytest.mark.parametrize("vat", [True, False])
+def test_every_amount_has_a_name_that_says_which_side_of_vat_it_is_on(vat):
+    words = [json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["practiceHome"]["metrics"] for lang in ("en", "ar")]
+    out, seen = figures(*made("ae", "AED", vat)), {}
+    for part in (*(h["figures"] for h in out["departments"]["homes"].values()), *(r["rows"] for r in out["reports"]["results"].values())):
+        seen.update({r["metric_id"]: r["label_key"].split(".")[1:] for r in part})
+    said = [{metric: names[group][name] for metric, (group, name) in seen.items()} for names in words]
+    both = {"sales.waiting", "purchasing.spend", "purchasing.waiting", "finance.receivables_outstanding", "finance.payables_outstanding",
+            "finance.receivables_total", "finance.payables_total"}
+    assert both < set(seen)
+    assert {m for m, text in said[0].items() if "VAT" in text} == ({*both, "sales.revenue_net", *(m for m in seen if m.startswith("vat."))} if vat else set())
+    assert {m for m, text in said[1].items() if "ضريبة" in text} == {m for m, text in said[0].items() if "VAT" in text}
+
+
 def test_vat_in_the_price_is_taken_out_of_sales():
     plan, month = made("ae", "AED", True, (("q_prices_include_vat", True),))
     assert month["prices_include_vat"] is True

@@ -64,6 +64,11 @@
   font-weight: var(--text-label-weight);
 }
 
+.titleRow h1 {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .titleRow {
   display: flex;
   flex-wrap: wrap;

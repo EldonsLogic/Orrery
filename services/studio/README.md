@@ -77,7 +77,7 @@ The practice company of the approved plan ("Practice company" above) has three a
 
 | Address | What it answers |
 |---|---|
-| `GET /v1/demo/practice` | `practise(plan, sample_month(plan))`: build steps, checks, the month, what waits; plus `approved`, the ids approved so far, and `vatRegistered` |
+| `GET /v1/demo/practice` | `practise(plan, sample_month(plan))`: build steps, checks, the month, what waits; plus `approved`, the ids approved so far, `vatRegistered`, and on each waiting item `against`, the id of an invoice's order or a payment's invoice |
 | `GET /v1/demo/records` | `company_records(plan, month, approved)`: the record types of the plan and their rows |
 | `GET /v1/demo/figures` | `figures(plan, month, approved)`: home, reports and departments |
 | `POST /v1/demo/practice/release` with `{"ids": [...]}` | approves those items and answers `{"approved": n, "waiting": n}`, counts of all of them. Read the three addresses again for the new figures |

@@ -70,6 +70,8 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
   const labelOf = (id: string) => plan.fields.find((f) => f.id === id)?.label ?? id;
   const issues = checkMapping(mapping, plan);
   const preview = step === 'preview' || step === 'confirm' ? validateRows(body, mapping, plan, data) : null;
+  /** The file's line of the record that could not be saved. */
+  const badLine = result?.status === 'invalid' && result.row !== undefined ? preview?.rows.filter((r) => !r.errors.length)[result.row]?.line : undefined;
   const n = (v: number) => formatNumber(locale as Locale, v, 'latn');
 
   async function readFile(file: File | undefined) {
@@ -231,9 +233,10 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
         <Card className={styles.stepCard}>
           <Alert ref={answer} tabIndex={-1} tone={result.status === 'saved_demo' ? 'success' : result.status === 'waiting_for_gateway' ? 'info' : 'warning'}
             title={result.status === 'saved_demo' ? tp('imported', { count: preview?.validCount ?? 0 }) : undefined}>
-            {tf(`result.${result.status === 'invalid' ? 'refused' : result.status}`)}
+            {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{badLine ? `${t('preview.line')} ${badLine}. ` : null}{labelOf(e.fieldId)}: {te(e.code)}</p>) : tf(`result.${result.status}`)}
           </Alert>
           <div className={styles.stepActions}>
+            {result.status === 'saved_demo' || result.status === 'waiting_for_gateway' ? null : <Button variant="secondary" onClick={() => { setResult(null); setStep('preview'); }}>{t('back')}</Button>}
             <a className={styles.textLink} href={recordHref(entityId)}>{entity ? pick(entity.pluralLabels, locale, entityId) : t('back')}</a>
           </div>
         </Card>

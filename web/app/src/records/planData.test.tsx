@@ -76,6 +76,13 @@ const submit = async () => {
   await settle();
 };
 
+const choose = async (csv: string) => {
+  const file = { name: 'c.csv', type: 'text/csv', size: csv.length, text: async () => csv }; // jsdom's File has no text()
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { value: [file] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 20)); });
+};
+
 beforeEach(() => {
   sessionStorage.clear();
   nav.push.mockReset();
@@ -145,14 +152,24 @@ describe('the pages', () => {
     expect([...host.querySelectorAll('ol li')].map((x) => x.textContent)).toEqual(['The sample month moved it to Pending approvalOct 26, 2026', 'The sample month created this recordOct 26, 2026']);
     expect(host.querySelector('a[href="/records/?type=customer&id=CUST-002"]')!.textContent).toContain('Dar Al Wafa');
   });
+  it('heads a record by the name the plan gives it, with its code beside it, and a document by its number', async () => {
+    for (const [l, name] of [['en', 'Dar Al Wafa Distribution'], ['ar', 'دار الوفاء للتوزيع']] as const) {
+      await show('type=customer&id=CUST-002', l);
+      const h1 = host.querySelector('h1')!;
+      expect([h1.textContent, h1.nextElementSibling!.textContent]).toEqual([name, 'CUST-002']);
+      await show('type=sales_order&id=SO-0012', l);
+      expect(host.querySelector('h1')!.textContent).toBe('SO-0012');
+    }
+  });
   it('says who adds records the month has none of, and gives a way back from an address that leads nowhere', async () => {
     const m = messages.en.records.plan;
     await show('type=sales_quote');
     expect(host.textContent).toContain('In your plan, these people can add them: Sales representative.');
-    for (const [q, words, way] of [['type=unknown', m.noType, '/records/'], ['type=customer&id=CUST-900', m.noRecord, '/records/?type=customer']] as const) {
+    for (const [q, words, way] of [['type=unknown', m.noType, '/records/'], ['type=sales_quote&id=new', messages.en.records.form.noAccess, '/records/?type=sales_quote'], ['type=sales_quote&id=import', messages.en.records.form.noAccess, '/records/?type=sales_quote'], ['type=customer&id=CUST-900', m.noRecord, '/records/?type=customer']] as const) {
       await show(q);
       expect(host.textContent).toContain(words);
       expect(host.querySelector('a')!.getAttribute('href')).toBe(way);
+      expect(host.querySelectorAll('h1')).toHaveLength(1);
     }
   });
   it('follows its own links without loading the page, leaves every other click alone, and moves focus to the new heading', async () => {
@@ -205,6 +222,55 @@ describe('what the visitor adds stays in this tab', () => {
     expect(readVisit('d2')).toEqual({}); // another plan
     expect(fetch).toHaveBeenCalledTimes(2); // the two pages; nothing was sent
   });
+  it('an order for an item without a price is kept without amounts', async () => {
+    await show('type=item&id=new');
+    for (const [name, value] of [['item_code', 'PEN-9'], ['item_name', 'Pen'], ['unit', 'piece']] as const) type(name, value);
+    await submit();
+    await show('type=sales_order&id=new', 'ar');
+    for (const [name, value] of [['customer', 'CUST-001'], ['order_date', '2026-10-30'], ['demo_item', 'ITEM-002'], ['demo_qty', '3']] as const) type(name, value);
+    await submit();
+    expect(host.textContent).toContain(messages.ar.records.form.result.saved_demo);
+    expect(readVisit('d1').sales_order![0]!.items).toEqual([{ item: 'ITEM-002', qty: '3' }]);
+  });
+  it('an amount below zero and a code that another record has are refused by name', async () => {
+    const e = messages.en.records.import.errors;
+    await show('type=item&id=new');
+    for (const [name, value] of [['item_code', 'item-001'], ['item_name', 'Pen'], ['unit', 'piece'], ['selling_price', '-0.5']] as const) type(name, value);
+    await submit();
+    expect(host.textContent).toContain(`Item code: ${e.taken}`);
+    expect(host.textContent).toContain(`: ${e.belowZero}`);
+    expect(sessionStorage.length).toBe(0);
+    type('item_code', 'PEN-9');
+    type('selling_price', '0.5');
+    await submit();
+    expect(host.textContent).toContain(messages.en.records.form.result.saved_demo);
+    await show('type=item&id=ITEM-002'); // its own code is no other record's
+    type('item_name', 'Blue pen');
+    await submit();
+    expect(host.textContent).toContain(messages.en.records.form.result.saved_demo);
+  });
+  it('says so when this browser has no room left', async () => {
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    await show('type=customer&id=CUST-002');
+    type('phone', '+971 000 000 0099');
+    await submit();
+    expect(host.textContent).toContain(messages.en.records.form.result.not_kept);
+    full.mockRestore();
+  });
+  it('an import that cannot be saved names the line, the field and the problem, and leads back to the check', async () => {
+    const press = async (words: string) => {
+      await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
+      await settle();
+    };
+    await show('type=item&id=import');
+    await choose('Item code,Item name,Unit,Selling price\nA-1,Pen,piece,1\nA-2,Pad,,x\nITEM-001,Ink,piece,2');
+    for (const words of ['Next', 'Next', 'Confirm']) await press(words);
+    expect(host.querySelector('[role="alert"], [role="status"]')).not.toBeUndefined();
+    expect(host.textContent).toContain(`${messages.en.records.import.preview.line} 4. Item code: ${messages.en.records.import.errors.taken}`);
+    expect(sessionStorage.length).toBe(0);
+    await press(messages.en.records.import.back);
+    expect(host.textContent).toContain(messages.en.records.import.preview.note);
+  });
   it('an edit keeps both languages of a name that did not change, and names the field that is wrong', async () => {
     await show('type=customer&id=CUST-002');
     type('phone', 'abc');
@@ -235,10 +301,7 @@ describe('what the visitor adds stays in this tab', () => {
     expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
     await show('type=customer&id=import');
     const csv = `Customer name,Mobile\n${Array.from({ length: 200 }, (_, i) => `${'Very long shop name '.repeat(6)}${i},+971 000 000 0000`).join('\n')}`;
-    const file = { name: 'c.csv', type: 'text/csv', size: csv.length, text: async () => csv }; // jsdom's File has no text()
-    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, 'files', { value: [file] });
-    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 20)); });
+    await choose(csv);
     for (const words of ['Next', 'Next', 'Confirm']) {
       await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
       await settle();

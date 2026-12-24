@@ -85,7 +85,7 @@ export function checkMapping(mapping: ReadonlyArray<string | null>, plan: Import
 }
 
 // ---- validation ----
-export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone';
+export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone' | 'belowZero' | 'taken';
 export type RowError = { fieldId: string; code: ErrorCode; value: string };
 export type PreviewRow = { line: number; values: Record<string, string>; errors: ReadonlyArray<RowError> };
 export type ImportPreview = { rows: ReadonlyArray<PreviewRow>; validCount: number; invalidCount: number };

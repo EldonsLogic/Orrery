@@ -22,7 +22,9 @@ vi.mock('next/navigation', () => ({
 
 const PRACTICE = '/v1/demo/practice';
 const RELEASE = '/v1/demo/practice/release';
-const first = { ...built, vatRegistered: false, approved: [] as string[] };
+const PAID: Record<string, string> = { 'PAY-0001': 'INV-0003', 'PAY-0002': 'INV-0004' }; // the invoice of each payment, as in the sample month
+const waits = built.held.map((h) => ({ ...h, against: PAID[h.id] ?? null }));
+const first = { ...built, held: waits, vatRegistered: false, approved: [] as string[] };
 const kept = built.held.filter((h) => h.approvers.length === 0).map((h) => h.id);
 const ids = built.held.map((h) => h.id);
 const m = messages.en.practice;
@@ -57,7 +59,7 @@ beforeEach(() => {
   sent = [];
   onRelease = (asked) => {
     const approved = [...(company as typeof first).approved, ...asked];
-    const held = built.held.filter((h) => !approved.includes(h.id));
+    const held = waits.filter((h) => !approved.includes(h.id));
     company = { ...first, approved, held, month: held.length > 3 ? first.month : released.month };
     return reply({ approved: approved.length, waiting: held.length });
   };
@@ -98,10 +100,35 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
     expect(JSON.parse(String(releases()[0]!.init.body))).toEqual({ ids });
     expect(host.textContent).toContain('15 items are approved.');
     expect(host.textContent).toContain('Nothing waits for a person now.');
+    expect(host.textContent).not.toContain(m.waiting.empty); // said once
     expect(button(m.waiting.approveAll)).toBeUndefined();
     const section = document.activeElement!.closest('section')!;
     expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/', '/records/']);
     expect(await axeClean()).toEqual([]);
+  });
+});
+
+describe('documents that belong together', () => {
+  it('holds a payment until its invoice is approved, and says why', async () => {
+    await mount();
+    const pay = () => button('Approve Payment received PAY-0001');
+    const why = () => document.getElementById(pay().getAttribute('aria-describedby') ?? '')?.textContent;
+    expect([pay().disabled, why()]).toEqual([true, 'Approve Sales invoice INV\u20110003 first: this payment is for it.']);
+    expect(await axeClean()).toEqual([]);
+    await press('Approve Sales invoice INV-0003');
+    expect([pay().disabled, why()]).toEqual([false, undefined]);
+    expect(button('Approve Payment received PAY-0002').disabled).toBe(true);
+    await press(m.waiting.approveAll); // all of them together is one decision
+    expect(host.textContent).toContain('Nothing waits for a person now.');
+  });
+  it.each(['en', 'ar'] as const)('names an order and its invoice beside each other while both wait (%s)', async (locale) => {
+    company = { ...first, held: waits.map((h) => (h.id === 'INV-0001' ? { ...h, against: 'SO-0012' } : h)) };
+    await mount(<ApprovalsScreen />, locale);
+    const [order, invoice] = locale === 'en' ? ['Sales order SO-0012', 'Sales invoice INV-0001'] : ['أمر بيع SO-0012', 'فاتورة مبيعات INV-0001'];
+    const w = messages[locale].practice.waiting;
+    expect(host.querySelector('#beside-SO-0012')!.textContent).toBe(w.invoiceToo.replace('{item}', invoice!.replace('-', '\u2011')));
+    expect(host.querySelector('#beside-INV-0001')!.textContent).toBe(w.orderToo.replace('{item}', order!.replace('-', '\u2011')));
+    expect(button(w.approveItem.replace('{item}', invoice!)).disabled).toBe(false);
   });
 });
 

@@ -66,7 +66,7 @@ function PracticeReports({ data }: { data: Figures }) {
   const periods = useMemo(() => [data.period], [data]);
   const aging = (result: ReportResult) =>
     result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
-  return <ReportsView port={port} periods={periods} notice={<WaitingCall count={fresh.waiting} />} after={aging} />;
+  return <ReportsView port={port} periods={periods} notice={<><WaitingCall count={fresh.waiting} /><p className={styles.muted}>{tp('everyReport')}</p></>} after={aging} />;
 }
 
 /** This tab's draft orders for the month of the sales figure on screen (WEB-062). */

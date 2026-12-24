@@ -116,6 +116,7 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
 /** The records of the judge's own practice company: all types, one list, or one page of it. Every state says what to do next. */
 function PlanScreen({ type, page }: { type?: string; page?: string }) {
   const t = useTranslations('records.plan');
+  const tf = useTranslations('records.form');
   const locale = useLocale();
   const router = useRouter();
   const { session } = useSession();
@@ -178,6 +179,8 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
       return <div className={styles.screen}>{back}<RecordList key={type} data={data} entityId={type} caller={caller} arrange={(c) => listColumns(data, type, c)} noneBody={none} /></div>;
     }
     if (page === 'export') return <ExportDialog data={data} entityId={type} caller={caller} />;
+    const toList = <a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a>;
+    if ((page === 'new' || page === 'import') && !usable(create, caller)) return says(pick(entity.pluralLabels, locale, type), <Alert tone="info" title={tf('noAccess')} />, toList);
     const save: Save = async (request) => {
       const by = plan.roles.find((r) => caller.roleIds.includes(r.id))?.labels ?? {};
       const done = saveVisit(plan, visit, request, locale, by, new Date().toISOString());
@@ -187,14 +190,14 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (page === 'import') return <ImportWizard key={type} data={data} entityId={type} caller={caller} save={save} note={<Alert tone="info">{t('visit')}</Alert>} />;
     const row = data.rows[type]?.find((r) => r.id === page);
     if (!row && page !== 'new') {
-      return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, <a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a>);
+      return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, toList);
     }
-    const line = !!lineOf(data, type);
+    const line = lineOf(data, type);
     const summed = line && entity.fields.some((f) => f.type === 'money' && f.computed !== undefined);
     const writable = buildFormModel(data, type, caller, locale, row?.id)?.saveAction !== undefined;
     const note = row?.waiting ? <HeldNote row={row} owed={entity.fields.some((f) => f.id === 'outstanding_amount')} />
       : writable ? <Alert tone="info"><p className={styles.body}>{t('visit')} {summed ? t('visitTotals') : null}</p></Alert> : undefined;
-    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} line={line && !row} />;
+    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} line={line && !row ? { quantity: line.quantity && pick(line.quantity.labels, locale, line.quantity.id) } : undefined} />;
   };
   /** Links between these pages change the address only, so the records are not fetched again; every other click is the browser's. */
   const follow = (e: MouseEvent) => {

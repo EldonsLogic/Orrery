@@ -541,6 +541,18 @@
   padding-block-start: var(--space-1);
 }
 
+.beside {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-body-weight);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .beside {
+  line-height: var(--text-small-line-ar);
+}
+
 .table .act {
   text-align: end;
 }

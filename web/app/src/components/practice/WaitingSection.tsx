@@ -18,9 +18,10 @@ const MOVED = [['/home/', 'home'], ['/reports/', 'reports'], ['/departments/sale
  * What waits for a person, and the judge's decision on it. Orders the plan's own approval rules stopped come first, as
  * cards; the rest is one compact table, with the reason said once above it when it is the same for all.
  */
-export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<Held>; approved: number; desk: Desk }) {
+export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyArray<Held>; approved: number; vat: boolean; desk: Desk }) {
   const t = useTranslations('practice.waiting');
   const nav = useTranslations('shell.nav');
+  const figures = useTranslations('practiceHome');
   const locale = useLocale();
   const heading = useRef<HTMLHeadingElement>(null);
   const { result, sending } = desk;
@@ -36,6 +37,17 @@ export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<H
   // Everybody the judge stands in for here, in the plan's own names for them.
   const everybody = [...new Set(rules.flatMap((h) => h.approvers.map((a) => inLocale(a, locale))))];
   const name = (h: Held) => `${inLocale(h.label, locale)} ${h.id}`;
+  // Documents that belong together are named beside each other while both wait. A payment is approved after its invoice.
+  const isPayment = (h: Held) => h.kind.startsWith('payment');
+  const invoiceOf = (h: Held) => (isPayment(h) ? held.find((x) => x.id === h.against) : undefined);
+  const whole = (h: Held) => name(h).replace(/-/g, '\u2011'); // a number in a sentence is not broken at its hyphen
+  const beside = (h: Held): string | null => {
+    const above = held.find((x) => x.id === h.against);
+    if (above) return t(isPayment(h) ? 'first' : 'orderToo', { item: whole(above) });
+    const below = held.find((x) => x.against === h.id && !isPayment(x));
+    return below ? t('invoiceToo', { item: whole(below) }) : null;
+  };
+  const together = (h: Held) => (beside(h) ? <span id={`beside-${h.id}`} className={styles.beside}>{beside(h)}</span> : null);
   const facts = (h: Held) => (
     <>
       <div>
@@ -58,7 +70,8 @@ export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<H
       variant="secondary"
       size={size}
       loading={sending.length === 1 && sending[0] === h.id}
-      disabled={sending.length > 0}
+      disabled={sending.length > 0 || !!invoiceOf(h)}
+      aria-describedby={beside(h) ? `beside-${h.id}` : undefined}
       aria-label={t('approveItem', { item: name(h) })}
       onClick={() => desk.approve([h])}
     >
@@ -85,7 +98,7 @@ export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<H
         </h2>
       </div>
       <div role="status">{said()}</div>
-      <p className={styles.quiet}>{held.length > 0 ? t('intro', { count: held.length }) : t('empty')}</p>
+      {held.length > 0 ? <p className={styles.quiet}>{`${t('intro', { count: held.length })}${vat ? ` ${figures('approvals.vat')}` : ''}`}</p> : result?.kind === 'approved' ? null : <p className={styles.quiet}>{t('empty')}</p>}
       {approved === 0 ? null : (
         <p>
           {t('approved', { count: approved })} {t('moved')}{' '}
@@ -125,6 +138,7 @@ export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<H
                   <bdi>{inLocale(h.partyName, locale)}</bdi>
                 </p>
                 <p className={styles.quiet}>{dayText(h.date, locale)}</p>
+                {together(h)}
                 <dl className={styles.facts}>{facts(h)}</dl>
                 <div className={styles.cardGo}>{approve(h, 'md')}</div>
               </li>
@@ -162,6 +176,7 @@ export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<H
                 <tr role="row" key={h.id}>
                   <th role="rowheader" scope="row">
                     {inLocale(h.label, locale)} <bdi dir="ltr" className={`${styles.quiet} ${styles.ref}`}>{h.id}</bdi>
+                    {together(h)}
                   </th>
                   <td role="cell" className={styles.party}>
                     <bdi>{inLocale(h.partyName, locale)}</bdi>

@@ -22,6 +22,9 @@ QUEUE = {"sales_order": "orders_to_approve", "sales_invoice": "sales_invoices_wa
          "purchase_invoice": "bills_waiting", "payment_in": "receipts_waiting", "payment_out": "payments_waiting"}
 STOCK_ENTITIES = ("stock_transfer", "delivery_note", "purchase_receipt")   # any of them: the plan keeps stock
 RECENT = 5
+# Money that is before VAT, or includes it: in a company with VAT its name says which.
+SAYS_VAT = {"sales.waiting", "purchasing.spend", "purchasing.waiting", "finance.receivables_outstanding", "finance.payables_outstanding",
+            "finance.receivables_total", "finance.payables_total"}
 
 
 class _Books:
@@ -49,7 +52,7 @@ class _Books:
         return sum(d["vat"] for _, d in self.of(kind))
 
     def owed(self, invoice_kind: str, payment_kind: str) -> int:
-        """Entered invoices less the entered payments against them: a payment against a waiting invoice counts for nothing yet."""
+        """Entered invoices less the entered payments against them. A payment lowers what is owed once its invoice is entered."""
         invoices = {i: d["total"] for i, d in self.of(invoice_kind)}
         paid = sum(d["total"] for _, d in self.of(payment_kind) if d["against"] in invoices)
         return sum(invoices.values()) - paid
@@ -57,7 +60,8 @@ class _Books:
 
 def _money(books: _Books, metric: str, minor: int, month_figure: bool = True) -> dict:
     basis = {"period": books.period[1][:7]} if month_figure else {"as_of": books.period[1]}
-    return {"metric_id": metric, "label_key": "metrics." + metric, "unit": "money", "currency": books.currency,
+    label = "metrics." + metric + ("_vat" if books.vat and metric in SAYS_VAT else "")
+    return {"metric_id": metric, "label_key": label, "unit": "money", "currency": books.currency,
             "value": books.text(minor), "basis": basis}
 
 

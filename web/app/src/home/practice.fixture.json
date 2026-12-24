@@ -279,7 +279,7 @@
      },
      {
       "metric_id": "sales.waiting",
-      "label_key": "metrics.sales.waiting",
+      "label_key": "metrics.sales.waiting_vat",
       "unit": "money",
       "currency": "AED",
       "value": "10.10",
@@ -313,7 +313,7 @@
     "rows": [
      {
       "metric_id": "finance.receivables_total",
-      "label_key": "metrics.finance.receivables_total",
+      "label_key": "metrics.finance.receivables_total_vat",
       "unit": "money",
       "currency": "AED",
       "value": "10074.31",
@@ -335,7 +335,7 @@
     "rows": [
      {
       "metric_id": "finance.payables_total",
-      "label_key": "metrics.finance.payables_total",
+      "label_key": "metrics.finance.payables_total_vat",
       "unit": "money",
       "currency": "AED",
       "value": "5807.63",
@@ -428,7 +428,7 @@
      },
      {
       "metric_id": "sales.waiting",
-      "label_key": "metrics.sales.waiting",
+      "label_key": "metrics.sales.waiting_vat",
       "unit": "money",
       "currency": "AED",
       "value": "10.10",
@@ -519,7 +519,7 @@
     "figures": [
      {
       "metric_id": "purchasing.spend",
-      "label_key": "metrics.purchasing.spend",
+      "label_key": "metrics.purchasing.spend_vat",
       "unit": "money",
       "currency": "AED",
       "value": "5531.08",
@@ -529,7 +529,7 @@
      },
      {
       "metric_id": "purchasing.waiting",
-      "label_key": "metrics.purchasing.waiting",
+      "label_key": "metrics.purchasing.waiting_vat",
       "unit": "money",
       "currency": "AED",
       "value": "913.20",
@@ -539,7 +539,7 @@
      },
      {
       "metric_id": "finance.payables_outstanding",
-      "label_key": "metrics.finance.payables_outstanding",
+      "label_key": "metrics.finance.payables_outstanding_vat",
       "unit": "money",
       "currency": "AED",
       "value": "5807.63",
@@ -632,7 +632,7 @@
     "figures": [
      {
       "metric_id": "finance.receivables_outstanding",
-      "label_key": "metrics.finance.receivables_outstanding",
+      "label_key": "metrics.finance.receivables_outstanding_vat",
       "unit": "money",
       "currency": "AED",
       "value": "10074.31",
@@ -642,7 +642,7 @@
      },
      {
       "metric_id": "finance.payables_outstanding",
-      "label_key": "metrics.finance.payables_outstanding",
+      "label_key": "metrics.finance.payables_outstanding_vat",
       "unit": "money",
       "currency": "AED",
       "value": "5807.63",

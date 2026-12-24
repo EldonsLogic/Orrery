@@ -28,7 +28,7 @@ const linkButton = (variant: 'primary' | 'secondary') => cx(button.root, button[
 function Cards({ model }: { model: ListModel }) {
   const by = (kind: string) => model.columns.find((c) => c.kind === kind);
   const status = by('status');
-  const subtitle = model.columns.find((c) => c.id.endsWith('_name')) ?? by('link') ?? by('text');
+  const subtitle = model.columns.find((c) => c.id.endsWith('_name') && c.id !== 'driver_name') ?? by('link') ?? by('text');
   const date = by('date');
   const amount = model.columns.find((c) => c.id === 'total_amount') ?? [...model.columns].reverse().find((c) => c.kind === 'money');
   const cell = (row: ListRow, id?: string) => (id ? row.cells.find((c) => c.columnId === id) : undefined);

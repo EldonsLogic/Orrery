@@ -204,7 +204,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
   const practice = data?.practice;
   const mine = practice?.state === 'ready' ? practice : null;
   const practiceLabel = (id: Kpi['id']) =>
-    mine ? tp(`kpis.${id === 'sales_month' ? (mine.vat ? 'salesNet' : 'sales') : id === 'receivables' ? 'receivables' : 'waiting'}`) : undefined;
+    mine ? tp(`kpis.${id === 'sales_month' ? (mine.vat ? 'salesNet' : 'sales') : id === 'receivables' ? (mine.vat ? 'receivablesVat' : 'receivables') : 'waiting'}`) : undefined;
   // The count on the tile is what waits; the list may hold fewer, and only a count of zero says that nothing waits.
   const waiting = data?.kpis.find((k) => k.id === 'awaiting_approval')?.value;
   const waitingCount = waiting && 'count' in waiting ? waiting.count : 0;
@@ -229,7 +229,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
           </p>
           <div className={styles.titleRow}>
             <h1 id="home-title" className={styles.title}>
-              {person ? t('greeting', { name: person }) : tg('welcome')}
+              {practice ? tp('welcome') : person ? t('greeting', { name: person }) : tg('welcome')}
             </h1>
             {data && !demo && !practice ? (
               <Badge tone={live ? 'success' : 'neutral'} icon={<Mark upper="solid" lower={live ? 'solid' : 'outline'} size={16} />}>
@@ -271,7 +271,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       {practice && practice.state !== 'ready' ? (
         <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
       ) : null}
-      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} /> : null}
+      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
 
       {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
@@ -310,7 +310,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                 <h2 id="approvals-title" className={styles.sectionTitle}>
                   {mine ? tp('approvals.title') : t('approvals.title')}
                 </h2>
-                <p className={styles.caption}>{mine ? tp('approvals.intro') : t.rich('approvals.intro', { brand })}</p>
+                <p className={styles.caption}>{mine ? `${tp('approvals.intro')}${mine.vat && data.approvals.length > 0 ? ` ${tp('approvals.vat')}` : ''}` : t.rich('approvals.intro', { brand })}</p>
               </div>
               {data.approvals.length === 0 ? (
                 <p className={styles.body}>{waitingCount > 0 ? t('approvals.unlisted', { count: waitingCount, n: formatNumber(locale, waitingCount, ns) }) : t('approvals.empty')}</p>

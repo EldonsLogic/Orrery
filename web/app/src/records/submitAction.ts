@@ -18,7 +18,8 @@ export type SubmitRequest = {
 };
 export type SubmitResult =
   | { status: 'waiting_for_gateway' } | { status: 'refused' } | { status: 'saved_demo'; recordId: string }
-  | { status: 'invalid'; errors: ReadonlyArray<Pick<RowError, 'fieldId' | 'code'>> }; // the fields to correct, from the same checks as an import
+  | { status: 'not_kept' } // this browser has no room left, or allows no storage: nothing was saved
+  | { status: 'invalid'; errors: ReadonlyArray<Pick<RowError, 'fieldId' | 'code'>>; row?: number }; // the fields to correct, and of which of the `rows`
 /** The write path of a screen, when it is not `submitAction`: the judge demo's own records (planData.ts). */
 export type Save = (request: SubmitRequest) => Promise<SubmitResult>;
 

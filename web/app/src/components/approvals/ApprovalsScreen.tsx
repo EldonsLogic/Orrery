@@ -17,7 +17,7 @@ export function ApprovalsScreen() {
         <p className={styles.intro}>{t('intro')}</p>
       </header>
       {answer?.kind === 'ready' ? (
-        <WaitingSection held={answer.data.held} approved={answer.data.approved.length} desk={desk} />
+        <WaitingSection held={answer.data.held} approved={answer.data.approved.length} vat={answer.data.vatRegistered} desk={desk} />
       ) : (
         <PracticeStates answer={answer} retry={retry} />
       )}

@@ -138,6 +138,9 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
   const line = !recordId && !many ? lineOf(view, type) : undefined;
   let last = shown.at(-1)?.id;
   const made: RecordRow[] = [];
+  // A code that a person types (an item's): in the plan's own records it is the record's number. No two records share one.
+  const code = entity.fields.find((f) => !f.readOnly && f.computed === undefined && plan.rows[type]?.length && plan.rows[type].every((r) => r[f.id] === r.id))?.id;
+  const taken = new Set(code ? shown.filter((r) => r.id !== recordId).map((r) => String(r[code]).toLowerCase()) : []);
   for (const typed of many ?? [values]) {
     const id = recordId ?? (last = nextId(type, last));
     const row: Record<string, unknown> = { ...base, id };
@@ -150,17 +153,19 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
       if (before && String((is(old) ? old.value : old) ?? '') === now) continue; // unchanged: a name keeps both its languages
       const cell = checkCell({ ...f, label: '', required: !!f.required }, now ?? '', view);
       if ('code' in cell) errors.push({ fieldId: f.id, code: cell.code });
+      else if (f.type === 'money' && cell.value.startsWith('-')) errors.push({ fieldId: f.id, code: 'belowZero' as const });
+      else if (f.id === code && taken.has(cell.value.toLowerCase())) errors.push({ fieldId: f.id, code: 'taken' as const });
       else if (cell.value === '') delete row[f.id];
       else row[f.id] = f.type === 'money' ? full(cell.value, plan.currency) : cell.value;
     }
-    if (errors.length) return { visit, result: { status: 'invalid', errors } };
+    if (errors.length) return { visit, result: { status: 'invalid', errors, ...(many && { row: made.length }) } };
     if (line) {
       const item = view.rows.item?.find((r) => r.id === typed.demo_item);
       const quantity = typed.demo_qty ?? '';
       const price = item?.[line.price?.id === 'unit_cost' ? 'cost_price' : 'selling_price'] as Money | undefined;
-      if (!item || !/^[1-9]\d{0,3}$/.test(quantity) || (line.price && !price)) return refused;
+      if (!item || !/^[1-9]\d{0,3}$/.test(quantity) ) return refused;
       row[line.table] = [{
-        [line.item.id]: item.id, ...(line.quantity && { [line.quantity.id]: quantity }), ...(line.price && { [line.price.id]: price }),
+        [line.item.id]: item.id, ...(line.quantity && { [line.quantity.id]: quantity }), ...(line.price && price && { [line.price.id]: price }), // an item may have no price yet
         ...(line.amount && price && { [line.amount.id]: times(price, quantity) }),
       }];
     }
@@ -168,12 +173,13 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
     if (!recordId && first) row.state = first.id;
     row.history = [{ at, by, event: recordId ? 'updated' : 'created' }, ...((base?.history as unknown[]) ?? [])];
     made.push(row as RecordRow);
+    if (code) taken.add(String(row[code]).toLowerCase());
   }
   const next = { ...visit, [type]: [...(visit[type] ?? []).filter((r) => !made.some((m) => m.id === r.id)), ...made] };
   try {
     sessionStorage.setItem(KEY, JSON.stringify({ planDigest: plan.planDigest, rows: next }));
   } catch {
-    return refused;
+    return { visit, result: { status: 'not_kept' } };
   }
   return { visit: next, result: { status: 'saved_demo', recordId: made[0]!.id } };
 }

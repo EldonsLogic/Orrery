@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace as NS
 import pytest
 
 from services.studio import online, pace
-from services.studio.online_store import Store
+from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
 from test_online import HOST_KEY, ORIGIN, PASS, Browser, Provider, make, static  # noqa: F401  (make and static are fixtures)
 
@@ -154,14 +154,17 @@ def test_ten_judges_in_one_room_are_never_refused(make):
 def test_ten_judges_in_one_room_can_all_wait_for_the_ai(make):
     """A message takes seconds; it takes no place of its address, so the pages of the others still open."""
     ai = Provider()
-    app = make(ai)
+    app = make(ai, Limits(source_micro_usd=3_000_000))  # money enough for ten calls at once
     judges = [Browser(app).sign_in() for _ in range(10)]
     ai.gate, out = threading.Event(), []
     threads = [threading.Thread(target=lambda j=j: out.append(j.send("hello there, this is a longer story of our small company in Dubai today").status))
                for j in judges]
     for t in threads:
         t.start()
-    time.sleep(0.5)
+    end = time.monotonic() + 10
+    while app.pace._inside["all"] < 10 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert app.pace._inside["all"] == 10
     assert Browser(app).sign_in().call("GET", "/v1/demo/next").status == 200
     ai.gate.set()
     for t in threads:

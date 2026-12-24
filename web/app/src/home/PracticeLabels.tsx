@@ -10,10 +10,11 @@ export function PracticeLabels({ ns, children }: { ns: 'reports' | 'departments'
   const locale = useLocale();
   const outer = useMessages() as unknown as Tree;
   const mine = outer.practiceHome as Record<'metrics' | 'entities' | 'states' | 'queues' | 'intro', Tree>;
+  const { failedBody } = outer.practiceHome as { failedBody: string };
   const base = outer[ns] as Record<string, Tree>;
   const merged =
     ns === 'reports'
-      ? { ...base, metrics: mine.metrics }
+      ? { ...base, metrics: mine.metrics, errors: { ...base.errors, 'RPT-007': failedBody } } // one month only: no other period to choose
       : {
           ...base,
           metrics: mine.metrics,

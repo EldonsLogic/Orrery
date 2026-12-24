@@ -15,7 +15,7 @@ import built from './fixture.json';
 import released from './fixture-released.json';
 
 // The service adds these two to practise().
-const fixture = { ...built, vatRegistered: true, approved: [] as string[] };
+const fixture = { ...built, held: built.held.map((h) => ({ ...h, against: null as string | null })), vatRegistered: true, approved: [] as string[] };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
@@ -249,7 +249,7 @@ describe('the practice company', () => {
   });
   it.each(['en', 'ar'] as const)('says the verdict in the words of the answer while items still wait (%s)', async (locale) => {
     // the page is read again after approvals: the released month with the plan's build
-    answer(200, { ...fixture, month: released.month, held: released.held });
+    answer(200, { ...fixture, month: released.month, held: fixture.held.filter((h) => released.held.some((r) => r.id === h.id)) });
     await mount(locale);
     const words = { en: 'Every figure matches. Some items still wait for a person.', ar: 'كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص.' };
     expect(released.month.verdict).toBe('pass');

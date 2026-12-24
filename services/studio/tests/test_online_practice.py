@@ -61,7 +61,11 @@ def test_the_answer_is_the_practice_company_of_the_approved_plan(make):
     b = approved(make(Provider()))
     plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
     month = sample_month(plan)
-    for path, made in zip(PATHS, ({**practise(plan, month), "vatRegistered": False, "approved": []}, company_records(plan, month), figures(plan, month))):
+    made = practise(plan, month)
+    of = {d["id"]: d["against"] for kind in month["documents"].values() for d in kind if "against" in d}
+    held = [{**h, "against": of.get(h["id"])} for h in made["held"]]
+    assert {h["id"]: h["against"] for h in held if h["kind"] == "payment_in"} == {"PAY-0001": "INV-0003", "PAY-0002": "INV-0004"}
+    for path, made in zip(PATHS, ({**made, "held": held, "vatRegistered": False, "approved": []}, company_records(plan, month), figures(plan, month))):
         r = b.call("GET", path)
         assert r.status == 200 and r.json == made
         assert r.json["realSystemBuilt"] is False and r.headers["Cache-Control"] == "no-store"

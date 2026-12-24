@@ -8,6 +8,7 @@ import { SessionProvider } from '../components/shell/SessionProvider';
 import { LoadingMark } from '../components/marks/LoadingMark';
 import { Alert, Button, Icon } from '../ui';
 import type { SessionState } from '../lib/session';
+import { forgetVisit } from '../records/planData';
 import { demoLeave, demoSession } from './api';
 import styles from './Demo.module.css';
 
@@ -38,7 +39,10 @@ export function DemoNotice() {
   const leave = async () => {
     setStep('busy');
     if (!(await demoLeave(what === 'restart' ? 'restart' : 'sign-out'))) setStep('error');
-    else window.location.assign(what === 'restart' ? '/chat/' : '/demo/');
+    else {
+      forgetVisit();
+      window.location.assign(what === 'restart' ? '/chat/' : '/demo/');
+    }
   };
   return (
     <div className={styles.block}>

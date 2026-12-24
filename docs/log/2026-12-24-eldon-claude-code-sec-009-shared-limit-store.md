@@ -33,9 +33,17 @@ Checked on origin/main at 209b24a82 before the start:
 - Full suites ran on GitHub (coordinator, to spare the local queue). Local only: one run that takes one rule out at a time.
 - Review of 01bb6622e by Claude Sonnet 5.6: changes requested, fixed in one push. M1: a refusal from the store is remembered until its wait is over, one tenant holds at most two of the eight store calls, a free slot goes to the tenant served longest ago, and a full slot list no longer reads as "too fast". M2: more servers than the smallest limit is a wrong setup, logged when the limiter is built. M3: the contract tests take any adapter and also run on a store in another process. L4: a failover or restore must start `memory_s` at 0 (port, design note). L5: PR text.
 - Local check that takes one rule out at a time: 35 cases, 31 turned a test red. The other four were gaps in the tests (a refusal learned while a call waits, the first answer after a store restart, one person in two companies, hits handed over once). The tests now cover them; the repeat of these four is recorded in the PR.
+- Partner's round 1 at cdb355f3d (Claude Sonnet 5.5, posted for sayegh9): approved, 3 Medium and 5 Low, all closed in one push.
+  - M1: a wrong clock reading in the middle of a call no longer keeps a full window closed until a restart.
+  - M2 (and F1 of our own fix check): a tenant with more calls waiting than its two slots serve gets the server's share on top. Written down with measured figures; refusing instead would go against Q-562.
+  - M3: after three calls in a row without an answer the store is left alone for a second; then one call tries it. A tenant's own queue does not count as a failure while the store answers anybody.
+  - L1, L2: counters are tidied 256 at a time, and the hand-over takes one call per tenant and passes over a busy one.
+  - L3: rule 1.2 names the in-process limiter. L4: a test for the turns of waiting tenants. L5: `close()`, store calls on daemon threads so that a hung store cannot hold up the end of a process, and the notes on processes, key secret and hash tag.
+  - Real errors of a real store (full, read-only, wrong password) and the adapter's own `close()` belong to the adapter, #1040.
+- Against the old limiter 15 of the new test cases fail. One rule at a time taken out of the new code: 21, of which 20 turned a test red at once. The last, a queue that counts as a failure, had a test that depended on timing. It is rewritten, and the repeat turned it red.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Fix check by the same reviewer (RULES 42), Eldon's line-by-line, the partner's review. Next slice of SEC-009: the adapter for a real cache, tested in a CI service container, once the founders have chosen the product.
+The partner's own line-by-line read (Tier 3) and Eldon's. Next slice of SEC-009: the adapter for a real cache, tested in a CI service container, once the founders have chosen the product.

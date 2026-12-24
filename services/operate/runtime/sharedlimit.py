@@ -5,8 +5,9 @@ While the store answers, it decides and every server sees the same count. When i
 answer cannot be true, this server decides alone with its share: every limit divided by the number of servers,
 rounded down, so all shares together stay within the limit. Hits admitted alone are owed to the store and handed
 over when it is back. A refusal the store gave holds until the time it named, so a flood of refused calls stays off
-the store, and one tenant can hold only a few of the calls in flight. Callers see `RateLimiter.admit` and its refusals
-unchanged. No cache product is chosen here: a host supplies the `CounterStore`."""
+the store, and one tenant can hold only a few of the calls in flight. A store that fails again and again is left alone
+for a moment, so an outage does not hold up every call. Callers see `RateLimiter.admit` and its refusals unchanged. No
+cache product is chosen here: a host supplies the `CounterStore`."""
 from __future__ import annotations
 
 import hashlib
@@ -17,8 +18,9 @@ import math
 import secrets
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Protocol
 
 from .ratelimit import DEFAULT_RULES, MAX_CLOCK_S, MAX_LIMIT, SWEEP_EVERY, RateLimited, RateLimiter, _num
@@ -29,6 +31,10 @@ MAX_STORE_WAIT_S = 5.0
 SYNC_EVERY_S = 1.0             # how often owed hits are offered to the store until it has them
 STORE_WORKERS = 8              # store calls in flight per server; a store that hangs can hold no more threads
 TENANT_WORKERS = 2             # of them for one tenant, so that it leaves the others a way to the store
+REST_AFTER = 3                 # so many calls in a row without an answer, and the store is left alone
+REST_S = 1.0                   # for this long; then one call tries it (0: never left alone)
+SYNC_HITS = 1000               # about how many owed hits one call hands over
+SWEEP_KEYS = 256               # how many counters one call tidies, so that none holds the lock for all of them
 MIN_SECRET_BYTES = 32
 LOG_EVERY_S = 60
 
@@ -76,10 +82,15 @@ class _Own:
         self.window_s, self.hits, self.owed = window_s, {}, set()
         self.full_until = 0.0  # the store said: no place before this time
 
-
     def prune(self, now: float) -> None:
-        self.hits = {h: t for h, t in self.hits.items() if t > now - self.window_s}
-        self.owed.intersection_update(self.hits)
+        over = []
+        for hit, t in self.hits.items():
+            if t > now - self.window_s:
+                break
+            over.append(hit)
+        for hit in over:
+            del self.hits[hit]
+            self.owed.discard(hit)
 
 
 @dataclass(frozen=True)
@@ -133,14 +144,16 @@ class _Slots:
 
 
 class SharedRateLimiter(RateLimiter):
-    """`servers` is the most servers that can run at once, a deploy with old and new ones side by side included: too
-    high a number makes the shares smaller, too low a number lets them add up to more than the limit. It cannot be
-    more than the smallest limit, or a share would be nothing. `key_secret` (32 bytes or more, the same on every
-    server, used for nothing else) hides tenant and user in the keys. A wrong setup is logged at once and refuses every
-    call with `policy_missing`, so it is found on the first day and not in the first outage."""
+    """A server here is a process: a host that runs four of them counts as four. `servers` is the most that can run at
+    once, a deploy with old and new ones side by side included: too high a number makes the shares smaller, too low a
+    number lets them add up to more than the limit. It cannot be more than the smallest limit, or a share would be
+    nothing. `key_secret` (32 bytes or more, the same on every server, used for nothing else) hides tenant and user in
+    the keys; a server with another one counts apart, and no server can notice. A wrong setup is logged at once and
+    refuses every call with `policy_missing`, so it is found on the first day and not in the first outage."""
 
     def __init__(self, clock, store: CounterStore, servers: int, key_secret: bytes, rules=DEFAULT_RULES,
-                 wait_s: float = STORE_WAIT_S, sweep_every: int = SWEEP_EVERY, sync_every_s: float = SYNC_EVERY_S):
+                 wait_s: float = STORE_WAIT_S, sweep_every: int = SWEEP_EVERY, sync_every_s: float = SYNC_EVERY_S,
+                 rest_s: float = REST_S):
         super().__init__(clock, rules, sweep_every)
         wrong = [name for name, right in (
             ("rules", self._valid),
@@ -149,18 +162,22 @@ class SharedRateLimiter(RateLimiter):
              and (not self._valid or servers <= min(r.limit for r in self.rules))),
             ("key_secret", isinstance(key_secret, bytes) and len(key_secret) >= MIN_SECRET_BYTES),
             ("wait_s", _num(wait_s) and 0 < wait_s <= MAX_STORE_WAIT_S),
-            ("sync_every_s", _num(sync_every_s) and sync_every_s > 0)) if not right]
+            ("sync_every_s", _num(sync_every_s) and sync_every_s > 0),
+            ("rest_s", _num(rest_s) and rest_s >= 0)) if not right]
         if wrong:
             self._valid = False
             log.error("rate limit setup refused: %s", ", ".join(wrong))
         self.store, self.servers, self._secret = store, servers, key_secret
-        self.wait_s, self.sync_every_s = wait_s, sync_every_s
+        self.wait_s, self.sync_every_s, self.rest_s = wait_s, sync_every_s, rest_s
         self._own: dict = {}               # key -> _Own
+        self._owing: set = set()           # the keys among them with hits owed to the store
+        self._to_tidy: list = []           # the keys the sweep has still to look at
         self._whole_since = -math.inf      # this server's clock when the store's memory began, as last told
         self._logged = -math.inf
-        self._timer = None
+        self._timer, self._closed = None, False
         self._slots = _Slots()
-        self._pool = ThreadPoolExecutor(max_workers=STORE_WORKERS, thread_name_prefix="ratelimit")
+        self._answered = -math.inf         # when the store last answered in time (`time.monotonic`, as all waiting)
+        self._faults, self._rest_until = 0, 0.0  # calls in a row without an answer; no call before this time
 
     def _key(self, rule, tenant_id: str, user_id: str) -> str:
         """`<tenant digest>.<counter digest>`: every key of one call starts with the same tenant digest, so a store
@@ -209,18 +226,20 @@ class SharedRateLimiter(RateLimiter):
             if not reply.recorded:
                 full = [(r, o, wait) for r, o, (n, wait) in zip(rules, own, reply.counts) if n >= r.limit]
                 for _, o, wait in full:
-                    o.full_until = answer.asked + wait
+                    o.full_until = min(answer.asked, now) + wait  # one wrong reading must not last
                 raise RateLimited(f"{full[0][0].scope}_limit", max(1, math.ceil(full[0][2])))
         self._check_share(rules, own, now, 0.0 if reply is None else reply.memory_s, answer.busy)
-        for o in own:
+        for w, o in zip(windows, own):
             o.hits[hit] = now
             if reply is None:
                 o.owed.add(hit)
+                self._owing.add(w.key)
         if reply is None:
             self._plan_sync()
         self._calls += 1
-        if self._calls % self.sweep_every == 0:
-            self._sweep(now)
+        if self._calls % self.sweep_every == 0 and not self._to_tidy:
+            self._to_tidy = list(self._own)
+        self._sweep(now)
 
     @staticmethod
     def _check_full(rules, own, now) -> None:
@@ -254,43 +273,67 @@ class SharedRateLimiter(RateLimiter):
     def _ask(self, key, windows, hit, ready) -> _Answer:
         """Ask the store for the tenant of `key`, with what `ready` returns once there is a slot. Returns within
         `wait_s`, whatever the store does; the lock is never held while waiting."""
-        end, tenant = time.monotonic() + self.wait_s, key.split(".")[0]
+        began, tenant = time.monotonic(), key.split(".")[0]
+        if self._leave_alone(began):
+            return _Answer()
         if not self._slots.take(tenant, self.wait_s):
-            return self._no_answer("busy")
+            return self._no_answer("busy", began)
         try:
             asked, owed, known = ready()
-            future = self._pool.submit(self._call, tenant, windows, hit, owed)
+            future = Future()  # a daemon thread: a store that hangs does not keep the process from ending
+            threading.Thread(target=self._call, args=(future, tenant, windows, hit, owed), daemon=True).start()
         except RateLimited:
             self._slots.give(tenant)
             raise
         except Exception as exc:
             self._slots.give(tenant)
-            return self._no_answer(type(exc).__name__)
+            return self._no_answer(type(exc).__name__, began)
         try:
-            reply = future.result(timeout=max(0.0, end - time.monotonic()))
+            reply = future.result(timeout=max(0.0, began + self.wait_s - time.monotonic()))
             if self._believable(reply, windows, known, asked):
                 return _Answer(reply, asked, owed)
-            return self._no_answer("bad_answer")
+            return self._no_answer("bad_answer", began)
         except Exception as exc:
-            return self._no_answer(type(exc).__name__)
+            return self._no_answer(type(exc).__name__, began)
 
-    def _no_answer(self, why: str) -> _Answer:
+    def _leave_alone(self, now: float) -> bool:
+        """True while the store rests. When that time is over, the first call tries it; the others go on without it
+        until that one has an answer."""
         with self._lock:
+            if self._closed:
+                return True
+            if self._faults < REST_AFTER:
+                return False
+            if now < self._rest_until:
+                return True
+            self._rest_until = now + self.rest_s
+            return False
+
+    def _no_answer(self, why: str, began: float) -> _Answer:
+        with self._lock:
+            if self._answered < began:  # nobody got an answer meanwhile: not a queue, the store itself
+                self._faults += 1
+                self._rest_until = time.monotonic() + self.rest_s
             if not 0 <= self._last - self._logged < LOG_EVERY_S:
                 self._logged = self._last
                 log.error("rate limit store not usable reason=%s servers=%d: this server counts alone", why,
                           self.servers)
         return _Answer(busy=why == "busy")
 
-    def _call(self, tenant, windows, hit, owed):
+    def _call(self, future, tenant, windows, hit, owed) -> None:
+        began, reply, fault = time.monotonic(), None, None
         try:
-            return self.store.take(windows, hit, owed, self.wait_s)
-        except Exception:
-            raise
+            reply = self.store.take(windows, hit, owed, self.wait_s)
+        except Exception as exc:
+            fault = exc
         except BaseException as exc:  # an adapter that is cancelled or exits must not end the caller's thread
-            raise RuntimeError(type(exc).__name__) from None
-        finally:
-            self._slots.give(tenant)
+            fault = RuntimeError(type(exc).__name__)
+        now = time.monotonic()
+        if fault is None and now - began <= self.wait_s:
+            with self._lock:
+                self._answered, self._faults = now, 0
+        self._slots.give(tenant)
+        future.set_exception(fault) if fault else future.set_result(reply)
 
     def _believable(self, reply, windows, known, asked) -> bool:
         """An answer that cannot be true is no answer: wrong types, numbers out of range, a verdict its own counts
@@ -323,29 +366,56 @@ class SharedRateLimiter(RateLimiter):
 
     def _handed_over(self, owed) -> None:
         for x in owed:
-            if x.key in self._own:
-                self._own[x.key].owed.discard(x.hit)
+            o = self._own.get(x.key)
+            if o is not None:
+                o.owed.discard(x.hit)
+            if o is None or not o.owed:
+                self._owing.discard(x.key)
 
     def sync(self) -> bool:
-        """Hand the store everything this server admitted alone, one key a call. False when it still does not
-        answer. Runs by itself every `sync_every_s` while something is owed."""
+        """Hand the store what this server admitted alone, one call for each tenant. False while something is still
+        owed: the store does not answer, a tenant is busy or has more than one call takes. Runs by itself every
+        `sync_every_s` until nothing is owed."""
         with self._lock:
-            now, keys = self._now(), []
-            for key, o in self._own.items():
-                o.prune(now)
-                if o.owed:
-                    keys.append(Window(key, o.window_s, 0))
-        for w in keys:
-            answer = self._ask(w.key, (), "", lambda w=w: self._ready((), (w,)))
+            keys = list(self._owing)
+        for _, of_tenant in groupby(sorted(keys), lambda key: key.split(".")[0]):
+            mine = tuple(of_tenant)
+            answer = self._ask(mine[0], (), "", lambda mine=mine: self._still_owed(mine))
+            if answer.busy:
+                continue
             if answer.reply is None:
                 return False
             with self._lock:
                 self._handed_over(answer.owed)
-        return True
+        with self._lock:
+            return not self._owing
+
+    def _still_owed(self, keys) -> tuple:
+        """What `_ready` returns, for a hand-over: as many of these keys as one call takes."""
+        with self._lock:
+            now, owed = self._now(), []
+            for key in keys:
+                o = self._own.get(key)
+                if o is not None:
+                    o.prune(now)
+                    owed += [Owed(key, o.window_s, hit, now - o.hits[hit]) for hit in o.owed]
+                if o is None or not o.owed:
+                    self._owing.discard(key)
+                if len(owed) >= SYNC_HITS:
+                    break
+            return now, tuple(owed), []
+
+    def close(self) -> None:
+        """For a host that stops: the store is asked nothing more, so its adapter can be closed after this. A call that
+        still comes gets this server's share."""
+        with self._lock:
+            self._closed = True
+            if self._timer is not None:
+                self._timer.cancel()
 
     def _plan_sync(self) -> None:
         """Start the timer unless one is waiting (the caller holds the lock)."""
-        if self._timer is None:
+        if self._timer is None and not self._closed:
             self._timer = threading.Timer(self.sync_every_s, self._tick)
             self._timer.daemon = True
             self._timer.start()
@@ -357,7 +427,7 @@ class SharedRateLimiter(RateLimiter):
             log.error("rate limit store sync failed reason=%s", type(exc).__name__)
         with self._lock:
             self._timer = None
-            if any(o.owed for o in self._own.values()):
+            if self._owing:
                 self._plan_sync()
 
     # ---- clock and memory ------------------------------------------------------------------------------------
@@ -368,7 +438,13 @@ class SharedRateLimiter(RateLimiter):
             o.full_until = 0.0  # ask again
 
     def _sweep(self, now: float) -> None:
-        for key, o in list(self._own.items()):
+        """Drop counters that hold nothing any more, a slice with each call."""
+        for _ in range(min(SWEEP_KEYS, len(self._to_tidy))):
+            key = self._to_tidy.pop()
+            o = self._own.get(key)
+            if o is None:
+                continue
             o.prune(now)
             if not o.hits and o.full_until <= now:
                 del self._own[key]
+                self._owing.discard(key)

@@ -2662,8 +2662,15 @@
         "purchase_order": "Purchase order {ref}",
         "supplier_payment": "Supplier payment {ref}",
         "credit_note": "Credit note {ref}",
-        "discount": "Discount on order {ref}"
-      }
+        "discount": "Discount on order {ref}",
+        "sales_order": "Sales order {ref}",
+        "sales_invoice": "Sales invoice {ref}",
+        "purchase_invoice": "Supplier invoice {ref}",
+        "payment_in": "Payment received {ref}",
+        "payment_out": "Payment to a supplier {ref}",
+        "other": "Waiting item {ref}"
+      },
+      "unlisted": "{count, plural, one {One item is waiting for you.} other {{n} items are waiting for you.}}"
     },
     "activity": {
       "title": "Recent activity",
@@ -3172,5 +3179,76 @@
     },
     "short": "Demo: made-up details only",
     "more": "More"
+  },
+  "practiceHome": {
+    "line": "This is your practice company. Every figure here is made up.",
+    "month": "Practice month: {month}",
+    "waiting": "Only what is entered counts. {count, plural, =0 {Nothing waits for a person.} one {# item still waits for a person.} other {# items still wait for a person.}}",
+    "kpis": {
+      "sales": "Sales",
+      "salesNet": "Sales before VAT",
+      "receivables": "Customers owe you",
+      "waiting": "Waiting for a person"
+    },
+    "approvals": {
+      "title": "Waiting for a person",
+      "intro": "Made-up documents of your practice company. None is entered until a person says yes."
+    },
+    "loading": "Preparing your practice figures…",
+    "notApproved": "Approve your plan first. Then the figures of your practice company appear here.",
+    "toApproval": "Go to Approval",
+    "refused": "Your practice figures could not be worked out",
+    "back": "Back to Chat",
+    "failed": "Your practice figures did not load",
+    "failedBody": "We could not get them from the server. Check your connection and try again.",
+    "retry": "Try again",
+    "intro": {
+      "sales": "Orders and invoices of the practice month.",
+      "purchasing": "What the practice month bought and what you owe suppliers.",
+      "inventory": "Your plan keeps stock.",
+      "accounting": "Invoices and payments of the practice month."
+    },
+    "stock": "The practice month does not count stock, so there are no stock figures.",
+    "aging": "The practice month has no due dates, so what is owed is one total, not split by age.",
+    "absent": "Your plan has nothing for this department: {name}.",
+    "metrics": {
+      "sales": {
+        "revenue": "Sales",
+        "revenue_net": "Sales before VAT",
+        "waiting": "Sales waiting for a person",
+        "invoice_count": "Sales invoices entered",
+        "order_count": "Sales orders not waiting"
+      },
+      "purchasing": {
+        "spend": "Purchases, not counting VAT",
+        "waiting": "Purchases waiting for a person",
+        "order_count": "Purchase orders not waiting"
+      },
+      "finance": {
+        "receivables_outstanding": "Customers owe you",
+        "payables_outstanding": "You owe suppliers",
+        "receivables_total": "Customers owe you, in total",
+        "payables_total": "You owe suppliers, in total",
+        "money_received": "Received from customers"
+      },
+      "vat": {
+        "output_vat": "VAT on sales",
+        "input_vat": "VAT on purchases",
+        "net_payable": "VAT on sales less VAT on purchases"
+      }
+    },
+    "entities": {
+      "purchase_invoice": "Supplier invoice"
+    },
+    "states": {
+      "waiting": "Waiting for a person",
+      "entered": "Entered"
+    },
+    "queues": {
+      "sales_invoices_waiting": "Sales invoices waiting for a person",
+      "bills_waiting": "Supplier invoices waiting for a person",
+      "receipts_waiting": "Payments received, waiting for a person",
+      "payments_waiting": "Supplier payments waiting for a person"
+    }
   }
 }

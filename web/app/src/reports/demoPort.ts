@@ -1,4 +1,5 @@
 import { demoToken, type LiveServices } from '../lib/live';
+import { practiceFetch, type Figures } from '../home/practice';
 import { createHttpReportsPort } from './httpPort';
 import type { ReportsPort } from './types';
 
@@ -15,3 +16,6 @@ export const createDemoReportsPort = (live: LiveServices): ReportsPort =>
         credentials: 'omit',
       }),
   });
+
+/** The online demo's practice company (WEB-062): the same adapter, answered from figures already read. */
+export const createPracticeReportsPort = (data: Figures): ReportsPort => createHttpReportsPort({ fetch: practiceFetch(data) });

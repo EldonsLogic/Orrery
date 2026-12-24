@@ -4,11 +4,13 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import type { Locale } from '../../i18n';
-import { Badge, Button, Card, Icon, Mark } from '../../ui';
+import { Alert, Badge, Button, Card, Icon, Mark } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
+import { PracticeState } from '../../home/PracticeState';
+import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
 import { LoadingMark } from '../marks/LoadingMark';
@@ -23,11 +25,15 @@ const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
 
+/** The exact amount: text as given, a number with the decimals its currency has. */
+const exact = ({ amount, currency }: Money) =>
+  typeof amount === 'string' ? amount : amount.toFixed(new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits);
+
 function Amount({ value, locale, ns, className }: { value: Money; locale: Locale; ns: NumberingSystem; className?: string }) {
   const t = useTranslations('home.currency');
   return (
     <span className={cx(styles.amount, className)}>
-      <bdi className={styles.figure}>{formatNumber(locale, Math.round(value.amount), ns)}</bdi>
+      <bdi className={styles.figure}>{figureText(exact(value), locale, ns)}</bdi>
       <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>
     </span>
   );
@@ -49,13 +55,13 @@ export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
   );
 }
 
-function KpiTile({ kpi, locale, ns }: { kpi: Kpi; locale: Locale; ns: NumberingSystem }) {
+function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: NumberingSystem; label?: string }) {
   const t = useTranslations('home.kpis');
   const up = (kpi.change ?? 0) >= 0;
   return (
     <li className={styles.tile}>
       <div className={styles.tileHead}>
-        <span className={styles.tileLabel}>{t(kpi.id)}</span>
+        <span className={styles.tileLabel}>{label ?? t(kpi.id)}</span>
         {kpi.trend ? <Sparkline values={kpi.trend} /> : null}
       </div>
       <div className={styles.tileValue}>
@@ -160,6 +166,7 @@ function ActivityList({ items, asOf, locale, ns }: { items: ReadonlyArray<Activi
 export function HomeScreen({ data, loading = false, company, person }: { data: HomeOverview | null; loading?: boolean; company: string; person: string }) {
   const t = useTranslations('home');
   const tg = useTranslations('shell.group');
+  const tp = useTranslations('practiceHome');
   // The online judge demo shows a sample company (WEB-062): nothing is live, nothing can be asked about its records and
   // nothing waits for a real decision.
   const demo = onlineDemo();
@@ -182,7 +189,16 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
   }, [reportInlineAsk]);
   const live = data?.buildState === 'live';
   const ns: NumberingSystem = data?.numberSystem === 'eastern_arabic' ? 'arab' : 'latn';
-  const date = data
+  const practice = data?.practice;
+  const mine = practice?.state === 'ready' ? practice : null;
+  const practiceLabel = (id: Kpi['id']) =>
+    mine ? tp(`kpis.${id === 'sales_month' ? (mine.vat ? 'salesNet' : 'sales') : id === 'receivables' ? 'receivables' : 'waiting'}`) : undefined;
+  // The count on the tile is what waits; the list may hold fewer, and only a count of zero says that nothing waits.
+  const waiting = data?.kpis.find((k) => k.id === 'awaiting_approval')?.value;
+  const waitingCount = waiting && 'count' in waiting ? waiting.count : 0;
+  const date = mine
+    ? tp('month', { month: periodText(mine.period, locale) })
+    : data && !practice
     ? new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', calendar: 'gregory', numberingSystem: ns, timeZone: 'UTC' } as Intl.DateTimeFormatOptions).format(new Date(`${data.asOf}T00:00:00Z`))
     : null;
 
@@ -203,7 +219,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             <h1 id="home-title" className={styles.title}>
               {person ? t('greeting', { name: person }) : tg('welcome')}
             </h1>
-            {data && !demo ? (
+            {data && !demo && !practice ? (
               <Badge tone={live ? 'success' : 'neutral'} icon={<Mark upper="solid" lower={live ? 'solid' : 'outline'} size={16} />}>
                 {t(live ? 'status.live' : 'status.simulating')}
               </Badge>
@@ -240,7 +256,16 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
         )}
       </div>
 
-      {data && !live ? (
+      {practice && practice.state !== 'ready' ? (
+        <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message } : { kind: practice.state }} retry={() => window.location.reload()} />
+      ) : null}
+      {mine ? (
+        <Alert tone="info" title={tp('line')}>
+          {tp('waiting', { count: mine.waiting })}
+        </Alert>
+      ) : null}
+
+      {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
           <h2 id="journey-title" className={styles.sectionTitle}>
             {t('journey.title')}
@@ -257,13 +282,13 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
         <section aria-labelledby="kpi-title">
           <div className={styles.sectionHead}>
             <h2 id="kpi-title" className={styles.sectionTitle}>
-              {t('kpis.title')}
+              {mine ? tp('month', { month: periodText(mine.period, locale) }) : t('kpis.title')}
             </h2>
-            {data.simulated ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
+            {data.simulated && !mine ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
           </div>
           <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
-              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} />
+              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} />
             ))}
           </ul>
         </section>
@@ -275,16 +300,16 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             <Card as="section" aria-labelledby="approvals-title" className={styles.panel}>
               <div className={styles.panelHead}>
                 <h2 id="approvals-title" className={styles.sectionTitle}>
-                  {t('approvals.title')}
+                  {mine ? tp('approvals.title') : t('approvals.title')}
                 </h2>
-                <p className={styles.caption}>{t.rich('approvals.intro', { brand })}</p>
+                <p className={styles.caption}>{mine ? tp('approvals.intro') : t.rich('approvals.intro', { brand })}</p>
               </div>
               {data.approvals.length === 0 ? (
-                <p className={styles.body}>{t('approvals.empty')}</p>
+                <p className={styles.body}>{waitingCount > 0 ? t('approvals.unlisted', { count: waitingCount, n: formatNumber(locale, waitingCount, ns) }) : t('approvals.empty')}</p>
               ) : (
                 <ul role="list" className={styles.rows}>
                   {data.approvals.map((a) => {
-                    const title = t(`approvals.kind.${a.kind}`, { ref: keep(a.ref) });
+                    const title = t(`approvals.kind.${t.has(`approvals.kind.${a.kind}`) ? a.kind : 'other'}`, { ref: keep(a.ref) });
                     return (
                       <li key={a.id} className={styles.row}>
                         <div className={styles.rowMain}>
@@ -292,7 +317,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                           <span className={styles.rowMeta}>
                             {a.party[locale]} · {a.reason[locale]}
                           </span>
-                          <StatusMark status="drafted" size={16} className={styles.rowStatus} />
+                          {mine ? null : <StatusMark status="drafted" size={16} className={styles.rowStatus} />}
                         </div>
                         <Amount value={a.amount} locale={locale} ns={ns} className={styles.rowAmount} />
                         {demo ? null : (

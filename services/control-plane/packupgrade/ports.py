@@ -158,13 +158,20 @@ class PinStore(Protocol):
     def get_row(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def list_rows(self, country: str) -> list: ...
     def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
+    def pin_history(self, tenant_id: str, country: str) -> list:
+        """Every pin record `commit_pin` has written for the tenant and market, oldest first, the last one too; [] when
+        there is none. A record is added in the pin's own write and never changed or removed, also when a draft is taken
+        off. It is the only proof of which versions a company has had, and since when (`changedAt`). Raise when it
+        cannot be read in full."""
+
     def get_floor(self, country: str, key_env: str) -> Optional[dict]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of a committed pin move, or None."""
 
     def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
                    request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None,
-                   schedule_move: Optional[tuple] = None, event: Optional[dict] = None) -> None:
+                   schedule_move: Optional[tuple] = None, event: Optional[dict] = None,
+                   leaves: Optional[str] = None) -> None:
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
         replacing an earlier record of that key), the `event` for the company's own event stream (an outbox row) and,
         for a roll-back, its `approval_use` in one atomic write, only when the row's `rowSeq` still equals
@@ -173,7 +180,10 @@ class PinStore(Protocol):
         store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
         for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
         False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
-        list."""
+        list. `leaves` is given for a roll-back without a schedule: the version the company leaves. The store then asks
+        `approval.open_schedule_refusal` for the market's open schedule in the same transaction, and raises
+        `StoreConflict` on any code. It must take the same lock as the write that opens or changes a schedule of the
+        market, so that neither of two at the same moment misses the other."""
 
     def put_request(self, request_id: str, fingerprint: str, result: dict) -> None:
         """Store the result of a request that writes no pin (a cancelled one). Raises `StoreConflict` when this id
@@ -191,9 +201,10 @@ class PinStore(Protocol):
 
     def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict,
                 event: Optional[dict] = None) -> None:
-        """0 for a first row. The `event` for the company's own stream is written with the row or not at all. For a production row a real store (CMP-054) must check in the same transaction that no
-        other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
-        keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
+        """0 for a first row. The `event` for the company's own stream is written with the row or not at all. For a
+        production row a real store (CMP-054) must check in the same transaction that no other row of the company names a
+        repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store keeps the last pin record of the
+        tenant and market, and `get_pin` still returns it."""
 
     def put_floor(self, country: str, key_env: str, expected_floor_seq: int, floor: dict) -> None:
         """0 for a first floor."""

@@ -288,11 +288,11 @@ class PinRegistry:
         return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
 
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
-                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
+                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None, leaves=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
         fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs
         between the two: what it refuses is not written, and the intent gets its `aborted` entry; for a signed pin it
-        returns the newest index, read again."""
+        returns the newest index, read again. `leaves`: see `PinStore.commit_pin`."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         last = pin or _read(self.store.get_pin, tenant_id, country)
         _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
@@ -316,7 +316,8 @@ class PinRegistry:
             if newest is not None:
                 new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
-                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups))
+                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups),
+                                  leaves)
         except Exception as e:
             # the stored request decides: a racing try of this same request may have moved the pin, a cancel may have
             # ended it, or this write committed and only its answer was lost. With nothing stored, a refusal or a lost

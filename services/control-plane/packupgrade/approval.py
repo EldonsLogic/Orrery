@@ -133,3 +133,15 @@ def move_refusal(s, approval, *, tenant_id, country, to_version, expected_versio
     if s.get("state") == "held":
         return "rollback_held"
     return "approval_used" if s.get("state") != "rolling_back" or m["status"] == "rolled_back" else None
+
+
+def open_schedule_refusal(s, leaves):
+    """Code or None: may a company leave version `leaves` without a schedule while `s` is its market's open one? Not
+    while `s` still moves companies to that version: it would count the company as tested, or move it forward again. A
+    roll-back that runs or holds is no obstacle, unless a person has put the hold on it. Asked by `emergency.py`, and by
+    the pin store again inside the write."""
+    if s["targetVersion"] != leaves or s["state"] == "rolling_back":
+        return None
+    if s["state"] != "held" or s.get("heldFrom") != "rolling_back":
+        return "in_open_schedule"
+    return "rollback_held" if s.get("holdReason") == "staff" else None

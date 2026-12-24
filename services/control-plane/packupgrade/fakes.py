@@ -6,6 +6,7 @@ from collections import ChainMap
 
 from packpublish.canon import canonical, semver
 
+from .approval import open_schedule_refusal
 from .ports import StoreConflict
 
 
@@ -237,10 +238,12 @@ class FakeRepoPacks:
 
 class FakePinStore:
     """Registry rows, current pins and floors with compare-and-set writes. `on_commit` / `on_put_row` run once just
-    before a write (something else commits first); `lose_answer` applies a pin commit then raises."""
+    before a write (something else commits first); `lose_answer` applies a pin commit then raises. `schedules` is the
+    schedule store that shares its transactions."""
 
     def __init__(self):
         self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
+        self.history, self.schedules = {}, None
         self.uses, self.schedule_moves = set(), {}  # approval uses and forward moves, stored with their pin move
         self.events, self.on_put_request, self.lose_request, self.fail_request = [], None, False, False
         self.on_commit = self.on_put_row = None
@@ -257,6 +260,9 @@ class FakePinStore:
 
     def get_pin(self, tenant_id, country):
         return copy.deepcopy(self.pins.get((tenant_id, country)))
+
+    def pin_history(self, tenant_id, country):
+        return copy.deepcopy(self.history.get((tenant_id, country), []))
 
     def get_floor(self, country, key_env):
         if self.fail_reads_after_put and self.put_tried:
@@ -279,7 +285,11 @@ class FakePinStore:
             "changedBy": {"actorKind": "service", "subject": "svc:seed", "tokenId": "tok:seed"},
             "approval": {"kind": "accountant_boundary", "ref": "appr:seed", "scheduleRef": "sched:seed"},
             "changedAt": "2030-01-01T00:00:00Z", "auditId": "audit:seed"}
+        self._remember(tenant_id, country)
         self.rows[(tenant_id, country)]["pinSeq"] = seq
+
+    def _remember(self, tenant_id, country):
+        self.history.setdefault((tenant_id, country), []).append(copy.deepcopy(self.pins[(tenant_id, country)]))
 
     @staticmethod
     def _hook(owner, name):
@@ -295,7 +305,7 @@ class FakePinStore:
         return copy.deepcopy(self.schedule_moves.get(key))
 
     def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result,
-                   approval_use=None, schedule_move=None, event=None):
+                   approval_use=None, schedule_move=None, event=None, leaves=None):
         self._hook(self, "on_commit")
         self.commit_tried = True
         if self.fail_commit:
@@ -303,10 +313,14 @@ class FakePinStore:
         cur = self.rows.get((tenant_id, country))
         if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests or approval_use in self.uses:
             raise StoreConflict("conflict")
+        open_id = None if leaves is None else self.schedules.open_schedule(country)
+        if open_id is not None and open_schedule_refusal(self.schedules.get_schedule(open_id), leaves):
+            raise StoreConflict("conflict")
         self.uses |= {approval_use} - {None}
         if schedule_move is not None:
             self.schedule_moves[schedule_move[0]] = copy.deepcopy(schedule_move[1])
         self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
+        self._remember(tenant_id, country)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
         self.events += [copy.deepcopy(event)] if event else []
         self.commits += 1

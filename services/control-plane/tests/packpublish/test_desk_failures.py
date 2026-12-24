@@ -5,7 +5,7 @@ import secrets
 import threading
 
 import pytest
-from desk_support import ACC, D, FDR, OTHER, DeskWorld
+from desk_support import ACC, ACC2, D, FDR, OTHER, DeskWorld
 from pp_support import EVIDENCE
 
 from packpublish import PublishError
@@ -170,8 +170,12 @@ def test_every_refusal_is_noted_once_and_a_dead_log_changes_no_answer(w):
     (n,) = w.refused
     assert (n["action"], n["code"], n["subject"], n["draftId"], n["stepUpSpent"]) == ("sign_off", "PP-030", ACC, D, True)
     assert n["stepUpRef"].startswith("stepup:")
-    w.audit.fail, w.desk.refusals = False, boom
-    assert code(w.desk.sign_off, c, D, b[2], "a password typed in the wrong field") == "PP-013"
+    w.refused.clear()
+    w.audit.fail, typed = False, "a password typed in the wrong field"
+    assert code(w.desk.sign_off, c, D, b[2], typed) == "PP-013"
+    assert w.refused[0]["stepUpRef"] is None and w.refused[0]["stepUpSpent"] is False  # not even its hash is kept
+    w.desk.refusals = boom
+    assert code(w.desk.sign_off, c, D, b[2], typed) == "PP-013"
 
 
 # --- saving a sign-off ----------------------------------------------------------------------------------------------------------
@@ -281,6 +285,7 @@ def test_a_published_draft_is_closed(w):
     assert (v["status"], v["publishedAt"] is not None, len(v["signOffs"])) == ("published", True, 2)
     w.set_staff(ACC, active=False)
     assert len(w.view(FDR)["signOffs"]) == 2  # what was published stays as it was signed
+    assert code(w.sign_as, ACC2, "market_accountant") == "PP-024" and len(w.row().sign_offs) == 2
 
 
 def test_a_withdrawn_version_is_shown_as_withdrawn_and_not_published_again(w):

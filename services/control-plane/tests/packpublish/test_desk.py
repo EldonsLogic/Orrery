@@ -3,10 +3,10 @@ import dataclasses
 import json
 
 import pytest
-from identity import Realm
 from desk_support import ACC, ACC2, D, FDR, FDR2, NOTES, OTHER, DeskWorld
 from pp_support import EDITS, HAVE_SCHEMA, schema_errors
 
+from identity import PrincipalKind, Realm
 from packpublish import PublishError
 from packpublish.stepup import publish_binding, sign_off_binding
 
@@ -223,13 +223,15 @@ def test_stored_bytes_changed_behind_the_desk_are_refused(w):
 
 
 # --- a signer who no longer counts ----------------------------------------------------------------------------------------
-@pytest.mark.parametrize("lost", ["disabled", "sessions_ended", "off_the_roster"])
+@pytest.mark.parametrize("lost", ["disabled", "sessions_ended", "off_the_roster", "not_a_human"])
 def test_a_sign_off_counts_only_while_its_signer_does(w, lost):
     w.both_sign()
     if lost == "disabled":
         w.set_staff(ACC, active=False)
     elif lost == "sessions_ended":
         w.idn.revoke_staff_sessions(ACC)
+    elif lost == "not_a_human":
+        w.set_staff(ACC, kind=PrincipalKind.SERVICE)
     else:
         del w.trusted.accountants[("SA", ACC)]
     assert [s["role"] for s in w.view(FDR)["signOffs"]] == ["founder"]

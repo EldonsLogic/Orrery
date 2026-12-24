@@ -16,7 +16,7 @@ import { LoadingMark } from '../marks/LoadingMark';
 import styles from './Factory.module.css';
 
 /**
- * Component requests for staff to review (PLT-014). Read-only apart from four decisions that go to the injected port.
+ * Component requests for staff to review (PLT-014). Read-only apart from the decisions that go to the injected port.
  * Shows nothing until the view audit resolved (like every console screen) and nothing for a session without the
  * factory view permission. The default port is the fixture port (no backend).
  */

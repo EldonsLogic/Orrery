@@ -4,8 +4,9 @@ import type { ComponentRequestRecord, ReviewCommand } from './types';
 /**
  * The only way the review screens read or change anything. ChatPort-style: an injected interface, a fixture
  * implementation so the screens work with no backend, and nothing else. REAL WIRING GOES HERE (a later row, through the
- * gateway with the staff token): list reads `ComponentRequests.list()`, act calls `attest_risk_class`,
- * `attest_generalisable`, `approve` or `reject` as the verified staff user. The SERVER enforces who may act, separation of
+ * gateway with the staff token): list reads `ComponentRequests.list()` with `warnings(id)` for each request in review, act
+ * calls `attest_risk_class`, `attest_generalisable`, `approve` (with `seen`), `reject`, `withdraw` or `reopen` as the
+ * verified staff user. The SERVER enforces who may act, separation of
  * duties, the reviewer role, the money-field rule and MFA step-up (ADR-0047, ADR-0048). The screens only show a guess of
  * the outcome so that people are not offered buttons that are certain to fail.
  */

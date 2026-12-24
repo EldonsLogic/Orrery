@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Card } from '../../ui';
-import { evidencedTenants, statusTone, type Reviewer } from '../../factory/model';
+import { APPROVERS, evidencedTenants, statusTone, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
 import { asList, detailLines, plainText } from '../../factory/text';
 import type { ComponentRequestRecord } from '../../factory/types';
@@ -70,6 +70,11 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
           <dd>{r.drafted_by ? <Code v={r.drafted_by} /> : t('none')}</dd>
           <dt>{t('summary.submitter')}</dt>
           <dd>{r.submitted_by ? <Code v={r.submitted_by} /> : t('none')}</dd>
+          <dt>{t('summary.approvals')}</dt>
+          <dd>
+            {t('summary.approvalsCount', { n: asList(r.approvals).length, min: APPROVERS })}
+            {asList(r.approvals).map((a, i) => <span key={i}>{' '}<Code v={a?.by} /></span>)}
+          </dd>
           <dt>{t('summary.createdAt')}</dt>
           <dd><Code v={r.created_at} /></dd>
         </dl>
@@ -87,11 +92,11 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
           </Alert>
         ) : null}
         {r.decision ? (
-          <Alert tone={r.decision.outcome === 'approved' ? 'success' : 'danger'} title={t('decision.title')}>
+          <Alert tone={r.decision.outcome === 'approved' ? 'success' : r.decision.outcome === 'withdrawn' ? 'warning' : 'danger'} title={t('decision.title')}>
             <p>
               {known('decisionOutcome', r.decision.outcome) ?? <Code v={r.decision.outcome} />} {t('decision.by')} <Code v={r.decision.by} /> <Code v={r.decision.at} />
             </p>
-            {r.decision.reason ? <p>{known('rejectReason', r.decision.reason) ?? <Code v={r.decision.reason} />}</p> : null}
+            {r.decision.reason ? <p>{known(r.decision.outcome === 'withdrawn' ? 'withdrawReason' : 'rejectReason', r.decision.reason) ?? <Code v={r.decision.reason} />}</p> : null}
           </Alert>
         ) : null}
       </header>

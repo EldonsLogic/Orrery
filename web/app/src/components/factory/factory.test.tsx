@@ -114,6 +114,33 @@ describe('component factory screens', () => {
     expect(none).toMatch(/aria-describedby="why-CR-0a1b2c3d4e5f6071-approve"/);
   });
 
+  it('shows what the factory would refuse above Approve, in both languages, as plain text', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const m = messages[l].console.factory;
+      const warned = rec('CR-a1526a7b8c9daeb0');
+      const out = detail(warned, l);
+      expect(out).toContain(m.actions.warningsTitle);
+      expect(out).toContain(warned.warnings!.items[0]!.labels[l]);
+      expect(out.indexOf(m.actions.warningsTitle)).toBeLessThan(out.indexOf(`>${m.actions.approve}<`));
+      expect(out).toContain(l === 'en' ? '1 of 2' : '1 من 2');
+      expect(detail(rec('CR-0a1b2c3d4e5f6071'), l)).not.toContain(m.actions.warningsTitle);
+    }
+    const hostile = { ...rec('CR-a1526a7b8c9daeb0'), warnings: { seen: 'x', items: [{ part: '', code: '', reason: '', hits: ['<img src=x>\u202e'], labels: { en: '<b>x</b>', ar: '' } }, null] } } as unknown as ComponentRequestRecord;
+    const out = detail(hostile);
+    expect(out).not.toMatch(/<(img|b)[ >]/);
+    expect(out).not.toMatch(/[\u202a-\u202e]/);
+  });
+
+  it('offers to withdraw an approval and to open a request again only where the status allows it', () => {
+    const a = messages.en.console.factory.actions;
+    const shown = (id: string) => [a.withdraw, a.reopen].map((s) => detail(rec(id)).includes(`>${s}<`));
+    expect(shown('CR-0a1b2c3d4e5f6071')).toEqual([false, false]);
+    expect(shown('CR-718293041526a7b8')).toEqual([true, false]);
+    expect(shown('CR-b26a7b8c9daeb0c1')).toEqual([false, true]);
+    expect(detail(rec('CR-b26a7b8c9daeb0c1'))).toContain(messages.en.console.factory.withdrawReason.new_facts);
+    expect(detail(rec('CR-8293041526a7b8c9'))).toContain(a.why.stays_closed);
+  });
+
   it('says the server enforces the rules and shows the step-up placeholder text only after a click', () => {
     const screen = wrap(<FactoryScreen />);
     expect(screen).toContain(messages.en.console.factory.serverNote);

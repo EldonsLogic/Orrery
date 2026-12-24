@@ -1484,7 +1484,12 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured.",
         "CRQ-023": "A human may not attest plain for a draft with a money field.",
         "CRQ-024": "A human risk-class attestation is needed first.",
-        "CRQ-020": "Not shown to be general: too few tenants and no human attestation."
+        "CRQ-020": "Not shown to be general: too few tenants and no human attestation.",
+        "CRQ-025": "You have already approved this request. Another person must approve it as well.",
+        "CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve.",
+        "CRQ-027": "The warnings changed since you opened this request. Load the page again, read them, then decide.",
+        "CRQ-028": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+        "CRQ-029": "This is an older copy of the request, so it cannot be used. Ask the platform operator to find out who put it back."
       },
       "filter": {
         "status": "Status",
@@ -1507,7 +1512,8 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "drafting_failed": "Drafting failed"
+        "drafting_failed": "Drafting failed",
+        "withdrawn": "Approval withdrawn"
       },
       "kind": {
         "compliance": "Compliance",
@@ -1533,11 +1539,14 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "reopened": "Reopened"
+        "reopened": "Reopened",
+        "approval_recorded": "First approval recorded",
+        "withdrawn": "Approval withdrawn"
       },
       "decisionOutcome": {
         "approved": "Approved",
-        "rejected": "Rejected"
+        "rejected": "Rejected",
+        "withdrawn": "Approval withdrawn"
       },
       "rejectReason": {
         "not_generalisable": "Not generalisable",
@@ -1551,7 +1560,9 @@
         "requestedBy": "Requested by",
         "drafter": "Drafted by",
         "submitter": "Submitted by",
-        "createdAt": "Created (UTC)"
+        "createdAt": "Created (UTC)",
+        "approvals": "Approvals",
+        "approvalsCount": "{n} of {min}. One of them must be a founder."
       },
       "flags": {
         "title": "Flagged text"
@@ -1680,8 +1691,17 @@
           "separation": "You asked for, drafted, submitted or attested this request, so you may not decide it (separation of duties).",
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
-          "no_generalisation": "Too few tenants with evidence and no person attested it is general."
-        }
+          "no_generalisation": "Too few tenants with evidence and no person attested it is general.",
+          "already_approved": "You have already approved this request. Another person must approve it as well.",
+          "no_check": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+          "stays_closed": "Only a request rejected for quality or another reason can be opened again."
+        },
+        "warningsTitle": "AI will refuse this request",
+        "hits": "Words found:",
+        "approveAnyway": "AI will refuse this request even if you approve it. The reasons are listed above.",
+        "withdraw": "Withdraw approval",
+        "withdrawReason": "Reason to withdraw",
+        "reopen": "Open again"
       },
       "reason": {
         "CRQ-001": "This request touches the ledger, tax, e-invoicing, payroll maths or audit. Only an engineer builds it, by hand",
@@ -1708,6 +1728,12 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured to trust an approval",
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
+      },
+      "withdrawReason": {
+        "mistake": "Approved by mistake",
+        "new_facts": "New facts",
+        "not_needed": "No longer needed",
+        "other": "Other"
       }
     },
     "realm": {

@@ -13,6 +13,7 @@ export const REQUEST_STATUSES = [
   'rejected',
   'refused',
   'drafting_failed',
+  'withdrawn',
 ] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
@@ -21,6 +22,14 @@ export type RiskClass = (typeof RISK_CLASSES)[number];
 
 export const REJECT_REASONS = ['not_generalisable', 'duplicate', 'out_of_scope', 'quality', 'other'] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
+
+export const WITHDRAW_REASONS = ['mistake', 'new_facts', 'not_needed', 'other'] as const;
+export type WithdrawReason = (typeof WITHDRAW_REASONS)[number];
+
+/** What the factory would refuse in this draft. `labels` says what is wrong and the way out; `hits` are words of the draft. */
+export type Warning = { part: string; code: string; reason: string; hits: ReadonlyArray<string>; labels: { en: string; ar: string } };
+/** `seen` stands for exactly this list and this draft; it goes back with the approval. */
+export type Warnings = { items: ReadonlyArray<Warning>; seen: string };
 
 export type Evidence = { kind: string; id: string };
 
@@ -83,17 +92,23 @@ export type ComponentRequestRecord = {
     draft_attested_digest: string | null;
   };
   refusal: { code: string; route: string } | null;
+  /** Two different people approve, one of them a founder (Q-420). */
+  approvals: ReadonlyArray<{ by: string; at: string }>;
+  /** From `ComponentRequests.warnings`; null when the check is missing or failed, and then nobody can approve. */
+  warnings: Warnings | null;
   decision: { by: string; at: string; outcome: string; reason?: string } | null;
   history: ReadonlyArray<HistoryEvent>;
 };
 
-export type ReviewAction = 'attest_risk_class' | 'attest_generalisable' | 'approve' | 'reject';
+export type ReviewAction = 'attest_risk_class' | 'attest_generalisable' | 'approve' | 'reject' | 'withdraw' | 'reopen';
 
 export type ReviewCommand = {
   requestId: string;
   action: ReviewAction;
   /** Only for attest_risk_class. */
   riskClass?: RiskClass;
-  /** Only for reject. */
-  reason?: RejectReason;
+  /** Only for reject and withdraw. */
+  reason?: RejectReason | WithdrawReason;
+  /** Only for approve: the warnings this person was shown (`Warnings.seen`). */
+  seen?: string;
 };

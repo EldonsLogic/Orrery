@@ -40,8 +40,9 @@ class Pruning:
         or in `conflict`; without one it counts as `committed`. Receipts at or below `pruned_through` are ignored, so a
         replay after a lost reply writes nothing and returns 0. `rejected` and `conflict` rows are deleted like the
         others, add to `receipt_rejected_total` and page once per call. The page goes out inside the transaction,
-        before COMMIT (Eldon's change 3 on #920): a kill after COMMIT can then not delete such a row without its page,
-        and a page for a call that rolls back comes again when the call is repeated, which is harmless.
+        before COMMIT (Eldon's change 3 on #920): a kill after COMMIT can then not delete such a row before its page is
+        handed to the pager (whether the pager delivers it is the pager's part), and a page for a call that rolls back
+        comes again when the call is repeated, which is harmless.
 
         Refused also (6.3, Eldon's changes 1 and 2 on #920): a `wm_seq` above the last row of this file (4.7: a store
         ahead of the file is a mismatch), and more than `READ_BATCH_RECORDS` rows in one call; the caller prunes a

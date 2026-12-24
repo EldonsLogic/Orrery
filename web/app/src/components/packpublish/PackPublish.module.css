@@ -235,3 +235,9 @@
   color: color-mix(in srgb, var(--color-text) 75%, transparent);
   font-size: var(--text-small-size);
 }
+
+/* Headings and confirm prompts that take focus show the product's focus ring. */
+.screen [tabindex='-1']:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}

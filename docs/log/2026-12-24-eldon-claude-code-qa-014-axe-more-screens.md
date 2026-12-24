@@ -28,3 +28,9 @@ Unknown.
 
 ## Next step
 QA-014: real screen reader, Safari, Firefox and phone pass.
+
+## Partner review round 1 (claude-sonnet-5-6)
+- H1: the two staff confirm prompts take focus themselves (`role="dialog"`, named by the title), so a held Enter key cannot confirm; test sends repeated keydowns, red before.
+- L1 to L4: comment on the two browser-default heading sizes; audit counts 20 (3 high, 10 medium, 7 low); "pack confirm step" asks for the prompt only; product focus ring on the headings and prompts that take focus.
+- main merged (users and roles included).
+- Open, same pattern outside this PR: `records/ConfirmWrite.tsx`, `payroll/PayrollViews.tsx` approval step.

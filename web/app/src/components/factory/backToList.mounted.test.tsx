@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// QA-014: on a phone the open item replaces the list, so both staff screens must keep keyboard focus on the way in and back.
-import { afterEach, describe, expect, it } from 'vitest';
+// QA-014: keyboard focus on the two staff screens. On a phone the open item replaces the list, so focus must survive the
+// way in and back; a confirm prompt must not hand a held key to its confirm button.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -112,5 +113,43 @@ describe.each(['en', 'ar'] as const)('list and detail focus (%s)', (l) => {
       await press(button(words.detail.back));
       expect(document.activeElement).toBe(rows()[0]);
     });
+  });
+});
+
+/** One Enter keydown as a browser handles it: a focused button that does not cancel the key is clicked, on repeats too. */
+const enter = (repeat = false) => act(async () => {
+  const el = document.activeElement as HTMLElement;
+  const free = el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }));
+  if (free && el instanceof HTMLButtonElement) el.click();
+});
+
+describe.each(['en', 'ar'] as const)('a held Enter key on a decision button (%s)', (l) => {
+  const words = messages[l].console;
+  const sent = vi.fn(async () => ({ ok: true as const }));
+  const signer = () => ({ ...createFakePort({ staffId: 'staff-sample-fnd-2', roles: ['founder'] }), signOff: sent, publish: sent });
+  it.each([
+    ['a request decision', () => <FactoryScreen port={{ list: fixturePort.list, act: sent }} />, 0,
+      () => document.querySelector<HTMLElement>('section section button:not(:disabled)')!, words.factory.stepUp.title, words.factory.stepUp.confirm],
+    ['a pack sign-off', () => <PackPublishScreen port={{ ...createFakePort(), signOff: sent }} />, 0,
+      () => document.querySelector<HTMLElement>('li[data-done="false"] button:not(:disabled)')!, words.packs.stepUp.title, words.packs.stepUp.confirm],
+    ['a pack publish', () => <PackPublishScreen port={signer()} />, 1,
+      () => button(words.packs.publish), words.packs.publishConfirm.title, words.packs.publishConfirm.confirm],
+  ])('%s: opens the prompt and sends nothing', async (_, screen, row, trigger, title, confirm) => {
+    sent.mockClear();
+    await mount(screen(), l);
+    await press(rows()[row]!);
+    act(() => trigger().focus());
+    await enter();
+    for (let i = 0; i < 3; i += 1) await enter(true);
+    expect(sent).not.toHaveBeenCalled();
+    // focus is on the prompt itself, and a screen reader hears its title
+    const prompt = document.activeElement!;
+    expect(prompt.getAttribute('role')).toBe('dialog');
+    expect(document.getElementById(prompt.getAttribute('aria-labelledby')!)!.textContent).toBe(title);
+    expect(document.getElementById(prompt.getAttribute('aria-describedby')!)!.textContent).toBeTruthy();
+    // control: a new press on the confirm button does send
+    act(() => button(confirm).focus());
+    await enter();
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 });

@@ -184,14 +184,14 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     requests('requests audit failed', 'main [role="alert"]', <FactoryScreen />, { port: rejecting }),
     requests('packs', request, <PackPublishScreen />),
     ...[0, 1, 2, 3].map((n) => requests(`pack detail ${n + 1}`, 'main table tbody tr', <PackPublishScreen />, {}, pack(n))),
-    requests('pack confirm step', '[data-testid="confirm"], main [role="alert"]', <PackPublishScreen />, {}, inOrder(pack(0), nth('main li[data-done="false"] button:not(:disabled)', 0))),
+    requests('pack confirm step', '[data-testid="confirm"]', <PackPublishScreen />, {}, inOrder(pack(0), nth('main li[data-done="false"] button:not(:disabled)', 0))),
     ...[
       { name: 'request', node: <FactoryScreen />, open: request, trigger: 'main section[aria-labelledby^="act-"] button:not(:disabled)' },
       { name: 'pack', node: <PackPublishScreen />, open: request, trigger: 'main li[data-done="false"] button:not(:disabled)' },
     ].flatMap(({ name, node, open, trigger }) => {
       const asked = inOrder(nth(open, 0), nth(trigger, 0));
       return [
-        holds('[data-testid] button', requests(`${name} confirm`, confirmStep, node, {}, asked)),
+        holds('[role="dialog"][data-testid]', requests(`${name} confirm`, confirmStep, node, {}, asked)),
         holds(trigger, requests(`${name} confirm cancelled`, trigger, node, {}, inOrder(asked, nth('[data-testid] button', 1)))),
       ];
     }),

@@ -41,11 +41,14 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   const [outcome, setOutcome] = useState<'done' | string | null>(null);
 
   // Focus follows the confirm prompt and comes back: to the button used, or to the heading once that button is off.
+  // It goes to the prompt itself, never to its confirm button: a held Enter key would repeat onto that button and send.
+  const prompt = useRef<HTMLDivElement>(null);
   const used = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    if (pending) return prompt.current?.focus();
     const from = used.current;
-    if (pending || !from) return;
+    if (!from) return;
     used.current = null;
     if (document.activeElement !== document.body) return;
     (outcome === 'done' || from.disabled ? heading.current : from)?.focus();
@@ -123,10 +126,10 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
         </Select>,
       )}
       {pending ? (
-        <Alert tone="warning" title={ts('title')} data-testid="step-up">
-          <p>{ts('body')}</p>
+        <Alert tone="warning" ref={prompt} role="dialog" tabIndex={-1} aria-labelledby={`ask-${record.id}`} aria-describedby={`ask-body-${record.id}`} title={<span id={`ask-${record.id}`}>{ts('title')}</span>} data-testid="step-up">
+          <p id={`ask-body-${record.id}`}>{ts('body')}</p>
           <div className={styles.buttons}>
-            <Button autoFocus loading={busy} onClick={() => void confirm()}>
+            <Button loading={busy} onClick={() => void confirm()}>
               {ts('confirm')}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>

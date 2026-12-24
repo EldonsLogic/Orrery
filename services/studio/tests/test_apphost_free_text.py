@@ -200,8 +200,8 @@ def test_arabic(host, ai):
     assert "تم الحفظ" in say(host, "نعم", locale="ar")
 
 
-REFUSED = ["Tables", "TABLETS", "Tabuk", "Tabby", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"]  # by the stream
-PLAIN = ["Modules", "Field", "Record", "Desk", "Server", "Form", "Report"]
+REFUSED = ["tabSales", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"]  # by the stream
+PLAIN = ["Tables", "TABLETS", "Tabuk", "Tabby", "Modules", "Field", "Record", "Desk", "Server", "Form", "Report"]
 
 
 @pytest.mark.parametrize("locale", ["en", "ar"])
@@ -246,6 +246,16 @@ def test_a_word_that_only_the_ai_wrote_is_not_the_owners(host, ai):
     ai.on("no, Site Config Trading", [("q_company_name", {"name_en": "Site_Config Trading", "name_ar": "Site Config Trading"}, "Site Config Trading")])
     assert "ite_" not in say(host, "no, Site Config Trading")
     assert split_own("You: " + _own("a\ufdd0b") + ".") == ("You: ab.", [(5, 7)])  # the mark cannot come from a text
+
+
+def test_a_changed_value_with_a_word_only_the_ai_wrote_is_left_out(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    text = "We are now Site Config Trading"
+    ai.on(text, [("q_company_name", {"name_en": "Site_Config Trading", "name_ar": "Site Config Trading"}, "Site Config Trading")])
+    reply = say(host, text)
+    assert apphost.LABELS["en"]["left_out"] in reply and "ite_" not in reply and session(host).pending == {}
 
 
 @pytest.mark.parametrize("locale", ["en", "ar"])

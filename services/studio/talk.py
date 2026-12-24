@@ -46,7 +46,7 @@ def sendable(text: str) -> str:
 
 def _own(text: str) -> str:
     """Marks the owner's own words in a reply: the chat stream refuses words that name our inner parts, and those of the owner
-    may look like one ("Cairo Tables")."""
+    may look like one ("Cairo SQL")."""
     return _MARK + text.replace(_MARK, "") + _MARK
 
 

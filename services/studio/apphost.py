@@ -115,6 +115,8 @@ class DiscoveryRuntime:
                 session = self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)][0]
                 if self.talk and self.talk.open(session):  # a yes counts only for a list that was seen
                     self.talk._settle(session, False)
+                # its question was not seen either: the next message is not an answer, and gets the question again
+                self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)] = (session, None)
             parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
         yield from parts
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}

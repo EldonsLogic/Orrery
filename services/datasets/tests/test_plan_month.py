@@ -16,6 +16,7 @@ for sub in ("services/discovery", "services/discovery/templates"):
 from instantiate import instantiate  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
 
+from services.datasets import plan_stock  # noqa: E402
 from services.datasets.loader import load_market  # noqa: E402
 from services.datasets.plan_month import _Month, sample_month  # noqa: E402
 
@@ -356,20 +357,59 @@ def levels(month):
 
 
 @pytest.mark.parametrize("country", COUNTRIES)
-def test_the_items_of_a_purchase_order_that_waits_are_at_their_reorder_level(country):
-    """By hand: the opening stock, less the sales orders below the limits, plus the purchase orders below theirs. The others keep the 20 of the dataset."""
+def test_the_items_of_a_purchase_order_that_waits_have_a_round_reorder_level_just_above_what_is_left(country):
+    """By hand: the opening stock, less the sales orders below the limits, plus the purchase orders below theirs, and the next round number.
+    In Egypt the order brings so few pallets that a round number would keep them low, so that level is what is left. The others keep 20."""
     month = sample_month(plan(country, False, branches=2))
     [order] = [o for o in special_purchases(month) if total(o, "0") > 100000]
-    left = dict.fromkeys(levels(month), 0)
+    left, later = dict.fromkeys(levels(month), 0), dict.fromkeys(levels(month), 0)   # later: more, once everything is approved
     for row in month["stock"]["opening"]:
         left[row["item"]] += int(row["quantity"])
     for sign, kind, limit in ((-1, "sales_order", 50000), (1, "purchase_order", 100000)):
         for doc in month["documents"][kind]:
-            if total(doc, "0") <= limit and "discount_percent" not in doc:
-                for ln in doc["lines"]:
-                    left[ln["item"]] += sign * int(ln["quantity"])
+            for ln in doc["lines"]:
+                (left if total(doc, "0") <= limit and "discount_percent" not in doc else later)[ln["item"]] += sign * int(ln["quantity"])
     wanted = {ln["item"] for ln in order["lines"]}
-    assert len(wanted) == 3 and levels(month) == {i: str(left[i]) if i in wanted else "20" for i in left}
+
+    def round_number(n):
+        step = 100 if n >= 1000 else 50 if n >= 500 else 10 if n >= 100 else 5
+        return str((n // step + 1) * step)
+    few = {i for i in wanted if later[i] <= 5}
+    assert len(wanted) == 3 and few == ({"ITEM-012"} if country == "EG" else set())
+    assert levels(month) == {i: "20" if i not in wanted else str(left[i]) if i in few else round_number(left[i]) for i in left}
+
+
+@pytest.mark.parametrize("left,room,level", [
+    (2098, 3188, 2100), (1198, 1307, 1200), (91, 71, 95), (104, 71, 110), (520, 400, 550), (2100, 500, 2200), (0, 20, 5),   # by size
+    (2012, 88, 2050), (2012, 38, 2020), (2012, 8, 2015), (2012, 3, 2012), (91, 4, 91)])   # the next smaller step where the first goes too far
+def test_a_reorder_level_is_round_and_stays_below_what_the_approval_brings(left, room, level):
+    assert plan_stock._round_above(left, room) == level and left <= level < left + room
+
+
+@pytest.mark.parametrize("country,branches,sales,purchase", [("AE", 50, 2000, 900), ("EG", 50, 5000, 10000), ("SA", 1, 50000, 10000)])
+def test_with_other_limits_a_level_is_round_wherever_a_round_number_fits(country, branches, sales, purchase):
+    """By hand: a level stays below what is left once the smallest waiting order of its item is approved, and every waiting sales order too.
+    Where the sales orders take more than that order brings, the item stays low whatever its level, and the sales orders do not count."""
+    month = sample_month(plan(country, False, {"q_sales_order_threshold": str(sales), "q_po_threshold": str(purchase)}, branches=branches))
+    left, takes, brings = dict.fromkeys(levels(month), 0), dict.fromkeys(levels(month), 0), {}
+    for row in month["stock"]["opening"]:
+        left[row["item"]] += int(row["quantity"])
+    for sign, kind, limit in ((-1, "sales_order", sales), (1, "purchase_order", purchase)):
+        for doc in month["documents"][kind]:
+            waits = total(doc, "0") > limit or "discount_percent" in doc
+            for item in {ln["item"] for ln in doc["lines"]}:
+                pieces = sum(int(ln["quantity"]) for ln in doc["lines"] if ln["item"] == item)
+                if not waits:
+                    left[item] += sign * pieces
+                elif sign < 0:
+                    takes[item] += pieces
+                else:
+                    brings.setdefault(item, []).append(pieces)
+    assert brings and any(len(orders) > 1 or takes[item] for item, orders in brings.items())
+    for item, orders in brings.items():
+        room = min(orders) - takes[item] if min(orders) > takes[item] else min(orders)
+        round_ones = [n for n in range(left[item] + 1, left[item] + room) if n % 5 == 0]
+        assert int(levels(month)[item]) in (round_ones or [left[item]] if left[item] >= 0 else [20]), item
 
 
 def test_reorder_levels_stay_as_they_are_where_no_purchase_order_waits_or_the_plan_has_no_stock_or_no_levels():
@@ -384,8 +424,9 @@ def test_reorder_levels_stay_as_they_are_where_no_purchase_order_waits_or_the_pl
 
 
 @pytest.mark.parametrize("op,waits", [("gt", False), ("gte", True)])
-def test_an_order_of_exactly_the_limit_waits_only_when_the_rule_says_from_there_up(op, waits):
-    """SO-0006 is the only order of the dataset with ITEM-010. While it waits, its pieces are not taken off the level."""
+def test_an_order_of_exactly_the_limit_waits_only_when_the_rule_says_from_there_up(op, waits, monkeypatch):
+    """SO-0006 is the only order of the dataset with ITEM-010. While it waits, its pieces are not taken off the level (here not rounded)."""
+    monkeypatch.setattr(plan_stock, "STEPS", ())
     blueprint = plan("AE", False, branches=2)
     exact = total(next(o for o in sample_month(blueprint)["documents"]["sales_order"] if o["id"] == "SO-0006"), "0")
 

@@ -135,7 +135,9 @@ The host's proxy must:
 1. receive the whole request, headers and body, before it passes it on, with its own time limit;
 2. take the whole reply from the container at once and hand it to the visitor at the visitor's speed;
 3. cap open connections, per address and in all;
-4. be the only way in: the container must not be reachable around it.
+4. be the only way in: the container must not be reachable around it;
+5. keep the browsers' connections open itself. The container answers one request per connection and then closes it, so nobody holds
+   one open there; between proxy and container a new connection costs about 2 ms a file (measured on macOS over localhost).
 
 **Why.** The container has 16 threads. `worker.py` and `--keep-alive 0` limit how long one slow visitor holds a thread: 5 seconds
 for headers, 15 for a body, 30 for a reply that is not read, 2 to hang up. Connections beyond 16 wait their turn, and each may

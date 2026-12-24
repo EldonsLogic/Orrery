@@ -16,6 +16,7 @@ Fixes for the security review of PR #1008 (Claude Sonnet 5.6, at `8a884e2f`): 2 
 - Low 2: refused first pins and draft pins that point to a changed record get one audit entry.
 - Low 3: README says that Q-947 and Q-948 are answered and not built; Q-835, the loader's pin read and the two questions of ADR-0152 are tracked.
 - Low 4: the list of the open schedule and the company's rows are read again just before a draft pin is written. The moment between that read and the write stays, and README names it.
+- Added in the same round, found by the author of #1014: identity's session ids can begin with `-` or `_`, about one in 32, and a `ref` cannot, so the scheduler and the registry would refuse those people at random. `session_ref` writes the same `jti:` form as #1014. Nothing in the product builds an actor here yet, so nobody was hit. `rollback_pin` in `packpublish/workflow.py` has the same check and is not part of this PR.
 
 ## Decisions
 - ADR-0152 stays Proposed. Questions A and B carry the answer from Eldon's side, given on a general word, with the limits of the review. The partner's yes is pending (Q-971, Q-972), and the code refuses both cases until then. The ADR lists what changes on that day.

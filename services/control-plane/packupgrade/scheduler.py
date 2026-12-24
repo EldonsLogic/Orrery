@@ -59,10 +59,17 @@ UNREAD = object()
 @dataclass(frozen=True)
 class Actor:
     """Who acts. It must be built from verified claims (the caller's authenticated session or service credential);
-    no port here re-verifies `kind` or `token_id`."""
+    no port here re-verifies `kind` or `token_id`. The `token_id` of a session is `session_ref` of its id."""
     subject: str  # staff-realm or service subject (never an email)
     token_id: str
     kind: str = "staff"  # "staff" or "service"
+
+
+def session_ref(token_id: str) -> str:
+    """Identity's token id (`jti`) as the `ref` that actors, records and the contract need, as in `packpublish/desk.py`.
+    Identity's ids can begin with `-` or `_`, a `ref` cannot: the bare id would refuse about one session in 32."""
+    _check(isinstance(token_id, str) and token_id != "", "PU-001")
+    return "jti:" + token_id
 
 
 def _check(cond, code):

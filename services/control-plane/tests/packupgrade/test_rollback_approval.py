@@ -5,19 +5,25 @@ import copy
 import pytest
 
 from packupgrade import CODES, action_statement
-from pu_support import FDR, FDR2, T0, refused, stamp
-from test_pinregistry import D3, FOUNDER, PID, SVC, _wired, idx
+from pu_support import FDR, FDR2, T0, refused, staff, stamp
+from test_pinregistry import BOUNDARY, D3, FOUNDER, PID, SCHED, SVC, _wired, idx
 
+D4, PID4 = "sha256:" + "44" * 32, "01JD000000000000000000000D"
 FIELDS = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")
+
+
+def _shared():
+    """The real scheduler and the real registry, both on the scheduler's schedule store, step-ups and founders."""
+    w, r = _wired()
+    r.reg.schedules, r.reg.stepups, r.reg.trusted = w.store, w.stepups, w.trusted
+    return w, r
 
 
 class Case:
     """tenant-c1 was moved from 0.2.0 to 0.3.0 by the schedule, and a founder approved the schedule's roll-back."""
 
     def __init__(self):
-        self.w, self.r = _wired()
-        self.r.reg.schedules, self.r.reg.stepups = self.w.store, self.w.stepups
-        self.r.reg.trusted = self.w.trusted
+        self.w, self.r = _shared()
         self.sid = self.w.create()["schedule"]["id"]
         self.w.at(1.5)
         self.w.advance(self.sid)
@@ -34,8 +40,8 @@ class Case:
 
     def everything(self):
         st = self.r.store
-        return copy.deepcopy([st.pins, st.rows, st.requests, st.uses, self.r.audit.entries, self.w.store.schedules,
-                              self.w.store.requests, self.w.audit.entries, self.w.stepups.used])
+        return copy.deepcopy([st.pins, st.rows, st.requests, st.uses, st.schedule_moves, self.r.audit.entries,
+                              self.w.store.schedules, self.w.store.requests, self.w.audit.entries, self.w.stepups.used])
 
     def pin(self):
         return self.r.store.get_pin("tenant-c1", "SA")["version"]
@@ -192,3 +198,204 @@ def test_a_write_that_fails_does_not_use_the_approval(c):
 def test_a_founder_who_runs_the_step_needs_the_stored_approval_too(c):
     c.s["rollback"] = None
     assert c.back(actor=FOUNDER)["code"] == "approval_missing" and c.pin() == "0.3.0"
+
+
+# --- the registry's own record of what the schedule moved (security review of PR #930, M1) ------------------------
+
+def _with_0_4_0():
+    newer = idx(4)
+    newer["published"].append({"version": "0.4.0", "contentDigest": D4, "publishId": PID4})
+    return newer
+
+
+def _add_tenant(c):
+    """tenant-g1 is on the target, but not through this schedule; the stored schedule now says that it was."""
+    c.r.store.seed_pin("tenant-g1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    c.s["moves"]["tenant-g1"] = {**copy.deepcopy(c.s["moves"]["tenant-c1"]), "status": "moved"}
+    return "tenant-g1", "SA"
+
+
+def _revive(c):
+    c.w.advance(c.sid)
+    c.s = c.w.store.schedules[c.sid]
+    assert c.s["state"] == "rolled_back"
+    c.s["state"] = "rolling_back"
+    return _add_tenant(c)
+
+
+def _relabel_market(c):
+    """The same tenant also has a pin in another market; the stored schedule now names that market."""
+    c.r.index.put({**idx(3), "countryCode": "AE"})
+    c.r.reg.raise_floor("req:floor-ae", country="AE", min_index_seq=3, actor=FOUNDER)
+    c.r.reg.set_row("req:row-ae", tenant_id="tenant-c1", country="AE", site_class="production", cohort="general", actor=SVC)
+    c.r.store.seed_pin("tenant-c1", "AE", "ae", "0.3.0", D3, PID["0.3.0"])
+    c.s["countryCode"] = "AE"
+    return "tenant-c1", "AE"
+
+
+def _earlier_from_version(c):
+    c.s["moves"]["tenant-c1"]["fromVersion"] = "0.1.0"
+    return "tenant-c1", "SA"
+
+
+def _newer_target(c):
+    """Another schedule has moved the tenant on to 0.4.0; the stored schedule now names that version as its target."""
+    c.r.index.put(_with_0_4_0())
+    c.r.store.seed_pin("tenant-c1", "SA", "sa", "0.4.0", D4, PID4)
+    c.s.update(targetVersion="0.4.0", contentDigest=D4)
+    return "tenant-c1", "SA"
+
+
+@pytest.mark.parametrize("edit", [_add_tenant, _revive, _relabel_market, _earlier_from_version, _newer_target])
+def test_a_schedule_changed_after_the_approval_moves_no_pin_the_registry_did_not_move_for_it(c, edit):
+    tenant, country = edit(c)
+    pin = c.r.store.get_pin(tenant, country)
+    s = c.w.advance(c.sid)["schedule"]
+    assert c.r.store.get_pin(tenant, country) == pin
+    assert (s["state"], s["holdReason"]) == ("held", "rollback_failed")
+    assert (s["moves"][tenant]["status"], s["moves"][tenant]["refusalCode"]) == ("rollback_failed", "approval_not_bound")
+
+
+def test_a_move_made_by_another_schedule_is_not_rolled_back(c):
+    """The other schedule's own roll-back is approved; it never moved tenant-c1, the first schedule did."""
+    c.s["state"] = "completed"
+    other = c.w.create(cohorts=c.w.cohorts(canary=(100, 130), general=(202, 226)))["schedule"]["id"]
+    c.w.rollback(other)
+    s = c.w.store.schedules[other]
+    s["moves"]["tenant-c1"] = copy.deepcopy(c.s["moves"]["tenant-c1"])
+    out = c.back(schedule_ref=other, approval={k: s["rollback"][k] for k in FIELDS})
+    assert out == {"status": "refused", "code": "approval_not_bound", "permanent": True} and c.pin() == "0.3.0"
+
+
+def test_a_tenant_someone_else_moved_to_the_target_holds_until_it_leaves_the_target():
+    w, r = _shared()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.store.on_put = lambda: r.up("req:other-1", actor=FOUNDER)  # lands between the scheduler's pin read and its move
+    m = w.advance(sid)["schedule"]["moves"]["tenant-c1"]
+    assert (m["status"], m["confirmed"]) == ("moved", False)
+    w.rollback(sid)
+    for again in (False, True):  # a release alone does not help
+        if again:
+            w.release(sid)
+        s = w.advance(sid)["schedule"]
+        assert (s["state"], s["holdReason"]) == ("held", "rollback_failed")
+        assert s["moves"]["tenant-c1"]["refusalCode"] == "approval_not_bound"
+        assert r.store.get_pin("tenant-c1", "SA")["version"] == "0.3.0"
+    # the way out (README): the tenant leaves the target by its own approved move, here to a newer version
+    r.index.put(_with_0_4_0())
+    assert r.reg.check_upgrade("req:fix-1", tenant_id="tenant-c1", country="SA", target_version="0.4.0",
+                               content_digest=D4, publish_id=PID4, schedule_ref=SCHED, actor=FOUNDER,
+                               approval=BOUNDARY, expected_version="0.3.0")["status"] == "moved"
+    w.release(sid)
+    s = w.advance(sid)["schedule"]
+    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "rollback_superseded")
+    assert r.store.get_pin("tenant-c1", "SA")["version"] == "0.4.0"
+
+
+def test_the_record_is_written_with_the_pin_or_not_at_all():
+    w, r = _wired()
+    r.store.fail_commit = True
+    with pytest.raises(OSError):
+        r.up("req:up-1")
+    assert r.store.schedule_moves == {}
+    r.store.fail_commit, r.store.lose_answer = False, True  # the write lands, its answer is lost
+    assert r.up("req:up-1")["status"] == "moved"
+    assert list(r.store.schedule_moves.values()) == [{"fromVersion": "0.2.0", "toVersion": "0.3.0"}]
+    assert r.up("req:up-2", expected="0.3.0")["status"] == "current" and len(r.store.schedule_moves) == 1
+
+
+def test_a_forward_move_whose_answer_was_lost_is_still_rolled_back():
+    w, r = _shared()
+    sid, real = w.create()["schedule"]["id"], r.reg.check_upgrade
+
+    def lost(*a, **k):
+        real(*a, **k)
+        raise TimeoutError("lost answer")
+
+    w.at(1.5)
+    r.reg.check_upgrade = lost
+    assert w.advance(sid)["schedule"]["moves"]["tenant-c1"]["status"] == "unknown"
+    w.rollback(sid)
+    assert w.advance(sid)["schedule"]["state"] == "rolled_back"
+    assert r.store.get_pin("tenant-c1", "SA")["version"] == "0.2.0"
+
+
+def test_an_unreadable_record_refuses_and_can_be_tried_again(c):
+    real = c.r.store.schedule_move
+    c.r.store.schedule_move = lambda key: 1 / 0
+    before = c.everything()
+    assert c.back() == {"status": "refused", "code": "registry_unavailable", "permanent": False}
+    assert c.everything() == before
+    c.r.store.schedule_move = real
+    assert c.back()["status"] == "moved"
+
+
+# --- the approval is checked again after the audit entry, just before the pin write (review L1) --------------------
+
+LATE = {
+    "a hold is placed": (lambda c: c.s.update(state="held", heldFrom="rolling_back"),
+                         lambda c: c.s.update(state="rolling_back", heldFrom=None), "rollback_held"),
+    "the approver stops being a founder": (lambda c: c.w.trusted.founders.pop(FDR),
+                                           lambda c: c.w.trusted.founders.update({FDR: "EldonsLogic"}), "approval_invalid"),
+    "the step-up service goes down": (lambda c: setattr(c.w.stepups, "boom", True),
+                                      lambda c: setattr(c.w.stepups, "boom", False), "registry_unavailable"),
+}
+
+
+@pytest.mark.parametrize("name", LATE)
+def test_what_changes_during_the_audit_write_still_stops_the_move(c, name):
+    change, undo, code = LATE[name]
+    st, real = c.r.store, c.r.audit.write
+    before = copy.deepcopy([st.pins, st.rows, st.requests, st.uses])
+
+    def slow(audit_id, entry):
+        real(audit_id, entry)
+        if entry["phase"] == "intent":
+            change(c)
+
+    c.r.audit.write = slow
+    assert c.back("req:back-1", actor=SVC)["code"] == code
+    assert [st.pins, st.rows, st.requests, st.uses] == before
+    phases = [e["phase"] for e in c.r.audit.entries.values() if e.get("requestId") == "req:back-1"]
+    assert phases == ["intent", "aborted"]
+    c.r.audit.write = real
+    undo(c)
+    assert c.back("req:back-1")["status"] == "moved" and c.pin() == "0.2.0"  # the same request, tried again
+
+
+def test_a_retry_that_wins_during_the_audit_write_is_answered_not_refused(c):
+    """Two workers with one request id: b ends the whole roll-back while a writes its audit entry."""
+    real, won, commits = c.r.audit.write, [], c.r.store.commits
+
+    def slow(audit_id, entry):
+        real(audit_id, entry)
+        if not won:
+            won.append("b runs")
+            won.append(c.back("req:back-1"))
+            c.s.update(state="rolled_back")
+
+    c.r.audit.write = slow
+    assert c.back("req:back-1") == won[1] and won[1]["status"] == "moved"
+    assert c.r.store.commits == commits + 1 and c.pin() == "0.2.0"
+
+
+# --- where a refused roll-back leaves the market (review M2, L2: the README's known limits) -------------------------
+
+def test_a_removed_approver_leaves_the_roll_back_open_and_the_market_blocked(c):
+    c.w.trusted.founders.pop(FDR)
+    assert refused(c.w.advance, c.sid) == "PU-013"
+    assert c.w.store.schedules[c.sid]["state"] == "rolling_back"
+    later = c.w.cohorts(canary=(100, 130), general=(202, 226))
+    assert refused(c.w.create, cohorts=later, actor=staff(FDR2)) == "PU-023"
+    assert refused(c.w.rollback, c.sid, actor=staff(FDR2)) == "PU-020"
+
+
+def test_a_tenant_forward_again_after_its_roll_back_holds_at_every_release(c):
+    assert c.back()["status"] == "moved"  # the schedule was not saved: its record still says `moved`
+    c.forward_again()
+    for _ in range(2):
+        s = c.w.advance(c.sid)["schedule"]
+        assert (s["state"], s["holdReason"], c.pin()) == ("held", "rollback_failed", "0.3.0")
+        assert s["moves"]["tenant-c1"]["refusalCode"] == "approval_used"
+        c.w.release(c.sid)

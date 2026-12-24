@@ -110,13 +110,20 @@ class PinStore(Protocol):
         """(fingerprint, result) of a committed pin move, or None."""
 
     def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
-                   request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None) -> None:
+                   request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None,
+                   schedule_move: Optional[tuple] = None) -> None:
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request and, for a roll-back, its
-        `approval_use` in one atomic write, only when the row's `rowSeq` still equals `expected_row_seq` and the
-        request id and the approval use are new."""
+        `approval_use` or, for a forward move, its `schedule_move` ((key, record), replacing an earlier record of
+        that key) in one atomic write, only when the row's `rowSeq` still equals `expected_row_seq` and the request
+        id and the approval use are new."""
 
     def approval_used(self, approval_use: str) -> bool:
         """True when a committed roll-back stored this `approval_use`."""
+
+    def schedule_move(self, key: str) -> Optional[dict]:
+        """The {"fromVersion", "toVersion"} of the last committed forward move stored under `key`
+        (`pinregistry.schedule_move_key`: schedule, tenant and market), or None. Written only by `commit_pin`, so
+        nobody who can only write schedules can change it."""
 
     def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
         """0 for a first row."""

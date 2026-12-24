@@ -8,7 +8,7 @@ from packpublish.canon import canonical, digest
 from packpublish.fakes import FakeAuditStore, FakeTrustedSigners
 from packupgrade import action_statement
 from packupgrade.fakes import FakeIndexHistory, FakePinStore, FakeStepUps, FakeUpgradeStore
-from packupgrade.pinregistry import PinRegistry
+from packupgrade.pinregistry import PinRegistry, schedule_move_key
 from pu_support import D1, D2, D3, FDR, OTHER, T0, index
 
 SVC = {"kind": "service", "subject": "svc:pack-scheduler", "tokenId": "tok:svc-01"}
@@ -50,7 +50,9 @@ class Reg:
                                       actor=actor, approval=approval, expected_version=expected)
 
     def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK):
-        """With the approval stored for SCHED, as if it had moved the tenant from `to` to `expected`."""
+        """With the approval stored for SCHED and the registry's own record, as if that schedule had moved the tenant
+        from `to` to `expected`."""
+        self.store.schedule_moves[schedule_move_key(SCHED, tenant, "SA")] = {"fromVersion": to, "toVersion": expected}
         statement = action_statement("rollback", SCHED, "req:rb-given", reasonRef="reason:rb-01", approvalRef="appr:rb-01")
         self.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
         assert self.stepups.consume("stepup:rb-01", FDR, statement)

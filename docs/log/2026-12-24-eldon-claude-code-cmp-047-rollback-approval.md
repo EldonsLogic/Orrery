@@ -10,6 +10,8 @@ A scheduled roll-back of a country pack moves a pin only with the founder approv
 
 ## Delegated tasks
 - Coordinator brief (CMP-047, Tier 3): done by one worker, tests first, no sub-agents.
+- Independent security review of c568720b6 by Claude Sonnet 5.6 (`claude-sonnet-5-6`): changes requested, no Blocker or High, 3 Medium, 2 Low.
+- Fix round for that review: done by one worker (Claude Opus 5.6), tests first, no sub-agents. See "Review round 1".
 
 ## Files touched
 - `services/control-plane/packupgrade/approval.py` (new): the stored-approval check and the per-move check; `action_statement` and `ROLL_BACK` moved here from `scheduler.py`.
@@ -18,6 +20,14 @@ A scheduled roll-back of a country pack moves a pin only with the founder approv
 - `services/control-plane/packupgrade/{ports,fakes,errors}.py`: `StepUpVerifier.spent_on` (read only), `ScheduleReader`, `PinStore.approval_used` and `commit_pin(approval_use=)`, `PU-013`.
 - `services/control-plane/packupgrade/README.md`: the check, its limits, the open list.
 - `services/control-plane/tests/packupgrade/test_rollback_approval.py` (new), `test_pinregistry.py` (its direct roll-backs now have a stored approval).
+
+## Review round 1
+- M1: the founder's step-up names no tenant, market or version, and those stood only in the schedule store. `check_upgrade` now stores each forward move (schedule, tenant, market, from-version, to-version) in the pin's own write, and `rollback` requires that record to match. A tenant that someone else moved to the target is refused and the schedule holds; the README says what a person has to do.
+- M2: the README said that a refused approval holds the schedule. True only for a refusal by the registry; a `PU-013` leaves the schedule open and the market blocked (`PU-023`). Corrected; Q-947 asks whether another founder may approve again.
+- M3: `packpublish/workflow.py` `rollback_pin` does write a roll-back without a schedule (fakes only), and contract assumption 14 says that an emergency roll-back needs none. Texts corrected; Q-948. No contract change, `packpublish` untouched.
+- L1: the approval is checked again after the audit intent, just before the pin write. L2: a tenant on the target again after its roll-back holds at every release; in the README.
+- Files: `pinregistry.py`, `ports.py`, `fakes.py`, `approval.py` (docstrings), `README.md`, both test files, `docs/open-questions.md` (Q-947, Q-948).
+- Checks: 16 new tests; 12 failed on the code of c568720b6 first, the other 4 guard behaviour it already had (a lost answer still rolls back, a won race is answered, the two README limits). Then 11 rule removals, one at a time: each fails at least one test. `packupgrade` 298 passed, `services/control-plane/tests` 1733 passed.
 
 ## Checks
 - New tests against the old code: 38 of the first 40 failed. Then each rule was removed on its own in a copy of the code: every new rule fails at least one test.
@@ -31,6 +41,6 @@ A scheduled roll-back of a country pack moves a pin only with the founder approv
 Unknown.
 
 ## Next step
-- For the founders (ADR-0093): the step-up statement of a roll-back does not cover each tenant's earlier version, so a later change of that value in the schedule store is not seen; and a running roll-back cannot be approved again when its approver stops being a founder.
-- CMP-054: the real `StepUpVerifier` must provide `spent_on`; an alert on `PU-013`, as for `PU-030` and `PU-031`.
+- For the founders: Q-947 (approve a running roll-back again) and Q-948 (emergency roll-back without a schedule).
+- CMP-054: the real `StepUpVerifier` must provide `spent_on`, the real `PinStore` `approval_used` and `schedule_move`; an alert on `PU-013`, as for `PU-030` and `PU-031`.
 - CMP-047 stays `doing`: live checks for overrides, `compatibilityRange` and `migrationRequired`; the answer or cancel for a forward request id and its race; the tenant-side `country_pack.pin_changed` event; initial and repo pins.

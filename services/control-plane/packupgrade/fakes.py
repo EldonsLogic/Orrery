@@ -184,7 +184,7 @@ class FakePinStore:
 
     def __init__(self):
         self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
-        self.uses = set()  # approval uses, stored with their pin move
+        self.uses, self.schedule_moves = set(), {}  # approval uses and forward moves, stored with their pin move
         self.on_commit = self.on_put_row = None
         self.lose_answer = self.fail_commit = self.fail_reads_after_commit = self.commit_tried = False
         self.lose_put = self.fail_put = self.fail_reads_after_put = self.put_tried = False
@@ -233,8 +233,11 @@ class FakePinStore:
     def approval_used(self, approval_use):
         return approval_use in self.uses
 
+    def schedule_move(self, key):
+        return copy.deepcopy(self.schedule_moves.get(key))
+
     def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result,
-                   approval_use=None):
+                   approval_use=None, schedule_move=None):
         self._hook(self, "on_commit")
         self.commit_tried = True
         if self.fail_commit:
@@ -243,6 +246,8 @@ class FakePinStore:
         if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests or approval_use in self.uses:
             raise StoreConflict("conflict")
         self.uses |= {approval_use} - {None}
+        if schedule_move is not None:
+            self.schedule_moves[schedule_move[0]] = copy.deepcopy(schedule_move[1])
         self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
         self.commits += 1

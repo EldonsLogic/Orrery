@@ -2,8 +2,10 @@
 
 One founder approves one roll-back of one schedule: the step-up is spent on a digest of the schedule, the request and
 the approval's refs (`action_statement`). The scheduler reads the stored approval again before every roll-back step and
-the registry before every pin move. Read only. The step-up's age was judged once, when it was spent, and is not judged
-here. A returned code names the rule that failed, never a value; a port error propagates."""
+the registry before every pin move. The approval names no tenant or version, so the registry also compares the move
+with its own record of what the schedule moved (`pinregistry.py`, `schedule_move`). Read only. The step-up's age was
+judged once, when it was spent, and is not judged here. A returned code names the rule that failed, never a value; a
+port error propagates."""
 from __future__ import annotations
 
 from packpublish.canon import canonical, digest
@@ -39,7 +41,8 @@ def approval_refusal(s, schedule_id, *, stepups, trusted):
 
 
 def move_refusal(s, approval, *, tenant_id, country, to_version, expected_version):
-    """None when the approval of `s` (already checked by `approval_refusal`) covers this one pin move, else a code."""
+    """None when schedule `s` (its approval already checked by `approval_refusal`) names this one pin move, else a
+    code. It compares with the schedule record only, which could have been changed after the approval."""
     moves = s.get("moves")
     m = moves.get(tenant_id) if isinstance(moves, dict) else None
     if approval != founder_rollback(s["rollback"]) or s.get("countryCode") != country \

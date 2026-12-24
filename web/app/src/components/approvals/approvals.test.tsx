@@ -170,8 +170,8 @@ describe('the decision', () => {
     };
     await mount();
     await press('Approve Supplier invoice BILL-0001');
-    expect(host.querySelector('[role="status"]')!.textContent).toContain('This list has changed.');
-    expect(host.textContent).not.toContain('is approved.');
+    expect(host.querySelector('[role="status"]')!.textContent).toBe(`${m.waiting.said.not}This list has changed.`);
+    expect(host.textContent).not.toContain('is approved.'); // a refusal is looked at first, also when the list holds the item
     expect(host.querySelectorAll('tbody tr')).toHaveLength(11);
   });
   it('says why a payment was refused, and names its invoice in the list as the service holds it now', async () => {
@@ -187,15 +187,60 @@ describe('the decision', () => {
     expect(host.querySelector('#beside-PAY-0001')!.textContent).toContain('INV\u20110003');
     expect(button('Approve Payment received PAY-0001').disabled).toBe(true);
   });
-  it('claims nothing when no answer comes', async () => {
-    onRelease = () => {
-      throw new TypeError('offline');
+  it.each(['en', 'ar'] as const)('says it is approved when the service did it and its answer was lost (%s)', async (locale) => {
+    const usual = onRelease;
+    onRelease = async (asked) => {
+      await usual(asked);
+      throw new TypeError('the connection dropped');
     };
+    await mount(<ApprovalsScreen />, locale);
+    const w = messages[locale].practice.waiting;
+    await press(w.approveAll);
+    const status = host.querySelector('[role="status"]')!.textContent!;
+    expect(status).toContain(w.said.many.replace(/^.*other \{(# items are approved\.)\}\}$/, '$1').replace('#', '15').replace('{count}', '15'));
+    for (const no of [w.said.not, w.said.unconfirmed, w.said.unknown]) expect(status).not.toContain(no);
+    expect(button(w.said.refresh)).toBeUndefined();
+  });
+  it.each([
+    ['no answer comes', () => { throw new TypeError('offline'); }],
+    ['the answer makes no sense', () => reply({ ok: true })],
+    ['the service says yes and its list does not', () => reply({ approved: 15, waiting: 0 })],
+  ] as const)('claims nothing when %s and the list does not show the approval', async (_name, lost) => {
+    onRelease = lost;
     await mount();
     await press(m.waiting.approveAll);
-    expect(host.querySelector('[role="status"]')!.textContent).toContain(m.waiting.said.failed);
-    expect(host.textContent).not.toContain('approved.');
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe(`${m.waiting.said.unconfirmed}${m.waiting.said.failed}${m.waiting.said.refresh}`);
+    expect(status.textContent).not.toContain(m.waiting.said.not);
+    expect(host.textContent).not.toContain('are approved.');
     expect(host.querySelectorAll('tbody tr')).toHaveLength(12);
+    expect(await axeClean()).toEqual([]);
+    const before = sent.length;
+    await press(m.waiting.said.refresh);
+    expect(sent.slice(before).map((s) => s.path)).toEqual([PRACTICE]);
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('');
+  });
+  it.each(['en', 'ar'] as const)('says that it does not know yet when the list cannot be read either (%s)', async (locale) => {
+    await mount(<ApprovalsScreen />, locale);
+    const w = messages[locale].practice.waiting;
+    const usual = onRelease;
+    let asked: string[] = [];
+    onRelease = (ids) => {
+      asked = ids;
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+      throw new TypeError('offline');
+    };
+    await press(w.approveAll);
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe(`${w.said.unknown}${w.said.unknownText}${w.said.refresh}`);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(12); // the list from before stays
+    expect(document.activeElement!.closest('section')!.contains(status)).toBe(true);
+    expect(await axeClean()).toEqual([]);
+    await usual(asked); // it had gone through after all
+    vi.stubGlobal('fetch', vi.fn(async () => reply(company)));
+    await press(w.said.refresh);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(0);
+    expect(host.textContent).toContain(w.empty);
   });
   it('leads to the sign-in page when the session has ended', async () => {
     const replace = vi.fn();
@@ -230,6 +275,18 @@ describe('a service that is busy', () => {
     await act(async () => button(m.error.retry).click());
     await pass(10);
     expect(button(m.waiting.approveAll)).toBeTruthy();
+  });
+});
+
+describe('whose records these are', () => {
+  it.each(['en', 'ar'] as const)('says that they are made up, with items waiting and with none (%s)', async (locale) => {
+    const said = built.notices.company[locale];
+    for (const held of [waits, []]) {
+      company = { ...first, held };
+      await mount(<ApprovalsScreen />, locale);
+      expect(host.textContent!.split(said)).toHaveLength(2); // once
+      expect(host.textContent!.indexOf(said)).toBeLessThan(host.textContent!.indexOf(messages[locale].practice.waiting.title));
+    }
   });
 });
 

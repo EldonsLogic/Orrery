@@ -243,6 +243,33 @@ class PythonTests(unittest.TestCase):
             self.assertEqual(code, 1, line)
             self.assertIn("unsupported requirement form", out, line)
 
+    def test_hashes_of_an_exact_pin_are_read_and_the_pin_is_still_checked(self):
+        good, other = "a" * 64, "0123456789abcdef" * 4
+        pinned = f"jsonschema==4.26.0 \\\n    --hash=sha256:{good} \\\n    --hash=sha256:{other}\n"
+        self.assertEqual(run(files={"r/requirements.txt": pinned}), run(files={"r/requirements.txt": "jsonschema==4.26.0\n"}))
+        self.assertEqual(run(files={"r/requirements.txt": pinned})[0], 0)
+        self.assertIn("is not a recorded version", run(files={"r/requirements.txt": pinned.replace("4.26.0", "9.9.9")})[1])
+        self.assertIn("has no licence", run(files={"r/requirements.txt": pinned.replace("jsonschema", "leftpad")})[1])
+
+    def test_a_hash_that_pip_would_refuse_or_that_hides_another_option_is_rejected(self):
+        h = "--hash=sha256:" + "a" * 64
+        for line in (f"jsonschema>=4 {h}", f"jsonschema {h}", "jsonschema==4.26.0 --hash=sha256:abc",
+                     "jsonschema==4.26.0 --hash=md5:" + "a" * 32, f"jsonschema==4.26.0 {h} --index-url https://x/simple",
+                     f"jsonschema==4.26.0 --no-binary x {h}", f"jsonschema @ https://evil/j.whl {h}", h):
+            code, out = run(files={"r/requirements.txt": line + "\n"})
+            self.assertEqual(code, 1, line)
+            self.assertIn("unsupported requirement form", out, line)
+
+    def test_an_exception_holds_for_every_spelling_of_the_same_python_name(self):
+        exc = {"package": "left_pad", "licence": "PSF-2.0", "register": "left-pad", "why": "x"}
+        policy = {"exceptions": [exc], "python": {"left-pad": {"licence": "PSF-2.0", "versions": ["1.0"]}}}
+        row = "## 1. x\n\n### 1d. Licence exceptions (QA-031)\n\n| Component | Package | Licence |\n|---|---|---|\n| left-pad | `left_pad` | `PSF-2.0` |\n"
+        for name in ("left_pad", "left-pad", "Left.Pad"):
+            code, out = run(files={"r/requirements.txt": f"{name}==1.0\n"}, policy=policy, register=row)
+            self.assertEqual(code, 0, out)
+        self.assertEqual(run(files={"r/requirements.txt": "left-pad==1.0\n"}, policy=policy, register="## 1. x\n")[0], 1)
+        self.assertEqual(run(files={"r/requirements.txt": "left-pad==1.0\n"}, policy={**policy, "exceptions": []}, register=row)[0], 1)
+
     def test_pyproject_forms_and_malformed(self):
         toml = '[project]\nname = "a"\ndependencies = ["jsonschema @ https://evil/j.whl"]\n'
         self.assertIn("unsupported requirement form", run(files={"a/pyproject.toml": toml})[1])

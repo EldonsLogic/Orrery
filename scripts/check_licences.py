@@ -14,7 +14,8 @@ pattern and the licence in backticks).
 Checks:
 - Python: requirements*.txt (following -r and -c) and pyproject.toml (dependencies, optional
   dependencies, dependency groups, build requirements). Each name needs a policy entry; an exact
-  pin must be a recorded version, a range inherits the per-name licence. Options, local paths,
+  pin must be a recorded version, a range inherits the per-name licence. An exact pin may be
+  followed by the sha256 hashes of its files. Options, local paths,
   archives and direct URLs fail as "unsupported requirement form". uv.lock, poetry.lock,
   Pipfile.lock and pylock*.toml fail as "lockfile not supported yet".
 - npm (--npm FILE --lockfile FILE): the `pnpm licenses list --json` report must be non-empty and
@@ -37,6 +38,8 @@ from pathlib import Path
 SPDX_STOP = ("(", ")", "AND", "OR", "WITH")
 SPEC = r"(?:===|==|~=|!=|<=|>=|<|>)\s*[A-Za-z0-9.*+!_-]+"
 REQ = re.compile(rf"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*((?:{SPEC})(?:\s*,\s*{SPEC})*)?\s*(?:;.*)?$")
+# pip's hash-checking form: an exact pin, then nothing but SHA-256 hashes of its files.
+HASHED = re.compile(r"^(\S+?==[^\s,;*]+)((?:\s+--hash=sha256:[0-9a-f]{64})+)$")
 ARCHIVE = re.compile(r"\.(whl|zip|tgz|tar(\.\w+)?)$", re.I)
 PY_LOCKS = ("uv.lock", "poetry.lock", "Pipfile.lock", "pylock*.toml")
 
@@ -218,7 +221,8 @@ def read_requirements(path, root, seen, out, problems):
         elif line.startswith("-"):
             problems.append(f"{rel}:{n}: unsupported requirement form (option {line.split()[0]})")
         else:
-            req = parse_requirement(line)
+            hashed = HASHED.match(line)
+            req = parse_requirement(hashed.group(1) if hashed else line)
             if req is None:
                 problems.append(f"{rel}:{n}: unsupported requirement form ({line!r})")
             else:
@@ -263,7 +267,9 @@ def check_python(root, policy, rows):
         if pin is not None and pin not in entry["versions"]:
             problems.append(f"{where}: Python dependency {name}=={pin} is not a recorded version {entry['versions']}")
             continue
-        why = expression_problem(name, entry["licence"], policy, rows)
+        # An exception is matched by the exact name it gives; for Python every spelling of a name is the same package.
+        written = next((e["package"] for e in policy["exceptions"] if norm(e["package"]) == norm(name)), name)
+        why = expression_problem(written, entry["licence"], policy, rows)
         if why:
             problems.append(f"{where}: Python dependency {name} ({entry['licence']}): {why}")
     return problems

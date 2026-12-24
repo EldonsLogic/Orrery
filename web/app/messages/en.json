@@ -62,7 +62,7 @@
       "cancel": "Cancel",
       "sendBack": "Send back",
       "reason": "What needs to change?",
-      "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
+      "approvedNow": "Approved on this screen. Sample data: nothing was entered or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
     },
@@ -631,7 +631,8 @@
         "who": "Who approves: {who}.",
         "anyone": "a person on your team",
         "then": ", then ",
-        "owed": "The paid and outstanding amounts stay empty until then."
+        "owed": "The paid and outstanding amounts stay empty until then.",
+        "go": "Go to Approvals"
       }
     }
   },
@@ -678,7 +679,8 @@
       "departments": "Departments",
       "reports": "Reports",
       "inbox": "Inbox",
-      "approval": "Owner approval"
+      "approval": "Owner approval",
+      "approvals": "Approvals"
     },
     "workspace": {
       "label": "Workspace",
@@ -1962,7 +1964,7 @@
     },
     "approval": {
       "title": "Sent for approval",
-      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything posts.",
+      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything is entered.",
       "open": "Open the approval inbox"
     },
     "clarify": {
@@ -2037,7 +2039,7 @@
       },
       "review": {
         "title": "You review before anything changes",
-        "body": "You and your accountant see the draft plan, the money postings and the taxes before it is applied.",
+        "body": "You and your accountant see the draft plan, the accounting entries and the taxes before it is applied.",
         "points": [
           "Every change is listed and can be rolled back.",
           "Money, tax and invoice calculations are done by fixed rules, not by the assistant.",
@@ -2692,7 +2694,7 @@
     },
     "approvals": {
       "title": "Needs your approval",
-      "intro": "Drafted by <brand>Seshna</brand>. Nothing posts until you approve.",
+      "intro": "Drafted by <brand>Seshna</brand>. Nothing is entered until you approve.",
       "review": "Review",
       "reviewLabel": "Review {item}",
       "empty": "Nothing is waiting for you.",
@@ -3216,6 +3218,13 @@
       "used": "This code was used.",
       "error": "The code could not be loaded. Reload this page.",
       "field": "Code from the test phone"
+    },
+    "retry": "Try again",
+    "signOut": {
+      "open": "Sign out",
+      "why": "On a shared computer, sign out when you finish.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "yes": "Delete and sign out"
     }
   },
   "practice": {
@@ -3261,7 +3270,8 @@
       "status": "Status",
       "notYet": "Not yet",
       "warnings": "Needs a look",
-      "notTested": "What this month did not test"
+      "notTested": "What this month did not test",
+      "noVat": "Your plan says the company is not registered for VAT, so this month has no VAT."
     },
     "waiting": {
       "title": "Waiting for a person",
@@ -3276,7 +3286,23 @@
       "reason": "Why it waits",
       "approver": "Who approves",
       "anyone": "A person on your team",
-      "then": ", then "
+      "then": ", then ",
+      "approve": "Approve",
+      "approveItem": "Approve {item}",
+      "approveAll": "Approve all waiting items",
+      "decision": "Your decision",
+      "decide": "In this demo you decide in place of the people your plan asks: {who}.",
+      "only": "Your decision changes this practice company only. Nothing is sent or paid.",
+      "approved": "You have approved {count, plural, one {# item} other {# items}} so far.",
+      "moved": "See what changed:",
+      "said": {
+        "one": "{item} is approved.",
+        "many": "{count, plural, one {# item is approved.} other {# items are approved.}}",
+        "left": "{count, plural, =0 {Nothing waits for a person now.} one {# item still waits.} other {# items still wait.}}",
+        "not": "This did not go through",
+        "failed": "We got no answer from the server. Look at the list below, then try again."
+      },
+      "decideAny": "In this demo you are the person who decides."
     }
   },
   "practiceHome": {
@@ -3291,7 +3317,8 @@
     },
     "approvals": {
       "title": "Waiting for a person",
-      "intro": "Made-up documents of your practice company. None goes ahead until a person says yes."
+      "intro": "Made-up documents of your practice company. None goes ahead until a person says yes.",
+      "all": "See all {count} and decide"
     },
     "loading": "Preparing your practice figures…",
     "notApproved": "Approve your plan first. Then the figures of your practice company appear here.",
@@ -3307,7 +3334,6 @@
       "inventory": "Your plan keeps stock.",
       "accounting": "Invoices and payments of the practice month."
     },
-    "alsoWaiting": "{amount} more waits for a person",
     "stock": "The practice month does not count stock, so there are no stock figures.",
     "aging": "The practice month has no due dates, so what is owed is one total, not split by age.",
     "absent": "Your plan has nothing for this department: {name}.",
@@ -3351,6 +3377,17 @@
       "bills_waiting": "Supplier invoices waiting for a person",
       "receipts_waiting": "Payments received, waiting for a person",
       "payments_waiting": "Supplier payments waiting for a person"
-    }
+    },
+    "call": {
+      "title": "{count, plural, one {# item waits for your decision} other {# items wait for your decision}}",
+      "sales": "<amount></amount> of sales is not counted yet.",
+      "why": "An invoice or a payment counts only once a person approves it. Approve what is waiting, and the figures here change.",
+      "go": "Approve what is waiting"
+    },
+    "entered": "Entered"
+  },
+  "approvals": {
+    "title": "Approvals",
+    "intro": "What waits for a person in your practice company. Approve one item or all of them, and see your figures change."
   }
 }

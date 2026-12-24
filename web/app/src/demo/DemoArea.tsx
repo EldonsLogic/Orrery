@@ -8,7 +8,7 @@ import { SessionProvider } from '../components/shell/SessionProvider';
 import { LoadingMark } from '../components/marks/LoadingMark';
 import { Alert, Button, Icon } from '../ui';
 import type { SessionState } from '../lib/session';
-import { demoRestart, demoSession } from './api';
+import { demoLeave, demoSession } from './api';
 import styles from './Demo.module.css';
 
 // What the screens read to draw themselves for an owner. It grants nothing: the service decides from the cookie alone.
@@ -21,19 +21,24 @@ const OWNER: SessionState = {
 
 /**
  * The block above every demo screen: one short line that this is a demo, with what is kept, for how long and where to get
- * help under "More"; Start again (asked once more first); then the line that says whose data the page shows.
+ * help under "More", with Sign out; Start again; then the line that says whose data the page shows. Both ask once more first.
  */
 export function DemoNotice() {
   const t = useTranslations('demo');
   const [step, setStep] = useState<'closed' | 'ask' | 'busy' | 'error'>('closed');
+  const [what, setWhat] = useState<'restart' | 'signOut'>('restart');
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (step === 'ask') keep.current?.focus();
   }, [step]);
-  const restart = async () => {
+  const ask = (next: typeof what) => {
+    setWhat(next);
+    setStep('ask');
+  };
+  const leave = async () => {
     setStep('busy');
-    if (await demoRestart()) window.location.assign('/chat/');
-    else setStep('error');
+    if (!(await demoLeave(what === 'restart' ? 'restart' : 'sign-out'))) setStep('error');
+    else window.location.assign(what === 'restart' ? '/chat/' : '/demo/');
   };
   return (
     <div className={styles.block}>
@@ -44,18 +49,24 @@ export function DemoNotice() {
           </summary>
           <p>{t('notice')}</p>
           <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
+          <p>
+            {t('signOut.why')}{' '}
+            <Button variant="ghost" size="sm" disabled={step !== 'closed'} onClick={() => ask('signOut')}>
+              {t('signOut.open')}
+            </Button>
+          </p>
         </details>
         {step === 'closed' ? (
-          <Button variant="secondary" size="sm" onClick={() => setStep('ask')}>
+          <Button variant="secondary" size="sm" onClick={() => ask('restart')}>
             {t('restart.open')}
           </Button>
         ) : (
           <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
             <p id="demo-restart" role={step === 'error' ? 'alert' : undefined}>
-              {t(step === 'error' ? 'restart.error' : 'restart.ask')}
+              {t(step === 'error' ? 'restart.error' : `${what}.ask`)}
             </p>
-            <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void restart()}>
-              {t('restart.yes')}
+            <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void leave()}>
+              {t(`${what}.yes`)}
             </Button>
             <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => setStep('closed')}>
               {t('restart.no')}

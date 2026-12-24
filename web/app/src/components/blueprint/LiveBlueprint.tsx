@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert } from '../../ui';
+import { Alert, Button } from '../../ui';
+import { patientFetch } from '../../demo/patient';
 import { WayOn } from '../../demo/WayOn';
 import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
@@ -22,7 +23,7 @@ const draftShape = (b: unknown): b is Blueprint =>
 
 export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Promise<State> {
   try {
-    const res = await fetch(`${live.url}/v1/discovery/draft`, {
+    const res = await patientFetch(`${live.url}/v1/discovery/draft`, {
       ...(await access(live)),
       signal,
       cache: 'no-store',
@@ -46,14 +47,16 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   const t = useTranslations('blueprint');
   const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
   const { url, token, online } = services;
   useEffect(() => {
     const abort = new AbortController();
+    setState({ status: 'loading' });
     void fetchDraft({ url, token, online }, abort.signal).then((s) => {
       if (!abort.signal.aborted) setState(s);
     });
     return () => abort.abort();
-  }, [url, token, online]);
+  }, [url, token, online, attempt]);
 
   // Before there is a plan to draw, the page still has its heading.
   const titled = (notice: ReactNode) => (
@@ -62,7 +65,11 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
       {notice}
     </div>
   );
-  const failed = titled(<Alert tone="danger">{online ? td('error') : t('live.error')}</Alert>);
+  const failed = titled(
+    <Alert tone="danger">
+      {online ? td('error') : t('live.error')} {online ? <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{td('retry')}</Button> : null}
+    </Alert>,
+  );
   if (state.status === 'draft') {
     try {
       return (

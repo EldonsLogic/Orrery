@@ -46,7 +46,7 @@ export type TodayFacts = { deliveries: number; collections: Money & { count: num
 export type PracticeNote =
   | { state: 'ready'; period: string; vat: boolean; waiting: number }
   | { state: 'notApproved' | 'signedOut' | 'error' }
-  | { state: 'refused'; message: LocalText };
+  | { state: 'refused'; message: LocalText; again: boolean };
 
 export type HomeOverview = {
   practice?: PracticeNote;

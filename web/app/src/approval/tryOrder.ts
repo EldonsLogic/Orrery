@@ -1,5 +1,6 @@
 // WEB-062: "Try your plan" asks the host who must approve an order or a discount. The host reads the plan the owner
 // approved and works out the answer; this file only carries the question there and checks the shape of what comes back.
+import { patientFetch } from '../demo/patient';
 import { access, type LiveServices } from '../lib/live';
 
 type Names = { en: string; ar: string };
@@ -25,7 +26,7 @@ const answer = (v: Record<string, unknown> | null, kind: TryKind): v is TryAnswe
 export async function tryOrder(live: LiveServices, kind: TryKind, typed: string): Promise<TryAnswer | TryError> {
   try {
     const { headers, credentials } = await access(live);
-    const res = await fetch(`${live.url}/v1/discovery/try`, {
+    const res = await patientFetch(`${live.url}/v1/discovery/try`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(kind === 'discount' ? { kind, percent: typed } : { kind, amount: typed }),

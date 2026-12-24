@@ -1,14 +1,13 @@
 // WEB-062: the figures of the judge's practice company, `GET /v1/demo/figures` on the online demo: same origin, proved by
 // the session cookie like the practice page. The answer is `figures()` in services/studio/practice/figures.py. Its report
 // and department parts are read through the product's own adapters, which check them whole; amounts stay text.
+import { readCompany, type Refusal } from '../demo/company';
 import { DEPARTMENTS_PATH } from '../departments/httpPort';
 import { demoPageOf } from '../lib/demoPages';
 import { onlineDemo } from '../lib/live';
 import { isMatch, isObject, isText, listOf, MONTH, DAY, CURRENCY } from '../lib/liveData';
 import { REPORTS_PATH, RUN_PATH } from '../reports/httpPort';
 import type { LocalText } from './types';
-
-export const FIGURES_PATH = '/v1/demo/figures';
 
 /** A page shows the practice company only when the demo runs online and lists it as a page of that company. */
 export const practiceOn = (path: string) => onlineDemo() && demoPageOf(path)?.group === 'practice';
@@ -26,11 +25,6 @@ export type Figures = {
   departments: { departments: string[]; homes: Record<string, unknown> };
 };
 
-export type Refusal =
-  | { kind: 'signedOut' }
-  | { kind: 'notApproved' }
-  | { kind: 'refused'; message: LocalText }
-  | { kind: 'error' };
 export type FiguresAnswer = { kind: 'ready'; data: Figures } | Refusal;
 
 const isLocal = (v: unknown): v is LocalText => isObject(v) && isText(v.en, 600) && isText(v.ar, 600);
@@ -54,22 +48,7 @@ function isFigures(v: unknown): boolean {
   );
 }
 
-export async function readFigures(signal?: AbortSignal): Promise<FiguresAnswer> {
-  try {
-    const res = await fetch(FIGURES_PATH, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal });
-    const body: unknown = await res.json().catch(() => null);
-    if (res.status === 200) return isFigures(body) ? { kind: 'ready', data: body as Figures } : { kind: 'error' };
-    if (res.status === 401) return { kind: 'signedOut' };
-    const error = isObject(body) && isObject(body.error) ? body.error : undefined;
-    const message = error && isLocal(error.message) ? error.message : undefined;
-    // As on the practice page: a refusal of the plan or the month carries its own words; any other 409 means not approved.
-    if (message && String(error?.code).startsWith('PRACTICE-')) return { kind: 'refused', message };
-    if (res.status === 409) return { kind: 'notApproved' };
-    return message ? { kind: 'refused', message } : { kind: 'error' };
-  } catch {
-    return { kind: 'error' };
-  }
-}
+export const readFigures = (signal?: AbortSignal): Promise<FiguresAnswer> => readCompany<Figures>('figures', isFigures, signal);
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 

@@ -33,11 +33,14 @@ function Status({ status, label }: { status: string; label: string }) {
 }
 
 /** The made-up month: each figure we expected beside what the practice copy showed, and what was not tested. */
-export function MonthSection({ month, notice, held }: { month: Practice['month']; notice: Text; held: number }) {
+export function MonthSection({ month, notice, held, vat }: { month: Practice['month']; notice: Text; held: number; vat: boolean }) {
   const t = useTranslations('practice.month');
   const locale = useLocale();
   // The words are the answer's own. No green tick while something still waits for a person.
   const verdict = month.verdict === 'pass' && held === 0 ? good : month.verdict === 'pass' || month.verdict === 'pass_with_warnings' ? waiting : bad;
+  // A company that is not registered has no VAT, which one line says better than rows of zero. A figure that is not zero stays.
+  const noVat = (r: Row) => !vat && r.metric.startsWith('vat_') && [r.expected, r.actual].every((x) => x !== null && !/[1-9]/.test(x));
+  const rows = month.rows.filter((r) => !noVat(r));
   // A phone turns each row into a card (CSS), which drops the table's roles in some browsers, so they are written out.
   const amount = (row: Row, value: string | null, header: string) => (
     <td role="cell" className={styles.amount}>
@@ -88,7 +91,7 @@ export function MonthSection({ month, notice, held }: { month: Practice['month']
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {month.rows.map((row) => (
+          {rows.map((row) => (
             <tr role="row" key={`${row.metric}-${row.currency}`}>
               <th role="rowheader" scope="row">{inLocale(row.label, locale)}</th>
               {amount(row, row.expected, t('expected'))}
@@ -100,6 +103,7 @@ export function MonthSection({ month, notice, held }: { month: Practice['month']
           ))}
         </tbody>
       </table>
+      {rows.length < month.rows.length ? <p className={styles.quiet}>{t('noVat')}</p> : null}
       {month.warnings.length > 0 ? (
         <div className={styles.aside}>
           <h3 className={styles.subheading}>{t('warnings')}</h3>

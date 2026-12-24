@@ -43,7 +43,7 @@ describe('owner home (live)', () => {
     const html = render(liveHome);
     expect(html.match(/data-status="drafted"/g)).toHaveLength(liveHome.approvals.length);
     expect(html).toContain('aria-label="Review Purchase order PO\u20110142"');
-    expect(text(html)).toContain('Nothing posts until you approve.');
+    expect(text(html)).toContain('Nothing is entered until you approve.');
   });
   it('groups activity by day and isolates the Latin name', () => {
     const out = render(liveHome);

@@ -8,6 +8,7 @@ import { createDemoReportsPort, createPracticeReportsPort } from '../../../repor
 import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
+import { WaitingCall } from '../../../components/practice/WaitingCall';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
 import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
@@ -65,7 +66,7 @@ function PracticeReports({ data }: { data: Figures }) {
   const periods = useMemo(() => [data.period], [data]);
   const aging = (result: ReportResult) =>
     result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
-  return <ReportsView port={port} periods={periods} notice={`${tp('line')} ${tp('waiting', { count: fresh.waiting })}`} after={aging} />;
+  return <ReportsView port={port} periods={periods} notice={<WaitingCall count={fresh.waiting} />} after={aging} />;
 }
 
 /** This tab's draft orders for the month of the sales figure on screen (WEB-062). */

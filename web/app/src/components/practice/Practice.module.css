@@ -523,7 +523,78 @@
   white-space: nowrap;
 }
 
-/* A phone: two short lines per entry, the document and the amount first, then who and when. */
+/* The decision: what it changes, then the one button for all of it. */
+.decide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-block: var(--space-1);
+}
+
+.inlineLink {
+  color: var(--color-primary);
+}
+
+.cardGo {
+  margin-block-start: auto;
+  padding-block-start: var(--space-1);
+}
+
+.table .act {
+  text-align: end;
+}
+
+/* Above the figures: what still waits, as large as the figures themselves, and the way to decide. */
+.call {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.call > svg {
+  margin-block-start: var(--space-0_5);
+}
+
+.callText {
+  display: grid;
+  gap: var(--space-0_5);
+  min-inline-size: 0;
+}
+
+.callText > * {
+  margin: 0;
+  max-inline-size: var(--measure);
+}
+
+.strong {
+  font-weight: var(--text-strong-weight);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.callGo {
+  grid-column: 2;
+  justify-self: start;
+}
+
+@container (min-width: 40rem) {
+  .call {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .callGo {
+    grid-column: 3;
+  }
+}
+
+/* A phone: three short lines per entry: the document and the amount, who, when; the decision stands beside the last two. */
 @container (max-width: 39.999rem) {
   .table.entries tbody tr {
     display: grid;
@@ -551,12 +622,16 @@
   }
 
   .table.entries tbody td.date {
-    grid-area: 2 / 2;
-    text-align: end;
+    grid-area: 3 / 1;
+  }
+
+  .table.entries tbody td.act {
+    grid-area: 2 / 2 / 4 / 3;
+    align-self: center;
   }
 
   .table.entries tbody td.why {
-    grid-area: 3 / 1 / 4 / 3;
+    grid-area: 4 / 1 / 5 / 3;
   }
 }
 

@@ -4,12 +4,13 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import type { Locale } from '../../i18n';
-import { Alert, Badge, Button, Card, Icon, Mark } from '../../ui';
+import { Badge, Button, Card, Icon, Mark } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
 import { PracticeState } from '../../home/PracticeState';
+import { WaitingCall } from '../practice/WaitingCall';
 import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
@@ -24,6 +25,7 @@ import styles from './Home.module.css';
 const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
+const FIRST = 5; // of what waits in the practice company; the approvals page lists all of it
 
 /** The exact amount: text as given, a number with the decimals its currency has. */
 const exact = ({ amount, currency }: Money) =>
@@ -73,9 +75,17 @@ function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: Num
         ) : (
           <Amount value={kpi.value} locale={locale} ns={ns} className={styles.kpiValue} />
         )}
+        {kpi.waiting ? <span className={cx(styles.caption, styles.under)}>{tp('entered')}</span> : null}
       </div>
+      {kpi.waiting ? (
+        <div className={styles.tileValue}>
+          <Amount value={kpi.waiting} locale={locale} ns={ns} className={styles.kpiValue} />
+          <span className={cx(styles.caption, styles.under)}>
+            <Icon name="statusWaiting" /> {tp('kpis.waiting')}
+          </span>
+        </div>
+      ) : null}
       <div className={styles.tileFoot}>
-        {kpi.waiting ? <span className={styles.caption}>{tp('alsoWaiting', { amount: `${figureText(exact(kpi.waiting), locale, ns)} ${kpi.waiting.currency}` })}</span> : null}
         {kpi.change !== undefined ? (
           <>
             <Badge tone={up ? 'success' : 'danger'} icon={<Icon name={up ? 'arrowUp' : 'arrowDown'} />}>
@@ -259,13 +269,9 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       </div>
 
       {practice && practice.state !== 'ready' ? (
-        <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message } : { kind: practice.state }} retry={() => window.location.reload()} />
+        <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
       ) : null}
-      {mine ? (
-        <Alert tone="info" title={tp('line')}>
-          {tp('waiting', { count: mine.waiting })}
-        </Alert>
-      ) : null}
+      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} /> : null}
 
       {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
@@ -310,7 +316,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                 <p className={styles.body}>{waitingCount > 0 ? t('approvals.unlisted', { count: waitingCount, n: formatNumber(locale, waitingCount, ns) }) : t('approvals.empty')}</p>
               ) : (
                 <ul role="list" className={styles.rows}>
-                  {data.approvals.map((a) => {
+                  {(mine ? data.approvals.slice(0, FIRST) : data.approvals).map((a) => {
                     const title = t(`approvals.kind.${t.has(`approvals.kind.${a.kind}`) ? a.kind : 'other'}`, { ref: keep(a.ref) });
                     return (
                       <li key={a.id} className={styles.row}>
@@ -332,6 +338,11 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                   })}
                 </ul>
               )}
+              {mine && data.approvals.length > 0 ? (
+                <Link href="/approvals/" className={styles.textLink}>
+                  {tp('approvals.all', { count: formatNumber(locale, waitingCount, ns) })}
+                </Link>
+              ) : null}
             </Card>
           ) : null}
           <div className={styles.side}>

@@ -108,6 +108,7 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
     <Alert tone="info" title={t('title')}>
       <p className={styles.body}>{reason.replace(/[.؟!]?$/, '.')} {t('who', { who: approvers.length ? approvers.join(t('then')) : t('anyone') })}</p>
       {owed ? <p className={styles.body}>{t('owed')}</p> : null}
+      <a href="/approvals/">{t('go')}</a>
     </Alert>
   );
 }
@@ -152,14 +153,15 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (!answer || answer.kind === 'signedOut' || session.status !== 'ready') return <RecordListSkeleton />;
     const says = (title: string, alert: ReactNode, back?: ReactNode) => <div className={styles.screen}>{back}<h1 className={styles.title}>{title}</h1>{alert}</div>;
     if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
+    const again = <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>;
     if (answer.kind === 'refused') {
-      return says(t('title'), <Alert tone="warning" title={t('refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p><a href="/chat/">{t('refused.link')}</a></Alert>);
+      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
     }
     if (!plan || !data) {
       return says(t('title'), (
         <Alert tone="danger" title={t('error.title')}>
           <p className={styles.body}>{t('error.text')}</p>
-          <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>
+          {again}
         </Alert>
       ));
     }

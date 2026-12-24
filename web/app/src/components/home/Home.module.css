@@ -285,6 +285,13 @@
   font-size: var(--text-small-size);
 }
 
+/* The word under one of two figures of the same size: what is entered, and what still waits. */
+.under {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0_5);
+}
+
 .spark {
   flex: none;
   inline-size: var(--space-8);

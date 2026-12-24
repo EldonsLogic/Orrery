@@ -11,9 +11,10 @@ import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
 import { SessionProvider } from '../components/shell/SessionProvider';
-import { FIGURES_PATH, practiceOn, readFigures } from './practice';
+import { practiceOn, readFigures } from './practice';
 import data from './practice.fixture.json';
 
+const FIGURES_PATH = '/v1/demo/figures';
 const pages = vi.hoisted(() => ({ group: 'practice' }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
@@ -82,7 +83,7 @@ describe('the three pages of the practice company', () => {
       expect(out).toContain(shown(kpi('receivables')));
       expect(out).toContain('Practice month: October 2026');
     }
-    expect(host.querySelectorAll('ul[role="list"] li').length).toBe(data.home.kpis.length + data.home.approvals.length);
+    expect(host.querySelectorAll('ul[role="list"] li').length).toBe(data.home.kpis.length + Math.min(5, data.home.approvals.length));
     for (const never of [messages[locale].home.journey.title, messages[locale].home.status.live, messages[locale].home.approvals.empty, messages[locale].home.kpis.simulated]) {
       expect(out).not.toContain(never);
     }
@@ -95,8 +96,36 @@ describe('the three pages of the practice company', () => {
     const kpis = data.home.kpis.map((k) => (k.id === 'sales_month' ? { ...k, value: { amount: '0.00', currency: 'AED' }, waiting: { amount: '9604.68', currency: 'AED' } } : k));
     fetched.mockImplementation(async () => answer({ ...data, home: { ...data.home, kpis } }));
     const out = await mount(<HomeView />);
-    expect(out).toContain('9,604.68 AED more waits for a person');
+    // the same size as the zero, and again with the way to the decision
+    const tile = [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith(messages.en.practiceHome.kpis.salesNet))!;
+    const amounts = [...tile.querySelectorAll('[class*="kpiValue"]')];
+    expect(amounts.map((a) => a.textContent)).toEqual([expect.stringContaining('0.00'), expect.stringContaining('9,604.68')]);
+    expect(new Set(amounts.map((a) => a.className)).size).toBe(1);
+    expect(tile.textContent).toContain(messages.en.practiceHome.entered);
+    const call = host.querySelector('section[aria-labelledby="waiting-call"]')!;
+    expect(call.textContent).toContain(`${data.waiting} items wait for your decision`);
+    expect(call.textContent).toContain('9,604.68 AED of sales is not counted yet.');
+    expect(call.querySelector('a[href^="/approvals"]')!.textContent).toBe('Approve what is waiting');
+    expect(call.compareDocumentPosition(tile)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(out).not.toContain('NaN');
   });
+
+  it.each([['home', () => <HomeView />], ['reports', () => <ReportsPage />], ['sales', () => <DepartmentPage dept="sales" />]] as Array<[string, () => ReactNode]>)(
+    '%s says what waits with the way to approve it, and stops saying it when nothing does', async (_, page) => {
+      for (const locale of ['en', 'ar'] as const) {
+        fetched.mockImplementation(async () => answer(data));
+        await mount(page(), locale);
+        const p = messages[locale].practiceHome;
+        const go = () => [...host.querySelectorAll('a')].find((a) => a.textContent === p.call.go);
+        expect(go()!.getAttribute('href')).toMatch(/^\/approvals\/?$/);
+        expect(go()!.closest('section')!.textContent).toContain(locale === 'en' ? `${data.waiting} items wait` : String(new Intl.NumberFormat('ar-u-nu-latn').format(data.waiting)));
+        expect(await axeClean()).toEqual([]);
+        fetched.mockImplementation(async () => answer({ ...data, waiting: 0, home: { ...data.home, approvals: [] } }));
+        const out = await mount(page(), locale);
+        expect(go()).toBeUndefined();
+        expect(out).toContain(p.line);
+      }
+    });
 
   it('Refresh reads the figures again, and says so when it cannot', async () => {
     await mount(<DepartmentPage dept="sales" />);

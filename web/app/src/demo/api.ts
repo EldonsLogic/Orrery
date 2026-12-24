@@ -1,7 +1,9 @@
 // The online judge demo's own routes (WEB-062, ADR-0141, services/studio/online.py). Same origin; the browser sends the
 // session cookie and no script can read it. Every failure is an answer the screen can show.
+import { patientFetch } from './patient';
+
 const call = async (path: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
-  const res = await fetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
+  const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
   return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
 };
 const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -63,9 +65,10 @@ export async function demoSignIn(passcode: string): Promise<SignInError | null> 
   }
 }
 
-export async function demoRestart(): Promise<boolean> {
+/** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again. */
+export async function demoLeave(how: 'restart' | 'sign-out'): Promise<boolean> {
   try {
-    return (await post('restart', {})).status === 200;
+    return (await post(how, {})).status === 200;
   } catch {
     return false;
   }

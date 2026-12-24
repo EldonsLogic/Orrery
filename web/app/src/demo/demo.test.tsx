@@ -14,7 +14,7 @@ import { fixtureBlueprint } from '../blueprint/fixture';
 import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { SideNav } from '../components/shell/SideNav';
-import { demoConversation, demoPhone, demoRestart, demoSession, demoSignIn, MAX_TURNS } from './api';
+import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS } from './api';
 import { DemoNotice } from './DemoArea';
 import { DemoSignIn } from './DemoSignIn';
 import { TestPhone } from './TestPhone';
@@ -72,7 +72,7 @@ describe('answers of the service', () => {
       await expect(demoPhone()).resolves.toBeNull();
       await expect(demoConversation()).resolves.toBeNull();
     }
-    await expect(demoRestart()).resolves.toBe(false);
+    await expect(demoLeave('restart')).resolves.toBe(false);
   });
   it('keeps only messages it knows, and the latest ones of too many', async () => {
     const f = reply(200, { turns: [{ role: 'owner', text: 'Hi' }, { role: 'system', text: 'x' }, { role: 'seshna', text: 5 }, null, 'x', { role: 'seshna', text: 'Hello' }], older: 'yes' });
@@ -265,6 +265,21 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(host.querySelector('[role=alert]')?.textContent).toBe(d.restart.error);
     await act(async () => button(d.restart.no).click());
     expect(button(d.restart.open)).toBeTruthy();
+  });
+
+  it('signs out from under More, after asking once more, and leads to the sign-in page', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const f = reply(200, { signedIn: false });
+    vi.stubGlobal('fetch', f);
+    await mount(<DemoNotice />, locale);
+    expect(host.querySelector('details')!.contains(button(d.signOut.open))).toBe(true);
+    await act(async () => button(d.signOut.open).click());
+    expect(host.textContent).toContain(d.signOut.ask);
+    expect(f).not.toHaveBeenCalled();
+    await act(async () => button(d.signOut.yes).click());
+    expect(f.mock.calls.map((c) => c[0])).toEqual(['/v1/demo/sign-out']);
+    expect(assign).toHaveBeenCalledWith('/demo/');
   });
 
   it('shows the code, says it proves nothing, and fetches the next one in time', async () => {

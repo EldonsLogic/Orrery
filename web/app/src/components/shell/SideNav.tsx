@@ -49,6 +49,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   console: 'lock',
   practice: 'workflow',
   records: 'file',
+  approvals: 'statusWaiting',
 };
 
 /** The online judge demo's menu (WEB-062): the product's own links, regrouped by demo-pages.json, in its order. */
@@ -102,6 +103,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     ? demoSections([
         ...product.flatMap((s) => (s.id === 'records' ? [{ id: 'records', label: t('sections.records'), href: '/records/' }] : s.items)),
         { id: 'practice', label: tpr('nav'), href: '/practice/' },
+        { id: 'approvals', label: t('approvals'), href: '/approvals/' },
         { id: 'onboarding', label: tg('onboarding'), href: '/onboarding/' },
         { id: 'console', label: tg('console'), href: '/console/' },
       ]).map((s) => ({ ...s, heading: tg(`heading.${s.id}`) }))

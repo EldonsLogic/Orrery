@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Locale } from '../i18n';
 import { Alert, Button, Spinner } from '../ui';
-import { readFigures, type Figures, type Refusal } from './practice';
+import type { Refusal } from '../demo/company';
+import { readFigures, type Figures } from './practice';
 
 export function usePracticeFigures(on: boolean) {
   const [state, setState] = useState<{ kind: 'loading' } | { kind: 'ready'; data: Figures } | Refusal>({ kind: 'loading' });
@@ -45,22 +46,27 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
       </Alert>
     );
   }
+  const again = (
+    <Button variant="secondary" onClick={retry}>
+      {t('retry')}
+    </Button>
+  );
   if (state.kind === 'refused') {
     return (
-      <Alert tone="warning" title={t('refused')}>
+      <Alert tone="warning" title={t(state.again ? 'failed' : 'refused')}>
         <p>{state.message[locale]}</p>
-        <p>
-          <Link href="/chat/">{t('back')}</Link>
-        </p>
+        {state.again ? again : (
+          <p>
+            <Link href="/chat/">{t('back')}</Link>
+          </p>
+        )}
       </Alert>
     );
   }
   return (
     <Alert tone="danger" title={t('failed')}>
       <p>{t('failedBody')}</p>
-      <Button variant="secondary" onClick={retry}>
-        {t('retry')}
-      </Button>
+      {again}
     </Alert>
   );
 }

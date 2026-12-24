@@ -71,7 +71,7 @@ def _company(plan: dict, month: dict, approved, before) -> dict:
     if approved:
         now = release(plan, month, list(approved))
         made = {**made, "month": now["month"], "held": now["held"]}
-    return {**made, "approved": list(approved)}
+    return {**made, "vatRegistered": plan["compliance"]["vat"]["registered"] is True, "approved": list(approved)}
 
 
 def make(plan: dict, digest: str, approved=(), before=None) -> tuple:

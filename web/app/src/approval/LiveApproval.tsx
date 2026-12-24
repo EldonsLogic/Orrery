@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert, TextField } from '../ui';
+import { Alert, Button, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
 import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
@@ -74,7 +74,15 @@ export function LiveApproval({ services }: { services: LiveServices }) {
       {notice}
     </div>
   );
-  const failed = titled(<Alert tone="danger">{online ? td('error') : t('live.error')}</Alert>);
+  const again = () => {
+    setState({ status: 'loading' });
+    load();
+  };
+  const failed = titled(
+    <Alert tone="danger">
+      {online ? td('error') : t('live.error')} {online ? <Button variant="secondary" size="sm" onClick={again}>{td('retry')}</Button> : null}
+    </Alert>,
+  );
   if (state.status === 'review') {
     const stepUp = (
       <>

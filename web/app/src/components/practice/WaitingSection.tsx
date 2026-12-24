@@ -1,25 +1,41 @@
 'use client';
 
+import Link from 'next/link';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { VisuallyHidden } from '../../ui';
+import { Alert, Button, Icon, VisuallyHidden } from '../../ui';
 import { dayText } from '../../reports/format';
 import type { Held, Text } from './port';
+import type { Desk } from './usePractice';
 import { amountText, inLocale } from './words';
 import styles from './Practice.module.css';
 
 const same = (a: Text, b: Text) => a.en === b.en && a.ar === b.ar;
+// The pages whose figures an approval changes, with their names in the menu.
+const MOVED = [['/home/', 'home'], ['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/records/', 'sections.records']] as const;
 
 /**
- * What waits for a person. Orders the plan's own approval rules stopped come first, as cards; the rest is one compact
- * table, with the reason said once above it when it is the same for all. No decision is taken here.
+ * What waits for a person, and the judge's decision on it. Orders the plan's own approval rules stopped come first, as
+ * cards; the rest is one compact table, with the reason said once above it when it is the same for all.
  */
-export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
+export function WaitingSection({ held, approved, desk }: { held: ReadonlyArray<Held>; approved: number; desk: Desk }) {
   const t = useTranslations('practice.waiting');
+  const nav = useTranslations('shell.nav');
   const locale = useLocale();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const { result, sending } = desk;
+  // The pressed button is gone with its item, so the keyboard and a screen reader go on from the heading, next to the answer.
+  useEffect(() => {
+    if (result) heading.current?.focus();
+  }, [result]);
+
   const rules = held.filter((h) => h.approvers.length > 0);
   const kept = held.filter((h) => h.approvers.length === 0);
   const shared = kept.every((h) => same(h.reason, kept[0]!.reason));
   const who = (h: Held) => (h.approvers.length === 0 ? t('anyone') : h.approvers.map((a) => inLocale(a, locale)).join(t('then')));
+  // Everybody the judge stands in for here, in the plan's own names for them.
+  const everybody = [...new Set(rules.flatMap((h) => h.approvers.map((a) => inLocale(a, locale))))];
+  const name = (h: Held) => `${inLocale(h.label, locale)} ${h.id}`;
   const facts = (h: Held) => (
     <>
       <div>
@@ -37,14 +53,62 @@ export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
       <span className={styles.currency}>{h.currency}</span> {amountText(h.amount, locale)}
     </bdi>
   );
+  const approve = (h: Held, size: 'sm' | 'md' = 'sm') => (
+    <Button
+      variant="secondary"
+      size={size}
+      loading={sending.length === 1 && sending[0] === h.id}
+      disabled={sending.length > 0}
+      aria-label={t('approveItem', { item: name(h) })}
+      onClick={() => desk.approve([h])}
+    >
+      {t('approve')}
+    </Button>
+  );
+  const said = (): ReactNode => {
+    if (!result) return null;
+    if (result.kind === 'approved') {
+      const what = result.items.length === 1 ? t('said.one', { item: name(result.items[0]!) }) : t('said.many', { count: result.items.length });
+      return <Alert role="presentation" tone="success" icon={<Icon name="statusDone" />} title={what}>{t('said.left', { count: held.length })}</Alert>;
+    }
+    return (
+      <Alert role="presentation" tone="warning" title={t('said.not')}>
+        {result.kind === 'refused' ? inLocale(result.message, locale) : t('said.failed')}
+      </Alert>
+    );
+  };
   return (
     <section className={styles.section} aria-labelledby="practice-waiting">
       <div className={styles.sectionHead}>
-        <h2 id="practice-waiting" className={styles.heading}>
+        <h2 id="practice-waiting" ref={heading} tabIndex={-1} className={styles.heading}>
           {t('title')}
         </h2>
       </div>
+      <div role="status">{said()}</div>
       <p className={styles.quiet}>{held.length > 0 ? t('intro', { count: held.length }) : t('empty')}</p>
+      {approved === 0 ? null : (
+        <p>
+          {t('approved', { count: approved })} {t('moved')}{' '}
+          {MOVED.map(([href, name], i) => (
+            <span key={href}>
+              {i > 0 ? ' · ' : null}
+              <Link href={href} className={styles.inlineLink}>
+                {nav(name)}
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
+      {held.length === 0 ? null : (
+        <div className={styles.decide}>
+          <p className={styles.note}>
+            {everybody.length > 0 ? t('decide', { who: new Intl.ListFormat(locale, { type: 'conjunction' }).format(everybody) }) : t('decideAny')} {t('only')}
+          </p>
+          <Button loading={sending.length > 1} disabled={sending.length > 0} onClick={() => desk.approve(held)}>
+            {t('approveAll')}
+          </Button>
+        </div>
+      )}
       {rules.length === 0 ? null : (
         <div className={styles.stack}>
           <h3 className={styles.subheading}>{t('rules')}</h3>
@@ -62,6 +126,7 @@ export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
                 </p>
                 <p className={styles.quiet}>{dayText(h.date, locale)}</p>
                 <dl className={styles.facts}>{facts(h)}</dl>
+                <div className={styles.cardGo}>{approve(h, 'md')}</div>
               </li>
             ))}
           </ul>
@@ -75,7 +140,7 @@ export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
               {facts(kept[0]!)}
             </dl>
           ) : null}
-          {/* Roles written out, as in the month's table: a phone lays each row out as two short lines (CSS). */}
+          {/* Roles written out, as in the month's table: a phone lays each row out as short lines (CSS). */}
           <table role="table" className={`${styles.table} ${styles.entries}`} data-group="postings">
             <caption>
               <VisuallyHidden>{t('postings')}</VisuallyHidden>
@@ -87,6 +152,9 @@ export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
                 <th role="columnheader" scope="col">{t('date')}</th>
                 <th role="columnheader" scope="col" className={styles.amount}>{t('amount')}</th>
                 {shared ? null : <th role="columnheader" scope="col">{t('reason')}</th>}
+                <th role="columnheader" scope="col">
+                  <VisuallyHidden>{t('decision')}</VisuallyHidden>
+                </th>
               </tr>
             </thead>
             <tbody role="rowgroup">
@@ -105,6 +173,7 @@ export function WaitingSection({ held }: { held: ReadonlyArray<Held> }) {
                       {inLocale(h.reason, locale)} <span className={styles.quiet}>{t('approver')}: {who(h)}</span>
                     </td>
                   )}
+                  <td role="cell" className={styles.act}>{approve(h)}</td>
                 </tr>
               ))}
             </tbody>

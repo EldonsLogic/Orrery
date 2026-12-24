@@ -15,6 +15,7 @@ import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
 import type { DepartmentId } from '../../departments/types';
 import { Alert } from '../../ui';
+import { WaitingCall } from '../practice/WaitingCall';
 import { useSession } from '../shell/SessionProvider';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
 import styles from './Departments.module.css';
@@ -71,11 +72,10 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
       </section>
     );
   }
-  const note = dept === 'inventory' ? tp('stock') : tp('waiting', { count: fresh.waiting });
   // No links: the record screens do not show these documents.
   return (
     <div className={dept === 'inventory' ? practiceStyles.stock : practiceStyles.departments}>
-      <DepartmentsView port={port} department={dept} notice={`${tp('line')} ${note}`} />
+      <DepartmentsView port={port} department={dept} notice={dept === 'inventory' ? `${tp('line')} ${tp('stock')}` : <WaitingCall count={fresh.waiting} />} />
     </div>
   );
 }

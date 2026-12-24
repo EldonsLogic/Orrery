@@ -10,21 +10,17 @@ import { messages, type Locale } from '../../i18n';
 import { DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
 import { fixtureHomePort } from '../../home/port';
-import { reportMessages } from '../../reports/messages';
-import ReportsPage from '../../app/(app)/reports/page';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
 import { fixtureRequests } from '../../factory/fixture';
 import { actionState } from '../../factory/model';
 import { fixturePort } from '../../factory/port';
-import { DepartmentPage } from '../departments/DepartmentPage';
 import { ReviewActions } from '../factory/ReviewActions';
 import { RecordPageScreen } from '../records/DemoScreens';
 import { BrandingScreen } from '../settings/branding/BrandingScreen';
 import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplatesScreen';
 import { Providers } from '../Providers';
 import { GroupNotice } from './GroupNotice';
-import { HomeView } from './HomeView';
 import { SessionProvider } from './SessionProvider';
 import { SideNav } from './SideNav';
 
@@ -76,7 +72,7 @@ describe('menu', () => {
       expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.practice, g.more]);
       const [plan, practice, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
       expect(plan).toEqual(['/chat/', '/blueprint/', '/approval/']);
-      expect(practice).toEqual(['/practice/', '/records/']);
+      expect(practice).toEqual(['/practice/', '/approvals/', '/home/', '/records/', '/reports/', '/departments/sales/']);
       for (const p of DEMO_PAGES.filter((x) => x.ready && x.group === 'more')) expect(more!.some((h) => demoPageOf(h) === p), p.path).toBe(true);
       for (const h of links()) expect(demoPageOf(h)?.ready, h).toBe(true);
       expect(await axeClean()).toEqual([]);
@@ -114,7 +110,7 @@ describe('the line that says whose data this is', () => {
 
 describe('the notice block above a page', () => {
   it('ends with the line that says whose data this is, so a page that starts with a band starts below both', async () => {
-    path.now = '/home/';
+    path.now = '/crm/';
     await mount(<Providers initialLocale="en"><DemoArea brand={null}><h1>page</h1></DemoArea></Providers>);
     const main = host.querySelector('main')!;
     const line = [...main.querySelectorAll('p')].filter((p) => p.textContent === messages.en.shell.group.notice.more);
@@ -162,18 +158,6 @@ describe('pages that read differently online', () => {
   const press = (name: string) => act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
   const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
 
-  it('reports show the sample figures and ask no server', async () => {
-    await online(<ReportsPage />);
-    expect(host.querySelector('h1')!.textContent).toBe(reportMessages.en.title);
-    for (const words of [reportMessages.en.sampleNotice, reportMessages.en.intro]) expect(host.textContent).not.toContain(words);
-    expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(fetched).not.toHaveBeenCalled();
-  });
-  it('a department has no second line about sample data', async () => {
-    await online(<DepartmentPage dept="sales" />);
-    expect(host.querySelector('h1')).toBeTruthy();
-    expect(host.textContent).not.toContain('Sample data');
-  });
   it('an import ends on what happened, in place of the dialog, and the focus is there', async () => {
     const m = messages.en.records;
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', ''); // the sample company; the judge's own records are in records/planData.test.tsx
@@ -218,17 +202,6 @@ describe('pages that read differently online', () => {
     await settle();
     expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
     expect(host.textContent).not.toContain(c.refusedTitle);
-  });
-  it('home shows the sample overview, with nothing that reads as live or as theirs', async () => {
-    for (const locale of ['en', 'ar'] as const) {
-      await mount(<SessionProvider initial={session}><HomeView /></SessionProvider>, locale);
-      const m = messages[locale];
-      expect(host.querySelector('h1')!.textContent).toBe(m.shell.group.welcome);
-      expect(host.textContent).toContain(m.home.kpis.title);
-      expect(host.textContent).not.toContain(m.home.status.live);
-      expect(host.querySelector('form')).toBeNull(); // it could not be answered from records
-      expect(host.querySelector('a[href^="/chat"]')).toBeNull();
-    }
   });
   it('keeps the sample companies only without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');

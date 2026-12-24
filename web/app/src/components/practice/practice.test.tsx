@@ -11,8 +11,11 @@ import { messages, type Locale } from '../../i18n';
 import PracticePage from '../../app/(app)/practice/page';
 import { PracticeScreen } from './PracticeScreen';
 import { readPractice } from './port';
-import fixture from './fixture.json';
+import built from './fixture.json';
 import released from './fixture-released.json';
+
+// The service adds these two to practise().
+const fixture = { ...built, vatRegistered: true, approved: [] as string[] };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
@@ -86,6 +89,7 @@ describe('the request', () => {
     ['claims a real build', 200, changed((d) => void (d.realSystemBuilt = true)), 'error'],
     ['does not say stand-in', 200, changed((d) => void delete (d as Partial<typeof d>).standIn), 'error'],
     ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
+    ['a yes that is a word', 200, { ...fixture, vatRegistered: 'yes' }, 'error'],
     ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
   ] as const)('reads %s', async (_name, status, body, kind) => {
     answer(status, body);
@@ -174,7 +178,7 @@ describe('the practice company', () => {
     expect(host.textContent).not.toContain(fixture.notices.company[locale]);
     expect(await axeClean()).toEqual([]);
   });
-  it('lists the orders the approval rules stopped first, with who approves in order, and no decision', async () => {
+  it('lists the orders the approval rules stopped first, with who approves in order', async () => {
     await mount();
     const rules = host.querySelector('ul[data-group="rules"]');
     const kept = host.querySelector('table[data-group="postings"]');
@@ -183,7 +187,6 @@ describe('the practice company', () => {
     expect(kept!.querySelectorAll('tbody tr')).toHaveLength(12);
     const po = rules!.querySelectorAll(':scope > li')[1]!;
     for (const words of ['PO-0001', '100,002.00', 'Al Mina Imports LLC', 'October 27, 2026', 'Large purchase order approval', 'General manager, then Owner']) expect(po.textContent).toContain(words);
-    expect(host.querySelector('section:last-of-type button, section:last-of-type a')).toBeNull();
   });
   it.each(['en', 'ar'] as const)('says the shared reason and approver once, over a compact table (%s)', async (locale) => {
     await mount(locale);
@@ -195,12 +198,12 @@ describe('the practice company', () => {
     const table = section.querySelector('table')!;
     expect(table.getAttribute('role')).toBe('table');
     expect(table.querySelector('caption')!.textContent).toBe(m.postings);
-    expect([...table.querySelectorAll('thead [role="columnheader"]')].map((c) => c.textContent)).toEqual([m.document, m.party, m.date, m.amount]);
+    expect([...table.querySelectorAll('thead [role="columnheader"]')].map((c) => c.textContent)).toEqual([m.document, m.party, m.date, m.amount, m.decision]);
     const first = table.querySelector('tbody tr')!;
     expect(first.getAttribute('role')).toBe('row');
     expect(first.querySelector('th[scope="row"][role="rowheader"]')!.textContent).toBe(`${fixture.held[0]!.label[locale]} BILL-0001`);
     const cells = [...first.querySelectorAll('[role="cell"]')].map((c) => c.textContent);
-    expect(cells).toHaveLength(3);
+    expect(cells).toHaveLength(4);
     expect(cells[0]).toBe(fixture.held[0]!.partyName[locale]);
     expect(cells[2]).toBe('AED 2,845.80');
     expect(await axeClean()).toEqual([]);
@@ -222,6 +225,18 @@ describe('the practice company', () => {
       const values = JSON.stringify(messages[locale].practice, (_k, v: unknown) => v);
       expect(values.replace(/"postings":/g, '')).not.toMatch(/posting|posted|stand-?in|ترحيل|مرحّل|البديل/i);
     }
+  });
+  it.each(['en', 'ar'] as const)('says in one line that a company outside VAT has none, and hides no figure (%s)', async (locale) => {
+    answer(200, { ...fixture, vatRegistered: false });
+    await mount(locale);
+    const m = messages[locale].practice.month;
+    const month = () => host.querySelectorAll('section')[1]!;
+    expect(month().querySelectorAll('tbody tr')).toHaveLength(4);
+    expect(month().textContent).toContain(m.noVat);
+    expect(month().textContent).not.toContain(fixture.month.rows[4]!.label[locale]);
+    answer(200, { ...changed((d) => void (d.month.rows[4]!.expected = '0.01')), vatRegistered: false });
+    await mount(locale);
+    expect(month().querySelectorAll('tbody tr')).toHaveLength(5); // a figure that is not zero is shown, whatever the plan says
   });
   it('says so when nothing waits, and shows findings and a wording of the company sentence it does not know', async () => {
     answer(200, changed((d) => {
@@ -292,11 +307,12 @@ describe('the first visit', () => {
   });
   it('can be skipped, and the focus stays in the section', async () => {
     await open();
-    const skip = [...host.querySelectorAll('button')].find((b) => b.textContent === messages.en.practice.build.skip)!;
+    const find = () => [...host.querySelectorAll('button')].find((b) => b.textContent === messages.en.practice.build.skip);
+    const skip = find()!;
     skip.focus();
     await act(async () => skip.click());
     expect(waiting()).toBe(0);
-    expect(host.querySelector('button')).toBeNull();
+    expect(find()).toBeUndefined();
     expect(document.activeElement!.textContent).toBe(messages.en.practice.build.title);
   });
   it('shows the finished list after a reload in the middle', async () => {
@@ -309,7 +325,7 @@ describe('the first visit', () => {
     reduced = true;
     await open();
     expect(waiting()).toBe(0);
-    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).not.toContain(messages.en.practice.build.skip);
   });
 });
 

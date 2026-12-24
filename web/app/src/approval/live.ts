@@ -1,6 +1,7 @@
 // WEB-062: the owner review read from the loopback demo host, and the owner's decisions sent back to it (ADR-0133).
 // The host decides what is allowed and repeats every check; anything unexpected is an error, never fixture data.
 import { parseOrigins, type Origins } from '../blueprint/origins';
+import { patientFetch } from '../demo/patient';
 import { access, type LiveServices } from '../lib/live';
 import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
 
@@ -18,7 +19,7 @@ const reviewShape = (v: unknown): v is ReviewModel => {
 
 export async function fetchReview(live: LiveServices, signal?: AbortSignal): Promise<LiveReview> {
   try {
-    const res = await fetch(`${live.url}/v1/discovery/review`, {
+    const res = await patientFetch(`${live.url}/v1/discovery/review`, {
       ...(await access(live)),
       signal,
       cache: 'no-store',
@@ -51,7 +52,7 @@ export function livePort(live: LiveServices, code: () => string): ApprovalPort {
       if (!CODE.test(otp)) return { ok: false, code: 'step_up_failed' };
       try {
         const { headers, credentials } = await access(live);
-        const res = await fetch(`${live.url}/v1/discovery/decision`, {
+        const res = await patientFetch(`${live.url}/v1/discovery/decision`, {
           method: 'POST',
           headers: { ...headers, 'content-type': 'application/json' },
           body: JSON.stringify({ ...req, code: otp }),

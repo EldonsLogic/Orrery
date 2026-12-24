@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+// WEB-062: the judge's decisions in their practice company, on its own page and on the approvals page. The service is a fake
+// that answers with real output of services/studio/practice; no request leaves the test.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
+import ApprovalsPage from '../../app/(app)/approvals/page';
+import { messages, type Locale } from '../../i18n';
+import built from '../practice/fixture.json';
+import released from '../practice/fixture-released.json';
+import { PracticeScreen } from '../practice/PracticeScreen';
+import { ApprovalsScreen } from './ApprovalsScreen';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('not found');
+  },
+}));
+
+const PRACTICE = '/v1/demo/practice';
+const RELEASE = '/v1/demo/practice/release';
+const first = { ...built, vatRegistered: false, approved: [] as string[] };
+const kept = built.held.filter((h) => h.approvers.length === 0).map((h) => h.id);
+const ids = built.held.map((h) => h.id);
+const m = messages.en.practice;
+let root: Root | null = null;
+let host: HTMLElement;
+let company: unknown; // what the service holds
+let onRelease: (asked: string[]) => Response | Promise<Response>;
+let sent: Array<{ path: string; init: RequestInit }>;
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const refusal = (code: string, status: number, en: string) => reply({ error: { code, message: { en, ar: 'لا' } } }, status);
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+async function mount(node: ReactNode = <ApprovalsScreen />, locale: Locale = 'en') {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  host = document.body.appendChild(document.createElement('main'));
+  root = createRoot(host);
+  await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">{node}</NextIntlClientProvider>));
+  await settle();
+}
+const button = (name: string) => [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name)!;
+const press = async (name: string) => {
+  await act(async () => button(name).click());
+  await settle();
+};
+const releases = () => sent.filter((s) => s.path === RELEASE);
+const axeClean = async () =>
+  (await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } })).violations.map((v) => v.id);
+
+beforeEach(() => {
+  company = first;
+  sent = [];
+  onRelease = (asked) => {
+    const approved = [...(company as typeof first).approved, ...asked];
+    const held = built.held.filter((h) => !approved.includes(h.id));
+    company = { ...first, approved, held, month: held.length > 3 ? first.month : released.month };
+    return reply({ approved: approved.length, waiting: held.length });
+  };
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+    sent.push({ path, init });
+    return path === RELEASE ? onRelease((JSON.parse(String(init.body)) as { ids: string[] }).ids) : reply(company);
+  }));
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice page', () => <PracticeScreen />]] as const)('%s', (_name, page) => {
+  it('approves one item: only its number is sent, the company is read again, and the answer is said next to the focus', async () => {
+    await mount(page());
+    await press('Approve Supplier invoice BILL-0001');
+    expect(sent.map((s) => s.path)).toEqual([PRACTICE, RELEASE, PRACTICE]);
+    const { init } = releases()[0]!;
+    expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', headers: { 'content-type': 'application/json' } });
+    expect(JSON.parse(String(init.body))).toEqual({ ids: ['BILL-0001'] });
+    expect(button('Approve Supplier invoice BILL-0001')).toBeUndefined();
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe('Supplier invoice BILL-0001 is approved.14 items still wait.');
+    expect(document.activeElement!.textContent).toBe(m.waiting.title);
+    expect(document.activeElement!.closest('section')!.contains(status)).toBe(true);
+    expect(host.textContent).toContain('You have approved 1 item so far.');
+    expect(await axeClean()).toEqual([]);
+  });
+  it('approves all of them with one button, and then leads to what changed', async () => {
+    await mount(page());
+    await press(m.waiting.approveAll);
+    expect(JSON.parse(String(releases()[0]!.init.body))).toEqual({ ids });
+    expect(host.textContent).toContain('15 items are approved.');
+    expect(host.textContent).toContain('Nothing waits for a person now.');
+    expect(button(m.waiting.approveAll)).toBeUndefined();
+    const section = document.activeElement!.closest('section')!;
+    expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/', '/records/']);
+    expect(await axeClean()).toEqual([]);
+  });
+});
+
+describe('the decision', () => {
+  it.each(['en', 'ar'] as const)('says beside the button whom the judge stands in for, and that nothing leaves the practice company (%s)', async (locale) => {
+    await mount(<ApprovalsScreen />, locale);
+    const w = messages[locale].practice.waiting;
+    const beside = [...host.querySelectorAll('button')].find((b) => b.textContent === w.approveAll)!.parentElement!.textContent!;
+    expect(beside).toContain(w.only);
+    for (const who of locale === 'en' ? ['General manager', 'Owner'] : ['المدير العام', 'المالك']) expect(beside).toContain(who);
+    expect(host.querySelector('h1')!.textContent).toBe(messages[locale].approvals.title);
+    expect(await axeClean()).toEqual([]);
+    company = { ...first, held: first.held.filter((h) => kept.includes(h.id)) }; // no approval rule of the plan is in it
+    await mount(<ApprovalsScreen />, locale);
+    expect(host.textContent).toContain(w.decideAny);
+  });
+  it('takes two presses in one moment as one decision, and no other while it is on its way', async () => {
+    let done!: () => void;
+    const usual = onRelease;
+    onRelease = (asked) => new Promise((r) => (done = () => r(usual(asked) as Response)));
+    await mount();
+    const one = button('Approve Supplier invoice BILL-0001');
+    await act(async () => {
+      one.click();
+      one.click();
+      button(m.waiting.approveAll).click();
+    });
+    expect(releases()).toHaveLength(1);
+    expect([...host.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(12); // the list stays in view meanwhile
+    await act(async () => done());
+    await settle();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(11);
+  });
+  it('shows the words of a refusal and the list as the service holds it now', async () => {
+    onRelease = () => {
+      company = { ...first, held: first.held.slice(1), approved: ['BILL-0001'] };
+      return refusal('not_waiting', 409, 'This list has changed.');
+    };
+    await mount();
+    await press('Approve Supplier invoice BILL-0001');
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('This list has changed.');
+    expect(host.textContent).not.toContain('is approved.');
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(11);
+  });
+  it('claims nothing when no answer comes', async () => {
+    onRelease = () => {
+      throw new TypeError('offline');
+    };
+    await mount();
+    await press(m.waiting.approveAll);
+    expect(host.querySelector('[role="status"]')!.textContent).toContain(m.waiting.said.failed);
+    expect(host.textContent).not.toContain('approved.');
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(12);
+  });
+  it('leads to the sign-in page when the session has ended', async () => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    await mount();
+    onRelease = () => refusal('signed_out', 401, 'x');
+    await press(m.waiting.approveAll);
+    expect(replace).toHaveBeenCalledWith('/demo/');
+  });
+});
+
+describe('a service that is busy', () => {
+  it('is asked once more by itself, then the page offers to try again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const busy = vi.fn(async () => refusal('busy', 429, 'Many people are here now.'));
+    vi.stubGlobal('fetch', busy);
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    host = document.body.appendChild(document.createElement('main'));
+    root = createRoot(host);
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ApprovalsScreen /></NextIntlClientProvider>));
+    await pass(1900);
+    expect(busy).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain('Many people');
+    await pass(200);
+    expect(busy).toHaveBeenCalledTimes(2);
+    await pass(10_000);
+    expect(busy).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('Many people are here now.');
+    expect(host.querySelector('a[href^="/chat"]')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => reply(first)));
+    await act(async () => button(m.error.retry).click());
+    await pass(10);
+    expect(button(m.waiting.approveAll)).toBeTruthy();
+  });
+});
+
+describe('the switch', () => {
+  it('has the page in the judge demo only', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => ApprovalsPage()).toThrow('not found');
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    expect(ApprovalsPage()).toBeTruthy();
+  });
+});

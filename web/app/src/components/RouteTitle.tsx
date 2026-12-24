@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals'] as const;
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {
@@ -16,11 +16,12 @@ export const composeTitle = (page: string | null, name: string): string => {
 export function RouteTitle() {
   const t = useTranslations('pwa');
   const tpr = useTranslations('practice');
+  const ta = useTranslations('approvals');
   const [first, second] = (usePathname() ?? '').split('/').filter(Boolean);
   const route = ROUTES.find((r) => r === (first === 'settings' ? second : first));
   useEffect(() => {
-    // The practice company is titled by its own words.
-    const page = route ? (route === 'practice' ? tpr('title') : t(`pageTitle.${route}`)) : null;
+    // The practice company and its approvals are titled by their own words.
+    const page = route ? (route === 'practice' ? tpr('title') : route === 'approvals' ? ta('title') : t(`pageTitle.${route}`)) : null;
     const title = composeTitle(page, t('name'));
     const apply = () => {
       if (document.title !== title) document.title = title;
@@ -31,6 +32,6 @@ export function RouteTitle() {
     const watch = new MutationObserver(apply);
     watch.observe(document.head, { subtree: true, childList: true, characterData: true });
     return () => watch.disconnect();
-  }, [route, t, tpr]);
+  }, [route, t, ta, tpr]);
   return null;
 }

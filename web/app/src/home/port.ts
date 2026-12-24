@@ -21,7 +21,7 @@ export async function practiceOverview(): Promise<HomeOverview> {
   const base: HomeOverview = { asOf: '', buildState: 'practice', simulated: true, today: null, kpis: [], approvals: [], activity: [] };
   const answer = await readFigures();
   if (answer.kind !== 'ready') {
-    return { ...base, practice: answer.kind === 'refused' ? { state: 'refused', message: answer.message } : { state: answer.kind } };
+    return { ...base, practice: answer.kind === 'refused' ? { state: 'refused', message: answer.message, again: answer.again } : { state: answer.kind } };
   }
   const { data } = answer;
   return {

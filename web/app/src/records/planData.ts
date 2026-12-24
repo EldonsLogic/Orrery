@@ -1,21 +1,20 @@
 // WEB-062: the records of the judge's own practice company: `GET /v1/demo/records` (services/studio/practice/records.py), same
 // origin, proved by the session cookie. Checked before it is drawn. What the visitor adds or changes is laid over it from this
 // tab's sessionStorage; it is never sent. Amounts stay text; the only sum made here is a line's quantity times its price.
+import { readCompany, type Refusal, type Text } from '../demo/company';
 import { executable } from './actions';
 import { checkCell } from './importModel';
 import type { ListModel } from './listModel';
 import type { SubmitRequest, SubmitResult } from './submitAction';
 import type { EntityDef, FieldDef, Loc, Money, RecordRow, RecordsData } from './types';
 
-export type Text = { en: string; ar: string };
 type Rows = Record<string, ReadonlyArray<RecordRow>>;
 export type PlanRecords = Omit<RecordsData, 'rows'> & {
   planDigest: string; period: [string, string]; currency: string; roles: ReadonlyArray<{ id: string; labels: Loc }>; rows: Rows;
 };
 /** Why a record waits, in the reader's language, once `planView` has read it. */
 export type Waiting = { reason: string; approvers: ReadonlyArray<string> };
-export type PlanAnswer =
-  | { kind: 'ready'; data: PlanRecords } | { kind: 'notApproved' } | { kind: 'refused'; message: Text } | { kind: 'signedOut' } | { kind: 'error' };
+export type PlanAnswer = { kind: 'ready'; data: PlanRecords } | Refusal;
 
 const is = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const each = (v: unknown, ok: (x: Record<string, unknown>) => boolean): boolean => Array.isArray(v) && v.every((x) => is(x) && ok(x));
@@ -30,20 +29,7 @@ const sound = (b: unknown): boolean =>
   each(b.tools, (t) => typeof t.name === 'string' && typeof t.entity === 'string' && is(t.requires) && Array.isArray(t.requires.roles)) &&
   is(b.rows) && Object.values(b.rows).every((rows) => each(rows, (r) => typeof r.id === 'string'));
 
-export async function readPlanRecords(signal?: AbortSignal): Promise<PlanAnswer> {
-  try {
-    const res = await fetch('/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal });
-    const body: unknown = await res.json().catch(() => null);
-    if (res.status === 200) return sound(body) ? { kind: 'ready', data: body as PlanRecords } : { kind: 'error' };
-    if (res.status === 401) return { kind: 'signedOut' };
-    const error = is(body) && is(body.error) ? body.error : {};
-    const own = String(error.code).startsWith('PRACTICE-'); // the plan or its month was refused, in words for the owner
-    if (res.status === 409 && !own) return { kind: 'notApproved' };
-    return text(error.message) ? { kind: 'refused', message: error.message } : { kind: 'error' };
-  } catch {
-    return { kind: 'error' };
-  }
-}
+export const readPlanRecords = (signal?: AbortSignal): Promise<PlanAnswer> => readCompany<PlanRecords>('records', sound, signal);
 
 // ---- what this visitor added or changed ----
 export type Visit = Rows; // whole rows, by record type
@@ -66,12 +52,30 @@ export function forgetVisit(): void {
 const read = (v: unknown, lang: 'en' | 'ar'): unknown =>
   text(v) ? v[lang] : Array.isArray(v) ? v.map((x) => read(x, lang)) : is(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, read(x, lang)])) : v;
 
+/**
+ * A record of the plan with this visitor's edit over it: only the fields a person may type. Its state, what it waits for and
+ * the plan's own history stay the plan's, so an approval shows on an edited record too.
+ */
+function edited(entity: EntityDef | undefined, base: RecordRow, own: RecordRow): RecordRow {
+  const row: Record<string, unknown> = { ...base };
+  for (const f of entity?.fields ?? []) {
+    if (f.readOnly || f.computed !== undefined) continue;
+    if (own[f.id] === undefined) delete row[f.id];
+    else row[f.id] = own[f.id];
+  }
+  const past = (r: RecordRow) => (Array.isArray(r.history) ? (r.history as unknown[]).filter(is) : []);
+  const mine = past(own).filter((h) => String(h.at).includes('T')); // the visitor's entries have a time of day, the month's a date
+  return { ...row, id: base.id, history: [...mine, ...past(base)] } as unknown as RecordRow;
+}
+
 /** What the record screens draw: the plan's records with the visitor's over them, names in the reader's language. */
 export function planView(plan: PlanRecords, visit: Visit, locale: string): RecordsData {
   const rows = Object.fromEntries(Object.entries(plan.rows).map(([type, base]) => {
     const own = new Map((visit[type] ?? []).map((r) => [r.id, r]));
     const known = new Set(base.map((r) => r.id));
-    return [type, read([...base.map((r) => own.get(r.id) ?? r), ...[...own.values()].filter((r) => !known.has(r.id))], locale === 'ar' ? 'ar' : 'en')];
+    const entity = plan.entities.find((e) => e.id === type);
+    const now = base.map((r) => (own.has(r.id) ? edited(entity, r, own.get(r.id)!) : r));
+    return [type, read([...now, ...[...own.values()].filter((r) => !known.has(r.id))], locale === 'ar' ? 'ar' : 'en')];
   })) as Rows;
   return { entities: plan.entities, workflows: plan.workflows, tools: plan.tools, rows };
 }

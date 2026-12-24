@@ -14,7 +14,7 @@ import { recordHref } from './href';
 import { buildListModel, stateTone } from './listModel';
 import { autoMap, buildImportPlan, validateRows } from './importModel';
 import { parseCsv } from './csv';
-import { listColumns, planView, readPlanRecords, readVisit, type PlanRecords } from './planData';
+import { listColumns, planView, readPlanRecords, readVisit, type PlanRecords, type Visit } from './planData';
 
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }) }));
@@ -218,6 +218,14 @@ describe('what the visitor adds stays in this tab', () => {
     await show('type=customer', 'ar');
     expect(host.textContent).toContain('دار الوفاء للتوزيع');
     expect(host.textContent).toContain('9,000.00');
+  });
+  it('an edited record still shows what the judge approved: its state and history are the plan\'s', async () => {
+    const order = plan.rows.sales_order![0]!;
+    const edit = { ...order, order_date: '2026-10-27', history: [{ at: '2026-12-24T09:00:00.000Z', by: both('Owner', 'المالك'), event: 'updated' }, ...(order.history as unknown[])] };
+    const now = { ...order, state: 'approved', waiting: undefined, history: [{ at: '2026-10-26', by: both('Owner', 'المالك'), event: 'state', to: 'approved' }, ...(order.history as unknown[])] };
+    const [row] = planView({ ...plan, rows: { ...plan.rows, sales_order: [now] } } as unknown as PlanRecords, { sales_order: [edit] } as unknown as Visit, 'en').rows.sales_order!;
+    expect(row).toMatchObject({ order_date: '2026-10-27', state: 'approved', waiting: undefined, total_amount: aed('75001.12') });
+    expect((row!.history as ReadonlyArray<{ event: string }>).map((h) => h.event)).toEqual(['updated', 'state', 'state', 'created']);
   });
   it('a list goes out as CSV and comes back in', async () => {
     const view = planView(plan, {}, 'en');

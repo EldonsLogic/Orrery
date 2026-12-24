@@ -119,7 +119,7 @@ type State = { kind: 'loading' } | { kind: 'ready'; home: DepartmentHome } | { k
  * Department home screens (WEB-025). Port-based: the caller's visible departments and one home come from the port;
  * figures are shown as given (money is a string) and only formatted. Links go to the WEB-023 record list screens.
  */
-export function DepartmentsView(props: { port: DepartmentsPort; department?: DepartmentId; linkable?: ReadonlyArray<string>; notice?: string }) {
+export function DepartmentsView(props: { port: DepartmentsPort; department?: DepartmentId; linkable?: ReadonlyArray<string>; notice?: ReactNode }) {
   const { port, department, linkable = [], notice } = props;
   const t = useTranslations('departments');
   const [ids, setIds] = useState<ReadonlyArray<DepartmentId> | null>(null);
@@ -179,7 +179,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
 
   return (
     <section className={styles.page} aria-labelledby="departments-title">
-      {notice ? <Alert tone="info" title={notice} /> : null}
+      {typeof notice === 'string' ? <Alert tone="info" title={notice} /> : notice}
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
           <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'listError')}</p>

@@ -5,7 +5,7 @@ import pytest
 from packupgrade import Actor, UpgradeError, session_ref
 from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
-from pu_support import ACC, D1, D2, D3, FDR, PACKS, World, refused as pu, staff
+from pu_support import ACC, D1, D2, D3, FDR, HOUR, PACKS, T0, World, refused as pu, staff, stamp
 from test_first_pins import WAITING, r  # noqa: F401
 from test_pinregistry import PID, SVC, _wired, refused
 
@@ -133,12 +133,43 @@ def test_an_older_completed_schedule_gives_no_content_that_was_stopped_later(r, 
 
 
 @pytest.mark.parametrize("other", [
-    {"days": -40}, {"version": "0.2.0"}, {"countryCode": "AE"}, {"state": "held", "holdReason": "move_failed", "rollback": None}])
+    {"days": -40, "stoppedAt": stamp(T0 - 35 * 24 * HOUR)}, {"version": "0.2.0"}, {"countryCode": "AE"}, {"state": "held", "holdReason": "move_failed", "rollback": None}])
 def test_what_was_stopped_earlier_or_elsewhere_changes_nothing(r, other):  # noqa: F811
     r.schedule("0.3.0", days=-30)
     r.schedule(**{"version": "0.3.0", "request": "req:create-again", "days": -5, "state": "rolled_back", "rollback": {},
                   **other})
     assert r.pin_first()["toVersion"] == "0.3.0"
+
+
+@pytest.mark.parametrize("stopped, code", [({"stoppedAt": stamp(T0 - 2 * 24 * HOUR)}, "content_stopped"),
+                                           ({"stoppedAt": stamp(T0 - 5 * 24 * HOUR)}, "content_stopped"),
+                                           ({}, "content_stopped"),
+                                           ({"stoppedAt": stamp(T0 - 6 * 24 * HOUR)}, None)])
+def test_it_counts_when_the_stop_happened_not_when_its_schedule_was_created(r, stopped, code):  # noqa: F811
+    """Third review of #1008. The older of two schedules is stopped; the newer one, created 5 days ago, asks. In the same
+    second, or without a time, the stop counts as later. A stop before the newer approval does not count."""
+    r.schedule("0.3.0", days=-30, state="rolled_back", rollback={}, **stopped)
+    r.schedule("0.3.0", request="req:create-again", days=-5)
+    if code:
+        refused(r.pin_first(), code, False)
+    else:
+        assert r.pin_first()["toVersion"] == "0.3.0"
+
+
+def test_rolling_back_the_older_of_two_completed_schedules_stops_the_newer_one_too():
+    """The same through the real scheduler: a canary company that was left behind lets the second schedule complete."""
+    m = Market()
+    older = m.completed("0.3.0")
+    m.company("tenant-c9", cohort="canary")
+    m.r.store.seed_pin("tenant-c9", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+    newer = m.completed("0.3.0", start=10)
+    m.company("tenant-n")
+    m.w.rollback(older)
+    s = m.w.advance(older)["schedule"]
+    assert (s["state"], left(m.w, s)) == ("rollback_blocked", ["tenant-c9"])
+    assert m.w.store.last_completed("SA", "general")["id"] == newer
+    refused(m.pin_first("tenant-n"), "content_stopped", False)
+    assert m.r.pin("tenant-n") is None
 
 
 def test_a_stop_during_the_audit_write_stops_the_first_pin_too(r):  # noqa: F811

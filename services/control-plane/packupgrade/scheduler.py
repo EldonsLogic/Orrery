@@ -308,7 +308,7 @@ class UpgradeScheduler:
                           "stepUpRef": approval["stepUp"]["ref"], "requestId": request_id,
                           "statementDigest": statement},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
-             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "leftOnTarget": {}, "auditIds": [],
+             "stoppedAt": None, "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "leftOnTarget": {}, "auditIds": [],
              "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
                                     cohorts=copy.deepcopy(windows), approvalRef=approval["ref"])
@@ -351,7 +351,7 @@ class UpgradeScheduler:
             held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
         audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
                                     **was)
-        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1)
+        s.update(holdReason="staff", heldFrom=held_from, stoppedAt=_stamp(self.clock()), seq=seq + 1)
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     @_closed
@@ -388,9 +388,10 @@ class UpgradeScheduler:
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
-        s.update(seq=seq + 1, rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                                        "stepUpRef": step_up["ref"], "reasonRef": reason_ref,
-                                        "requestId": request_id, "statementDigest": statement})
+        s.update(seq=seq + 1, stoppedAt=_stamp(self.clock()),
+                 rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
+                           "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
+                           "statementDigest": statement})
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------

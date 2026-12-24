@@ -237,7 +237,8 @@ def busy(project, env):
 def refuse_if_busy(project, env):
     if busy(project, env):
         raise Failure("A site creation or database update is still running in the engine. "
-                      "Stopping it now could damage the site: wait a few minutes and try again.")
+                      "Stopping it now could damage the site: wait a few minutes and try again. If it never ends, "
+                      f"stop it by hand: docker stop {project}-engine-1")
 
 
 def uptime(container_id):

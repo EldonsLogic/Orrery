@@ -37,6 +37,7 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - Medium, updates.py: every spelling of a host was a key of its own. Only `<company>.<product_domain>` is looked up, in one spelling; another host is refused without a lookup; lookups have their own limits. `product_domain` is a new required setting; without it the route is off. A refused lookup is logged and alerted.
 - Not taken: waiting longer for one of four places. It keeps 24, but a waiting stream holds a step thread the whole time, up to several seconds per call, which slows the other tenants.
 - main merged.
+- Checked locally: the agui tests (366 passed), and each of the 17 guards of these fixes taken out once: every one turns a test red. The measurement of a slow identity service stands in the log of #1013: with four places 4 of 10 streams failed at 0.7 s, now none.
 
 ## Tokens or cost
 Unknown.

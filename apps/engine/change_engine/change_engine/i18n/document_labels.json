@@ -97,6 +97,7 @@
       "invoice_mail_format_not_supported": {"ar": "لم تُرسل هذه الفاتورة: لا يمكن إرسال تخطيط طباعتها من قائمة الانتظار.", "en": "This invoice was not sent: its print layout cannot be emailed from the queue.", "reviewed": false},
       "invoice_mail_ready_print": {"ar": "لم تُرسل هذه الفاتورة: وصلت نسخة طباعتها جاهزة، ولا تُرسل إلا نسخة تُعدّ بصلاحيات المُرسِل.", "en": "This invoice was not sent: its print arrived ready-made, and only a print made with the sender's rights can be emailed.", "reviewed": false},
       "invoice_mail_sender_cannot_read": {"ar": "لم تُرسل هذه الفاتورة: لا يحق للمُرسِل قراءتها كاملة.", "en": "This invoice was not sent: the sender may not read all of it.", "reviewed": false},
+      "invoice_mail_engine_changed": {"ar": "لم تُرسل هذه الفاتورة: تغيّر نظام البريد ويجب فحصه أولاً.", "en": "This invoice was not sent: the mail system changed and must be checked first.", "reviewed": false},
       "opening_balance": {"ar": "الرصيد الافتتاحي", "en": "Opening Balance", "reviewed": false},
       "period_total": {"ar": "إجمالي حركات الفترة", "en": "Total for the Period", "reviewed": false},
       "closing_totals": {"ar": "الإقفال (الافتتاحي + إجمالي الفترة)", "en": "Closing (Opening + Total)", "reviewed": false},

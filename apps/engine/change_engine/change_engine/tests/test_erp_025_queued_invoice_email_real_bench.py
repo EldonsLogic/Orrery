@@ -23,6 +23,10 @@ private image the sender may not open is not inlined (test_13, with a positive c
 them); a print that arrives ready-made is refused (test_12); a refusal leaves a notice for the owner (test_14);
 the stored copy sits on the queue row (test_10); upstream's send code is pinned by source (test_01).
 
+Slice 8c (Eldon's review of #970): queueing with test mode off saves nothing of the caller's work, with a
+control that the engine's print view does commit (test_15, M1); a sender limited to another company is
+refused at send (test_16) and an invoice cancelled after queueing is not sent and is retried (test_17, L5).
+
 Mail is captured with ``frappe.flags.in_test`` (upstream then keeps the message instead of calling SMTP).
 The invoice, roles, users, permission rows, property setter, notification and mail account made here
 are removed at the end. All data is synthetic and the CI site is throwaway.
@@ -250,21 +254,21 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         finally:
             frappe.set_user("Administrator")
 
-    def _mail(self, user, *, now, job=False, subject=None, print_format=PF):
+    def _mail(self, user, *, now, job=False, subject=None, print_format=PF, invoice=None, in_test=True):
         """The form email (``communication.email.make``) as ``user``; returns the queue row or raises."""
         from frappe.core.doctype.communication.email import make
 
-        subject = subject or f"ERP025 {uuid.uuid4().hex[:8]}"
+        subject, invoice = subject or f"ERP025 {uuid.uuid4().hex[:8]}", invoice or self._invoice
         frappe.set_user(user)
         frappe.local.job = frappe._dict(job_id="erp025b") if job else None
-        frappe.flags.in_test, frappe.flags.sent_mail = True, None
+        frappe.flags.in_test, frappe.flags.sent_mail = in_test, None
         try:
-            make(doctype="Sales Invoice", name=self._invoice, content="Your invoice", subject=subject,
+            make(doctype="Sales Invoice", name=invoice, content="Your invoice", subject=subject,
                  recipients=RECIPIENT, send_email=1, print_format=print_format, now=now)
         finally:
             frappe.local.job = None
             frappe.set_user("Administrator")
-        return frappe.get_doc("Email Queue", {"reference_name": self._invoice, "message": ["like", f"%{subject}%"]})
+        return frappe.get_doc("Email Queue", {"reference_name": invoice, "message": ["like", f"%{subject}%"]})
 
     def _flush(self, row):
         """Send a queued row as the scheduled flush does: as Administrator, through ``get_doc``."""
@@ -564,6 +568,102 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         self.assertGreater(frappe.db.count("Notification Log"), before)
         frappe.db.delete("Notification Log", {"document_type": "Email Queue"})
         frappe.db.commit()
+
+
+    def test_15_queueing_with_test_mode_off_saves_nothing_of_the_callers_work(self):
+        """Review M1: the check when queueing used the print view, which writes an access log line and commits
+        outside test mode (so earlier tests could not see it). A marker row the caller has not saved must still
+        go with the caller's rollback. Control first: the print view itself does commit it."""
+        from frappe.www.printview import get_html_and_style
+
+        def marker():
+            return frappe.get_doc({"doctype": "ToDo", "description": f"ERP025 marker {uuid.uuid4().hex}"}).insert(
+                ignore_permissions=True).name
+
+        def logs():
+            return frappe.db.count("Access Log", {"user": PERMITTED})
+
+        frappe.db.commit()
+        before, todo = logs(), marker()
+        frappe.set_user(PERMITTED)
+        frappe.flags.in_test = False
+        try:
+            page = frappe.get_print("Sales Invoice", self._invoice, print_format=PF)
+            body = get_html_and_style("Sales Invoice", self._invoice, print_format=PF, no_letterhead=False)["html"]
+        finally:
+            frappe.set_user("Administrator")
+        frappe.db.rollback()
+        try:
+            self.assertTrue(frappe.db.exists("ToDo", todo))  # committed by the print view's access log
+            self.assertEqual(logs(), before + 1)
+            self.assertIn(CUSTOMER, body)
+            self.assertIn(body, page)  # the same page as the print view renders, without its wrapper
+        finally:
+            frappe.delete_doc("ToDo", todo, ignore_permissions=True, force=True)
+            frappe.db.delete("Access Log", {"user": PERMITTED})
+            frappe.db.commit()
+        before, todo, subject = logs(), marker(), f"ERP025 nocommit {uuid.uuid4().hex[:8]}"
+        row = self._mail(PERMITTED, now=False, subject=subject, in_test=False)
+        self.assertEqual((row.status, frappe.flags.in_test), ("Not Sent", False))  # checked and queued, test mode off
+        frappe.db.rollback()
+        self.assertFalse(frappe.db.exists("ToDo", todo))
+        self.assertFalse(frappe.db.exists("Email Queue", row.name))
+        self.assertFalse(frappe.db.exists("Communication", {"subject": subject}))
+        self.assertEqual(logs(), before)
+        with self.assertRaises(InvoiceReadRefused):  # the check still refuses on this path
+            self._mail(NO_CUSTOMER, now=False, in_test=False)
+        frappe.db.rollback()
+
+    def test_16_a_sender_limited_to_another_company_is_refused_at_send(self):
+        company = frappe.db.get_value("Sales Invoice", self._invoice, "company")
+        other = next(co["company"] for co in (_e37.KSA, _e37.UAE) if co["company"] != company)
+        for allowed, expected in ((other, ("Error", "invoice_not_available")), (company, ("Sent", None))):
+            with self.subTest(allowed=allowed):
+                row = self._mail(PERMITTED, now=False)
+                limit = frappe.get_doc({"doctype": "User Permission", "user": PERMITTED, "allow": "Company",
+                                        "for_value": allowed}).insert(ignore_permissions=True)
+                frappe.clear_cache(user=PERMITTED)
+                try:
+                    row, sent = self._flush(row)
+                    self.assertEqual((row.status, row.error if expected[1] else None), expected)
+                    self.assertEqual(sent is None, expected[0] == "Error")
+                finally:
+                    frappe.db.rollback()
+                    frappe.db.delete("User Permission", {"name": limit.name})
+                    frappe.clear_cache(user=PERMITTED)
+                    frappe.db.commit()
+
+    def test_17_an_invoice_cancelled_after_queueing_is_not_sent_and_the_row_is_retried(self):
+        """The engine refuses to print a cancelled invoice (Print Settings, off by default) before our template
+        runs: not one of our refusals, so the row is retried as any other error, and nothing is sent."""
+        allowed_was = frappe.db.get_single_value("Print Settings", "allow_print_for_cancelled")
+        frappe.db.set_single_value("Print Settings", "allow_print_for_cancelled", 0)
+        e37 = _e37.TestErp037BrandedRealBench
+        invoice = e37._ksa_invoice(e37, customer=CUSTOMER,
+                                   customer_address=frappe.db.get_value("Sales Invoice", self._invoice,
+                                                                        "customer_address")).name
+        self._created.append(("Sales Invoice", invoice))
+        try:
+            row = self._mail(PERMITTED, now=False, invoice=invoice)
+            frappe.get_doc("Sales Invoice", invoice).cancel()
+            frappe.db.commit()
+            with self.assertRaises(frappe.PermissionError) as caught:  # printview.py:140-141
+                self._flush(row)
+            self.assertIsNone(refusal_in(caught.exception))
+            self.assertIsNone(frappe.flags.sent_mail)
+            frappe.db.rollback()
+            row = frappe.get_doc("Email Queue", row.name)
+            self.assertEqual((row.status, row.retry), ("Not Sent", 1))
+        finally:
+            frappe.flags.in_test = False
+            frappe.db.rollback()
+            for name in frappe.get_all("Email Queue", {"reference_name": invoice}, pluck="name"):
+                frappe.db.delete("Email Queue Recipient", {"parent": name})
+                frappe.db.delete("Email Queue", {"name": name})
+            for name in frappe.get_all("Communication", {"reference_name": invoice}, pluck="name"):
+                frappe.delete_doc("Communication", name, ignore_permissions=True, force=True)
+            frappe.db.set_single_value("Print Settings", "allow_print_for_cancelled", allowed_was or 0)
+            frappe.db.commit()
 
 
 def _user(email_id: str, roles) -> None:

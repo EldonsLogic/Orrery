@@ -28,10 +28,14 @@ Eldon's question "R" (may a company name its own account, with a start date): hi
   (``erpnext/regional/united_arab_emirates/setup.py``); it is filled from the rows and not read
   here. Nothing is computed or corrected (ADR-0031).
 * A tax amount typed by hand (a row of type "Actual", or of a blank or unknown type) on an account
-  of type Tax, or on an account that cannot be read, is never VAT this module can check
-  (``typed_on_tax_account``, Eldon's item 3 on #1027). Freight and fee accounts have another type,
-  or none, and are left to the totals check ("V: B"). Beside a right VAT row such a row gets its own
-  code, ``TYPED_BESIDE_VAT``, and the message names it by its description (``typed_row_names``).
+  of type Tax is never VAT this module can check (``typed_on_tax_account``, Eldon's item 3 on
+  #1027); beside a right VAT row it gets its own code, ``TYPED_BESIDE_VAT``. On an account whose
+  type is blank or cannot be read it is refused with ``UNTYPED`` ("set the type of the account",
+  the partner's "OO: A" of 2026-12-24, which narrows "V: B"; ``typed_on_untyped_account``). Freight
+  and fee accounts of another type ("Chargeable", ...) are left to the totals check ("V: B"). The
+  message names each row by its description (``typed_row_names``).
+* While the VAT rate pin says unsigned, a draft that carries a rate is warned that its rate is not
+  checked (``rate_unchecked``, the partner's "EE: A" of 2026-12-24, Eldon's "Q: C").
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -65,6 +69,8 @@ UNREADABLE = "uae_vat_rate_unreadable"
 NOT_PERCENTAGE = "uae_vat_row_not_percentage"
 # A typed amount on another tax account beside a right VAT row (rows "3, 5" of the read of #1027).
 TYPED_BESIDE_VAT = "uae_tax_row_typed_beside_vat"
+UNTYPED = "uae_tax_row_account_type_blank"  # a typed amount on an account without a type ("OO: A")
+RATE_UNCHECKED = "uae_vat_rate_not_checked_draft"  # the draft warning while the rate pin is unsigned
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
@@ -237,21 +243,34 @@ def _account_type(fm: Any, company: Any, head: Any) -> str | None:
     return "" if kind is None else kind if isinstance(kind, str) else None
 
 
-def _typed_rows(doc: Any, fm: Any) -> list[tuple[int, Any]]:
-    """(position, row) of each tax row with an amount typed by hand (type "Actual", blank or
-    unknown) on an account of type Tax, or on one that cannot be read (fail closed)."""
-    company = _get_attr_or_key(doc, "company")
+def _typed_rows(doc: Any, fm: Any, untyped: bool = False) -> list[tuple[int, Any]]:
+    """(position among all tax rows, row) of each tax row with an amount typed by hand (type
+    "Actual", blank or unknown) on an account of type Tax; with ``untyped``, on an account whose
+    type is blank or cannot be read (fail closed)."""
+    company, kinds = _get_attr_or_key(doc, "company"), (None, "") if untyped else (_TAX_TYPE,)
     return [(index, row) for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1)
             if _get_attr_or_key(row, "charge_type") not in _RATE_KINDS and _has_amount(row)
-            and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)]
+            and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in kinds]
 
 
 def typed_on_tax_account(doc: Any, fm: Any) -> bool:
     """True when a tax row with an amount typed by hand (type "Actual", blank or unknown) is on an
-    account of type Tax, or its account cannot be read (fail closed). Whether the VAT account file
-    is signed, and whether the books hold its number, does not matter here (Eldon's item 3 on
-    #1027). A row on an account of another type (freight, fees) is not refused ("V: B")."""
+    account of type Tax. Whether the VAT account file is signed, and whether the books hold its
+    number, does not matter here (Eldon's item 3 on #1027)."""
     return bool(_typed_rows(doc, fm))
+
+
+def typed_on_untyped_account(doc: Any, fm: Any) -> bool:
+    """True when such a row is on an account whose type is blank or cannot be read ("OO: A"). A row
+    on an account of another type (freight "Chargeable", "Expense Account") is not refused ("V: B")."""
+    return bool(_typed_rows(doc, fm, untyped=True))
+
+
+def rate_unchecked(doc: Any) -> bool:
+    """True while the VAT rate pin says unsigned (so no rate is usable, Eldon's item 1 on #1027) and
+    the invoice carries a rate, or a value that cannot be read: the print refuses it for that
+    reason ("EE: A"). Once the pin says signed, posting checks the rate and this is False."""
+    return not _rates.pinned_signed() and carries_rate(doc)
 
 
 def right_vat_row(doc: Any, fm: Any) -> bool:
@@ -264,22 +283,27 @@ def right_vat_row(doc: Any, fm: Any) -> bool:
     return len(rows) == 1 and _get_attr_or_key(rows[0], "charge_type") == _ON_NET_TOTAL
 
 
-def typed_row_names(doc: Any, fm: Any) -> list[str]:
-    """Each typed row of ``typed_on_tax_account`` for a message: its description as the person typed
-    it, as plain text, quoted and HTML-escaped (the engine shows a refusal as HTML); a blank one by
-    its position ("#2"). The engine may fill the description from the account head with its number
-    in front ("2300 - City Fee", ``accounts.js`` line 84 and ``accounts_controller.py`` line 1514,
-    15.129.2): that leading number of the row's own account is dropped, no other text. The raw text
-    is cut to 300 characters before the tags are read, and controls and direction marks are dropped
-    (review L2, L3 on #1049)."""
+def typed_row_names(doc: Any, fm: Any, untyped: bool = False) -> list[str]:
+    """Each typed row of ``typed_on_tax_account`` (with ``untyped``, of ``typed_on_untyped_account``)
+    for a message: its description as the person typed it, as plain text, quoted and HTML-escaped
+    (the engine shows a refusal as HTML); a blank one by its position ("#2"). The engine may fill
+    the description from the account head with its number in front ("2300 - City Fee",
+    ``accounts.js`` line 84 and ``accounts_controller.py`` line 1514, 15.129.2): that leading number
+    of the row's own account is dropped, no other text, and a text that is only the start of
+    "<number> - " is named by its position (fix-check N1 on #1049). The raw text is cut to 300
+    characters before the tags are read; C0 and C1 controls other than white space, U+200B, and the
+    direction embeddings, overrides and isolates (U+202A-202E, U+2066-2069) are dropped, while the
+    marks U+200E, U+200F, U+061C and U+FEFF are kept (review L2, L3 on #1049)."""
     names = []
-    for index, row in _typed_rows(doc, fm):
+    for index, row in _typed_rows(doc, fm, untyped):
         raw = str(_get_attr_or_key(row, "description") or "")
         raw = raw if len(raw) <= _RAW_CHARS else _OPEN_TAG_RE.sub("", raw[:_RAW_CHARS])
         text = " ".join(_HIDDEN_RE.sub("", _TAG_RE.sub(" ", raw)).split())
         number = str(_get_attr_or_key(row, "account_head") or "").split(" - ")[0].strip()
         if _NUMBER_RE.fullmatch(number) and (text + " ").startswith(number + " - "):
             text = text[len(number) + 3:].strip()
+        elif _NUMBER_RE.fullmatch(number) and (number + " - ").startswith(text):
+            text = ""  # only the start of the row's own number: never shown
         text = text if len(text) <= _NAME_CHARS else text[:_NAME_CHARS - 1] + "\u2026"
         names.append(f'"{html.escape(text)}"' if text else f"#{index}")
     return names
@@ -292,7 +316,8 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
     this slice (a freight row with an amount and no rate included; the layout's totals check judges
     it). Only a row with an amount on the named account that is not "On Net Total" (VAT typed as an
     amount) is refused there, when that account is found; at posting ``typed_on_tax_account`` also
-    refuses such a row on any account of type Tax."""
+    refuses such a row on any account of type Tax, and ``typed_on_untyped_account`` on one without
+    a type."""
     taxes, items = _get_attr_or_key(doc, "taxes") or [], _get_attr_or_key(doc, "items") or []
     if not carries_rate(doc):
         named = named_account() if any(_has_amount(row) for row in taxes) else None
@@ -329,6 +354,7 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
 
 
 __all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "PINNED_ACCOUNT_FILE",
-           "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "UNREADABLE", "carries_rate", "company_account",
-           "fraction", "item_tax_map", "line_rates", "named_account", "named_number", "parse_account_file",
-           "right_vat_row", "typed_on_tax_account", "typed_row_names"]
+           "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "UNREADABLE", "UNTYPED",
+           "carries_rate", "company_account", "fraction", "item_tax_map", "line_rates", "named_account",
+           "named_number", "parse_account_file", "rate_unchecked", "right_vat_row", "typed_on_tax_account",
+           "typed_on_untyped_account", "typed_row_names"]

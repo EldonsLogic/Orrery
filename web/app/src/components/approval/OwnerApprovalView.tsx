@@ -52,8 +52,8 @@ const NAMED = 4;
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
  * Order: what is being approved, what it lacks (`beforePlan`), the decision, then the whole plan. Every item is named; a
  * part that folds opens when the owner picks Approve, so all of it is on the page while the three confirmations are given (OA-017).
- * Under Approve stand the ticks, one sentence on what the approval covers, the code and Send; what the page leaves out, in full,
- * and the note follow them, with a link from that sentence.
+ * Under Approve stand the ticks, one sentence on what the approval covers, the code and Send. What the page leaves out, in full,
+ * and the optional note fold under that sentence, so both can be read and filled in before Send.
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
 export function OwnerApprovalView(props: Props) {
@@ -219,7 +219,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
       {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
     </>
   );
-  const notListed = (s: SummarySection, id?: string) => <p id={id} tabIndex={id ? -1 : undefined} className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
+  const notListed = (s: SummarySection) => <p className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
   const kindName = (kind: string) => (t.has(`kinds.${kind}`) ? t(`kinds.${kind}`) : say(`oa.kind.${kind}`));
 
   const summary = (s: SummarySection) => (
@@ -567,7 +567,13 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                   ))}
                 </Select>
               )}
-              {approving ? <p>{t('ui.covers')}{whole ? <> <a href="#oa-not-listed" className={styles.jump}>{t('ui.notListed')}</a></> : null}</p> : note}
+              {approving ? (
+                <div>
+                  <p>{t('ui.covers')}</p>
+                  {whole ? <details className={styles.fold}><summary>{t('ui.notListed')}</summary>{notListed(whole)}</details> : null}
+                  <details className={styles.fold}><summary>{t('ui.addNote')}</summary>{note}</details>
+                </div>
+              ) : note}
             </div>
             <div className={styles.fields}>
               {stepUp}
@@ -576,7 +582,6 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                 {t('ui.submit', { decision: say(deciding.labelKey) })}
               </Button>
             </div>
-            {approving ? <div className={`${styles.fields} ${styles.after}`}>{note}{whole ? notListed(whole, 'oa-not-listed') : null}</div> : null}
           </div>
         ) : null}
       </section>

@@ -2279,6 +2279,7 @@
       "confirmHeading": "Before you decide, tick all three",
       "covers": "Your approval covers the whole plan, including details this page does not list.",
       "notListed": "See what is not listed",
+      "addNote": "Add a note (optional)",
       "submit": "Send: {decision}",
       "done": "Your decision was recorded.",
       "blockers": "Why you cannot decide",

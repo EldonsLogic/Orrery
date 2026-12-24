@@ -276,7 +276,8 @@ describe('what the owner knows before Send', () => {
     await click(button(m.decision.approve));
     const send = button(m.ui.submit.replace('{decision}', m.decision.approve));
     const above = [...host.querySelectorAll('p')].filter((p) => before(p, send)).map((p) => p.textContent).join(' ');
-    for (const notice of [m.summary.not_shown_notice, m.summary.not_shown.branding, m.cost.not_binding, m.gaps.blocks_production_short, m.live.examples, m.sim.notice,
+    // what the page leaves out stands there in one sentence, with a link to the full list right after Send (approvalPhone.test.tsx)
+    for (const notice of [m.ui.covers, m.ui.notListed, m.cost.not_binding, m.gaps.blocks_production_short, m.live.examples, m.sim.notice,
       m.notice.not_live, m.notice.not_order, m.step_up_notice, o.approving, o.correct]) expect(above, notice).toContain(notice);
   });
 

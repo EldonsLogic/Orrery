@@ -1,18 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, TextField, VisuallyHidden } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
 import { ORIGIN_STATUSES, type Origins } from '../../blueprint/origins';
 import { messagePath, percentText } from '../../approval/labels';
 import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
+import { gapLines, type GapLine } from '../../approval/gapLines';
 import { buildRequest, emptyForm, formKey, nextStatus, submitDecision, type Form, type Status } from '../../approval/decide';
 import type {
   ApprovalPort, CostSection, Detail, DecisionKey, GapsSection, Loc, Money, QuoteLine, ReviewModel, SimulationSection, SummarySection, Totals,
 } from '../../approval/types';
 import { PlanOrigins } from '../origins/PlanOrigins';
+import { InlineAskContext } from '../shell/inlineAsk';
 import styles from './Approval.module.css';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -50,6 +52,8 @@ const NAMED = 4;
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
  * Order: what is being approved, what it lacks (`beforePlan`), the decision, then the whole plan. Every item is named; a
  * part that folds opens when the owner picks Approve, so all of it is on the page while the three confirmations are given (OA-017).
+ * Under Approve stand the ticks, one sentence on what the approval covers, the code and Send; what the page leaves out, in full,
+ * and the note follow them, with a link from that sentence.
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
 export function OwnerApprovalView(props: Props) {
@@ -124,17 +128,23 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
   const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
-  // On a wide screen the form opens under the summary, which can be out of sight: bring it in, so the choice shows an effect.
+  // The form opens under the choice, on a phone mostly out of sight: the focus goes to the first thing to do in it, and the
+  // form comes in from its top. Not when the page opens on a choice: nothing moves on its own.
   const formBox = useRef<HTMLDivElement>(null);
+  const [picks, setPicks] = useState(0);
   useEffect(() => {
     const box = formBox.current;
-    if (choice && box && box.getBoundingClientRect().top > window.innerHeight - 128) box.scrollIntoView({ block: 'nearest' });
-  }, [choice]);
+    if (!choice || !box) return;
+    if (picks > 0) box.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+    const { top, bottom } = box.getBoundingClientRect();
+    if (top > window.innerHeight - 128 || bottom > window.innerHeight) box.scrollIntoView({ block: 'start' });
+  }, [choice, picks]);
   const patch = (p: Partial<Form>) => form && setStored({ ...form, ...p });
 
   const [opened, setOpened] = useState(initialChoice === 'approve');
   const pickChoice = (d: DecisionKey) => {
     setStored(emptyForm(view, d));
+    setPicks((n) => n + 1);
     if (d === 'approve') setOpened(true);
   };
   const send = async () => {
@@ -209,7 +219,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
       {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
     </>
   );
-  const notListed = (s: SummarySection) => <p className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
+  const notListed = (s: SummarySection, id?: string) => <p id={id} tabIndex={id ? -1 : undefined} className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
   const kindName = (kind: string) => (t.has(`kinds.${kind}`) ? t(`kinds.${kind}`) : say(`oa.kind.${kind}`));
 
   const summary = (s: SummarySection) => (
@@ -322,10 +332,14 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     return own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`);
   };
   const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
-  const gapRow = (g: GapsSection['items'][number]) => {
+  const gapRow = ([g, ...same]: GapLine) => {
     const short = gapWords('gap.short', g.ref);
     const sentence = g.status === 'uncovered' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
-    return sentence ?? inWords(gapKind(g), g.ref);
+    return <>{sentence ?? inWords(gapKind(g), g.ref)}{same.length > 0 ? <span className={styles.muted}> {t('gap.both')}</span> : null}</>;
+  };
+  const gapCounts = (s: GapsSection) => {
+    const { counts } = gapLines(s);
+    return t(counts.not_analysed ? 'ui.gapCountsUnchecked' : 'ui.gapCounts', counts);
   };
   /** A requirement id is `kind:ref`, both internal. */
   const unpricedName = (id: string) => {
@@ -339,8 +353,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   /** What keeps the plan from going live, by name. A part that is only partly covered counts when it is a legal one
    *  (`_blocks_row` in services/discovery/owner_approval/sections.py), or when nothing else does. */
   const missing = (s: GapsSection) => {
-    const open = s.items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
-    const rows = open.length > 0 ? open : s.items;
+    const items = gapLines(s).lines.map(([g]) => g); // rows joined in one line stand the same
+    const open = items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
+    const rows = open.length > 0 ? open : items;
     if (!s.blocksProductionKey || rows.length === 0) return null;
     const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', g.ref) ?? inWords(gapKind(g), g.ref));
     const more = rows.length - names.length + s.moreItems;
@@ -350,12 +365,12 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     <>
       {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, !undecided)} /> : null}
       {coverageNote ? <p className={styles.text}>{coverageNote}</p> : null}
-      <p className={styles.text}>{t('ui.gapCounts', s.counts)}</p>
+      <p className={styles.text}>{gapCounts(s)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
       <ul className={styles.rows}>
-        {s.items.map((g, i) => (
+        {gapLines(s).lines.map((line, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {gapRow(g)}
+            <Badge tone={line[0].status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={line[0].status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(line[0].statusKey)}</Badge> {gapRow(line)}
           </li>
         ))}
       </ul>
@@ -389,7 +404,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     s.id === 'summary' ? tally(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
       : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
       : s.id === 'simulation' ? <>{say(s.introKey)}<p className={styles.muted}>{say(s.noticeKey)}</p></>
-      : <>{t('ui.gapCounts', s.counts)}{[notLive(s, true), missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
+      : <>{gapCounts(s)}{[notLive(s, true), missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
   const whole = view.sections.find((s): s is SummarySection => s.id === 'summary');
   const company = whole?.company;
   const parts = [...view.sections].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
@@ -419,6 +434,25 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const back = next || !mayDecide ? null : <p><a href="#oa-decide" className={styles.jump}>{t('ui.toDecision')}</a></p>;
   const deciding = opt && opt.allowed && !stale && !next && status.kind !== 'done' ? opt : null;
   const onlyReason = deciding?.reasons.length === 1 ? deciding.reasons[0] : null;
+  const approving = deciding?.key === 'approve';
+  // The phone's "Ask Seshna" bar would lie over the ticks and Send: it is away while the form is open.
+  const coverBar = useContext(InlineAskContext);
+  const formOpen = deciding !== null;
+  useEffect(() => {
+    coverBar(formOpen);
+    return () => coverBar(false);
+  }, [coverBar, formOpen]);
+  const note = (
+    <TextField
+      id={noteId}
+      disabled={sending}
+      label={t('ui.note')}
+      hint={t('ui.noteHint', { limit: view.noteLimit })}
+      maxLength={view.noteLimit}
+      value={form?.note ?? ''}
+      onChange={(e) => patch({ note: e.target.value })}
+    />
+  );
   const blocked = block ? (
     <Alert tone="warning" role="status" title={t('buildBlock.title')}>
       <p>
@@ -511,9 +545,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
         {deciding ? (
           <div ref={formBox} className={styles.form}>
             <div className={styles.fields}>
-              {deciding.key === 'approve' ? (
-                <>
-                {whole ? notListed(whole) : null}
+              {approving ? (
                 <fieldset disabled={sending}>
                   <legend>{t('ui.confirmHeading')}</legend>
                   {view.confirmations.map((c) => (
@@ -526,7 +558,6 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                     />
                   ))}
                 </fieldset>
-                </>
               ) : null}
               {onlyReason ? <p>{t('ui.reason')}: {say(onlyReason.labelKey)}</p> : (
                 <Select label={t('ui.reason')} disabled={sending} value={form?.reason ?? ''} onChange={(e) => patch({ reason: e.target.value })}>
@@ -536,15 +567,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                   ))}
                 </Select>
               )}
-              <TextField
-                id={noteId}
-                disabled={sending}
-                label={t('ui.note')}
-                hint={t('ui.noteHint', { limit: view.noteLimit })}
-                maxLength={view.noteLimit}
-                value={form?.note ?? ''}
-                onChange={(e) => patch({ note: e.target.value })}
-              />
+              {approving ? <p>{t('ui.covers')}{whole ? <> <a href="#oa-not-listed" className={styles.jump}>{t('ui.notListed')}</a></> : null}</p> : note}
             </div>
             <div className={styles.fields}>
               {stepUp}
@@ -553,6 +576,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                 {t('ui.submit', { decision: say(deciding.labelKey) })}
               </Button>
             </div>
+            {approving ? <div className={`${styles.fields} ${styles.after}`}>{note}{whole ? notListed(whole, 'oa-not-listed') : null}</div> : null}
           </div>
         ) : null}
       </section>

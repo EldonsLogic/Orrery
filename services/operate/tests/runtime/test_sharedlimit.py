@@ -187,11 +187,18 @@ def test_keys_hold_no_personal_data_and_need_the_secret():
 
 
 @pytest.mark.parametrize("one,two", [(("t_a", "u_1"), ("t_b", "u_1")), (("t_a", "bu_1"), ("t_ab", "u_1")),
-                                     (("t", '","u'), ('t","', "u")), (("t_a", "\ud800"), ("t_a", "\ud801"))])
+                                     (("t", '","u'), ('t","', "u"))])
 def test_no_tenant_or_user_can_fill_the_counter_of_another(one, two):
     lims, store, _ = world((RateRule("turn", "user", 60, 2), RateRule("turn", "tenant", 60, 9)))
     assert admitted(lims, 5, "turn", *one) == 2
     assert admitted(lims, 5, "turn", *two) == 2
+
+
+def test_ids_that_are_not_valid_text_still_have_their_own_counter():
+    lims, store, _ = world()
+    for user in ("\ud800", "\ud801"):  # one call each: no refusal, so no log line with the broken id
+        lims[0].admit("turn", "t_a", user)
+    assert len({call[0][0].key for call in store.inner.calls}) == 2
 
 
 def test_the_store_is_only_asked_about_the_callers_tenant():

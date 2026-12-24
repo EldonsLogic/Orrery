@@ -5,6 +5,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useTranslations } from 'next-intl';
 import { Alert, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
+import { PlanOrigins } from '../components/origins/PlanOrigins';
 import styles from '../components/approval/Approval.module.css';
 import type { LiveServices } from '../lib/live';
 import { messagePath } from './labels';
@@ -80,7 +81,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
               }}
             />
           ) : null}
-          <OwnerApprovalView view={state.view} port={port} />
+          <OwnerApprovalView view={state.view} port={port} origins={<PlanOrigins origins={state.origins} deciding />} />
         </div>
       </Drawn>
     );

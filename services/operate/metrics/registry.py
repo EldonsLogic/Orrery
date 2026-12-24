@@ -18,7 +18,8 @@ _AMOUNT = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,6})?$")
 _PERIOD = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _DIM_VALUE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z")  # the usual form
+# `occurred_at` as the event contract writes it (envelope.schema.json): UTC, with or without 1 to 6 decimals of a second
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?Z")
 _MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 

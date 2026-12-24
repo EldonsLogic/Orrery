@@ -113,8 +113,8 @@ def committed_head(set_name: str, root: str = ROOT) -> str:
         head = git("rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError):
         raise ModelRunError("Cannot run git to check that only committed text is sent. Run from a git checkout.") from None
-    extra = [line for line in changed.stdout.splitlines()  # an ignored dot file (.DS_Store) is never read
-             if not (line.startswith("!!") and os.path.basename(line[3:]).startswith("."))]
+    extra = [line for line in changed.stdout.splitlines()  # the Mac's folder file; the set loader never reads it
+             if not (line.startswith("!!") and os.path.basename(line[3:]) == ".DS_Store")]
     if tracked.returncode or changed.returncode or head.returncode or extra:
         raise ModelRunError(f"Only committed text is sent. Commit or undo your changes in {folder} and {PROMPT_FILE}.")
     return head.stdout.strip()

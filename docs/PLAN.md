@@ -257,7 +257,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | WEB-007 | Settings: Branding screen with live preview and contrast feedback | Web | G2 | WEB-003,BRD-006,BRD-007 | eldon | done |
 | WEB-008 | Login page with tenant branding | Web | G2 | WEB-003,BRD-007 | eldon | done |
 | WEB-009 | Settings: document templates for tenant-branded invoices. Before this screen or job prints a branded standard tax invoice, the buyer VAT number check refuses on a missing or invalid number, not on the label text (from #678) | Web | G3 | WEB-007,ERP-016 | eldon | doing |
-| WEB-010 | Settings: users, roles and scopes | Web | G2 | WEB-003,ERP-008 | eldon | doing |
+| WEB-010 | Settings: users, roles and scopes. Done: the read-only screen on sample people (#927), its menu entry for an owner or admin, and the reading route's rules, contract and real port ([ADR-0159](decisions/ADR-0159-who-sees-the-members-of-a-company.md) Proposed; off by default). Open: ADR-0159 accepted; the two gateway routes (partner's lane) and a real session in the web app; the list of a company's invites in the identity store and the applied Blueprint reader; the role store (SEC-024), then changing a role with approval by two people, step-up, last-owner rule and engine sync (ERP-008); sending and withdrawing an invite from the screen; what each role may do on the real screen; switching the real port on | Web | G2 | WEB-003,ERP-008 | eldon | doing |
 | WEB-011 | Role-based navigation and views | Web | G2 | WEB-003,ERP-008 | eldon | todo |
 | WEB-012 | First-run onboarding screens | Web | G2 | WEB-004 | eldon | done |
 | WEB-013 | Mobile responsive layout and installable web app | Web | G3 | WEB-004 | eldon | done |

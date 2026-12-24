@@ -1,0 +1,31 @@
+# Session log: web-010-members-read-port
+
+Date: 2026-12-25
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: WEB-010
+
+## Summary
+"Users and roles" gets its menu entry and a real reading route: an owner or admin of the company in the verified token reads its people, open invites and roles, whole or not at all. Changing a role is refused for everybody, because the role store does not exist (SEC-024).
+
+## Files touched
+- `services/control-plane/members/` and `tests/members/`: the rules, the route's status and body, the tests
+- `contracts/member-routes.json`: shape, refusals, limits and a worked example; the Python and the web tests both read it
+- `web/app/src/settings/users/`: the real port, off by default; the menu rule follows the server's (admin or owner)
+- `web/app/src/components/settings/users/LiveUsers.tsx`: the screen on the real port, without any sample data
+- `web/app/src/components/shell/SideNav.tsx`: the menu entry
+- `web/app/messages/*.json`: the texts in English and Arabic (the Arabic is unreviewed, ADR-0033)
+
+## Task trail
+- Looked for a role store on main: none. ADR-0060 item 15 forbids code that writes assignments before the store's design is accepted; SEC-024 and ADR-0087 are open, and #1002, #1020 and #1046 carry the rules in front of it. So the change route refuses.
+- `services/control-plane/identity/` is untouched, because those three pull requests and #1013 edit it. The list of a company's invites is therefore a reader handed in from outside.
+- The record is ADR-0159; 0155 to 0158 are taken by open pull requests.
+
+## Decisions
+- [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed)
+
+## Tokens or cost
+Unknown.
+
+## Next step
+The security review with another model, then Eldon's line-by-line read. The exact list of what is open stands in the WEB-010 row.

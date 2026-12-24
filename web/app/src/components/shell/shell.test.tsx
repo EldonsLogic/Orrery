@@ -59,6 +59,16 @@ describe('app shell (Arabic, rtl)', () => {
       fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [] } } : fixtureSession;
     expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
   });
+  it('links to users and roles only for a role that may open them (WEB-010)', () => {
+    if (fixtureSession.status !== 'ready') throw new Error('fixture');
+    const as = (...roles: string[]): SessionState => ({ ...fixtureSession, claims: { ...fixtureSession.claims, roles } } as SessionState);
+    const out = render(<HomeView />, as('owner'));
+    expect(out).toMatch(/href="\/settings\/users\/?"/);
+    expect(out).toContain(`data-label="${ar.nav.users}"`);
+    for (const role of ['accountant', 'sales_rep', 'general_manager', 'warehouse_keeper', 'nobody']) {
+      expect(render(<HomeView />, as(role))).not.toMatch(/href="\/settings\/users/);
+    }
+  });
   it('links to the owner approval only when the local demo host is set (WEB-062)', () => {
     expect(render(<HomeView />)).not.toMatch(/href="\/approval\/?"/);
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');

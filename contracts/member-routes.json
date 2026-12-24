@@ -1,0 +1,139 @@
+{
+  "version": "0.1.0",
+  "status": "draft (ADR-0159 Proposed, WEB-010)",
+  "description": "Who is in a company, for its owners and admins: what the browser asks, what the route answers, and one worked example that both sides test against. Rules: docs/decisions/ADR-0159. Producer services/control-plane/members/routes.py behind the gateway (routes not registered), consumer web/app/src/settings/users/httpPort.ts. The browser sends its session cookie and nothing else: no company, no role, no person.",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/members",
+      "answer": "example"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/members/role-changes",
+      "answer": "refused with MBR-003 until the role store exists (SEC-024)"
+    }
+  ],
+  "refusals": {
+    "denied": 401,
+    "MBR-001": 403,
+    "MBR-002": 503,
+    "MBR-003": 501
+  },
+  "refusalMeaning": {
+    "denied": "no live sign-in with a second factor for this company",
+    "MBR-001": "not an owner or admin of this company",
+    "MBR-002": "a part could not be read, so nothing is shown; try again",
+    "MBR-003": "roles cannot be changed yet"
+  },
+  "limits": {
+    "members": 1000,
+    "invites": 1000,
+    "roles": 200,
+    "name": 200,
+    "address": 320
+  },
+  "fields": {
+    "members[].ref": "names a person inside this one answer only; it is no id",
+    "members[].name": "null when no name is on record",
+    "members[].roleIds": "role ids as the company's role store holds them; one that is missing in roles is shown as unknown",
+    "members[].status": "active, suspended, or closed (the person's account is switched off or gone, so they cannot sign in)",
+    "invites": "only invites that still let someone in: not used, not ended",
+    "invites[].address": "null when it has no visible sign",
+    "invites[].expiresAt": "seconds since 1970, UTC",
+    "invites[].invitedBy": "a ref, or null when that person is no longer in the company",
+    "roles": "the roles of the applied Blueprint, in its order",
+    "canChangeRoles": "always false in this version"
+  },
+  "example": {
+    "members": [
+      {
+        "ref": "m1",
+        "name": "Huda Sample",
+        "roleIds": [
+          "owner"
+        ],
+        "status": "active",
+        "self": true
+      },
+      {
+        "ref": "m2",
+        "name": "سالم تجريبي",
+        "roleIds": [
+          "sales_rep",
+          "accountant"
+        ],
+        "status": "active",
+        "self": false
+      },
+      {
+        "ref": "m3",
+        "name": null,
+        "roleIds": [],
+        "status": "closed",
+        "self": false
+      }
+    ],
+    "invites": [
+      {
+        "kind": "email",
+        "address": "new@example.test",
+        "expiresAt": 1900259200,
+        "invitedBy": null
+      },
+      {
+        "kind": "phone",
+        "address": "+966500000001",
+        "expiresAt": 1900259201,
+        "invitedBy": "m1"
+      }
+    ],
+    "roles": [
+      {
+        "id": "owner",
+        "labels": {
+          "ar": "المالك",
+          "en": "Owner"
+        },
+        "function": "owner",
+        "scope": {
+          "type": "company",
+          "places": []
+        },
+        "isAdmin": true
+      },
+      {
+        "id": "sales_rep",
+        "labels": {
+          "ar": "مندوب المبيعات",
+          "en": "Sales rep"
+        },
+        "function": "sales",
+        "scope": {
+          "type": "branch",
+          "places": [
+            {
+              "ar": "فرع الرياض",
+              "en": "Riyadh branch"
+            }
+          ]
+        },
+        "isAdmin": false
+      },
+      {
+        "id": "accountant",
+        "labels": {
+          "ar": "المحاسب",
+          "en": "Accountant"
+        },
+        "function": "accounting",
+        "scope": {
+          "type": "company",
+          "places": []
+        },
+        "isAdmin": false
+      }
+    ],
+    "canChangeRoles": false
+  }
+}

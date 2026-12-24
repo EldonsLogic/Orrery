@@ -1,0 +1,195 @@
+"""WEB-010, ADR-0159: who sees the people of a company, and that what they see is true."""
+import dataclasses
+import json
+
+import pytest
+from members_support import A, ACCOUNTANT, B, INVITE, OWNER, SALES, T0
+
+from identity import Channel, Membership, RoleInfo
+from members import MembersError, directory
+
+
+def code(fn, *a, **k):
+    with pytest.raises(MembersError) as e:
+        fn(*a, **k)
+    return e.value.code
+
+
+def names(answer):
+    return [m["name"] for m in answer["members"]]
+
+
+# --- who may see ------------------------------------------------------------------------------------------------
+def test_an_owner_and_an_admin_see_the_people_of_their_own_company_only(w):
+    assert names(w.read()) == names(w.read("p-admin")) == ["Adam Sample", "Huda Sample", "سالم تجريبي"]
+    assert names(w.read("p-other", B)) == ["Other Company Owner"]
+
+
+def test_any_other_member_is_refused_and_told_nothing(w):
+    w.join("p-acct", "Sample Accountant", ACCOUNTANT)
+    w.join("p-none", "No Role")
+    for pid in ("p-sales", "p-acct", "p-none"):
+        assert code(w.read, pid) == "MBR-001"
+        assert w.routes.list(w.claims(pid)) == (403, {"code": "MBR-001"})
+
+
+def test_an_owner_who_is_no_admin_in_the_plan_still_sees_the_people(w):
+    w.held[(A, "p-owner")] = (RoleInfo("owner", functions=frozenset({"owner"})),)
+    assert len(w.read()["members"]) == 3
+
+
+def test_a_role_taken_away_a_suspension_and_an_ended_session_stop_the_next_read(w):
+    c = w.claims("p-owner")
+    w.held[(A, "p-owner")] = (SALES,)
+    assert code(w.directory.read, c) == "MBR-001"
+    w.held[(A, "p-owner")] = (OWNER,)
+    assert w.directory.read(c)["members"]
+    w.repo.bump_membership_session("p-owner", A)
+    assert code(w.directory.read, c) == "denied"
+
+
+def test_what_is_not_a_live_customer_sign_in_with_a_second_factor_gets_nothing(w):
+    pair = w.idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=T0)
+    staff = w.idn.verify_staff_human_token(pair.access_token)
+    old, weak = w.claims("p-owner"), w.claims("p-sales", mfa=False)
+    w.held[(A, "p-sales")] = (OWNER,)  # became an owner after a sign-in without a second factor
+    for bad in (None, {"subject": "p-owner", "tenant": A}, staff, weak):
+        assert w.routes.list(bad) == (401, {"code": "denied"})
+    w.t += 3600
+    assert w.routes.list(old) == (401, {"code": "denied"})
+
+
+# --- what is true about people -----------------------------------------------------------------------------------
+def test_each_person_is_shown_with_the_roles_and_the_state_the_control_plane_holds(w):
+    w.held[(A, "p-sales")] = (SALES, ACCOUNTANT)
+    w.repo.bump_membership_session("p-admin", A, status=type(w.repo.get_membership("p-admin", A).status).SUSPENDED)
+    got = w.read()["members"]
+    assert [(m["name"], m["roleIds"], m["status"], m["self"]) for m in got] == [
+        ("Adam Sample", ["it_admin"], "suspended", False), ("Huda Sample", ["owner"], "active", True),
+        ("سالم تجريبي", ["sales_rep", "accountant"], "active", False)]
+
+
+def test_someone_who_left_is_off_the_list_at_once(w):
+    w.repo.remove_membership_recording_version("p-sales", A)
+    assert names(w.read()) == ["Adam Sample", "Huda Sample"]
+
+
+def test_an_account_that_is_switched_off_or_gone_is_not_called_active(w):
+    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), active=False))
+    w.repo.put_membership(Membership("p-gone", A))
+    got = {m["name"]: m["status"] for m in w.read()["members"]}
+    assert got == {"Adam Sample": "active", "Huda Sample": "active", "سالم تجريبي": "closed", None: "closed"}
+
+
+def test_no_id_that_works_outside_this_answer_leaves(w):
+    w.invite()
+    secret_hashes = [i.invite_hash for i in w.invites_of(A)]
+    text = json.dumps(w.read())
+    assert not any(x in text for x in ("p-owner", "p-admin", "p-sales", A, *secret_hashes))
+    assert [m["ref"] for m in w.read()["members"]] == ["m1", "m2", "m3"]
+
+
+def test_a_name_cannot_carry_signs_that_reorder_or_hide_text(w):
+    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), display_name="\u202eadmin\u2066  Sample\x00\n"))
+    assert "admin Sample" in names(w.read())
+    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), display_name="\u202e"))
+    assert None in names(w.read())
+    w.invite("\u202e", kind="phone")
+    assert [i["address"] for i in w.read()["invites"]] == [None]
+
+
+# --- open invites -----------------------------------------------------------------------------------------------
+def test_open_invites_are_shown_and_used_or_ended_ones_are_not(w):
+    w.join("p-new", "New Person", tenant=B)
+    used = w.invite("p-new@example.test")
+    w.invites.accept(used, "p-new")
+    w.invite("ended@example.test", ttl=60)
+    w.t += 60  # an invite ends at its last second, as `accept` counts it
+    w.invite("+966500000001", kind="phone")
+    refs = {m["name"]: m["ref"] for m in w.read()["members"]}
+    assert w.read()["invites"] == [{"kind": "phone", "address": "+966500000001", "expiresAt": w.t + 72 * 3600,
+                                    "invitedBy": refs["Huda Sample"]}]
+
+
+def test_an_open_invite_of_someone_who_left_is_still_shown_as_open(w):
+    w.may[(A, "p-admin")] = INVITE
+    secret = w.invite(by="p-admin")
+    w.repo.remove_membership_recording_version("p-admin", A)
+    assert [i["invitedBy"] for i in w.read()["invites"]] == [None]
+    other = w.repo.get_person("p-other")
+    w.repo.put_person(dataclasses.replace(other, verified_channels=frozenset({Channel("email", "new@example.test")})))
+    assert w.invites.accept(secret, "p-other").tenant_id == A  # it does still work
+
+
+# --- roles of the applied plan ----------------------------------------------------------------------------------
+def test_the_roles_come_from_the_applied_plan_with_their_place_names(w):
+    got = {r["id"]: r for r in w.read()["roles"]}
+    assert got["owner"] == {"id": "owner", "labels": {"en": "Owner", "ar": "المالك"}, "function": "owner",
+                            "scope": {"type": "company", "places": []}, "isAdmin": True}
+    assert got["sales_rep"]["scope"] == {"type": "branch", "places": [{"en": "Riyadh branch", "ar": "فرع الرياض"}]}
+    assert got["sales_rep"]["isAdmin"] is False and set(got) == {"owner", "sales_rep", "accountant"}
+
+
+# --- all or nothing ---------------------------------------------------------------------------------------------
+def _boom(*_):
+    raise TimeoutError("store is away")
+
+
+@pytest.mark.parametrize("fault", [
+    lambda w: w.held.update({(A, "p-sales"): TimeoutError()}),
+    lambda w: w.held.update({(A, "p-sales"): ("sales_rep",)}),
+    lambda w: w.held.update({(A, "p-sales"): (RoleInfo("Sales Rep"),)}),
+    lambda w: setattr(w.repo, "memberships_for_tenant", _boom),
+    lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: (Membership("p-owner", A), Membership("p-other", B))),
+    lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: tuple(Membership(f"p-{i}", A) for i in range(1001))),
+    lambda w: setattr(w.directory, "invites", _boom),
+    lambda w: setattr(w.directory, "invites", None),
+    lambda w: setattr(w.directory, "invites", lambda t: tuple(dataclasses.replace(i, tenant_id=B) for i in w.invites_of(A))),
+    lambda w: setattr(w.directory, "blueprint", _boom),
+    lambda w: w.plans.update({A: {"roles": []}}),
+    lambda w: w.plans.update({A: {**w.plans[A], "locations": []}}),
+])
+def test_a_part_that_cannot_be_read_gives_a_plain_refusal_and_no_half_list(w, fault):
+    w.invite()
+    c = w.claims("p-owner")
+    fault(w)
+    assert w.routes.list(c) == (503, {"code": "MBR-002"})
+
+
+def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
+    first = w.repo.get_membership("p-owner", A)
+    many = (first, *(Membership(f"p-{i}", A) for i in range(directory.MAX_MEMBERS - 1)))
+    w.repo.memberships_for_tenant = lambda t: many
+    assert len(w.read()["members"]) == directory.MAX_MEMBERS
+
+
+# --- the log ----------------------------------------------------------------------------------------------------
+def test_each_read_and_each_refusal_is_logged_with_the_person_and_no_names(w):
+    w.read()
+    code(w.read, "p-sales")
+    assert w.logged() == [("member.list", "allow", "OK", "p-owner", A), ("member.list", "deny", "MBR-001", "p-sales", A)]
+
+
+def test_a_caller_who_was_not_verified_writes_into_no_companys_log(w):
+    class Forged:
+        subject, tenant = "p-owner", A
+    assert code(w.directory.read, Forged()) == "denied"
+    assert w.logged() == [("member.list", "deny", "denied", None, None)] and w.audit.for_tenant(A) == ()
+
+
+def test_without_the_log_nothing_is_shown(w):
+    c, weak = w.claims("p-owner"), w.claims("p-sales")
+    w.audit.record = _boom
+    assert code(w.directory.read, c) == "MBR-002"
+    assert code(w.directory.read, weak) == "MBR-001"  # a refusal stays the refusal it was
+
+
+# --- changing a role: not possible yet ---------------------------------------------------------------------------
+def test_nobody_changes_a_role_here_and_the_list_says_so(w):
+    before = dict(w.held)
+    assert w.read()["canChangeRoles"] is False
+    assert w.routes.change_role(w.claims("p-owner")) == (501, {"code": "MBR-003"})
+    assert w.routes.change_role(w.claims("p-sales")) == (403, {"code": "MBR-001"})
+    assert w.routes.change_role(None) == (401, {"code": "denied"})
+    assert w.held == before
+    assert [e[:3] for e in w.logged()][1:] == [("member.role_change", "deny", c) for c in ("MBR-003", "MBR-001", "denied")]

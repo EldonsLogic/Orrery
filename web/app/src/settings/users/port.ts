@@ -1,5 +1,5 @@
-// WEB-010: who is in the workspace. Who holds which role is runtime data, not Blueprint (ADR-0007 item 9), so it comes
-// through a port. Read only: there is no write method until the gateway has one. The fake holds synthetic people.
+// WEB-010: the sample people of the screen, for tests and the demo. The real port is httpPort.ts. Read only: no role store
+// exists that could take a change (SEC-024).
 import type { Loc } from '../../blueprint/types';
 
 export type Member = { id: string; name: Loc; roleIds: ReadonlyArray<string>; status: 'active' | 'invited' | 'suspended' };
@@ -7,8 +7,7 @@ export interface UsersPort {
   load(): Promise<ReadonlyArray<Member>>;
 }
 
-// The sample names below ship in the bundle for every caller, which is fine only because they are made up. A live
-// port must load people only after the gateway has checked the caller.
+// The sample names below ship in the bundle for every caller, which is fine only because they are made up.
 
 /** The first id is the fixture session's person (lib/session). */
 export const sampleMembers: ReadonlyArray<Member> = [

@@ -158,7 +158,7 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
         # (what the mark does, does the release work) -> reservation_released in the refusal
         for mark_error, release_works, released in ((BudgetStoreUnavailable("down"), True, True),
                                                     (BudgetStoreUnavailable("down"), False, False),
-                                                    (HoldNotFound("ended"), False, True)):
+                                                    (HoldNotFound("ended"), False, False)):
             with self.subTest(mark=type(mark_error).__name__, release_works=release_works):
                 store = self.store()
                 calls: list = []
@@ -175,6 +175,31 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
                 self.assertEqual(calls, [])  # the provider was never called
                 if release_works:
                     self.assertEqual(self.open_holds(store), 0)
+
+    def test_a_mark_whose_answer_was_lost_is_not_reported_free(self) -> None:
+        # Eldon's S1 on #915: the mark lands, its answer is lost, and the retry comes after the TTL and a sweep, which
+        # charged the estimate. "Hold not found" then does not mean the hold ended free.
+        clock = FakeClock()
+        store = self.store(clock=clock)
+        mark = store.mark_sent
+
+        def lost_answer(hold_id, *, tenant_id):
+            mark(hold_id, tenant_id=tenant_id)  # the mark lands
+            clock.now += 61
+            store.sweep()
+            mark(hold_id, tenant_id=tenant_id)  # the retry: the real store raises HoldNotFound
+        store.mark_sent = lost_answer
+        calls: list = []
+        meter = _regional_meter()
+        meter.set_tenant_budget("t_a", BudgetPolicy(max_cost_micro_usd=1000))
+        with self.assertRaises(BudgetRefusedError) as err:
+            _regional(meter, store, _transport(5, 5, calls)).execute(_ctx(), _req(5, 5))
+        self.assertIsInstance(err.exception.__cause__, HoldNotFound)
+        self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", False))
+        self.assertEqual(calls, [])  # the provider was never called
+        ((spent, _), (held, _)) = self.totals(store, TENANT)
+        self.assertGreater(spent, 0)  # the estimate was charged
+        self.assertEqual(held, 0)
 
     def test_a_provider_not_reached_after_the_mark_ends_the_hold_free(self) -> None:
         store = self.store()

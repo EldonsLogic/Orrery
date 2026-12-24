@@ -542,7 +542,7 @@ class MeteredGatewayRouter:
                 try:
                     store.mark_sent(hold.hold_id, tenant_id=ctx.tenant_id)
                 except Exception as exc:
-                    ended = self._release(store, hold, ctx) or isinstance(exc, HoldNotFound)
+                    ended = self._release(store, hold, ctx)
                     raise _meter_unavailable(ctx, ended and not charged) from exc
             sent = request if request.max_output_tokens is None else dataclasses.replace(
                 request, max_output_tokens=out_limit)  # the provider is told the lowered limit

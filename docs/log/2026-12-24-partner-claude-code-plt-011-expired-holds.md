@@ -73,3 +73,9 @@ Fixer: Claude Opus 5.5, builder sub-agent. Two advisor calls.
 - Broken on purpose in a scratch copy: the old rule (blocked-call test, all three pairs, and the cancel test), `full` always false (full-attempt test), `full` always true (blocked-call test), `full` alone without the second arm (dead-socket test), no SQLSTATE branch for 08/57P01 (dead-socket test), no terminate (all five tests).
 - Known limits, unchanged in kind: a cancel from the caller's own time limit looks the same inside `_once` and follows `full`; waiting for a slot can still use up a full attempt; with `deadline_s` below `attempt_timeout_s` no attempt is full, so a silent server keeps the idle connections until a later error drops them.
 - Tests: PostgreSQL 17.12 in our own container (removed after): `test_plt_011_postgres` 113 OK; local PLT-011 suites 114 OK.
+
+## Contract text and Eldon's S1, S2 (the push that carries the contract text)
+Fixer: Claude Opus 5.5, builder sub-agent. Two advisor calls.
+Cross-lane: approved by eldon (comment on #915, 2026-12-24 09:01Z)
+- S1: a failed `mark_sent` now reports `reservation_released: true` only when the release is confirmed (`router.py`); "hold not found" no longer counts as ended free. `test_no_mark_no_call` expects false for `HoldNotFound` with a failed release; new `test_a_mark_whose_answer_was_lost_is_not_reported_free` (the mark lands, its answer is lost, clock +61, sweep, the retried mark raises `HoldNotFound`; the estimate is charged and the refusal says false). The old line put back in a scratch copy fails both tests.
+- Contract text: Eldon's agreed wording for sections 5, 6.3, 8, the 0.5.0 header and `contracts/README.md`, plus his S2 sentences in section 1 rule 4, "tries to release" in 6.3, our section 6 item 5 sentence and our platform-layer sentence in 6.3 (ADR-0138, limit d). No change in the request, reply or schema.

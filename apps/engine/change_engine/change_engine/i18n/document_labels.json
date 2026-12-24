@@ -124,6 +124,7 @@
       "uae_row_tax_rounding_unsupported": {"ar": "يجب إيقاف تقريب الضريبة لكل بند في إعدادات الحسابات.", "en": "Tax rounding per row must be off in the accounts settings.", "reviewed": false},
       "uae_standard_rate_unavailable": {"ar": "نسبة الضريبة الأساسية في الإمارات غير مهيأة بعد.", "en": "The UAE standard VAT rate is not set up yet.", "reviewed": false},
       "uae_vat_rate_not_standard": {"ar": "نسبة الضريبة في أحد البنود ليست النسبة الأساسية في الإمارات.", "en": "A line's VAT rate is not the UAE standard rate.", "reviewed": false},
+      "uae_standard_rate_not_in_force": {"ar": "لا توجد نسبة ضريبة أساسية في الإمارات مسجلة لتاريخ التوريد في هذه الفاتورة.", "en": "No UAE standard VAT rate is recorded for the date of supply on this invoice.", "reviewed": false},
       "uae_country_pack_unavailable": {"ar": "تعذرت قراءة إعدادات دولة الإمارات.", "en": "The UAE country settings could not be read.", "reviewed": false},
       "uae_tax_invoice_not_released": {"ar": "الفاتورة الضريبية الإماراتية غير متاحة بعد.", "en": "The UAE tax invoice is not available yet.", "reviewed": false},
       "uae_supply_date_invalid": {"ar": "تاريخ التوريد في الفاتورة غير صالح.", "en": "The date of supply on the invoice is not a valid date.", "reviewed": false},

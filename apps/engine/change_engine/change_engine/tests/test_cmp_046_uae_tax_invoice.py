@@ -44,6 +44,7 @@ from change_engine.print_formats.uae_tax_invoice import (
     UaeTaxInvoiceRefused,
     render_branded_uae_tax_invoice_html,
 )
+from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
 KIND = "tax_invoice_ae"
@@ -807,10 +808,11 @@ class _Site:
 
 
 def _pack(**tax) -> dict:
-    """The AE pack as shipped plus a synthetic standard rate, which the pack does not carry yet."""
+    """The AE pack as shipped, with any tax field changed. It holds no rate (Q-657)."""
     pack = json.loads(_AE_PACK.read_text(encoding="utf-8"))
-    pack["tax"].update({"standardVatRate": "0.05", **tax})
+    pack["tax"].update(tax)
     return pack
+
 
 
 class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
@@ -820,6 +822,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
         patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
         self.load = patcher.start()
         self.addCleanup(patcher.stop)
+        use_signed_vat_copy(self)
 
     def _print(self, doc=None, site=None, **kwargs) -> str:
         return render_frappe_sales_invoice_html(doc or _posted(), frappe_module=site or _Site(),
@@ -1032,13 +1035,12 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                 self.assertEqual(self._codes(site=_Site(row_rounding=value)),
                                  ("uae_row_tax_rounding_unsupported",))
 
-    def test_the_rate_must_be_the_packs_standard_rate(self):
+    def test_the_rate_must_be_the_vat_files_standard_rate(self):
         doc = _posted(taxes=[_record(rate=15.0)], total_taxes_and_charges=30.0, grand_total=230.0)
         self.assertEqual(self._codes(doc), ("uae_vat_rate_not_standard",))
-        for rate in (None, "", "5", 0.05, "0.00", "five"):
-            self.load.return_value = _pack(standardVatRate=rate)
-            with self.subTest(rate=rate):
-                self.assertEqual(self._codes(), ("uae_standard_rate_unavailable",))
+        # A rate written into the pack is never read: only the file the pack names (Q-945).
+        self.load.return_value = _pack(standardVatRate="0.15")
+        self.assertEqual(self._codes(doc), ("uae_vat_rate_not_standard",))
 
     def test_a_line_without_vat_needs_a_stated_treatment(self):
         def zero(**item):
@@ -1112,6 +1114,7 @@ class TestThePackFileIsChecked(unittest.TestCase):
         self.root = Path(folder.name)
         self.file = self.root / routing._AE_PACK
         self.file.parent.mkdir(parents=True)
+        use_signed_vat_copy(self)
 
     def _print_codes(self, content, root=None):
         self.file.write_text(content if isinstance(content, str) else json.dumps(content),
@@ -1126,10 +1129,13 @@ class TestThePackFileIsChecked(unittest.TestCase):
         return "printed"
 
     def test_the_configured_folder_wins_over_the_shipped_copy(self):
-        # Only this file has a rate. Either spelling of the folder works, as in the i18n loader.
+        # Either spelling of the folder works, as in the i18n loader. Only the configured copy has
+        # a TRN pattern that refuses the synthetic TRNs, so its refusal shows which file was read.
         for root in (self.root, self.root / "components"):
             with self.subTest(root=root.name):
                 self.assertEqual(self._print_codes(_pack(), root), "printed")
+                self.assertEqual(self._print_codes(_pack(vatNumberPattern="^9[0-9]{14}$"), root),
+                                 ("uae_supplier_trn_invalid", "uae_buyer_trn_invalid"))
 
     def test_an_unusable_pack_file_is_refused(self):
         def changed(**fields):
@@ -1151,7 +1157,7 @@ class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):
     """ADR-0125 item 6: the shipped pack opens nothing. Outside dev and test the pack needs
     a production status, as in the pack loader, and a ``templateRef`` that names the layout."""
 
-    def test_the_shipped_pack_is_found_and_carries_no_rate_yet(self):
+    def test_the_shipped_pack_and_draft_vat_file_print_nothing(self):
         routing._load_ae_pack.cache_clear()
         self.addCleanup(routing._load_ae_pack.cache_clear)
         self.assertEqual(routing._load_ae_pack(), json.loads(_AE_PACK.read_text(encoding="utf-8")))
@@ -1197,6 +1203,7 @@ class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):
 
     def _assert_production_refuses(self, pack, error) -> None:
         """In production, and where the environment is unknown or not set."""
+        use_signed_vat_copy(self)
         for env in ("production", "staging", None):
             with self.subTest(env=env), mock.patch.dict(os.environ), \
                     mock.patch.object(routing, "_load_ae_pack", return_value=pack):

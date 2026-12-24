@@ -1,12 +1,14 @@
 """PLT-028 slice 1: section 2 schema of docs/specs/gateway-audit-spool.md (revision 2.3), `tenant` and `preauth` files.
 
+Slice 2b-6c adds `used_keys` (Q-925, option (a)) and schema version 2; a file of version 1 is refused as `corrupt`.
+
 The `late` table (spool-late.db) is slice 2 (TX10) and is not created here.
 """
 from __future__ import annotations
 
 import sqlite3
 
-SPOOL_TABLES = ("owner", "checkpoint", "records", "open_intents", "usage")
+SPOOL_TABLES = ("owner", "checkpoint", "records", "open_intents", "usage", "used_keys")
 
 # One statement per entry: they run inside the creation transaction (executescript would commit first).
 SPOOL_DDL = (
@@ -43,6 +45,9 @@ SPOOL_DDL = (
     """CREATE TABLE usage (tenant_id TEXT NOT NULL,
   audit_class TEXT NOT NULL CHECK (audit_class IN ('ordinary','write_through','security','band')),
   units INTEGER NOT NULL CHECK (units > 0), PRIMARY KEY (tenant_id, audit_class)) STRICT""",
+    # Q-925, option (a) (both founders 2026-12-20): every key id that was ever active in this file, so that a key id
+    # stays refused for TX7 after TX5 has pruned its last row, also after a restart. Never deleted.
+    "CREATE TABLE used_keys (key_id TEXT PRIMARY KEY CHECK (key_id <> '')) STRICT",
 )
 
 

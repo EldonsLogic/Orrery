@@ -71,7 +71,8 @@ class SecurityRefusals:
         written. `send` gets the request's own code in every case, never 503 or 429, and is called exactly once.
 
         False: not recorded; counted once for the platform aggregate, and `security_refusal_unrecorded` pages at most
-        once per minute for this file. An error in the counting itself is raised, but only after `send` and the page.
+        once per minute for this file. Either way a read that `begin_read` holds for this id and tenant is over. An
+        error in the counting itself is raised, but only after `send` and the page.
         """
         try:
             self.write_security_refusal(audit_id, tenant_id, code, fields, peer=peer)
@@ -84,12 +85,22 @@ class SecurityRefusals:
                             _counted_tenant(tenant_id), "S", _unrecorded_reason(exc, self.state), source)
             finally:
                 try:
+                    self._end_refused_read(audit_id, tenant_id)
                     send(code)
                 finally:  # a requester who hangs up cannot suppress the page
                     self._page_unrecorded(exc)
             return False
         send(code)
         return True
+
+    def _end_refused_read(self, audit_id: Any, tenant_id: Any) -> None:
+        """Fix round 1, H1: the request is refused, so a read that `begin_read` holds for it is over, written or not
+        (TX12's commit has already ended it). Never raises over the refusal."""
+        try:
+            with self._ledger.mutex:
+                self._ledger.end_read(audit_id, tenant_id)
+        except Exception:  # noqa: BLE001 - an unhashable id holds no read
+            pass
 
     def _page_unrecorded(self, exc: Exception) -> None:
         now = _now_ns()

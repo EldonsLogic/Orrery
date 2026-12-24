@@ -1,9 +1,10 @@
 // WEB-062: the owner review read from the loopback demo host, and the owner's decisions sent back to it (ADR-0133).
 // The host decides what is allowed and repeats every check; anything unexpected is an error, never fixture data.
+import { parseOrigins, type Origins } from '../blueprint/origins';
 import { demoToken, type LiveServices } from '../lib/live';
 import type { ApprovalPort, DecisionResult, ReviewModel } from './types';
 
-export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel };
+export type LiveReview = { status: 'loading' | 'incomplete' | 'expired' | 'error' } | { status: 'review'; view: ReviewModel; origins: Origins | null };
 
 const SECTIONS = ['summary', 'cost', 'gaps', 'simulation'];
 const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] as const;
@@ -30,7 +31,7 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
     if (!res.ok) return { status: 'error' };
     if (body?.status === 'incomplete') return { status: 'incomplete' };
     if (body?.status !== 'review' || !reviewShape(body.view)) return { status: 'error' };
-    return { status: 'review', view: body.view };
+    return { status: 'review', view: body.view, origins: parseOrigins(body) };
   } catch {
     return { status: 'error' };
   }

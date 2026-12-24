@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional, Protocol
 
 from .alerts import Alerts
-from .calls import BoundedCalls
+from .calls import BoundedCalls, NotAsked
 from .notifications import Notification, Unresolved
 from .ports import Principal
 
@@ -181,7 +181,7 @@ class OutboxNotificationFeed:
             target = self._calls.run((tenant, "resolve"), self._resolve_seconds, self._resolve, tenant, event)
         except Exception as exc:
             self._resolve_failed(tenant, exc)
-            return Unresolved(event["sequence"])
+            return Unresolved(event["sequence"], asked=not isinstance(exc, NotAsked))
         if target is None:
             return None
         return Notification(id=event["event_id"], tenant_id=event["tenant_id"], surface=surface, kind=kind,

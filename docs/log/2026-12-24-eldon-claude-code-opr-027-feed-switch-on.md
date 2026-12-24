@@ -25,6 +25,12 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - The suites ran on GitHub (PR #1003). First run: one older test of this feed failed, because it expected an error of the authorizer to count as a refusal; it follows the new rule now. The step for CMP-046 is red on main too, until #995 is merged.
 - Run locally: each of 16 guards of this part taken out once. 15 turned a test red. The one that did not (the place the feed has scanned to must not pass over an undecided item) got its test.
 
+## After the first review (Claude Sonnet 5.6)
+- High, calls.py: the limit on calls that never return missed calls still running, and at 32 every tenant was refused. Now each tenant and kind of call has four places for running and stuck calls together, further calls wait for a place inside their own time limit, and at the limit of the process only keys with a stuck call are refused. A question that was not put because of others is not a try, so no item of a healthy tenant is given up (updates.py, outbox.py, notifications.py).
+- Low, updates.py: roles taken away while the record is read stopped the next frame only. The identity is now the last question before a frame leaves. This needs no further call.
+- Added beyond the finding: a ceiling of 256 stuck calls. The tenant lookup is keyed by host name, so without a ceiling nothing would limit the threads while that lookup hangs.
+- main merged.
+
 ## Tokens or cost
 Unknown.
 

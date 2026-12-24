@@ -54,8 +54,10 @@ class Notification:
 @dataclass(frozen=True)
 class Unresolved:
     """Stands in a feed's answer for an event whose content could not be looked up. It carries the position only:
-    whose it is and what it says are not known. The stream shows nothing for it and asks again (ADR-0097 item 4)."""
+    whose it is and what it says are not known. The stream shows nothing for it and asks again (ADR-0097 item 4).
+    `asked`: False when nobody was asked, because calls of others hang; that does not count as a try."""
     seq: int
+    asked: bool = True
 
 
 class NotificationFeed(Protocol):

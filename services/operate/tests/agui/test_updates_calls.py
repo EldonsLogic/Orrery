@@ -7,7 +7,7 @@ import time
 import pytest
 
 from agui import handle_updates_request
-from agui.calls import BoundedCalls, CallRefused
+from agui.calls import BoundedCalls, CallRefused, NotAsked
 from agui.outbox import OutboxNotificationFeed
 from evstream import MemoryStore
 
@@ -44,10 +44,10 @@ def limited(feed, **kw):
 def test_a_hanging_authorizer_shows_nothing_and_the_stream_goes_on(make, hang):
     deps, _ = make()
     cfg = limited(FakeFeed([note(1)]), authorize=hang)
-    evs, raw = within(5, lambda: collect(updates(deps, cfg=cfg, polls=3)))
+    evs, raw = within(5, lambda: collect(updates(deps, cfg=cfg, polls=6)))
     assert notes(evs) == [] and "thr_1" not in raw and evs[-1]["type"] == "RUN_FINISHED"
-    assert cfg._open == {} and cfg.call_refused_count == cfg.authorize_failed_count == 3
-    assert cfg._calls.stuck() == 2  # the third question was refused at the cap, not given a thread
+    assert cfg._open == {} and cfg.call_refused_count == cfg.authorize_failed_count == 6
+    assert cfg._calls.stuck() == 4  # the fifth and sixth question were refused: every place was stuck
 
 
 def test_a_hanging_identity_service_at_connect_is_a_fault_not_a_sign_out(make, hang):
@@ -137,25 +137,79 @@ def test_an_answer_and_an_error_come_through_and_threads_are_used_again():
         calls.run("k", 5, {}.__getitem__, "x")
 
 
-def test_stuck_calls_are_capped_per_key_and_in_total_and_free_the_cap_when_they_return():
-    calls, over, ran = BoundedCalls(stuck_per_key=2, stuck_total=3), threading.Event(), []
+def together(calls, key, n, fn, seconds):
+    """`n` calls of one key at the same moment; the answers, or the refusals."""
+    out, start = [], threading.Barrier(n)
 
-    def stuck(key):
-        with pytest.raises(CallRefused):
-            calls.run(key, 0.02, lambda: (ran.append(key), over.wait(20)))
+    def ask():
+        start.wait()
+        try:
+            out.append(calls.run(key, seconds, fn))
+        except CallRefused as exc:
+            out.append(type(exc))
 
-    for _ in range(4):
-        stuck("a")
-    assert ran == ["a", "a"]  # the third and fourth were refused without a thread
-    assert calls.run("b", 5, lambda: "ok") == "ok"  # another key still gets answers
-    stuck("b")
-    with pytest.raises(CallRefused):
-        calls.run("c", 5, lambda: "ok")  # the total is reached
-    over.set()
-    end = time.monotonic() + 5
-    while calls.stuck() and time.monotonic() < end:
+    threads = [threading.Thread(target=ask) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return out
+
+
+def until(condition, seconds=5):
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
         time.sleep(0.005)
-    assert calls.stuck() == 0 and calls.run("a", 5, lambda: "ok") == "ok"
+    return condition()
+
+
+def test_calls_at_the_same_moment_hold_no_more_threads_than_the_places_of_their_key(hang):
+    calls, ran = BoundedCalls(), []
+    out = within(5, lambda: together(calls, "a", 16, lambda: ran.append(1) or hang(), 0.2))
+    assert out == [CallRefused] * 16 and len(ran) == calls.stuck() == 4
+    assert within(2, lambda: together(calls, "a", 1, hang, 5)) == [CallRefused]  # no waiting: every place is stuck
+
+
+def test_other_tenants_are_served_however_many_calls_of_one_tenant_hang(hang):
+    calls = BoundedCalls()
+    for kind in range(8):  # more kinds than there are: 32 stuck calls, the limit of the process
+        together(calls, ("t_sick", kind), 16, hang, 0.02)
+    assert calls.stuck() == 32
+    for tenant in range(20):
+        assert together(calls, (f"t_{tenant}", "verify"), 16, lambda: "ok", 5) == ["ok"] * 16
+
+
+def test_a_slow_service_makes_calls_wait_for_a_place_and_answers_all():
+    calls, now, most, lock = BoundedCalls(), [0], [0], threading.Lock()
+
+    def slow():
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.01)
+        with lock:
+            now[0] -= 1
+        return "ok"
+
+    assert together(calls, "a", 16, slow, 5) == ["ok"] * 16 and most[0] <= 4
+
+
+def test_at_the_limit_of_the_process_only_keys_with_a_stuck_call_are_refused_and_places_come_back():
+    calls, over = BoundedCalls(places=2, stuck_total=3, stuck_most=4), threading.Event()
+
+    def stuck(key, kind=CallRefused):
+        assert together(calls, key, 1, lambda: over.wait(20), 0.02) == [kind]
+
+    for key in ("a", "a", "b"):
+        stuck(key)
+    stuck("b", NotAsked)  # it has one stuck call and a free place: refused because of the process
+    stuck("a")  # because of its own two
+    assert calls.run("c", 5, lambda: "ok") == "ok"
+    stuck("c")
+    stuck("d", NotAsked)  # the ceiling: everything hangs
+    over.set()
+    assert until(lambda: calls.stuck() == 0) and calls.run("a", 5, lambda: "ok") == "ok"
+    assert until(lambda: not calls._open and not calls._stuck)  # nothing is kept about a key that is quiet
 
 
 def test_the_late_answer_of_a_stuck_call_is_never_handed_to_a_later_one():

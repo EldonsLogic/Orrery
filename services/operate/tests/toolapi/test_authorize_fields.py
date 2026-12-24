@@ -5,6 +5,7 @@ import copy
 import pytest
 from authz_world import World, args_for, code
 
+from toolapi.authorize import _paid
 from toolapi.check import check_tool_api
 from toolapi.generate import generate_tool_api
 
@@ -232,31 +233,53 @@ def test_an_item_named_in_a_form_may_be_anybodys(shop):
     assert code(shop.call("rep", "sales_order.create", args)) == "not_found"  # the customer still has to be the rep's own
 
 
+# What a plan may add to an item and a caller with a narrow scope does not get: every number that is not on the short list,
+# a link to another record, a file, and text whose name speaks of a price or a supplier.
+UNSHOWN = {
+    "import_duty": ("money", PRICE, "eq"), "margin_rate": ("percent", "40", "gt"), "buy_rate": ("decimal", "7.50", "gt"),
+    "avg_rate": ("percent", "12", "gt"), "last_fils": ("integer", 750, "gt"), "made_by": ("link", "SUP", "eq"),
+    "supplier_name": ("string", "Pens Ltd", "eq"), "buying_note": ("text", "7.50 each", None),
+    "invoice_scan": ("attachment", "FILE-1", None)}
+
+
 def test_the_shared_item_never_shows_what_the_company_pays(bp, tmp_path):
-    """Also when the plan forgets to hide it: money other than the selling price, words for cost, and rows of prices."""
+    """Also when the plan forgets to hide it: only listed numbers, plain text, choices, dates and yes or no are shown."""
     fields = entity(bp, "item")["fields"]
     cost = next(f for f in fields if f["id"] == "cost_price")
     cost.pop("visibleToRoles")
-    fields += [{**copy.deepcopy(cost), "id": "import_duty"}, {"id": "margin_rate", "type": "percent", "labels": cost["labels"]},
-               {"id": "colour", "type": "string", "labels": cost["labels"]}]
+    fields += [{"id": f, "type": t, "labels": cost["labels"], **({"target": "supplier"} if t == "link" else {})}
+               for f, (t, _, _) in UNSHOWN.items()]
+    fields += [{"id": "colour", "type": "string", "labels": cost["labels"]}, {"id": "since", "type": "date", "labels": cost["labels"]}]
     entity(bp, "item")["relations"] = [{"id": "special", "kind": "child_table", "cardinality": "many", "target": "price_list_item"}]
     for r in bp["roles"]:
         for p in r["permissions"]:
             if p["entity"] == "item":
                 p.pop("hiddenFields", None)
     w = world(bp, tmp_path)
-    w.data.put("item", "PEN", item_name="Pen", colour="blue", selling_price=PRICE, cost_price=PRICE, import_duty=PRICE,
-               margin_rate="40", special=[{"item": "X"}], reorder_level="5")
-    shown = {"id", "version", "item_name", "colour", "selling_price", "reorder_level"}
+    plain = {"item_name": "Pen", "colour": "blue", "since": "2026-01-01", "unit": "piece", "disabled": False,
+             "selling_price": PRICE, "vat_rate": "15", "reorder_level": "5", "total_stock": "9"}
+    w.data.put("item", "PEN", **plain, cost_price=PRICE, special=[{"item": "X"}], **{f: v for f, (_, v, _) in UNSHOWN.items()})
+    shown = {"id", "version", *plain}
     assert set(w.call("rep", "item.get", {"id": "PEN"})["result"]) == shown
     assert set(w.call("rep", "item.list", {})["result"]["rows"][0]) == shown
-    assert set(w.call("boss", "item.get", {"id": "PEN"})["result"]) == shown | {"cost_price", "import_duty", "margin_rate", "special"}
+    assert set(w.call("boss", "item.get", {"id": "PEN"})["result"]) == shown | {"cost_price", "special", *UNSHOWN}
+    asked = [{"order_by": {"field": f}} for f, (_, _, op) in UNSHOWN.items() if op] + [
+        {"filter": [{"field": f, "op": op, "value": v}]} for f, (t, v, op) in UNSHOWN.items() if op and t != "money"]
     w.data.calls.clear()
-    for args in ({"filter": [{"field": "margin_rate", "op": "gt", "value": 30}]}, {"order_by": {"field": "margin_rate"}}):
-        assert code(w.call("boss", "item.list", args)) == "ok"
+    for args in asked:
+        assert code(w.call("boss", "item.list", args)) == "ok", args
         r = w.call("rep", "item.list", args)
-        assert code(r) == "permission_denied" and r["error"]["details"] == {}  # neither a filter nor an order tells it
-    assert len(w.data.calls) == 2 and code(w.call("rep", "item.list", {"order_by": {"field": "colour"}})) == "ok"
+        assert code(r) == "permission_denied" and r["error"]["details"] == {}, args  # neither a filter nor an order tells it
+    assert len(w.data.calls) == len(asked) and code(w.call("rep", "item.list", {"order_by": {"field": "colour"}})) == "ok"
+
+
+@pytest.mark.parametrize("shape", [
+    {"type": "object", "properties": {"currency": {}, "value": {}}}, {"type": "integer"}, {"type": "number"}, {"type": "array"},
+    {"type": ["string", "null"]}, {}])
+def test_a_shape_that_is_not_plain_stays_out_of_a_shared_record(shape):
+    """Also under a listed number's name: the value of the stock is not the stock."""
+    props = {"id": {"type": "string", "pattern": "x"}, "total_stock": shape, "colour": shape, "unit": {"type": "string"}}
+    assert _paid({"output_schema": {"properties": props}}) == {"total_stock", "colour"}
 
 
 def test_two_roles_with_different_scopes_share_the_item_list(bp, tmp_path):

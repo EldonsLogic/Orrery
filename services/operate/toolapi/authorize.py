@@ -31,8 +31,12 @@ PLACES = ("branch", "warehouse", "department")
 # Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
 # lists stay out until a plan can say which prices are buying prices or one customer's own.
 SHARED = frozenset({"item"})
-_PAID = frozenset({"cost", "costs", "buying", "purchase", "purchasing", "valuation", "landed", "margin", "markup",
-                   "price", "prices"})
+# What a caller with a narrow scope gets of a shared record besides plain fields. The plan has no mark for a buying price,
+# so a number that is not listed here stays out, and so does a plain field whose name holds one of the words in `_PAID`.
+_KEPT = frozenset({"id", "version", "selling_price"})
+_NUMBERS = frozenset({"vat_rate", "reorder_level", "total_stock"})
+_PAID = frozenset({"cost", "costs", "buy", "buying", "purchase", "purchasing", "valuation", "landed", "margin", "markup",
+                   "price", "prices", "supplier", "suppliers", "vendor", "vendors"})
 
 
 class Denied(Exception):
@@ -129,10 +133,12 @@ def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
 
 
 def _paid(tool: dict) -> set:
-    """Fields of a shared record that could tell what the company pays: money other than the selling price, a name that
-    speaks of a price or a cost, and rows (prices of one supplier or customer). The plan has no mark for them yet."""
-    return {f for f, s in tool["output_schema"]["properties"].items() if f != "selling_price" and
-            (s.get("type") == "array" or "currency" in s.get("properties", {}) or set(tokens(f)) & _PAID)}
+    """Fields of a shared record that could tell what the company pays, or whom. Plain are text, choices, dates and yes or
+    no; money, other numbers, links, files (all with a pattern or no text at all) and rows are not."""
+    def plain(f: str, s: dict) -> bool:
+        return s.get("type") == "boolean" or s.get("type") == "string" and ("pattern" not in s or f in _NUMBERS)
+    return {f for f, s in tool["output_schema"]["properties"].items()
+            if f not in _KEPT and (not plain(f, s) or set(tokens(f)) & _PAID)}
 
 
 class ToolAuthorizer:

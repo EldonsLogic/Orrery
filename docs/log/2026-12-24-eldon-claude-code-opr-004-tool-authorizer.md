@@ -35,6 +35,8 @@ Security review of b03a0856 (Claude Sonnet 5.6): 1 High, 2 Medium, 6 Low, all cl
 - Eldon's side answered questions 1 to 3 on the general word of 2026-12-24; the partner's answer is pending and the ADR stays Proposed.
 - The live feed (#1013) has its own rule for places. The PR that merges second makes it one rule; this branch does not touch its files.
 - CI at 42f8b0fee: three contract tests pin the version of the Tool API and were still at 0.6.0. Moved to 0.7.0, with a test for the new wording; the note on the set format in `signing.py` follows too.
+- Re-check of c53655729 (Claude Sonnet 5.6): all nine findings closed, RULES 42 passed, one new Low: plain numbers such as `buy_rate` and a link to the supplier reached a person with a narrow scope. Closed: a shared item now shows a short list of numbers and plain fields, everything else stays out.
+- ADR-0153 questions 2 and 4 are answered on Eldon's general word of 2026-12-24, with the reviewer's conditions; both are written down as not built. The partner's answer to questions 1 to 4 is pending.
 - The publish and apply path for OPR-021 is left out for size; the PR lists what it needs.
 
 ## Tokens or cost

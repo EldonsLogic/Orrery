@@ -156,7 +156,7 @@ def call(world, tool, move, role, rid, inside, named=None, **kw):
 
 
 # What a role is given by the plan and still cannot do, because the form names a record this person cannot see (ADR-0153):
-# question 2: the keeper may not read customers and suppliers; question 5: a customer says nothing about its branch.
+# question 2: the keeper may not read customers and suppliers; question 4: a customer has no branch field yet.
 UNSEEN = {("warehouse_keeper", "delivery_note.create"), ("warehouse_keeper", "purchase_receipt.create"),
           ("branch_sales_manager", "sales_quote.create"), ("branch_sales_manager", "sales_order.create"),
           ("branch_sales_manager", "credit_note.create")}

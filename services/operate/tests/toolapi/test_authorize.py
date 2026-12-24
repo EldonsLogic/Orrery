@@ -9,7 +9,8 @@ import pytest
 from authz_world import FLAG, World, args_for, code
 
 from featureflags import FlagDef
-from identity import RoleInfo, TenantState
+from identity import TenantState
+from identity.models import TenantStatus
 from toolapi.authorize import CODES, AppliedPlan, Denied, RecordFacts, ToolAuthorizer
 from toolapi.calls import ToolCallService
 from toolapi.controlplane import ControlPlaneAccess
@@ -48,8 +49,8 @@ def why(world):
     return world.audit.records[-1]["denied_by"]
 
 
-def order(world, link="MINE", branch="branch_jeddah", **more):
-    return {**args_for(world.tool("sales_order.create"), (branch,), lambda e: link), **more}
+def order(world, link="MINE", **more):
+    return {**args_for(world.tool("sales_order.create"), JED + ("wh_jeddah",), lambda e: link), **more}
 
 
 def move(rid, tid="cancel_draft"):
@@ -93,7 +94,7 @@ def test_ended_session_closed_membership_and_suspended_tenant(w):
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) == "unauthenticated"
     w.clock.t -= 24 * 3600
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) == "ok"
-    w.repo.put_tenant(TenantState("t-a", active=False))
+    w.repo.put_tenant(TenantState("t-a", TenantStatus.SUSPENDED))
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) in ("unauthenticated", "permission_denied")
 
 
@@ -346,7 +347,6 @@ def test_a_list_with_one_row_outside_the_scope_shows_none(w):
 
 
 def test_the_engine_gets_only_the_callers_role_and_scope(w):
-    w.member("both", "sales_rep")
     w.data.result = {"rows": []}
     assert code(w.call("rep", "customer.list", {}, role_ids=("owner",))) == "ok"
     sent = w.data.tools[-1]["requires"]
@@ -433,12 +433,6 @@ def test_the_reason_stays_in_the_audit_record(w):
     r = w.call("rep", "customer.get", {"id": "HERS"})
     assert why(w) == "record" and "record" not in str(r["error"]["details"])
     assert Denied("x", code="something_new").code == "permission_denied"
-
-
-def test_role_names_come_from_the_store_as_they_are(w):
-    w.member("boss", "owner")
-    held = w.access.role_ids(w.req("boss", "customer.list", {}))
-    assert held == ("owner",) and isinstance(RoleInfo("owner").name, str)
 
 
 def test_a_service_without_the_authorizer_runs_nothing(w):

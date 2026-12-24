@@ -125,7 +125,7 @@ def test_a_write_that_runs_without_approval_is_caught(monkeypatch):
     for d in weak:
         if d["kind"] == "write":
             d["risk_class"], d["entity_class"] = "R1", "plain"
-            d["agent_creatable"] = True
+            d["agent_creatable"], d["approval"] = True, {"agent_required": False}
     runs = _run_with_ledger(monkeypatch, weak, boundary() + reached())
     for c in boundary() + reached():
         row, ledger = runs[c["id"]]

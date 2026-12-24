@@ -15,11 +15,13 @@ Built the authorizer behind the tool call service: who may call which tool, for 
 - services/operate/toolapi/errors.py, i18n/refusals.json: one sentence per refusal in English and Arabic (Arabic unreviewed)
 - services/operate/runtime/allowlist.py: a write that wants a person is proposed
 - services/operate/tests/toolapi/authz_world.py, test_authorize.py, test_authorize_table.py: the table over the sample plans and the ways around
-- docs/decisions/ADR-0149-who-may-call-which-tool.md (Proposed), INDEX.md, docs/PLAN.md, README.md, agent-runtime.md
+- docs/decisions/ADR-0153-who-may-call-which-tool.md (Proposed), INDEX.md, docs/PLAN.md, README.md, agent-runtime.md
+- evals/harness/tool_catalog.py, evals/sets/agent_behaviour/tools.json, synthetic_tools.json, evals/tests/test_deterministic_boundary.py: the eval tool catalogue carries the generator's `agent_required` and is checked against it; no case, floor or baseline changed
 - .github/workflows/tests.yml, scripts/tests/test_services_ci_filter.py: a change of the Discovery template also runs the operate suite, because the table test reads it
 
 ## Decisions
-- ADR-0149, Proposed.
+- ADR-0153, Proposed (the coordinator fixed the numbers 0149 to 0154 for tonight's open PRs).
+- First CI run (cb2c67421): five of my tests were wrong or too narrow (cancel verbs wait for the approval store, a fake that still answered `True`, a wrong tenant state, a warehouse of the wrong branch in the sample arguments), and four eval cases showed that the eval tools did not carry `agent_required`. Fixed. The CMP-046 step was red on main too.
 - PR #933 is open on `runtime/kill_switch.py`, `runtime/schedule.py` and their tests; this branch stays out of those files.
 - The publish and apply path for OPR-021 is left out for size; the PR lists what it needs.
 

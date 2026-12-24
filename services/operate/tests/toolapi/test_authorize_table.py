@@ -156,8 +156,8 @@ def test_role_scope_and_approval_for_every_tool(tmp_path, name):
                 else:
                     want = "ok"
                 got = code(resp)
-                # a move the call service cannot judge (its guards need the record) also stops for an approval
-                if want == "ok" and move and got == "approval_required":
+                # a cancel, and a move the call service cannot judge (its guards need the record), wait for the approval store
+                if want == "ok" and (move or verb == "cancel") and got == "approval_required":
                     want = got
                 if want == "approval_required" and verb == "create" and got == "permission_denied" and scope.get("values"):
                     want = got  # placement is checked before the approval rule

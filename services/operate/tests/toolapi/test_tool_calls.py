@@ -1451,7 +1451,7 @@ def test_ports_cannot_change_the_gate_or_the_arguments(tmp_path):
             tool["approval"]["agent_required"] = False
             tool["agent_creatable"] = True
             req.arguments["qty"] = "999"
-            return True
+            return granted(tool)
     eng = Engine()
     svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Evil(), audit=Audit())
     t["approval"]["agent_required"] = False  # the caller's own dict is not the service's copy

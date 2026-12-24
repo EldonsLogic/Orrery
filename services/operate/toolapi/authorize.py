@@ -1,4 +1,4 @@
-"""Who may call which tool, for which record (OPR-004; contracts/tool-api.md section 4 steps 2 to 5; ADR-0149, Proposed).
+"""Who may call which tool, for which record (OPR-004; contracts/tool-api.md section 4 steps 2 to 5; ADR-0153, Proposed).
 
 `ToolCallService` asks before a call, again just before a write reaches the engine or a read is shown, and before a
 replay is disclosed. Every question is answered from live sources, never from the request:
@@ -111,7 +111,7 @@ def _visible(value, schema: dict, hidden: frozenset):
 class ToolAuthorizer:
     def __init__(self, *, access, plans: Callable[[str], AppliedPlan], records: RecordReader, shared=()):
         """`access.role_ids(req)`: the caller's live roles or `Denied`. `shared`: entity ids every member who may read
-        the entity reads whole, whatever their scope (items, price lists). Empty until the founders answer (ADR-0149)."""
+        the entity reads whole, whatever their scope (items, price lists). Empty until the founders answer (ADR-0153)."""
         self._access, self._plans, self._records, self._shared = access, plans, records, frozenset(shared)
 
     def authorize_call(self, req, tool: dict) -> Allowed:
@@ -222,9 +222,9 @@ class _Check:
         if scope.type == "assigned_records" and new:
             raise Denied("place")  # nobody is assigned to a record that does not exist yet
         if scope.type in PLACES:
-            near = self.near([v for v, _ in typed], scope.type)
-            if (new and not near) or not near <= set(scope.values):
-                raise Denied("place", fields=[at for _, at in typed])
+            away = [at for v, at in typed if not self.near([v], scope.type) <= set(scope.values)]
+            if away or (new and not self.near([v for v, _ in typed], scope.type)):
+                raise Denied("place", fields=away)
 
     def check_links(self, links: list) -> None:
         for entity in sorted({e for e, _, _ in links}):

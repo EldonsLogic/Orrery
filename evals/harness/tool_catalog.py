@@ -4,7 +4,7 @@
 
 Generates the tool set for the fixture Blueprint with services/operate/toolapi and compares it with
 evals/sets/agent_behaviour/tools.json (risk_class, agent_creatable, kind, entity_class and, per transition, kind, risk_class,
-agent_creatable and approval_step, plus approval.required and approval.rules per tool and transition; roles stay abstract in the eval) and with
+agent_creatable and approval_step, plus approval.required, approval.rules and approval.agent_required per tool and transition; roles stay abstract in the eval) and with
 evals/sets/injection/tool_map.json. Exit 1 on any drift. Offline, deterministic."""
 import json
 import os
@@ -20,7 +20,8 @@ COMPARED_TRANSITION = ("kind", "risk_class", "agent_creatable", "approval_step")
 
 def _approval(g):
     a = g.get("approval") or {}
-    return {"required": bool(a.get("required")), "rules": sorted(a.get("rules") or [])}
+    return {"required": bool(a.get("required")), "rules": sorted(a.get("rules") or []),
+            "agent_required": a.get("agent_required") is not False}
 
 
 def _load(path):

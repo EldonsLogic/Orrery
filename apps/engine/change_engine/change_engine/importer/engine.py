@@ -159,7 +159,7 @@ class OpeningImporter:
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code, duplicate=getattr(exc, "duplicate", None)) from None
+            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None) from None
 
     def apply(self, source: dict, *, confirmed_by: str | None = None, plan_hash: str | None = None) -> dict:
         """Confirm and atomically apply an exact plan, including prior master state.
@@ -233,4 +233,4 @@ class OpeningImporter:
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code, duplicate=getattr(exc, "duplicate", None)) from None
+            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None) from None

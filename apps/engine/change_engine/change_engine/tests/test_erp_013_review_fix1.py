@@ -258,6 +258,11 @@ def test_derived_rate_refuses_a_rate_that_does_not_book_the_stated_value(qty, am
     assert _code(exc) == "IMP-PRECISION"
 
 
+def test_derived_rate_rounds_a_tie_on_the_booked_line_half_up():
+    # 2.5 x rate 0.01 = 0.025 books 0.03 half up (ADR-0033); half even would book 0.02 and refuse.
+    assert derived_rate(Decimal("2.5"), Decimal("0.03"), 2, currency_precision=2) == Decimal("0.01")
+
+
 def test_derived_rate_books_a_36_digit_value_exactly():
     amount = Decimal("1" * 34 + ".00")
     assert derived_rate(Decimal("1"), amount, 2, currency_precision=2) == amount
@@ -403,3 +408,30 @@ def test_a_read_only_empty_store_refuses_with_a_code_or_opens_when_marked(tmp_pa
         with pytest.raises(ImportFailure) as exc:
             SQLiteImportBackend(path)
         assert _code(exc) == "IMP-RECOVERY"
+
+
+# Fix round 3: only our own refusal hands on where a twin sits; a backend error never does.
+
+class _BackendError(Exception):
+    duplicate = {"x": "secret-value"}
+
+
+@pytest.mark.parametrize("stage", ["confirm", "apply"])
+def test_a_backend_error_with_a_duplicate_attribute_never_reaches_the_client(backend, monkeypatch, stage):
+    original = backend.transaction
+
+    def explode():
+        monkeypatch.setattr(backend, "transaction", original)  # the failure record still writes
+        raise _BackendError("secret-value")
+
+    importer = OpeningImporter(backend)
+    source = batch({"Customer": [{"customer_code": "C1"}]})
+    monkeypatch.setattr(backend, "transaction", explode)
+    with pytest.raises(ImportFailure) as exc:
+        if stage == "confirm":
+            importer.confirm(source, confirmed_by="reviewer", owner_confirmed_distinct=[], plan_hash="0" * 64)
+        else:
+            importer.apply(source, confirmed_by="reviewer", plan_hash="0" * 64)
+    assert _code(exc) == "IMP-WRITE" and exc.value.duplicate is None
+    assert "secret-value" not in json.dumps(exc.value.to_dict()) and "secret-value" not in str(exc.value)
+    assert backend.transaction == original and backend.records(*COMPANY) == []

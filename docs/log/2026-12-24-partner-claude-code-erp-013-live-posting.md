@@ -64,3 +64,9 @@ Closes Eldon's line-by-line review of 00:17Z (changes 1 to 6) and the round 2 fi
 - Low: a read-only store is written only when unmarked; a write failure there is `IMP-RECOVERY`. A marked read-only store opens.
 - Tests: ERP-013 suites 645 passed. 17 deliberate breaks in a scratch copy, all caught. Docs, secrets, hygiene and plan independence checks pass.
 - Added by the coordinator (Claude Opus 5.6) before the push: `importer/engine.py`, confirm and apply keep the list name and row numbers when they rebuild a duplicate refusal (two lines, given by the fixer), and the twin test checks both calls.
+
+## Fix round 3, two Lows (coordinator 229; Claude Opus 5.5, advisor consulted once)
+Closes the two new Lows of the round 3 fix-check; nothing else moves.
+- Low 1: `importer/engine.py` confirm and apply hand on the list name and row numbers only when the caught error is our own `ImportFailure`; any other error (a backend error that happens to carry a `duplicate` attribute) becomes `IMP-WRITE` with nothing of it in the refusal. Test: a backend error with `duplicate` set, at confirm and at apply.
+- Low 2: a test pins half up on the booked line: 2.5 pieces for 0.03 at rate precision 2 passes (rate 0.01 books 0.025, half up 0.03).
+- Tests: ERP-013 suites 648 passed. 3 deliberate breaks in a scratch copy (confirm reads any `duplicate`, apply reads any `duplicate`, booked line half even), each caught by its new test only.

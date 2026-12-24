@@ -12,6 +12,8 @@ customer-facing host needs does not exist yet.
 
 ## Decision
 A second, separate host, `services/studio/online.py`. The local host (`apphost.py`) keeps its loopback lock.
+It comes to main in several pull requests of WEB-062: first the storage with its limits (`online_store.py`) and the test
+phone (`demo_phone.py`) in #943, last `online.py` itself.
 
 1. **Purpose and data.** One made-up-data demo behind one shared login. No customer, no pilot, no real data. The screen says
    so, says that an AI service reads the messages, and says when answers are deleted. It is switched off when the event ends.
@@ -24,22 +26,28 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    fresh code for each decision, accept each code once and lock after repeated wrong codes. The code is shown to the signed-in
    judge in a box marked "Test phone", with the words "In real use, this code is only on the owner's phone". It shows how
    approval works; it does not prove who approves. The test-only signer, stores and box protect only made-up data here.
-5. **AI (extends ADR-0139 beyond this machine, for this host only).** The same adapter, metered router, masking and prompt.
+5. **AI (extends ADR-0139 beyond this machine, for this host only).** The same adapter, metered router, masking and prompt; a typed question to the practice
+   company (item 7) has a short prompt of its own.
    A stored ledger reserves the worst-case cost of each call before it is sent: 0.25 US dollars per space, 1 for all spaces
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
+   For a hosted use, ADR-0139 (it comes to main with pull request #898) asks for our gateway service, a data processing
+   agreement, approved region routes and a security review. This host runs without the first three, for made-up data only.
+   The AI provider keeps what it receives for a time: it says up to 30 days, with exceptions, such as up to 2 years when its
+   safety systems flag it (ADR-0139 has the source). "Start again" and "Sign out" delete nothing there.
 6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the visitor's
    conversation, the draft's creation time, counts and AI cost. Disk encryption and backups are host settings, UNVERIFIED
    until the host is set up. The conversation is both sides of the chat. `GET /v1/demo/conversation` serves it back to the
    space's own cookie, so it shows again after a page change or a reload. It holds the latest 100 messages, at most 40,000
    characters in all; older ones are dropped, and a message that names the engine is left out. Stored answers are untrusted
-   and pass the interview's own validation when read. Phone numbers, e-mails, IBANs and long numbers are masked before
-   storing, in the conversation, in the owner's quoted words and in typed answers such as the company name; company
-   registration and VAT numbers stay in their answers, because those questions ask for them. A space, with its answers and
+   and pass the interview's own validation when read. The common shapes of phone numbers, e-mails and IBANs, and most numbers of 8 digits or more, are
+   masked before storing, in the conversation, in the owner's quoted words and in typed answers such as the company name.
+   Names and short local phone numbers are not masked. Company registration and VAT numbers stay in their answers, because
+   those questions ask for them. A space, with its answers and
    conversation, is deleted 30 days after its last visit; "Start again" deletes both at once. Host backups last 7 more days.
    The sealed approval log is in memory only. What is stored is a mark for each decision: a digest of this space, the kind of
    decision, the plan and the planned price, keyed with the host's secret. After a restart the screen shows exactly that plan
-   as approved, rejected or sent back for changes, and a plan that was rejected or sent back can never be approved again; a
-   rejection holds at any price, as in the product's flow. A changed answer makes another plan, which needs a decision of its
+   as approved, rejected or sent back for changes. A rejected plan can never be approved again, at any price (until Start again deletes the decisions with the interview), and a plan sent
+   back not at the price it was shown with (also only until then), as in the product's flow. A changed answer makes another plan, which needs a decision of its
    own, and a mark written into the database without the secret does not count. The mark shows how the product behaves; it
    is not evidence of who decided. Beside the latest approval stands the digest of the plan it was given on, covered by the
    same mark.
@@ -55,14 +63,18 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    again", "Sign out" and the 30 days delete it with everything else.
    "Sign out" also ends the session: no cookie opens that space again. Its row stays without content until the 30 days are
    over, because its AI cost still counts for its address.
-7. **Screens.** Every product screen is served, in four groups, and each page names its group. The menu shows every page of the
-   list, on every page.
+7. **Screens.** Every product screen is served, except the product's own sign-in and password pages, which the passcode page
+   replaces. The screens stand in four groups, and each page of the last three says whose data it shows. The menu shows every page
+   of the four groups, on each of them.
    - *Your plan*: Chat, Business blueprint, Owner approval.
    - *Your practice company*: practice build, test month, approvals, payment reminders, home, questions about the company,
      records, reports and departments. Here the judge decides in the place of the plan's own approvers, and the page says so and that the decision changes
      this practice company only. These open only after this space's owner has approved the plan. Code computes them from that plan and made-up
-     sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the masked
-     words and our list of questions, nothing of the company. The words of a question are not stored. A reminder is a text to
+     sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the words and our list
+     of questions. The common shapes of phone numbers, e-mails and IBANs, every number written in digits, the names of the practice company's customers, suppliers and
+     items, and its document numbers are hidden; other words a judge types, people's names and misspelt names included, go
+     as typed. Records, figures, the plan and other judges' data are never sent with a question. The words of a question are
+     not stored. A reminder is a text to
      read and copy; nothing can send it. The build and the test month run on an in-memory
      stand-in for the engine, and every page says that no real system has been built. The checks a practice build counts are
      checks inside the practice company; they say nothing about the real system. The build tracker never shows Build,
@@ -71,8 +83,9 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
      company, marked as such.
    - *What our own team uses*: our staff console with sample customers, marked as such.
 
-   Nothing in the last three groups sends, pays, files or publishes anything or calls another service. What a visitor
-   types there stays in the browser, except decisions on practice approvals, which are kept and deleted with the space. The
+   Nothing in the last three groups sends, pays, files or publishes anything or calls another service, except the AI that
+   picks a question, as above. What a visitor types there stays in the browser, except a typed question, which goes to the
+   service and is not stored. Decisions on practice approvals are kept and deleted with the space. The
    service holds one list of page addresses, `web/app/demo-pages.json`, the same one the menu is drawn from; any other address
    leads back to the sign-in page, and from there to Chat. A missing or wrong list stops the start. A result from our real
    engine is shown only as a dated record of a CI run of the sample company's plan.
@@ -82,8 +95,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    build, each approval in it and each typed question that the AI reads counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
    reply. The number of requests is limited in three steps (`pace.py`): per space 60 at one moment, 2 a
    second and 3 being answered; per address 300, 10 a second and 6 with 4 more waiting, wide because judges may sit in one room; and for the whole
-   service 12 of the 48 threads, so that the health check, the pages and signing in always have one. Who is over a limit of
-   their own takes nothing from the people at the same address. A chat message waits for the AI for seconds, so it takes
+   service 12 of the 48 threads, so that the health check, the pages and signing in always have one. Who is over their space's
+   request rate takes nothing from the people at the same address. A chat message waits for the AI for seconds, so it takes
    a place of its own, one per space and 24 in all, and none of the pages, and so does a question to the practice company; until the AI has answered, a page of the same judge
    that needs the answers is refused as busy and holds no place. The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
    reconnecting, stops the service for about (connections / 48) x limit: with 16 threads and without a proxy, on macOS over localhost, 160
@@ -91,8 +104,12 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    is therefore required that receives each whole request before passing it on, takes the whole reply from the service at
    once, caps connections and is the only way in. `services/studio/check_proxy.py` must pass on the real address before
    going online. An address is stored only as a digest keyed for one day.
-9. **Logs** hold event names and error types only: no message, name, code, cookie or passcode. When a daily or total
-   limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
+   Rule: questions and payment reminders have a line and a pace of their own, so that they can never hold up another
+   judge's approval: per practice company 20 at one moment and then one every 5 seconds, per address 200 and then 3 a second
+   (19 judges at one address asked 153 times in a minute in a load run). Sign out and Start again work at once, also while
+   the AI is answering or a practice company is being made; what comes back later is thrown away.
+9. **Logs** hold event names, counts, timings, the start of a space's id and error types: no message, name, code, cookie
+   or passcode. When a daily or total limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.
 10. **Where.** One small container in Frankfurt, deployed by hand from reviewed code on `main`. Made-up data may be hosted
     abroad (ADR-0018 item 5). The AI key and the passcode live only in the host's secret store.
@@ -111,7 +128,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
   header is checked, because the limits per visitor count by that address. The service refuses to start on a public address
   without that setting, and refuses every sign-in, with a message to a founder, when the header holds no usable visitor address.
   The last entry of the header counts: it is the one the host's own proxy added. IPv6 visitors count per /48 network.
-- When the event ends: delete the host, its disk, the AI key and the passcode.
+- When the event ends, one founder (proposed: Eldon) deletes the host, its disk and its backups, the AI key and the
+  passcode; nothing switches off by itself.
 
 ## Supersedes
 none

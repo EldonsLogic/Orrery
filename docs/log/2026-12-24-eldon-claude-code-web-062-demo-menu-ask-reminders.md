@@ -37,6 +37,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - `ExportViews.tsx`, `InboxViews.tsx`: the salary files and the inbox say which countries and channels they are for.
 - `Crm.module.css`: the two large amounts of the sample sales page have room beside the menu on a tablet, found in the tablet walk.
 
+- Merges: `main` with the accessibility checks (PR 929) and the storage branch (PR 943). ADR-0141 item 8 now gives the pace of the questions and says that Sign out and Start again work at once.
+- One draft pull request runs the checks for the whole demo on GitHub. It is never merged.
+
 ## Tokens or cost
 Unknown. No real AI call was made.
 

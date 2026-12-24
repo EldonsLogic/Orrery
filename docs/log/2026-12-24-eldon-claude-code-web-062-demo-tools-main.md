@@ -43,8 +43,12 @@ Line-by-line review by the founder (Tier 3), then the partner's review (WEB-062)
 - L1 (ADR-0141 and search words): proposed sentence in the PR text; the ADR is not edited.
 - Checks: the two Python files 321 passed; web practice-tools, demo, practice, approvals, records, home, messages, demoPages and brandName files passed (one records expectation updated for the call's abort signal); lint and typecheck passed. main merged in (tests.yml conflict: main's pull_request trigger kept, the fixture pattern kept).
 
-## Third push: pages left on "Preparing…", and three Lows of the re-check (claude-opus-5-6)
+## Third push: pages left on "Preparing…", and three Lows of the re-check (claude-sonnet-5-6)
 - Cause: the static server of the picture script (Python `http.server`, connection queue of 5) reset requests for scripts and styles. With a queue of 128: 0 resets, every page finished under 0.5 s at a machine load of 48 to 55.
 - It showed a fault in the pages: the export prerenders "Preparing…", so a lost script left it forever. `/tools/`, `/search/` and `/accountant/` now carry a note in both languages that the style sheet shows after 25 s, with a "Try again" link that needs no script (tried in a browser with every script dropped).
 - A call's 20 s limit now starts again for each try and each wait of a busy service. "31 of them" now says what the number belongs to; the workflow comment says "name".
 - Checks: the per-try test fails with a single limit; nine web test files 309 passed; lint; typecheck.
+
+## Fourth push: the last one before the partner's read (claude-sonnet-5-6; reads by claude-opus-5-6 and a Sonnet RULES 42 pass)
+- The note for lost scripts is once in the root layout, outside the demo's sign-in check, only with the demo switch and gone as soon as scripts run; it sits in a `role="status"` box.
+- main merged again (with #958 and #959). The accountant's numbering sentence names the practice records' CUST-001 and INV-0001; the comment on the 20 s limit in `demo/api.ts` says what each caller does.

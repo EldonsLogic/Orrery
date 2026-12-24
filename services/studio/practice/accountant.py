@@ -14,7 +14,9 @@ ORDER = ("approval_thresholds", "tax_vat", "e_invoicing", "numbering", "posting_
 TEXTS = {
     "posting_rules": {"en": "What a document writes to the books follows fixed rules of Seshna, outside this plan.",
                       "ar": "ما يُقيَّد في الدفاتر عن كل مستند يتبع قواعد ثابتة في Seshna، خارج هذه الخطة."},
-    "numbering": {"en": "The first number of each record type.", "ar": "الرقم الأول لكل نوع من السجلات."},
+    "numbering": {"en": "The first number your plan sets for each type of record. The practice company's records are numbered differently, "
+                        "such as CUST-001 and INV-0001.",
+                  "ar": "الرقم الأول الذي تحدده خطتك لكل نوع من السجلات. سجلات الشركة التجريبية مرقّمة بشكل مختلف، مثل CUST-001 وINV-0001."},
 }
 CHART = {   # the page shows no accounts; the one list that exists is the Saudi one (CMP-006), a draft that no accountant has signed
     "SA": {"en": "This page does not show the list of accounts. Seshna has a draft list for Saudi Arabia, outside this plan. "

@@ -3,7 +3,7 @@
 // test. The fixture is real output of services/studio/practice (test_the_fixture_of_the_web_tests_is_real_output keeps it so).
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, type ReactNode } from 'react';
+import { act, type ReactElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -13,6 +13,9 @@ import ToolsPage from '../app/(app)/tools/page';
 import SearchPage from '../app/(app)/search/page';
 import AccountantPage from '../app/(app)/accountant/page';
 import { RouteTitle } from '../components/RouteTitle';
+import { Providers } from '../components/Providers';
+import RootLayout from '../app/layout';
+import { SlowNote } from './SlowNote';
 import { WAIT_MS } from '../demo/api';
 import { BUSY_MS } from '../demo/patient';
 import fixture from './answers.fixture.json';
@@ -319,20 +322,40 @@ describe('each of the three pages', () => {
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practice.error.retry);
     expect(host.textContent).not.toContain(messages[locale].practice.slow);
   });
-  it.each(everyPage)('has in the $name page as it is sent, before any script, a way out of "Preparing…" in both languages', ({ Page }) => {
-    const sent = document.createElement('div');
-    sent.innerHTML = renderToString(<NextIntlClientProvider locale="ar" messages={messages.ar} timeZone="UTC"><Page /></NextIntlClientProvider>);
-    expect(sent.textContent).toContain(messages.ar.practice.loading);
+  const sent = () => {
+    const html = document.createElement('div');
+    html.innerHTML = renderToString(<SlowNote />);
+    return html;
+  };
+  it('has in every page as it is sent, before any script, a way out of "Preparing…" in both languages', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    const html = sent();
+    expect(html.firstElementChild!.getAttribute('role')).toBe('status');
     for (const l of ['ar', 'en'] as const) {
-      const note = sent.querySelector(`p[lang="${l}"]`)!;
+      const note = html.querySelector(`[role="status"] p[lang="${l}"]`)!;
       expect(note.textContent).toBe(`${messages[l].practice.slow} ${messages[l].practice.error.retry}`);
       expect(note.querySelector('a')!.getAttribute('href')).toBe('');
     }
   });
+  it('is put once into the layout that every page shares, outside all that waits for a script', () => {
+    const body = (RootLayout({ children: null }).props.children as ReactElement<{ children: ReactElement[] }>[])[1]!;
+    expect(body.props.children.map((c) => c.type)).toEqual([Providers, SlowNote]);
+  });
+  it('goes as soon as scripts run', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<SlowNote />));
+    expect(host.innerHTML).toBe('');
+  });
+  it('is not there at all without the demo switch', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(sent().innerHTML).toBe('');
+  });
   it('shows that way out only after the limit of the page itself, and in the language of the reader', () => {
     const css = readFileSync(`${__dirname}/SlowNote.module.css`, 'utf8');
     const after = Number(/animation: reveal 0s linear (\d+)s forwards/.exec(css)![1]);
-    expect(css).toMatch(/\.slow \{\s*visibility: hidden;/);
+    expect(css).toMatch(/\.slow \{[^}]*visibility: hidden;/);
     expect(after * 1000).toBeGreaterThan(WAIT_MS);
     expect(after).toBeLessThanOrEqual(30);
     expect(css).toMatch(/\.slow \[lang='en'\],\s*:global\(html\[lang='en'\]\) \.slow \[lang='ar'\] \{\s*display: none;/);

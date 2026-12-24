@@ -10,7 +10,6 @@ import { recordHref } from '../records/href';
 import { Button, Select, TextField } from '../ui';
 import { leaveIfSignedOut } from './PlanPage';
 import { MOST, search, type Found, type Loaded, type RoleWord } from './port';
-import { SlowNote } from './SlowNote';
 import styles from './PlanTools.module.css';
 
 function Results({ data }: { data: Found }) {
@@ -114,7 +113,6 @@ export function RoleSearch() {
           }}
         />
       )}
-      {answer ? null : <SlowNote />}
     </div>
   );
 }

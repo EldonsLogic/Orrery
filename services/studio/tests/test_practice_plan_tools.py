@@ -375,6 +375,15 @@ def test_the_accountants_view_shows_the_figures_of_the_plan():
     assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["Not said", "None"]
 
 
+def test_the_numbering_sentence_names_the_numbers_the_practice_records_really_have():
+    records = json.dumps(company_records(UAE, sample_month(UAE)), ensure_ascii=False)
+    section = next(s for s in accountant(UAE)["sections"] if s["title"]["en"] == "Document numbering")
+    for number in ("CUST-001", "INV-0001"):   # the plan's own first numbers are CUS-00001 and INV-00001
+        assert f'"{number}"' in records
+        assert number in section["text"]["en"] and number in section["text"]["ar"]
+    assert section["text"]["en"].startswith("The first number your plan sets for each type of record.")
+
+
 @pytest.mark.parametrize("name", PLANS)
 def test_the_list_of_accounts_is_said_as_it_is(name):
     bp = PLANS[name]

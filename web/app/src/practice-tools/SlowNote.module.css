@@ -1,5 +1,12 @@
-/* Hidden until the page has had longer than its own 20 second limit, so that a page whose scripts run says it first. */
+/* Only for a page whose scripts have not run. Hidden for a while first, so that a slow connection is given its time. */
 .slow {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 40;
+  padding: var(--space-4);
+  background: var(--color-surface);
+  text-align: center;
   visibility: hidden;
   animation: reveal 0s linear 25s forwards;
 }

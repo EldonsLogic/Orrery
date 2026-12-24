@@ -2,7 +2,8 @@
 // session cookie and no script can read it. Every failure is an answer the screen can show.
 import { patientFetch } from './patient';
 
-/** A service that hangs is given up after this long, the repeats of a busy one included, so that the page can say so. */
+/** A service that hangs is given up after this long, so that the page can say so. Here the repeats of a busy one are included;
+ * `company.ts` starts the time again for each. */
 export const WAIT_MS = 20_000;
 
 const call = async (path: string, { signal, ...init }: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PracticeStates } from '../components/practice/PracticeStates';
 import styles from '../components/practice/Practice.module.css';
 import type { Loaded } from './port';
-import { SlowNote } from './SlowNote';
 
 /** A visitor whose sign-in ended goes to the sign-in page. */
 export const leaveIfSignedOut = (answer: Loaded<unknown>) => {
@@ -37,7 +36,6 @@ export function PlanPage<T>({ title, intro, read, children }: { title: string; i
         {answer?.kind === 'ready' ? <p className={styles.intro}>{intro(answer.data)}</p> : null}
       </header>
       {answer?.kind === 'ready' ? children(answer.data) : <PracticeStates answer={answer} retry={retry} />}
-      {answer ? null : <SlowNote />}
     </div>
   );
 }

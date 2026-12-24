@@ -1,0 +1,14 @@
+{
+  "status": "draft",
+  "version": "0.1.0",
+  "review": "unreviewed",
+  "country": "AE",
+  "signoffs": {"accountant": null},
+  "vat_output_account": {
+    "account_number": "2210",
+    "account_type": "Tax",
+    "root_type": "Liability",
+    "label": {"ar": "ضريبة المخرجات", "en": "Output VAT"},
+    "note": "UNVERIFIED proposal, not an official number: 2210 is the Output VAT account of the Saudi draft chart (apps/engine/compliance/ksa/sa_trading_chart_of_accounts.json), used here only so the accountant has something to confirm or replace. A company's account is matched by its account number, account type and root type within that company, never by its name. The accountant names the account and signs this file (ADR-0031 condition 3) before the UAE VAT file may be marked reviewed (partner, 2026-12-24, R = A)."
+  }
+}

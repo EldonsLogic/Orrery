@@ -207,11 +207,6 @@ class Space(DiscoveryRuntime):
                     self._stamps[session.id] = stamp
 
     def _turn(self, ctx) -> list:
-        key = (self.tenant, SUBJECT)
-        session, thread = self._sessions.get(key, (None, None))
-        # back from another page: the message counts, it is no greeting; without a thread the last question was not shown
-        if session is not None and session.answers and thread is not None:
-            self._sessions[key] = (session, ctx.thread_id)
         parts = super()._turn(ctx)
         words = self.labels["ar" if ctx.locale == "ar" else "en"]
         if words["done"] in parts and (state := self.decided(self.draft(ctx.principal)["blueprint"])):
@@ -221,6 +216,10 @@ class Space(DiscoveryRuntime):
     def run(self, ctx):
         events = list(super().run(ctx))  # what is kept is what was sent: a refused reply went out as a fixed sentence
         self._keep(("owner", ctx.user_text), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
+        with self._lock:  # the page names the latest reply it shows as its thread: only such a message is an answer (`_turn`)
+            session, thread = self._sessions[(self.tenant, SUBJECT)]
+            if thread is not None:  # None: this reply's question was not shown
+                self._sessions[(self.tenant, SUBJECT)] = (session, events[0]["messageId"])
         yield from events
 
     def _build(self, session) -> tuple:
@@ -265,6 +264,10 @@ class Space(DiscoveryRuntime):
             first -= 1
             size += len(kept[first][1])
         self.talked = {"turns": kept[first:], "older": older or self.talked["older"] or first > 0}
+
+    def thread(self):
+        """The id of the latest reply, which the next message names; None when its question was not shown."""
+        return self._sessions.get((self.tenant, SUBJECT), (None, None))[1]
 
     def next_steps(self) -> list:
         """What the chat offers after its latest message, in order: ids the screen knows as an answer to send or a page
@@ -747,8 +750,9 @@ class App(Answers):
         return self._signed_in(self._token(env)) if self._sid(env) else self._json(200, {"signedIn": False})
 
     def _conversation(self, env) -> tuple:
-        talked = self._space(env).talked
-        return self._json(200, {"turns": [{"role": who, "text": text} for who, text in talked["turns"]], "older": talked["older"]})
+        space = self._space(env)
+        thread, talked = space.thread(), space.talked  # in this order: a reply that lands in between is shown, not named
+        return self._json(200, {"turns": [{"role": who, "text": text} for who, text in talked["turns"]], "older": talked["older"], "thread": thread})
 
     def _next(self, env) -> tuple:
         steps = self._space(env).next_steps()

@@ -17,6 +17,7 @@ from services.studio import _paths as P
 from services.studio import online
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
+from services.studio import sector
 from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
 
@@ -95,8 +96,11 @@ class Browser:
         return self
 
     def send(self, text, **env):
-        return self.call("POST", "/v1/agent/stream", {"threadId": self.thread, "runId": "r", "messages": [
+        r = self.call("POST", "/v1/agent/stream", {"threadId": self.thread, "runId": "r", "messages": [
             {"id": "m", "role": "user", "content": text}]}, **env)
+        shown = re.search(rb'"messageId": ?"([^"]+)"', r.raw)
+        self.thread = shown[1].decode() if shown else self.thread  # as the chat page: the next message names this reply
+        return r
 
     def say(self, text):
         r = self.send(text)
@@ -106,7 +110,7 @@ class Browser:
     def conversation(self):
         r = self.call("GET", "/v1/demo/conversation")
         assert r.status == 200
-        return r.json
+        return {k: r.json[k] for k in ("turns", "older")}
 
     def to_plan(self):
         self.say(STORY)
@@ -142,6 +146,22 @@ def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
     r = b.approve(code)
     assert r.status == 200 and r.json["ok"] is True
     assert b.call("GET", "/v1/demo/phone").json["code"] != code  # used once: none until the phone's next half minute
+
+
+def test_what_the_plan_lacks_for_a_restaurant_is_listed_and_worked_out_once_for_the_same_answers(make, monkeypatch):
+    monkeypatch.setitem(globals(), "FACTS", [*FACTS, ("q_sector", "restaurant", "a restaurant")])
+    real, made = sector.not_covered, []
+    monkeypatch.setattr(sector, "not_covered", lambda *a: made.append(1) or real(*a))
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    b.say(f"{STORY} We run a restaurant.")
+    assert "for your restaurant or café and list what is missing" in b.say("yes")
+    b.say("usual settings")
+    lacks = [b.call("GET", f"/v1/discovery/{page}").json["notCovered"] for page in ("draft", "review", "draft")]
+    assert lacks[0]["kind"] == "listed" and len(lacks[0]["needs"]) > 2 and lacks[0] == lacks[1] == lacks[2]
+    assert len(made) == 1
+    b.answers()["q_sector"]["values"]["q_sector"] = "retail"
+    assert b.call("GET", "/v1/discovery/draft").json["notCovered"]["needs"] != lacks[0]["needs"] and len(made) == 2
 
 
 def test_nothing_is_served_without_signing_in(make):
@@ -212,8 +232,20 @@ def test_answers_survive_a_restart_and_the_conversation_goes_on(make):
 def test_a_message_after_leaving_the_chat_page_is_read(make):
     a = Browser(make(Provider())).sign_in()
     a.say(STORY)
-    a.thread = "t-2"
+    a.thread = a.call("GET", "/v1/demo/conversation").json["thread"]  # what the page names when it opens again
     assert "Saved." in a.say("yes")
+
+
+def test_an_answer_from_a_tab_that_fell_behind_counts_for_nothing(make):
+    a = Browser(make(Provider())).sign_in()
+    a.say(STORY)
+    old = a.thread
+    assert "Saved." in a.say("yes")
+    answers = json.dumps(a.answers(), sort_keys=True)
+    a.thread = old
+    again = a.say("usual settings")
+    assert "Your plan is ready" not in again and json.dumps(a.answers(), sort_keys=True) == answers
+    assert "Your plan is ready" in a.say("usual settings")  # that tab shows the current question now
 
 
 @pytest.mark.parametrize("language,story", [("en", STORY), ("ar", "نحن شركة تجارية في دبي ولدينا فرعان. أي طلب بيع كبير يحتاج موافقتي.")])
@@ -309,10 +341,10 @@ def test_a_reply_that_was_refused_comes_back_as_what_was_sent_and_its_question_t
         m.setitem(words, "question", "`tabSales Order` {number} {total} {text}")
         assert b.say("yes") == words["not_shown"]
     assert b.conversation()["turns"][-2:] == [{"role": "owner", "text": "yes"}, {"role": "seshna", "text": words["not_shown"]}]
-    space._sessions[key] = (space._sessions[key][0], None)  # the mark of a question that was not shown
-    assert "Which country" in b.say("Qatar") and known() == ["q_company_name"]
-    b.say("Qatar")  # the question has been shown now
-    assert known() == ["q_company_name", "q_country"]
+    assert b.call("GET", "/v1/demo/conversation").json["thread"] is None  # that reply showed no question
+    assert "kind of business" in b.say("a restaurant") and known() == ["q_company_name"]
+    b.say("a restaurant")  # the question has been shown now
+    assert known() == ["q_company_name", "q_sector"]
 
 
 @pytest.mark.parametrize("text", ["\u00efrappe", "\x0crappe"])  # the name appears only once escaped, as \u00ef + rappe
@@ -393,7 +425,7 @@ def test_at_a_spending_limit_the_provider_is_not_called_and_the_interview_goes_o
     b = Browser(make(p, limits)).sign_in()
     b.say("hello")
     reply = b.say(STORY)
-    assert p.calls == [] and "one question at a time" in reply and "1/34" in reply
+    assert p.calls == [] and "one question at a time" in reply and "1/35" in reply
 
 
 def test_a_failed_call_stays_charged_unless_the_provider_was_never_reached(make):
@@ -539,7 +571,7 @@ def test_the_chat_never_invites_an_approval_of_a_decided_plan(make, decision, st
     b = Browser(make(Provider())).sign_in()
     for text in (STORY, "yes", words["usual_reply"]):
         b.send(text, HTTP_ACCEPT_LANGUAGE=language)
-    assert b.conversation()["turns"][-1]["text"].endswith(words["done"])
+    assert b.conversation()["turns"][-1]["text"].startswith(words["done"])
     assert b.approve(decision=decision).status == 200
     for _ in range(2):
         turns = b.conversation()["turns"]
@@ -595,8 +627,8 @@ def test_a_normal_call_is_charged_what_it_cost(make):
 def test_without_an_ai_the_interview_still_works(make):
     b = Browser(make()).sign_in()
     b.say("hello")
-    assert "1/34" in b.say(STORY)
-    assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading") and "2/34" in b.say("yes")
+    assert "1/35" in b.say(STORY)
+    assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading") and "2/35" in b.say("yes")
 
 
 def test_message_limits(make):

@@ -57,6 +57,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - #955 at 50d775b11 is merged (kind of business, invoice without VAT, the stream check of #944). By hand: eight files. The decision is bound to the same gap report
   as the page shows: our library and the needs of the kind of business. On the approval page the missing parts stand before the lines of the plan
   (`beforePlan` in `OwnerApprovalView.tsx`). A space works that list out once for the same answers, like the plan.
+- The service half of the chat: the page names the latest reply it shows, and only a message that names it is an answer. An old "Yes" in a second tab counts for
+  nothing and gets the question of now. The notice was compared with the service: the hidden numbers, 30 days and both buttons are code with tests; Frankfurt and the
+  7 days of backups depend on the host's settings, so step 5 of the host steps names both.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

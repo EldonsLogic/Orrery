@@ -1,5 +1,6 @@
 {
   "en": {
+    "resume": "This conversation went on after what you saw, so your last message was not taken as an answer. This is where we are:",
     "done": "Your plan is ready. Read it first. Then decide: approve it, ask for changes or reject it.",
     "done_before": "Your plan is ready.",
     "done_approved": "You approved this plan. Your practice company is made from it: open it to see a test month and to approve what waits there. You can also type an order amount and see who must approve it. If you change an answer here and the plan changes, the new plan needs your approval too.",
@@ -8,6 +9,7 @@
     "incomplete": "The plan is missing some answers. Press Start again and describe the business once more."
   },
   "ar": {
+    "resume": "استمرت هذه المحادثة بعد ما رأيته، لذلك لم نأخذ رسالتك الأخيرة كإجابة. وصلنا إلى هنا:",
     "done": "خطتك جاهزة. اقرأها أولًا، ثم قرّر: اعتمدها أو اطلب تعديلات أو ارفضها.",
     "done_before": "خطتك جاهزة.",
     "done_approved": "اعتمدت هذه الخطة. ومنها تُنشأ شركتك التجريبية: افتحها لترى شهرًا تجريبيًا وتوافق على ما ينتظر فيه. ويمكنك أيضًا كتابة مبلغ أمر بيع لترى من يجب أن يوافق عليه. وإذا غيّرت إجابة هنا فتغيّرت الخطة، تحتاج الخطة الجديدة إلى اعتمادك أيضًا.",

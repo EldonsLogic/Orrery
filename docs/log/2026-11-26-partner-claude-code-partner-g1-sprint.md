@@ -1871,3 +1871,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Eldon asked for changes on #985 (his item 4 is a new High; he answered card 1 "Yes, once fixed") and #997 (High 1: a cancel of a closed request can remove a working Owner; our own check had not seen it, said so in the post). On #988 he answered: the customer gets the answer ("Yes, they get it").
 - Delegated: CMP-046 slice 3d round 1 (Sonnet 5.5, high), ERP-022 two defects (Opus 5.5), #985 second half of round 2 (Opus 5.5), #997 fix round 1 (Opus 5.5).
 - Partner sent "AA" at ~19:30Z: not clear which card it answers, not acted on; asked again which letters, together with card CC (usage notice down: does the customer get the answer).
+- Opened: #1024 (ERP-013), #1025 (ERP-025 slice 8c, on #970), #1027 (CMP-046 slice 3d). Round 1 by Sonnet 5.5 (high) posted on all three: RULES 42 PASS, no Blocker or High; one Medium on #1024. Eldon asked on #1024.
+- #970: Eldon approved at f5b53061 (19:37Z); merged when python-tests is green. #997: fix round 1 written (Opus 5.5), fix-check next.
+- Older gap confirmed in the #1025 review: mails name the engine (header, footer, read pixel, unsubscribe link); to close before the first customer mail (ERP-025).
+- Coordinator 259 retires at its context limit, 19:50Z; 260 follows (automatic start 127 of 175). Still running: ERP-022 defects, #985 second half of round 2.

@@ -27,20 +27,29 @@ another host's newer attempt from a clock stepped back.
 
 A collector runs in a daemon thread of its own and is waited for at most `collector_limit_seconds`. Past that the job
 fails like any other (`job_failed`, `CollectorTimeout`), its lease is released and the next job starts. It gets no
-port to write with, so nothing it answers later is used. Until its thread returns, that job is refused
-(`CollectorStuck`); with `max_running_collectors` threads running, every job is (`CollectorsFull`; two ticks at the same
-moment can pass it by one). A refused start is not an attempt: the next tick tries again. Only a restart ends a thread
-that never returns. Within one tick each newly hung job delays the jobs behind it by at most the limit; a tick called
-meanwhile runs them at once, except those on the hung job's own chain, which wait for its lease.
+port to write with, so nothing it answers later is used. Its answer is copied in its own thread, so an answer that
+loads while it is read is under the same limit. From the next slot until its thread returns, that job is refused
+(`CollectorStuck`). With `max_running_collectors_per_tenant` threads running, every job of the tenant is
+(`TenantCollectorsFull`), with `max_running_collectors` every job of all (`CollectorsFull`); each further tick at the
+same moment can pass either by one. A refused start is not an attempt: the next tick tries again. Only a restart ends
+a thread that never returns.
+A tick always goes on with the tenant whose jobs have taken the least time in it. So one tenant, whether its
+collectors hang or are slow, holds up another's jobs by at most one limit and one job's store calls, plus the time
+those jobs take themselves. Several such tenants add up (one provider that hangs for all of them), and the tick ends
+only after their last job. A tick called meanwhile runs the jobs behind a hung one, up to the next newly hung one,
+except those on the hung job's own chain, which wait for its lease.
 A collector given up while it asks the engine to `reconcile_unknown` may go on asking; the contract makes that safe at
 any time (business-operations section 7 rule 3).
-Required before real collectors are connected: running `check_missed` in its own process, and stores and an alert
-channel that give up by themselves. They are called in the tick's thread without a limit here, because a write given
-up from outside could still land later."""
+Required before real collectors are connected: running `check_missed` in its own process; stores and an alert channel
+that give up by themselves (they are called in the tick's thread without a limit here, because a write given up from
+outside could still land later); and no `ThreadPoolExecutor` inside a collector, because the process waits for its
+threads when it exits, so a hung one would hold up the restart."""
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass
+from heapq import heappop, heappush
 from time import monotonic
 from typing import Callable, Protocol
 
@@ -67,6 +76,10 @@ class CollectorsFull(ReconcileError):
     """Too many collectors have not returned yet."""
 
 
+class TenantCollectorsFull(ReconcileError):
+    """Too many collectors of this tenant have not returned yet; other tenants still run."""
+
+
 @dataclass(frozen=True)
 class ScheduleConfig:
     """Placeholders until founder point 8.1; each errs toward an extra human alert:
@@ -81,7 +94,8 @@ class ScheduleConfig:
     `collector_limit_seconds` is a quarter of that tolerance, so one hung job does not make the jobs behind it count
     as missed; it must end before the lease does. A healthy collector that needs longer fails and alerts.
     `max_running_collectors` guards the process, not a business limit: 64 threads with the usual 8 MB of stack
-    address space reserve half a gigabyte."""
+    address space reserve half a gigabyte. `max_running_collectors_per_tenant` is a sixteenth of it and must be below
+    it, so one tenant can never use up the threads of all."""
     cadence_seconds: int = 24 * HOUR
     missed_tolerance_seconds: int = HOUR
     grace_seconds: int = HOUR
@@ -90,13 +104,17 @@ class ScheduleConfig:
     lease_ttl_seconds: int = 2 * HOUR
     collector_limit_seconds: float = HOUR / 4
     max_running_collectors: int = 64
+    max_running_collectors_per_tenant: int = 4
 
     def __post_init__(self) -> None:
         for name in ("cadence_seconds", "missed_tolerance_seconds", "grace_seconds", "skew_seconds",
-                     "max_age_seconds", "lease_ttl_seconds", "max_running_collectors"):
+                     "max_age_seconds", "lease_ttl_seconds", "max_running_collectors",
+                     "max_running_collectors_per_tenant"):
             _nonneg_int(name, getattr(self, name))
-        if self.cadence_seconds == 0 or self.lease_ttl_seconds == 0 or self.max_running_collectors == 0:
-            raise ReconcileError("cadence, lease and running collectors must be positive")
+        if self.cadence_seconds == 0 or self.lease_ttl_seconds == 0:
+            raise ReconcileError("cadence and lease must be positive")
+        if not 0 < self.max_running_collectors_per_tenant < self.max_running_collectors:
+            raise ReconcileError("running collectors per tenant must be positive and fewer than those of all tenants")
         limit = self.collector_limit_seconds
         if type(limit) not in (int, float) or not 0 < limit < self.lease_ttl_seconds:
             raise ReconcileError("a collector limit must be positive and end before the lease")
@@ -178,7 +196,8 @@ class RunContext:
     state: JournalState  # what the run read; the collector gets no journal, so it cannot append around the checks
 
 
-Collector = Callable[[RunContext], list]  # in a thread of its own; a real one also sets its own network timeouts
+# In a thread of its own; a real one also sets its own network timeouts. Its findings are plain JSON values.
+Collector = Callable[[RunContext], list]
 
 
 def _id_ok(value: object) -> bool:
@@ -251,12 +270,16 @@ class Scheduler:
     def tick(self) -> dict[tuple[str, str, str], str]:
         """Run every due job once, each on its own: one failing, refused or losing its alert never stops another."""
         status, slot_now = {}, self._now()  # the slot every job of this tick runs for, however late it starts
-        slot = self.config.cadence_seconds
+        slot, jobs = self.config.cadence_seconds, {}
         for key in self.due(slot_now):
+            jobs.setdefault(key[0], []).append(key)
+        turns = [(0.0, tenant_id) for tenant_id in jobs]  # a heap: the time a tenant's jobs took in this tick
+        while turns:
             if self._now() // slot > slot_now // slot + 1:  # two slots on, a newer attempt reads as a step back
                 self._alert("tick_overran", {})  # the rest is left to a current tick; `check_missed` covers a loss
                 break
-            tenant_id, account, module = key
+            (used, tenant_id), began = heappop(turns), monotonic()
+            key = _, account, module = jobs[tenant_id].pop(0)
             detail = {"tenant_id": tenant_id, "account": account, "module": module}
             try:
                 status[key] = self._run(key, slot_now)
@@ -270,6 +293,8 @@ class Scheduler:
                 status[key] = FAILED
                 if not self._alert("job_failed", {**detail, "error": type(exc).__name__}):
                     status[key] = FAILED_ALERT_LOST
+            if jobs[tenant_id]:
+                heappush(turns, (used + monotonic() - began, tenant_id))
         return status
 
     def _run(self, key: tuple[str, str, str], slot_now: int) -> str:
@@ -287,15 +312,15 @@ class Scheduler:
             with self._turn:
                 if key in self._running:
                     raise CollectorStuck("an earlier collector of this job is still running")
-                if len(self._running) >= self.config.max_running_collectors:
+                if len(self._running) >= cfg.max_running_collectors:
                     raise CollectorsFull("too many collectors are still running")
+                if sum(k[0] == tenant_id for k in self._running) >= cfg.max_running_collectors_per_tenant:
+                    raise TenantCollectorsFull("too many collectors of this tenant are still running")
             self.ledger.record_attempt(key, slot_now)
             fenced = FencedJournal(self.journal, self.lease, token, tenant_id, account, self._clock)
             state = read_state(fenced, tenant_id, account)
             ctx = RunContext(tenant_id, account, module, now, cfg.grace_seconds, cfg.skew_seconds, state)
             findings = self._collect(key, ctx)
-            if not isinstance(findings, list):
-                raise ReconcileError("collector must return a list of findings")
             lost = []
 
             def alert(kind: str, detail: dict) -> None:  # a lost alert never stops the rest of the job's journal
@@ -312,14 +337,19 @@ class Scheduler:
         finally:
             self.lease.release(tenant_id, account, token)
 
-    def _collect(self, key: tuple[str, str, str], ctx: RunContext) -> object:
-        """The collector's answer or its own exception, or `CollectorTimeout` once the limit is over."""
+    def _collect(self, key: tuple[str, str, str], ctx: RunContext) -> list:
+        """A copy of the collector's answer or its own exception, or `CollectorTimeout` once the limit is over."""
         collect, out = self._collectors[key], []
         until = monotonic() + self.config.collector_limit_seconds
 
         def work() -> None:
             try:
-                good, answer = True, collect(ctx)
+                answer = collect(ctx)
+                if not isinstance(answer, list):
+                    raise ReconcileError("collector must return a list of findings")
+                good, answer = True, json.loads(json.dumps(answer))  # plain values only: reading them cannot hang
+            except KeyboardInterrupt:  # never the operator's: Ctrl-C reaches the main thread, not this one
+                good, answer = False, ReconcileError("the collector raised KeyboardInterrupt")
             except BaseException as exc:  # raised again in the tick, which contains it per job
                 good, answer = False, exc
             with self._turn:

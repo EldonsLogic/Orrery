@@ -1,12 +1,12 @@
 """PLT-038: a collector that hangs, answers late or cannot be started fails its own job and holds up no other."""
-import dataclasses
 import threading
 
 import pytest
 
 from test_scheduler import CFG, DAY, NIGHT_0200, _findings, _setup, rc, sc
 
-LIMIT = 0.5
+LIMIT = 60  # passes on the tests' own clock, see `night`
+PATIENCE = 30  # real seconds until a broken rule fails its test
 HUNG = ("t1", "a", "R-PAY")
 AFTER = [("t1", "a", "R-POS"), ("t1", "b", "R-PAY"), ("t2", "a", "R-PAY")]  # another module, provider and tenant
 
@@ -16,14 +16,25 @@ class Hang:
 
     def __init__(self, results=(rc.MISSING_IN_ENGINE,), error=None):
         self.entered, self.go, self.on, self.calls = threading.Event(), threading.Event(), True, 0
-        self.results, self.error = results, error
+        self.results, self.error, self.turn = results, error, threading.Condition()
+        self.held, self.ahead, self.takes = 0, 0, 0  # threads kept now, seconds the clock is ahead, seconds per call
+
+    def keep(self):
+        with self.turn:
+            self.held += 1
+            self.turn.notify_all()
+        self.entered.set()
+        self.go.wait(2 * PATIENCE)
+        with self.turn:
+            self.held -= 1
 
     def __call__(self, ctx):
         self.calls += 1
         self.daemon = threading.current_thread().daemon
+        with self.turn:  # free only once the tick is waiting
+            self.ahead += self.takes
         if self.on:
-            self.entered.set()
-            self.go.wait(20)
+            self.keep()
         if self.error:
             raise self.error
         base = {"tenant_id": ctx.tenant_id, "account": ctx.account, "fact_type": "capture", "amount_minor": 500,
@@ -34,15 +45,26 @@ class Hang:
 
 
 @pytest.fixture
-def night():
-    made = []
+def night(monkeypatch):
+    """The limit is over once every running collector is kept, and not before: no test waits for it or depends on how
+    fast a thread starts. `patient`: the tick goes on waiting."""
+    made, real = [], sc.monotonic
 
-    def start(hang=None, **cfg):
+    def start(hang=None, patient=False, **cfg):
         s, clock, alerts = _setup(collector_limit_seconds=LIMIT, **cfg)
-        clock.t = NIGHT_0200
-        made.append(hang or Hang())
-        s.enrol(*HUNG, made[-1])
-        return s, clock, alerts, made[-1]
+        clock.t, hang = NIGHT_0200, hang or Hang()
+        made.append(hang)
+        hang.turn, wait = s._turn, s._turn.wait_for
+
+        def wait_for(done, timeout):
+            assert 0 < timeout <= LIMIT
+            assert wait(lambda: done() or not patient and hang.held == len(s._running), PATIENCE)
+            if not done():
+                hang.ahead += timeout
+        monkeypatch.setattr(s._turn, "wait_for", wait_for)
+        monkeypatch.setattr(sc, "monotonic", lambda: real() + hang.ahead)
+        s.enrol(*HUNG, hang)
+        return s, clock, alerts, hang
     yield start
     [h.go.set() for h in made]
 
@@ -52,7 +74,7 @@ def tick(s):
     out = []
     t = threading.Thread(target=lambda: out.append(s.tick()), daemon=True)
     t.start()
-    t.join(8)
+    t.join(PATIENCE)
     assert out, "the tick is still waiting for a collector"
     return out[0]
 
@@ -61,7 +83,7 @@ def returned(s, hang):
     """Let the given-up collector answer, and wait until its thread is done."""
     hang.go.set()
     with s._turn:
-        assert s._turn.wait_for(lambda: not s._running, 8)
+        assert threading.Condition.wait_for(s._turn, lambda: not s._running, PATIENCE)
 
 
 def failed(error, key=HUNG):
@@ -70,6 +92,14 @@ def failed(error, key=HUNG):
 
 def stored(s):
     return repr((s.journal.rows, s.approvals.proposals, s.ledger.rows, s.lease._held))
+
+
+def test_the_limit_is_real_time():
+    s, _, alerts = _setup(collector_limit_seconds=0.2)
+    hang = Hang()
+    s.enrol(*HUNG, hang)
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("CollectorTimeout")]
+    hang.go.set()
 
 
 def test_a_job_over_its_limit_fails_with_an_alert_and_holds_up_no_other(night):
@@ -83,18 +113,17 @@ def test_a_job_over_its_limit_fails_with_an_alert_and_holds_up_no_other(night):
     assert hang.daemon, "it does not hold up the end of the process"
 
 
-def test_a_second_tick_runs_the_jobs_behind_a_hung_one_at_once(night):
-    s, _, _, hang = night()
-    s.config = dataclasses.replace(s.config, collector_limit_seconds=60)
+def test_a_second_tick_runs_the_jobs_behind_a_hung_one(night):
+    s, _, _, hang = night(patient=True)
     good, calls = _findings([rc.MATCHED])
     for key in AFTER:
         s.enrol(*key, good)
     first = threading.Thread(target=s.tick, daemon=True)
     first.start()
-    assert hang.entered.wait(8)
+    assert hang.entered.wait(PATIENCE)
     assert tick(s) == {AFTER[0]: "overlap_refused", AFTER[1]: "ok", AFTER[2]: "ok"}
     hang.go.set()
-    first.join(8)
+    first.join(PATIENCE)
     assert len(calls) == 3 and all(s.ledger.last_success(k) == NIGHT_0200 for k in (HUNG, *AFTER))
 
 
@@ -126,10 +155,18 @@ def test_a_late_answer_changes_nothing(error, night):
     assert tick(s) == {HUNG: "ok"} and s.journal.verify("t1", "a") == 1 and len(s.approvals.proposals) == 1
 
 
+def test_a_collector_that_raises_keyboard_interrupt_fails_its_own_job_only(night):
+    s, _, alerts, hang = night(Hang(error=KeyboardInterrupt()))
+    hang.on = False
+    s.enrol(*AFTER[2], _findings([])[0])
+    assert tick(s) == {HUNG: "failed", AFTER[2]: "ok"} and alerts == [failed("ReconcileError")]
+
+
 def test_a_collector_that_never_returns_keeps_one_thread(night):
     s, clock, alerts, hang = night()
     tick(s)
-    s.config = dataclasses.replace(s.config, collector_limit_seconds=60)  # from here on, any wait fails the test
+    clock.t += 300
+    assert tick(s) == {} and len(alerts) == 1, "no more is said in the night it hung"
     for n in (1, 2, 3):
         clock.t = NIGHT_0200 + n * DAY
         assert tick(s) == {HUNG: "failed"}
@@ -142,7 +179,7 @@ def test_a_collector_that_never_returns_keeps_one_thread(night):
 
 
 def test_threads_have_an_overall_limit_when_every_collector_hangs(night):
-    s, clock, alerts, hang = night(max_running_collectors=2)
+    s, clock, alerts, hang = night(max_running_collectors=2, max_running_collectors_per_tenant=1)
     rest = [("t2", "a", "R-PAY"), ("t3", "a", "R-PAY"), ("t4", "a", "R-PAY")]
     for key in rest:
         s.enrol(*key, hang)
@@ -155,16 +192,65 @@ def test_threads_have_an_overall_limit_when_every_collector_hangs(night):
     assert tick(s) == {k: "ok" for k in rest[1:]}, "the refused jobs run in the same night"
 
 
-def test_an_answer_past_the_limit_is_late_even_when_the_tick_sees_it_first(night, monkeypatch):
-    s, _, alerts, hang = night()
-    hang.on, real, ahead = False, sc.monotonic, [0]
-    monkeypatch.setattr(sc, "monotonic", lambda: real() + ahead[0])
+def test_a_tenant_at_its_own_limit_is_refused_and_another_still_runs(night):
+    s, clock, alerts, hang = night()
+    bad, good = [HUNG, *(("t1", f"b{n}", "R-PAY") for n in range(5))], AFTER[2]
+    for key in bad[1:]:
+        s.enrol(*key, hang)
+    s.enrol(*good, _findings([rc.MATCHED])[0])
+    full = [failed("TenantCollectorsFull", k) for k in bad[4:]]
+    for first in ("CollectorTimeout", "CollectorStuck"):
+        assert tick(s) == {**dict.fromkeys(bad, "failed"), good: "ok"}
+        assert alerts == [failed(first, k) for k in bad[:4]] + full
+        assert hang.calls == len(s._running) == CFG.max_running_collectors_per_tenant == 4
+        clock.t += DAY
+        alerts.clear()
+    returned(s, hang)
+    hang.on = False
+    assert set(tick(s).values()) == {"ok"}
 
-    def slow(ctx):
-        with s._turn:  # free only once the tick is waiting
-            ahead[0] = LIMIT + 1
-        return hang(ctx)
-    s._collectors[HUNG] = slow
+
+@pytest.mark.parametrize("on, takes", [(True, 0), (False, LIMIT - 1)])  # never returns, or answers just in time
+def test_one_tenant_holds_up_another_by_one_limit_at_most(on, takes, night):
+    s, _, _, hang = night()
+    hang.on, hang.takes, began, waited = on, takes, sc.monotonic(), []
+    for n in range(5):
+        s.enrol("t1", f"b{n}", "R-PAY", hang)
+    for module in ("R-MAP", "R-PAY", "R-POS"):
+        s.enrol("t2", "a", module, lambda ctx: waited.append(sc.monotonic() - began) or [])
+    tick(s)
+    assert len(waited) == 3 and LIMIT - 1 <= max(waited) < LIMIT + PATIENCE
+
+
+@pytest.mark.parametrize("where", ["list", "finding"])
+def test_an_answer_that_hangs_while_it_is_read_is_over_the_limit(where, night):
+    s, _, alerts, hang = night()
+
+    class Pages(list):
+        def __iter__(self):
+            return hang.keep() or iter(())
+
+    class Lazy(dict):
+        def items(self):
+            return hang.keep() or ()
+    s._collectors[HUNG] = lambda ctx: Pages([{}]) if where == "list" else [Lazy(key="k")]
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("CollectorTimeout")]
+
+
+def test_an_answer_changed_after_it_was_given_is_not_used(night, monkeypatch):
+    s, _, _, _ = night()
+    kept, verify = [{"tenant_id": "t1", "account": "a", "key": "k", "result": rc.MATCHED}], s.journal.verify
+
+    def change(*chain):
+        kept[0]["result"] = rc.MISMATCH
+        return verify(*chain)
+    s._collectors[HUNG] = lambda ctx: monkeypatch.setattr(s.journal, "verify", change) or kept
+    assert tick(s) == {HUNG: "ok"} and [e["result"] for e in s.journal.entries("t1", "a")] == [rc.MATCHED]
+
+
+def test_an_answer_past_the_limit_is_late_even_when_the_tick_sees_it_first(night):
+    s, _, alerts, hang = night()
+    hang.on, hang.takes = False, LIMIT + 1
     assert tick(s) == {HUNG: "failed"} and alerts == [failed("CollectorTimeout")]
     assert s.journal.verify("t1", "a") == 0 and s.approvals.proposals == {}
 
@@ -198,7 +284,7 @@ def test_an_operator_stop_frees_the_chain_and_starts_no_second_thread(where, nig
         m.setattr(*((sc.threading, "Thread", Stopped) if where == "start" else (s._turn, "wait_for", stop)))
         with pytest.raises(KeyboardInterrupt):
             s.tick()
-    assert s.lease._held == {} and hang.entered.wait(8)
+    assert s.lease._held == {} and hang.entered.wait(PATIENCE)
     clock.t += DAY
     assert tick(s) == {HUNG: "failed"} and alerts == [failed("CollectorStuck")] and hang.calls == 1
 
@@ -230,6 +316,14 @@ def test_limits_must_be_positive_and_end_before_the_lease():
     for bad in [0, -1, True, "5", None, float("nan"), float("inf"), CFG.lease_ttl_seconds]:
         with pytest.raises(rc.ReconcileError):
             sc.ScheduleConfig(collector_limit_seconds=bad)
-    for bad in [0, -1, True, 1.5, None]:
+    for name, more in [("max_running_collectors", 99.0), ("max_running_collectors_per_tenant", 1.5)]:
+        for bad in [0, -1, True, more, None]:
+            with pytest.raises(rc.ReconcileError):
+                sc.ScheduleConfig(**{name: bad})
+
+
+def test_one_tenant_can_never_use_all_the_threads():
+    sc.ScheduleConfig(max_running_collectors=5, max_running_collectors_per_tenant=4)
+    for each in (5, 6):
         with pytest.raises(rc.ReconcileError):
-            sc.ScheduleConfig(max_running_collectors=bad)
+            sc.ScheduleConfig(max_running_collectors=5, max_running_collectors_per_tenant=each)

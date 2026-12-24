@@ -110,7 +110,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
     rows = {i: [] for i, e in entities.items() if e["kind"] != "child"}
     flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
              for w in plan["workflows"]}
-    arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery"} if stock else {}
+    arrives = {m["order"]: m["date"] for m, counts in stock.moves if m["kind"] == "delivery" and counts} if stock else {}   # a draft moved nothing yet
     beside = month.get("records") or {}   # what enters no books: price lists, quotes, a credit note, a stock transfer
     lists = _names(beside.get("price_list", []), "price lists")
     rates = {p["id"]: {r["item"]: r["rate"] for r in p["lines"]} for p in beside.get("price_list", []) if p.get("is_default")}

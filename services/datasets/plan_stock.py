@@ -11,6 +11,7 @@ ORDERED_ON = ("2026-10-01", "2026-10-08", "2026-10-15")   # each before its supp
 QUOTES = (("QT-0001", "SO-0003", "2026-10-05", "2026-10-19"), ("QT-0002", "SO-0005", "2026-10-07", "2026-10-21"))   # its order, day, valid until
 TRANSFER = ("ST-0001", "2026-10-28", "ITEM-003", "10")
 MANY = 10   # a plan with more branches gets the default price list only: its answer is large already
+STEPS = (100, 50, 10, 5)   # of a reorder level
 FULL = 2   # so many warehouses open with every item; a later one only with the items its documents name
 
 
@@ -54,15 +55,25 @@ def _quantities(document: dict) -> list:
     return [{"item": line["item"], "quantity": line["quantity"]} for line in document["lines"]]
 
 
+def _round_above(left: int, room: int) -> int:
+    """The round number just above `left`, by the largest step that fits its size and stays below `left + room`. Without one, `left`."""
+    for step in STEPS:
+        level = (left // step + 1) * step
+        if (left >= 10 * step or step == STEPS[-1]) and level < left + room:
+            return level
+    return left
+
+
 def reorder_levels(month, limits: list, documents: dict, stock: dict) -> None:
     """A company orders an item when it is down to its reorder level. So the items of a purchase order that waits for a person get as their
-    level what is left of them while it waits: the opening stock, less the sales orders and plus the purchase orders nobody has to decide on.
-    An item of which more is promised than that is low at any level and keeps its own, as every other item does."""
+    level the round number just above what is left of them while it waits: the opening stock, less the sales orders and plus the purchase
+    orders nobody has to decide on. It stays below what is left once such an order is approved, also with every sales order, so that the item
+    is low until then and not after. An item of which more is promised than that is low at any level and keeps its own, as the others do."""
     def waits(kind: str, order: dict) -> bool:
         total = month.total(order["lines"])
         return "discount_percent" in order or any(total > limit or op == "gte" and total == limit for of, op, limit in limits if of == kind)
 
-    left, wanted = Counter(), set()
+    left, brings, takes = Counter(), {}, Counter()   # brings: the least that one order that waits brings; takes: all sales orders that wait
     for row in stock["opening"]:
         left[row["item"]] += int(row["quantity"])
     for kind, sign in (("sales_order", -1), ("purchase_order", 1)):
@@ -70,11 +81,19 @@ def reorder_levels(month, limits: list, documents: dict, stock: dict) -> None:
             if not waits(kind, order):
                 for line in order["lines"]:
                     left[line["item"]] += sign * int(line["quantity"])
-            elif kind == "purchase_order":
-                wanted.update(line["item"] for line in order["lines"])
+                continue
+            pieces = Counter()
+            for line in order["lines"]:
+                pieces[line["item"]] += int(line["quantity"])
+            if kind == "sales_order":
+                takes += pieces
+            else:
+                brings.update({i: min(n, brings.get(i, n)) for i, n in pieces.items()})
     for item in month.items:
-        if item["id"] in wanted and "reorder_level" in item and left[item["id"]] >= 0:
-            item["reorder_level"] = str(left[item["id"]])
+        ident = item["id"]
+        if ident in brings and "reorder_level" in item and left[ident] >= 0:
+            room = brings[ident] - takes[ident]   # none where the sales orders that wait take more than the order brings: they do not count then
+            item["reorder_level"] = str(_round_above(left[ident], room if room > 0 else brings[ident]))
 
 
 def order_bills(month, bills: list, orders: list) -> None:

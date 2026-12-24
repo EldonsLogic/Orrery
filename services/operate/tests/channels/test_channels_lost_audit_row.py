@@ -152,7 +152,7 @@ def test_spend_record_failed_row_is_retried_then_alerted():
 def test_alert_and_log_carry_no_address_or_text(caplog):
     sink = FlakySink(99, {"sent"})
     r = Rig(audit=sink)
-    r.opt_in("push", address="secret-device-token-xyz")
+    r.opt_in("push", address="https://push.example.test/send/secret-device-token-xyz")
     with caplog.at_level(logging.CRITICAL, logger="seshna.channels"):
         r.svc.notify(note())
     text = r.push.sent[0].text

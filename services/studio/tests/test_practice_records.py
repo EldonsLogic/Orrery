@@ -299,9 +299,10 @@ def test_a_plan_without_one_type_of_record_works_or_is_refused_plainly(gone):
     bp = without(plan(branches=2), gone)
     practice.check_plan(bp)
     month = sample_month(bp)
-    if gone == "sales_invoice":   # a practice month is about its sales invoices
-        with pytest.raises(PracticeError, match="PRACTICE-MONTH"):
-            company_records(bp, month)
+    if gone in ("sales_invoice", "customer", "supplier", "item"):   # a practice month is about its sales invoices, and an invoice needs the others
+        for read in (company_records, lambda *a: figures_mod.figures(*a, approved_digest=digest_of(bp)), lambda *a: release(*a, [])):
+            with pytest.raises(PracticeError, match="PRACTICE-MONTH"):
+                read(bp, month)
         return
     for released in ([], [h["id"] for h in release(bp, month, [])["held"]]):
         rows = company_records(bp, month, released)["rows"]

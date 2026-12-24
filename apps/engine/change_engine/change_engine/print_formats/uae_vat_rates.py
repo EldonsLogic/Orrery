@@ -11,7 +11,11 @@ the file records for a date, and the callers only compare the posted rate with i
   number (rates are text such as ``"0.05"``), or two rates valid on one date refuse the whole file.
 * A rate is usable only when the file is ``reviewed`` with both the accountant's and the lawyer's
   sign-off (ADR-0031 condition 3, RULES 33) and its evidence is ``VERIFIED-OFFICIAL``. There is no
-  dev or test exemption: a draft file gives no rate anywhere.
+  dev or test exemption: a draft file gives no rate anywhere. A reviewed file also needs its
+  treatment marked ``reviewed``, and no sign-off or ``accessed`` date after today.
+* The file's version and SHA-256 are pinned below (``PINNED_FILES``). A file whose bytes or version
+  differ from the pin gives no rate, so a sign-off (which changes the file) must change the pin in
+  the same reviewed PR. The pin does not make a draft usable.
 
 Standard library only: the engine app is installed without the rest of the repository, and this
 module must not import the router or the facts module (both import it).
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +34,9 @@ from typing import Any, Iterable
 
 # The closed list: the pack's reference, per country, and the only file it may name.
 ALLOWED_FILES = {"AE": "apps/engine/compliance/uae/vat_treatments.json"}
+# The pin: the version and the SHA-256 of the exact bytes of the file the reviewers saw. Changing the
+# file without changing this line in the same PR gives no rate. A hash, not a rate or a date.
+PINNED_FILES = {"AE": ("0.1.0", "db08742678cb11a3682d89967ce7b1c0e52dd594c99583a48548264f68a35d22")}
 UNAVAILABLE = "uae_standard_rate_unavailable"
 NOT_IN_FORCE = "uae_standard_rate_not_in_force"
 _COMPONENTS_ROOT_VAR = "PLATFORM_COMPONENTS_ROOT"  # as in the router and change_engine.compliance
@@ -49,6 +57,11 @@ _SOURCE_KEYS = frozenset({"title", "rate_article", "start_article", "url", "sha2
 
 class VatFileRefused(ValueError):
     """The file or the reference cannot be used; the message names the field, never a value."""
+
+
+def _today() -> date:
+    """The one clock of this module; tests replace it so they do not depend on the calendar."""
+    return date.today()
 
 
 def _no_number(text: str) -> Any:
@@ -86,17 +99,25 @@ def _day(value: Any, where: str) -> date:
         raise VatFileRefused(f"{where}: not a date") from exc
 
 
-def _signoff(value: Any, where: str) -> bool:
+def _not_after(value: Any, today: date, where: str) -> date:
+    """A sign-off or access date: a real day, and not after today."""
+    day = _day(value, where)
+    if day > today:
+        raise VatFileRefused(f"{where}: after today")
+    return day
+
+
+def _signoff(value: Any, where: str, today: date) -> bool:
     if value is None:
         return False
     signoff = _object(value, _SIGNOFF_KEYS, where)
     _text(signoff["name"], f"{where}.name")
     _text(signoff["ref"], f"{where}.ref")
-    _day(signoff["date"], f"{where}.date")
+    _not_after(signoff["date"], today, f"{where}.date")
     return True
 
 
-def _periods(rates: Any, where: str) -> list[tuple[date, date | None, Decimal, bool]]:
+def _periods(rates: Any, where: str, today: date) -> list[tuple[date, date | None, Decimal, bool]]:
     if not isinstance(rates, list) or not rates:
         raise VatFileRefused(f"{where}: no rates")
     periods = []
@@ -119,7 +140,7 @@ def _periods(rates: Any, where: str) -> list[tuple[date, date | None, Decimal, b
             raise VatFileRefused(f"{at}.source.url: not an https address")
         if not isinstance(source["sha256"], str) or not _SHA256_RE.fullmatch(source["sha256"]):
             raise VatFileRefused(f"{at}.source.sha256: not a SHA-256")
-        _day(source["accessed"], f"{at}.source.accessed")
+        _not_after(source["accessed"], today, f"{at}.source.accessed")
         periods.append((start, end, Decimal(rate), entry["evidence"] == "VERIFIED-OFFICIAL"))
     ordered = sorted(periods, key=lambda p: p[0])
     for (_, end, _, _), (start, _, _, _) in zip(ordered, ordered[1:]):
@@ -128,9 +149,12 @@ def _periods(rates: Any, where: str) -> list[tuple[date, date | None, Decimal, b
     return ordered
 
 
-def parse_vat_file(text: str, country: str) -> dict[str, Any]:
-    """The checked content: ``reviewed`` and the standard treatment's periods. Raises
-    ``VatFileRefused`` on anything this module does not know."""
+def parse_vat_file(text: str, country: str, today: date | None = None) -> dict[str, Any]:
+    """The checked content: ``version``, ``reviewed`` and the standard treatment's periods. Raises
+    ``VatFileRefused`` on anything this module does not know. ``today`` defaults to the clock."""
+    today = _today() if today is None else today
+    if type(today) is not date:
+        raise VatFileRefused("today: not a date")
     try:
         doc = json.loads(text, object_pairs_hook=_unique, parse_float=_no_number,
                          parse_int=_no_number, parse_constant=_no_number)
@@ -146,7 +170,7 @@ def parse_vat_file(text: str, country: str) -> dict[str, Any]:
     if not isinstance(doc["version"], str) or not _SEMVER_RE.fullmatch(doc["version"]):
         raise VatFileRefused("version: not a semantic version")
     signoffs = _object(doc["signoffs"], frozenset({"accountant", "lawyer"}), "signoffs")
-    signed = [_signoff(signoffs[who], f"signoffs.{who}") for who in ("accountant", "lawyer")]
+    signed = [_signoff(signoffs[who], f"signoffs.{who}", today) for who in ("accountant", "lawyer")]
     reviewed = doc["status"] == "reviewed"
     if reviewed and not (all(signed) and doc["review"] == "reviewed"):
         raise VatFileRefused("status: reviewed without both sign-offs")
@@ -162,10 +186,13 @@ def parse_vat_file(text: str, country: str) -> dict[str, Any]:
         _text(label["en"], f"{at}.label.en")
         if treatment["review"] not in _REVIEW:
             raise VatFileRefused(f"{at}.review: unknown value")
+        if reviewed and treatment["review"] != "reviewed":
+            raise VatFileRefused(f"{at}.review: the file is reviewed, the treatment is not")
         if treatment["invoice_category"] != category:
             raise VatFileRefused(f"{at}.invoice_category: not {category}")
-        found[name] = _periods(treatment["rates"], f"{at}.rates")
-    return {"reviewed": reviewed, "standard": found["domestic_sale_standard"]}
+        found[name] = _periods(treatment["rates"], f"{at}.rates", today)
+    return {"version": doc["version"], "reviewed": reviewed,
+            "standard": found["domestic_sale_standard"]}
 
 
 def search_roots() -> list[Path]:
@@ -176,10 +203,12 @@ def search_roots() -> list[Path]:
     return ([env_path, env_path.parent] if env_path else []) + list(Path(__file__).resolve().parents)
 
 
-def read_vat_file(ref: Any, country: str, roots: Iterable[Path]) -> dict[str, Any]:
-    """Follow the pack's reference to the allowed file and parse it. Raises ``VatFileRefused``."""
-    allowed = ALLOWED_FILES.get(country)
-    if allowed is None or not isinstance(ref, str) or ref != allowed:
+def read_vat_file(ref: Any, country: str, roots: Iterable[Path],
+                  today: date | None = None) -> dict[str, Any]:
+    """Follow the pack's reference to the allowed file, compare it with its pin and parse it.
+    Raises ``VatFileRefused``."""
+    allowed, pin = ALLOWED_FILES.get(country), PINNED_FILES.get(country)
+    if allowed is None or pin is None or not isinstance(ref, str) or ref != allowed:
         raise VatFileRefused("tax.taxCodesRef: not the allowed file for this country")
     for root in roots:
         path = root / allowed
@@ -189,10 +218,15 @@ def read_vat_file(ref: Any, country: str, roots: Iterable[Path]) -> dict[str, An
             data = path.read_bytes()
             if len(data) > _MAX_BYTES:
                 raise VatFileRefused("the file is too large")
+            if hashlib.sha256(data).hexdigest() != pin[1]:
+                raise VatFileRefused("the file is not the pinned file")
             try:
-                return parse_vat_file(data.decode("utf-8"), country)
+                content = parse_vat_file(data.decode("utf-8"), country, today)
             except UnicodeDecodeError as exc:
                 raise VatFileRefused("not UTF-8") from exc
+            if content["version"] != pin[0]:
+                raise VatFileRefused("version: not the pinned version")
+            return content
     raise VatFileRefused("the file is not installed")
 
 
@@ -200,7 +234,10 @@ def standard_rate(ref: Any, supply: date, country: str = "AE",
                   roots: Iterable[Path] | None = None) -> tuple[Decimal | None, str | None]:
     """``(rate, None)`` with the usable standard rate valid on the date of supply, otherwise
     ``(None, code)``: ``UNAVAILABLE`` when the file is missing, unreadable, draft or its rate is not
-    verified, ``NOT_IN_FORCE`` when no rate is recorded for that date."""
+    verified, ``NOT_IN_FORCE`` when no rate is recorded for that date. A date of supply that is not a
+    ``date`` (a ``datetime``, a text) gives ``UNAVAILABLE``."""
+    if type(supply) is not date:
+        return None, UNAVAILABLE
     try:
         content = read_vat_file(ref, country, search_roots() if roots is None else roots)
     except (VatFileRefused, OSError):
@@ -213,5 +250,5 @@ def standard_rate(ref: Any, supply: date, country: str = "AE",
     return None, NOT_IN_FORCE
 
 
-__all__ = ["ALLOWED_FILES", "NOT_IN_FORCE", "UNAVAILABLE", "VatFileRefused", "parse_vat_file",
+__all__ = ["ALLOWED_FILES", "NOT_IN_FORCE", "PINNED_FILES", "UNAVAILABLE", "VatFileRefused", "parse_vat_file",
            "read_vat_file", "search_roots", "standard_rate"]

@@ -35,3 +35,18 @@ Unknown.
 - Slice 3b: the print and posting compare the posted rate with the file's rate.
 - Ship the file to the engine (an infra mount or the package).
 - Accountant and lawyer sign-off.
+
+## Fix round 1
+Builder Claude Opus 5.5 (coordinator 252) worked through review round 1 of PR #975 (reviewer Claude Sonnet 5.5). Each fix has a test that fails without it.
+- **Medium, half-signed file.** A file marked `reviewed` with its treatment still `unreviewed` is refused. The test helper now signs the treatment too, and one test keeps a copy half-signed.
+- **Medium, free-text sign-offs.**
+  - A sign-off date or an `accessed` date after today is refused. Today comes from one replaceable clock, `_today()`, or is passed in.
+  - The file's version and SHA-256 are pinned in `uae_vat_rates.py` (`PINNED_FILES`), and a file that differs from the pin gives no rate.
+  - The pin sits in the reader because it is the smallest place: signing changes the file's bytes, so the same PR must change the pin, in front of the same reviewers. It needs no pack schema change.
+  - The draft still gives no rate.
+- **Low, the label.** The file's rate is now `UNVERIFIED`, because the English text calls itself not an official translation and the Arabic was not read. The reader refuses that label.
+- **Low, the date of supply.** A `datetime`, a text or any other value that is not a `date` gives `uae_standard_rate_unavailable`, not a `TypeError`.
+- **Low, `blockedBy`.** `evidence.json` now names two conditions, both from the partner's answers of 2026-12-24:
+  - the VAT row: the accountant names the VAT account and the code reads the VAT from it (not built yet);
+  - release: the file is on the engine and reviewed.
+- Tests: `test_cmp_046_vat_rate_file.py` (22 tests) and `test_pack_sa_ae.py` (23 tests) pass. Eight deliberate breaks of the new rules were each caught by a named test (listed in the PR text).

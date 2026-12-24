@@ -12,7 +12,7 @@ Purpose: user-facing web code.
 
 Design tokens: [docs/brand/tokens](../docs/brand/tokens/tokens.json). Theming and tenant branding: [theming](../docs/architecture/theming.md).
 
-## Run locally (Node 20, pnpm via corepack)
+## Run locally (Node 20.19 or later, pnpm via corepack)
 ```
 corepack enable
 pnpm -C web install --frozen-lockfile

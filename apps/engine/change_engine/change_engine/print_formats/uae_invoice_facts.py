@@ -13,7 +13,9 @@ answers code suggested. This module:
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
-  catalogue's words.
+  catalogue's words. Once the UAE VAT file is reviewed, a taxed line whose rate on the company's
+  VAT account is not the file's standard rate on the date of supply is refused too, and so is a
+  taxed invoice while the VAT account file is not reviewed (``rate_refusals``, ADR-0142 point 3).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -22,10 +24,13 @@ document. Nothing here computes an amount (ADR-0031). The page reads the stored 
 from __future__ import annotations
 
 from datetime import date
+import re
 from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
+from .uae_vat_account import item_tax_map, line_rates
+from .uae_vat_rates import standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
 BUYER_REGISTERED_FIELD = "custom_uae_buyer_vat_registered"
@@ -362,12 +367,61 @@ def missing_special_cases(doc: Any) -> list[str]:
     return [field for field in FLAG_FIELDS.values() if not _answer(doc, field)]
 
 
+def unreadable_line_rates(doc: Any) -> bool:
+    """True when a line without its own ``vat_rate`` has an ``item_tax_rate`` that cannot be read:
+    text that is not one JSON object, a repeated key (``{"A": 15, "A": 5}``), or a value that is not
+    a finite number, also after the adapter's divide by 100 (``"1e999999999"``). The shared adapter
+    would fall back to the document's rate or take the last value; the UAE checks refuse instead.
+    Blank and ``{}`` are left alone, as there. Different rates under different accounts are read:
+    only the VAT account's key counts (``uae_vat_account``)."""
+    for item in _get_attr_or_key(doc, "items") or []:
+        if _get_attr_or_key(item, "vat_rate") not in (None, ""):
+            continue  # the shared adapter reads the line's own rate first
+        try:
+            item_tax_map(_get_attr_or_key(item, "item_tax_rate"))
+        except (ValueError, TypeError, ArithmeticError, RecursionError):
+            return True
+    return False
+
+
+def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
+    """Codes when the reviewed UAE VAT file gives a standard rate for the date of supply and the
+    invoice does not carry it on the company's VAT account; otherwise empty. Each line's rate is
+    read from the account the accountant named (``uae_vat_account``); nothing is computed or
+    corrected (ADR-0031). Without a usable rate posting is not refused here (the partner's answer
+    Q = A, 2026-12-24): the print refuses such an invoice. With a usable rate, an invoice that
+    carries a VAT rate is refused when the account file is not signed (out of the order of the
+    partner's answer R = A, fail closed), when the company's books lack the account, no row is on
+    it, or two are. Only the account, the number of VAT rows and the line rates are checked here;
+    the line treatments, the VAT row's amount against the total tax and the lines against that
+    total are checked at print only."""
+    from .uae_invoice_routing import _load_ae_pack  # the router imports this module
+
+    supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
+    if supplied is None:
+        return []
+    try:
+        ref = _load_ae_pack()["tax"].get("taxCodesRef")
+    except (OSError, ValueError, KeyError, TypeError, re.error):
+        return []
+    standard, _ = standard_rate(ref, supplied)
+    if standard is None:
+        return []
+    if unreadable_line_rates(doc):
+        return ["uae_vat_rate_not_standard"]
+    rates, code, _ = line_rates(doc, fm)
+    if code:
+        return [code]
+    return ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
+
+
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
     """``before_submit`` hook: refuse posting with every reason. Nothing is filled here."""
     fm = frappe_module or _frappe()
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
+    codes += rate_refusals(doc, fm)
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -385,4 +439,4 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
-           "print_blockers", "registered_default"]
+           "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

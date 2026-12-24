@@ -66,11 +66,14 @@ def test_the_sample_company_of_the_emirates():
     month = sample_month(bp)
     first, last = figures(bp, month), figures(bp, month, held(bp, month))
     assert first["home"]["cash"] == {"value": {"amount": "123000.00", "currency": "AED"}, "bank": {"amount": "120000.00", "currency": "AED"},
-                                     "cash": {"amount": "3000.00", "currency": "AED"}, "waiting": {"in": {"amount": "6722.02", "currency": "AED"}},
+                                     "cash": {"amount": "3000.00", "currency": "AED"}, "waiting": {"in": {"amount": "6722.02", "currency": "AED"}, "out": {"amount": "2988.09", "currency": "AED"}},
                                      "madeUp": True}
-    assert last["home"]["cash"]["value"]["amount"] == "129722.02" and "waiting" not in last["home"]["cash"]
+    assert last["home"]["cash"]["value"]["amount"] == "126733.93" and "waiting" not in last["home"]["cash"]
     assert moves(last)[1] == {"day": "2026-10-16", "what": "payment_in", "document": "PAY-0001", "party": "CUST-002", "in": "1606.00", "out": None,
                               "balance": "124606.00"}
+    assert moves(last)[-1] == {"day": "2026-10-21", "what": "payment_out", "document": "PAY-0003", "party": "SUP-001", "in": None, "out": "2988.09",
+                               "balance": "126733.93"}
+    assert first["waiting"] == 16 and last["waiting"] == 0
     assert last["names"]["opening_balance"] == {"en": "Opening balance (made up)", "ar": "الرصيد الافتتاحي (افتراضي)"}
 
 
@@ -112,6 +115,7 @@ def test_nothing_else_changes(country, currency, vat):
     (lambda m: m["documents"]["payment"][0].update(method="barter"), "payment PAY-0001 method"),
     (lambda m: m["documents"]["payment"][0].pop("method"), "payment PAY-0001 method"),
     (lambda m: m["bank"]["opening"].pop(), "opening balance"),
+    (lambda m: m["bank"]["opening"][0].update(amount="5.00"), "balance below zero"),
     (lambda m: m["bank"]["opening"].append(m["bank"]["opening"][0]), "opening balance"),
     (lambda m: m["bank"]["opening"][0].update(amount="-5.00"), "opening balance")])
 def test_money_that_cannot_be_is_refused_not_dropped(change, where):
@@ -119,5 +123,5 @@ def test_money_that_cannot_be_is_refused_not_dropped(change, where):
     month = sample_month(bp)
     change(month)
     with pytest.raises(PracticeError) as stopped:
-        figures(bp, month)
+        figures(bp, month, ["BILL-0001", "PAY-0003"])
     assert (stopped.value.code, stopped.value.where) == ("PRACTICE-MONTH", "month: " + where)

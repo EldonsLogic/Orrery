@@ -144,7 +144,7 @@ def test_amounts_are_exact_text_and_references_resolve(country, registered):
     start, end = month["period"]
     for kind, doc in every_document(month):
         assert start <= doc["date"] <= end
-        assert doc["party"] in (suppliers if kind.startswith("purchase") else customers)
+        assert doc["party"] in (suppliers if kind.startswith("purchase") or doc.get("payment_type") == "pay" else customers)
         assert doc.get("due_date", doc["date"]) >= doc["date"]
         if kind == "payment":
             assert doc["lines"] == [] and isinstance(doc["amount"], str) and Decimal(doc["amount"]) > 0
@@ -168,11 +168,12 @@ def test_bills_are_at_cost_and_orders_at_selling_price():
 @pytest.mark.parametrize("country,registered", REGISTERED)
 def test_payments_match_their_invoice(country, registered):
     month = sample_month(plan(country, registered))
-    invoices = {i["id"]: i for i in month["documents"]["sales_invoice"]}
+    invoices = {i["id"]: i for kind in ("sales_invoice", "purchase_invoice") for i in month["documents"][kind]}
     rate = month["tax"]["rate"]
     paid = []
     for payment in month["documents"]["payment"]:
         invoice = invoices[payment["against"]]
+        assert payment["payment_type"] == ("pay" if payment["against"].startswith("BILL") else "receive")
         assert payment["party"] == invoice["party"] and payment["date"] >= invoice["date"]
         amount = Decimal(payment["amount"])
         if amount == total(invoice, rate):
@@ -181,7 +182,7 @@ def test_payments_match_their_invoice(country, registered):
         else:
             assert 0 < amount < total(invoice, rate)
             paid.append("part")
-    assert sorted(paid) == ["full", "part"]
+    assert sorted(paid) == ["full", "full", "part"]   # two from customers, one to a supplier
 
 
 def test_prices_that_include_vat_are_not_taxed_twice():

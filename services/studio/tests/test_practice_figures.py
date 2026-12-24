@@ -64,16 +64,17 @@ def totals(month, kind) -> dict:
 def expected(month, waiting: set) -> dict:
     sales, bills = totals(month, "sales_invoice"), totals(month, "purchase_invoice")
     entered = {i: t for i, t in sales.items() if i not in waiting}
-    paid = sum((Decimal(p["amount"]) for p in month["documents"]["payment"]
-                if p["id"] not in waiting and p["against"] in entered), Decimal(0))
+
+    def paid(invoices):
+        return sum((Decimal(p["amount"]) for p in month["documents"]["payment"] if p["id"] not in waiting and p["against"] in invoices), Decimal(0))
     return {"sales": sum((n for n, _ in entered.values()), Decimal(0)),
             "sales_waiting": sum((n for i, (n, _) in sales.items() if i in waiting), Decimal(0)),
             "sales_all": sum(n for n, _ in sales.values()),
             "output_vat": sum((v for _, v in entered.values()), Decimal(0)),
-            "receivables": sum((n + v for n, v in entered.values()), Decimal(0)) - paid,
+            "receivables": sum((n + v for n, v in entered.values()), Decimal(0)) - paid(entered),
             "purchases": sum((n for i, (n, _) in bills.items() if i not in waiting), Decimal(0)),
             "purchases_all": sum(n for n, _ in bills.values()),
-            "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0))}
+            "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0)) - paid(bills)}
 
 
 def figures(plan, month, released=()):

@@ -12,7 +12,7 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from .loader import load_market
 from .money import compute_totals, d, s
 from .names import MARKETS
-from .plan_bank import sample_bank
+from .plan_bank import PAID_ON, sample_bank, supplier_payment
 from .plan_stock import sample_stock
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -264,6 +264,9 @@ def sample_month(blueprint: dict) -> dict:
                          "against": p["sales_invoice"], "amount": s(total * share), "payment_type": "receive",
                          "method": p["method"] if code == "SA" or p["method"] != "mada" else "cheque",
                          "bank_reference": p["bank_reference"]})
+    if "purchase_invoice" in month.entities:
+        payments.append(supplier_payment(f"PAY-{len(payments) + 1:04d}", bills[0], s(month.total(bills[0]["lines"])),
+                                         _workday(PAID_ON, month.weekend), f"SYN-{code}-{len(payments) + 1:04d}"))
 
     purchases = []
     _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)

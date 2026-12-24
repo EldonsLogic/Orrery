@@ -11,7 +11,7 @@ The practice company of the online judge demo counts its stock and knows its ban
 ## Files touched
 - services/datasets/plan_stock.py, plan_month.py (one call): made-up opening stock for the plan's own warehouses, and the deliveries and receipts of the month's invoices, as `month["stock"]`; the documents stay as they were
 - services/studio/practice/stock.py: opening less delivered plus received, with the rule for when goods count read off the plan's tool list
-- services/datasets/plan_bank.py, plan_month.py (one call): a made-up opening balance for the bank and the cash box, as `month["bank"]`
+- services/datasets/plan_bank.py, plan_month.py (one call): a made-up opening balance for the bank and the cash box, as `month["bank"]`; and, in a commit of its own, one made-up payment to a supplier, so 16 items wait instead of 15
 - services/studio/practice/bank.py: opening balance plus and less the payments a person approved; the amount for Home and Accounting and the table of every payment
 - services/studio/practice/figures.py: the report "Stock on hand by warehouse", three figures for Inventory, and beside the read contract `reports.tables`, `reports.without` and `names`
 - services/studio/practice/records.py: delivery notes, the stock of each item, the delivery date of a delivered order

@@ -462,7 +462,6 @@
       "totals": "Totals",
       "linesEmpty": "No lines yet.",
       "activity": "Activity",
-      "activityEmpty": "No activity yet.",
       "event": {
         "created": "{name} created this record",
         "updated": "{name} changed this record",
@@ -630,6 +629,7 @@
       "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
       "visitTotals": "Line amounts, tax and totals stay empty on a document you add, because the system works them out.",
       "imported": "{count, plural, one {# record added} other {# records added}}",
+      "orderWaits": "The order behind this invoice, <order></order>, still waits for a person to approve it.",
       "held": {
         "title": "Waiting for a person",
         "who": "Who approves: {who}.",
@@ -3296,7 +3296,6 @@
   "practiceHome": {
     "line": "This is your practice company. Every figure here is made up.",
     "month": "Practice month: {month}",
-    "waiting": "Amounts count only what is entered. {count, plural, =0 {Nothing waits for a person.} one {# item still waits for a person.} other {# items still wait for a person.}}",
     "kpis": {
       "sales": "Sales",
       "salesNet": "Sales before VAT",

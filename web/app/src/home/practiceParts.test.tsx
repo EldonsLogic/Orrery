@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit 9afc09bc1 (branch
+// The fixtures are real answers of `figures()` of services/studio/practice at commit e4d37d769 (branch
 // web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only
 // the waiting purchase order PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late`
-// (payment terms of 7 days). The service is a fake.
+// (payment terms of 7 days). The service is a fake. To write the fixture again, from the root of the repo:
+//   PYTHONPATH=.:services:services/studio/tests:services/discovery:services/discovery/templates \
+//   uv run --no-project --python 3.11 --with-requirements services/blueprint/requirements.txt --with 'pydantic>=2' --with pytest \
+//   python -c "import sys, test_practice_stock as t; sys.stdout.write(t.pages_fixture_text())" > web/app/src/home/practiceParts.fixture.json
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -20,19 +23,24 @@ import type { DepartmentId } from '../departments/types';
 import { PHONE_QUERY } from '../lib/useMedia';
 import { dayText } from '../reports/format';
 import { reportMessages } from '../reports/messages';
+import { liveHome } from './fixture';
+import { fixtureHomePort } from './port';
+import { tablesOf } from './practiceParts';
 import answers from './practiceParts.fixture.json';
 
 type Answer = (typeof answers)['after'];
 // The answers differ in which names they carry; the pages read each as one shape.
 const data = answers as unknown as Record<keyof typeof answers, Answer>;
-const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[] }));
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[], samples: [] as string[] }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
   const mine = /^\/(home|reports|departments)\//;
   return {
     ...real,
     demoPageOf: (path: string) =>
-      pages.missing.includes(path) ? undefined : mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
+      pages.missing.includes(path) ? undefined :
+      pages.samples.includes(path) ? { path, group: 'more', ready: true } :
+      mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
   };
 });
 vi.mock('next/navigation', () => ({ usePathname: () => '/home/' }));
@@ -51,7 +59,7 @@ type Loose = any;
 const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const serve = (body: unknown) => fetched.mockImplementation(async () => answer(body));
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
-async function mount(node: ReactNode, locale: Locale = 'en') {
+async function mount(node: ReactNode, locale: Locale = 'en', who = session) {
   act(() => root?.unmount());
   document.body.innerHTML = '';
   host = document.body.appendChild(document.createElement('div'));
@@ -59,7 +67,7 @@ async function mount(node: ReactNode, locale: Locale = 'en') {
   await act(async () =>
     root!.render(
       <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-        <SessionProvider initial={session}>{node}</SessionProvider>
+        <SessionProvider initial={who}>{node}</SessionProvider>
       </NextIntlClientProvider>,
     ),
   );
@@ -92,6 +100,7 @@ beforeEach(() => {
   pages.group = 'practice';
   pages.extra = [];
   pages.missing = [];
+  pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal('scrollTo', () => undefined);
@@ -406,7 +415,7 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
     let text = await report('stock_on_hand', data.before, locale);
     expect(mine()).toEqual([p.tables.low_stock, p.tables.by_warehouse]); // the few low items first
     expect(rows(p.tables.low_stock).map((cells) => cells[0])).toEqual(low);
-    if (locale === 'en') expect(rows(p.tables.low_stock)[2]).toEqual(['Copy paper pallet', '91', '91', '61', '41', '71']); // 61 - 41 + 71
+    if (locale === 'en') expect(rows(p.tables.low_stock)[2]).toEqual(['Copy paper pallet', '91', '95', '61', '41', '71']); // 61 - 41 + 71
     expect(text).toContain(p.lowStock);
     expect(text).toContain(p.arriving);
     expect(text.split(p.toDeliver)).toHaveLength(2); // both tables have the column, and it is explained once
@@ -480,6 +489,29 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
     expect(figure(p.metrics.finance.money_received)).not.toContain(say.made);
   });
 
+  it('"made up" stands beside stock value, items in stock, low items and cash position on every page, and beside no other figure', async () => {
+    const four = ['inventory.stock_value', 'inventory.items_in_stock', 'inventory.low_stock_items', 'finance.cash_position'];
+    const of = (rows: ReadonlyArray<{ metric_id: string }>) => rows.filter((r) => four.includes(r.metric_id)).length;
+    const marks = () => [...host.querySelectorAll('li, tbody tr')].filter((row) => [...row.querySelectorAll('span')].some((s) => s.textContent === p.madeUp)).length;
+    let seen = 0;
+    for (const from of [data.before, data.after]) {
+      serve(from);
+      for (const [id, page] of Object.entries(from.departments.homes)) {
+        await mount(dept(id as DepartmentId), locale);
+        expect(marks(), id).toBe(of(page.figures));
+        seen += marks();
+      }
+      await mount(<ReportsPage />, locale);
+      for (const { id } of from.reports.reports) {
+        await report(id, from, locale);
+        const rows = (from.reports.results as unknown as Record<string, { rows: ReadonlyArray<{ metric_id: string }> }>)[id]!.rows;
+        expect(marks(), id).toBe(of(rows));
+        seen += marks();
+      }
+    }
+    expect(seen).toBe(12); // three on Inventory, one on Accounting, two on the stock report, before and after
+  });
+
   it('home counts the late invoices as the report lists them', async () => {
     serve(data.late);
     expect(await mount(<HomeView />, locale)).toContain(say.overdue);
@@ -514,6 +546,36 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   it('the link to the reminders carries the name of that page', async () => {
     await mount(dept('sales'), locale);
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
+  });
+
+  it('"Go to" leads only to pages of the practice company', async () => {
+    pages.samples = ['/reminders/'];
+    await mount(dept('sales'), locale);
+    expect(links()).toContain('/records/customer/');
+    expect(links()).not.toContain('/reminders/');
+  });
+
+  it('a sign in a report name that turns the direction of the line does not reach the sentence', async () => {
+    const copy = structuredClone(data.before) as Loose;
+    copy.reports.without = [{ en: 'My\u2069 \u202eorders\u2066', ar: '\u202bأوامر\u2069 المبيعات\u202c' }];
+    serve(copy);
+    const out = await mount(<ReportsPage />, locale);
+    expect(out).toContain(locale === 'ar' ? '\u2068أوامر المبيعات\u2069' : '\u2068My orders\u2069');
+    expect(out).not.toMatch(/[\u202a-\u202e]/);
+  });
+
+  it('an amount that waits beside a figure has its currency by the name Home uses', async () => {
+    const copy = JSON.parse(JSON.stringify(data.before).replaceAll('"AED"', '"SAR"')) as Answer;
+    const name = messages[locale].home.currency.SAR;
+    serve(copy);
+    await mount(dept('accounting'), locale);
+    const amounts = () => [...host.querySelectorAll('[class*="wait"] bdi')].map((b) => b.textContent!);
+    expect(amounts().length).toBeGreaterThan(0);
+    for (const amount of amounts()) expect(amount.startsWith(`${name} `)).toBe(true);
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', copy, locale);
+    expect(amounts().length).toBeGreaterThan(0);
+    for (const amount of amounts()) expect(amount.startsWith(`${name} `)).toBe(true);
   });
 });
 
@@ -643,6 +705,8 @@ describe('a part that is broken', () => {
     ['an id with no name', (a) => (stock(a).rows[0][0] = 'wh_nowhere')],
     ['no names at all', (a) => delete a.names],
     ['a negative quantity', (a) => (stock(a).rows[3][2] = -1)],
+    ['an amount with an exponent', (a) => (stock(a).rows[3][5] = '1e5')],
+    ['a name every object has', (a) => (stock(a).rows[0][0] = 'constructor')],
     ['not a list', (a) => (a.reports.tables.stock_on_hand = {})],
   ])('a table with %s draws an error and no table', async (_, break_) => {
     await broken(break_, <ReportsPage />, 'stock_on_hand');
@@ -662,6 +726,79 @@ describe('a part that is broken', () => {
   });
 });
 
+describe.each(['en', 'ar'] as const)('one value that cannot be read breaks its own part only (%s)', (locale) => {
+  const p = messages[locale].practiceHome;
+  const failed = () => host.textContent!.split(p.partFailed).length - 1;
+  const spoil = (from: Answer, change: (a: Loose) => void) => {
+    const copy = structuredClone(from) as Loose;
+    change(copy);
+    serve(copy);
+  };
+
+  it.each<[string, (cash: Loose) => void]>([
+    ['an amount with an exponent', (cash) => (cash.value.amount = '1e5')],
+    ['a waiting amount with an exponent', (cash) => (cash.waiting = { out: { amount: '1e5', currency: 'AED' } })],
+    ['a waiting amount that is a number', (cash) => (cash.waiting = { in: { amount: 100, currency: 'AED' } })],
+    ['a word for what waits', (cash) => (cash.waiting = 'soon')],
+    ['a word for made up', (cash) => (cash.madeUp = 'yes')],
+  ])('the cash with %s', async (_, change) => {
+    spoil(data.before, (a) => change(a.home.cash));
+    const out = await mount(<HomeView />, locale);
+    expect(failed()).toBe(1);
+    expect(out).not.toContain(p.cash.title);
+    expect(host.querySelectorAll('ul[aria-labelledby="kpi-title"] > li')).toHaveLength(3);
+    expect(await axeClean()).toEqual([]);
+  });
+
+  it.each([-1, 1.5, '6', null])('the number of late invoices is %j', async (value) => {
+    spoil(data.late, (a) => (a.home.kpis.find((k: Loose) => k.id === 'receivables').overdue = value));
+    await mount(<HomeView />, locale);
+    const tile = host.querySelectorAll('ul[aria-labelledby="kpi-title"] > li')[1]!;
+    expect(failed()).toBe(1);
+    expect(tile.textContent).toContain(p.partFailed);
+    expect(tile.textContent).toContain(p.kpis.receivablesVat);
+    expect(tile.querySelector('bdi')!.textContent).toMatch(/^[\d,]+\.\d\d$/); // the amount itself stays
+    expect(await axeClean()).toEqual([]);
+    for (const page of [<ReportsPage key="r" />, dept('sales')]) {
+      expect(await mount(page, locale)).toContain(p.line);
+      expect(failed()).toBe(0);
+    }
+  });
+
+  it('an empty cell where a number belongs is an error, not a blank', async () => {
+    spoil(data.before, (a) => (a.reports.tables.stock_on_hand.find((t: Loose) => t.id === 'by_warehouse').rows[3][2] = null));
+    await mount(<ReportsPage />, locale);
+    await report('stock_on_hand', data.before, locale);
+    expect(failed()).toBe(1);
+    expect(titles()).not.toContain(p.tables.by_warehouse);
+  });
+});
+
+it('only the columns the service can leave empty may be empty', () => {
+  const empty = new Set<string>(), full = new Set<string>();
+  for (const from of Object.values(data) as Loose[]) {
+    for (const t of [from.reports.tables, from.departments.tables].flatMap((part) => Object.values(part).flat()) as Loose[]) {
+      t.columns.forEach((c: Loose, n: number) => {
+        const cut = { ...t, rows: [t.rows[0].map((v: unknown, at: number) => (at === n ? null : v))] };
+        expect(tablesOf({ x: [t] }, 'x', from.names)).not.toBe('broken');
+        (tablesOf({ x: [cut] }, 'x', from.names) === 'broken' ? full : empty).add(c.id);
+      });
+    }
+  }
+  expect([...empty].sort()).toEqual(['days_late', 'days_left', 'document', 'due', 'in', 'late', 'out', 'party', 'sales', 'waiting']);
+  expect([...full].sort()).toEqual(
+    ['amount', 'arriving', 'balance', 'branch', 'customer', 'day', 'item', 'left', 'on_hand', 'owed', 'reorder_level', 'state', 'supplier', 'to_deliver', 'value', 'warehouse', 'what'],
+  );
+});
+
+it('a role that may not see money gets none of the practice company, the cash included', async () => {
+  const seen = async (role: string) => (await fixtureHomePort.overview({ ...claims, roles: [role] }))!;
+  expect((await seen('owner')).cash).toMatchObject({ value: data.after.home.cash.value });
+  const other = await seen('sales_rep');
+  expect(other.cash).toBeUndefined();
+  expect([other.kpis, other.approvals]).toEqual([[], []]);
+});
+
 describe('everywhere else', () => {
   it.each([['the switch is off', '', 'practice'], ['the page is a sample', '1', 'more']])('nothing of this shows when %s', async (_, online, group) => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', online);
@@ -672,5 +809,17 @@ describe('everywhere else', () => {
       for (const words of [p.cash.title, p.go.title, p.allReports, p.tables.money_moves, p.metrics.inventory.stock_value]) expect(out).not.toContain(words);
     }
     expect(fetched.mock.calls.filter((c) => c[0] === '/v1/demo/figures')).toEqual([]);
+  });
+
+  it.each(['en', 'ar'] as const)('Home of a customer keeps its own figures and nothing of the practice company (%s)', async (locale) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    const customer = { ...session, claims: { ...claims, tenantId: 'tenant-fixture-a' }, memberships: [{ tenantId: 'tenant-fixture-a', name: 'Al Noor', status: 'active' as const }] };
+    const out = await mount(<HomeView />, locale, customer);
+    const p = messages[locale].practiceHome;
+    expect(host.querySelectorAll('ul[aria-labelledby="kpi-title"] > li')).toHaveLength(liveHome.kpis.length);
+    expect(host.querySelector('ul[aria-labelledby="kpi-title"]')!.className).not.toMatch(/stacked/);
+    expect([...host.querySelectorAll('nav, h2')].map((el) => el.getAttribute('aria-label') ?? el.textContent)).not.toContain(p.go.title);
+    for (const words of [p.go.title, p.line, p.cash.title, p.entered, p.welcome]) expect(out).not.toContain(words);
+    expect(fetched).not.toHaveBeenCalled();
   });
 });

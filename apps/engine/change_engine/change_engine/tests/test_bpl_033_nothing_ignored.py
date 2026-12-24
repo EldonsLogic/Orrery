@@ -24,10 +24,13 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import json
 import unittest
+from datetime import datetime
 from unittest import mock
 
 from change_engine.adapter import ADAPTER_ID, ChangeEngineAdapter, FrappeBackendError, make_frappe_adapter
+from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
 from change_engine.adapter.simulated_frappe import SimulatedDocument
 from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
@@ -89,6 +92,11 @@ REFUSED = [
      relation_step(1, "customer", {**reference("item"), "kind": "many_to_many"}), "unsupported_value_type"),
     ("relation.add reference with cardinality many",
      relation_step(1, "customer", {**reference("item"), "cardinality": "many"}), "unsupported_value_type"),
+]
+# BPL-033 slice 3 (Low 5 of the #917 review): fields that are not a list of objects were applied in part by execute.
+NOT_OBJECTS = [
+    entity_step(1, {**entity("widget", ("note", "string")), "fields": ["note", {"id": "x", "type": "string", "labels": LABELS}]}),
+    entity_step(1, {**entity("widget", ("note", "string")), "fields": {"id": "x", "type": "string"}}),
 ]
 
 
@@ -264,7 +272,7 @@ def revision(n: int) -> dict:
 
 
 UNDO_PHASE = {"entity.quarantine": 16, "relation.quarantine": 15, "report.disable": 11, "role.disable": 14,
-              "location.disable": 17}
+              "workflow.disable": 13, "location.disable": 17}
 
 
 def undo_steps(steps: list) -> list:
@@ -327,6 +335,14 @@ def engine_view(eng) -> dict:
                               for r in site.rows.get("tabProperty Setter", {}).values()),
             "reports": sorted((name, r.get("ref_doctype"), int(r.get("disabled") or 0))
                               for name, r in site.rows.get("tabReport", {}).items())}
+
+
+def stored_outcomes(eng, key: str) -> list[dict]:
+    """Fix round 2 (Eldon's change 1 on #953): what the audit book holds, read from the stored text of each deployment row:
+    the outcomes whose baseline keeps an old engine row under `key` (`previous_report_data`, `previous_workflow_data`)."""
+    rows = eng.current_site_db().rows.get("tabChange Engine Audit", {}).values()
+    outcomes = [json.loads(r["outcome_json"]) for r in rows if r.get("outcome_json")]
+    return [o for o in outcomes if (o.get("baseline_snapshot") or {}).get(key)]
 
 
 class UndoSite(unittest.TestCase):
@@ -398,16 +414,16 @@ class UndoSite(unittest.TestCase):
         self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
         self.assertEqual(engine_view(self.eng), before, "rolled back, but the engine differs from before the apply")
 
-    def assert_refused_at_plan(self, art: dict, operation: str = "apply") -> None:
+    def assert_refused_at_plan(self, art: dict, operation: str = "apply", code: str = "unsupported_value_type") -> None:
         """Refused before any write: nothing applied, the engine unchanged, the site still ready."""
         before = engine_view(self.eng)
         if operation == "apply":
             plan = self.call("plan", {"artifact": art})
             blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
-            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "unsupported_value_type")]), plan)
+            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, code)]), plan)
             self.adapter.fault("execute", step_seq=2)
         out = self.run_artifact(art, f"idemp_bpl033_refused_{operation}", operation=operation)
-        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "unsupported_value_type"), out)
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", code), out)
         self.assertEqual(engine_view(self.eng), before)
         self.assertEqual(self.site_state(), "ready")
 
@@ -498,13 +514,20 @@ class TestUndoNeverClaimsWhatTheEngineDoesNotHold(UndoSite):
         self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
         return full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
 
-    def test_a_replace_of_a_report_with_no_entity_is_refused_at_plan(self) -> None:
-        """Moving the legacy report to Customer could not be undone (its restore would deploy a report with no entity), so
-        a later failure would lock the site: the replace is refused before any write instead."""
-        restore = self.legacy_report()
+    def test_a_replace_of_a_report_with_no_entity_is_refused_at_plan_unless_held_as_the_old_code_left_it(self) -> None:
+        """Moving the legacy report to Customer is undone by putting it back on Sales Order (slice 3), which only holds
+        when the engine has it there, enabled. Otherwise a later failure would lock the site: refused before any write."""
         replace = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
-        self.assert_refused_at_plan(self.forward(replace, restore))
-        self.assertEqual(self.report_row(), ("Sales Order", 0))
+        for name, change in {
+            "disabled by hand": lambda: self.eng.db.set_value("Report", "stock_on_hand", "disabled", 1),
+            "moved to another type by hand": lambda: self.eng.db.set_value("Report", "stock_on_hand", "ref_doctype", "Customer"),
+            "gone from the engine": lambda: self.eng.current_site_db().rows["tabReport"].pop("stock_on_hand"),
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+                restore = self.legacy_report()
+                change()
+                self.assert_refused_at_plan(self.forward(replace, restore))
 
     def test_a_report_with_an_entity_can_still_be_replaced(self) -> None:
         """Control: a report with an entity is replaced and its undo puts the old one back on the engine."""
@@ -890,3 +913,464 @@ class TestPlanBlocksEachKind(UndoSite):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFieldsThatAreNotObjects(unittest.TestCase):
+    def test_refused_at_readiness_and_execute_with_nothing_written(self) -> None:
+        """Slice 3 (Low 5 of #917): readiness refused it before (its shape check), and so does the plan here; execute
+        built the objects and dropped the rest."""
+        for step in NOT_OBJECTS:
+            with self.subTest(fields=step["params"]["definition"]["fields"]):
+                eng = engine()
+                before, types = written_state(eng), doctype_names(eng)
+                with self.assertRaises(FrappeBackendError) as ready:
+                    backend_for(eng).check_ready(TENANT, [step])
+                with self.assertRaises(FrappeBackendError) as ran:
+                    backend_for(eng).execute_step(TENANT, step)
+                self.assertTrue(ready.exception.side_effect_free)
+                self.assertEqual((ran.exception.code, ran.exception.details.get("reasonCode")),
+                                 ("plan_rejected", "unsupported_value_type"))
+                self.assertEqual((written_state(eng), doctype_names(eng)), (before, types))
+
+
+class TestStockOnHandFixedInPlace(UndoSite):
+    """BPL-033 slice 3: the trading template's `stock_on_hand` on a legacy site (the old code deployed it, with no entity,
+    on Sales Order) is given its entity by a `report.upsert` in place, when the engine still holds it as the old code left
+    it (read on the engine at plan and again right before the write). A later failure puts the old binding back: the
+    record gets the definition it held (never the stored inverse's), the engine gets the report back on Sales Order with
+    its columns and roles, enabled. The fix's rollback is refused at plan: it would deploy a report with no entity again.
+    A site whose report already has an entity can never drop it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        self.fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+        self.restore = full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+
+    def report_doc(self) -> dict:
+        """The engine's whole report row: its type, state, columns (in `json`) and roles (who may read it)."""
+        return copy.deepcopy(self.eng.current_site_db().rows["tabReport"]["stock_on_hand"])
+
+    def test_the_fix_applies_on_the_engine(self) -> None:
+        out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_fix")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual(self.report_row(), ("Customer", 0))
+
+    def test_a_later_failure_puts_the_old_binding_back(self) -> None:
+        before, view = self.report_doc(), engine_view(self.eng)
+        self.assertEqual(before["ref_doctype"], "Sales Order")
+        self.assert_compensated(self.forward(self.fix, self.restore), view)
+        self.assertEqual(self.report_doc(), before, "type, columns and roles as they were")
+
+    def test_compensation_uses_the_held_definition_not_the_stored_inverse(self) -> None:
+        """A stored inverse that names Supplier is not followed: the report goes back on Sales Order as it was."""
+        before, view = self.report_doc(), engine_view(self.eng)
+        other = full_step(2, "report.upsert", "/reports/stock_on_hand", report("supplier"), 10)
+        self.assert_compensated(self.forward(self.fix, other), view)
+        self.assertEqual(self.report_doc(), before)
+
+    def test_a_stored_inverse_of_another_kind_still_puts_the_old_binding_back(self) -> None:
+        """The undo is built from what the journal kept, not from the stored inverse (here a `report.disable`)."""
+        before, view = self.report_doc(), engine_view(self.eng)
+        other = full_step(2, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
+        self.assert_compensated(self.forward(self.fix, other), view)
+        self.assertEqual(self.report_doc(), before)
+
+    def test_the_fix_is_recorded_with_the_old_reports_dates(self) -> None:
+        """Fix round 2 (Eldon's change 1): the engine row holds `creation` and `modified` as datetimes; the fix applies and
+        its audit row keeps the old report (on Sales Order) with those times as text. Before, the outcome could not be
+        stored after the report was written: `recovery_required`, a held intent, no copy of the old report."""
+        before = self.report_doc()
+        self.assertEqual((type(before["creation"]), type(before["modified"])), (datetime, datetime))
+        out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_dates")
+        self.assertEqual((out["status"], self.report_row()), ("applied", ("Customer", 0)), out)
+        fix = [o for o in stored_outcomes(self.eng, "previous_report_data") if o["doctype"] == "Customer"]
+        self.assertEqual([o["status"] for o in fix], ["APPLIED"])
+        old = fix[0]["baseline_snapshot"]["previous_report_data"]
+        self.assertEqual((old["ref_doctype"], old["roles"], old["json"]), ("Sales Order", before["roles"], before["json"]))
+        self.assertEqual((old["creation"], old["modified"]), (str(before["creation"]), str(before["modified"])))
+
+    def test_a_later_failure_is_recorded_with_the_dates_of_both_rows(self) -> None:
+        """Fix round 2 (Eldon's change 1): a later failure ends `compensated`; the fix and its undo are both recorded as
+        applied, each with the row it replaced (Sales Order, then Customer), times as text."""
+        before, view = self.report_doc(), engine_view(self.eng)
+        self.assert_compensated(self.forward(self.fix, self.restore), view)
+        self.assertEqual(self.report_doc(), before)
+        stored = stored_outcomes(self.eng, "previous_report_data")
+        kept = sorted((o["status"], o["baseline_snapshot"]["previous_report_data"]["ref_doctype"]) for o in stored)
+        self.assertEqual(kept, [("APPLIED", "Customer"), ("APPLIED", "Sales Order")])
+        self.assertTrue(all(isinstance(o["baseline_snapshot"]["previous_report_data"]["modified"], str) for o in stored))
+
+    def test_readers_a_person_changed_after_the_fix_hold_the_run(self) -> None:
+        """Fix round 2 (Eldon's change 2): between the fix and a later failure a person replaces the report's readers.
+        The way back compares the row with what the fix wrote, readers included, before it writes: the run is held
+        (`recovery_required`), never `compensated`, and the report stays as the person left it."""
+        real_take = self.adapter._take_fault
+        seen: dict = {}
+
+        def take(stage, step_seq=None, pc=None):
+            if stage == "execute" and step_seq == 2:
+                row = self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+                self.assertEqual(row["ref_doctype"], "Customer", "the fix ran")
+                row["roles"] = [{"role": "System Manager"}]
+                seen["row"] = copy.deepcopy(row)
+                return {"stage": stage, "step_seq": step_seq, "pc": None, "comp": False}
+            return real_take(stage, step_seq, pc)
+
+        with mock.patch.object(self.adapter, "_take_fault", side_effect=take):
+            out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_readers")
+        self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
+        self.assertEqual(self.report_doc(), seen["row"], "left as the person left it")
+
+    def test_its_rollback_is_refused_at_plan(self) -> None:
+        fwd = self.forward(self.fix, self.restore)
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_s3_fix")["status"], "applied")
+        self.assert_refused_at_plan(fwd, operation="rollback")
+        self.assertEqual(self.report_row(), ("Customer", 0))
+
+    def test_the_engine_row_is_compared_again_under_the_report_engines_locks(self) -> None:
+        """Fix round 1 (M1): the plan, and the write's own first read, saw the report as the old code left it; a person
+        changed its roles before the report engine read it under its locks (its Step 5 baseline, in the session that
+        writes): refused there, before any intent or write, nothing deployed on Customer, the site ready."""
+        held = copy.deepcopy(self.report_doc())
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        before, rows = self.report_doc(), self.deployment_rows()
+        with mock.patch.object(FrappeRuntimeBackend, "_read_report", return_value=held):
+            out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_reread")
+        self.assertNotEqual(out["status"], "applied", out)
+        self.assertEqual(out["error"]["details"].get("reasonCode"), "protected_subject", out)
+        self.assertEqual((self.report_doc(), self.deployment_rows(), self.site_state()), (before, rows, "ready"))
+
+    def deployment_rows(self) -> dict:
+        """Every deployment row the report engine keeps (its intent is written before the report)."""
+        return copy.deepcopy(self.eng.current_site_db().rows.get("tabChange Engine Audit", {}))
+
+    HAND_CHANGES = {
+        "who may read it": lambda row: row.update(roles=[{"role": "Accounts Manager"}]),
+        "a filter saved": lambda row: row.update(json=row["json"].replace('"filters": []',
+                                                                         '"filters": [["Sales Order", "status", "=", "Draft", 0]]')),
+        "the sort": lambda row: row.update(json=row["json"].replace('"DESC"', '"ASC"')),
+        "a column taken away": lambda row: row.update(json=row["json"].replace('[["warehouse", "Sales Order"]]', "[]")),
+        "the module": lambda row: row.update(module="Accounts"),
+        "made standard": lambda row: row.update(is_standard="Yes"),
+        "the report type": lambda row: row.update(report_type="Query Report"),
+        "a total row": lambda row: row.update(add_total_row=1),
+    }
+
+    def test_a_report_a_person_changed_is_refused_and_left_alone(self) -> None:
+        """Fix round 1 (M1): only a report that still is exactly what the old code wrote is moved in place; one a person
+        changed is `protected_subject` at plan and at the write, and stays as the person left it."""
+        for name, change in self.HAND_CHANGES.items():
+            with self.subTest(name):
+                self.setUp()
+                change(self.eng.current_site_db().rows["tabReport"]["stock_on_hand"])
+                before = self.report_doc()
+                self.assert_refused_at_plan(self.forward(self.fix, self.restore), code="protected_subject")
+                with self.assertRaises(FrappeBackendError) as err:
+                    self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+                self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                                 ("protected_subject", True))
+                self.assertEqual(self.report_doc(), before)
+
+    def test_a_changed_report_is_refused_before_the_new_type_is_made(self) -> None:
+        """Fix round 1 (M1): the write compares the row before its first write too, so a fix naming a type the engine does
+        not hold yet makes no type for a report a person changed: refused side-effect free, nothing made."""
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        before = engine_view(self.eng)
+        self.assertNotIn("Widget", before["types"])
+        widget_fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("widget"), 10)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, widget_fix, legacy_report=LEGACY_REPORT)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", True))
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_a_type_made_before_the_locked_compare_refuses_is_reported(self) -> None:
+        """The write's first read saw the old row, then the type of the fix was made, then the report engine's own read
+        found a person's change: refused, and not side-effect free (a type was made), so the site is never called clean."""
+        held = copy.deepcopy(self.report_doc())
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        widget_fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("widget"), 10)
+        with mock.patch.object(FrappeRuntimeBackend, "_read_report", return_value=held), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, widget_fix, legacy_report=LEGACY_REPORT)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", False))
+        self.assertIn("Widget", engine_view(self.eng)["types"])
+
+    def test_the_old_codes_row_passes_the_compare(self) -> None:
+        """Control: the row the old code deployed is what the compare expects (its columns, sort and roles)."""
+        from change_engine.adapter.frappe_backend import legacy_report_refusal
+        self.assertIsNone(legacy_report_refusal(self.report_doc(), LEGACY_REPORT))
+        self.assertIsNone(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT))
+        shuffled = {**self.report_doc(), "roles": list(reversed(self.report_doc()["roles"])) + self.report_doc()["roles"]}
+        self.assertIsNone(legacy_report_refusal(shuffled, LEGACY_REPORT), "roles compare as a set")
+
+    def test_a_failed_read_at_the_write_is_side_effect_free(self) -> None:
+        """Fix round 1 (L1): the engine read at the write fails with nothing written: a side-effect-free
+        `engine_unavailable`, so the site stays ready (never recovery_required) and the report is untouched."""
+        before = self.report_doc()
+        real_exists = self.eng.db.exists
+
+        def exists(doctype, *args, **kwargs):
+            if doctype == "Report":
+                raise RuntimeError("the database went away")
+            return real_exists(doctype, *args, **kwargs)
+
+        with mock.patch.object(self.eng.db, "exists", side_effect=exists):
+            with self.assertRaises(FrappeBackendError) as err:
+                self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+            self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
+            with mock.patch.object(FrappeRuntimeBackend, "legacy_report_refusal", return_value=None):
+                out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_read_fails")
+        self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("compensated", "engine_unavailable", "ready"))
+        self.assertEqual(self.report_doc(), before)
+
+    def test_a_report_with_an_entity_never_drops_it(self) -> None:
+        """A new site: the report was deployed on Customer. A step that drops the entity is refused at plan, at the
+        readiness check and on execute, and nothing moves to Sales Order."""
+        UndoSite.setUp(self)  # a fresh site, built with today's code
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)]], old_code=False)
+        drop = full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+        restore = full_step(2, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+        self.assert_refused_at_plan(self.forward(drop, restore))
+        before = engine_view(self.eng)
+        for check in (self.backend.check_ready, lambda t, steps: self.backend.execute_step(t, steps[0])):
+            with self.assertRaises(FrappeBackendError) as err:
+                check(bpl027.TENANT, [drop])
+            self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual((engine_view(self.eng), self.report_row()), (before, ("Customer", 0)))
+
+
+LEGACY_TWO = {**report(None), "visibleToRoles": ["viewer", "clerk"]}
+
+
+class TestLegacyReportReadersCompared(UndoSite):
+    """Fix round 2 (Eldon's change 3): the legacy report's readers compare in both directions. A legacy site whose report
+    the old code showed to two roles: one taken away, or one added, by a person is `protected_subject`, left alone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "role.upsert", "/roles/clerk", role("clerk", "customer"), 7, impact="access"),
+                           full_step(4, "report.upsert", "/reports/stock_on_hand", LEGACY_TWO, 10)]])
+        self.fix = full_step(1, "report.upsert", "/reports/stock_on_hand",
+                             {**report("customer"), "visibleToRoles": ["viewer", "clerk"]}, 10)
+        self.restore = full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_TWO, 10)
+
+    def row(self) -> dict:
+        return self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+
+    def assert_left_alone(self) -> None:
+        before = copy.deepcopy(self.row())
+        self.assert_refused_at_plan(self.forward(self.fix, self.restore), code="protected_subject")
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_TWO)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", True))
+        self.assertEqual(self.row(), before)
+
+    def test_the_old_codes_two_readers_pass(self) -> None:
+        """Control: the row the old code wrote, two readers, passes."""
+        from change_engine.adapter.frappe_backend import legacy_report_refusal
+        self.assertEqual(len(self.row()["roles"]), 2)
+        self.assertIsNone(legacy_report_refusal(copy.deepcopy(self.row()), LEGACY_TWO))
+
+    def test_one_of_two_readers_taken_away_is_refused(self) -> None:
+        self.row()["roles"] = self.row()["roles"][:1]
+        self.assert_left_alone()
+
+    def test_one_reader_added_is_refused(self) -> None:
+        self.row()["roles"] = self.row()["roles"] + [{"role": "Accounts Manager"}]
+        self.assert_left_alone()
+
+
+FLOW = {"id": "customer_flow", "entity": "customer", "labels": LABELS,
+        "states": [{"id": "draft", "labels": LABELS, "kind": "initial"}, {"id": "done", "labels": LABELS, "kind": "final"}],
+        "transitions": [{"id": "finish", "from": "draft", "to": "done", "actionLabels": LABELS, "allowedRoles": ["viewer"]}]}
+CUSTOMER_REPORT = {**report("customer"), "id": "customer_list"}
+
+
+class TestUndoAfterALaterRefusal(UndoSite):
+    """BPL-033 slice 3, the #402 cases: role, report and workflow steps applied, then a later step refused before it
+    wrote anything. Each is undone on the engine, read back row by row (roles, reports with their roles and columns,
+    workflows). An undo of something new disables it: the engine keeps the disabled row (by design, as for a field)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+
+    def rows(self) -> dict:
+        site = self.eng.current_site_db()
+        return copy.deepcopy({t: site.rows.get(t, {}) for t in ("tabRole", "tabReport", "tabWorkflow")})
+
+    def refused_after(self, step: dict, undo: dict) -> dict:
+        """`step`, then a step refused before it wrote anything; the outcome."""
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(self.forward(step, undo), "idemp_bpl033_s3_402")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        return out
+
+    def held_first(self, step: dict) -> None:
+        self.legacy_site_more([step])
+
+    def legacy_site_more(self, steps: list) -> None:
+        art = artifact(steps, target=self.revision + 1, base=revision(self.revision))
+        self.assertEqual(self.run_artifact(art, f"idemp_bpl033_s3_402_held_{self.revision}")["status"], "applied")
+        self.revision += 1
+
+    def test_a_new_role_is_disabled_again(self) -> None:
+        clerk = role("clerk", "customer")
+        before = self.rows()
+        self.refused_after(full_step(1, "role.upsert", "/roles/clerk", clerk, 7, impact="access"),
+                           full_step(2, "role.disable", "/roles/clerk", clerk, 14, impact="access"))
+        after = self.rows()
+        self.assertEqual({k: v for k, v in after.items() if k != "tabRole"}, {k: v for k, v in before.items() if k != "tabRole"})
+        new = set(after["tabRole"]) - set(before["tabRole"])
+        self.assertTrue(new, "the role was made, then disabled")
+        self.assertTrue(all(int(after["tabRole"][n].get("disabled") or 0) == 1 for n in new), after["tabRole"])
+        self.assertEqual({n: r for n, r in after["tabRole"].items() if n not in new}, before["tabRole"])
+
+    def test_a_new_report_is_disabled_again(self) -> None:
+        before = self.rows()
+        self.refused_after(full_step(1, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10),
+                           full_step(2, "report.disable", "/reports/customer_list", CUSTOMER_REPORT, 11))
+        after = self.rows()
+        self.assertEqual(int(after["tabReport"]["customer_list"]["disabled"]), 1)
+        self.assertEqual({**after, "tabReport": {n: r for n, r in after["tabReport"].items() if n != "customer_list"}}, before)
+
+    def test_a_disabled_report_is_enabled_again_as_it_was(self) -> None:
+        self.held_first(full_step(1, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10))
+        before = self.rows()
+        self.refused_after(full_step(1, "report.disable", "/reports/customer_list", CUSTOMER_REPORT, 11),
+                           full_step(2, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10))
+        self.assertEqual(self.rows(), before)
+
+    def test_a_new_workflow_is_switched_off_again(self) -> None:
+        before = self.rows()
+        self.refused_after(full_step(1, "workflow.upsert", "/workflows/customer_flow", FLOW, 8),
+                           full_step(2, "workflow.disable", "/workflows/customer_flow", FLOW, 13))
+        after = self.rows()
+        new = set(after["tabWorkflow"]) - set(before["tabWorkflow"])
+        self.assertTrue(new, "the workflow was made, then switched off")
+        self.assertTrue(all(int(after["tabWorkflow"][n].get("is_active") or 0) == 0 for n in new), after["tabWorkflow"])
+        self.assertEqual({**after, "tabWorkflow": {n: r for n, r in after["tabWorkflow"].items() if n not in new}}, before)
+
+    def test_a_switched_off_workflow_comes_back_as_it_was(self) -> None:
+        self.held_first(full_step(1, "workflow.upsert", "/workflows/customer_flow", FLOW, 8))
+        before = self.rows()
+        self.refused_after(full_step(1, "workflow.disable", "/workflows/customer_flow", FLOW, 13),
+                           full_step(2, "workflow.upsert", "/workflows/customer_flow", FLOW, 8))
+        self.assertEqual(self.rows(), before)
+
+    def test_a_changed_workflow_applies_and_is_recorded_with_the_old_ones_dates(self) -> None:
+        """Fix round 2 (Eldon's change 1): a workflow step on a type that already has an active workflow keeps the old one
+        in its audit row; with its times as datetimes that could not be stored after the write."""
+        self.held_first(full_step(1, "workflow.upsert", "/workflows/customer_flow", FLOW, 8))
+        held = self.rows()["tabWorkflow"]["customer_flow"]
+        self.assertEqual((type(held["creation"]), type(held["modified"])), (datetime, datetime))
+        changed = {**FLOW, "transitions": [{**FLOW["transitions"][0], "actionLabels": {"en": "Close", "ar": "Close"}}]}
+        self.legacy_site_more([full_step(1, "workflow.upsert", "/workflows/customer_flow", changed, 8)])
+        stored = [o for o in stored_outcomes(self.eng, "previous_workflow_data") if o["status"] == "APPLIED"]
+        self.assertEqual(len(stored), 1, stored)
+        old = stored[0]["baseline_snapshot"]["previous_workflow_data"]
+        self.assertEqual((old["name"], old["modified"]), ("customer_flow", str(held["modified"])))
+
+    def test_a_disabled_role_comes_back_as_it_was(self) -> None:
+        clerk = role("clerk", "customer")
+        self.held_first(full_step(1, "role.upsert", "/roles/clerk", clerk, 7, impact="access"))
+        before = self.rows()
+        self.refused_after(full_step(1, "role.disable", "/roles/clerk", clerk, 14, impact="access"),
+                           full_step(2, "role.upsert", "/roles/clerk", clerk, 7, impact="access"))
+        self.assertEqual(self.rows(), before)
+
+
+OTHER_REP = {"doctype": "Report", "report_name": "other_rep", "ref_doctype": "Sales Order", "report_type": "Report Builder",
+             "is_standard": "No", "module": "Accounts", "disabled": 0, "roles": [{"role": "Accounts Manager"}],
+             "json": '{"columns": [["name", "Sales Order"]], "filters": []}'}
+
+
+class TestOneReportPerStep(UndoSite):
+    """Fix round 1 (H1 of the #953 review): the pointer's last part, `subject.id` and `definition.id` name one report (and
+    one workflow, one role) at plan, at readiness and on execute (`definition_conflict`), so the engine proof, the write
+    and the undo can never be about different reports. The probe: a hand-made `other_rep` next to the legacy report."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            f.get_doc(copy.deepcopy(OTHER_REP)).insert(ignore_permissions=True)
+
+    def mismatches(self, kind: str, definition: dict, root: str, own: str, phase: int) -> dict:
+        def step(pointer_id: str, subject_id: str, defn_id: str) -> dict:
+            out = full_step(1, kind, f"/{root}/{pointer_id}", {**definition, "id": defn_id}, phase)
+            out["subject"]["id"] = subject_id
+            return out
+        return {"definition names another": step(own, own, "other_rep"),
+                "subject names another": step(own, "other_rep", own),
+                "pointer names another": step("other_rep", own, own)}
+
+    def assert_conflict_everywhere(self, step: dict) -> None:
+        site = self.eng.current_site_db()
+        before = copy.deepcopy({t: site.rows.get(t, {}) for t in ("tabReport", "tabWorkflow", "tabRole", "tabHas Role")})
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1)})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                         [("blocked", "definition_conflict")], plan)
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                             ("definition_conflict", True))
+        self.assertEqual(copy.deepcopy({t: site.rows.get(t, {}) for t in before}), before)
+
+    def test_a_report_step_naming_two_reports_is_refused_everywhere(self) -> None:
+        for kind, defn, phase in (("report.upsert", report("customer"), 10), ("report.disable", LEGACY_REPORT, 11)):
+            for name, step in self.mismatches(kind, defn, "reports", "stock_on_hand", phase).items():
+                with self.subTest(kind=kind, case=name):
+                    self.assert_conflict_everywhere(step)
+
+    def test_a_workflow_or_role_step_naming_two_is_refused_everywhere(self) -> None:
+        """The same gap: `_deploy_workflow` wrote `definition.id`, the record and `workflow.disable` follow the pointer;
+        `role.upsert` was checked on execute only, `role.disable` nowhere."""
+        cases = [("workflow.upsert", FLOW, "workflows", "customer_flow", 8),
+                 ("workflow.disable", FLOW, "workflows", "customer_flow", 13),
+                 ("role.upsert", role("viewer", "customer"), "roles", "viewer", 7),
+                 ("role.disable", role("viewer", "customer"), "roles", "viewer", 14)]
+        for kind, defn, root, own, phase in cases:
+            for name, step in self.mismatches(kind, defn, root, own, phase).items():
+                with self.subTest(kind=kind, case=name):
+                    self.assert_conflict_everywhere(step)
+
+    def test_the_engine_read_follows_the_pointer(self) -> None:
+        """The engine is read for the report the pointer names, never the definition's id (behind the check above)."""
+        step = full_step(1, "report.upsert", "/reports/stock_on_hand", {**report("customer"), "id": "other_rep"}, 10)
+        self.assertEqual(FrappeRuntimeBackend._step_report_id(step), "stock_on_hand")
+
+    def test_an_entity_step_naming_two_entities_is_refused_at_plan(self) -> None:
+        """The same gap on entity steps: the plan judged the pointer's entity; execute follows `subject.id`, and the record
+        keeps an `entity.add` under its `definition.id`."""
+        UndoSite.setUp(self)  # a fresh site whose record holds customer
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+        quarantine = full_step(1, "entity.quarantine", "/entities/customer", CUSTOMER, 16, impact="destructive")
+        quarantine["subject"]["id"] = "supplier"
+        add = full_step(1, "entity.add", "/entities/widget", {**WIDGET, "id": "gadget"}, 4, impact="data_shape",
+                        ddl="additive")  # pointer and subject: widget
+        for step, inverse_step in ((quarantine, entity_add(CUSTOMER, seq=1)), (add, entity_quarantine(WIDGET))):
+            with self.subTest(step["kind"]):
+                inverse = artifact([inverse_step], kind="inverse", base=revision(self.revision + 1), target=self.revision)
+                plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision),
+                                                               target=self.revision + 1, inverse=inverse)})
+                self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                                 [("blocked", "definition_conflict")], plan)
+
+    def test_a_report_entity_that_is_a_list_is_refused_everywhere(self) -> None:
+        """Fix round 1 (L3): the plan refused it; readiness and execute now give the same code, nothing written."""
+        step = full_step(1, "report.upsert", "/reports/stock_on_hand", {**report("customer"), "entity": ["customer"]}, 10)
+        before = engine_view(self.eng)
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1)})
+        self.assertEqual([s.get("reasonCode") for s in plan["steps"]], ["unsupported_value_type"], plan)
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                             ("unsupported_value_type", True))
+        self.assertEqual(engine_view(self.eng), before)

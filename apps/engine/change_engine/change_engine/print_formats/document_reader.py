@@ -58,8 +58,12 @@ review of #939, item 4):
     the review measured at 75 seconds and 1 GB as a PDF.
 (5) An error without a known ``code`` gives the same general answer.
 (6) The PDF function only gets pages made by this file, and nothing is cached.
-(7) The tax invoice does not go through this door before ``_load_doc_safe``
-    (``bilingual_tax_invoice.py:1767``) checks the reader's rights as ``_load`` does here.
+(7) The tax invoice is not a kind of this reader yet. Since ERP-025 slice 8 its adapter
+    (``sales_invoice_to_zatca_dict``) reads the invoice, the company, the customer and both
+    addresses with the session user's rights itself: no user or Guest, a record that is missing
+    or not readable, or a filled field hidden by field-level rights is a refusal with a stable
+    code, never a left-out fact, and the invoice record is not changed. Duties (1) to (6) still
+    apply to any route that gives the invoice out.
 """
 
 from __future__ import annotations

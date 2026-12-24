@@ -716,6 +716,8 @@ class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
 
         class _Engine:
             db = SimpleNamespace(get_single_value=lambda *a: "Asia/Dubai")
+            session = SimpleNamespace(user="Administrator")  # ERP-025 slice 8
+            has_permission = staticmethod(lambda d, p="read", doc=None, throw=False: doc is not None)
 
             def __init__(self, country):
                 self.country = country
@@ -794,7 +796,15 @@ class _Site:
         if doctype == "Address":
             return _record(address_line1="Street 1", city="Dubai", country=self.country,
                            **self.address)
+        if doctype == "Customer":  # ERP-025 slice 8: a linked record must exist; a blank card
+            return _record()
         raise LookupError(name)
+
+    session = _record(user="Administrator")  # ERP-025 slice 8: every record is read as the user
+
+    @staticmethod
+    def has_permission(doctype, ptype="read", doc=None, throw=False):
+        return doc is not None
 
 
 def _pack(**tax) -> dict:

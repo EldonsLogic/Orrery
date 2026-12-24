@@ -1,4 +1,4 @@
-"""Send limits of one message (contract section 10, EML-007): rate, warm-up and tenant budget.
+"""Send limits of one message (contract section 10, EML-007): rate, warm-up, tenant budget and the part for invoices.
 
 Every number is read from the tenant's stored configuration, never from the send request. The store
 counts a message against all of them in the same atomic step as its recipient claim
@@ -24,30 +24,47 @@ def _marketing_cap(warmup):
     return _whole(warmup["marketingDailyCap"], 1)
 
 
+def _domain_warmup(store, send):
+    """(shared domain, daily cap): the subdomains of one parent share one count (ADR-0157).
+
+    The parent is ``warmupDomain``, written by the platform when it verifies the domain. The lowest number of the
+    tenant's records with that parent holds, so neither a second record nor a second subdomain raises it.
+    """
+    tenant, name = send["tenantId"], send["fromDomain"].lower()
+    own = store.get("domains", (tenant, send["senderDomainRef"]))
+    shared = own["warmupDomain"]
+    if name != shared and not name.endswith("." + shared):
+        raise LimitsUnreadable()
+    siblings = [record for (owner, _), record in store.items("domains")
+                if owner == tenant and record.get("warmupDomain") == shared and "warmup" in record]
+    return shared, min(_marketing_cap(record["warmup"]) for record in [own] + siblings)
+
+
 def send_limits(store, send):
     """[(scope, window, cap)] for one recipient of ``send``; every scope starts with a kind and the tenant.
 
-    Ranges are the capability schema's. All groups must be readable for either purpose, though warm-up
-    caps marketing only. The connection and the sender domain each have their own warm-up record: the
-    domain's holds over all connections, so the choice of connection never raises it.
+    Ranges are the contract's (section 10). Marketing has four limits more: the warm-up of the connection and of the
+    sender domain, and what is left of the two daily caps after the part set aside for transactional mail. Warm-up
+    and that part are never read for a transactional send, so an invoice does not wait for them.
     """
-    tenant, connection, domain = send["tenantId"], send["connectionRef"], send["fromDomain"].lower()
+    tenant, connection = send["tenantId"], send["connectionRef"]
     capability, budget = store.get("capabilities", (tenant, connection)), store.get("send_budgets", tenant)
     try:
         rate = capability["rateLimit"]
-        per_second = _whole(rate["maxPerSecond"], 1, 500)
         per_day = _whole(rate["maxPerDay"], 1, 5000000)
-        connection_marketing = _marketing_cap(capability["warmup"])
-        domain_marketing = _marketing_cap(store.get("domain_warmups", (tenant, domain)))
         tenant_day = _whole(budget["maxPerDay"], 0)
+        limits = [(("rate", tenant, connection), SECOND, _whole(rate["maxPerSecond"], 1, 500)),
+                  (("day", tenant, connection), DAY, per_day),
+                  (("budget", tenant), DAY, tenant_day)]
+        if send["purpose"] != "transactional":
+            open_part = 100 - _whole(budget["transactionalReservePercent"], 1, 99)
+            shared, domain_cap = _domain_warmup(store, send)
+            limits += [(("marketing_day", tenant, connection), DAY, per_day * open_part // 100),
+                       (("marketing_budget", tenant), DAY, tenant_day * open_part // 100),
+                       (("warmup_connection", tenant, connection), DAY, _marketing_cap(capability["warmup"])),
+                       (("warmup_domain", tenant, shared), DAY, domain_cap)]
     except (KeyError, TypeError):
         raise LimitsUnreadable() from None
-    limits = [(("rate", tenant, connection), SECOND, per_second),
-              (("day", tenant, connection), DAY, per_day),
-              (("budget", tenant), DAY, tenant_day)]
-    if send["purpose"] == "marketing":
-        limits += [(("warmup_connection", tenant, connection), DAY, connection_marketing),
-                   (("warmup_domain", tenant, domain), DAY, domain_marketing)]
     return limits
 
 

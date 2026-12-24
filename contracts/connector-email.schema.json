@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:connector-email:0.1.0",
-  "version": "0.1.0",
+  "$id": "urn:platform:contract:connector-email:0.2.0",
+  "version": "0.2.0",
   "title": "Email sending connector objects",
-  "description": "Draft (ADR-0081 Proposed, DSC-025). The six objects of connector-email.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules: they are enforced at runtime by the email connector service that DSC-026 builds; this contract adds no validator code, and its tests only check that each rule is written.",
+  "description": "Draft (ADR-0081 and ADR-0157 Proposed, DSC-025). The seven objects of connector-email.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules: they are enforced at runtime by the email connector service that DSC-026 builds; this contract adds no validator code, and its tests only check that each rule is written.",
   "x-event-types": ["email.send_requested", "email.delivered", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.suppressed", "email.suppression_lifted", "email.webhook_rejected"],
   "x-validator-rules": [
     "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the verified signature), never from payload text (sections 5 and 12)",
@@ -35,13 +35,20 @@
     "Mailgun: the signature token is cached for dedupRetentionHours and a seen token is refused (EML-001); SendGrid: the signed timestamp must be inside replayWindowSeconds",
     "a suppression lift (state lifted) for reason complaint or unsubscribe names a liftConsentRef whose record has capturedBy contact and capturedAt after the suppression's createdAt; a tenant user can never lift it",
     "a send under a capability with environment sandbox is refused unless every recipient is on the tenant test allowlist named by testAllowlistRef (EML-012)",
-    "a verified webhook whose event type is not in the eventType list is acknowledged, dropped, alerted and audited, and becomes no object (EML-013)"
+    "a verified webhook whose event type is not in the eventType list is acknowledged, dropped, alerted and audited, and becomes no object (EML-013)",
+    "a webhook whose verification could not be made (no trusted certificate, a verifier that fails, a stored secret or window that cannot be used) is answered 503 with an alert and nothing is processed; 401 is only for a check that was made and failed (EML-001)",
+    "SES: a message whose signed Timestamp is older than dedupRetentionHours less 300 seconds, or more than 300 seconds ahead, is refused (EML-001)",
+    "every daily cap counts messages per recipient over any 24 hours in a row, before the provider call, in one atomic step with the recipient claim (EML-007); a cap that is missing or outside its range refuses the send",
+    "marketing uses at most rateLimit.maxPerDay and send_budget.maxPerDay less the transactionalReservePercent of each, rounded down; while that percentage is not set every marketing send is refused; a transactional send never reads it",
+    "warmup.marketingDailyCap caps marketing in state warming and complete, for the connection and for the sender domain; a sender_domain without warmup refuses marketing only; a transactional send never reads a warm-up",
+    "warmupDomain is the registrable parent of domain (or domain itself), written by platform code at verification, never typed; the sender domains of one tenant with the same warmupDomain share one count, and the lowest marketingDailyCap among them holds; a warmupDomain that is not the domain or a parent of it refuses marketing",
+    "a domain that is verified for one tenant is refused for another tenant (EML-019)"
   ],
   "type": "object",
   "required": ["kind", "tenantId"],
-  "properties": {"kind": {"enum": ["capability", "connect_request", "sender_domain", "send_request", "delivery_event", "suppression_entry"]}},
+  "properties": {"kind": {"enum": ["capability", "connect_request", "sender_domain", "send_budget", "send_request", "delivery_event", "suppression_entry"]}},
   "oneOf": [
-    {"$ref": "#/$defs/capability"}, {"$ref": "#/$defs/connectRequest"}, {"$ref": "#/$defs/senderDomain"},
+    {"$ref": "#/$defs/capability"}, {"$ref": "#/$defs/connectRequest"}, {"$ref": "#/$defs/senderDomain"}, {"$ref": "#/$defs/sendBudget"},
     {"$ref": "#/$defs/sendRequest"}, {"$ref": "#/$defs/deliveryEvent"}, {"$ref": "#/$defs/suppressionEntry"}
   ],
   "$defs": {
@@ -78,7 +85,7 @@
           "required": ["scheme", "signedTimestamp", "replayWindowSeconds", "maxEventAgeHours", "dedupRetentionHours", "dedupStore"],
           "properties": {
             "scheme": {"enum": ["sns_signature_v2", "basic_auth_ip_allowlist", "ecdsa_signed_timestamp", "hmac_sha256_timestamp_token"]},
-            "signedTimestamp": {"type": "boolean"},
+            "signedTimestamp": {"type": "boolean", "description": "True where a signed time is held to replayWindowSeconds. False for SES although Amazon signs Timestamp: a delivery it repeats later than that window must still count, so its age is held to dedupRetentionHours (section 5)."},
             "replayWindowSeconds": {"type": ["integer", "null"], "minimum": 60, "maximum": 3600},
             "maxEventAgeHours": {"type": "integer", "minimum": 24, "maximum": 168},
             "dedupRetentionHours": {"type": "integer", "minimum": 168, "maximum": 2160, "default": 192},
@@ -138,10 +145,22 @@
           }
         },
         "checkedAt": {"$ref": "#/$defs/time"},
+        "warmupDomain": {"$ref": "#/$defs/domain", "description": "The registrable domain whose warm-up count this one shares (section 10). Written by platform code at verification, never typed."},
+        "warmup": {"type": "object", "additionalProperties": false, "required": ["state", "marketingDailyCap"], "properties": {"state": {"enum": ["warming", "complete"]}, "marketingDailyCap": {"type": "integer", "minimum": 1}}},
         "goLiveItem": {"const": true}
       },
+      "dependentRequired": {"warmup": ["warmupDomain"]},
       "if": {"properties": {"state": {"const": "verified"}}},
       "then": {"properties": {"checks": {"properties": {"spf": {"const": "pass"}, "dkim": {"const": "pass"}, "dmarc": {"properties": {"record": {"const": "present"}, "policy": {"enum": ["none", "quarantine", "reject"]}, "aligned": {"const": true}}}}}}}
+    },
+    "sendBudget": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "maxPerDay"],
+      "properties": {
+        "kind": {"const": "send_budget"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "maxPerDay": {"type": "integer", "minimum": 0, "description": "Emails the whole tenant may send in any 24 hours in a row, one for each recipient, over all connections, sender domains and purposes."},
+        "transactionalReservePercent": {"type": "integer", "minimum": 1, "maximum": 99, "description": "The part of rateLimit.maxPerDay and of maxPerDay that marketing may not use. The founders have not set its size (Q-942); while it is missing, marketing is refused."}
+      }
     },
     "sendRequest": {
       "type": "object", "additionalProperties": false,

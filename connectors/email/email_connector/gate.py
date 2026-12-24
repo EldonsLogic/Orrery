@@ -374,6 +374,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         claim = _claim_record(store, send, contact_ref, contact["address"]) if code is None else None
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
             limits = send_limits(store, send)
+            claim["countedIn"] = [list(scope) for scope in refundable(limits)]  # lost counts are rebuilt from the claims
             code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
                                    "unavailable")
         if code and (single or code in ("EML-007", "unavailable")):
@@ -457,7 +458,7 @@ def _claim_record(store, send, contact_ref, address):
     """
     key_id, key = current_key(store, send["tenantId"])
     return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)
-            "connectionRef": send["connectionRef"], "senderDomain": send["fromDomain"].lower(),
+            "connectionRef": send["connectionRef"],
             "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
             "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}

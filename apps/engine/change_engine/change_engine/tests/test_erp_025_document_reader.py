@@ -46,6 +46,12 @@ class _Denied(Exception):
 class _Doc(dict):
     """A record as the engine returns it: ``get`` like a mapping."""
 
+    hidden: tuple = ()  # fields the session user may not read (field-level permission)
+
+    def apply_fieldlevel_read_permissions(self):
+        for field in self.hidden:
+            self.pop(field, None)
+
 
 def _gle(day, dr, cr, **change):
     """One stored ledger entry; the database sums its decimals exactly."""
@@ -85,12 +91,12 @@ class FakeEngine:
         self.denied: set[tuple[str, str, str]] = set()  # (doctype, ptype, name or "")
         self.calls: list[tuple] = []
         self.records = {
-            ("Company", CO): _Doc(company_name=CO, company_name_in_arabic="النخلة للتجارة",
+            ("Company", CO): _Doc(name=CO, company_name=CO, company_name_in_arabic="النخلة للتجارة",
                                   tax_id="300000000000003"),
             ("Company", OTHER_CO): _Doc(company_name=OTHER_CO),
-            ("Customer", CUST): _Doc(customer_name="Gulf Office Supplies",
+            ("Customer", CUST): _Doc(name=CUST, customer_name="Gulf Office Supplies",
                                      customer_name_in_arabic="الخليج للوازم المكتبية"),
-            ("Account", ACC): _Doc(company=CO, is_group=0, account_type="Receivable",
+            ("Account", ACC): _Doc(name=ACC, company=CO, is_group=0, account_type="Receivable",
                                    account_currency="SAR"),
             ("Payment Entry", "PAY-0042"): _Doc(
                 name="PAY-0042", company=CO, docstatus=1, payment_type="Receive",
@@ -110,6 +116,9 @@ class FakeEngine:
             {"account": "'Closing (Opening + Total)'", DR: 6750.0, CR: 4000.0},
         ]
         self.gl_meta = {"GLE-1": (CO, 0, "SAR"), "GLE-2": (CO, 0, "SAR")}
+        self.hooks: dict = {"permission_query_conditions": {"Contact": ["x.contact_query"]}}
+        self.script_map: dict = {"permission_query": {"Contact": "contact script"}}
+        self.cleared = 0
         # The stored ledger: an opening entry and a period closing entry before the period
         # (both counted), the two period entries, and one decoy per filter.
         self.ledger = [_gle("2026-01-01", "1200", "0", voucher_type="Journal Entry",
@@ -154,9 +163,18 @@ class FakeEngine:
     # --- the engine module surface the reader uses
     def get_doc(self, doctype, name):
         self.calls.append(("get_doc", doctype, name))
-        if (doctype, name) not in self.records:
-            raise _Missing(name)
-        return self.records[(doctype, name)]
+        for (dtype, key), record in self.records.items():  # the database's collation: case
+            if dtype == doctype and key.casefold() == name.casefold():
+                return record
+        raise _Missing(name)
+
+    def clear_messages(self):
+        self.cleared += 1
+        self.calls.append(("clear_messages",))
+
+    def get_hooks(self, hook, default=None):
+        self.calls.append(("get_hooks", hook))
+        return self.hooks.get(hook, default)
 
     def has_permission(self, doctype, ptype="read", doc=None, user=None, throw=False):
         self.calls.append(("has_permission", doctype, ptype, user, throw))
@@ -170,8 +188,9 @@ class FakeEngine:
         if fields and len(fields) == 1 and fields[0].startswith("sum("):
             return self._sum(filters, fields[0])
         names = filters["name"][1]
-        return [{"name": n, "company": self.gl_meta[n][0], "is_cancelled": self.gl_meta[n][1],
-                 "account_currency": self.gl_meta[n][2]} for n in names if n in self.gl_meta]
+        return [{f: {"name": n, "company": self.gl_meta[n][0], "is_cancelled": self.gl_meta[n][1],
+                     "account_currency": self.gl_meta[n][2]}[f] for f in fields}
+                for n in names if n in self.gl_meta]
 
     def _sum(self, filters, field):
         if ("GL Entry", "sum", "") in self.denied:
@@ -195,7 +214,9 @@ class FakeEngine:
         return [{alias: sum((r[side] for r in rows), Decimal(0)) if rows else None}]
 
     def get_attr(self, path):
-        return {"frappe.desk.query_report.run": self._run}[path]
+        return {"frappe.desk.query_report.run": self._run,
+                "frappe.core.doctype.server_script.server_script_utils.get_server_script_map":
+                    lambda: self.script_map}[path]
 
     def _run(self, report_name, filters=None, **kwargs):
         self.calls.append(("run", report_name, filters, kwargs))
@@ -428,6 +449,41 @@ class TestNoLedgerEntryHidden(unittest.TestCase):
         self.assertIn(("get_user_permissions", "accounts@example.invalid"), fm.calls)
         self.assertIn(("get_role_permissions", fm.links, "accounts@example.invalid"), fm.calls)
 
+    def test_four_more_ways_to_hide_entries_are_refused(self):
+        # Eldon's #939 item 16: a hook for ledger entries or "*", a permission query script for
+        # ledger entries, or no read right: each hides the same rows from the sum and the report.
+        cases = {"hook": lambda fm: fm.hooks["permission_query_conditions"].update(
+                     {"GL Entry": ["app.module.query"]}),
+                 "hook *": lambda fm: fm.hooks["permission_query_conditions"].update(
+                     {"*": ["app.module.query"]}),
+                 "script": lambda fm: fm.script_map["permission_query"].update(
+                     {"GL Entry": "hide some"}),
+                 "no read": lambda fm: fm.role.pop("read")}
+        for case, change in cases.items():
+            with self.subTest(case=case):
+                fm = FakeEngine()
+                change(fm)
+                self.assertEqual(_code(self, lambda: _statement(fm)),
+                                 "statement_rows_may_be_hidden")
+                self.assertFalse([c for c in fm.calls if c[0] == "get_list"
+                                  and c[3][0].startswith("sum(")])
+        fm = FakeEngine()  # a hook and a script for another record type only: allowed
+        self.assertIn("2,750.00", _statement(fm))
+        self.assertIn(("get_hooks", "permission_query_conditions"), fm.calls)
+
+    def test_a_hook_or_script_lookup_error_is_refused(self):
+        for broken in ("hooks", "scripts"):
+            with self.subTest(broken=broken):
+                fm = FakeEngine()
+                if broken == "hooks":
+                    fm.get_hooks = lambda *a: (_ for _ in ()).throw(ValueError("frappe"))
+                else:
+                    real = fm.get_attr
+                    fm.get_attr = lambda p, real=real: (
+                        (_ for _ in ()).throw(ValueError("frappe"))
+                        if p.endswith("get_server_script_map") else real(p))
+                self.assertEqual(_code(self, lambda: _statement(fm)), "statement_balance_failed")
+
     def test_a_limit_lookup_error_is_refused(self):
         fm = FakeEngine()
         fm.get_meta = lambda d: (_ for _ in ()).throw(ValueError("tabGL Entry"))
@@ -551,6 +607,83 @@ class TestNoLedgerEntryHidden(unittest.TestCase):
         fm.records[("Account", ACC)]["account_currency"] = "XYZ"
         self.assertEqual(_code(self, lambda: _statement(fm)), "statement_currency_unsupported")
 
+    def test_the_records_own_names_are_used_not_the_asked_strings(self):
+        # Review low (a): the database finds a record by another case; everything after the
+        # lookup uses the record's own name, so the statement is the record's, not the request's.
+        fm = FakeEngine()
+        doc = _statement(fm, account=ACC.lower(), customer=CUST.lower())
+        self.assertIn("2,750.00", doc)
+        run = json.loads(next(c for c in fm.calls if c[0] == "run")[2])
+        self.assertEqual((run["account"], run["party"]), ([ACC], [CUST]))
+        sums = [json.loads(c[2]) for c in fm.calls if c[0] == "get_list"
+                and c[3][0].startswith("sum(")]
+        self.assertEqual({(f["account"], f["party"]) for f in sums}, {(ACC, CUST)})
+        self.assertNotIn(CUST.lower(), doc)
+
+    def test_a_record_without_a_name_is_hidden(self):
+        fm = FakeEngine()
+        fm.records[("Account", ACC)]["name"] = None
+        self.assertEqual(_code(self, lambda: _statement(fm)), "document_not_available")
+
+    def test_any_other_lookup_error_gives_the_one_answer_without_its_text(self):
+        # Review low (b).
+        for doctype in ("Payment Entry", "Account"):
+            with self.subTest(doctype=doctype):
+                fm = FakeEngine()
+                real = fm.get_doc
+                fm.get_doc = lambda d, n, real=real, doctype=doctype: (
+                    (_ for _ in ()).throw(ValueError("tabPayment Entry frappe"))
+                    if d == doctype else real(d, n))
+                call = (lambda: _receipt(fm)) if doctype == "Payment Entry" \
+                    else (lambda: _statement(fm))
+                with self.assertRaises(DocumentReadRefused) as caught:
+                    call()
+                self.assertEqual(str(caught.exception),
+                                 "document_not_available: the document is not available")
+
+    def test_more_entries_than_the_cap_are_refused_before_they_are_read(self):
+        # Review medium 4: refused right after the report, before the entries' own reads.
+        fm = FakeEngine()
+        with mock.patch.object(reader, "MAX_ENTRIES", 1):
+            self.assertEqual(_code(self, lambda: _statement(fm)), "statement_too_long")
+        self.assertFalse([c for c in fm.calls if c[0] == "get_list"])
+        fm = FakeEngine()
+        with mock.patch.object(reader, "MAX_ENTRIES", 2):
+            self.assertIn("2,750.00", _statement(fm))
+        self.assertEqual(reader.MAX_ENTRIES, 5000)  # the renderer's own cap
+
+    def test_the_entries_are_put_in_date_order(self):
+        # Eldon's #939 item 14: the report groups by document number, so a payment cancelled
+        # later (its reversal booked on the cancel date) sits before an invoice dated between.
+        fm = FakeEngine()
+        rev = fm._row("GLE-3", datetime.date(2026, 11, 25), "Payment Entry", "Receive",
+                      "PAY-0042", 4000.0, 0.0)
+        inv2 = fm._row("GLE-4", datetime.date(2026, 11, 12), "Sales Invoice", "Sales Invoice",
+                       "INV-0102", 100.0, 0.0)
+        fm.report_rows[3:3] = [rev, inv2]
+        fm.report_rows[-2].update({DR: 9850.0})
+        fm.report_rows[-1].update({DR: 10850.0})
+        fm.gl_meta.update({"GLE-3": (CO, 0, "SAR"), "GLE-4": (CO, 0, "SAR")})
+        fm.ledger += [_gle("2026-11-25", "4000", "0"), _gle("2026-11-12", "100", "0")]
+        doc = _statement(fm)
+        body = doc[doc.index("<tbody>"):]
+        self.assertEqual(re.findall(r"2026-11-\d\d", body),
+                         ["2026-11-03", "2026-11-10", "2026-11-12", "2026-11-25"])
+        self.assertIn("6,850.00", doc)
+
+    def test_a_period_ending_before_it_starts_is_refused_before_any_read(self):
+        # Eldon's #939 item 19, part 2.
+        fm = FakeEngine()
+        self.assertEqual(_code(self, lambda: _statement(fm, from_date="2026-11-30",
+                                                        to_date="2026-11-01")),
+                         "document_request_invalid")
+        self.assertFalse([c for c in fm.calls if c[0] in ("get_doc", "run", "get_list")])
+        one_day = FakeEngine()  # one day passes the request check (the stand-in's report then
+        # still holds November's entries, which the renderer refuses as outside the period)
+        self.assertEqual(_code(self, lambda: _statement(one_day, from_date="2026-11-30",
+                                                        to_date="2026-11-30")),
+                         "statement_entry_outside_period")
+
 
 class TestRequests(unittest.TestCase):
     def test_an_unknown_kind_is_refused_with_a_stable_code(self):
@@ -592,6 +725,33 @@ class TestRequests(unittest.TestCase):
                      "hrms.", "import_module", "__import__"):
             self.assertNotIn(word, source)
 
+    def test_engine_messages_are_cleared_after_every_answer(self):
+        # Eldon's #939 item 22: a caught "not found" still leaves its message in the engine.
+        for call, refused in ((lambda fm: _receipt(fm), False),
+                              (lambda fm: _receipt(fm, "PAY-9999"), True),
+                              (lambda fm: _statement(fm), False),
+                              (lambda fm: _statement(fm, customer="CUST-9999"), True),
+                              (lambda fm: _statement(fm, to_date="2026-11-31"), True)):
+            fm = FakeEngine()
+            if refused:
+                with self.assertRaises(ValueError):
+                    call(fm)
+            else:
+                call(fm)
+            self.assertEqual(fm.cleared, 1)
+            self.assertEqual(fm.calls[-1], ("clear_messages",))
+
+    def test_fields_the_user_may_not_read_are_removed_first(self):
+        # Eldon's #939 item 9: a hidden tax number does not print; a hidden amount refuses.
+        fm = FakeEngine()
+        fm.records[("Company", CO)].hidden = ("tax_id",)
+        self.assertNotIn("300000000000003", _receipt(fm))
+        self.assertIn("300000000000003", _receipt(FakeEngine()))
+        fm = FakeEngine()
+        fm.records[("Payment Entry", "PAY-0042")].hidden = ("paid_amount", "received_amount")
+        with self.assertRaises(ValueError):
+            _receipt(fm)
+
     def test_branding_is_neutral_until_a_per_company_source_exists(self):
         self.assertNotIn("branding", inspect.signature(reader.render_document_for_user).parameters)
         doc = _receipt(FakeEngine())
@@ -620,7 +780,7 @@ class TestPdfFetchesNothing(unittest.TestCase):
             def __init__(self, **kwargs):
                 captured["html"] = kwargs
 
-            def write_pdf(self):
+            def write_pdf(self, finisher=None):
                 return b"%PDF-1.7 synthetic"
 
         weasy = type("W", (), {"HTML": HTML})
@@ -633,12 +793,65 @@ class TestPdfFetchesNothing(unittest.TestCase):
         self.assertIsNone(captured["html"]["base_url"])
         self.assertIsInstance(captured["html"]["url_fetcher"], URLFetcher)
 
+    def test_the_producer_name_is_left_out_of_the_file(self):
+        # Review low (c): the PDF keeps no producer name or version.
+        seen = {}
+
+        class HTML:
+            def __init__(self, **kwargs):
+                pass
+
+            def write_pdf(self, finisher=None):
+                pdf = type("P", (), {"info": {"Title": "x", "Producer": "WeasyPrint 70.0"}})()
+                finisher(object(), pdf)
+                seen.update(pdf.info)
+                return b"%PDF-1.7 synthetic"
+
+        weasy = type("W", (), {"HTML": HTML})
+        urls = type("U", (), {"URLFetcher": lambda **kw: object(), "FatalURLFetchingError": _Fatal})
+        with mock.patch.dict("sys.modules", {"weasyprint": weasy, "weasyprint.urls": urls}):
+            reader.render_document_pdf("<html></html>")
+        self.assertEqual(seen, {"Title": "x"})
+
+    def test_a_statement_longer_than_the_pdf_cap_is_refused_before_rendering(self):
+        # Review medium 4: 1,000 entries print as a PDF, 1,001 do not; the HTML keeps 5,000.
+        from change_engine.tests import test_erp_025_customer_statement as stmt
+
+        started = []
+
+        class HTML:
+            def __init__(self, **kwargs):
+                started.append(1)
+
+            def write_pdf(self, finisher=None):
+                return b"%PDF-1.7 synthetic"
+
+        weasy = type("W", (), {"HTML": HTML})
+        urls = type("U", (), {"URLFetcher": lambda **kw: object(), "FatalURLFetchingError": _Fatal})
+        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 1000)
+        for count, ok in ((0, True), (1000, True), (1001, False)):
+            with self.subTest(count=count):
+                data = stmt._statement()
+                data["entries"] = [stmt._entry("2026-11-03", "Sales Invoice", "Sales Invoice",
+                                               f"INV-{i:05d}", dr="1.00") for i in range(count)]
+                data["total"] = {DR: f"{count}.00", CR: "0.00"}
+                data.update(stmt._close(f"{1000 + count}.00", "0.00"))
+                html = reader.render_customer_statement_html(data)
+                started.clear()
+                with mock.patch.dict("sys.modules", {"weasyprint": weasy, "weasyprint.urls": urls}):
+                    if ok:
+                        reader.render_document_pdf(html)
+                    else:
+                        self.assertEqual(_code(self, lambda: reader.render_document_pdf(html)),
+                                         "document_pdf_too_long")
+                self.assertEqual(bool(started), ok)
+
     def test_output_that_is_not_a_pdf_is_refused(self):
         class HTML:
             def __init__(self, **kwargs):
                 pass
 
-            def write_pdf(self):
+            def write_pdf(self, finisher=None):
                 return b"<html>"
 
         weasy = type("W", (), {"HTML": HTML})
@@ -652,7 +865,7 @@ class TestPdfFetchesNothing(unittest.TestCase):
             def __init__(self, **kwargs):
                 pass
 
-            def write_pdf(self):
+            def write_pdf(self, finisher=None):
                 raise _Fatal('Error fetching "file:///etc/passwd"')
 
         weasy = type("W", (), {"HTML": HTML})
@@ -697,6 +910,11 @@ class TestLaterPages(unittest.TestCase):
         self.assertIn('[data-document-kind="customer_statement"] tr.grand-row, '
                       '[data-document-kind="customer_statement"] .doc-footer '
                       "{ break-before: avoid; }", _css())
+
+    def test_an_entry_row_is_never_split_across_pages(self):
+        # Review medium 2: WeasyPrint split a row at every seam (bench test_08 checks the PDF).
+        self.assertIn('[data-document-kind="customer_statement"] .lines-table tr '
+                      "{ break-inside: avoid; }", _css())
 
     def test_no_record_text_in_the_stylesheet(self):
         self.assertNotIn("Gulf", _css())

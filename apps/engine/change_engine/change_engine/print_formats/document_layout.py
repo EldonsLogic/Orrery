@@ -172,12 +172,13 @@ bdi[dir="rtl"] { direction: rtl; }
 .delivery-box { border: 1px solid var(--doc-border); background: var(--doc-surface); margin-bottom: 4.5mm; break-inside: avoid; }
 .lines-table { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
 [data-document-kind="customer_statement"] .lines-table { table-layout: fixed; }
-[data-document-kind="customer_statement"] .lines-table th:nth-child(1) { width: 20mm; }
-[data-document-kind="customer_statement"] .lines-table th:nth-child(2) { width: 44mm; }
-[data-document-kind="customer_statement"] .lines-table th:nth-child(4) { width: 40mm; }
-[data-document-kind="customer_statement"] .lines-table th:nth-child(5) { width: 40mm; }
+[data-document-kind="customer_statement"] .lines-table col:nth-child(1) { width: 20mm; }
+[data-document-kind="customer_statement"] .lines-table col:nth-child(2) { width: 44mm; }
+[data-document-kind="customer_statement"] .lines-table col:nth-child(4) { width: 40mm; }
+[data-document-kind="customer_statement"] .lines-table col:nth-child(5) { width: 40mm; }
 [data-document-kind="customer_statement"] .lines-table td.desc-col { overflow-wrap: normal; }
 [data-document-kind="customer_statement"] tr.last-line { break-before: avoid; }
+[data-document-kind="customer_statement"] .lines-table tr { break-inside: avoid; }
 [data-document-kind="customer_statement"] tr.grand-row,
 [data-document-kind="customer_statement"] .doc-footer { break-before: avoid; }
 [data-document-kind="customer_statement"] { page: statement; }

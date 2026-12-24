@@ -9,6 +9,13 @@ real field types (floats, dates) through the exact conversion, and the WeasyPrin
 A4, Arabic text in the file, fonts embedded, no URL fetched, the customer's name and a page number
 on later pages, and the closing rows never alone on the last page.
 
+The immutable ledger is turned on here and read back, as tenant provisioning does for every site
+(ERP-022), and its old value is put back at the end (Eldon's review of #939, item 51): in CI an
+earlier module had turned it on, and a run without it saw another ledger. With it, a cancel
+books reversing entries on the cancel date, so the cancelled payment of test_05 has its own
+customer and the 599.95 anchor of the main customer stays independent; test_11 prints a
+statement with a payment cancelled today, in date order (items 14 and 51).
+
 Reuses the ERP-037 companies and helpers. The invoice, the payment and the users made here are
 cancelled or deleted at the end. All data is synthetic and the CI site is throwaway.
 """
@@ -39,10 +46,14 @@ from change_engine.tests import test_erp_025_customer_statement as _stmt
 from change_engine.tests import test_erp_037_branded_real_bench as _e37
 
 CUSTOMER = "ERP025 Reader Customer"
+CANCEL_CUSTOMER = "ERP025 Cancelled Payment Customer"  # test_05's own: its cancel moves no other figure
+SEQUENCE_CUSTOMER = "ERP025 Date Order Customer"  # test_11's own
 POSTED = _e37.POSTING_DATE
 ACCOUNTS_USER = "accounts.erp025@example.invalid"
 UAE_USER = "uae.erp025@example.invalid"
 STOCK_USER = "stock.erp025@example.invalid"
+# Eldon's item 43: an accounts user of company 1 limited to another customer.
+LIMITED_USER = "limited.erp025@example.invalid"
 HIDDEN = ("document_not_available", "document_not_available: the document is not available")
 
 
@@ -61,6 +72,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
     _invoice: str = ""
     _payment: str = ""
     _receivable: str = ""
+    _ledger_was: int = 0
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -70,14 +82,21 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         for co in (_e37.KSA, _e37.UAE):
             _e37._ensure_company(co)
         _e37._ensure_fiscal_year(POSTED)
+        today = str(frappe.utils.getdate())
+        _e37._ensure_fiscal_year(today)  # reversals are booked on the cancel date
+        cls._ledger_was = frappe.db.get_single_value("Accounts Settings", "enable_immutable_ledger") or 0
+        frappe.db.set_single_value("Accounts Settings", "enable_immutable_ledger", 1)
+        if frappe.db.get_single_value("Accounts Settings", "enable_immutable_ledger") != 1:
+            raise AssertionError("the immutable ledger did not turn on")
         if not frappe.db.exists("Item", _e37.ITEM):
             frappe.get_doc({"doctype": "Item", "item_code": _e37.ITEM, "item_name": "ERP037 Service",
                             "item_group": _e37._leaf("Item Group"), "stock_uom": "Nos",
                             "is_stock_item": 0}).insert(ignore_permissions=True)
-        if not frappe.db.exists("Customer", CUSTOMER):
-            frappe.get_doc({"doctype": "Customer", "customer_name": CUSTOMER, "customer_type": "Company",
-                            "customer_group": _e37._leaf("Customer Group"),
-                            "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
+        for name in (CUSTOMER, CANCEL_CUSTOMER, SEQUENCE_CUSTOMER):
+            if not frappe.db.exists("Customer", name):
+                frappe.get_doc({"doctype": "Customer", "customer_name": name, "customer_type": "Company",
+                                "customer_group": _e37._leaf("Customer Group"),
+                                "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
         company = _e37.KSA["company"]
         cls._receivable = frappe.get_cached_value("Company", company, "default_receivable_account")
         invoice = frappe.get_doc({
@@ -102,6 +121,11 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         _user(ACCOUNTS_USER, "Accounts User", company)
         _user(UAE_USER, "Accounts User", _e37.UAE["company"])
         _user(STOCK_USER, "Stock User", company)
+        _user(LIMITED_USER, "Accounts User", company)
+        if not frappe.db.exists("User Permission", {"user": LIMITED_USER, "allow": "Customer"}):
+            frappe.get_doc({"doctype": "User Permission", "user": LIMITED_USER, "allow": "Customer",
+                            "for_value": CANCEL_CUSTOMER, "apply_to_all_doctypes": 1}).insert(
+                                ignore_permissions=True)
         frappe.db.commit()
 
     @classmethod
@@ -114,11 +138,13 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
                         if frappe.db.get_value(doctype, name, "docstatus") == 1:
                             frappe.get_doc(doctype, name).cancel()
                         frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-                for email in (ACCOUNTS_USER, UAE_USER, STOCK_USER):
+                for email in (ACCOUNTS_USER, UAE_USER, STOCK_USER, LIMITED_USER):
                     for perm in frappe.get_all("User Permission", {"user": email}, pluck="name"):
                         frappe.delete_doc("User Permission", perm, ignore_permissions=True, force=True)
                     if frappe.db.exists("User", email):
                         frappe.delete_doc("User", email, ignore_permissions=True, force=True)
+                frappe.db.set_single_value("Accounts Settings", "enable_immutable_ledger",
+                                           cls._ledger_was)
                 frappe.db.commit()
         finally:
             super().tearDownClass()
@@ -141,6 +167,8 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
     def _hidden(self, user: str, kind: str, request: dict) -> tuple[str, str]:
         with self.assertRaises(DocumentReadRefused) as caught:
             self._as(user, kind, request)
+        # Eldon's item 22: no queued engine message ("... not found") tells whether it exists.
+        self.assertEqual(frappe.local.message_log, [], (user, request))
         return caught.exception.code, str(caught.exception)
 
     def test_01_receipt_prints_from_the_record_for_a_permitted_user(self) -> None:
@@ -154,6 +182,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         answers = {
             self._hidden(ACCOUNTS_USER, "payment_receipt", {"name": "ACC-PAY-NONE-0000"}),
             self._hidden(STOCK_USER, "payment_receipt", {"name": self._payment}),
+            self._hidden(LIMITED_USER, "payment_receipt", {"name": self._payment}),
             self._hidden(UAE_USER, "payment_receipt", {"name": self._payment}),
             self._hidden(ACCOUNTS_USER, "payment_receipt",
                          {"name": self._payment, "company": _e37.UAE["company"]}),
@@ -172,6 +201,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             self._hidden(ACCOUNTS_USER, "customer_statement",
                          self._statement_request(customer="ERP025 Nobody")),
             self._hidden(STOCK_USER, "customer_statement", self._statement_request()),
+            self._hidden(LIMITED_USER, "customer_statement", self._statement_request()),
             self._hidden(UAE_USER, "customer_statement", self._statement_request()),
             self._hidden(ACCOUNTS_USER, "customer_statement",
                          self._statement_request(company=_e37.UAE["company"])),
@@ -181,7 +211,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
     def test_05_cancelled_receipt_is_refused_not_printed(self) -> None:
         frappe.set_user("Administrator")
         copy = frappe.copy_doc(frappe.get_doc("Payment Entry", self._payment))
-        copy.references = []
+        copy.update({"party": CANCEL_CUSTOMER, "party_name": CANCEL_CUSTOMER, "references": []})
         copy.insert(ignore_permissions=True)
         self._created.append(("Payment Entry", copy.name))
         with self.assertRaises(ValueError) as caught:  # a draft
@@ -194,6 +224,15 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         with self.assertRaises(ValueError) as caught:
             self._as(ACCOUNTS_USER, "payment_receipt", {"name": copy.name})
         self.assertEqual(caught.exception.code, "receipt_not_posted")
+        # The immutable ledger (on, as on every tenant site): the cancel leaves the payment's entry
+        # live on its own date and books a live reversal on the cancel date.
+        today = frappe.utils.getdate()
+        rows = frappe.get_all("GL Entry", filters={"voucher_no": copy.name, "party": CANCEL_CUSTOMER},
+                              fields=["posting_date", "is_cancelled", "debit_in_account_currency",
+                                      "credit_in_account_currency"], order_by="posting_date asc")
+        self.assertEqual([(str(r.posting_date), r.is_cancelled, float(r.debit_in_account_currency),
+                           float(r.credit_in_account_currency)) for r in rows],
+                         [(POSTED, 0, 0.0, 400.05), (str(today), 0, 400.05, 0.0)])
 
     def test_06_pdf_is_a4_with_arabic_text_and_embedded_fonts(self) -> None:
         from pypdf import PdfReader
@@ -212,7 +251,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             descriptor = font["/FontDescriptor"].get_object()
             self.assertTrue(any(k in descriptor for k in ("/FontFile", "/FontFile2", "/FontFile3")))
         raw = render_document_pdf(doc).lower()
-        for marker in (b"frappe", b"erpnext"):
+        for marker in (b"frappe", b"erpnext", b"weasyprint"):  # no producer name in the file
             self.assertNotIn(marker, raw)
 
     def test_07_pdf_fetches_no_file_and_no_url(self) -> None:
@@ -227,7 +266,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
     def test_08_long_statement_later_pages_and_closing_rows(self) -> None:
         from pypdf import PdfReader
 
-        for count in (18, 40):
+        for count in (18, 40, 41, 70, 100):
             with self.subTest(entries=count):
                 data = _stmt._statement()
                 data["entries"] = [_stmt._entry("2026-11-03", "Sales Invoice", "Sales Invoice",
@@ -246,6 +285,16 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
                 last = pages[-1]
                 self.assertIn(f"INV-LONG-{count - 1:04d}", last)  # an entry stands with the totals
                 self.assertTrue(re.search("Amount you owe", last))
+                # Every seam: no entry is split, so on each page its number, date and type label
+                # come together, and each number is on exactly one page.
+                seen = []
+                for number, text in enumerate(pages, start=1):
+                    numbers = re.findall(r"INV-LONG-\d{4}", text)
+                    self.assertEqual((len(re.findall("2026-11-03", text)),
+                                      text.count("Invoice")),  # joined to its neighbours
+                                     (len(numbers), len(numbers)), f"page {number}")
+                    seen += numbers
+                self.assertEqual(sorted(seen), [f"INV-LONG-{i:04d}" for i in range(count)])
 
     def test_09_ledger_sum_equals_the_engines_balance(self) -> None:
         from erpnext.accounts.utils import get_balance_on
@@ -282,6 +331,60 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             frappe.db.commit()
         self.assertIn("599.95", self._as(ACCOUNTS_USER, "customer_statement",
                                          self._statement_request()))
+
+    def test_11_a_payment_cancelled_today_prints_in_date_order(self) -> None:
+        # Eldon's items 51 and 14: invoice, payment, second invoice, then the payment cancelled
+        # today. The report groups the reversal with its payment; the statement up to today
+        # prints every entry in date order, and its last line equals the engine's balance.
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        from erpnext.accounts.utils import get_balance_on
+
+        frappe.set_user("Administrator")
+        company, today = _e37.KSA["company"], str(frappe.utils.getdate())
+        second_day = str(frappe.utils.add_days(POSTED, 1))
+
+        def invoice(day: str, rate: float) -> str:
+            doc = frappe.get_doc({
+                "doctype": "Sales Invoice", "company": company, "customer": SEQUENCE_CUSTOMER,
+                "currency": "SAR", "posting_date": day, "set_posting_time": 1, "due_date": day,
+                "update_stock": 0, "debit_to": self._receivable,
+                "items": [{"item_code": _e37.ITEM, "qty": 1, "rate": rate}]}).insert(ignore_permissions=True)
+            self._created.append(("Sales Invoice", doc.name))
+            doc.submit()
+            return doc.name
+
+        first = invoice(POSTED, 500.00)
+        payment = get_payment_entry("Sales Invoice", first)
+        payment.update({"posting_date": POSTED, "reference_no": "TRF-011", "reference_date": POSTED,
+                        "paid_to": _e37._account(company, "Asset", "Cash"), "paid_amount": 300.00,
+                        "received_amount": 300.00})
+        payment.references[0].allocated_amount = 300.00
+        payment.insert(ignore_permissions=True)
+        self._created.append(("Payment Entry", payment.name))
+        payment.submit()
+        second = invoice(second_day, 200.00)
+        payment.reload()
+        payment.cancel()
+        frappe.db.commit()
+
+        doc = self._as(ACCOUNTS_USER, "customer_statement",
+                       self._statement_request(customer=SEQUENCE_CUSTOMER, to_date=today))
+        body = doc[doc.index("<tbody>"):].replace("<wbr/>", "")
+        days = re.findall(r"\d{4}-\d{2}-\d{2}", body)
+        self.assertEqual(days, sorted(days))
+        self.assertEqual(days, [POSTED, POSTED, second_day, today])
+        for number, times in ((first, 1), (second, 1), (payment.name, 2)):
+            self.assertEqual(body.count(number), times, number)
+        frappe.set_user(ACCOUNTS_USER)
+        try:
+            engine = get_balance_on(account=self._receivable, date=today, party_type="Customer",
+                                    party=SEQUENCE_CUSTOMER, company=company, in_account_currency=True)
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(_reader._exact(engine, 2, "engine"), "700.00")
+        last = doc[doc.index('<tr class="grand-row last-line">'):]
+        self.assertIn("700.00", last)
+        self.assertIn("Amount you owe", last)
 
 
 if __name__ == "__main__":

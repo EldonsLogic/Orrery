@@ -15,16 +15,24 @@ Rules, each tested in ``test_erp_025_document_reader``:
   ``document_not_available``, with one fixed reason. Status (draft, cancelled) and kind are
   checked after that, by the renderer, with its own stable codes.
 - Company and customer cards come from the record itself: the receipt's ``company`` and ``party``;
-  for the statement, the receivable account's ``company`` and the customer asked for. The
-  report, its rows and the balance are tied to that same company, customer and account.
-- Statement figures are the engine's: its General Ledger report (never the "Consolidated" view)
-  run with our filters only, and a second, independent figure for the end date: the database's
-  own sum of the ledger entries, read with the framework's list call as the session user
+  for the statement, the receivable account's ``company`` and the customer record. After the
+  lookup the records' own names are used, never the typed text. The report, its rows and the
+  balance are tied to that same company, customer and account. Fields the user may not read
+  (field-level permissions) are removed from every record before it is used.
+- Messages the engine queued while a record was looked up (a "not found" says whether it
+  exists) are cleared before the answer leaves, refused or not.
+- Statement figures come from the engine's records: its General Ledger report (never the
+  "Consolidated" view) run with our filters only, and, for the end date, the database's own sum
+  of the ledger entries, read with the framework's list call as the session user
   (``_ledger_balance``). Company, currency and the cancel flag of each entry come from the
   ledger entry itself, read with the user's rights. Only framework code is called: the report
   runs through ``frappe.desk.query_report.run`` by its name, and no ``erpnext`` or ``hrms`` code
   is imported, loaded or called here (ADR-0080 point 2: imports of ``erpnext`` or ``hrms`` "are
   allowed only in tests and proofs"; engine source lines are cited in docstrings only).
+  The last line is that sum, printed only when it equals the engine's closing row. The report's
+  entries are put in date order (it groups them by document number, so with the immutable ledger
+  a reversal booked today would sit beside its original). More report entries than
+  ``MAX_ENTRIES`` are refused right after the report (``statement_too_long``).
   Engine floats become exact decimals on the currency grid; a value that would move by more than
   a hundredth of the smallest unit is refused (``document_amount_inexact``), never rounded away.
 - Branding is neutral (``branding=None``): no per-company branding source exists in the engine
@@ -32,9 +40,26 @@ Rules, each tested in ``test_erp_025_document_reader``:
   (``document_text.clean_text``) applies to every record string; nothing is marked safe for HTML.
 - The PDF comes from WeasyPrint, already in the engine image: no script, A4 from the page rule,
   and a fetcher that allows ``data:`` URLs only and stops the render on any other URL (no file,
-  no network). It does not need the Chromium in the image.
+  no network). It does not need the Chromium in the image. Its producer name is left out of the
+  file, and a page longer than ``PDF_MAX_STATEMENT_ENTRIES`` entries is refused.
 
 Refusal reasons never repeat request values and never name engine document types or reports.
+
+Duties of the caller (slice 7; nothing here can see them, so they are written down, Eldon's
+review of #939, item 4):
+(1) The user is the verified person of the session, enabled, never ``Administrator`` or a
+    service account.
+(2) A route of its own with its own security review, and no customer name or document number in
+    the address or the server log.
+(3) One audit entry for each document given out and for each refusal.
+(4) A limit per person and company, a time limit, few PDFs at the same time, and fewer entries for
+    a PDF than for the page: ``render_document_pdf`` refuses more than
+    ``PDF_MAX_STATEMENT_ENTRIES`` (1,000) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
+    the review measured at 75 seconds and 1 GB as a PDF.
+(5) An error without a known ``code`` gives the same general answer.
+(6) The PDF function only gets pages made by this file, and nothing is cached.
+(7) The tax invoice does not go through this door before ``_load_doc_safe``
+    (``bilingual_tax_invoice.py:1767``) checks the reader's rights as ``_load`` does here.
 """
 
 from __future__ import annotations
@@ -45,7 +70,13 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Mapping
 
 from .bilingual_tax_invoice import _resolve_frappe_module
-from .customer_statement import DR, CR, StatementRefused, render_customer_statement_html
+from .customer_statement import (
+    CR,
+    DR,
+    MAX_ENTRIES,
+    StatementRefused,
+    render_customer_statement_html,
+)
 from .document_reconciliation import CURRENCY_PLACES
 from .document_text import DocumentTextError, clean_text
 from .payment_receipt import render_branded_payment_receipt_html
@@ -59,6 +90,14 @@ _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_p
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
 _RECEIPT_AMOUNTS = ("paid_amount", "received_amount", "total_taxes_and_charges",
                     "difference_amount")
+# A PDF holds at most this many statement entries. Measured by the review of #939 (WeasyPrint
+# 70.0, one host, not the engine image): 1,000 entries took 17 s and 264 MB, 5,000 took 75 s and
+# 1.0 GB. 1,000 keeps one PDF under about 20 s and 300 MB; the HTML keeps the renderer's
+# MAX_ENTRIES. A time-limited worker is slice 7's.
+PDF_MAX_STATEMENT_ENTRIES = 1000
+# Rows of a statement's lines table that are not entries: the name row and the headings, opening,
+# total, closing and last line (one more, "no entries", only when there is none).
+_PDF_FIXED_ROWS = 6
 
 
 class DocumentReadRefused(ValueError):
@@ -107,11 +146,12 @@ def _load(fm: Any, doctype: str, name: str, *ptypes: str) -> Any:
     """The record if the session user may read it (and use it as ``ptypes``), else hidden."""
     try:
         doc = fm.get_doc(doctype, name)
-    except (fm.DoesNotExistError, fm.PermissionError):
+    except Exception:  # not found, not allowed or any other engine error: one answer, no text
         raise _hidden() from None
     for ptype in ("read", *ptypes):
         if not fm.has_permission(doctype, ptype, doc=doc, throw=False):
             raise _hidden()
+    doc.apply_fieldlevel_read_permissions()  # a field the user may not read is gone, not printed
     return doc
 
 
@@ -148,11 +188,24 @@ def _seller(fm: Any, company: str) -> dict[str, Any]:
             "cr_number": doc.get("custom_cr_number") or doc.get("cr_no")}
 
 
-def _customer(fm: Any, customer: str) -> dict[str, Any]:
+def _name(doc: Any) -> str:
+    """The record's own name: the database may find it by another case or accent of the asked one."""
+    name = doc.get("name")
+    if not isinstance(name, str) or not name:
+        raise _hidden()
+    return name
+
+
+def _customer_record(fm: Any, customer: str) -> tuple[str, dict[str, Any]]:
     doc = _load(fm, "Customer", customer)
-    return {"name": doc.get("customer_name"),
-            "name_ar": doc.get("custom_customer_name_ar") or doc.get("customer_name_in_arabic"),
-            "vat_number": doc.get("tax_id")}
+    return _name(doc), {
+        "name": doc.get("customer_name"),
+        "name_ar": doc.get("custom_customer_name_ar") or doc.get("customer_name_in_arabic"),
+        "vat_number": doc.get("tax_id")}
+
+
+def _customer(fm: Any, customer: str) -> dict[str, Any]:
+    return _customer_record(fm, customer)[1]
 
 
 def _receipt(fm: Any, ask: dict[str, str]) -> str:
@@ -192,7 +245,11 @@ def _report_rows(fm: Any, filters: dict[str, Any]) -> list[Mapping[str, Any]]:
             or any(r.get("gl_entry") for r in (rows[0], rows[-2], rows[-1])) \
             or not all(r.get("gl_entry") for r in rows[1:-2]):
         raise DocumentReadRefused("statement_report_shape", "the ledger report has another shape")
-    return rows
+    # The report groups entries by document number, so with the immutable ledger a reversal
+    # booked today sits beside its original and the renderer would refuse the order. Date order,
+    # stable within a day; no row is added, dropped or changed.
+    return [rows[0], *sorted(rows[1:-2], key=lambda r: str(_iso(r.get("posting_date")))),
+            *rows[-2:]]
 
 
 def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
@@ -201,9 +258,16 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
     The framework's list call (and the ledger report, which applies the same match conditions)
     leaves out entries the user may not see. If it did, the ledger sum and the report would both
     miss the same entries and still agree, so the sum would no longer check anything. The
-    framework hides rows in two ways for this record type, and both are refused here, with
-    ``statement_rows_may_be_hidden``:
-    - "only if creator" read: the user would see only entries they created;
+    framework hides rows in four ways for this record type, and each is refused here, with
+    ``statement_rows_may_be_hidden`` (Eldon's review of #939, item 16):
+    - a permission query hook registered for ledger entries or for every record type (``*``):
+      the framework adds its condition to the list call and to the report's match conditions
+      (``db_query.py`` ``get_permission_query_conditions``); none is registered today;
+    - a permission query Server Script for ledger entries (the framework's server script map),
+      which adds a condition the same way. The hook and script conditions of linked record types
+      apply only to queries that read a linked field, which no query here does;
+    - no "read" right (only "select"), or "only if creator" read: the user would see only
+      entries they created;
     - a User Permission that applies to ledger entries (no ``applicable_for``, or this record
       type) on a record type that a ledger entry links to (or on ledger entries themselves), unless
       it is Company or Account and allows this statement's own company or account. Every entry
@@ -217,11 +281,17 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
         limits = fm.permissions.get_user_permissions(user) or {}
         linked = {df.get("options") for df in meta.get_link_fields()
                   if not df.get("ignore_user_permissions")} | {"GL Entry"}
+        hooks = fm.get_hooks("permission_query_conditions", {}) or {}
+        script = (fm.get_attr("frappe.core.doctype.server_script.server_script_utils."
+                              "get_server_script_map")() or {}).get("permission_query", {}) \
+            .get("GL Entry")
     except Exception:
         raise DocumentReadRefused("statement_balance_failed", "the balance lookup did not run") \
             from None
     hidden = DocumentReadRefused("statement_rows_may_be_hidden",
                                  "some ledger entries may be hidden from this user")
+    if hooks.get("GL Entry") or hooks.get("*") or script or not role.get("read"):
+        raise hidden
     owner_only = role.get("if_owner") or {}
     if "read" in owner_only or "select" in owner_only:
         raise hidden
@@ -239,8 +309,9 @@ def _ledger_balance(fm: Any, account: str, party: str, company: str, end: str,
                     places: int) -> str:
     """Debit minus credit in account currency, summed by the database, up to ``end``.
 
-    This is what the renderer asks for as ``ledger_balance_on_to_date``: the engine's own balance
-    on the end date. Its balance function counts ledger entries that are not cancelled, dated on
+    This is what the renderer asks for as ``ledger_balance_on_to_date``: the last line, the sum
+    of the ledger entries, printed only when it equals the engine's closing row (closing debit
+    minus closing credit); any difference prints nothing. The engine's balance function counts ledger entries that are not cancelled, dated on
     or before the date, of this ledger account, party type, party and company, and sums debit
     minus credit in account currency. This sum takes exactly those entries, through the
     framework's permission-aware list call as the session user, so no engine code is called.
@@ -284,10 +355,12 @@ def _ledger_balance(fm: Any, account: str, party: str, company: str, end: str,
 
 def _statement(fm: Any, ask: dict[str, str]) -> str:
     start, end = _day("from_date", ask["from_date"]), _day("to_date", ask["to_date"])
-    account, party = ask["account"], ask["customer"]
-    acc = _load(fm, "Account", account)
+    if end < start:  # before any read
+        raise DocumentReadRefused("document_request_invalid", "to_date is before from_date")
+    acc = _load(fm, "Account", ask["account"])
+    account = _name(acc)  # the records' own names from here on, never the asked strings
     company = _same_company(acc, ask.get("company"))
-    customer = _customer(fm, party)
+    party, customer = _customer_record(fm, ask["customer"])
     seller = _seller(fm, company)
     if not all(fm.has_permission("GL Entry", p, throw=False) for p in ("read", "report", "print")):
         raise _hidden()
@@ -301,6 +374,8 @@ def _statement(fm: Any, ask: dict[str, str]) -> str:
     rows = _report_rows(fm, {"company": company, "account": [account], "party_type": "Customer",
                              "party": [party], "from_date": start, "to_date": end,
                              "ignore_err": 1})
+    if len(rows) - 3 > MAX_ENTRIES:  # before anything else is read for them
+        raise StatementRefused("statement_too_long", f"more than {MAX_ENTRIES} entries")
     names = [r["gl_entry"] for r in rows[1:-2]]
     try:
         meta = {m["name"]: m for m in fm.get_list(
@@ -345,11 +420,35 @@ def render_document_for_user(kind: Any, request: Any, *, frappe_module: Any = No
     """
     ask = _request(kind, request)
     fm = _engine(frappe_module)
-    return _receipt(fm, ask) if kind == "payment_receipt" else _statement(fm, ask)
+    try:
+        return _receipt(fm, ask) if kind == "payment_receipt" else _statement(fm, ask)
+    finally:  # the engine keeps "... not found" messages even for an error caught here
+        fm.clear_messages()
+
+
+def _line_rows(document_html: str) -> int:
+    """Rows of the page's lines table (every row of the page when it has none)."""
+    start = document_html.find('data-locked-region="lines"')
+    if start < 0:
+        return document_html.count("<tr")
+    return document_html.count("<tr", start, document_html.find("</table>", start))
+
+
+def _drop_producer(document: Any, pdf: Any) -> None:
+    """The PDF's metadata keeps the page title only: no producer name or version."""
+    pdf.info.pop("Producer", None)
 
 
 def render_document_pdf(document_html: str) -> bytes:
-    """A4 PDF of a finished document page; only ``data:`` URLs are read, any other stops it."""
+    """A4 PDF of a finished document page; only ``data:`` URLs are read, any other stops it.
+
+    A page whose lines table has more rows than ``PDF_MAX_STATEMENT_ENTRIES`` entries and a
+    statement's fixed rows is refused before the PDF library starts (``document_pdf_too_long``). Record text
+    is escaped in every page, so it cannot add or hide a row.
+    """
+    if not isinstance(document_html, str) or _line_rows(document_html) > \
+            PDF_MAX_STATEMENT_ENTRIES + _PDF_FIXED_ROWS:
+        raise DocumentReadRefused("document_pdf_too_long", "the document is too long for a PDF")
     try:
         import weasyprint  # type: ignore[import-not-found]
         from weasyprint.urls import FatalURLFetchingError, URLFetcher  # type: ignore[import-not-found]
@@ -357,7 +456,8 @@ def render_document_pdf(document_html: str) -> bytes:
         raise DocumentReadRefused("document_pdf_unavailable", "PDF output is not installed") from None
     fetcher = URLFetcher(allowed_protocols={"data"}, allow_redirects=False, fail_on_errors=True)
     try:
-        pdf = weasyprint.HTML(string=document_html, base_url=None, url_fetcher=fetcher).write_pdf()
+        pdf = weasyprint.HTML(string=document_html, base_url=None, url_fetcher=fetcher).write_pdf(
+            finisher=_drop_producer)
     except FatalURLFetchingError:  # a BaseException in WeasyPrint: turned into a refusal here
         raise DocumentReadRefused("document_pdf_fetch_refused",
                                   "the page asks for a file or URL") from None
@@ -366,4 +466,5 @@ def render_document_pdf(document_html: str) -> bytes:
     return pdf
 
 
-__all__ = ["KINDS", "DocumentReadRefused", "render_document_for_user", "render_document_pdf"]
+__all__ = ["KINDS", "PDF_MAX_STATEMENT_ENTRIES", "DocumentReadRefused",
+           "render_document_for_user", "render_document_pdf"]

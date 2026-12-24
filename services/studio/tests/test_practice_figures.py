@@ -202,7 +202,7 @@ def test_no_figure_the_month_cannot_give():
     plan, month = made("ae", "AED", False)
     out = figures(plan, month)
     text = json.dumps(out)
-    for never in ("cash", "trend", "change", "overdue", "revenue_by", "order_list"):
+    for never in ("trend", "change", "overdue", "revenue_by", "order_list"):
         assert never not in text
 
 

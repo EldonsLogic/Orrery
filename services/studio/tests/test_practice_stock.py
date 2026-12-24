@@ -175,10 +175,10 @@ def test_nothing_else_changes(country, currency, vat):
         assert release(bp, month, ids) == release(bp, bare, ids)
         now, before = figures(bp, month, ids), figures(bp, bare, ids)
         assert now["departments"]["homes"]["inventory"].pop("figures") and before["departments"]["homes"]["inventory"].pop("figures") == []
-        assert now["reports"]["results"].pop("stock_on_hand") and now["reports"]["tables"].pop("stock_on_hand") and now.pop("names")
+        assert now["reports"]["results"].pop("stock_on_hand") and now["reports"]["tables"].pop("stock_on_hand")
         now["reports"]["reports"] = [r for r in now["reports"]["reports"] if r["id"] != "stock_on_hand"]
         before["reports"]["without"] = [w for w in before["reports"]["without"] if w["en"] != "Stock on hand by warehouse"]
-        assert before.pop("names") == {} and now == before
+        assert set(before.pop("names")) < set(now.pop("names")) and now == before
 
 
 @pytest.mark.parametrize("change,where", [

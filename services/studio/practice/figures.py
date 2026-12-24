@@ -11,6 +11,7 @@ from __future__ import annotations
 from functools import cached_property
 
 from . import release
+from .bank import WORDS, count_money, money_table
 from .build import STAND_IN, check_plan, checked_output, make_tools
 from .month import ORDERS, _need, check_month
 from .stock import count_stock, stock_table
@@ -49,6 +50,11 @@ class _Books:
         """What lies in the warehouses; None when the month keeps no stock."""
         plan, month, sample, waiting = self._from
         return count_stock(month, sample, waiting, make_tools(plan))
+
+    @cached_property
+    def money(self):
+        """What is in the bank and the cash box; None when the month has none."""
+        return count_money(*self._from)
 
     def text(self, minor: int) -> str:
         return minor_to_str(minor, self.currency)
@@ -134,6 +140,8 @@ def _department_figures(books: _Books) -> dict:
             figures.append(_money(books, "vat.output_vat", books.tax("sales_invoice")))
             if "purchase_invoice" in has:
                 figures.append(_money(books, "vat.input_vat", books.tax("purchase_invoice")))
+        if books.money:
+            figures.append(_money(books, "finance.cash_position", sum(books.money.balance.values()), False))
         out["accounting"] = figures
     return out
 
@@ -168,7 +176,8 @@ def _departments(books: _Books, plan: dict, released: set) -> dict:
             recent.append({"entity": entity, "id": i, "title": i, "state": state, "state_key": state})
         homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
                        "figures": figures[dept], "attention": attention, "quick": [], "recent": recent}
-    return {"departments": list(homes), "homes": homes}
+    tables = {"accounting": [money_table(books.money, books.period[0], books.text)]} if books.money and "accounting" in homes else {}
+    return {"departments": list(homes), "homes": homes, "tables": tables}
 
 
 def _values(books: _Books, ref: str) -> list:
@@ -205,7 +214,8 @@ def _tables(books: _Books, ref: str) -> list:
 def _names(books: _Books, tables: list) -> dict:
     """The names, in both languages, of the ids these tables hold."""
     month = books._from[1]
-    parts = [month["customers"], month["suppliers"], month["items"], (month.get("stock") or {}).get("warehouses", [])]
+    parts = [month["customers"], month["suppliers"], month["items"], (month.get("stock") or {}).get("warehouses", []),
+             [{"id": i, "name": name} for i, name in WORDS.items()]]
     known = {r["id"]: dict(r["name"]) for part in parts for r in part}
     _need(len(known) == sum(map(len, parts)), "one id for two names")
     used = {row[n] for t in tables for n, c in enumerate(t["columns"]) if c["unit"] == "name" for row in t["rows"]}
@@ -249,7 +259,12 @@ def _home(books: _Books) -> dict:
         if books.of("sales_invoice", False):   # beside what is entered, so that a first visit does not read as no sales
             kpis[0]["waiting"] = money(books.net("sales_invoice", False))
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
-    return {"asOf": books.period[1], "kpis": kpis,
+    cash = {}
+    if books.money:   # beside the kpis: the page takes three of them and no more
+        waits = {side: money(minor) for side, minor in books.money.waits.items()}
+        cash = {"cash": {"value": money(sum(books.money.balance.values())), **{a: money(minor) for a, minor in books.money.balance.items()},
+                         **({"waiting": waits} if waits else {}), "madeUp": True}}
+    return {"asOf": books.period[1], "kpis": kpis, **cash,
             "approvals": [{"id": h["id"], "kind": h["kind"], "ref": h["id"], "party": h["partyName"],
                            "amount": {"amount": h["amount"], "currency": h["currency"]}, "reason": h["reason"]} for h in books.held]}
 
@@ -260,8 +275,8 @@ def figures(plan: dict, month: dict, released=(), *, approved_digest: str) -> di
     result = release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
     checked, digest = check_plan(plan)
     books = _Books(checked, month, result)
-    reports = _reports(books, checked)
+    reports, departments = _reports(books, checked), _departments(books, checked, set(released))
     return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
                            "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
-                           "home": _home(books), "reports": reports, "departments": _departments(books, checked, set(released)),
-                           "names": _names(books, [t for found in reports["tables"].values() for t in found])})
+                           "home": _home(books), "reports": reports, "departments": departments,
+                           "names": _names(books, [t for part in (reports, departments) for found in part["tables"].values() for t in found])})

@@ -20,7 +20,8 @@ if str(DOCKER_DIR) not in sys.path:
 import foundation as f  # noqa: E402
 import foundation_recovery as fb  # noqa: E402
 
-APPS = {"frappe": "15.131.0", "erpnext": "15.129.2", "hrms": "15.64.8", "change_engine": "0.1.0"}
+PINS = json.loads((DOCKER_DIR / "engine-pins.json").read_text(encoding="utf-8"))["x-pins"]["apps"]
+APPS = {name: pin["version"] for name, pin in PINS.items()}
 HEAD = subprocess.run(["git", "-C", str(DOCKER_DIR), "rev-parse", "HEAD"], capture_output=True, text=True,
                       check=True).stdout.strip()
 CURRENT = {name: {"version": version, "commit": HEAD} for name, version in APPS.items()}
@@ -28,6 +29,7 @@ CURRENT["change_engine"]["uncommitted"] = False
 TABLES = {"tabUser": {"rows": 2, "checksum": "11"}, "tabNote": {"rows": 1, "checksum": "22"},
           "tabX_id_seq": {"next": 5}}
 SETTINGS = {"db_name": "_old", "db_password": "dummy-old-db", "encryption_key": "dummy-key", "user_type_doctype_limit": 1}
+MOUNTED = str((f.REPO / "apps/engine/change_engine").resolve())
 RUNNING = {name: {"State": "running", "ID": f"{name}-id"} for name in
            ("mariadb", "redis-cache", "redis-queue", "engine", "worker", "scheduler")}
 
@@ -79,15 +81,19 @@ class Base(unittest.TestCase):
                 handle.write(content)
 
     def run_backup(self, rows=RUNNING, settings=SETTINGS, pipe_error=None, dump_end=b"-- Dump completed on x\n",
-                   encrypted="0"):
+                   encrypted="0", pending=0, mounted=MOUNTED, current=CURRENT):
         f.load_secrets("proj", create=True)
         self.pipe_error, self.dump_end, self.restarted, self.visible = pipe_error, dump_end, [], []
-        probes = {"versions": {"site": "ok", "apps": APPS}, "site": {"site": "ok"}}
+        probes = {"versions": {"site": "ok", "apps": APPS, "pending": pending}, "site": {"site": "ok"}}
+        mounts = json.dumps([{"Destination": "/bench/apps/change_engine", "Source": mounted},
+                             {"Destination": "/bench/sites", "Source": "/var/lib/docker/volumes/x"}])
         with mock.patch.object(f, "compose", side_effect=self.fake_compose), \
                 mock.patch.object(f, "containers", return_value=rows), \
                 mock.patch.object(f, "probe", side_effect=lambda p, e, mode, **k: probes[mode]), \
                 mock.patch.object(fb, "read_site_config", return_value=dict(settings)), \
                 mock.patch.object(fb, "query", return_value=[[encrypted]]), \
+                mock.patch.object(fb, "current_versions", return_value=json.loads(json.dumps(current))), \
+                mock.patch.object(f, "run", return_value=subprocess.CompletedProcess([], 0, mounts, "")), \
                 mock.patch.object(fb, "pipe", side_effect=self.fake_pipe), \
                 mock.patch.object(fb, "table_facts", side_effect=lambda *a: self.steps.append("tables") or TABLES), \
                 mock.patch.object(fb, "restart", side_effect=lambda p, e, was, t: self.restarted.append(was)), \
@@ -150,6 +156,25 @@ class BackupTests(Base):
             self.run_backup(rows={**RUNNING, "engine": {"State": "exited"}})
         self.assertNotIn("stop engine worker scheduler", self.steps)
 
+    def test_code_the_database_is_not_updated_for_is_never_started_by_a_backup(self):
+        """The backup starts the engine, worker and scheduler again on the mounted code, without a database update."""
+        dirty = json.loads(json.dumps(CURRENT))
+        dirty["change_engine"]["uncommitted"] = True
+        for case, words in (({"pending": 2}, "not applied"), ({"pending": "OperationalError"}, "not applied"),
+                            ({"mounted": "/elsewhere/apps/engine/change_engine"}, "another checkout"),
+                            ({"current": dirty}, "Commit them first")):
+            self.steps = []
+            with self.subTest(case=case), self.assertRaisesRegex(f.Failure, words):
+                self.run_backup(**case)
+            self.assertEqual(self.steps, [])  # refused before anything was stopped
+            self.assertEqual(self.finished(), [])
+
+    def test_every_folder_it_creates_is_private(self):
+        base = self.tmp / "deep" / "backups" / "proj"
+        fb.private_dir(base)
+        for level in (self.tmp / "deep", self.tmp / "deep" / "backups", base):
+            self.assertEqual(stat.S_IMODE(level.stat().st_mode), 0o700)
+
     def test_the_backup_folder_must_be_outside_the_repository(self):
         with mock.patch.dict(os.environ, {"SESHNA_FOUNDATION_BACKUP_DIR": str(DOCKER_DIR / "x")}):
             with self.assertRaisesRegex(f.Failure, "outside the repository"):
@@ -169,11 +194,13 @@ class RestoreTests(Base):
         (self.folder,) = self.run_backup()
         self.steps = []
 
-    def run_restore(self, project="new", tables=TABLES, files=None):
+    def run_restore(self, project="new", tables=TABLES, files=None, fail=None):
         files = files if files is not None else json.loads((self.folder / "manifest.json").read_text())["site_files"]
 
         def program(p, e, mode, settings=None):
             self.steps.append(mode)
+            if mode == fail:
+                raise f.Failure(f"{mode} failed")
             return {"restore-prepare": {"db": "_new"}, "restore-files": {"files": files}}.get(mode, {})
 
         def record(name, value=None):
@@ -211,6 +238,18 @@ class RestoreTests(Base):
             self.assertTrue(f.restore_marker(project).exists())
             with self.assertRaisesRegex(f.Failure, "did not pass its comparison"):
                 f.start(project, 60)
+
+    def test_until_the_copy_has_its_own_password_it_must_not_be_used(self):
+        for step in ("restore-prepare", "restore-admin"):
+            project = f"stop-{step}"
+            with self.subTest(step=step), self.assertRaisesRegex(f.Failure, "this copy must not be used"):
+                self.run_restore(project, fail=step)
+            self.assertNotIn("migrate", self.steps)
+            self.assertTrue(f.restore_marker(project).exists())
+            with self.assertRaisesRegex(f.Failure, "did not finish or did not pass"):
+                f.start(project, 60)
+            with self.assertRaisesRegex(f.Failure, "did not finish or did not pass"):
+                fb.backup(project, 60)
 
     def tampered(self, change):
         broken = self.tmp / "broken"

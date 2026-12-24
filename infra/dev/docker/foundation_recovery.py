@@ -37,8 +37,9 @@ DUMP_END = b"-- Dump completed"
 SQL_SH = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -N -B --default-character-set=utf8mb4 "$1"'
 DUMP_SH = ('MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -uroot --single-transaction --routines --events '
            '--triggers --hex-blob --default-character-set=utf8mb4 "$1"')
-LOAD_SH = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot --default-character-set=utf8mb4 "$1"'
-UNTAR_SH = 'cd "sites/$SITE_NAME/$1" && exec tar -xf - --no-same-owner --no-same-permissions'
+# No exec: the shell, named seshna-load or seshna-untar, stays alive so that busy() sees the step.
+LOAD_SH = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot --default-character-set=utf8mb4 "$1"; exit $?'
+UNTAR_SH = 'cd "sites/$SITE_NAME/$1" && tar -xf - --no-same-owner --no-same-permissions; exit $?'
 
 # Runs in the engine (python - MODE); the backup's site settings arrive appended to this text on stdin, never argv.
 RESTORE = r'''
@@ -105,7 +106,9 @@ class Clock:
 
 
 def private_dir(path):
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for level in reversed([path, *path.parents]):  # every folder this command creates is 0700, not only the last
+        if not level.exists():
+            level.mkdir(mode=0o700)
     f.private(path)
     return path
 
@@ -250,9 +253,20 @@ def backup(project, timeout):
     if not all(rows.get(name, {}).get("State") == "running" for name in ("mariadb", "engine")):
         raise f.Failure(f"Project {project} is not running: run start first.")
     data = f.probe(project, env, "versions")
-    if "apps" not in data or f.probe(project, env, "site")["site"] != "ok":
-        raise f.Failure(f"The site of project {project} does not work ({data}): run start first.")
+    if "apps" not in data or data["site"] != "ok":
+        raise f.Failure(f"The site of project {project} does not work ({data.get('site')}): run start first.")
+    # Afterwards the engine, worker and scheduler start again on the code mounted now, without a database update.
+    if data.get("pending") != 0:
+        raise f.Failure(f"Database updates of the current code are not applied ({data.get('pending')}): run start first.")
+    mounts = json.loads(f.run(["docker", "inspect", "-f", "{{json .Mounts}}", rows["engine"]["ID"]]).stdout or "[]")
+    source = [m.get("Source") for m in mounts if m.get("Destination", "").endswith("/apps/change_engine")]
+    if source != [str((f.REPO / "apps/engine/change_engine").resolve())]:
+        raise f.Failure(f"Project {project} runs the code of another checkout ({source}): run start from this one, "
+                        "or back it up from that checkout.")
     current = current_versions()
+    if current["change_engine"]["uncommitted"]:
+        raise f.Failure("The change engine has uncommitted changes; a restore could not prove which code made the "
+                        "backup. Commit them first.")
     apps = {app: {**current.get(app, {}), "version": version} for app, version in data["apps"].items()}
     was = [name for name in ("worker", "scheduler") if rows.get(name, {}).get("State") == "running"]
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -375,8 +389,23 @@ def restore(source, project, timeout):
     if f.secrets_path(project).exists() or marker.exists() or f.has_volumes(project):
         raise f.Failure(f"Project {project} is in use (it has data volumes or a secret file). A restore goes only "
                         "into a new project: choose another --project.")
-    with new_file(marker) as handle:  # removed only after the comparison passes; `start` refuses while it exists
+    with new_file(marker) as handle:  # removed only once the copy is checked and has its own password
         handle.write(str(folder).encode())
+    try:
+        unverified(clock, folder, manifest, settings, project, timeout)
+    except f.Failure as exc:
+        raise f.Failure(f"{exc}\nThe restore did not finish: this copy must not be used, and its worker and scheduler "
+                        "were not started. Remove it (README.md, section 4, Backup and restore).") from None
+    marker.unlink()
+    env = f.stack_env(f.load_secrets(project, create=False))
+    clock.step("database updates applied", f.migrate, project, env)
+    clock.step("worker and scheduler started, every part healthy", f.run_background, project, env, timeout)
+    clock.total()
+    f.say(f"Restored {folder.name} into project {project}.")
+
+
+def unverified(clock, folder, manifest, settings, project, timeout):
+    """The steps while the marker exists: a failure or Ctrl-C here leaves a copy that must not be used."""
     env = f.stack_env(f.load_secrets(project, create=True))
     clock.step("database, Redis and engine started (image built)", f.engine_up, project, env, timeout)
     site = f.probe(project, env, "site")["site"]
@@ -395,12 +424,6 @@ def restore(source, project, timeout):
     problems = [f"tables {d}" for d in differences(manifest["tables"], found["tables"])]
     problems += [f"files {d}" for d in differences(manifest["site_files"], found["files"])]
     if problems:
-        raise f.Failure(f"The restored copy does NOT match the backup ({'; '.join(problems)}). This copy must not "
-                        "be used; the worker and scheduler were not started. Remove it (README.md, section 4).")
+        raise f.Failure(f"The restored copy does NOT match the backup ({'; '.join(problems)}).")
     f.say(f"  compared {len(found['tables'])} tables and {len(found['files'])} site files: all match")
-    marker.unlink()
     clock.step("Administrator password set to this project's own", engine_program, project, env, "restore-admin")
-    clock.step("database updates applied", f.migrate, project, env)
-    clock.step("worker and scheduler started, every part healthy", f.run_background, project, env, timeout)
-    clock.total()
-    f.say(f"Restored {folder.name} into project {project}.")

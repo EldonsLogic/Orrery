@@ -41,10 +41,6 @@ import change_engine.sec_021_rq_sinks as sinks  # SEC-021: the sinks load before
 import frappe
 mode, site, e = sys.argv[1], os.environ["SITE_NAME"], os.environ
 apps = ["erpnext", "hrms", "change_engine"]
-if mode == "versions":  # the code the engine runs, for a backup's manifest
-    import importlib
-    print("PROBE " + json.dumps({"apps": {a: importlib.import_module(a).__version__ for a in ["frappe"] + apps}}))
-    sys.exit(0)
 if mode == "create":
     sys.argv = ["bench_helper", "frappe", "new-site", site, "--db-host", e["DB_HOST"],
                 "--mariadb-user-host-login-scope=%", "--db-root-password=" + e["DB_ROOT_PASSWORD"],
@@ -54,6 +50,9 @@ if mode == "migrate":
     sys.argv = ["bench_helper", "frappe", "--site", site, "migrate"]
     sinks.run_bench_command()
 out = {}
+if mode == "versions":  # the code the engine runs, for a backup's manifest
+    import importlib
+    out["apps"] = {a: importlib.import_module(a).__version__ for a in ["frappe"] + apps}
 try:
     if not os.path.isdir(site):
         out["site"] = "missing"
@@ -74,13 +73,14 @@ if mode == "status":
         out["ping"] = json.load(urllib.request.urlopen(req, timeout=10)) == {"message": "pong"}
     except Exception as exc:
         out["ping"] = type(exc).__name__
-if mode == "status" and out["site"] == "ok":
+if mode in ("status", "versions") and out["site"] == "ok":
     try:
         from frappe.modules.patch_handler import get_all_patches
         done = set(frappe.get_all("Patch Log", filters={"skipped": 0}, pluck="patch"))
         out["pending"] = len(set(get_all_patches()) - done)
     except Exception as exc:
         out["pending"] = type(exc).__name__
+if mode == "status" and out["site"] == "ok":
     try:
         from frappe.utils.scheduler import is_scheduler_inactive
         out["scheduler_inactive"] = is_scheduler_inactive(verbose=False)
@@ -248,7 +248,8 @@ def restore_marker(project):
 
 
 # Steps that change the site and outlive an interrupted command (docker exec goes on without its client).
-BUSY = {"engine": "create|migrate|restore-prepare|restore-admin|seshna-untar", "mariadb": "seshna-load"}
+# The brackets keep grep from matching its own argument. The shells named seshna-* stay alive around their step.
+BUSY = {"engine": "create|migrate|restore-prepare|restore-admin|seshna-unta[r]", "mariadb": "seshna-loa[d]"}
 
 
 def busy(project, env):
@@ -355,8 +356,8 @@ def report(results):
 
 def refuse_unverified_copy(project):
     if restore_marker(project).exists():
-        raise Failure(f"Project {project} holds a restored copy that did not pass its comparison: do not use it. "
-                      "Remove it (README.md, section 4, Restore).")
+        raise Failure(f"Project {project} holds a restore that did not finish or did not pass its comparison: do not "
+                      "use it. Remove it (README.md, section 4, Backup and restore).")
 
 
 def engine_up(project, env, timeout):

@@ -226,7 +226,8 @@ class CommandTests(unittest.TestCase):
                              (("sh", "-c", "mariadb-dump", "seshna-dump", "_db"), False))}
         for service, script in scripts.items():
             script = script.replace("/proc/[0-9]*/cmdline", f"{files}/*")
-            for argv, found in cases[service] + ((("sh", "-c", script), False),):
+            own = ("grep", "-qszxE", foundation.BUSY[service], "/proc/1/cmdline")  # grep must not find itself
+            for argv, found in cases[service] + ((("sh", "-c", script), False), (own, False)):
                 (files / "1").write_bytes("\0".join(argv).encode() + b"\0")
                 with self.subTest(service=service, argv=argv[:4]):
                     self.assertEqual(subprocess.run(["sh", "-c", script], check=False).returncode == 0, found)

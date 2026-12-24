@@ -69,6 +69,10 @@
   line-height: var(--text-small-line-ar);
 }
 
+.muted a {
+  color: var(--color-primary);
+}
+
 .rows {
   margin: 0;
   padding: 0;
@@ -100,6 +104,11 @@
 .line {
   display: grid;
   align-content: start;
+}
+
+/* An assumed line has nothing beside it. */
+.line:only-child {
+  grid-column: 1 / -1;
 }
 
 .label {

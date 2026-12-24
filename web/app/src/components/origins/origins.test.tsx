@@ -131,6 +131,7 @@ describe('the assumed lines', () => {
       expect(el.textContent!.split(m.correct)).toHaveLength(2); // once on the page, and here
       const how = [...group(el).querySelectorAll('p')].find((p) => p.textContent!.includes(m.correct))!;
       expect(how.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+      for (const row of group(el).querySelectorAll('li')) expect(row.children).toHaveLength(1); // nothing stands empty beside the line
       expect(Boolean(how.compareDocumentPosition(group(el).querySelector('ul')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
       act(() => root?.unmount());
       host?.remove();

@@ -64,7 +64,7 @@ export function PlanOrigins({ origins, deciding = false, fold = false, headingId
                     <span className={styles.label}>{label(r.id)}</span>
                     {status === 'held' || !value(r) ? null : <span className={styles.value}>{value(r)}</span>}
                   </div>
-                  <div className={styles.source}>
+                  {assumed ? null : <div className={styles.source}>
                     {status === 'said' || (status === 'held' && (r.quote || (r.needs !== 'vat_check' && r.needs !== 'no_vat'))) ? <p>{words(r)}</p> : null}
                     {status === 'missing' ? <p className={styles.muted}>{t('missing')}</p> : null}
                     {status === 'held' ? (
@@ -72,7 +72,7 @@ export function PlanOrigins({ origins, deciding = false, fold = false, headingId
                         {r.needs === 'vat' ? t('needsVat') : r.needs === 'vat_check' ? t('needsVatCheck') : r.needs === 'no_vat' ? t('needsNoVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
                       </p>
                     ) : null}
-                  </div>
+                  </div>}
                 </li>
               ))}
             </ul>

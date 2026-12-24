@@ -21,6 +21,7 @@ Plan IDs: OPR-004
 - Against the old builder 32 of the 49 new tests fail: 27 on behaviour, 5 only because the test service has no registry to read. The tests on unknown and unreadable ids are pins, not a fix. 19 guard breaks, one at a time, each turned a test red.
 - For an owner, 500 drafts and runs (valid and refused) give the same output with the old and the new builder.
 - `services/operate/tests` 3961 passed, 1 skipped; `services/operate/memory/tests` 174 passed; `services/studio/tests/test_apphost_reports.py` 8 passed.
+- Review by Claude Sonnet 5.6 (RULES 42 pass), two Low fixed: a test pins that `definition()` gets the caller's own principal on draft and run, and the README states the refusal codes (reports and readroutes 341 passed, 1 skipped).
 
 ## Decisions
 - None.

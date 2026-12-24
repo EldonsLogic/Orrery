@@ -27,6 +27,7 @@ class Public:
             registry = default_registry()
             registry[HIDDEN] = dataclasses.replace(registry[HIDDEN], roles=frozenset({"owner"}))
         svc, self.calls, self.define = MetricService(registry, lambda t: self.calls.append("load") or []), [], define
+        self.seen = []
         self._real = {n: getattr(svc, n) for n in ("catalog", "definition", "get")}
 
     def catalog(self, p):
@@ -35,6 +36,7 @@ class Public:
 
     def definition(self, p, ref):
         self.calls.append(("definition", p.user_id, ref))
+        self.seen.append(p)
         return self.define(p, ref) if self.define else self._real["definition"](p, ref)
 
     def get(self, p, ref, *a, **k):
@@ -63,6 +65,13 @@ def test_definitions_come_from_the_public_method_with_the_callers_rights(how):
     act(how, svc, OWNER, report("sales.revenue", HIDDEN, viewers=("owner",)))
     assert [c for c in svc.calls if c[0] == "definition"] == [
         ("definition", "u1", "sales.revenue"), ("definition", "u1", HIDDEN)]
+
+
+@both
+def test_definition_gets_the_callers_own_principal(how):
+    svc = Public()
+    act(how, svc, ACCT, report("sales.revenue", "sales.revenue_net", viewers=("accountant",)))
+    assert svc.seen == [ACCT, ACCT]  # roles too: the user id alone would not show a widened principal
 
 
 def tells(p, ref):  # a service that would give the difference away, for a hidden metric only

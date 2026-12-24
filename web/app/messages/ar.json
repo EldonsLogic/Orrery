@@ -2612,6 +2612,9 @@
       "finance": {
         "payment_entry": "المدفوعات"
       },
+      "manufacturing": {
+        "recipes_work_orders": "وصفات الإنتاج وأوامر التشغيل"
+      },
       "purchasing": {
         "purchase_invoice": "فواتير المشتريات",
         "purchase_order": "أوامر الشراء",
@@ -2625,11 +2628,20 @@
         "stock_on_hand": "تقرير: المخزون حسب المستودع",
         "vat_summary": "تقرير: ملخص ضريبة القيمة المضافة"
       },
+      "restaurant": {
+        "kitchen": "المطبخ",
+        "menu_recipes": "قائمة الطعام والوصفات",
+        "tables": "الطاولات"
+      },
       "sales": {
         "credit_note": "إشعارات دائنة",
         "delivery_note": "سندات التسليم",
         "price_list": "قوائم الأسعار",
-        "quote": "عروض الأسعار"
+        "quote": "عروض الأسعار",
+        "till": "نقطة البيع"
+      },
+      "services": {
+        "projects_time": "المشاريع وساعات العمل"
       },
       "stock": {
         "ledger": "حركة المخزون",

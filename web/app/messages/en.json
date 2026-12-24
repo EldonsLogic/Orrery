@@ -2612,6 +2612,9 @@
       "finance": {
         "payment_entry": "Payments"
       },
+      "manufacturing": {
+        "recipes_work_orders": "Recipes and work orders"
+      },
       "purchasing": {
         "purchase_invoice": "Purchase invoices",
         "purchase_order": "Purchase orders",
@@ -2625,11 +2628,20 @@
         "stock_on_hand": "Report: stock by warehouse",
         "vat_summary": "Report: VAT summary"
       },
+      "restaurant": {
+        "kitchen": "Kitchen",
+        "menu_recipes": "Menu and recipes",
+        "tables": "Tables"
+      },
       "sales": {
         "credit_note": "Credit notes",
         "delivery_note": "Delivery notes",
         "price_list": "Price lists",
-        "quote": "Quotations"
+        "quote": "Quotations",
+        "till": "Till"
+      },
+      "services": {
+        "projects_time": "Projects and time"
       },
       "stock": {
         "ledger": "Stock movements",

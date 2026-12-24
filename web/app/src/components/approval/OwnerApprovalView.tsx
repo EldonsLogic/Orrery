@@ -26,7 +26,7 @@ type Props = {
   origins?: Origins | null;
   /** What the owner can do now with a plan that cannot go live yet, said right after that sentence. */
   draftNote?: string;
-  /** What the plan lacks for the owner's kind of business, shown before the lines of the plan. */
+  /** What the plan lacks for the owner's kind of business: read after the summary and before the decision. */
   beforePlan?: ReactNode;
   /** What the host says about its list of covered items. */
   coverageNote?: string;
@@ -50,8 +50,8 @@ const NAMED = 4;
 /**
  * Owner approval screen (WEB-027) over the DSC-009 view model. Port-based: decisions leave through `port` only, no
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
- * Order: what is being approved, the decision, then the whole plan. Every item is named; a part that folds opens when the
- * owner picks Approve, so all of it is on the page while the three confirmations are given (OA-017).
+ * Order: what is being approved, what it lacks (`beforePlan`), the decision, then the whole plan. Every item is named; a
+ * part that folds opens when the owner picks Approve, so all of it is on the page while the three confirmations are given (OA-017).
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
 export function OwnerApprovalView(props: Props) {
@@ -460,7 +460,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   ) : null;
 
   return (
-    <section aria-labelledby="oa-title" className={styles.page}>
+    <section aria-labelledby="oa-title" className={beforePlan ? `${styles.page} ${styles.stacked}` : styles.page}>
       <header className={styles.header}>
         <h1 id="oa-title" ref={next || closed ? result : undefined} tabIndex={-1} className={styles.title}>{settled ? t(`after.${settled}`) : isApproved ? t('ui.approvedTitle') : say(view.titleKey)}</h1>
         <p className={styles.muted}>{settled ? t('after.means') : isApproved ? `${say(view.evidenceNoticeKey)} ${say(view.commitNoticeKey)}` : say(view.introKey)}</p>
@@ -474,9 +474,10 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
       </header>
       {next || closed ? overtaken : null}
       {next ? <>{blocked}{next}</> : afterwards}
-      {next || closed ? glance : (
+      {next || closed ? <>{glance}{beforePlan}</> : (
       <div className={styles.top}>
       {glance}
+      {beforePlan}
       <section aria-labelledby="oa-decide" className={styles.decide}>
         <div className={styles.choose}>
         <h2 id="oa-decide" ref={result} tabIndex={-1} className={styles.sectionTitle}>{t(status.kind === 'done' ? 'ui.done' : 'ui.actions')}</h2>
@@ -561,7 +562,6 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
       </div>
       )}
       <div className={styles.doc}>
-      {beforePlan ? <div className={styles.part}>{beforePlan}{back}</div> : null}
       {origins === undefined ? null : <div className={styles.part}><PlanOrigins origins={origins} deciding={undecided} headingId="oa-origins" />{back}</div>}
       {parts.map((s) => (
         <div key={s.id} className={styles.part}>

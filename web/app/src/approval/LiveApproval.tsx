@@ -5,8 +5,8 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useTranslations } from 'next-intl';
 import { Alert, Button, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
-import { NotCovered } from '../components/origins/NotCovered';
 import styles from '../components/approval/Approval.module.css';
+import { NotCovered } from '../components/origins/NotCovered';
 import { TestPhone } from '../demo/TestPhone';
 import { WayOn } from '../demo/WayOn';
 import type { LiveServices } from '../lib/live';

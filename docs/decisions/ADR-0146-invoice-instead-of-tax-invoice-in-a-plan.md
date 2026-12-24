@@ -1,8 +1,8 @@
 # ADR-0146: When a plan says "Invoice" instead of "Tax invoice" and has no VAT report
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: Eldon: pending. Partner (sayegh9): yes, 2026-12-24 about 09:42Z, card 12, "12. A", on the condition that finding H1 is fixed; met at c8a94496 ([review](https://github.com/EldonsLogic/Orrery/pull/955#pullrequestreview-6494747856) and [comment](https://github.com/EldonsLogic/Orrery/pull/955#issuecomment-8029656204) of 10:24Z on #955). After c8a94496 points 1 and 3 were changed: a Yes taken from a VAT number also waits for the owner's yes at a later question, and both points name each case as the code has it. Tier 3, tax.
+Approved by: both founders on 2026-12-24. Eldon: "Yes, accept it", typed in the coordinator chat at 11:28:32Z, in answer to "Accept the rule: a plain "Invoice" for a company that says it isn't registered for VAT?"; the points of the rule and what is unchecked, Egypt first, stood beside the question. Partner (sayegh9): about 09:42Z, card 12, "12. A", on the condition that finding H1 is fixed; met at c8a94496 ([review](https://github.com/EldonsLogic/Orrery/pull/955#pullrequestreview-6494747856) and [comment](https://github.com/EldonsLogic/Orrery/pull/955#issuecomment-8029656204) of 10:24Z on #955). After c8a94496 points 1 and 3 were changed, to the careful side: a Yes taken from a VAT number also waits for the owner's yes at a later question, and both points name each case as the code has it. The merge of #955 is a separate word of Eldon. Tier 3, tax.
 
 ## Context
 The one plan template names its sales document "Tax invoice" ("فاتورة ضريبية") and holds a VAT report. The interview asks
@@ -47,7 +47,7 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
 
 ## What is UNVERIFIED about the law
 The repo has no source that says what a seller without a VAT registration must, or must not, call its invoice. No accountant has checked
-the law in any country yet.
+the law in any country yet. An accountant's word is needed before the first real customer (open question 1).
 | Country | What the repo has | Open |
 |---|---|---|
 | Saudi Arabia | Registration is mandatory above SAR 375,000 a year (marketing-country-facts.md S3, an excerpt). A supply of non-registered sellers on a marketplace needs no tax invoice ([ksa-vat-return.md](../compliance/ksa-vat-return.md), "Sales without a tax invoice": our reading of one example) | Whether that holds for every unregistered seller, and what its document must show |

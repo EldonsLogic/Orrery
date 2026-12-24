@@ -3,6 +3,7 @@ from chat_helpers import ALICE, BOB, OTHER, Audit, Factory, collect, last
 from agui.ports import Principal
 from chat import ChatFailure, ChatService, MemoryChatStore, Session, loop_runtime_factory, render_error
 from runtime import MemoryTraceStore, RateLimitedTools, RateLimiter, RateRule, SequentialIds, TickClock
+from runtime.sharedlimit import SharedRateLimiter
 
 RULES = (RateRule("turn", "user", 60, 2), RateRule("turn", "tenant", 60, 3), RateRule("session", "user", 60, 3),
          RateRule("tool", "user", 60, 5))
@@ -53,6 +54,45 @@ def test_repeat_refusals_audited_once_and_outside_the_chat_lock():
         assert last(send(svc, ALICE, n))["code"] == "chat_rate_limited"
     assert len(refusals(audit)) == 1
     assert not any(held)  # no audit write ever ran under the chat lock
+
+
+def test_the_limiter_is_asked_outside_the_chat_lock():
+    """A shared counter store may take its whole time limit to answer: one slow turn must not hold up the others."""
+    class Watching(RateLimiter):
+        def admit(self, *a):
+            held.append(svc._lock.locked())
+            super().admit(*a)
+    held = []
+    svc, f, _, audit = make_limited(limiter=Watching(TickClock(step=0), RULES))
+    assert [last(send(svc, ALICE, n)).get("code") for n in (1, 2, 3)] == [None, None, "chat_rate_limited"]
+    assert held and not any(held)
+    assert len(f.setups) == 2 and len(refusals(audit)) == 1
+
+
+def test_a_second_message_while_the_limiter_is_asked_is_refused_not_run_twice():
+    class Slow(RateLimiter):
+        def admit(self, kind, *a):
+            if kind == "turn" and not inner:
+                inner.append(None)
+                inner[0] = last(send(svc, ALICE, 2, sid))["code"]
+            super().admit(kind, *a)
+    inner = []
+    svc, f, _, _ = make_limited(limiter=Slow(TickClock(step=0), RULES))
+    sid = svc.open_session(ALICE).session_id
+    assert last(send(svc, ALICE, 1, sid))["type"] == "RUN_FINISHED"
+    assert inner == ["chat_run_in_progress"] and len(f.setups) == 1
+
+
+def test_a_shared_count_refuses_with_the_same_text():
+    class Down:
+        def take(self, *a):
+            raise ConnectionError
+    rules = (RateRule("turn", "user", 60, 2), RateRule("session", "user", 60, 2))
+    clock = TickClock(step=0)
+    svc, _, _, audit = make_limited(limiter=SharedRateLimiter(clock, Down(), 2, b"k" * 32, rules))
+    assert last(send(svc, ALICE, 1))["type"] == "RUN_FINISHED"
+    assert last(send(svc, ALICE, 2))["message"] == render_error("chat_rate_limited", "en", {"minutes": 1})["message"]
+    assert refusals(audit) == [{"kind": "turn", "reason": "user_limit", "retry_after_s": 60}]
 
 
 def test_hourly_wait_is_shown_in_minutes_both_languages():

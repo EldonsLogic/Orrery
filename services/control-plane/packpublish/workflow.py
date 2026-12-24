@@ -219,8 +219,18 @@ class PackPublisher:
 
     # 4. publish ---------------------------------------------------------------------------------------------
     @_closed
-    def publish(self, request_id: str, draft: Draft, sign_offs: list, actor: Actor) -> dict:
-        """Returns {record, index, auditId, replayed}. Audit is written before the store changes (Q-656)."""
+    def check_publish(self, draft: Draft, sign_offs: list, actor: Actor) -> None:
+        """Every refusal `publish` can give before it writes, and nothing written: the desk asks before it takes a
+        step-up, so a publish that cannot work costs nobody a code (ADR-0149)."""
+        self._recheck_draft(draft)
+        now = self._check_pair(draft, sign_offs, actor)
+        raw = _port("PP-031", self.store.latest_index, draft.country)
+        self._next_index(draft, json.loads(raw) if raw else None, raw, "0" * 26, now)
+
+    @_closed
+    def publish(self, request_id: str, draft: Draft, sign_offs: list, actor: Actor, step_up_ref: str | None = None) -> dict:
+        """Returns {record, index, auditId, replayed}. Audit is written before the store changes (Q-656) and names
+        the publisher's own step-up when there is one. PP-041 means the commit gave no clear answer: it may have landed."""
         self._check_request_actor(request_id, actor)
         fp = digest(canonical({"op": "publish", "statement": draft.statement_digest, "actor": [actor.subject, actor.token_id],
                                "signOffs": list(sign_offs)}))
@@ -248,9 +258,11 @@ class PackPublisher:
                  "packId": draft.pack_id, "version": draft.version, "contentDigest": draft.content_digest,
                  "publishId": publish_id, "indexSeq": index["indexSeq"],
                  "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}}
+        if step_up_ref is not None:
+            entry["stepUpRef"] = step_up_ref
         _port("PP-030", self.audit.write, audit_id, entry)  # failure: refuse, index untouched
         result = {"record": record, "index": index, "auditId": audit_id, "replayed": False}
-        _port("PP-031", self.store.commit_publish, draft.country, index["indexSeq"] - 1, record,
+        _port("PP-041", self.store.commit_publish, draft.country, index["indexSeq"] - 1, record,
               canonical(index), request_id, fp, result)
         return copy.deepcopy(result)
 

@@ -6,6 +6,7 @@ import copy
 import json
 
 from .canon import signoff_challenge
+from .ports import DraftConflict
 
 
 class FakeTrustedSigners:
@@ -58,6 +59,9 @@ class FakePackStore:
         r = self.requests.get(request_id)
         return None if r is None else (r[0], copy.deepcopy(r[1]))
 
+    def get_record(self, publish_id):
+        return copy.deepcopy(self.records.get(publish_id))
+
     def get_pin(self, tenant_id, country):
         p = self.pins.get((tenant_id, country))
         return None if p is None else copy.deepcopy(p)
@@ -85,3 +89,20 @@ class FakePackStore:
         self.pins[(tenant_id, country)] = copy.deepcopy(pin)
         self.pin_log.append(copy.deepcopy(pin))
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+
+
+class FakeDraftStore:
+    def __init__(self):
+        self.rows = {}
+
+    def get(self, draft_id):
+        return copy.deepcopy(self.rows.get(draft_id))
+
+    def all(self):
+        return [copy.deepcopy(r) for r in self.rows.values()]
+
+    def put(self, expected_seq, row):
+        cur = self.rows.get(row.draft_id)
+        if (cur.seq if cur else 0) != expected_seq:
+            raise DraftConflict
+        self.rows[row.draft_id] = copy.deepcopy(row)

@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import itertools
 import secrets
 
 from identity import Realm
@@ -108,6 +109,19 @@ class Hooked(InMemoryFactorRepository):
 FAST = MfaConfig(kdf_iterations=1000)
 
 
+def fixed_keys():
+    """Random bytes for the service, but the TOTP keys are the same on every run. A random key gives
+    the same digits for two neighbouring steps about once in a million; the service then refuses the
+    second code on purpose (test_mfa_totp.py), and a test that needs two codes fails."""
+    made = itertools.count(1)
+
+    def rng(n):
+        if n == totp.SECRET_BYTES:
+            return hashlib.sha256(b"test totp key %d" % next(made)).digest()[:n]
+        return secrets.token_bytes(n)
+    return rng
+
+
 class MfaWorld:
     def __init__(self, w, repo=None):
         self.w = w
@@ -116,7 +130,7 @@ class MfaWorld:
         self.sources, self.notices = AllowSources(), Notices()
         self.svc = MfaService(idn=w.idn, factors=self.factors, box=self.box,
                               passwords=self.passwords, sources=self.sources,
-                              notices=self.notices,
+                              notices=self.notices, rng=fixed_keys(),
                               bootstrap=self.bootstrap, config=FAST)
 
     def key(self, factor_id):

@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 
 import pytest
@@ -33,6 +34,19 @@ def test_replay_and_older_counters_refused():
     assert totp.verify(KEY, totp.hotp(KEY, c), now, c) is None
     assert totp.verify(KEY, totp.hotp(KEY, c - 1), now, c) is None
     assert totp.verify(KEY, totp.hotp(KEY, c + 1), now, c) == c + 1
+
+
+def test_the_same_digits_in_two_neighbouring_steps_count_once():
+    """Rare with six digits, common with one. The later step is marked as used, so digits that were
+    typed (or read by someone) once never work again; the person waits for the next code."""
+    now = 1_900_000_000
+    c = totp.counter_at(now)
+    keys = (hashlib.sha256(b"%d" % i).digest()[:totp.SECRET_BYTES] for i in range(1000))
+    key, code = next((k, d[0]) for k in keys for d in [[totp.hotp(k, c + n, 1) for n in (0, 1, -1, 2)]]
+                     if d[0] == d[1] and d[0] not in d[2:])
+    used = totp.verify(key, code, now, -1, digits=1)
+    assert used == c + 1
+    assert totp.verify(key, code, now + totp.PERIOD, used, digits=1) is None
 
 
 @pytest.mark.parametrize("bad", ["", "12345", "1234567", "12345a", "١٢٣٤٥٦", " 123456", None,

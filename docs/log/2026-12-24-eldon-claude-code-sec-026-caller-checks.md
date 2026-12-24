@@ -38,6 +38,10 @@ The identity core checks its own callers before it ends sessions, suspends or re
 - Recorded in ADR-0118: the answers to the three questions of #1020, on Eldon's general word; partner pending. Not built here.
 - New in the list of what is left: nothing lists requests whose result record is still missing.
 
+## An unsteady test (seen on #1009: `test_rq_sec026_race.py`, IDN-060)
+- Not a race. A random test key can give the same six digits for two neighbouring 30-second steps (9 of 6.5 million keys in a trial). The service marks the later step as used, so the next code is refused. That is right in the product: the same digits never count twice, and the person waits for the next code.
+- The test keys are now the same on every run (`mfa_helpers.py`); the rule itself has its own test (`test_mfa_totp.py`).
+
 ## Tokens or cost
 Unknown.
 

@@ -179,3 +179,10 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
     r = TestClient(agui.app.create_app(deps)).post("/v1/agent/updates", json={"surfaces": ["inbox"]},
                                                    headers={"host": HOST, "authorization": "Bearer tok-a"})
     assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-updates"]
+
+
+def test_the_default_limits_together_stay_under_the_silence_the_web_client_accepts():
+    """The longest way from one frame to the next: the pause, the screen map, the identity check, the feed, a full page,
+    and the last item of it (identity and record check, twice, and the audit of a refusal)."""
+    cfg = cfg_for(FakeFeed())
+    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 7 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs

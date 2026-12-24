@@ -4,7 +4,9 @@ import logging
 import re
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from channel_helpers import Rig, by_channel, note, wait_until
@@ -128,9 +130,11 @@ def test_every_step_needs_the_signed_in_person():
     r = Phones()
     o = r.ask()
     for call, *args in ((r.phones.offer, "en"), (r.phones.send_code, o.opt_in_id, A, "en"),
-                        (r.phones.confirm, o.opt_in_id, r.code()), (r.phones.withdraw, "whatsapp")):
+                        (r.phones.confirm, o.opt_in_id, r.code())):
         for nobody in (None, ("t1", "stranger"), ("t9", "u1"), "u1"):
             refused("signed_out", call, nobody, *args)
+    for nobody in (None, "u1"):
+        refused("signed_out", r.phones.withdraw, nobody, "whatsapp")
     refused("confirm_identity", r.phones.send_code, U1, o.opt_in_id, A, "en")
     assert len(r.wa.sent) == 1
 
@@ -449,9 +453,10 @@ def test_a_sign_in_that_is_not_answered_refuses_every_step(monkeypatch):
     monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.02)
     inbox = channels.Inbox(r.people, r.inbox_store, r.svc)
     for call, *args in ((r.phones.offer, U1, "en"), (r.phones.send_code, fresh(U1), o.opt_in_id, A, "en"),
-                        (r.phones.confirm, U1, o.opt_in_id, code), (r.phones.withdraw, U1, "whatsapp"),
-                        (inbox.items, U1), (inbox.open, U1, "x" * 32)):
+                        (r.phones.confirm, U1, o.opt_in_id, code), (inbox.items, U1), (inbox.open, U1, "x" * 32)):
         refused("try_again", call, *args)
+    r.phones.withdraw(U1, "whatsapp")  # it only takes rights away, so it waits for nobody
+    assert r.rows() == ["withdrawn"]
     gate.set()
     assert len(r.wa.sent) == 1 and r.bindings._rows == {}
 
@@ -468,24 +473,90 @@ def test_a_holder_is_not_taken_for_gone_when_nobody_answers(monkeypatch):
     assert r.bindings.get("t1", "u1", "whatsapp").address == A
 
 
-def test_questions_that_never_return_do_not_collect_threads(monkeypatch):
-    monkeypatch.setattr("channels.people.MAX_QUESTIONS", 2)
+def test_questions_that_never_return_use_up_the_places_of_their_own_company_first(monkeypatch):
+    monkeypatch.setattr("channels.people.MAX_TENANT_QUESTIONS", 2)
+    monkeypatch.setattr("channels.people.MAX_QUESTIONS", 5)
     monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.02)
     gate, asked = threading.Event(), []
 
     class Stuck:
         def member(self, *a):
-            asked.append(a)
+            asked.append(a[0])
             return gate.wait(20)
 
+        has_left = member
+
+        def signed_in(self, claims, *, fresh):
+            return self.member(*claims)
+
+        def whose(self, claims):
+            return claims
+
     people = BoundedPeople(Stuck())
-    for _ in range(5):
-        with pytest.raises(TimeoutError):
-            people.member("t1", "u1")
-    assert len(asked) <= 2
+    for tenant in ("t1", "t2", "t3"):
+        for ask in (lambda: people.member(tenant, "u1"), lambda: people.signed_in((tenant, "u1")),
+                    lambda: people.has_left(tenant, "u1")) * 2:
+            with pytest.raises(TimeoutError):
+                ask()
+    assert wait_until(lambda: len(asked) == 5) and sorted(asked) == ["t1", "t1", "t2", "t2", "t3"]
     gate.set()
     monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 120)
-    assert wait_until(lambda: people._places._value == 2) and people.member("t1", "u1") is True
+    assert wait_until(lambda: not people._open) and people.member("t1", "u1") is True
+
+
+@pytest.mark.parametrize("kind", ["member", "has_left", "signed_in"])
+def test_each_kind_of_question_counts_for_the_company_it_is_about(monkeypatch, kind):
+    monkeypatch.setattr("channels.people.MAX_TENANT_QUESTIONS", 1)
+    fake, gate = Rig(tenants=("t1", "t2")).people, threading.Event()
+    real = fake.has_left
+    fake.has_left = lambda tenant, user: gate.wait(20) if user == "stuck" else real(tenant, user)
+    people = BoundedPeople(fake)
+
+    def ask(who):
+        return getattr(people, kind)(*((who,) if kind == "signed_in" else who))
+
+    with monkeypatch.context() as m, pytest.raises(TimeoutError):
+        m.setattr("channels.people.PEOPLE_SECONDS", 0.02)
+        people.has_left("t1", "stuck")
+    with pytest.raises(TimeoutError), monkeypatch.context() as m:
+        m.setattr(people._change, "wait", lambda *a: pytest.fail("it waits behind a question that is overdue"))
+        ask(U1)
+    assert people.whose(U1) == U1  # no question, so no place
+    assert ask(T2) is not None
+    gate.set()
+
+
+def test_more_questions_than_places_wait_for_one_while_none_is_overdue(monkeypatch):
+    monkeypatch.setattr("channels.people.MAX_TENANT_QUESTIONS", 2)
+    gate, at_once, most = threading.Event(), [], []
+
+    class Slow:
+        def member(self, *a):
+            at_once.append(a)
+            most.append(len(at_once))
+            gate.wait(20)
+            at_once.pop()
+            return "here"
+
+    people = BoundedPeople(Slow())
+    waiting = []
+    real = people._change.wait
+    people._change.wait = lambda seconds: waiting.append(seconds) or real(seconds)
+    with ThreadPoolExecutor(12) as pool:
+        got = [pool.submit(people.member, "t1", f"u{i}") for i in range(12)]
+        assert wait_until(lambda: len(waiting) >= 10)
+        gate.set()
+        assert [g.result() for g in got] == ["here"] * 12
+    assert max(most) == 2 and not people._open
+
+
+def test_a_place_is_free_again_when_no_thread_can_start(monkeypatch):
+    people = BoundedPeople(Rig().people)
+    with monkeypatch.context() as m:
+        m.setattr("channels.people.Thread", lambda **kw: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            people.member("t1", "u1")
+    assert not people._open and people.member("t1", "u1").user_id == "u1"
 
 
 # --- a role that is gone ----------------------------------------------------------------------------------------------
@@ -531,7 +602,8 @@ def world():
     sys.path.insert(0, str(here))
     try:
         from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, MembershipStatus, Person, Realm,
-                              RealmConfig, RoleInfo, TenantState, TestOnlyHmacSha256Signer)
+                              RealmConfig, RoleInfo, StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
+        from identity.tokens import check_live
     finally:
         sys.path.remove(str(here))
 
@@ -554,8 +626,9 @@ def world():
         repo.put_tenant(TenantState(t))
     repo.put_person(Person("u1", "One", mfa_enrolled=True))
     repo.put_membership(Membership("u1", "t1"))
-    people = IdentityPeople(idn)
-    r.people = r.svc._people = r.phones._people = people
+    repo.put_staff(StaffIdentity("s1", "Staff", mfa_enrolled=True))
+    people = IdentityPeople(idn, check_live)
+    r.people = r.svc._people = r.phones._people = BoundedPeople(people)
 
     def sign_in(tenant="t1", mfa=True, ago=0):
         token = idn.issue_customer_token("u1", tenant, mfa_satisfied=mfa, auth_time=int(r.now[0]) - ago).access_token
@@ -598,6 +671,25 @@ def test_whatever_ends_every_session_of_a_person_ends_their_link(world, end):
     else:
         getattr(r.idn, end)(*{"suspend_membership": ("u1", "t1"), "suspend_tenant": ("t1",)}.get(end, ("u1",)))
     assert r.send().reason == "no_binding"
+
+
+def test_a_withdrawal_needs_a_verified_session_and_asks_the_directory_nothing(world):
+    r, claims = world, world.sign_in()
+    link(r, claims)
+    staff = r.idn.verify_staff_human_token(
+        r.idn.issue_staff_token("s1", mfa_satisfied=True, auth_time=int(r.now[0])).access_token)
+    r.idn.end_person_sessions("u1")
+    for question in ("get_membership", "get_person", "get_tenant"):
+        setattr(r.repo, question, lambda *a: 1 / 0)
+    r.idn.roles = None
+    made_up = SimpleNamespace(**{name: getattr(claims, name) for name in claims.__dataclass_fields__})
+    for nobody in (None, U1, made_up, staff):
+        refused("signed_out", r.phones.withdraw, nobody, "whatsapp")
+    assert r.bindings.get("t1", "u1", "whatsapp").address == A
+    r.phones.withdraw(claims, "whatsapp")
+    assert r.bindings.get("t1", "u1", "whatsapp") is None and r.rows() == ["linked", "withdrawn"]
+    r.now[0] += 3600
+    refused("signed_out", r.phones.withdraw, claims, "whatsapp")  # past its time
 
 
 def test_the_number_of_a_leaver_goes_to_the_person_who_has_the_phone_now(world):

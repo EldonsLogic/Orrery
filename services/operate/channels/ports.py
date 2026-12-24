@@ -82,6 +82,12 @@ class People(Protocol):
 
     def has_left(self, tenant_id: str, user_id: str) -> bool: ...  # True only when no membership exists; paused is one
 
+    def whose(self, claims) -> tuple[str, str]:
+        """(tenant, user) that a verified session was made for, or `PersonRefused`. It reads only the session, asks
+        nobody and returns at once, so the session may have been ended since: enough to take rights away, never to give
+        or show anything."""
+        ...
+
     def signed_in(self, claims, *, fresh: bool = False) -> Person:
         """The person behind a live, verified session, or `PersonRefused`. `fresh` also asks for a recent sign-in with
         a second factor."""

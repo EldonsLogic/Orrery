@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from contextvars import copy_context
-from threading import BoundedSemaphore, Thread
+from threading import Condition, Thread
+from time import monotonic
 
 from .errors import PersonRefused
 from .models import Person
 
-# Placeholders: how long the channel waits for an answer about a person, and how many questions may be open at once.
-PEOPLE_SECONDS, MAX_QUESTIONS = 2, 50
+# Placeholders: how long the channel waits for an answer about a person, and how many questions may be open at once, in
+# all and about one company.
+PEOPLE_SECONDS, MAX_QUESTIONS, MAX_TENANT_QUESTIONS = 2, 50, 10
 _NOT_A_MEMBER = frozenset({"IDN-009", "IDN-010", "IDN-011"})  # no active membership, person disabled, company closed
 
 
@@ -22,8 +24,17 @@ def _names(roles) -> frozenset[str]:
 
 
 class IdentityPeople:
-    def __init__(self, identity) -> None:  # control-plane `identity.IdentityService`
-        self._identity = identity
+    def __init__(self, identity, check_live) -> None:  # control-plane `IdentityService` and `identity.tokens.check_live`
+        self._identity, self._check_live = identity, check_live
+
+    def whose(self, claims):
+        try:
+            claims = self._check_live(claims, self._identity.now())  # verified by its signature, and not past its time
+            if claims.realm != "customer":
+                raise ValueError("realm")
+        except Exception:
+            raise PersonRefused("signed_out") from None
+        return claims.tenant, claims.subject
 
     def member(self, tenant_id, user_id):
         try:
@@ -52,26 +63,33 @@ class IdentityPeople:
 
 
 class BoundedPeople:
-    """Another `People` with a time limit. Each question runs on its own thread; one that is not answered in time raises,
-    so the caller refuses. It keeps its place until it returns, and without a free place the next one raises at once: an
-    identity service that hangs stops the channel and does not collect threads."""
+    """Another `People` with a time limit. Each question runs on its own thread and keeps its place until it returns; one
+    that is not answered in time raises, so the caller refuses. Without a free place, of its company or of all, it waits
+    for one within the same limit, and not at all when the questions that hold them are overdue. So threads do not
+    collect, and a company whose questions hang stops itself and no other. `whose` is no question and takes no place."""
 
     def __init__(self, people) -> None:
-        self._people, self._places = people, BoundedSemaphore(MAX_QUESTIONS)
+        self._people, self._change, self._open = people, Condition(), {}  # answer -> (company, when it is overdue)
+
+    def whose(self, claims):
+        return self._people.whose(claims)
 
     def member(self, tenant_id, user_id):
-        return self._ask(lambda: self._people.member(tenant_id, user_id))
+        return self._ask(tenant_id, lambda: self._people.member(tenant_id, user_id))
 
     def has_left(self, tenant_id, user_id):
-        return self._ask(lambda: self._people.has_left(tenant_id, user_id))
+        return self._ask(tenant_id, lambda: self._people.has_left(tenant_id, user_id))
 
     def signed_in(self, claims, *, fresh=False):
-        return self._ask(lambda: self._people.signed_in(claims, fresh=fresh))
+        return self._ask(self.whose(claims)[0], lambda: self._people.signed_in(claims, fresh=fresh))
 
-    def _ask(self, question):
-        if not self._places.acquire(blocking=False):
-            raise TimeoutError("too many open questions")
-        answer, context = Future(), copy_context()
+    def _ask(self, tenant_id, question):
+        end, answer, context = monotonic() + PEOPLE_SECONDS, Future(), copy_context()
+        with self._change:
+            while holders := self._in_the_way(tenant_id):
+                if max(holders) <= monotonic() or not self._change.wait(end - monotonic()):
+                    raise TimeoutError("too many open questions")
+            self._open[answer] = tenant_id, end
 
         def run():
             got = error = None
@@ -79,12 +97,24 @@ class BoundedPeople:
                 got = context.run(question)
             except BaseException as e:
                 error = e
-            self._places.release()  # before the answer: the caller's next question finds the place free
+            self._done(answer)  # before the answer: the caller's next question finds the place free
             answer.set_result(got) if error is None else answer.set_exception(error)
 
         try:
             Thread(target=run, name="channel-people", daemon=True).start()
         except BaseException:
-            self._places.release()
+            self._done(answer)
             raise
-        return answer.result(PEOPLE_SECONDS)
+        return answer.result(max(0, end - monotonic()))
+
+    def _in_the_way(self, tenant_id) -> list[float]:
+        """When the questions are overdue that hold every place this company may use; empty while one is free."""
+        mine, everybody = [e for t, e in self._open.values() if t == tenant_id], [e for _, e in self._open.values()]
+        if len(mine) >= MAX_TENANT_QUESTIONS:
+            return mine
+        return everybody if len(everybody) >= MAX_QUESTIONS else []
+
+    def _done(self, answer) -> None:
+        with self._change:
+            del self._open[answer]
+            self._change.notify_all()

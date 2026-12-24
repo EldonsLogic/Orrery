@@ -226,7 +226,7 @@ class XorBox:
 
 class FakePeople:
     """Members by (tenant, user) with their version and roles; without a version they left, and a paused one is no active
-    member. A session is the pair itself, or ("fresh", tenant, user)."""
+    member. A verified session is the pair itself, or ("fresh", tenant, user)."""
 
     def __init__(self, members=()):
         self.versions = dict.fromkeys(members, 1)
@@ -246,8 +246,13 @@ class FakePeople:
             raise OSError("identity down")
         return (tenant_id, user_id) not in self.versions
 
+    def whose(self, claims):
+        if not isinstance(claims, tuple):
+            raise PersonRefused("signed_out")
+        return claims[-2:]
+
     def signed_in(self, claims, *, fresh=False):
-        person = self.member(*claims[-2:]) if isinstance(claims, tuple) else None
+        person = self.member(*self.whose(claims))
         if person is None:
             raise PersonRefused("signed_out")
         if fresh and claims[0] != "fresh":

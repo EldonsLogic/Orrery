@@ -1,6 +1,7 @@
 """One set of tests for the stores behind the channel ports: the in-memory doubles that the other tests use, and the
 PostgreSQL ones (OPR-015, ADR-0151). What differs here would make the other tests prove nothing."""
 import os
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -463,7 +464,7 @@ def test_parallel_openings_of_one_link_open_it_once(w):
 # --- the whole service on these stores --------------------------------------------------------------------------------
 def process(stores, w, provider):
     """The service and the phone opt-in of one process, on `stores`; `provider` takes its messages."""
-    rig = Rig(whatsapp=True, push=False)
+    rig = Rig(whatsapp=True, push=False, tenants=("t1", "t2"))
     rig.wa.send, now = provider, lambda: w.clock[0]
     svc = rig.svc
     svc._consent, svc._bindings, svc._settings = stores.consent, stores.bindings, stores.settings
@@ -574,3 +575,41 @@ def test_a_send_that_may_have_gone_out_is_paid_for(w):
 
     _, days = loop(w, provider)
     assert days == [{"sent": 4, "code_not_sent": 1, "too_many_tries": 19}] and w.spent("t1") == 4
+
+
+def test_a_company_whose_directory_hangs_stops_no_other_company_and_nobody_who_wants_out(w, monkeypatch):
+    p2, other2 = Person("t1", "u2", 1, P1.roles), Person("t2", "u2", 1, P1.roles)
+    for i, person in enumerate((P1, p2, OTHER, other2)):
+        w.link(person, f"+96650000003{i}")
+    for tenant in ("t1", "t2"):
+        w.setting(tenant, cleared=True, units=50)
+    gate, asked = threading.Event(), []
+    first, second = both = [process(w.again(), w, lambda m: SendResult("wa-1", 1)) for _ in range(2)]
+
+    def hang(real):
+        return lambda tenant, user: real(tenant, user) if tenant != "t1" else asked.append(user) or gate.wait(60)
+
+    def remind(rig, person, event):
+        return by_channel(rig.svc.notify(note(tenant_id=person.tenant_id, user_id=person.user_id, event_id=event)))[
+            "whatsapp"]
+
+    try:
+        for rig in both:
+            rig.people.member = hang(rig.people.member)
+        with monkeypatch.context() as m:
+            m.setattr("channels.people.PEOPLE_SECONDS", 0.02)
+            for rig in both:
+                assert {remind(rig, P1, f"evt-{i}").reason for i in range(60)} == {"store_unavailable"}
+                assert {ask(rig) for _ in range(55)} == {"try_again"}
+        assert [remind(rig, OTHER, f"evt-{i}").status for i, rig in enumerate(both)] == ["sent", "sent"]
+        o = first.phones.offer(("t2", "u3"), "en")
+        second.phones.send_code(("fresh", "t2", "u3"), o.opt_in_id, A, "en")
+        first.phones.withdraw(("t2", "u1"), "whatsapp")
+        second.phones.stop("+966500000033")
+        assert remind(second, OTHER, "evt-7").reason == remind(first, other2, "evt-7").reason == "consent_revoked"
+        second.phones.withdraw(("t1", "u1"), "whatsapp")  # and the people of the company itself
+        first.phones.stop("+966500000031")
+        assert [w.binding(p) for p in (P1, p2, OTHER, other2)] == [None] * 4
+        assert len(asked) == 2 * (10 + 10)  # in each process: 10 for reminders and 10 for sessions, and no more threads
+    finally:
+        gate.set()

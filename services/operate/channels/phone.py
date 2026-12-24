@@ -148,12 +148,13 @@ class PhoneOptIn:
         return True
 
     def withdraw(self, claims, channel: str) -> None:
-        """From the settings screen. It holds from the moment this returns, whatever the audit does."""
-        person = self._try(lambda: self._people.signed_in(claims))
+        """From the settings screen. It holds from the moment this returns, whatever the audit does. It only takes rights
+        away, so the verified session is enough and no question about the person can hold it up."""
+        tenant_id, user_id = self._try(lambda: self._people.whose(claims))
         if channel not in CHANNELS:
             raise PersonRefused("try_again")
-        self._try(lambda: self._store.close(person.tenant_id, person.user_id, channel, "withdrawn"))
-        self._log(person.tenant_id, person.user_id, "withdrawn", channel=channel)
+        self._try(lambda: self._store.close(tenant_id, user_id, channel, "withdrawn"))
+        self._log(tenant_id, user_id, "withdrawn", channel=channel)
 
     def stop(self, phone: str) -> None:
         """A STOP from this number. The inbound webhook calls it, after its signature check, for a message that the

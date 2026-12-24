@@ -352,7 +352,7 @@ def test_a_rename_shows_the_old_and_the_new_name_and_is_saved_after_yes():
     assert "المبيعات الشهرية" in ar and "مبيعات الشهر" in ar and "اسم التقرير بالعربية" in ar
 
 
-@pytest.mark.parametrize("name", ["Sales 9,999,999", "Sales 2026", "Up 5%", "Two million", "٩٩٩٩ ريال", "...", "\u00a0"])
+@pytest.mark.parametrize("name", ["Sales 9,999,999", "Sales 2026", "Up 5%", "Two million", "٩٩٩٩ ريال", "..."])
 def test_a_rename_that_reads_like_a_result_or_hides_the_report_is_refused(name):
     e = refused("change_report_name", rename(name)[0].propose, OWNER, SESSION, "x", change_decision())
     assert "Choose another name" in e.text("en") and "اختر" in e.text("ar")

@@ -17,14 +17,15 @@ A report drafted in the chat can be saved: the chat shows it in plain words, the
 - Docs: ADR-0154, three clarifications in ADR-0112 owed since the #661 reviews, change-by-chat, intent-router, reports README, the OPR-008 row.
 
 ## Decisions
-- ADR-0154 (Proposed) with two founder questions: who may save (Q1) and what the engine does with a report that has metrics only (Q2).
+- ADR-0154 (Proposed) with two founder questions: who may save (Q1) and what the engine does with a report that has metrics only (Q2). Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through these points one by one and can still change it. Q2 also waits for the partner (asked on #924).
+- After the review of e7b4eaf1 (Claude Sonnet 5.6, RULES 42 passed, 3 Medium, 3 Low): the router wants the report to be the thing that is made, Arabic spellings covered, the name rules hold on a rename, 100 reports per company, report or dashboard in the preview, the row names the host wiring.
 - OPR-042 and OPR-039 checked against main: both are built (#635, #661). Open there: Eldon's acceptance of ADR-0112, and one clause in `contracts/tool-api.md` section 7 (a catalog entry's own `retryable` wins), which goes with the next Tool API version.
 
 ## Checks
-See the PR for the test runs.
+The new tests were run against the code before the review fixes (red) and after them. Each guard was broken once in a scratch copy to see its test turn red. Results are in the PR.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-OPR-008 stays `doing`. Left: the model call behind the drafter port; running a saved report from the chat; filters, splits and schedules; the adapter's answer to a report without an entity.
+OPR-008 stays `doing`. Left: a host that builds the chat with this port and a real change port; the model call behind the drafter port; running a saved report from the chat; filters, splits and schedules; the adapter's answer to a report without an entity.

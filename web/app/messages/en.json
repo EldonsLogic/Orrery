@@ -3243,6 +3243,7 @@
       "error": "That did not work. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
+    "draft": "You can approve it as a draft now, then try it with made-up figures.",
     "loading": "Opening the demo",
     "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
     "chat": {

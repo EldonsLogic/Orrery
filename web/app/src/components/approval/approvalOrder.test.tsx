@@ -316,7 +316,7 @@ describe('what the owner knows before Send', () => {
     ['platform', 'platform.roles'], ['platform', 'platform.approvals'],
     ['integration', 'integration.bank_feed'], ['integration', 'integration.my-app'], ['integration', 'integration.unmapped.0'],
     ['component', 'core.crm'], ['component', 'core.not_in_our_words'], ['entity', 'sales_invoice'], ['workflow', 'order_to_cash'], ['report', 'aged_receivables'],
-    ['business', 'business.needs'], // #955: a kind of business we have no list for
+    ['business', 'business.needs'], // a kind of business we have no list for (PR 955)
   ];
   it.each(LOCALES)('no internal key is on the page for any part that is open (%s)', (l) => {
     const m = messages[l].ownerApproval;

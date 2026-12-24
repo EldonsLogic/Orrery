@@ -27,5 +27,11 @@ The channel has durable stores, a way to link a phone to a person and to end tha
 2. Does "sign out everywhere" also unlink the phone? Built as yes.
 3. May one number belong to people in two companies (design question 1)? Built as no.
 
+## Checks
+- The channel tests ran on GitHub and on a throwaway PostgreSQL 17 on the Mac, which is deleted. No Docker on the Mac.
+- 77 guards were taken out one at a time in a copy. Five were missed by every test: the row locks of the budget, of a code and of a link, a consent row changed without revoking it, and an extra connection setting. Each has a test now, and the tests of calls that overlap make them meet on purpose instead of by luck.
+- The first run on GitHub found a mistake of this change: after an exit in the audit sink a lost row was not handed to the alert. Fixed.
+- Not checked: a managed database service, a failover, load, the real key service, and the Arabic by a native reader.
+
 ## Next step
 OPR-015 stays `doing`. What is left is the last paragraph of section 13 of the design.

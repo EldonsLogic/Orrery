@@ -104,19 +104,21 @@ def test_a_sealed_number_moved_to_another_person_does_not_open(w):
         w.binding(P2)
 
 
-def overlapping(w, first, args, second):
-    """Runs the statement `first` in a transaction that stays open until the call `second` waits for it, then commits.
-    Answers what both said. Two calls that only start together would meet like this by luck."""
+def overlapping(w, first, args, second, login=None, then=None):
+    """Runs the statement `first` in a transaction that stays open until the call `second` waits for it, runs `then` and
+    commits. Answers what both calls said. Two calls that only start together would meet like this by luck."""
     import asyncio
 
     import asyncpg
 
     async def hold(started, go_on):
-        conn = await asyncpg.connect(**w.db.login())
+        conn = await asyncpg.connect(**(login or w.db.login()))
         async with conn.transaction():
             said.append(await conn.fetchval(first, *args))
             started.set()
             await asyncio.to_thread(go_on.wait, 60)
+            if then:
+                await conn.execute(then)
         await conn.close()
 
     said, also, started, go_on = [], [], threading.Event(), threading.Event()
@@ -135,22 +137,38 @@ def overlapping(w, first, args, second):
     return said[0], also[0]
 
 
-def test_a_withdrawal_waits_for_a_confirm_that_is_running_and_wins(w):
+def while_confirming(w, second):
+    """A confirm with the right code that is still running when `second` is called with its opt-in id."""
     oid, _ = w.coded(P1, A)
     code = AddressVault(XorBox(), channels_pg.KEY).code(oid, "123456")
-    said, _ = overlapping(
+    return overlapping(
         w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, $3, 5, 0)",
-        (oid, code, NOW), lambda: w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn"))
+        (oid, code, NOW), lambda: second(oid))
+
+
+def test_a_withdrawal_waits_for_a_confirm_that_is_running_and_wins(w):
+    said, _ = while_confirming(w, lambda oid: w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn"))
     assert said == "ok" and w.binding() is None and w.consent().revoked_at == NOW
 
 
 def test_a_stop_waits_for_a_confirm_that_is_running_and_wins(w):
-    oid, _ = w.coded(P1, A)
-    code = AddressVault(XorBox(), channels_pg.KEY).code(oid, "123456")
-    said, stopped = overlapping(
-        w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, $3, 5, 0)",
-        (oid, code, NOW), lambda: w.s.opt_ins.stop("whatsapp", A))
-    assert (said, stopped) == ("ok", [("t1", "u1")]) and w.binding() is None and w.consent().revoked_at == NOW
+    both = while_confirming(w, lambda oid: w.s.opt_ins.stop("whatsapp", A))
+    assert both == ("ok", [("t1", "u1")]) and w.binding() is None and w.consent().revoked_at == NOW
+
+
+def test_a_code_entered_twice_at_once_counts_once(w):
+    assert while_confirming(w, lambda oid: w.confirm(oid, consent_id="c-second")) == ("ok", "gone")
+    assert w.consent().consent_id == "c-slow"
+
+
+def test_a_confirm_that_meets_a_withdrawal_or_a_stop_links_nothing(w):
+    for first, args in (("SELECT channels.close_links('t1', 'u1', 'whatsapp', 'withdrawn', $1)", (NOW,)),
+                        ("SELECT channels.number_stop('whatsapp', $2, $1)",
+                         (NOW, AddressVault(XorBox(), channels_pg.KEY).lookup("whatsapp", A)))):
+        w.clock[0] += 1
+        oid, answer = w.coded(P1, A)
+        assert answer == "ok" and overlapping(w, first, args, lambda: w.confirm(oid))[1] == "gone"
+        assert w.binding() is None and w.consent() is None
 
 
 def test_the_last_unit_goes_to_one_of_two_sends_that_overlap(w):
@@ -158,6 +176,15 @@ def test_the_last_unit_goes_to_one_of_two_sends_that_overlap(w):
     assert w.s.spend.reserve("t1", "a", 1) is True
     assert overlapping(w, "SELECT channels.budget_reserve('t1', 'b', 1, '2026-12')", (),
                        lambda: w.s.spend.reserve("t1", "c", 1)) == (True, False)
+
+
+def test_a_send_that_waits_for_the_budget_counts_what_was_spent_meanwhile(w):
+    """`budget_reserve` could also read first and wait only when it writes; it would then add to a full budget."""
+    w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 2)")
+    assert w.s.spend.reserve("t1", "a", 1) is True
+    assert overlapping(w, "SELECT units FROM channels.budget_use FOR UPDATE", (),
+                       lambda: w.s.spend.reserve("t1", "b", 1), w.db.admin_login(),
+                       "UPDATE channels.budget_use SET units = 2") == (1, False)
 
 
 def test_a_link_opened_twice_at_once_opens_once(w):
@@ -217,8 +244,7 @@ def test_a_blocked_statement_ends_in_time_and_the_store_works_again(w):
     assert s.claims.claim("t1", "e", "u", "push", "a") is True
 
     async def hold(ready, done):
-        conn = await asyncpg.connect(**{**w.db.login(), "user": "postgres",
-                                        "password": __import__("os").environ["CHANNELS_PG_PASSWORD"]})
+        conn = await asyncpg.connect(**w.db.admin_login())
         async with conn.transaction():
             await conn.execute("LOCK TABLE channels.claim IN ACCESS EXCLUSIVE MODE")
             ready.set()

@@ -53,6 +53,9 @@ class PgDatabase:
         return {"host": self.host, "port": self.port, "user": self.user, "password": self.password,
                 "database": self.name, "ssl": False, **changes}
 
+    def admin_login(self):
+        return self.login(user="postgres", password=os.environ["CHANNELS_PG_PASSWORD"])
+
     def connect(self, region="r1", connect_args=None, **kw):
         # A slow test machine must not look like a store that is down.
         db = ChannelDatabase(region=region, connect_args=connect_args or self.login, **{"attempt_seconds": 10, **kw})

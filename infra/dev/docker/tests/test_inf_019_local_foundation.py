@@ -87,7 +87,7 @@ class OverlayTests(unittest.TestCase):
             service = self.services[name]
             with self.subTest(service=name):
                 self.assertTrue(service["healthcheck"]["test"])
-                self.assertEqual(service["restart"], "unless-stopped")
+                self.assertEqual(service["restart"], "no")  # after a reboot only `start` may bring them back
                 self.assertGreater(int(service["mem_limit"]), 0)
                 self.assertIs(service["init"], True)
         self.assertEqual(self.services["worker"]["command"], ["worker"])
@@ -125,6 +125,23 @@ class CommandTests(unittest.TestCase):
         with self.assertRaisesRegex(foundation.Failure, "group or others"):
             foundation.load_secrets("proj", create=False)
 
+    def test_a_file_of_another_user_or_a_broken_file_is_refused(self):
+        foundation.load_secrets("proj", create=True)
+        with mock.patch.object(foundation.os, "getuid", return_value=os.getuid() + 1):
+            with self.assertRaisesRegex(foundation.Failure, "must be yours"):
+                foundation.load_secrets("proj", create=False)
+        for text in ("", "[]", '{"DB_ROOT_PASSWORD": ""}'):
+            (self.dir / "proj.json").write_text(text, encoding="utf-8")
+            with self.subTest(text=text), self.assertRaisesRegex(foundation.Failure, "cannot be read"):
+                foundation.load_secrets("proj", create=True)
+
+    def test_an_existing_folder_keeps_its_mode(self):
+        self.dir.mkdir(mode=0o755)
+        with self.assertRaisesRegex(foundation.Failure, "group or others"):
+            foundation.load_secrets("proj", create=True)
+        self.assertEqual(stat.S_IMODE(self.dir.stat().st_mode), 0o755)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
     def test_secret_directory_inside_the_repo_is_refused(self):
         with mock.patch.dict(os.environ, {"SESHNA_FOUNDATION_SECRETS_DIR": str(DOCKER_DIR / "x")}):
             with self.assertRaisesRegex(foundation.Failure, "outside the repository"):
@@ -157,6 +174,43 @@ class CommandTests(unittest.TestCase):
             for argv in calls:
                 self.assertFalse([a for a in argv if value in a])
             self.assertNotIn(value, out.getvalue() + err.getvalue())
+
+    def test_a_cut_error_text_shows_no_part_of_a_secret(self):
+        secret = foundation.load_secrets("proj", create=True)["DB_ROOT_PASSWORD"]
+        for shown in range(1, len(secret)):
+            result = subprocess.CompletedProcess([], 1, stdout="", stderr=secret + "x" * (1500 - shown))
+            with self.assertRaises(foundation.Failure) as caught:
+                foundation.must(result, "It")
+            self.assertNotIn(secret[-shown:] + "x", str(caught.exception))
+
+    def test_only_one_start_or_stop_at_a_time(self):
+        foundation.load_secrets("proj", create=True)
+        err = io.StringIO()
+        with foundation.only_one("proj"), mock.patch.object(foundation, "compose") as compose, redirect_stderr(err):
+            for command in ("start", "stop"):
+                self.assertEqual(foundation.main([command, "--project", "proj"]), 2)
+            compose.assert_not_called()
+        self.assertEqual(err.getvalue().count("already running"), 2)
+        with foundation.only_one("proj"):
+            pass
+
+    def test_nothing_is_stopped_while_an_earlier_database_step_still_runs(self):
+        foundation.load_secrets("proj", create=True)
+        for command in ("start", "stop"):
+            with self.subTest(command=command), mock.patch.object(foundation, "busy", return_value=True), \
+                    mock.patch.object(foundation, "compose") as compose, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(foundation.main([command, "--project", "proj"]), 2)
+                compose.assert_not_called()
+                self.assertIn("still running", err.getvalue())
+
+    def test_an_interrupted_start_ends_with_a_plain_message(self):
+        with mock.patch.object(foundation, "start", side_effect=KeyboardInterrupt), \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(foundation.main(["start", "--project", "proj"]), 130)
+        self.assertIn("run start again", err.getvalue())
+
+    def test_the_program_sent_into_the_engine_compiles(self):
+        compile(foundation.PROBE, "probe", "exec")
 
     def test_wait_gives_up_at_the_time_limit_with_a_plain_error(self):
         clock = iter(range(0, 10_000, 7))
@@ -197,18 +251,24 @@ class CommandTests(unittest.TestCase):
             results = {part: ok for part, ok, _ in foundation.check_all("proj", {})}
         self.assertEqual([p for p, ok in results.items() if not ok], ["engine", "worker", "scheduler"])
 
-    def run_start(self, sites, migrate_exit=0):
+    def run_start(self, sites, migrate_exit=0, create_exit=0, busy_after=False):
         """`start` with a fake Compose; returns its exit code and the steps in order."""
+        foundation.load_secrets("proj", create=True)
         steps, sites = [], iter(sites)
 
         def fake_compose(project, env, *args, stdin=None, **kwargs):
             mode = args[-1] if stdin else ""
+            if "grep" in args[-1]:  # busy()
+                running = busy_after and {"create", "migrate"} & set(steps)
+                return subprocess.CompletedProcess(args, 0 if running else 1, "", "")
             steps.append(mode or " ".join(args))
             code, out = 0, ""
             if mode == "site":
                 out = "PROBE " + json.dumps({"site": next(sites)})
             elif mode == "migrate":
                 code = migrate_exit
+            elif mode == "create":
+                code = create_exit
             elif args[0] == "ps":
                 out = json.dumps({"Service": "engine", "State": "running", "Health": "healthy"})
             return subprocess.CompletedProcess(args, code, out, "")
@@ -216,7 +276,7 @@ class CommandTests(unittest.TestCase):
         with mock.patch.object(foundation, "compose", side_effect=fake_compose), \
                 mock.patch.object(foundation, "has_volumes", return_value=False), \
                 mock.patch.object(foundation, "wait_healthy", return_value=[]), \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as self.err:
             return foundation.main(["start", "--project", "proj"]), steps
 
     def test_start_loads_the_current_code_and_updates_an_existing_site_first(self):
@@ -237,32 +297,58 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertNotIn("up -d --no-deps worker scheduler", steps)
 
+    def test_a_step_that_goes_on_after_its_client_ended_is_not_called_failed(self):
+        for sites, exits in ((["missing", "incomplete"], {"create_exit": 130}), (["ok", "ok"], {"migrate_exit": 130})):
+            for busy_after, words in ((True, "still running"), (False, "failed (")):
+                with self.subTest(exits=exits, busy_after=busy_after):
+                    self.assertEqual(self.run_start(sites, busy_after=busy_after, **exits)[0], 2)
+                    self.assertIn(words, self.err.getvalue())
+
     def test_a_new_site_is_created_and_not_updated(self):
         code, steps = self.run_start(["missing", "ok"])
         self.assertEqual(code, 0)
         self.assertIn("create", steps)
         self.assertNotIn("migrate", steps)
 
-    def test_status_fails_while_a_database_update_is_missing(self):
-        rows = {name: {"State": "running", "ID": "abc123def456"} for name in
-                ("mariadb", "redis-cache", "redis-queue", "engine", "worker", "scheduler")}
-        for pending, works in ((0, True), (2, False), (None, False)):
-            probe = {"site": "ok", "ping": True, "pending": pending, "job": "finished", "job_result": "pong",
-                     "job_worker": "abc123def456", "scheduler_inactive": False, "tick_age": 1}
-            with mock.patch.object(foundation, "containers", return_value=rows), \
-                    mock.patch.object(foundation, "uptime", return_value=100), \
-                    mock.patch.object(foundation, "compose", return_value=subprocess.CompletedProcess([], 0, "", "")), \
-                    mock.patch.object(foundation, "probe", return_value=probe):
-                results = {part: (ok, detail) for part, ok, detail in foundation.check_all("proj", {})}
-            with self.subTest(pending=pending):
-                self.assertEqual({p for p, (ok, _) in results.items() if not ok}, set() if works else {"engine"})
-                self.assertEqual("run start" in results["engine"][1], not works)
+    def test_status_says_ok_only_when_every_fact_is_right(self):
+        """Each case changes one fact of a working stack: the named parts fail, no other."""
+        names = ("mariadb", "redis-cache", "redis-queue", "engine", "worker", "scheduler")
+        good = {"site": "ok", "ping": True, "pending": 0, "job": "finished", "job_result": "pong",
+                "job_worker": "abc123def456", "scheduler_inactive": False, "tick_age": 30}
+        both = {"worker", "scheduler"}
+        cases = (
+            ({}, set(), ""),
+            ({"pending": 2}, {"engine"}, "run start"),
+            ({"pending": None}, {"engine"}, "run start"),
+            ({"ping": "URLError"}, {"engine"}, "ping URLError"),
+            ({"site": "broken (X)", "job": None, "job_worker": ""}, {"engine"} | both, "site broken"),
+            ({"job": "queued", "job_result": None}, both, "not taken by any worker"),
+            ({"job_result": "other"}, both, "not by this stack's worker"),
+            ({"job_worker": "fff999fff999"}, both, "not by this stack's worker"),
+            ({"job_worker": ""}, both, "not by this stack's worker"),
+            ({"scheduler_inactive": True}, {"scheduler"}, "not enabled"),
+            ({"scheduler_inactive": "KeyError"}, {"scheduler"}, "not enabled"),
+            ({"tick_age": None}, {"scheduler"}, "no tick since the scheduler started"),
+            ({"tick_age": 5000}, {"scheduler"}, "no tick since the scheduler started"),
+            ({"tick_age": 200, "up": 100}, {"scheduler"}, "no tick since the scheduler started"),
+            ({"tick_age": 700}, {"scheduler"}, "no tick for over 600 s"),
+        )
+        for change, failed, words in cases:
+            rows = {name: {"State": "running", "ID": "abc123def456"} for name in names}
+            with self.subTest(change=change), mock.patch.object(foundation, "containers", return_value=rows), \
+                    mock.patch.object(foundation, "uptime", return_value=change.get("up", 1000)), \
+                    mock.patch.object(foundation, "compose",
+                                      return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                    mock.patch.object(foundation, "probe", return_value={**good, **change}):
+                results = foundation.check_all("proj", {})
+                self.assertEqual({part for part, ok, _ in results if not ok}, failed)
+                self.assertIn(words, " ".join(detail for _, _, detail in results))
 
     def test_stop_keeps_the_data(self):
         foundation.load_secrets("proj", create=True)
-        with mock.patch.object(foundation, "compose") as compose:
+        with mock.patch.object(foundation, "compose") as compose, mock.patch.object(foundation, "busy", return_value=False):
             compose.return_value = subprocess.CompletedProcess([], 0, "", "")
-            foundation.main(["stop", "--project", "proj"])
+            self.assertEqual(foundation.main(["stop", "--project", "proj"]), 0)
         args = [a for a in compose.call_args.args if isinstance(a, str)]
         self.assertIn("stop", args)
         self.assertFalse({"down", "rm", "--volumes", "-v"} & set(args))

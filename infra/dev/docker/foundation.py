@@ -10,7 +10,9 @@ so it runs beside other stacks.
 """
 
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,7 @@ REPO = DOCKER_DIR.parents[2]
 FILES = ("docker-compose.headless.yml", "docker-compose.local.yml")
 SITE = "foundation.localhost"
 TICK_WINDOW = 600  # "All" scheduled jobs run every few minutes; a newer tick than this proves it is ticking
+SECRETS = {"DB_ROOT_PASSWORD": 32, "ADMIN_PASSWORD": 32, "REDIS_PASSWORD": 32, "ENGINE_INTERNAL_TOKEN": 48}  # bytes
 REDACT = set()
 
 # Runs inside the engine container (python - MODE). Secrets come from the container environment, never argv.
@@ -123,22 +126,49 @@ def secrets_path(project):
     return base / f"{project}.json"
 
 
+def private(path):
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Failure(f"{path} must be yours and closed to group or others (chmod 700 folder, 600 file).")
+
+
+@contextlib.contextmanager
+def only_one(project):
+    """One start or stop at a time for a project: two at once could stop the engine during a database update."""
+    path = secrets_path(project).with_suffix(".lock")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private(path.parent)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failure(f"Another start or stop of project {project} is already running.") from None
+        yield
+
+
 def load_secrets(project, create):
     path = secrets_path(project)
     if not path.exists():
         if not create:
             raise Failure(f"Project {project} has no secret file; run start first.")
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(path.parent, 0o700)
-        values = {name: secrets.token_urlsafe(size) for name, size in (
-            ("DB_ROOT_PASSWORD", 32), ("ADMIN_PASSWORD", 32), ("REDIS_PASSWORD", 32), ("ENGINE_INTERNAL_TOKEN", 48))}
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
-            json.dump(values, handle)
-    for item in (path.parent, path):
-        info = item.stat()
-        if info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise Failure(f"{item} must be yours and closed to group or others (chmod 700 folder, 600 file).")
-    values = json.loads(path.read_text(encoding="utf-8"))
+        private(path.parent)
+        fresh = {name: secrets.token_urlsafe(size) for name, size in SECRETS.items()}
+        part = path.with_suffix(".part")  # renamed when complete, so an interrupted first start leaves no broken file
+        part.unlink(missing_ok=True)
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+            json.dump(fresh, handle)
+        part.replace(path)
+    private(path.parent)
+    private(path)
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        values = {name: stored[name] for name in SECRETS}
+    except (ValueError, KeyError, TypeError):
+        values = {}
+    if not values or not all(isinstance(value, str) and value for value in values.values()):
+        raise Failure(f"{path} cannot be read as the secrets of project {project}. Restore it, or start over "
+                      "(README.md, section 4).")
     REDACT.update(values.values())
     return values
 
@@ -161,9 +191,13 @@ def compose(project, env, *args, timeout=120, stdin=None):
                env=env, timeout=timeout, stdin=stdin)
 
 
+def tail(result):
+    return redact(result.stdout + result.stderr)[-1500:]  # redact first: a cut secret would no longer be recognised
+
+
 def must(result, what):
     if result.returncode != 0:
-        raise Failure(f"{what} failed:\n{(result.stdout + result.stderr)[-1500:]}")
+        raise Failure(f"{what} failed:\n{tail(result)}")
     return result
 
 
@@ -192,6 +226,18 @@ def containers(project, env):
         return {row["Service"]: row for row in rows}
     except (ValueError, KeyError, TypeError):
         return {}
+
+
+def busy(project, env):
+    """Whether a site creation or a database update runs in the engine; it outlives an interrupted `start`."""
+    return compose(project, env, "exec", "-T", "engine", "sh", "-c",
+                   "grep -qszxE 'create|migrate' /proc/[0-9]*/cmdline").returncode == 0
+
+
+def refuse_if_busy(project, env):
+    if busy(project, env):
+        raise Failure("A site creation or database update is still running in the engine. "
+                      "Stopping it now could damage the site: wait a few minutes and try again.")
 
 
 def uptime(container_id):
@@ -287,6 +333,7 @@ def start(project, timeout):
         raise Failure(f"Data volumes exist for project {project} but its secret file is missing. New secrets would "
                       "not open the stored database: restore the file or use another --project.")
     env = stack_env(load_secrets(project, create=True))
+    refuse_if_busy(project, env)
     began = time.monotonic()
     must(compose(project, env, "build", timeout=3600), "Building the engine image")
     # A running process keeps the code it loaded, and no job may run while the database is updated.
@@ -303,17 +350,19 @@ def start(project, timeout):
                          timeout=1800)
         site = probe(project, env, "site")["site"]
         if result.returncode != 0 or site != "ok":
-            raise Failure(f"Creating the site failed ({site}):\n{(result.stdout + result.stderr)[-1500:]}")
+            refuse_if_busy(project, env)
+            raise Failure(f"Creating the site failed ({site}):\n{tail(result)}")
     elif site == "ok":
         result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", "migrate", stdin=PROBE,
                          timeout=1800)
         site = probe(project, env, "site")["site"]
         if result.returncode != 0 or site != "ok":
+            refuse_if_busy(project, env)
             raise Failure(f"Applying the database updates failed ({site}); the worker and the scheduler stay "
-                          f"stopped:\n{(result.stdout + result.stderr)[-1500:]}")
+                          f"stopped:\n{tail(result)}")
     else:
-        raise Failure(f"The site {SITE} is {site}. It is not repaired automatically; inspect it or use another "
-                      "--project.")
+        raise Failure(f"The site {SITE} is {site}. It is not repaired automatically: start over "
+                      "(README.md, section 4) or use another --project.")
     probe(project, env, "enable")
     deadline = time.monotonic() + timeout  # the site creation above has its own limit
     wait_for("the engine health check", lambda: containers(project, env).get("engine", {}).get("Health") == "healthy",
@@ -325,6 +374,13 @@ def start(project, timeout):
     say(f"Started project {project} in {int(time.monotonic() - began)} s.")
 
 
+def stop(project):
+    env = stack_env(load_secrets(project, create=False))
+    refuse_if_busy(project, env)
+    must(compose(project, env, "stop", timeout=300), "Stopping")
+    say(f"Stopped project {project}; its data volumes are kept.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("start", "stop", "status"))
@@ -334,19 +390,19 @@ def main(argv=None):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project):
         parser.error("project: lowercase letters, digits, - and _ only")
     try:
-        if args.command == "start":
-            start(args.project, args.timeout)
-        elif args.command == "stop":
-            env = stack_env(load_secrets(args.project, create=False))
-            must(compose(args.project, env, "stop", timeout=300), "Stopping")
-            say(f"Stopped project {args.project}; its data volumes are kept.")
-        else:
+        if args.command == "status":
             results = check_all(args.project, stack_env(load_secrets(args.project, create=False)))
             report(results)
             return 0 if all(ok for _, ok, _ in results) else 1
+        with only_one(args.project):
+            start(args.project, args.timeout) if args.command == "start" else stop(args.project)
     except Failure as exc:
         say(f"ERROR: {exc}", err=True)
         return 2
+    except KeyboardInterrupt:
+        say("Interrupted. A site creation or database update already running in the engine goes on: wait a few minutes, "
+            "then run start again.", err=True)
+        return 130
     return 0
 
 

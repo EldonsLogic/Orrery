@@ -2,7 +2,7 @@
 #   docker compose -f docker-compose.headless.yml -f docker-compose.local.yml ...
 # `foundation.py start|stop|status` drives it. Adds the background worker and the scheduler: same headless image
 # build and pins as the engine, internal networks only (no engine_internal: nothing calls them), no host port,
-# no socket.io. They get only the Redis password, not the database root, admin or gateway credentials.
+# no socket.io. Their environment holds only the Redis password, not the database root, admin or gateway credentials.
 x-engine-build: &engine_build # keep in step with the engine service (a test compares them)
   extends:
     file: engine-pins.json
@@ -11,7 +11,9 @@ x-engine-build: &engine_build # keep in step with the engine service (a test com
     context: .
     dockerfile: Dockerfile
     target: headless
-  restart: unless-stopped # a crashed process comes back; `foundation.py stop` stops it for good
+  # Never by itself: after a reboot Docker would run jobs on the current code before `start` updated the database.
+  # The price: a crashed worker or scheduler stays down until `start`; `status` shows it.
+  restart: "no"
   depends_on:
     mariadb:
       condition: service_healthy

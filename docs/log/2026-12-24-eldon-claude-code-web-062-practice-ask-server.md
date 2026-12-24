@@ -31,3 +31,11 @@ Unknown. No AI call.
 - An invoice is late by the rule of the reports: the plan has a due date field and the invoice its own day.
 - A company that was worked out before is taken only when both parts belong to this plan, this month and these approvals.
 - Tests for the seven rules the review could take out unnoticed; one of them did nothing and is gone.
+
+## After the second reading (25 December), by claude-sonnet-5-6
+Claude Sonnet 5.6 reviewed the Opus code, then wrote these changes. A second model has not read them yet.
+- A name where a customer or a supplier stands, which neither has ("Best Buy owes us", «كم لنا عند علي»), is said to be unknown, in both languages: no total.
+- A document number lets an unknown word pass only for the question about that document's state.
+- Two questions joined by "and" are both offered, none is dropped.
+- An AI's pick is an answer only when a word of the visitor is about it; a greeting or a name alone gets the choice of questions.
+- Checked: 913 tests of `test_practice_ask.py` and `test_practice_reminders.py` pass; of the sample phrasings only unknown names changed, from "which did you mean?" to "that name is not in the practice company".

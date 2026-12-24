@@ -317,20 +317,6 @@ FIELD_ORDER_DEPLOYMENT_PREFIX = "dep_fo_"
 FIELD_ORDER_SEQ_KEY = "fieldOrderSeq"  # #985 H1: the place of an `APPLIED` field order write among ours on that type
 
 
-def reorder_own_fields(steps: Any) -> frozenset[tuple[str, str]]:
-    """#985 H1: (entity, field id) of every `field.add` and `field.quarantine` of the artifact that runs. The compiler puts
-    the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different orders, so
-    `_field_order_plan` leaves exactly these out of its comparison with `previousOrder`; our stamp of the last written
-    order is the witness that no person moved them since."""
-    out: set[tuple[str, str]] = set()
-    for step in steps if isinstance(steps, list) else []:
-        if isinstance(step, dict) and step.get("kind") in ("field.add", "field.quarantine"):
-            segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
-            if len(segs) == 4 and segs[0] == "entities" and segs[2] == "fields":
-                out.add((segs[1], segs[3]))
-    return frozenset(out)
-
-
 def placed_field_order(engine_order: list[str], wanted: list[str], movable: set[str],
                        attached: dict[str, str] | None = None) -> list[str] | None:
     """BPL-033 slice 5 B: the type's whole field order with the Blueprint's fields in `wanted` order, moving as few fields
@@ -1573,11 +1559,9 @@ class FrappeRuntimeBackend:
                 return ("blocked", str(exc.details.get("reasonCode") or exc.code))
         return None
 
-    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None,
-                     run_steps: list[Any] | None = None) -> None:
+    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None) -> None:
         """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
-        the engine row must still match at the write (slice 3, M1). `run_steps`: for a `field.reorder`, every step of the
-        artifact that runs (#985 H1, `reorder_own_fields`); without it no field is left out of the drift check."""
+        the engine row must still match at the write (slice 3, M1)."""
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
@@ -1772,7 +1756,7 @@ class FrappeRuntimeBackend:
                     )
 
                 elif kind == "field.reorder":
-                    self._write_field_order(f, dep, tenant_id, step, reorder_own_fields(run_steps))
+                    self._write_field_order(f, dep, tenant_id, step)
 
                 elif kind in ENGINE_OPTION_KINDS and getattr(self, "_production", True) is False:
                     self._write_options(f, dep, tenant_id, kind, segs, params)  # dev and test only until slice 2b
@@ -1878,21 +1862,22 @@ class FrappeRuntimeBackend:
             raise self._refuse("definition_conflict")
         return values.pop(), top + 1
 
-    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any], made: set[tuple[str, str]],
-                          own: frozenset[tuple[str, str]] = frozenset()) -> tuple[str, list[str] | None, str | None, list[str]]:
+    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any],
+                          made: set[tuple[str, str]]) -> tuple[str, list[str] | None, str | None, list[str]]:
         """(type, the whole field order to write or None when the engine already holds it, the setter value read now, the
         engine names of `order`).
         Read-only. Raises a refusal before any write:
         - `definition_conflict` when a person changed the order: a field order setter that is not the order we wrote last
-          (`_field_order_last`: a person's save, or an older order of ours set again), or ours with our Blueprint fields
-          moved since (not in `previousOrder`); our stamp with no setter left (the layout was reset); with neither, one of
+          (`_field_order_last`: a person's save, or an older order of ours set again); our stamp with no setter left (the
+          layout was reset); with neither, one of
           our fields with an `insert_after` of its own, or, on a type we made and when the step writes, its fields in
           another order than `previousOrder`. Also when a Blueprint field we did not place stands elsewhere than `order`
           asks (we never move it), and when the type holds two field order rows or one that is not type level (#985 L1);
         - `subject_missing` for a Blueprint field the engine does not hold and no earlier step (`made`) adds.
-        Fields an earlier step of the same run adds are only placed, never judged. #985 H1: the fields the running
-        artifact's own `field.add` and `field.quarantine` steps name (`own`, `reorder_own_fields`) do not count in the
-        comparison with `previousOrder` where the setter is our last stamp; that stamp proves no one moved them since."""
+        Fields an earlier step of the same run adds are only placed, never judged. #985 H2: a setter equal to our last
+        stamp is not compared with `previousOrder`. A person's move changes the setter (refused above); with it unchanged
+        the layout is the one we wrote, so that comparison only weighed our own writes against the compiler's list (an
+        undo restores a field without a reorder) and refused later adds with no person involved."""
         if field_order_conflict(step):
             raise self._refuse("definition_conflict")
         entity_id = str(step["pointer"]).split("/")[2]
@@ -1911,10 +1896,8 @@ class FrappeRuntimeBackend:
                 return key
             raise self._refuse("subject_missing")
 
-        own_keys = {k for e, k in own if e == entity_id}
         wanted = [name_of(k) for k in step["params"]["order"]]
         before_all = [name_of(k) for k in step["params"]["previousOrder"]]
-        before = [n for k, n in zip(step["params"]["previousOrder"], before_all) if k not in own_keys]
         on_engine = set(engine_order)
         movable = {n for n in wanted if n not in on_engine or self._adapter_placed(f, tenant_id, doctype, n)}
         try:
@@ -1923,11 +1906,7 @@ class FrappeRuntimeBackend:
             raise self._refuse("definition_conflict") from None
         last, _ = self._field_order_last(f, tenant_id, doctype)
         if held is not None:
-            if held != last:  # before reading it: a person's value need not be a list
-                raise self._refuse("definition_conflict")
-            listed = json.loads(held)
-            mine = [n for n in before if n in listed]
-            if [n for n in listed if n in set(mine)] != mine:
+            if held != last:  # a person's save, or an older order of ours set again
                 raise self._refuse("definition_conflict")
         elif last is not None:
             raise self._refuse("definition_conflict")
@@ -1943,7 +1922,7 @@ class FrappeRuntimeBackend:
         writes = not movable <= on_engine or new != engine_order
         if held is None and writes and self._adapter_owns_doctype(f, doctype):
             # the type's own fields, made in Blueprint order (a field added later is a custom field, placed by this step).
-            # No stamp proves who moved one, so every field counts here, the artifact's own too (#985 H1)
+            # No stamp proves who moved one, so every field counts here
             present = [n for n in before_all if n in on_engine and not f.db.exists("Custom Field", {"dt": doctype, "fieldname": n})]
             if [n for n in engine_order if n in set(present)] != present:
                 raise self._refuse("definition_conflict")
@@ -1951,13 +1930,12 @@ class FrappeRuntimeBackend:
             return doctype, None, held, wanted  # at plan, before an earlier step adds a field; execute places it
         return doctype, (None if new == engine_order else new), held, wanted
 
-    def _write_field_order(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, step: dict[str, Any],
-                           own: frozenset[tuple[str, str]] = frozenset()) -> None:
+    def _write_field_order(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, step: dict[str, Any]) -> None:
         """`field.reorder` on the engine: the type's whole field order as one type-level setter, through the guarded
         writer (`execute_field_order_deployment`). The drift check runs here, again under the writer's locks against
         the same read (where the stamp's place is taken), and once more as a locking read in the write's transaction.
         Read back on the engine after."""
-        doctype, new, held, wanted = self._field_order_plan(f, tenant_id, step, set(), own)
+        doctype, new, held, wanted = self._field_order_plan(f, tenant_id, step, set())
         if new is None:
             return
         dep_id = self._next_id("dep_fo")
@@ -1998,7 +1976,6 @@ class FrappeRuntimeBackend:
         """The plan's read of `_field_order_plan`: the indices of the `field.reorder` steps it refuses, judged with the
         fields earlier steps of the list add. Read-only."""
         refused: set[int] = set()
-        own = reorder_own_fields(steps)
         with self._site_session(tenant_id) as (f, _):
             made: set[tuple[str, str]] = set()
             for i, step in enumerate(steps):
@@ -2008,7 +1985,7 @@ class FrappeRuntimeBackend:
                     made.add(self._step_field(step))
                 if step.get("kind") == "field.reorder":
                     try:
-                        self._field_order_plan(f, tenant_id, step, made, own)
+                        self._field_order_plan(f, tenant_id, step, made)
                     except FrappeBackendError:
                         refused.add(i)
         return refused
@@ -2174,8 +2151,7 @@ class FrappeRuntimeBackend:
                 if step.get("kind") in ("field.add", "relation.add"):
                     made.add(self._step_field(step))
                 if step.get("kind") == "field.reorder":
-                    # slice 5 B: a person's order, before step 1 (#985 H1: with this run's own fields)
-                    self._field_order_plan(f, tenant_id, step, made, reorder_own_fields(steps))
+                    self._field_order_plan(f, tenant_id, step, made)  # slice 5 B: a person's order, before step 1
                     continue
                 if step.get("kind") not in ("entity.add", "field.add", "relation.add"):  # those: `_check_entity_refusals`
                     self._refuse_unbuilt(f, step)  # BPL-033: every other kind, read on the engine before the first step

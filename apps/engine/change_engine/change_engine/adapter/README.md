@@ -166,21 +166,22 @@ locks (again just before the write as a locking read, one `get_values ... for_up
 even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
 stored (each stores its place among ours, `fieldOrderSeq`, taken under the writer's locks; a stamp with no place, or two at
 the top place with different values, is refused too): a person's form layout save (before our first write on that type, any
-such save on a type with custom fields writes one), or an older order of ours set again; ours with our Blueprint fields
-moved since; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
+such save on a type with custom fields writes one), or an older order of ours set again; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
 of its own (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
 type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
 form layout tool after our write does not change the setter (the tool writes it only when the order changes).
-The fields the running artifact's own `field.add` and `field.quarantine` steps name do not count in the comparison with
-`previousOrder` (#985 H1): the compiler lists the fields a change adds, restores or removes at the end of `order` and
-`previousOrder` in two different orders (forward in list order, the inverse's `previousOrder` sorted), so without this an
-undo, a compensation or a re-add of such a field was refused. The witness that no person moved one of exactly those fields
-is the setter being our last stamp, checked first. On a type we made with no setter yet there is no stamp, so there every
-field counts, the artifact's own too, and the step is judged only when it writes. So, on such a type, these are refused
+A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so
+that comparison only weighed our own last write against the compiler's list, and the two differ after our own chains: the
+compiler lists the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different
+orders, and the undo of a removal has no reorder, so the restored field stands out of the Blueprint order until the next
+order write (the fix removes the refusal, not that). Before, an undo, a compensation, a re-add, or a later add after a
+chain of our own changes and undos was refused with no person involved. A move and a move back, or a person saving our
+exact value, leaves the layout we wrote; nothing of theirs is overwritten. On a type we made with no setter yet there is no
+stamp, so there every field counts and the step is judged only when it writes. So, on such a type, these are refused
 (`definition_conflict`): an undo that must write while one of its own restored fields stands out of the sorted order, and a
 field removed (no reorder step, so no stamp) then added back at another place. The rule is unit-tested offline; these two
-cases follow from it by reading the code and are not run as scenarios (the bench class has no such type). The #985 review
-asked to leave the artifact's own fields out there too, but no stamp proves who moved them.
+cases follow from it by reading the code and are not run as scenarios (the bench class has no such type); no stamp proves
+who moved a field there.
 A person's save that lands after the writer's checks and before its write (in the window between the writer's baseline and
 the write's own locking read) stops the write before it writes: the deployment ends `FAILED_CLEAN` (the writer is told
 nothing was written in that call, `RefusedBeforeWrite`), the step is refused `definition_conflict`, the apply is compensated,

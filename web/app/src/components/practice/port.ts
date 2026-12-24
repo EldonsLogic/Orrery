@@ -2,6 +2,8 @@
 // other demo calls. The answer is what `practise()` in services/studio/practice returns. It is drawn only when it has the
 // whole shape the page reads and says of itself that it is a stand-in; amounts stay text.
 import { readCompany, type Refusal, type Text } from '../../demo/company';
+import { AMOUNT, isLocal } from '../../home/practice';
+import { isMatch, isText } from '../../lib/liveData';
 
 export type { Text };
 export type Step = { kind: string; label: Text; count: number };
@@ -25,19 +27,19 @@ export type PracticeAnswer = { kind: 'ready'; data: Practice } | Refusal;
 
 type Check = (v: unknown) => boolean;
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str: Check = (v) => typeof v === 'string';
+const str: Check = (v) => isText(v, 64); // ids and codes
 const count: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0;
-const amount: Check = (v) => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v);
+const amount: Check = (v) => isMatch(v, AMOUNT);
 const day: Check = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v);
 const currency: Check = (v) => typeof v === 'string' && /^[A-Z]{3}$/.test(v);
 const list = (of: Check): Check => (v) => Array.isArray(v) && v.every(of);
 const shape = (keys: Record<string, Check>): Check => (v) => record(v) && Object.entries(keys).every(([k, ok]) => ok(v[k]));
-const text = shape({ en: str, ar: str });
+const text: Check = isLocal;
 
 const practice = shape({
   standIn: (v) => v === true,
   realSystemBuilt: (v) => v === false,
-  planDigest: str,
+  planDigest: (v) => isText(v, 200),
   vatRegistered: (v) => typeof v === 'boolean',
   notices: shape({ company: text, build: text, teamCheck: text, month: text }),
   build: shape({

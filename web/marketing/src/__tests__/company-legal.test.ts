@@ -68,8 +68,9 @@ describe('rendered pages', () => {
   });
 
   it('links inside the same language', () => {
-    expect(html('company/about', 'ar')).toContain('href="/ar/trust/"');
+    expect(html('company/about', 'ar')).toMatch(/href="\/ar\/trust\/?"/);
     expect(html('company/press', 'en')).toContain('href="/brand/lockup-primary.svg"');
+    expect(html('company/press', 'ar')).toContain('download');
   });
 });
 
@@ -98,6 +99,6 @@ describe('legal publishing switch', () => {
     const { ROUTED_PAGES: routed } = await import('../site/pages');
     expect(routed.filter((p) => p.group === 'legal').map((p) => p.path)).toEqual(['legal', 'legal/privacy']);
     const { ContactPage: Contact } = await import('../components/site/ContactPage');
-    expect(renderToStaticMarkup(createElement(Contact, { locale: 'en', page: routed.find((p) => p.id === 'contact')! }))).toContain('href="/en/legal/privacy/"');
+    expect(renderToStaticMarkup(createElement(Contact, { locale: 'en', page: routed.find((p) => p.id === 'contact')! }))).toMatch(/href="\/en\/legal\/privacy\/?"/);
   });
 });

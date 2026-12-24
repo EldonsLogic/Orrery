@@ -23,14 +23,15 @@
   gap: var(--space-2);
 }
 
-@container (min-width: 56rem) {
+@container (min-width: 68rem) {
   .withQr {
-    grid-template-columns: minmax(0, 794px) minmax(12rem, 1fr);
+    grid-template-columns: minmax(0, 794px) minmax(16rem, 1fr);
   }
 }
 
 .sheet {
   display: block;
+  box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 720px; /* a narrower screen scrolls the frame */
   block-size: 960px; /* the height these one-line examples need */
@@ -73,7 +74,7 @@
   white-space: nowrap;
 }
 
-.page .lines {
+.lines {
   padding-inline-start: var(--space-2);
 }
 

@@ -17,6 +17,7 @@ Six demo-only pages show product features from made-up examples that the product
 ## Decisions
 - Six pages stay in one pull request, so that every feature is in the demo; the size over the brief's 450 lines is accepted (coordinator, after the first push).
 - The document frame loads under the headers of web/app/vercel.json unchanged. It is at most 794 px and at least 720 px wide; a narrower screen scrolls it sideways.
+- After the review by another model: the invoice page says it is a preview and that its QR code is phase 1; the documents have Arabic addresses; only a row the importer can take an answer for says it waits for one; example phone numbers are ones nobody can have.
 
 ## Tokens or cost
 Unknown.

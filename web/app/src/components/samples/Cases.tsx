@@ -67,6 +67,7 @@ export function Memory({ data = memory }: { data?: MemoryData | null }) {
         </p>
       </>
     ),
+    note: t('madeUp'),
   }));
   const notes = data?.notes.map((n): Case => {
     const name = t(NOTES.includes(n.id) ? n.id : 'unknownCase');

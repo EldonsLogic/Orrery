@@ -17,6 +17,7 @@ export function Notifications() {
   const locale = useLocale();
   const { answer, retry } = usePractice();
   const [kind, setKind] = useState('');
+  const [pressed, setPressed] = useState(false); // then the button stays while the list is read again, and keeps the focus
   const data = answer?.kind === 'ready' ? answer.data : null;
   const held = data?.held ?? [];
   const kinds = [...new Map(held.map((h) => [h.kind, inLocale(h.label, locale)]))];
@@ -29,17 +30,34 @@ export function Notifications() {
         <h1 className={practice.title}>{t('title')}</h1>
         <p className={practice.intro}>{t('intro')}</p>
       </header>
-      {data ? (
+      {data ? <p className={practice.note}>{inLocale(data.notices.company, locale)}</p> : null}
+      <div role="status">
+        {data ? (
+          <>
+            <p className={practice.result}>{held.length > 0 ? t('count', { count: held.length }) : waiting('empty')}</p>
+            {data.approved.length > 0 ? <p>{waiting('approved', { count: data.approved.length })}</p> : null}
+          </>
+        ) : null}
+      </div>
+      {data || pressed ? (
         <>
-          <p className={practice.note}>{inLocale(data.notices.company, locale)}</p>
-          <p className={practice.result}>{held.length > 0 ? t('count', { count: held.length }) : waiting('empty')}</p>
-          {data.approved.length > 0 ? <p>{waiting('approved', { count: data.approved.length })}</p> : null}
           <p className={practice.quiet}>{t('read')}</p>
           <div>
-            <Button variant="secondary" size="sm" onClick={retry}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPressed(true);
+                retry();
+              }}
+            >
               {t('again')}
             </Button>
           </div>
+        </>
+      ) : null}
+      {data ? (
+        <>
           {held.length > 0 ? (
             <>
               <Select label={t('filter')} className={styles.choose} value={chosen} onChange={(e) => setKind(e.target.value)}>

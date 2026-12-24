@@ -85,7 +85,8 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
                 {chosen.findings.map((f) => (
                   <p key={f.code}>{reason(f)}</p>
                 ))}
-                <p>{t(chosen.status === 'stopped' ? 'stoppedThen' : 'askThen')}</p>
+                {/* The import takes an answer only for one customer written two ways; any other finding is corrected in the file. */}
+                <p>{t(chosen.findings.every((f) => f.code === 'PRE-801' || f.code === 'PRE-802') ? 'askThen' : 'stoppedThen')}</p>
               </Alert>
             ) : null}
           </div>

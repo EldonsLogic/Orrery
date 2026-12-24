@@ -107,14 +107,26 @@ describe.each(Object.entries(PAGES))('the %s page', (_path, [block, Page]) => {
   });
 });
 
-it('says live, connected, sent or saved only to say that it is not so', () => {
-  const blocks = Object.values(PAGES).map(([block]) => Object.values(messages.en[block]) as string[]);
-  const sentences = blocks.flat().flatMap((s) => s.split(/(?<=\.)\s+/));
-  expect(sentences.filter((s) => /\b(live|connected|sent|saved)\b/i.test(s))).toEqual([
+it.each([
+  ['en', /\b(live|connected|sent|saved|works?|cleared|filed)\b/i, [
     'This example was not sent to a tax authority.',
     'A reader for Odoo is built and tested on made-up data; no Odoo system is connected here.',
     'No WhatsApp, SMS or email account is connected here.',
-  ]);
+    'It works by pattern: a name stays, and an unusual number can be missed.',
+  ]],
+  ['ar', /متصل|أُرسل|يُرسل|محفوظ|يعمل|مباشر|معتمد|مُقدَّم/, [
+    'لم يُرسل هذا المثال إلى أي هيئة ضريبية.',
+    'قارئ نظام Odoo مبني ومختبَر ببيانات وهمية، ولا يوجد نظام Odoo متصل هنا.',
+    'هذه رسائل وهمية جرت في بيئة اختبار، ولا يوجد هنا أي حساب متصل للواتساب أو الرسائل القصيرة أو البريد.',
+    'استخدم قالبًا معتمدًا.',
+    'يعمل ذلك وفق أنماط: يبقى الاسم كما هو، وقد يفوته رقم غير مألوف الشكل.',
+    'محفوظ',
+    'محفوظ لهذا المستخدم فقط.',
+  ]],
+] as const)('says working, connected, sent, saved or cleared only in these sentences (%s)', (locale, words, allowed) => {
+  const blocks = Object.values(PAGES).map(([block]) => Object.values(messages[locale][block]) as string[]);
+  const sentences = blocks.flat().flatMap((s) => s.split(/(?<=\.)\s+/));
+  expect(sentences.filter((s) => words.test(s))).toEqual(allowed);
 });
 
 describe('the example files', () => {
@@ -147,9 +159,12 @@ describe('tax invoice and receipt', () => {
     expect(frame().getAttribute('srcdoc')).toContain('body{padding-block:14mm}');
     const paper = host.querySelector<HTMLElement>('[role="region"]')!; // scrolls sideways on a phone, by keyboard too
     expect(paper.tabIndex).toBe(0);
+    expect(paper.dir).toBe('rtl'); // the paper reads from the right, so a phone opens on its title and totals
     expect(paper.getAttribute('aria-label')).toBe(frame().title);
     expect(frame().title).toBe('The document: Tax invoice, Saudi Arabia');
     expect(host.querySelector('dl')!.textContent).toContain(documents!.saudi.qr!.vatNumber);
+    expect(host.querySelector('dl')!.parentElement!.textContent).toContain('This is the phase 1 QR code of the Saudi e-invoicing rules.');
+    expect(text()).toContain('Preview: companies can print these documents once a native Arabic reader, and for the UAE a tax lawyer, have checked them.');
     choose('uae');
     shown(documents!.uae.html);
     expect(host.querySelector('dl')).toBeNull();
@@ -168,9 +183,15 @@ describe('bring your files', () => {
     expect(button('Stopped: row 11').querySelector('svg')).not.toBeNull();
     act(() => button('Stopped: row 11').click());
     expect(why()).toContain('The file says 150.00. Quantity times price is 105.00.');
-    expect(why()).toContain('It does not go in.');
+    expect(why()).toContain('The file goes in only after this row is corrected or taken out.');
     act(() => button('Needs your answer: row 4').click());
     expect(why()).toContain('شركة الأفق and شركه الافق');
+    expect(why()).toContain('It waits for your answer before it goes in.');
+    for (const row of [9, 10]) { // a Hijri date and another currency: the file has to be corrected
+      act(() => button(`Needs your answer: row ${row}`).click());
+      expect(why()).toContain('The file goes in only after this row is corrected or taken out.');
+    }
+    act(() => button('Needs your answer: row 4').click());
     choose('ready');
     expect(host.querySelectorAll('tbody tr')).toHaveLength(3);
     expect(why()).toBe('');
@@ -196,6 +217,21 @@ describe('notifications', () => {
     expect(f).toHaveBeenCalledTimes(2);
     expect(items()).toBe(14);
     expect(text()).toContain('You have approved 1 item so far.');
+  });
+  it('keeps the focus on "Check again" while it reads, and says the new count aloud', async () => {
+    const f = answers([200, fixture], [200, approvedOne]);
+    await mount(<NotificationsPage />);
+    const again = button('Check again');
+    let done!: () => void;
+    f.mockImplementationOnce(() => new Promise<Response>((r) => (done = () => r(new Response(JSON.stringify(approvedOne))))));
+    again.focus();
+    await act(async () => again.click());
+    expect(document.activeElement).toBe(again);
+    const status = host.querySelector('[role="status"]')!;
+    await act(async () => done());
+    await settle();
+    expect(document.activeElement).toBe(again);
+    expect(status.isConnected && status.textContent).toContain('14 items need your approval.');
   });
   it('shows one kind when it is chosen', async () => {
     await mount(<NotificationsPage />);
@@ -230,13 +266,14 @@ describe('the cases', () => {
   it('say for each message whether it may go out, and why', async () => {
     await mount(<Connections />);
     expect(values()).toEqual(['invoice', 'reply', 'neverAgreed', 'askedToStop', 'lateReply', 'link']);
-    expect(did()).toContain('This person has not agreed to receive messages here.');
+    expect(did()).toContain('This person has not agreed to get messages like this one.');
+    expect(text()).toContain('The message');
     choose('invoice');
     expect(did()).toContain('This message may go out.');
     choose('lateReply');
-    expect(did()).toContain('The time for a free reply is over.');
+    expect(did()).toContain('More than 24 hours have passed');
     choose('askedToStop');
-    expect(did()).toContain('This person stopped messages on this channel.');
+    expect(did()).toContain('This person asked not to get messages like this one.');
   });
   it('give a plain sentence for a code the page does not know', async () => {
     await mount(<Connections data={{ cases: [{ id: 'new', channel: 'email', outcome: 'refused', code: 'EML-999' }] }} />);
@@ -245,7 +282,9 @@ describe('the cases', () => {
   });
   it('show a message before and after masking, and what the memory did with each note', async () => {
     await mount(<Memory />);
-    expect(text()).toContain('+971 50 123 4567');
+    expect(text()).toContain('+971 000 000 0012'); // a number nobody can have
+    expect(text()).toContain('This message is made up.');
+    expect(text()).toContain('In this message the phone number, the email address and the IBAN are replaced.');
     const note = 'The assistant in this demo keeps no such notes.';
     expect(text()).not.toContain(note);
     expect([...host.querySelectorAll('[role="status"] bdi')].map((b) => b.textContent)).toEqual(['[pd:phone]', '[pd:email]', '[pd:iban]']);

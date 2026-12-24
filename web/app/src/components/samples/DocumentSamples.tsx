@@ -15,7 +15,7 @@ const onScreen = (html: string) => html.replace('</head>', '<style>@media screen
 /** The document at its own size in a frame that runs nothing: styles cannot cross it. A narrow screen scrolls it sideways. */
 function Sheet({ html, title }: { html: string; title: string }) {
   return (
-    <div dir="ltr" role="region" aria-label={title} tabIndex={0} className={styles.paper}>
+    <div dir="rtl" role="region" aria-label={title} tabIndex={0} className={styles.paper}>
       <iframe sandbox="" srcDoc={onScreen(html)} title={title} className={styles.sheet} />
     </div>
   );
@@ -59,6 +59,7 @@ export function DocumentSamples({ data = documents }: { data?: Documents | null 
                     </div>
                   ))}
                 </dl>
+                <p className={practice.quiet}>{t('qrNote')}</p>
               </Card>
             ) : null}
           </div>

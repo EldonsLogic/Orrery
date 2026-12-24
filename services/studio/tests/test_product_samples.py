@@ -50,12 +50,14 @@ def imports():
 # --- tax invoice and receipt ---------------------------------------------------------------------------------------
 
 ADDRESSES = {  # made up
-    "SA": ({"street": "Sample Street", "building_no": "1000", "district": "Sample District", "city": "Riyadh",
+    "SA": ({"street": "Sample Street", "street_ar": "شارع المثال", "building_no": "1000", "district": "Sample District", "district_ar": "حي المثال",
+            "city": "Riyadh", "city_ar": "الرياض",
             "postal_code": "11111", "country_code": "SA"},
-           {"street": "Example Road", "building_no": "2000", "district": "Example District", "city": "Jeddah",
+           {"street": "Example Road", "street_ar": "شارع النموذج", "building_no": "2000", "district": "Example District", "district_ar": "حي النموذج",
+            "city": "Jeddah", "city_ar": "جدة",
             "postal_code": "22222", "country_code": "SA"}),
-    "AE": ({"street": "Sample Street 1", "city": "Dubai", "country_code": "AE"},
-           {"street": "Example Road 2", "city": "Abu Dhabi", "country_code": "AE"}),
+    "AE": ({"street": "Sample Street 1", "street_ar": "شارع المثال 1", "city": "Dubai", "city_ar": "دبي", "country_code": "AE"},
+           {"street": "Example Road 2", "street_ar": "شارع النموذج 2", "city": "Abu Dhabi", "city_ar": "أبوظبي", "country_code": "AE"}),
 }
 
 
@@ -224,9 +226,9 @@ def connections() -> dict:
 # --- memory and masked text ------------------------------------------------------------------------------------------
 
 MESSAGES = (
-    ("en", "Please call Sara on +971 50 123 4567 or write to sara@example.com. "
+    ("en", "Please call Sara on +971 000 000 0012 or write to sara@example.com. "
            "The refund goes to IBAN AE07 0331 2345 6789 0123 456."),
-    ("ar", "اتصل بسارة على 0501234567 أو راسلها على sara@example.com، ورقم الآيبان SA03 8000 0000 6080 1016 7519."),
+    ("ar", "اتصل بسارة على 0000000012 أو راسلها على sara@example.com، ورقم الآيبان SA03 8000 0000 6080 1016 7519."),
 )
 # (case, kind, read from a document, text)
 NOTES = (
@@ -433,6 +435,20 @@ def test_each_message_case_gets_its_answer_from_the_send_check():
         "link": "MSG-009"}
 
 
+def test_the_arabic_side_of_a_document_has_an_arabic_address():
+    for kind, paper in made("documents").items():
+        addresses = re.findall(r'<span class="bi-ar">العنوان:(.*?)</span>', paper["html"])
+        assert len(addresses) == 2, kind  # the seller and the customer
+        assert not any(re.search(r"[A-Za-z]{3,}", a) for a in addresses), (kind, addresses)
+
+
+def test_the_phone_numbers_are_numbers_nobody_can_have():
+    for message in made("memory")["masking"]:
+        phones = re.findall(r"\+\d{3} [\d ]{9,}\d|(?<![A-Z\d] )\b0\d{9}\b", message["before"])
+        assert phones and all(re.fullmatch(r"\+\d{3} 000 000 0\d{3}|000000\d{4}", p) for p in phones), phones
+        assert "[pd:" in message["after"] and phones[0] not in message["after"]
+
+
 def test_masking_keeps_the_name_and_the_password_note_is_in_no_file():
     english, arabic = made("memory")["masking"]
     assert "Sara" in english["after"] and "بسارة" in arabic["after"]
@@ -451,7 +467,9 @@ def test_each_control_stops_what_it_should():
     assert not re.search(r"[0-9a-f]{32}", sample_text()["controls"])
 
 
-def test_the_imports_of_an_example_are_taken_out_again():
-    path, before = list(sys.path), set(sys.modules)  # another test of the same run may have imported them already
+def test_the_imports_of_an_example_are_taken_out_again(monkeypatch):
+    for name in [n for n in sys.modules if n.split(".")[0] in ("memory", "privacy")]:
+        monkeypatch.delitem(sys.modules, name)  # another test of the same run may have imported them already
+    path, before = list(sys.path), set(sys.modules)
     memory()
     assert sys.path == path and not {"memory", "privacy"} & (set(sys.modules) - before)

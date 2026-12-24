@@ -29,10 +29,10 @@ Six cases of `test_a_yes_taken_from_the_vat_number_is_said_and_can_be_taken_back
 
 ## Files touched
 - services/studio: `apphost.py`, tests (`test_apphost_vat.py`, `test_apphost_sector.py`, `test_apphost_free_text.py`)
-- docs/decisions: ADR-0146
+- docs/decisions: ADR-0146, INDEX
 
 ## Decisions
-- [ADR-0146](../decisions/ADR-0146-invoice-instead-of-tax-invoice-in-a-plan.md) stays Proposed. The partner's yes of 2026-12-24 is recorded; it was given for the text at c8a94496. Eldon's word is pending.
+- [ADR-0146](../decisions/ADR-0146-invoice-instead-of-tax-invoice-in-a-plan.md) is Accepted by both founders on 2026-12-24. The partner: about 09:42Z, "12. A", with a condition that was met at c8a94496; points 1 and 3 changed after that, to the careful side. Eldon: "Yes, accept it", typed in the coordinator chat at 11:28:32Z, after the first push of this session (6ac920bd), which had it as Proposed. An accountant's word is needed before the first real customer, Egypt first. The merge of #955 is a separate word of Eldon.
 
 ## Limits
 - "Not registered" right after the offer counts at once, also when the e-invoicing question stands beside the offer.
@@ -44,4 +44,4 @@ Six cases of `test_a_yes_taken_from_the_vat_number_is_said_and_can_be_taken_back
 Unknown. No provider spend.
 
 ## Next step
-WEB-062: Eldon's word on ADR-0146, the partner's short look at the new head, Eldon's line-by-line review, and the merge into the demo branch.
+WEB-062: the partner's short look at the new head, Eldon's line-by-line review and merge word, and the merge into the demo branch. LEG-019: an accountant's word on the name of the document, Egypt first.

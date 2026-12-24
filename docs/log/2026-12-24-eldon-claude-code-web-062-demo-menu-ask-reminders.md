@@ -78,6 +78,9 @@ The online demo now has every page in one menu, questions and payment reminders 
   (1,034), the list of actions 17 (118). The hourly clean-up also deletes the counts per address of earlier days.
 - Merged #958 at 24a07b331 (stock, bank and cash box, every report with its tables, ways on from each page). Home has one list of ways on, with "Your records" at
   `/records/` and the payment reminders in it; its earlier row of two links is gone.
+- ADR-0141 is Accepted: Eldon at 09:21Z, the partner at 09:48Z, both on #943. The request limits of item 8 and the two smaller money limits were not on the partner's card, and the
+  record says so. The partner's condition (a late answer after Start again is not saved) has tests for a typed question, a message, the kind of business and a practice company.
+- Load at bc73ad626 on this Mac: 19 judges at one address, nobody refused; approvals median 296 ms (883 before the plan memory); 60 companies take 130 MB.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

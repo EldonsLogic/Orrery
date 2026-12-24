@@ -1,8 +1,8 @@
 # ADR-0141: A public, made-up-data copy of the interview demo for championship judges
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21) and on 2026-12-24 items 3, 4, 5, 10 and 11, the ground in item 11 included ([comment on #943](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8027976365)); the partner's agreement, the line-by-line review and the security review of the service are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943. Nothing is put online before the partner's agreement and both reviews.
+Approved by: both founders on 2026-12-24, both on #943: Eldon at 09:21Z ([answers](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8027976365), after "Approve the plan" in chat on 2026-12-21), the partner at 09:48Z ([one yes for a card of five points](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8028701929)): items 3, 4, 5, 7, 10 and 11. Nothing goes online before the security review of the whole service has passed and Eldon has given his word on the day. Not asked on the partner's card: the request limits of item 8, and the limits of 1 dollar per address and 0.25 per space in item 5; the partner has asked for no change. The partner's condition for going online: after "Start again" a late answer is not saved any more (item 8, with its tests). Tier 3: the line-by-line review and the security review of the service are pending.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -120,6 +120,8 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
    judge's approval: per practice company 20 at one moment and then one every 5 seconds, per address 200 and then 3 a second
    (19 judges at one address asked 153 times in a minute in a load run). Sign out and Start again work at once, also while
    the AI is answering or a practice company is being made; what comes back later is thrown away.
+   Tests that hold it: `test_leaving_works_at_once_and_what_the_ai_says_later_is_thrown_away` (a typed question, a message, the
+   kind of business) and `test_a_build_that_ends_after_start_again_leaves_nothing_behind` (a practice company).
 9. **Logs** hold event names, counts, timings, the start of a space's id and error types: no message, name, code, cookie
    or passcode. When a daily or total limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.

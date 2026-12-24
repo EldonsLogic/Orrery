@@ -15,7 +15,7 @@ from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits
 from services.studio.practice import ask as practice_ask
 from services.studio.practice.reminders import reminders
-from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
+from test_online import ORIGIN, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from test_online_approvals import kept, release, waiting
 from test_online_limits import still
 from test_online_practice import PATH, RECORDS, approved, refused, sid
@@ -343,6 +343,23 @@ def test_leaving_works_at_once_and_what_the_ai_says_later_is_thrown_away(make, p
         assert b.conversation()["turns"] == [] and b.say("hello")
     else:
         assert out[0].status == (401 if waits == "message" else 429) and b"zebra" not in out[0].raw  # a 429 asks again, and hears 401
+
+
+@pytest.mark.parametrize("path", ["/v1/demo/sign-out", "/v1/demo/restart"])
+def test_what_the_ai_says_late_about_the_kind_of_business_is_thrown_away_too(make, path):
+    """The same rule in the interview itself, at its question about the business, which the judge answers in their own words."""
+    app = make(ai := Chooser())
+    b = Browser(app).sign_in()
+    b.say(STORY)
+    assert "What kind of business do you run?" in b.say("yes")
+    space, ai.gate, before = sid(b), threading.Event(), len(ai.calls)
+    ai.inside.clear()
+    t = threading.Thread(target=lambda: b.send("We repair zebra bikes"))
+    t.start()
+    assert ai.inside.wait(60) and len(ai.calls) > before and b.call("POST", path, {}).status == 200
+    ai.gate.set()
+    t.join(60)
+    assert app.store.load(space) == (None, None) and "zebra" not in "\n".join(app.store._db.iterdump())
 
 
 def test_no_limit_holds_up_signing_out(make, monkeypatch):

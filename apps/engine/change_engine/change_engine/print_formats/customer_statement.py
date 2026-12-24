@@ -421,8 +421,11 @@ def render_customer_statement_html(
              _balance_row("closing_totals", closing, places),
              last_row]
     head = _lines_head(list(_HEADINGS))
-    lines = ('<table class="lines-table" data-locked-region="lines">'
-             f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
+    # Print engines repeat the <thead> on every page: later pages carry the customer's name.
+    running = _esc(str(data["customer"]["name"]).strip())
+    lines = ('<table class="lines-table" data-locked-region="lines"><thead>'
+             f'<tr class="running-party"><td colspan="5">{running}</td></tr>'
+             f'<tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
     title = _pair("statement_title")
     meta = [(_pair("statement_from"), _ltr(start.isoformat())),
             (_pair("statement_to"), _ltr(end.isoformat())),

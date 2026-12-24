@@ -178,6 +178,15 @@ bdi[dir="rtl"] { direction: rtl; }
 [data-document-kind="customer_statement"] .lines-table th:nth-child(5) { width: 40mm; }
 [data-document-kind="customer_statement"] .lines-table td.desc-col { overflow-wrap: normal; }
 [data-document-kind="customer_statement"] tr.last-line { break-before: avoid; }
+[data-document-kind="customer_statement"] tr.grand-row,
+[data-document-kind="customer_statement"] .doc-footer { break-before: avoid; }
+[data-document-kind="customer_statement"] { page: statement; }
+@page statement {
+  @bottom-center { content: counter(page) " / " counter(pages); direction: ltr; font-size: 8pt; }
+}
+[data-document-kind="customer_statement"] tr.running-party td {
+  text-align: right; font-size: 8.5pt; font-weight: 600; border: none; padding: 0 0 1.5mm 0;
+}
 .lines-table th {
   background: var(--doc-panel); color: var(--brand-primary);
   border-top: 1.5px solid var(--brand-primary); border-bottom: 1.5px solid var(--brand-primary);

@@ -568,7 +568,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                 </Select>
               )}
               {approving ? (
-                <div>
+                <div className={styles.covers}>
                   <p>{t('ui.covers')}</p>
                   {whole ? <details className={styles.fold}><summary>{t('ui.notListed')}</summary>{notListed(whole)}</details> : null}
                   <details className={styles.fold}><summary>{t('ui.addNote')}</summary>{note}</details>

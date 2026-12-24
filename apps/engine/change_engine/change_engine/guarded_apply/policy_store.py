@@ -604,12 +604,13 @@ class PolicyStore:
 policy_store = PolicyStore()
 
 
-def _conflict_code(conflicts: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> str:
-    """A short code over both sides of every differing conflict (rule fields and revision). The operator copies it from
-    the refusal into `confirm`, so a choice is made only after the differences were shown, and a row that changed since
-    makes the code stale."""
+def _conflict_code(conflicts: List[Tuple[Dict[str, Any], Dict[str, Any]]], moved_as_is: List[Dict[str, Any]]) -> str:
+    """A short code over both sides of every differing conflict and over the restored rules that move in as they are
+    (rule fields and revision). The operator copies it from the refusal into `confirm`, so a choice is made only after
+    all of it was shown, and a row that changed since makes the code stale."""
     keep = _RULE_FIELDS + ("revision",)
     data = sorted([r["policy_id"], {f: str(r[f]) for f in keep}, {f: str(c[f]) for f in keep}] for r, c in conflicts)
+    data += sorted([r["policy_id"], {f: str(r[f]) for f in keep}] for r in moved_as_is)
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
 
@@ -639,10 +640,11 @@ def rekey_site_policies(
     migrate or from a request; it refuses inside a web request, and does not detect a background job). Without
     `from_site` it only reports the other site ids and their row counts. Where this site already holds a rule with
     the same id: an identical restored copy is dropped; differing ones are refused, with each differing field and
-    both values and a code, unless the operator chooses `on_conflict="keep_restored"` or `"keep_current"` (one
+    both values, the restored rules this site lacks (they move in as they are) and a code over all of it, unless the operator chooses `on_conflict="keep_restored"` or `"keep_current"` (one
     choice for all of them) and passes that code as `confirm`. Every restored rule that would survive must pass the
     checks a new rule passes. All of this is checked before the first write. Every row changed gets an audit row
     naming the operator and the old site, with whole rows (who and when included); old audit rows stay as they are.
+    Each moved rule gets its own row name `<this site>::<policy id>`; the report names other old site ids still left.
     """
     store = policy_store
     if not store.is_live_frappe:
@@ -665,7 +667,7 @@ def rekey_site_policies(
     cols = "name, policy_id, revision, " + ", ".join(_RULE_FIELDS + _PROVENANCE_FIELDS)
     report: Dict[str, Any] = {"site": site, "from_site": from_site, "changed": True, "rekeyed": [],
                               "dropped_identical": [], "replaced_current": [], "dropped_restored": [],
-                              "inactive_after": [], "differing": {}}
+                              "inactive_after": [], "differing": {}, "other_sites_left": {}}
     try:
         restored = db.sql(f"SELECT {cols} FROM `{table}` WHERE site_id = %s ORDER BY policy_id FOR UPDATE",
                           (from_site,), as_dict=True) or []
@@ -680,20 +682,24 @@ def rekey_site_policies(
             return [f for f in _RULE_FIELDS if str(row[f]) != str(current[row["policy_id"]][f])]
 
         conflicts = [(r, current[r["policy_id"]]) for r in restored if r["policy_id"] in current and diff(r)]
+        moved_as_is = [r for r in restored if r["policy_id"] not in current]
         report["differing"] = {r["policy_id"]: diff(r) for r, _ in conflicts}
         if conflicts:
-            code = _conflict_code(conflicts)
+            code = _conflict_code(conflicts, moved_as_is)
             if on_conflict == "refuse" or confirm != code:
                 shown = "; ".join(f"{r['policy_id']}: " + ", ".join(
                     f"{f} restored={r[f]!r} current={c[f]!r}" for f in diff(r)) for r, c in conflicts)
+                only = ", ".join(r["policy_id"] for r in moved_as_is) or "none"
                 raise PolicyStoreError(
-                    f"Restored rules differ from this site's rules with the same id: {shown}; nothing was changed. "
+                    f"Restored rules differ from this site's rules with the same id: {shown}. Restored rules this "
+                    f"site does not have, which move in as they are: {only}. Nothing was changed. "
                     f"To choose for all of them, run again with on_conflict='keep_restored' or "
                     f"on_conflict='keep_current' and confirm='{code}'.")
-        plan: List[Tuple[Dict[str, Any], str]] = []
+        plan: List[Tuple[Dict[str, Any], str, str]] = []
         problems: List[str] = []
         for row in restored:
             pid = row["policy_id"]
+            name = f"{site}::{pid}"  # the row's own name (the primary key); a save later writes exactly this name
             if pid in current and not diff(row):
                 key = "dropped_identical"
             elif pid in current and on_conflict == "keep_current":
@@ -703,9 +709,9 @@ def rekey_site_policies(
                 bad = _invalid_restored_rule(row)
                 if bad:
                     problems.append(bad)
-                if len(f"{site}::{pid}") > 140:
+                if len(name) > 140:
                     problems.append(f"{pid}: the re-keyed row name is longer than 140 characters")
-            plan.append((row, key))
+            plan.append((row, key, name))
         if problems:
             raise PolicyStoreError("Restored rules that would not pass as a new rule today: "
                                    f"{'; '.join(problems)}; nothing was changed.")
@@ -714,8 +720,9 @@ def rekey_site_policies(
         where = "WHERE site_id = %s AND policy_id = %s"
         actions = {"dropped_identical": "REKEY_DROPPED_DUPLICATE", "dropped_restored": "REKEY_DROPPED_RESTORED",
                    "replaced_current": "REKEY_REPLACED_CURRENT", "rekeyed": "REKEYED"}
-        for row, key in plan:
-            pid, as_restored, name = row["policy_id"], row, f"{site}::{pid}"
+        for row, key, name in plan:
+            pid = row["policy_id"]
+            as_restored = row
             if key.startswith("dropped"):
                 db.sql(f"DELETE FROM `{table}` {where}", (from_site, pid))
             else:
@@ -745,6 +752,8 @@ def rekey_site_policies(
                  json.dumps({**kept, "site_id": site, "name": name}, default=str), now),
             )
             report[key].append(pid)
+        # Rows under any other old site id stay refused; name them, so one run does not read as the whole repair.
+        report["other_sites_left"] = store._foreign_sites(site)
         db.commit()
     except Exception as exc:
         db.rollback()

@@ -44,8 +44,10 @@ class _Db:
         if not self.conn.in_transaction:
             self.conn.execute("BEGIN")
         text = query.replace(" FOR UPDATE", "").replace("%s", "?")
-        text = re.sub(r"VALUES\((\w+)\)", r"excluded.\1", text.replace(
-            "ON DUPLICATE KEY UPDATE", "ON CONFLICT(site_id, policy_id) DO UPDATE SET"))
+        if "ON DUPLICATE KEY UPDATE" in text:  # as MariaDB: the primary key `name` first, then (site_id, policy_id)
+            head, sets = text.split("ON DUPLICATE KEY UPDATE")
+            sets = re.sub(r"VALUES\((\w+)\)", r"excluded.\1", sets)
+            text = f"{head} ON CONFLICT(name) DO UPDATE SET {sets} ON CONFLICT(site_id, policy_id) DO UPDATE SET {sets}"
         rows = self.conn.execute(text, values).fetchall()
         return [dict(r) for r in rows] if as_dict else [tuple(r) for r in rows]
 
@@ -522,6 +524,139 @@ class TestFixRound1(_Base):
         self.assertEqual(store._foreign_sites(NEW, policy_id="OTHER_RULE"), {})
         self.assertEqual(sim.db.sql("SELECT site_id, COUNT(*) AS n FROM `tabChange Engine Policy` WHERE site_id <> %s "
                                     "GROUP BY site_id", (NEW,)), [(OLD, 1)])
+
+
+class TestFixRound2(_Base):
+    """#1033 review round 2: after a re-key every rule has its own name `site::policy_id`, in the table and in the
+    audit, so a later save reaches only its own row; the confirm code covers every side; replaced rules are checked."""
+
+    RULES = ("RULE_A", "RULE_B", "RULE_C")
+
+    def rekey(self, **kwargs):
+        self.frappe.local.site = NEW
+        self.db.statements.clear()
+        return store_module.rekey_site_policies(**kwargs)
+
+    def refused(self, needle, **kwargs):
+        before = self.db.rows()
+        with self.assertRaises(PolicyStoreError) as caught:
+            self.rekey(**kwargs)
+        self.assertIn(needle, str(caught.exception))
+        self.assertEqual(self.db.writes(), [], "refused before the first write")
+        self.assertEqual(self.db.rows(), before)
+        return caught.exception
+
+    def own_names(self, conditions):
+        return [(NEW, pid, f"{NEW}::{pid}", conditions[pid]) for pid in sorted(conditions)]
+
+    def two_conflicts(self):
+        for pid, n in (("RULE_A", 1), ("RULE_B", 2)):
+            self.save_as(OLD, _policy(pid, condition=f"discount_amount > {n}"))
+        self.copy_to_new("discount_amount > 50")
+        return _code(self.refused("confirm=", from_site=OLD, actor="ops"))
+
+    def test_three_rules_each_get_their_own_name_in_the_table_and_the_audit_and_a_save_reaches_only_its_row(self):
+        conditions = {pid: f"discount_amount > {n}" for n, pid in enumerate(self.RULES, 1)}
+        for pid in self.RULES:
+            self.save_as(OLD, _policy(pid, condition=conditions[pid]))
+        self.assertEqual(self.rekey(from_site=OLD, actor="ops")["rekeyed"], list(self.RULES))
+        self.assertEqual(self.db.rows(), self.own_names(conditions))
+        for pid in self.RULES:
+            self.assertEqual(self.store.get_audit_trail(policy_id=pid)[-1]["payload_after"]["name"], f"{NEW}::{pid}")
+        self.save_as(NEW, _policy("RULE_A", condition="discount_amount > 99"))
+        self.assertEqual(self.db.rows(), self.own_names({**conditions, "RULE_A": "discount_amount > 99"}))
+
+    def test_an_identical_row_then_a_new_one(self):
+        self.save_as(OLD, _policy("RULE_A", condition="discount_amount > 1"))
+        self.save_as(OLD, _policy("RULE_B", condition="discount_amount > 2"))
+        self.copy_to_new()
+        self.db.conn.execute("DELETE FROM `tabChange Engine Policy` WHERE site_id = ? AND policy_id = 'RULE_B'", (NEW,))
+        report = self.rekey(from_site=OLD, actor="ops")
+        self.assertEqual((report["dropped_identical"], report["rekeyed"]), (["RULE_A"], ["RULE_B"]))
+        self.assertEqual(self.db.rows(), self.own_names({"RULE_A": "discount_amount > 1", "RULE_B": "discount_amount > 2"}))
+
+    def test_two_replaced_conflicts(self):
+        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_restored", confirm=self.two_conflicts())
+        self.assertEqual(report["replaced_current"], ["RULE_A", "RULE_B"])
+        self.assertEqual(self.db.rows(), self.own_names({"RULE_A": "discount_amount > 1", "RULE_B": "discount_amount > 2"}))
+
+    def assert_stale_after(self, statement, params):
+        code = self.two_conflicts()
+        self.db.conn.execute(statement, params)
+        for choice in ("keep_restored", "keep_current"):
+            self.refused("confirm=", from_site=OLD, actor="ops", on_conflict=choice, confirm=code)
+
+    def test_the_code_is_stale_after_a_revision_only_change(self):
+        self.assert_stale_after("UPDATE `tabChange Engine Policy` SET revision = 7 WHERE site_id = ? "
+                                "AND policy_id = 'RULE_A'", (NEW,))
+
+    def test_the_code_is_stale_after_a_change_on_the_current_side(self):
+        self.assert_stale_after("UPDATE `tabChange Engine Policy` SET required_role = 'Sales User' WHERE site_id = ? "
+                                "AND policy_id = 'RULE_A'", (NEW,))
+
+    def test_the_code_is_stale_after_a_change_of_the_second_conflict(self):
+        self.assert_stale_after("UPDATE `tabChange Engine Policy` SET condition_expr = 'discount_amount > 3' "
+                                "WHERE site_id = ? AND policy_id = 'RULE_B'", (OLD,))
+
+    def test_an_invalid_restored_rule_replacing_a_current_one_is_refused(self):
+        self.save_as(OLD, _policy("RULE_A", condition="discount_amount > 1"))
+        self.copy_to_new("discount_amount > 50")
+        self.db.conn.execute("UPDATE `tabChange Engine Policy` SET condition_expr = '__import__(\"os\")' "
+                             "WHERE site_id = ?", (OLD,))
+        code = _code(self.refused("confirm=", from_site=OLD, actor="ops"))
+        error = self.refused("would not pass as a new rule", from_site=OLD, actor="ops", on_conflict="keep_restored",
+                             confirm=code)
+        self.assertIn("RULE_A:", str(error))
+
+    def test_both_reads_of_the_rekey_lock_their_rows(self):
+        self.save_as(OLD, _policy("RULE_A"))
+        self.rekey(from_site=OLD, actor="ops")
+        reads = [q for q in self.db.statements if q.startswith("SELECT name, policy_id, revision")]
+        self.assertEqual(len(reads), 2)
+        for query in reads:
+            self.assertTrue(query.rstrip().endswith("FOR UPDATE"), query)
+
+    def test_the_refusal_lists_rules_that_move_in_as_they_are_and_the_code_covers_them(self):
+        self.two_conflicts()
+        self.save_as(OLD, _policy("RULE_C", condition="discount_amount > 3"))
+        with self.assertRaises(PolicyStoreError) as caught:
+            self.rekey(from_site=OLD, actor="ops")
+        code = _code(caught.exception)
+        self.assertIn("Restored rules this site does not have, which move in as they are: RULE_C.",
+                      str(caught.exception))
+        self.db.conn.execute("UPDATE `tabChange Engine Policy` SET condition_expr = 'discount_amount > 4' "
+                             "WHERE site_id = ? AND policy_id = 'RULE_C'", (OLD,))
+        self.refused("confirm=", from_site=OLD, actor="ops", on_conflict="keep_current", confirm=code)
+
+    def test_the_report_names_other_old_site_ids_that_are_left(self):
+        third = "t-third.localhost"
+        self.save_as(OLD, _policy("RULE_A"))
+        self.save_as(third, _policy("RULE_T"))
+        report = self.rekey(from_site=OLD, actor="ops")
+        self.assertEqual(report["other_sites_left"], {third: 1})
+        with self.assertRaises(PolicySiteMismatchError):
+            self.store.get_policies(doctype="Sales Invoice")
+
+    def test_the_simulated_runtime_resolves_a_save_as_the_database_does(self):
+        import os
+        from unittest import mock
+        from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):
+            sim = SimulatedFrappeRuntime()
+        sim.ensure_site(NEW)
+        sim.init(NEW)
+        table = "`tabChange Engine Policy`"
+        insert = f"INSERT INTO {table} (name, site_id, policy_id, condition_expr) VALUES (%s, %s, %s, %s)"
+        upsert = insert + " ON DUPLICATE KEY UPDATE condition_expr = VALUES(condition_expr)"
+        sim.db.sql(insert, (f"{NEW}::RULE_C", NEW, "RULE_A", "a"))  # names as the faulty re-key left them
+        sim.db.sql(insert, (f"{NEW}::RULE_A", NEW, "RULE_B", "b"))
+        with self.assertRaises(RuntimeError):
+            sim.db.sql(insert, (f"{NEW}::RULE_A", NEW, "RULE_X", "x"))
+        sim.db.sql(upsert, (f"{NEW}::RULE_A", NEW, "RULE_A", "99"))  # the primary key decides, as in MariaDB
+        sim.db.sql(upsert, (f"{NEW}::RULE_Q", NEW, "RULE_A", "a2"))  # else (site_id, policy_id)
+        rows = sim.ensure_site(NEW).rows["tabChange Engine Policy"]
+        self.assertEqual(sorted((r["name"], r["policy_id"], r["condition_expr"]) for r in rows.values()),
+                         [(f"{NEW}::RULE_A", "RULE_B", "99"), (f"{NEW}::RULE_C", "RULE_A", "a2")])
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,7 +85,7 @@ export function checkMapping(mapping: ReadonlyArray<string | null>, plan: Import
 }
 
 // ---- validation ----
-export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone';
+export type ErrorCode = 'required' | 'tooLong' | 'notNumber' | 'notInteger' | 'tooPrecise' | 'notDate' | 'notBoolean' | 'notOption' | 'notLink' | 'notEmail' | 'notPhone' | 'belowZero' | 'taken';
 export type RowError = { fieldId: string; code: ErrorCode; value: string };
 export type PreviewRow = { line: number; values: Record<string, string>; errors: ReadonlyArray<RowError> };
 export type ImportPreview = { rows: ReadonlyArray<PreviewRow>; validCount: number; invalidCount: number };
@@ -107,7 +107,7 @@ const validDate = (s: string): boolean => {
 
 /** Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty. */
 export function checkCell(f: ImportField, raw: string, data: RecordsData): { value: string } | { code: ErrorCode } {
-  const text = raw.trim();
+  const text = raw.trim().replace(/^'(?=[=+\-@])/, ''); // our own export puts the quote there (csvCell), so its files come back in
   if (text === '') return f.required ? { code: 'required' } : { value: '' };
   switch (f.type) {
     case 'integer': {

@@ -21,7 +21,7 @@ export type RelationDef = { id: string; target: string; cardinality: string; kin
 export type EntityDef = {
   id: string; labels: Loc; pluralLabels: Loc; kind: string; fields: ReadonlyArray<FieldDef>; workflow?: string; relations?: ReadonlyArray<RelationDef>;
 };
-export type StateDef = { id: string; kind?: string; locksEditing?: boolean; labels: Loc };
+export type StateDef = { id: string; kind?: string; locksEditing?: boolean; /** A person is waited for here; undefined when the data does not say. */ waits?: boolean; labels: Loc };
 export type WorkflowDef = { id: string; entity: string; states: ReadonlyArray<StateDef> };
 export type RoleDef = { id: string; labels: Loc; scope: { type: string; values?: ReadonlyArray<string> } };
 

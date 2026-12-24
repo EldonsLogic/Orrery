@@ -455,7 +455,8 @@
       "result": {
         "waiting_for_gateway": "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected.",
         "refused": "This action cannot be run from here.",
-        "saved_demo": "Saved in this tab only, as sample data."
+        "saved_demo": "Saved in this tab only, as sample data.",
+        "not_kept": "This browser could not keep it, so nothing was saved. Its space for this page may be full."
       },
       "details": "Details",
       "totals": "Totals",
@@ -511,14 +512,14 @@
       "upload": {
         "intro": "Choose a CSV file with a header row (up to {max} rows). Nothing is saved until you confirm at the end.",
         "file": "CSV file",
-        "hint": "Excel files are not read here yet: save the sheet as CSV.",
+        "hint": "Save an Excel sheet as CSV first.",
         "drop": "Drop a CSV file here",
         "or": "or",
         "choose": "Choose a file"
       },
       "fileError": {
         "tooBig": "The file is too large.",
-        "excel": "Excel files cannot be read here yet. Save the sheet as CSV and upload that.",
+        "excel": "This is an Excel file. Save the sheet as CSV and upload that.",
         "unterminatedQuote": "The file has an opening quote that never closes.",
         "empty": "The file needs a header row and at least one data row.",
         "tooManyRows": "The file has too many rows. Split it into smaller files.",
@@ -566,7 +567,9 @@
         "notOption": "Not one of the allowed values",
         "notLink": "No such linked record",
         "notEmail": "Not a valid email address",
-        "notPhone": "Not a valid phone number"
+        "notPhone": "Not a valid phone number",
+        "belowZero": "Must be zero or more",
+        "taken": "Another record already has this code"
       },
       "stepOf": "Step {n} of {total}",
       "fileErrorTitle": "This file cannot be used"
@@ -578,7 +581,7 @@
       "intro": "The file will hold {count, plural, one {# record} other {# records}} and {columns} columns. Fields you cannot see are not included.",
       "previewCaption": "Export preview",
       "empty": "No records to export.",
-      "excelLater": "Excel files are not produced here yet. Open the CSV in your spreadsheet program.",
+      "excelLater": "The file is a CSV. Excel and other spreadsheet programs open it.",
       "downloadCsv": "Download CSV",
       "back": "Go back",
       "records": "Records",
@@ -595,6 +598,45 @@
       "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
       "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab.",
       "liveReportsNote": "Report figures are computed from the synthetic Saudi dataset, so they can differ from the home screen. Only the draft orders line counts orders created in this tab."
+    },
+    "plan": {
+      "title": "Records",
+      "intro": "Every kind of record in your plan, filled with one made-up month: {from} to {to}.",
+      "masters": "People, items and prices",
+      "documents": "Documents",
+      "count": "{count, plural, =0 {None in the sample month} one {# record} other {# records}}",
+      "waiting": "{count} waiting",
+      "loading": "Preparing your practice company…",
+      "notApproved": {
+        "text": "Approve your plan first, and your practice company will appear here.",
+        "link": "Go to approval"
+      },
+      "refused": {
+        "title": "Your practice company could not be prepared",
+        "link": "Back to Chat"
+      },
+      "error": {
+        "title": "Your practice company did not load",
+        "text": "We could not get it from the server. Check your connection and try again.",
+        "retry": "Try again"
+      },
+      "noType": "Your plan has no records of this kind.",
+      "noRecord": "There is no record with this number here. A record you add yourself lasts for this visit, in the browser tab where you made it.",
+      "all": "All records",
+      "none": "The sample month has no records of this kind. You can add one here.",
+      "noneOther": "The sample month has no records of this kind. In your plan, these people can add them: {who}.",
+      "noneNobody": "The sample month has no records of this kind.",
+      "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
+      "visitTotals": "Tax and totals stay empty on a document you add, because the system works them out.",
+      "imported": "{count, plural, one {# record added} other {# records added}}",
+      "held": {
+        "title": "Waiting for a person",
+        "who": "Who approves: {who}.",
+        "anyone": "a person on your team",
+        "then": ", then ",
+        "owed": "The paid and outstanding amounts stay empty until then.",
+        "go": "Go to Approvals"
+      }
     }
   },
   "shell": {

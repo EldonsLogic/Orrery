@@ -63,7 +63,7 @@ def _sink_writes(bench, on_write=None):
     bench.db.exists = lambda *a, **k: False
     bench.module.get_doc = lambda args, *rest: SimpleNamespace(
         insert=lambda **kw: record(("insert", args.get("doctype") if isinstance(args, dict) else args)),
-        save=lambda **kw: record(("save", args)), update=lambda *a, **k: None)
+        save=lambda **kw: record(("save", args)), update=lambda *a, **k: None, as_dict=dict)  # slice 5 A: read back
     return writes
 
 

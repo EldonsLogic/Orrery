@@ -64,12 +64,19 @@ class _CaseInsensitiveDB(SimulatedFrappeDB):
             return super().exists(doctype, name_or_filters)
         return _ci_key(self._site.rows.get(f"tab{doctype}", {}), name_or_filters)
 
-    def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False) -> Any:
+    def get_value(
+        self,
+        doctype: str,
+        filters: Any,
+        fieldname: Any = "name",
+        as_dict: bool = False,
+        for_update: bool = False,
+    ) -> Any:
         if not isinstance(filters, dict) and doctype not in self._site.singles:
             filters = _ci_key(self._site.rows.get(f"tab{doctype}", {}), filters)
             if filters is None:
                 return None
-        return super().get_value(doctype, filters, fieldname, as_dict)
+        return super().get_value(doctype, filters, fieldname, as_dict, for_update=for_update)
 
     def set_value(self, doctype: str, name: str, fieldname: str, value: Any) -> None:
         if doctype not in self._site.singles:

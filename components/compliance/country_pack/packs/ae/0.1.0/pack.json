@@ -8,7 +8,7 @@
   "status": "tested",
   "evidenceStatus": "unverified",
   "testOnly": false,
-  "notes": "Not for tenants: evidence unverified, no reviewer. Declarative metadata only, no tax, ledger or e-invoice maths (ADR-0031). Sources, access dates and evidence labels per fact, pending refs and the unreviewed Arabic labels (ADR-0033) are in evidence.json beside this file: the schema has no per-fact evidence field. No UAE chart, tax codes, invoice mode or e-invoicing component exists yet: those refs are pending; e-invoicing blocks go-live. Payroll and WPS are off: out of v1 scope (CMP-015).",
+  "notes": "Not for tenants: evidence unverified, no reviewer. Declarative metadata only, no tax, ledger or e-invoice maths (ADR-0031). Sources, access dates and evidence labels per fact, pending refs and the unreviewed Arabic labels (ADR-0033) are in evidence.json beside this file: the schema has no per-fact evidence field. No UAE chart, signed tax codes, invoice mode or e-invoicing component exists yet: refs pending or draft; e-invoicing blocks go-live. Payroll and WPS are off: out of v1 scope (CMP-015).",
   "name": {
     "ar": "حزمة الإمارات العربية المتحدة",
     "en": "United Arab Emirates country pack"
@@ -20,7 +20,7 @@
   },
   "tax": {
     "vatSupported": true,
-    "taxCodesRef": "pending:ae_vat_treatments",
+    "taxCodesRef": "apps/engine/compliance/uae/vat_treatments.json",
     "filingPeriods": [
       "quarterly",
       "monthly"

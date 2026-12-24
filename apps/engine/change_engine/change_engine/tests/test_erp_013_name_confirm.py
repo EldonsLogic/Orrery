@@ -556,3 +556,14 @@ def test_a_trial_balance_line_with_debit_and_credit_names_the_credit(store):
     datasets["TrialBalance"][0]["credit"] = "0.1"
     error = OpeningImporter(store).preview(batch(datasets))["errors"][0]
     assert (error["code"], error["where"]) == ("IMP-SCHEMA", {"list": "TrialBalance", "rows": [1], "field": "credit"})
+
+
+def test_two_items_with_an_empty_name_give_no_group():
+    """Eldon's second Low point on #941: the empty-name guard of `_same_names` turns red without it."""
+    from change_engine.importer.upstream import _same_names
+
+    raw = [{"item_code": "I1", "item_name": ""}, {"item_code": "I2", "item_name": ""}]
+    assert _same_names("Item", raw, {"Item": {"item": "item_name"}}, set()) == []
+    raw.append({"item_code": "I3", "item_name": "Steel Bolt"})
+    raw.append({"item_code": "I4", "item_name": "Steel Bolt"})
+    assert _same_names("Item", raw, {"Item": {"item": "item_name"}}, set()) == [("item", "same_name", ["Steel Bolt"])]

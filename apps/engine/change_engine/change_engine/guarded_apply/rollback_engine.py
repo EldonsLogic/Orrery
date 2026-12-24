@@ -19,6 +19,7 @@ except ImportError:
     frappe = None
 
 from .property_setter_engine import _refuse_options_on_virtual_field
+from .report_engine import report_fingerprint
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
     acquire_scoped_locks,
@@ -45,7 +46,7 @@ REVERTIBLE_STATUSES = frozenset({"APPLIED"})
 
 # What the revert reads from the record, kept in its hold so the held row still says what it was (CE-SEC-016).
 _REVERT_CONTEXT_KEYS = ("deployment_type", "fieldname", "property_name", "property_type", "baseline_value",
-                        "baseline_snapshot", "report_name", "workflow_name")
+                        "baseline_snapshot", "report_name", "workflow_name", "written_report")
 
 _HELD_REASONS = {
     "revert_in_progress": "A revert of this deployment started and did not finish; it is held for recovery.",
@@ -101,6 +102,60 @@ def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
     return {**prior, **kept, "status": "RECOVERY_REQUIRED", "success": False, "stage": "REVERT", "disposition": "REVERT_HELD",
             "reason_code": reason_code, "reason": _HELD_REASONS[reason_code],
             "held_from_status": record.get("status")}
+
+
+def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str, doctype: str,
+                            start_time: float) -> Optional[Dict[str, Any]]:
+    """BPL-033 slice 5 A: before the hold of a revert that puts back an older report, in this order: the deployment must
+    have recorded what it wrote (else `report_unverifiable`); the report must still be that row, Custom Role readers
+    included (`get_report_state`, `report_fingerprint`; a person's change, or a report that went away, is
+    `report_changed`); no later deployment of the same report may still be applied (#979 M2, `report_newer_deployment`,
+    also when it wrote the same content); every link of the old version must still exist on the engine: a reader role
+    (#979 M1, `report_role_missing`), or the record type, module, letter head or any other link (`report_link_missing`),
+    because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
+    failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
+    go on, also for a new report (disabled on the way back, unchecked)."""
+    baseline = record.get("baseline_snapshot") or {}
+    previous = baseline.get("previous_report_data")
+    if not (baseline.get("had_existing_report") and previous):
+        return None
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    written = record.get("written_report") or outcome.get("written_report")
+    name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
+    current = db.get_report_state(name) if isinstance(written, dict) else None
+    if not isinstance(written, dict):
+        code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
+        reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
+    elif current is None or report_fingerprint(current) != written:
+        code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
+        reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
+    elif db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
+        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
+        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
+    elif gone := db.missing_report_links(previous):
+        if "roles" in gone:
+            code, disposition = "report_role_missing", "REPORT_ROLE_MISSING"
+            reason = "A reader role of the earlier report no longer exists; nothing was reverted."
+        else:
+            code, disposition = "report_link_missing", "REPORT_LINK_MISSING"
+            reason = "A record the earlier report links to no longer exists; nothing was reverted."
+    else:
+        return None
+    # #979 L4: a refusal before the hold leaves the deployment's audit row as it was (like the other refusals before the
+    # hold); this fixed line, with no report content, is its trace.
+    logger.warning("revert of %s refused before any write: %s (%s)", deployment_id, code, doctype)
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": "INSPECT",
+        "disposition": disposition,
+        "reason_code": code,
+        "reason": reason,
+        "doctype": doctype,
+        "report_name": name,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
 
 
 def _read_record(db: Any, deployment_id: str) -> Optional[Dict[str, Any]]:
@@ -358,6 +413,11 @@ def execute_rollback(
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }
 
+        if is_report:
+            refused = _report_restore_refusal(db, record, deployment_id, doctype, start_time)
+            if refused is not None:
+                return refused
+
         # CE-SEC-016: the hold is committed BEFORE the first revert write, under the lock, like a deployment's
         # intent. A revert that fails part way (also when a lost lock discards the session, and nothing more can be
         # written) leaves it, so the deployment stays held; only a finished revert replaces it.
@@ -384,8 +444,11 @@ def execute_rollback(
             previous_report_data = baseline_snapshot.get("previous_report_data")
 
             if had_previous and previous_report_data:
-                # 1. Restore previous baseline report
-                db.apply_report(deployed_report_name, previous_report_data)
+                # 1. Restore previous baseline report. BPL-033 slice 5 A: only over the row this deployment wrote, as
+                # checked above; the write checks it again under a row lock. A change that lands between the hold and
+                # that lock raises here and the deployment stays held (only a finished revert replaces the hold).
+                written = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+                db.apply_report(deployed_report_name, previous_report_data, expected=written)
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
             else:

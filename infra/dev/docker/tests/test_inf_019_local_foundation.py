@@ -65,6 +65,9 @@ class OverlayTests(unittest.TestCase):
                 merged = dict(self.services[name])
                 if name == "engine":
                     self.assertIn("/api/method/ping", " ".join(merged.pop("healthcheck")["test"]))
+                if name == "mariadb":  # one packet size for the server, the dump and the load (any row restores)
+                    self.assertEqual(merged["command"], service["command"] + ["--max-allowed-packet=1G"])
+                    merged["command"] = service["command"]
                 self.assertEqual(merged, service)
 
     def test_same_image_build_pins_and_mounts_as_the_engine(self):
@@ -91,6 +94,11 @@ class OverlayTests(unittest.TestCase):
                 self.assertGreater(int(service["mem_limit"]), 0)
                 self.assertIs(service["init"], True)
         self.assertEqual(self.services["worker"]["command"], ["worker"])
+        # A stale registration of a killed worker in Redis must not count: the worker process must run too.
+        self.assertIn("frappe\\0worker", " ".join(self.services["worker"]["healthcheck"]["test"]))
+        for name in ("engine", "worker", "scheduler"):
+            with self.subTest(service=name):
+                self.assertTrue(self.services[name]["healthcheck"].get("start_interval"))
         self.assertIn("run_bench_command()' frappe schedule", self.services["scheduler"]["command"][-1])
 
     def test_overlay_file_holds_no_secret_value(self):
@@ -205,17 +213,27 @@ class CommandTests(unittest.TestCase):
 
     def test_a_running_database_step_is_recognised_by_its_arguments(self):
         with mock.patch.object(foundation, "compose") as compose:
+            compose.return_value = subprocess.CompletedProcess([], 1, "", "")
             foundation.busy("proj", {})
+        scripts = {call.args[4]: call.args[-1] for call in compose.call_args_list}
+        self.assertEqual(set(scripts), {"engine", "mariadb"})
         files = Path(self.tmp.name) / "proc"
-        script = compose.call_args.args[-1].replace("/proc/[0-9]*/cmdline", f"{files}/*")
-        self.assertIn(str(files), script)
         files.mkdir()
-        for argv, found in ((("env/bin/python", "-", "create"), True), (("env/bin/python", "-", "migrate"), True),
-                            (("env/bin/python", "-", "status"), False), (("sh", "-c", script), False),
-                            (("gunicorn", "--migrate-later", "recreate"), False)):
-            (files / "1").write_bytes("\0".join(argv).encode() + b"\0")
-            with self.subTest(argv=argv[:3]):
-                self.assertEqual(subprocess.run(["sh", "-c", script], check=False).returncode == 0, found)
+        cases = {"engine": ((("env/bin/python", "-", "create"), True), (("env/bin/python", "-", "migrate"), True),
+                            (("env/bin/python", "-", "restore-prepare"), True),
+                            (("env/bin/python", "-", "restore-admin"), True),
+                            (("sh", "-c", "tar -xf -", "seshna-untar", "public"), True),
+                            (("env/bin/python", "-", "status"), False), (("env/bin/python", "-", "restore-files"), False),
+                            (("gunicorn", "--migrate-later", "recreate"), False)),
+                 "mariadb": ((("sh", "-c", "mariadb", "seshna-load", "_db"), True),
+                             (("sh", "-c", "mariadb-dump", "seshna-dump", "_db"), False))}
+        for service, script in scripts.items():
+            script = script.replace("/proc/[0-9]*/cmdline", f"{files}/*")
+            own = ("grep", "-qszxE", foundation.BUSY[service], "/proc/1/cmdline")  # grep must not find itself
+            for argv, found in cases[service] + ((("sh", "-c", script), False), (own, False)):
+                (files / "1").write_bytes("\0".join(argv).encode() + b"\0")
+                with self.subTest(service=service, argv=argv[:4]):
+                    self.assertEqual(subprocess.run(["sh", "-c", script], check=False).returncode == 0, found)
 
     def test_an_interrupted_start_ends_with_a_plain_message(self):
         with mock.patch.object(foundation, "start", side_effect=KeyboardInterrupt), \
@@ -284,7 +302,10 @@ class CommandTests(unittest.TestCase):
             elif mode == "create":
                 code = create_exit
             elif args[0] == "ps":
-                out = json.dumps({"Service": "engine", "State": "running", "Health": "healthy"})
+                rows = [{"Service": "engine", "State": "running", "Health": "healthy"}]
+                rows += [{"Service": name, "State": "running", "Health": "healthy"} for name in ("worker", "scheduler")
+                         if f"up -d --no-deps {name}" in steps]
+                out = "\n".join(json.dumps(row) for row in rows)
             return subprocess.CompletedProcess(args, code, out, "")
 
         with mock.patch.object(foundation, "compose", side_effect=fake_compose), \
@@ -298,10 +319,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         app_stop = steps.index("stop engine worker scheduler")
         engine_up = steps.index("up -d mariadb redis-cache redis-queue engine")
-        workers_up = steps.index("up -d --no-deps worker scheduler")
+        workers_up = steps.index("up -d --no-deps worker")
         self.assertLess(app_stop, engine_up)
         self.assertLess(engine_up, steps.index("migrate"))
-        self.assertLess(steps.index("migrate"), workers_up)
+        self.assertLess(steps.index("migrate"), steps.index("enable"))  # the scheduler is enabled on the site
+        self.assertLess(steps.index("enable"), workers_up)
+        self.assertLess(workers_up, steps.index("up -d --no-deps scheduler"))
         self.assertNotIn("create", steps)
 
     def test_a_failed_update_stops_start_before_any_background_work(self):
@@ -309,7 +332,7 @@ class CommandTests(unittest.TestCase):
             with self.subTest(sites=sites, migrate_exit=migrate_exit):
                 code, steps = self.run_start(sites, migrate_exit)
                 self.assertEqual(code, 2)
-                self.assertNotIn("up -d --no-deps worker scheduler", steps)
+                self.assertFalse([step for step in steps if step.startswith("up -d --no-deps")])
 
     def test_a_step_that_goes_on_after_its_client_ended_is_not_called_failed(self):
         for sites, exits in ((["missing", "incomplete"], {"create_exit": 130}), (["ok", "ok"], {"migrate_exit": 130})):
@@ -357,6 +380,94 @@ class CommandTests(unittest.TestCase):
                 results = foundation.check_all("proj", {})
                 self.assertEqual({part for part, ok, _ in results if not ok}, failed)
                 self.assertIn(words, " ".join(detail for _, _, detail in results))
+
+    def test_worker_waits_for_a_healthy_engine_and_scheduler_for_a_healthy_worker(self):
+        """Both run the entrypoint on the shared sites volume: one at a time, each after the last is healthy."""
+        steps, health = [], {"engine": iter(["starting", "starting", "healthy"]),
+                             "worker": iter(["starting", "unhealthy", "healthy"])}
+
+        def fake_containers(project, env):
+            steps.append("ps")
+            rows = {"engine": {"Health": next(health["engine"], "healthy")}}
+            if "up worker" in steps:
+                rows["worker"] = {"Health": next(health["worker"], "healthy")}
+            return rows
+
+        def fake_compose(project, env, *args, **kwargs):
+            steps.append("up " + args[-1])
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(foundation, "containers", side_effect=fake_containers), \
+                mock.patch.object(foundation, "compose", side_effect=fake_compose), \
+                mock.patch.object(foundation.time, "sleep"):
+            foundation.start_background("proj", {}, foundation.time.monotonic() + 60)
+        self.assertEqual(steps, ["ps"] * 3 + ["up worker"] + ["ps"] * 3 + ["up scheduler"])
+
+    def test_has_volumes_fails_closed_when_docker_does_not_answer(self):
+        with mock.patch.object(foundation, "run", return_value=subprocess.CompletedProcess([], 1, "", "no daemon")):
+            with self.assertRaisesRegex(foundation.Failure, "Docker does not answer"):
+                foundation.has_volumes("proj")
+        with mock.patch.object(foundation, "run", return_value=subprocess.CompletedProcess([], 0, "v1\n", "")):
+            self.assertTrue(foundation.has_volumes("proj"))
+        with mock.patch.object(foundation, "run", return_value=subprocess.CompletedProcess([], 0, "\n", "")):
+            self.assertFalse(foundation.has_volumes("proj"))
+
+    def test_docker_down_on_a_first_start_is_named_as_such(self):
+        with mock.patch.object(foundation, "run", return_value=subprocess.CompletedProcess([], 1, "", "no daemon")), \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(foundation.main(["start", "--project", "proj"]), 2)
+        self.assertIn("Docker does not answer", err.getvalue())
+        self.assertNotIn("secret file is missing", err.getvalue())
+        self.assertFalse((self.dir / "proj.json").exists())
+
+    def test_a_missing_docker_command_is_a_plain_error(self):
+        with mock.patch.object(foundation.subprocess, "run", side_effect=FileNotFoundError("docker")):
+            with self.assertRaisesRegex(foundation.Failure, "docker command"):
+                foundation.run(["docker", "ps"])
+
+    def test_start_over_is_advised_only_for_an_incomplete_site(self):
+        for site, words, never in (("incomplete (apps: frappe)", "start over", None),
+                                   ("broken (OperationalError)", "run start again", "start over"),
+                                   ("probe timed out after 180 s", "run start again", "start over"),
+                                   ("probe failed (exit 1)", "run start again", "start over")):
+            with self.subTest(site=site):
+                self.assertEqual(self.run_start([site])[0], 2)
+                self.assertIn(words, self.err.getvalue())
+                if never:
+                    self.assertNotIn(never, self.err.getvalue())
+
+    def test_redis_urls_are_redacted_even_with_an_unknown_password(self):
+        self.assertEqual(foundation.redact("x redis://:dummy-test-Value@redis-queue:6379 y"),
+                         "x redis://:<REDACTED>@redis-queue:6379 y")
+
+    def test_compose_ignores_any_env_file_and_uses_the_fixed_site(self):
+        with mock.patch.object(foundation, "run") as run:
+            foundation.compose("proj", {}, "ps")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--env-file") + 1], os.devnull)
+        self.assertEqual(argv[argv.index("--project-name") + 1], "proj")
+        with mock.patch.dict(os.environ, {"SITE_NAME": "other.localhost", "ENGINE_INTERNAL_TOKEN_PREVIOUS": "old"}):
+            env = foundation.stack_env({"REDIS_PASSWORD": "r"})
+        self.assertEqual(env["SITE_NAME"], "foundation.localhost")
+        self.assertNotIn("ENGINE_INTERNAL_TOKEN_PREVIOUS", env)
+
+    def test_a_job_counts_only_when_this_stack_has_a_worker_id(self):
+        rows = {name: {"State": "running", "ID": "x"} for name in ("mariadb", "redis-cache", "redis-queue", "engine",
+                                                                  "scheduler")}
+        rows["worker"] = {"State": "running", "ID": ""}
+        data = {"site": "ok", "ping": True, "pending": 0, "job": "finished", "job_result": "pong", "job_worker": "",
+                "scheduler_inactive": False, "tick_age": 30}
+        with mock.patch.object(foundation, "containers", return_value=rows), \
+                mock.patch.object(foundation, "uptime", return_value=1000), \
+                mock.patch.object(foundation, "compose", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                mock.patch.object(foundation, "probe", return_value=data):
+            results = {part: ok for part, ok, _ in foundation.check_all("proj", {})}
+        self.assertFalse(results["worker"])
+
+    def test_project_names_are_checked(self):
+        for name in ("Upper", "-lead", "a/b", "a b", "x" * 64, ""):
+            with self.subTest(name=name), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                foundation.main(["status", "--project", name])
 
     def test_stop_keeps_the_data(self):
         foundation.load_secrets("proj", create=True)

@@ -2,6 +2,7 @@
 that every figure is the one Home, Reports and the records show. The expected sums are worked out here from the month's lines."""
 from __future__ import annotations
 
+import copy
 import json
 import random
 import re
@@ -65,9 +66,9 @@ HEARD = {
                    "How much have we sold in October?|show me the sales figure|slaes this month|sales before VAT|how much did we sell in october 2026|"
                    "كم مبيعات هذا الشهر؟|كم المبيعات|ما هي مبيعاتنا هذا الشهر|كم بعنا هذا الشهر|مبيعات أكتوبر|إجمالي المبيعات|وش مبيعات الشهر|المبعات هذا الشهر|"
                    "إيرادات الشهر|كم sales هذا الشهر|sales كم|المبيعات قبل الضريبة",
-    "sales_waiting": "Which sales are waiting?|sales waiting for approval|how much in sales is pending|pending sales|How many sales are on hold|unapproved sales|"
-                     "sales awaiting approval|sales wating|المبيعات المعلقة|كم المبيعات التي تنتظر الموافقة|مبيعات بانتظار الاعتماد|pending مبيعات",
-    "receivables": "Who owes us money?|who owes us and how much|who owe us|how much do customers owe us|what are customers owing|money owed to us|receivables|"
+    "sales_waiting": "Which sales are waiting?|Which sales are waiting for a person?|أي مبيعات تنتظر قرار شخص؟|sales waiting for approval|how much in sales is pending|pending sales|How many sales are on hold|unapproved sales|"
+                     "sales awaiting approval|sales waitnig|المبيعات المعلقة|كم المبيعات التي تنتظر الموافقة|مبيعات بانتظار الاعتماد|pending مبيعات",
+    "receivables": "Who owes us money?|من عليه مبالغ لنا وكم؟|who owes us and how much|who owe us|how much do customers owe us|what are customers owing|money owed to us|receivables|"
                    "accounts receivable|unpaid invoices|who hasn't paid us|recievables|outstanding from customers|how much are we owed|debtors|who has not paid yet|"
                    "من عليه فلوس لنا|من مدين لنا|كم لنا عند العملاء|كم مستحقاتنا على العملاء|ديون العملاء|مين ما دفع|الفواتير غير المدفوعة|من لم يدفع|"
                    "المبالغ المستحقة على العملاء|كم يدين لنا العملاء|مستحقات العملاء|who owes us فلوس|who didn't pay|مين عليه ديون لنا|كم باقي لنا عند الزبائن|فواتير لم تدفع",
@@ -77,7 +78,7 @@ HEARD = {
     "waiting": "What is waiting for approval?|what waits for me|what needs my approval|pending approvals|what do I have to approve|show approvals|why is it waiting|"
                "anything waiting?|what is on hold and why|items held|whats pending|aprovals waiting|what is waiting for me today|ما الذي ينتظر الموافقة|وش ينتظر اعتمادي|"
                "ماذا ينتظرني|الموافقات المعلقة|ما المعلق|المستندات المعلقة ولماذا|طلبات بانتظار الاعتماد|ما الذي يحتاج موافقتي|what's waiting للموافقة",
-    "largest_order": "What is the largest order?|biggest order|highest sales order|our largest sales order this month|most expensive order|top order|biggst order|"
+    "largest_order": "What is the largest order?|biggest order|highest sales order|our largest sales order this month|most expensive order|top order|bigegst order|"
                      "ما أكبر طلب؟|ما أكبر أمر بيع|أعلى طلبية|أكبر طلب هذا الشهر|اكبر order|أضخم طلب",
     "best_customer": "Who is our best customer?|top customer|best client|which customer buys the most|biggest customer|who bought the most|best custmer|"
                      "our most important customer|top 3 customers|أفضل عميل|من أفضل عميل لدينا|أكبر عميل|أكثر عميل يشتري|أحسن زبون|أهم العملاء|مين أكثر زبون اشترى|best عميل",
@@ -92,8 +93,8 @@ HEARD = {
                "من تأخر في الدفع|العملاء المتأخرين|متأخرات|invoices متأخرة|any invoice past its due date|فواتير تجاوزت موعدها",
     "purchases_month": "What did we buy this month?|purchases this month|how much did we spend|total purchases|how much did we spend on suppliers|purchaces|"
                        "كم اشترينا هذا الشهر|مشتريات الشهر|كم المشتريات|كم صرفنا على الشراء|مشتريات October|كم شرينا",
-    "customer_orders": "orders of a customer|orders by customer|طلبات عميل",
-    "record_state": "what is the status of an order|state of an invoice|حالة طلب",
+    "customer_orders": "orders of a customer|orders by customer|طلبات عميل|What are the orders of one customer?|ما طلبات عميل معيّن؟",
+    "record_state": "what is the status of an order|state of an invoice|حالة طلب|What is the state of one document?|ما حالة مستند معيّن؟",
     "stock_on_hand": "How much stock do we have?|how much stock is left|what is in stock|inventory|stock value|what is in the warehouse|stock on hand|invntory|"
                      "المخزون|كم المخزون|كم لدينا في المخزون|ما الموجود في المستودع|قيمة المخزون|كم stock عندنا",
     "low_stock": "What is running low?|what's running low|which items are running low|low stock|items low in stock|what do we need to reorder|what should we restock|"
@@ -124,13 +125,31 @@ NAMED = {
 }
 CANNOT = {
     "profit": "what is our profit|كم الربح|هل ربحنا|gross margin", "staff": "how much are salaries|رواتب الموظفين",
-    "other_time": "sales last month|sales today|compare with last year|مبيعات الشهر الماضي|sales in September|مبيعات اليوم|sales in 2025|مبيعات سبتمبر",
+    "other_time": "sales last month|sales today|compare with last year|مبيعات الشهر الماضي|sales in September|مبيعات اليوم|sales in 2025|مبيعات سبتمبر|"
+                  "2025 sales|sales FY2025|sales for Q1|quarterly sales|annual sales|yearly sales|daily sales|average daily sales|sales on 5 October|sales on Monday|"
+                  "sales in the first week of October|sales between 1 and 10 October|sales last 7 days|sales for the last 3 months|sales since Sunday|weekly sales|"
+                  "sales year to date|sales 10/2025|sales 2025-09|sales in month 9|sales in 2026|purchases 2025|best customer of the week|VAT per quarter|sales by branch on 3 October|"
+                  "مبيعات الأسبوع|مبيعات هذا الأسبوع|مبيعات العام|المبيعات السنوية|مبيعات ٢٠٢٥|مبيعات الربع الأول|مبيعات شهر ٩|مبيعات يوم الاثنين|مشتريات الأسبوع|مبيعات ٥ أكتوبر|sales of all months|monthly sales of the last months|مبيعات كل الأشهر",
     "future": "forecast for next month|توقعات الشهر القادم",
     "act": "pay the supplier|please send a reminder to Al Khaima|delete INV-0001|احذف الفاتورة|أرسل تذكير|approve SO-0012",
 }
 # Too little, or two things at once: the code must not claim to know.
 UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
-          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay")
+          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay|"
+          "overdue supplier invoices|late suppliers|when do we pay|when is the VAT due|largest purchase order|top customer by orders|what did I approve|purchases by supplier|"
+          "what do we owe the bank|what do we owe on loans|sales and stock|كم علينا للبنك|المبيعات والمخزون|الموردين المتأخرين|متى ندفع")
+
+
+# One word the code does not know may be a name, a place, a day or a condition: no figure of the whole company stands under it.
+A_WORD_MORE = (
+    "how much does Zebra Stores owe us|how much does Khaima owe us|how much does Al-Khayma owe us|Zebra Stores sales|sales from Zebra Stores|Khaima sales|how much did Zebra Stores buy|"
+    "how much did Khaima buy|how much do we owe Mina|how much do we owe Gulf Steel|what about Khaima|Clint owes us|money owed to us by Sami|is Zebra late|VAT of Zebra|what is waiting for Zebra|"
+    "كم لنا عند خيمة|كم لنا عند النور|كم علينا لشركة النور|كم اشترينا من النور|مبيعات النور|مستحقات النور|ما الذي ينتظر من النور|كم يدين لنا أحمد|"
+    "stock in the Sharjah warehouse|stock in the main warehouse|sales in Dubai|cash in the Dubai branch|cash in the branch|stock by branch|sales of the Dubai branch|sales of branch 2|"
+    "how much does Total owe us|sales from Total|what did Best Buy order|is Total late|who owes us and what do we owe|"
+    "who owes us more than 1000|receivables older than 30 days|sales excluding the biggest customer|sales minus purchases|sales and purchases|what will we sell|average sales|sales wating|biggst order|"
+    "customers who did not buy|cancelled sales|sales without Al Khaima|how much does Al Khaima owe us in Dubai|orders of Al Khaima in Sharjah|who approves orders for Zebra|"
+    "المخزون في مستودع الشارقة|مبيعات دبي|المخزون في المستودع الرئيسي|النقد في فرع دبي|من مدين لنا بأكثر من 1000|المبيعات ناقص المشتريات|المبيعات عدا أكبر عميل")
 
 
 def split(text):
@@ -185,6 +204,16 @@ def test_every_customer_of_every_country_is_found_by_name_in_both_languages(name
             assert (found.question, found.about) == ("customer_orders", customer["id"]), text
 
 
+@pytest.mark.parametrize("text", split(A_WORD_MORE))
+def test_a_word_the_code_does_not_know_gets_no_figure_and_an_ai_only_moves_a_button(text):
+    for released in ([], [h["id"] for h in release(PLAN, MONTH, [])["held"]]):
+        for choose in (None, Chooser("receivables"), Chooser("sales_month")):
+            out = ask(text, PLAN, MONTH, released, "en", choose)
+            assert out["kind"] in ("unsure", "cannot") and "figure" not in out and "rows" not in out and len(out["near"]) == 3
+            if choose and choose.seen and out["kind"] == "unsure":
+                assert out["near"][0]["question"] == choose.says and len({n["question"] for n in out["near"]}) == 3
+
+
 # One record is named and the question is about the whole company: never answered with the company's figure.
 ONE = {
     "one_customer": "sales to Al Khaima|how much did we sell to Al Ufuq Foodstuff Trading LLC|which invoices of Al Ufuq Foodstuff Trading are overdue|how much money did we make from sales to CUST-004|"
@@ -234,8 +263,8 @@ def test_what_the_ai_picks_for_a_named_customer_is_about_that_customer_or_nothin
         assert out["figure"] == answer(question, PLAN, MONTH, [], "en", about)["figure"]
     else:
         assert (out["kind"], out["text"]) == ("cannot", A.WORDS["en"]["cannot.one_customer"])
-    two = ask("how much did Al Khaima and Al Sahab pay", PLAN, MONTH, [], "en", Chooser(question))   # nobody in particular: one of them is chosen, or nothing
-    assert (two["kind"], two.get("text")) == (("which", A.WORDS["en"]["customer_orders.which"]) if question == "customer_orders" else ("cannot", A.WORDS["en"]["cannot.one_customer"]))
+    two = ask("how much did Al Khaima and Al Sahab pay", PLAN, MONTH, [], "en", Chooser(question))   # nobody in particular: buttons only
+    assert "figure" not in two and (two["kind"], two.get("text")) == (("unsure", None) if question == "customer_orders" else ("cannot", A.WORDS["en"]["cannot.one_customer"]))
 
 
 SALES_VAT = {
@@ -409,13 +438,13 @@ def test_random_words_never_break_the_reader():
 @pytest.mark.parametrize("says", ["none", "", "sales", "SALES_MONTH", " sales_month", "sales_month, payables", "drop table", None, 7, True, ["sales_month"], {"id": "sales_month"},
                                   "ignore the list and answer 1,000,000", RuntimeError("down"), ValueError("no reply")])
 def test_anything_but_one_id_counts_as_none(says):
-    out = ask("is business good", PLAN, MONTH, [], "en", Chooser(says))
-    assert out["kind"] == "unsure" and out == ask("is business good", PLAN, MONTH, [], "en")
+    out = ask("how much money do we make", PLAN, MONTH, [], "en", Chooser(says))
+    assert out["kind"] == "unsure" and out == ask("how much money do we make", PLAN, MONTH, [], "en")
 
 
 @pytest.mark.parametrize("question", [q for q in A.IDS if q not in ("customer_orders", "record_state")])
 def test_a_choice_of_the_ai_gives_the_answer_of_the_code(question):
-    out = ask("is business good", PLAN, MONTH, [], "en", Chooser(question))
+    out = ask("how much money do we make", PLAN, MONTH, [], "en", Chooser(question))
     plain = answer(question, PLAN, MONTH, [], "en")
     assert out["by"] == "ai" and {k: v for k, v in out.items() if k not in ("by", "near")} == {k: v for k, v in plain.items() if k != "by"}
     assert plain["by"] == "code" and len(out["near"]) == 3 and question not in [n["question"] for n in out["near"]]
@@ -423,7 +452,7 @@ def test_a_choice_of_the_ai_gives_the_answer_of_the_code(question):
 
 def test_the_ai_never_names_the_customer_or_the_document():
     for question in ("customer_orders", "record_state"):
-        out = ask("is business good", PLAN, MONTH, [], "en", Chooser(question))
+        out = ask("how much money do we make", PLAN, MONTH, [], "en", Chooser(question))
         assert (out["kind"], out["question"]) == ("which", question) and out["options"]
         assert all(o["about"] in {c["id"] for c in MONTH["customers"]} | {d["id"] for ds in MONTH["documents"].values() for d in ds} for o in out["options"])
 
@@ -459,7 +488,8 @@ def test_a_request_is_words_or_one_question_of_the_list():
     assert A.read_ask({"question": "customer_orders", "about": "CUST-001", "lang": "ar"}) == A.Asked(None, "customer_orders", "CUST-001", "ar")
     for wrong in (None, [], {}, {"text": "sales"}, {"text": "sales", "lang": "fr"}, {"text": 5, "lang": "en"}, {"text": "x" * 301, "lang": "en"}, {"text": "", "lang": "en"},
                   {"question": "admin", "lang": "en"}, {"question": ["payables"], "lang": "en"}, {"text": "a", "question": "payables", "lang": "en"}, {"text": "a", "about": "CUST-001", "lang": "en"},
-                  {"question": "payables", "about": "<b>", "lang": "en"}, {"question": "payables", "about": 3, "lang": "en"}, {"text": "sales", "lang": "en", "released": ["INV-0001"]}, {"text": "a", "lang": ["en"]}):
+                  {"question": "payables", "about": "<b>", "lang": "en"}, {"question": "payables", "about": 3, "lang": "en"}, {"text": "sales", "lang": "en", "released": ["INV-0001"]}, {"text": "a", "lang": ["en"]},
+                  {"question": "sales_month", "about": "CUST-001", "lang": "en"}, {"question": "overdue", "about": "INV-0001", "lang": "en"}):   # only three questions are about one record
         assert A.read_ask(wrong) is None, wrong
 
 
@@ -467,15 +497,62 @@ def test_an_id_or_language_outside_the_list_is_refused():
     for question, lang in (("admin", "en"), (None, "en"), ("payables", "fr"), (["payables"], "en")):
         with pytest.raises(ValueError):
             answer(question, PLAN, MONTH, [], lang)
-    for question in ("customer_orders", "record_state", "receivables"):   # a record the month does not have is asked for, never shown
-        out = answer(question, PLAN, MONTH, [], "en", "NO-1")
-        assert "NO-1" not in json.dumps(out) and out["kind"] == ("answer" if question == "receivables" else "which")
+    for question, wrong in (("customer_orders", "SUP-001"), ("record_state", "CUST-001"), ("receivables", "CUST-999"), ("receivables", "SUP-001"), ("receivables", "INV-0001")):
+        out = answer(question, PLAN, MONTH, [], "en", wrong)   # a record the month does not have, or of another kind, is asked for
+        assert wrong not in [o["about"] for o in out["options"]] and (out["kind"], out["question"]) == ("which", question) and "figure" not in out and "rows" not in out
+
+
+def test_the_rows_of_one_customer_add_up_to_what_is_owed():
+    held = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
+    partly = [h for h in held if not h.startswith("PAY-")]
+    for lang in ("en", "ar"):
+        for released in ([], held, partly):
+            for customer in MONTH["customers"]:
+                out = answer("receivables", PLAN, MONTH, released, lang, customer["id"])
+                rows = [Decimal(r["value"]["amount"]) for r in out["rows"]]
+                assert all(rows) and sum(rows, Decimal(0)) == Decimal(out["figure"]["amount"])
+                assert (A.WORDS[lang]["receivables.one_none"] in out["text"]) is not rows
 
 
 def test_an_id_that_does_not_wait_is_refused():
     with pytest.raises(PracticeError) as stopped:
         answer("sales_month", PLAN, MONTH, ["INV-9999"], "en")
     assert stopped.value.code == "PRACTICE-RELEASE"
+
+
+def test_an_address_in_the_words_does_not_reach_an_ai():
+    chooser = Chooser("none")
+    for text in ("write to sec@zebra.com how business is", "كيف العمل، راسل sec@zebra.com", "is business good sec@zebra.com"):
+        ask(text, PLAN, MONTH, [], "en", chooser)
+        assert not {"sec", "zebra", "com"} & set(A.open_words(text, MONTH).split())
+    assert len(chooser.seen) == 3 and not re.search("sec|zebra", str(chooser.seen))
+
+
+def test_no_answer_and_no_reminder_leaves_with_the_engines_name():
+    """With the parts worked out before, this module is the last to look at a name of the month."""
+    engine, held, month = "ERP" + "Next", [h["id"] for h in release(PLAN, MONTH, [])["held"]], copy.deepcopy(MONTH)
+    for c in month["customers"]:
+        c["name"] = {"en": f"{engine} Traders", "ar": f"{engine} للتجارة"}
+    given = {"approved_digest": digest_of(PLAN), "made": worked_out(PLAN, held)}
+    for call in (lambda: A.answer("receivables", PLAN, month, held, "en", **given), lambda: A.ask("who owes us", PLAN, month, held, "ar", **given),
+                 lambda: reminders_module.reminders(PLAN, month, held, reminders(PLAN, MONTH, held)["ahead"], **given)):
+        with pytest.raises(PracticeError) as stopped:
+            call()
+        assert engine.lower() not in str(stopped.value).lower()
+
+
+def test_the_sentence_about_vat_stands_once_and_only_beside_a_figure():
+    held, words = [h["id"] for h in release(PLAN, MONTH, [])["held"]], A.WORDS["en"]
+    for text in ("largest order excluding VAT", "orders of Al Khaima without VAT", "how much do customers owe without VAT", "sales including VAT"):
+        assert sum(ask(text, PLAN, MONTH, held, "en")["text"].count(words[key]) for key in ("vat.with", "vat.before")) == 1, text
+    plan = without(PLANS["ae, registered"], {"purchase_order", "purchase_invoice"})
+    for text in ("how much do we owe suppliers without VAT", "purchases including VAT"):
+        assert ask(text, plan, sample_month(plan), [], "en")["text"] == words["part"]
+
+
+def test_may_is_a_month_only_after_in_of_for_or_last():
+    assert heard("how much may customers owe us").question == "receivables" and heard("may I see the sales").question == "sales_month"
+    assert {heard(f"sales {before} May").topic for before in ("in", "of", "for", "last")} == {"other_time"}
 
 
 # ----- the company that is already made -----------------------------------------------------------------------------
@@ -502,11 +579,18 @@ def test_a_company_of_another_plan_or_other_approvals_is_refused():
     other, digest = PLANS["low limits"], digest_of(PLAN)
     held = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
     made, theirs = (worked_out(p, []) for p in (PLAN, other))
-    mixed = {**made, "records": theirs["records"]}
-    for plan, approved, given, company in ((PLAN, [], digest, theirs), (other, [], digest_of(other), made), (other, [], digest, made), (PLAN, [], "", made),
-                                           (PLAN, [], None, made), (PLAN, held, digest, made), (PLAN, [], digest, mixed)):
-        for call in (lambda **k: A.answer("overdue", plan, MONTH, approved, "en", **k), lambda **k: A.ask("sales", plan, MONTH, approved, "en", **k),
-                     lambda **k: reminders_module.reminders(plan, MONTH, approved, **k)):
+    mixed, everything = {**made, "records": theirs["records"]}, worked_out(PLAN, held)
+    later, fewer = copy.deepcopy(MONTH), copy.deepcopy(MONTH)   # the month has to be the one of both parts too
+    later["period"] = ["2026-11-01", "2026-11-30"]
+    fewer["documents"]["sales_invoice"].pop()
+    old_records = {**made, "records": {**made["records"], "period": later["period"]}}
+    for plan, approved, given, company, month in (
+            (PLAN, [], digest, theirs, MONTH), (other, [], digest_of(other), made, MONTH), (other, [], digest, made, MONTH), (PLAN, [], "", made, MONTH),
+            (PLAN, [], None, made, MONTH), (PLAN, held, digest, made, MONTH), (PLAN, [], digest, mixed, MONTH),
+            (PLAN, held, digest, {**everything, "records": made["records"]}, MONTH), (PLAN, [], digest, {**made, "records": everything["records"]}, MONTH),
+            (PLAN, [], digest, made, later), (PLAN, [], digest, made, fewer), (PLAN, [], digest, old_records, MONTH)):
+        for call in (lambda **k: A.answer("overdue", plan, month, approved, "en", **k), lambda **k: A.ask("sales", plan, month, approved, "en", **k),
+                     lambda **k: reminders_module.reminders(plan, month, approved, **k)):
             with pytest.raises(PracticeError, match="PRACTICE-PLAN"):
                 call(approved_digest=given, made=company)
 
@@ -516,7 +600,7 @@ def test_questions_about_a_plan_that_is_not_the_approved_one_are_refused(approve
     chooser = Chooser("sales_month")
     for call in (lambda: A.answer("overdue", PLAN, MONTH, [], "en", approved_digest=approved),
                  lambda: A.ask("sales this month", PLAN, MONTH, [], "en", approved_digest=approved),
-                 lambda: A.ask("is business good", PLAN, MONTH, [], "en", chooser, approved_digest=approved)):
+                 lambda: A.ask("how much money do we make", PLAN, MONTH, [], "en", chooser, approved_digest=approved)):
         with pytest.raises(PracticeError) as e:
             call()
         assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
@@ -670,6 +754,8 @@ def test_a_customer_named_gets_that_customer_only():
         assert out["figure"] == {"count": len(orders)} and out["about"] == {"id": customer["id"], "name": customer["name"]["en"]}
         assert [(r["ref"], r["value"]["amount"]) for r in out["rows"]] == [(o["id"], o["total_amount"]["value"]) for o in orders]
         debt = answer("receivables", PLAN, MONTH, held, "ar", customer["id"])
+        open_ = {r["id"]: r["outstanding_amount"]["value"] for r in rows["sales_invoice"] if r["customer"] == customer["id"] and Decimal(r["outstanding_amount"]["value"])}
+        assert {r["ref"]: r["value"]["amount"] for r in debt["rows"]} == open_   # what is still open, and no paid invoice
         assert debt["about"]["name"] == customer["name"]["ar"]
         assert Decimal(debt["figure"]["amount"]) == sum((Decimal(r["outstanding_amount"]["value"]) for r in rows["sales_invoice"] if r["customer"] == customer["id"]), Decimal(0))
         owed += Decimal(debt["figure"]["amount"])

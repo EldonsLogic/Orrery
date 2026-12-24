@@ -24,3 +24,10 @@ Unknown. No AI call.
 
 ## Next step
 - WEB-062: the pages Ask and Payment reminders, after #958.
+
+## After the first review (another model, 24 December)
+- A question with a word that no list of `ask.py` has (a name, a place, a day, a condition) shows no figure: three buttons, and an AI's pick is only the first of them. Words of another time say that there is one month only.
+- What one customer owes: each row is the open amount, and paid invoices are left out. A customer the month does not have is asked for.
+- An invoice is late by the rule of the reports: the plan has a due date field and the invoice its own day.
+- A company that was worked out before is taken only when both parts belong to this plan, this month and these approvals.
+- Tests for the seven rules the review could take out unnoticed; one of them did nothing and is gone.

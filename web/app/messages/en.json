@@ -2095,6 +2095,16 @@
       "inbox": "Inbox"
     }
   },
+  "notCovered": {
+    "title": "Not covered yet",
+    "intro": "Our plan today is built for buying, storing and selling goods. Your kind of business also needs these parts, and the plan does not have them yet.",
+    "requested": "<brand>Seshna</brand> has written request <q>{id}</q> for this part. In this demo nobody works on it.",
+    "mayNotNeed": "In the plan, but your kind of business may not need: {parts}.",
+    "person": "You described your business in your own words: <q>“{words}”</q>. We have no list for it, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "personNoWords": "None of our kinds of business is yours, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "unknown": "You have not told us what kind of business you run, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "unavailable": "The list of what the plan does not cover could not be loaded. Reload this page before you decide."
+  },
   "planOrigins": {
     "title": "Where each line came from",
     "intro": "Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.",
@@ -2106,6 +2116,8 @@
     "assumed": "Assumed, please confirm",
     "held": "A person needs to add this. The plan does not show it yet.",
     "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
+    "needsVatCheck": "We do not know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",
+    "needsNoVat": "We found no VAT among the taxes of your country today, so the plan has an invoice and no VAT report. No accountant has checked this yet.",
     "missing": "Not given yet",
     "inPlan": "In the plan now: <v>{value}</v>",
     "countryUsual": "The usual setting for your country",
@@ -2117,6 +2129,7 @@
     },
     "line": {
       "q_company_name": "Company name",
+      "q_sector": "Kind of business",
       "q_country": "Country",
       "q_languages": "Languages",
       "q_currency": "Currency",
@@ -2368,6 +2381,7 @@
         }
       },
       "kind": {
+        "business": "A person has to look at what your kind of business needs",
         "compliance": "Tax or legal rule",
         "component": "Module",
         "entity": "Record",
@@ -2500,6 +2514,9 @@
       "finance": {
         "payment_entry": "Payments"
       },
+      "manufacturing": {
+        "recipes_work_orders": "Recipes and work orders"
+      },
       "purchasing": {
         "purchase_invoice": "Purchase invoices",
         "purchase_order": "Purchase orders",
@@ -2513,11 +2530,20 @@
         "stock_on_hand": "Report: stock by warehouse",
         "vat_summary": "Report: VAT summary"
       },
+      "restaurant": {
+        "kitchen": "Kitchen",
+        "menu_recipes": "Menu and recipes",
+        "tables": "Tables"
+      },
       "sales": {
         "credit_note": "Credit notes",
         "delivery_note": "Delivery notes",
         "price_list": "Price lists",
-        "quote": "Quotations"
+        "quote": "Quotations",
+        "till": "Till"
+      },
+      "services": {
+        "projects_time": "Projects and time"
       },
       "stock": {
         "ledger": "Stock movements",

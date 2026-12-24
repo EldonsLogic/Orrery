@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Alert, Button, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
 import styles from '../components/approval/Approval.module.css';
+import { NotCovered } from '../components/origins/NotCovered';
 import { TestPhone } from '../demo/TestPhone';
 import { WayOn } from '../demo/WayOn';
 import type { LiveServices } from '../lib/live';
@@ -107,7 +108,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}</>} />
+        <OwnerApprovalView view={state.view} port={port} origins={state.origins} beforePlan={state.notCovered === null ? null : <NotCovered data={state.notCovered} />} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}</>} />
       </Drawn>
     );
   }

@@ -46,6 +46,7 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merge: the practice pages branch (PR 951, 6932f57a9) with its review fixes. The line that says whose records these are is one part now (`CompanyLine.tsx`): in the demo's frame it shows once.
 - Merge: the storage branch (PR 943, d2fa6e37e). One process holds the database: the tests that act a restart close the old one first; two new tests with the container's own command (a second container stops by itself; a server that dies comes back and the judge is still signed in). Host steps: the old container stops before the new one starts, and what a judge sees meanwhile.
 - GitHub's run of 712900f4d (PR 950): 1 of 1,972 Studio tests failed, `test_the_proxy_check_fails_without_a_proxy`: Linux took a reply of 2 MB into its send buffer for a visitor who does not read. The test server has one fixed send buffer now. All other steps green.
+- Merge: the storage branch again (9bd439590). The lock on the database belongs to the process and is dropped when the same process opens and closes the file: a test walks through every route and then tries to take the file from a second process. Host steps and ADR-0141: a disk of its own, only the store opens the file.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

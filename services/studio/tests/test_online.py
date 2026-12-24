@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -1079,3 +1080,41 @@ def test_the_marks_of_the_owners_own_words_stay_out_of_the_conversation(make):
     reply = b.say(STORY)
     turns = b.conversation()["turns"]
     assert "Al Noor Trading" in reply and turns[-1]["text"] == reply and "\ufdd0" not in json.dumps(turns, ensure_ascii=False)
+
+
+SECOND = "import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN EXCLUSIVE'); print('taken')"
+
+
+def test_nothing_in_the_service_opens_the_database_file_a_second_time(make, tmp_path):
+    """The lock is the process's own: the system drops it when any code here opens and closes the file, and a second process
+    would get in. So after every route has answered, the file still cannot be taken."""
+    def second():
+        r = subprocess.run([sys.executable, "-c", SECOND, str(tmp_path / "d.sqlite")], capture_output=True, text=True)
+        return r.stdout.strip() or r.stderr.strip().splitlines()[-1]
+    app, called = make(Provider()), set()
+    b = Browser(app)
+    plain = b.call
+
+    def call(method, path, *more, **env):
+        called.add((method, path))
+        return plain(method, path, *more, **env)
+    b.call = call
+    b.sign_in()
+    b.to_plan()
+    b.next(), b.conversation()
+    assert b.call("GET", "/v1/discovery/draft").status == b.approve().status == 200
+    made = b.call("GET", "/v1/demo/practice").json
+    assert b.call("POST", "/v1/demo/practice/release", {"ids": [made["held"][0]["id"]], "planDigest": made["planDigest"]}).status == 200
+    for path in ("/healthz", "/demo/", "/v1/demo/session", "/v1/demo/records", "/v1/demo/figures", "/v1/demo/reminders"):
+        assert b.call("GET", path).status == 200, path
+    for path, body in (("/v1/demo/ask", {"text": "who owes us money", "lang": "en"}), ("/v1/discovery/try", {"kind": "sales_order", "amount": "80,000"}),
+                       ("/v1/demo/restart", {}), ("/v1/demo/sign-out", {})):
+        assert b.call("POST", path, body).status == 200, path
+    app._purged = 0
+    assert b.call("GET", "/healthz").status == 200  # it deletes old spaces too
+    source = (P.REPO / "services/studio/online.py").read_text(encoding="utf-8")
+    routes = set(re.findall(r'\("(GET|POST)", "(/v1/[a-z/-]+)"\): ', source)) | {("GET", f"/v1/demo/{p}") for p in online.online_practice.PARTS}
+    assert len(routes) >= 17 and routes <= called, routes - called
+    assert second() == "sqlite3.OperationalError: database is locked"
+    (tmp_path / "d.sqlite").read_bytes()
+    assert second() == "taken"  # this is what one such line would do

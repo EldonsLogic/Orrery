@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before all three.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before the partner's agreement, both reviews and that decision.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -40,12 +40,12 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
    The ledger takes only whole amounts, a space it knows and a reservation that is still open. A cost above its reservation
    counts in full. A full disk or any other database error means that the call is not sent.
-   For a hosted use, ADR-0139 (it comes to main with pull request #898) asks for our gateway service, a data processing
+   For a hosted use, ADR-0139 asks for our gateway service, a data processing
    agreement, approved region routes and a security review. This host runs without the first three, for made-up data only.
    The AI provider keeps what it receives for a time: it says up to 30 days, with exceptions, such as up to 2 years when its
    safety systems flag it (ADR-0139 has the source). "Start again" and "Sign out" delete nothing there.
 6. **Storage.** One SQLite file on the host's encrypted disk, which only the service's own user can read. One process holds it
-   while it runs; a second one cannot open it, so it does not start. It holds the interview answers with the owner's words, the visitor's
+   while it runs; a second one cannot open it, so it does not start. That lock belongs to the process, and the system drops it as soon as the same process opens and closes the file in any other way. So only `online_store.py` opens the file, and the disk is the container's own, no network share. It holds the interview answers with the owner's words, the visitor's
    conversation, the draft's creation time, counts and AI cost. Disk encryption and backups are host settings, UNVERIFIED
    until the host is set up. The conversation is both sides of the chat. `GET /v1/demo/conversation` serves it back to the
    space's own cookie, so it shows again after a page change or a reload. It holds the latest 100 messages, at most 40,000
@@ -131,10 +131,14 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
       and before the AI (items 6 and 7, ADR-0139). Names, places and short numbers are not, nor, in our storage, the
       registration and VAT numbers given as answers.
     - *Where it goes, and for how long:* to our host in Frankfurt, until 30 days after the last visit, and 7 more days in
-      backups; and to an AI provider abroad, for up to 30 days, in some cases up to 2 years (item 5). "Start again" and
+      backups; and to an AI provider abroad, for up to 30 days, longer in some cases,
+      such as up to 2 years when its safety systems flag it (item 5). "Start again" and
       "Sign out" delete it on our host at once, not in the backups and not at the provider.
+    - *The visitor's address* is personal data too: the store keeps only a keyed digest of it (item 8). What the host
+      platform logs is UNVERIFIED.
     - *Notice:* it comes before the passcode on the sign-in page, so before the first word. It says in Arabic and English what
       is kept, where and for how long, how to delete it, what the AI provider may keep, and whom to write to: hello@seshna.com.
+      Not built yet: it comes with pull request #946 and the service.
     - *Ground (proposed; a founder must decide it before the host goes online):* the judge reads the notice and chooses to go on.
     - *Law:* which law applies, and whether this ground and the copy at the provider are allowed under it, is UNVERIFIED; no
       counsel has answered. What the repo has: [the PDPL of Saudi Arabia and of the UAE](../compliance/data-protection-and-residency.md),

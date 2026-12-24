@@ -28,6 +28,11 @@ def test_the_container_starts_the_worker_that_limits_slow_visitors():
     assert "--worker-class services.studio.worker.Worker " in COMMAND and "--keep-alive 0 " in COMMAND
 
 
+def test_the_process_that_answers_opens_the_database_itself():
+    """With --preload the main process would open it, and the lock on the file would not be the worker's."""
+    assert "--workers 1 " in COMMAND and "--preload" not in COMMAND
+
+
 def test_the_health_check_the_pages_and_signing_in_always_have_threads():
     assert THREADS >= pace.ALL_AT_ONCE + pace.MESSAGES_AT_ONCE + 12
 

@@ -47,7 +47,8 @@ from owner_approval.errors import OwnerApprovalError  # noqa: E402
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
-from .origins import origins  # noqa: E402
+from . import sector  # noqa: E402
+from .origins import origins, vat_open  # noqa: E402
 from .review import owner_view  # noqa: E402
 from .talk import Talk, again, not_registered, propose_not_registered, split_own  # noqa: E402
 
@@ -97,6 +98,7 @@ class DiscoveryRuntime:
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # draft content digest -> Approvals
         self._vat_asked: dict = {}  # interview session id -> the question asked last to settle a VAT conflict
+        self.requests = sector.Requests()  # the parts that the plans of this host do not cover
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
@@ -133,7 +135,7 @@ class DiscoveryRuntime:
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
-            took = self._took_registered(session)
+            took, business = self._took_registered(session), sector.confirmed(session)
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
                 fresh = self.talk and not session.answers
                 parts.append(words["tell" if fresh else "resume"])
@@ -147,6 +149,9 @@ class DiscoveryRuntime:
                 self.interviewer.confirm(session, "q_vat_registered")
                 self.interviewer.advance(session)
                 parts.append(words["vat_no"])
+            elif not (self.talk and self.talk.open(session)) and (
+                    own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
+                parts += own
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
             elif session.state != "complete":
@@ -155,6 +160,8 @@ class DiscoveryRuntime:
                     parts.append(words[again(self.interviewer.catalog.get(asked))])
             if self._took_registered(session) and not took:
                 parts.append(words["vat_assumed"].format(reply=words["unregistered_reply"]))
+            if sector.confirmed(session) not in (None, business) and (line := sector.fit(session, words)):
+                parts.append(line)
             self._sessions[key] = (session, ctx.thread_id)
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
@@ -178,6 +185,8 @@ class DiscoveryRuntime:
                     if held:
                         questions = [self.interviewer.catalog.get(q).text[lang] for q in held]
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
+                    if blueprint and vat_open(session, blueprint):
+                        parts.append(words["vat_open"])
                     noted = self.talk.noted(session) if self.talk else []
                     if noted:
                         parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
@@ -210,8 +219,13 @@ class DiscoveryRuntime:
             question = self._question_for(str(exc), session)
             return None, question, str(exc) if question else "", ()
         said = {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]}
+        vat = session.answers.get("q_vat_registered")
+        if vat and vat["status"] == "confirmed":  # its No also names the invoice; a usual setting does not
+            said["q_vat_registered"] = vat["values"]["vat_registered"]
         result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
         blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said
+        if said.get(sector.SECTOR) == sector.OTHER:  # in the plan, but only a person can say what such a business needs
+            held = (sector.SECTOR, *held)
         text = json.dumps(blueprint, ensure_ascii=False)
         # The company name is the only free text in the draft: no engine name (ADR-0016), and it must encode (no lone
         # surrogate), or the draft could never be sent.
@@ -238,6 +252,7 @@ class DiscoveryRuntime:
             if not blueprint:
                 return {"status": "incomplete"}
             return {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
+                    "notCovered": sector.not_covered(blueprint, session, self.requests, p),
                     "origins": origins(self.interviewer.catalog, session, blueprint, held)}
 
     def _deciding(self) -> bool:
@@ -260,7 +275,7 @@ class DiscoveryRuntime:
         draft = self.draft(p)
         if draft["status"] != "draft":
             return draft
-        beside = {"status": "review", "origins": draft["origins"], "canCorrect": draft["canCorrect"]}
+        beside = {"status": "review", **{k: draft[k] for k in ("origins", "canCorrect", "notCovered")}}
         if not self._deciding():
             return {**beside, "view": owner_view(draft["blueprint"], p)}
         with self._deciding_lock:

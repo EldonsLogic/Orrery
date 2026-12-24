@@ -88,6 +88,40 @@ def _size_band(bp: dict, v: str) -> None:
     bp["company"]["sizeBand"] = v
 
 
+def _sector(bp: dict, v: str) -> None:
+    """The plan stays the one template we have; `gap_analysis` reads here which parts it does not cover for this business."""
+    bp["company"]["industry"] = v
+
+
+# The names of a document that is not for a company registered for VAT, in both languages.
+_PLAIN_INVOICE = {"Tax invoice": "Invoice", "Tax invoices": "Invoices", "Tax invoice flow": "Invoice flow",
+                  "Reduces a previously issued tax invoice.": "Reduces a previously issued invoice.",
+                  "فاتورة ضريبية": "فاتورة", "الفواتير الضريبية": "الفواتير", "الفاتورة الضريبية": "الفاتورة",
+                  "مسار الفاتورة الضريبية": "مسار الفاتورة"}
+
+
+def _renamed(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _renamed(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_renamed(v) for v in node]
+    return _PLAIN_INVOICE.get(node, node) if isinstance(node, str) else node
+
+
+def _not_registered(bp: dict) -> None:
+    """An owner who said that the company is not registered for VAT: the document is an invoice, and there is no VAT report. The
+    fields, the tax rules and the functions that compute them stay: they are not decided here."""
+    bp["i18n"]["glossary"] = [t for t in bp["i18n"]["glossary"] if t["term"] != "tax_invoice"]
+    for part in ("entities", "workflows", "i18n"):
+        bp[part] = _renamed(bp[part])
+    bp["reports"] = [r for r in bp["reports"] if r["id"] != "vat_summary"]
+    bp["components"] = [c for c in bp["components"] if c["id"] != "reports.vat_summary"]
+    for role in bp["roles"]:
+        home = role.get("homeView", {})
+        if "reports" in home:
+            home["reports"] = [r for r in home["reports"] if r != "vat_summary"]
+
+
 def _hijri(bp: dict, v: bool) -> None:
     bp["compliance"]["hijriDisplay"]["enabled"] = v
 
@@ -130,6 +164,7 @@ def _drop_finance(bp: dict) -> None:
 
 
 SET: dict[str, Callable] = {
+    "q_sector": _sector,
     "q_size_band": _size_band,
     "q_sales_order_threshold": _limit("large_sales_order_approval", "sales_order_flow", "total_amount"),
     "q_discount_threshold": _limit("discount_approval", "sales_order_flow", "discount_percent"),
@@ -150,6 +185,7 @@ DROP: dict[str, Callable] = {
     "q_stock_transfers": _drop_entity("stock_transfer"),
     "q_credit_limits": _drop_field("customer", "credit_limit"),
     "q_reorder_levels": _drop_field("item", "reorder_level"),
+    "q_vat_registered": _not_registered,  # only the owner's own No: "not sure" keeps the tax invoice for a person to check
 }
 # The only answer that matches the template; any other one needs a person.
 KEEP: dict[str, Any] = {"q_credit_notes": True, "q_delivery_notes": True, "q_purchase_orders": True,

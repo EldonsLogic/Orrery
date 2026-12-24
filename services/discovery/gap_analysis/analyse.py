@@ -306,12 +306,14 @@ def _evidence(pointer: str, item: dict, match: dict | None) -> list[dict]:
     return ev
 
 
-def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
+def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: Any = ()) -> dict:
     """Compare a Blueprint draft with the library.
 
     `library` is a `registry.Registry` or a list of raw manifest dicts (admitted through the registry; anything
     that fails admission provides nothing and is counted in `summary.library_entries_rejected`).
     `environment` is "sandbox" or "production" (any other value makes every component ineligible).
+    `needs` ({"ref": component id, "labels"}) are parts this kind of business needs beside what the Blueprint holds
+    (WEB-062, `sector_needs.json`). Each is a component requirement like a binding: missing, it becomes a component request.
     Returns a JSON-safe dict; same input, same output, byte for byte.
     """
     bp = blueprint if isinstance(blueprint, dict) else {}
@@ -348,6 +350,10 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
         cands = lib.component_candidates(cid)
         add("component", cid, f"/components/{_index(bp, 'components', cid)}", b, cands, [("component", cid)],
             _reason("component_unknown", component=cid))
+    for need in needs:
+        if need["ref"] not in ctx.bindings:
+            add("component", need["ref"], "/company/industry", need, lib.component_candidates(need["ref"]),
+                [("component", need["ref"])], _reason("component_unknown", component=need["ref"]))
     # 3. entities, workflows, reports: an artifact of the same type and id must be provided
     for coll, atype in (("entities", "entity"), ("workflows", "workflow"), ("reports", "report")):
         seen = set()

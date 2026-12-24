@@ -124,7 +124,7 @@ def test_interview_to_blueprint_draft(host, locale):
     first = say(host, "hello", locale=locale)
     assert "1/" in first  # the greeting is never taken as an answer
     replies = [first, say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale),
-               say(host, "Saudi Arabia", locale=locale)]
+               say(host, "wholesale", locale=locale), say(host, "Saudi Arabia", locale=locale)]
     for i in range(150):
         if draft(host)[1]["status"] == "draft":
             break
@@ -155,6 +155,7 @@ def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, 
 
     reply("hello")
     reply(name)
+    reply("wholesale")
     last = reply(country)
     for _ in range(150):
         if "cannot be used" in last or "is ready" in last:
@@ -170,6 +171,7 @@ def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, 
 def test_an_over_long_name_names_the_limit_in_arabic_too(host):
     say(host, "مرحبا", locale="ar")
     say(host, "س" * 150, locale="ar")
+    say(host, "جملة", locale="ar")
     last = say(host, "Saudi Arabia", locale="ar")
     for _ in range(150):
         if "لا يمكن استخدام" in last:
@@ -198,6 +200,7 @@ def review(srv, token=TOKEN):
 def finish(srv, country="Saudi Arabia", locale="en"):
     say(srv, "hello", locale=locale)
     say(srv, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
+    say(srv, "جملة" if locale == "ar" else "wholesale", locale=locale)
     say(srv, country, locale=locale)
     for _ in range(150):
         if draft(srv)[1]["status"] == "draft":

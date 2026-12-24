@@ -36,7 +36,16 @@
     "flagged": "Part of that message reads like an instruction to me, so I've flagged it. Only you can approve the plan, on the approval page.",
     "ai_down": "I can't read longer messages right now, so let's go one question at a time.",
     "usual_reply": "usual settings",
-    "usual_offer": "To keep the usual setting for everything left, reply \"{reply}\"."
+    "usual_offer": "To keep the usual setting for everything left, reply \"{reply}\".",
+    "sector_words": "Tell me in your own words what your business does. One sentence is enough.",
+    "sector_fit": "Our plan today is built for buying, storing and selling goods. I'll use those parts for {business} and list what is missing.",
+    "sector_retail": "your shop",
+    "sector_restaurant": "your restaurant or café",
+    "sector_services": "your services business",
+    "sector_manufacturing": "your factory",
+    "sector_other": "I've noted what your business does in your own words: “{words}”. Our plan today is built for buying, storing and selling goods. I'll use those parts, and a person will look at what else you need.",
+    "sector_other_no_words": "I've noted that none of these is your business. Our plan today is built for buying, storing and selling goods. I'll use those parts, and a person will ask you what else you need.",
+    "vat_open": "I don't know yet whether you are registered for VAT. The plan keeps the tax invoice and the VAT report until a person has checked this with you."
   },
   "ar": {
     "resume": "لنجهّز نظام شركتك. أجب عن سؤال واحد في كل مرة، أو اكتب «لا أعرف» لاعتماد الإعداد المعتاد.",
@@ -75,6 +84,15 @@
     "flagged": "جزء من هذه الرسالة يبدو كأنه تعليمات موجّهة إليّ، فوضعت عليه علامة. أنت وحدك من يعتمد الخطة، في صفحة الاعتماد.",
     "ai_down": "لا أستطيع قراءة الرسائل الطويلة الآن، لذا لنتابع سؤالًا بعد سؤال.",
     "usual_reply": "الإعدادات المعتادة",
-    "usual_offer": "لاعتماد الإعداد المعتاد لكل ما تبقى، اكتب «{reply}»."
+    "usual_offer": "لاعتماد الإعداد المعتاد لكل ما تبقى، اكتب «{reply}».",
+    "sector_words": "أخبرني بكلماتك بما تعمله شركتك. جملة واحدة تكفي.",
+    "sector_fit": "خطتنا اليوم مُعدّة لشراء البضائع وتخزينها وبيعها. سأستخدم هذه الأجزاء ل{business} وأعرض لك قائمة بما ينقص.",
+    "sector_retail": "محلك",
+    "sector_restaurant": "مطعمك أو مقهاك",
+    "sector_services": "شركتك الخدمية",
+    "sector_manufacturing": "مصنعك",
+    "sector_other": "سجّلت ما تعمله شركتك بكلماتك: «{words}». خطتنا اليوم مُعدّة لشراء البضائع وتخزينها وبيعها. سأستخدم هذه الأجزاء، وسينظر أحد أعضاء الفريق فيما تحتاج إليه غير ذلك.",
+    "sector_other_no_words": "سجّلت أن نشاط شركتك ليس بين هذه الخيارات. خطتنا اليوم مُعدّة لشراء البضائع وتخزينها وبيعها. سأستخدم هذه الأجزاء، وسيسألك أحد أعضاء الفريق عمّا تحتاج إليه غير ذلك.",
+    "vat_open": "لا أعرف بعد هل شركتك مسجلة في ضريبة القيمة المضافة. تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة إلى أن يتأكد أحد أعضاء الفريق من ذلك معك."
   }
 }

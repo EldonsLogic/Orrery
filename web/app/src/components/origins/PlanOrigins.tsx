@@ -40,12 +40,12 @@ export function PlanOrigins({ origins, deciding = false }: { origins: Origins | 
                     {status === 'held' || !value(r) ? null : <span className={styles.value}>{value(r)}</span>}
                   </div>
                   <div className={styles.source}>
-                    {status === 'said' || status === 'held' ? <p>{words(r)}</p> : null}
+                    {status === 'said' || (status === 'held' && r.needs !== 'vat_check') ? <p>{words(r)}</p> : null}
                     {status === 'assumed' ? <Badge tone="warning" icon={<Icon name="warning" />}>{t('assumed')}</Badge> : null}
                     {status === 'missing' ? <p className={styles.muted}>{t('missing')}</p> : null}
                     {status === 'held' ? (
                       <p className={styles.muted}>
-                        {r.needs === 'vat' ? t('needsVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
+                        {r.needs === 'vat' ? t('needsVat') : r.needs === 'vat_check' ? t('needsVatCheck') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
                       </p>
                     ) : null}
                   </div>

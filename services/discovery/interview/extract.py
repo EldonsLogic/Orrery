@@ -120,8 +120,14 @@ def numbers(text: str) -> list:
     return out
 
 
-# Everyday names of a country, beside the full label and the code of the question list.
-_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات")}
+# Everyday names of a country or a kind of business, beside the full label and the code of the question list.
+_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات"),
+         "trading_distribution": ("trading", "wholesale", "wholesaler", "import", "importer", "distribution", "distributor", "تجارة", "تجارية",
+                                  "جملة", "استيراد", "توزيع", "موزع", "مستورد"),
+         "retail": ("retailer", "store", "محل", "متجر", "تجزئة"),
+         "restaurant": ("cafe", "café", "coffee shop", "مطعم", "مقهى", "كافيه"), "services": ("service", "agency", "خدمات", "وكالة"),
+         "manufacturing": ("manufacturer", "تصنيع"),
+         "other": ("something else", "none of these", "none of them", "غير ذلك", "شيء آخر", "نشاط آخر")}
 
 
 @lru_cache(maxsize=256)
@@ -161,8 +167,37 @@ def _says(text: str, name: str) -> bool:
     return any(parts) or not parts and bool(_name_in(name).search(_norm(text)))
 
 
+# "We run a restaurant in Doha" names the business. "We sell to restaurants", "a barber shop" and "we closed our shop" only
+# mention one: beside the name, code takes these words and a place behind it, and nothing else.
+_BUSINESS_WORDS = set("we i it its is are am were im this our my the a an one and or company business firm owner run own have operate"
+                      " manage do in small family hi hello yes well ok"
+                      " نحن احنا انا عندنا عندي لدينا لدي ندير نملك نمتلك نشغل شركه شركتنا مؤسسه مشروع مشروعنا نشاط نشاطنا هي هو عباره عن"
+                      " نعمل نشتغل في او و صغير صغيره عائلي".split())
+_PLACE = {"in", "at", "with", "based", "near", "called", "في", "مع", "اسمه", "اسمها"}
+
+
+def _business(q: Question, text: str) -> Optional[str]:
+    n = _norm(text).replace("\u0629", "\u0647")  # the two are typed interchangeably at the end of a word
+    names = {x.replace("\u0629", "\u0647"): v for v, _ in q.options for x in _option_names(q, v)}
+    if asks(text) or n not in names and (_NOT.search(n) or re.search(r"\b(?:we|i|it) (?:were|was)\b", n)):
+        return None
+    named = set()
+    for x in sorted(names, key=len, reverse=True):  # "coffee shop" before "shop"
+        found = re.sub(rf"(?:^| )\u0648?(?:\u0627\u0644)?{re.escape(x)}[s\u0627]?(?= |$)", " *", n)
+        named |= {names[x]} if found != n else set()
+        n = found
+    before, _, after = n.rpartition("*")
+    rest = after.split()
+    while rest and rest[0] in _BUSINESS_WORDS - _PLACE:
+        rest.pop(0)
+    plain = all(t in _BUSINESS_WORDS or t == "*" or t.isdigit() for t in before.split())
+    return named.pop() if len(named) == 1 and plain and (not rest or rest[0] in _PLACE or rest[0].startswith("بال")) else None
+
+
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
+    if q.id == "q_sector":
+        return {q.id: v} if (v := _business(q, text)) else None
     n = _norm(text)
     toks = n.split()
     if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:

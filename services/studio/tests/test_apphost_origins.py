@@ -197,7 +197,7 @@ def test_a_name_and_a_country_asked_again_show_the_answer_that_was_taken(host): 
     for text in ("hello", "Al Noor", "yes", *["we are based in Cairo"] * 4, "Egypt"):
         say(host, text)
     session(host).answers["q_company_name"].update(values={"name_en": long, "name_ar": long}, quote=long)
-    assert "1/34" in say(host, "usual settings")
+    assert "1/35" in say(host, "usual settings")
     say(host, "Al Noor Foods")
     say(host, "yes")
     got = rows(host)
@@ -355,4 +355,5 @@ def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
     _, lines = built({**own, **said_vat}, held=tuple(said_vat))
     for qid in said_vat:
         assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words", "needs": "vat"}
-    assert not any("needs" in r for q, r in lines.items() if q not in said_vat)
+    assert lines["q_vat_registered"]["needs"] == "vat_check"  # nobody answered it: a person checks
+    assert not any("needs" in r for q, r in lines.items() if q not in (*said_vat, "q_vat_registered"))

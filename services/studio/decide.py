@@ -31,6 +31,7 @@ from quote import default_price_book, generate_quote  # noqa: E402
 from registry import Registry  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
+from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
 AUTHOR = "agt_demo_interview"  # the interview records the draft; an agent author can never pass a gate
@@ -135,7 +136,7 @@ class Approvals:
         now = clock()
         self.blueprint = blueprint
         self.blueprint_id = blueprint["meta"]["id"]
-        gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox")
+        gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", needs(blueprint))
         quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
         late = _Late()
         self.machine = BuildStateMachine(

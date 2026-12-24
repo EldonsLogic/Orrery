@@ -51,6 +51,7 @@ def test_english_happy_path_to_ready_draft(catalog):
     s = iv.start("s1", "en")
     assert iv.prompt(s).qid == "q_company_name" and "legal name" in iv.prompt(s).text
     iv.answer(s, NAME_TEXT)
+    iv.answer(s, "wholesale")
     iv.answer(s, "Saudi Arabia")
     iv.answer(s, "I don't know")   # languages: default used
     assert "q_languages" in s.answers and s.answers["q_languages"]["status"] == "default"
@@ -125,6 +126,8 @@ def test_arabic_input_and_arabic_prompts(catalog):
     s = iv.start("ar1", "ar")
     assert iv.prompt(s).language == "ar" and "الاسم" in iv.prompt(s).text
     iv.answer(s, "شركة النور للتجارة / Al Noor Trading Co.")
+    assert iv.prompt(s).qid == "q_sector"
+    iv.answer(s, "جملة")
     assert iv.prompt(s).qid == "q_country"
     iv.answer(s, "المملكة العربية السعودية")
     assert s.answers["q_country"]["values"] == {"country": "sa"}
@@ -359,6 +362,7 @@ def test_resume_from_json_continues_identically(catalog):
     iv = Interviewer(catalog, name_port())
     s = iv.start("rs", "ar")
     iv.answer(s, NAME_TEXT)
+    iv.answer(s, "جملة")
     iv.answer(s, "الإمارات العربية المتحدة")
     store = InMemoryStore()
     store.save(s)

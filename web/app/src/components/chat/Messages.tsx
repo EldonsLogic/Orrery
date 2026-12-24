@@ -72,8 +72,9 @@ export function MessageList({ messages }: { messages: ReadonlyArray<ChatMessage>
         <li key={m.id} className={styles.row} data-role={m.role}>
           {m.role === 'assistant' ? (
             <SeshnaTurn>
-              <p className={styles.text} dir="auto">
-                <bdi lang={textLang(m.text)}>{m.text}</bdi>
+              {/* No <bdi> here: dir="auto" skips it, and an Arabic reply would be laid out left to right. */}
+              <p className={styles.text} dir="auto" lang={textLang(m.text)}>
+                {m.text}
                 {m.streaming ? <span className={styles.caret} aria-hidden="true" /> : null}
               </p>
               {m.sources?.length && !m.streaming ? <Sources sources={m.sources} /> : null}
@@ -109,7 +110,7 @@ function Sources({ sources }: { sources: ReadonlyArray<SourceRef> }) {
           const entity = fixtureData.entities.find((e) => e.id === s.entity);
           return (
             <li key={`${s.entity}/${s.id}`}>
-              <Link href={sourceHref(s)} className={styles.sourceChip} aria-label={t('open', { record: s.id })}>
+              <Link href={sourceHref(s)} className={styles.sourceChip}>
                 <Icon name="file" />
                 {entity ? <span className={styles.sourceKind}>{pick(entity.labels, locale, entity.id)}</span> : null}
                 <bdi dir="ltr" className={styles.sourceId}>

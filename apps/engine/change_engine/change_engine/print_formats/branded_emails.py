@@ -30,6 +30,7 @@ from change_engine.i18n.email_copy import check_catalogue, load_catalogue
 
 from .brand_tokens import resolve_document_branding
 from .document_labels import require_review_exempt_env
+from .document_reconciliation import CURRENCY_PLACES
 from .document_tokens import document_tokens
 
 TEMPLATE_ID = "etp_invoice_notice"  # the send contract's templateId pattern needs the 'etp_' prefix
@@ -42,6 +43,9 @@ Slot = tuple[int, "re.Pattern[str] | None"]
 NAME: Slot = (140, None)
 NUMBER: Slot = (64, None)
 DATE: Slot = (10, re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII))
+# The amount is shown as the sender gives it, never computed or reformatted. A fraction is refused
+# unless it has the places of its currency (``CURRENCY_PLACES``, the documents' ISO 4217 table):
+# '1150.0' and '1,150.000' are not SAR amounts. No fraction at all is accepted.
 AMOUNT: Slot = (32, re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?", re.ASCII))
 CURRENCY: Slot = (3, re.compile(r"[A-Z]{3}", re.ASCII))
 SLOTS: dict[str, Slot] = {
@@ -102,6 +106,20 @@ $l_closing
 $brand_name
 """
 _NAMES = frozenset(("brand_name", "customer_name"))  # direction from the text itself; others LTR
+_LOGO = ('<img src="$v" alt="" style="display:block;max-height:48px;max-width:200px;'
+         'margin-bottom:8px"/>')
+_SUBJECT = "subject"  # the one copy key whose placeholder is not ``$l_subject``
+_COPY_PREFIX = "l_"  # a copy key's placeholder in the markup: ``$l_<key>``
+
+
+def _reserved_names() -> frozenset[str]:
+    """Every name the template fills itself, read from the template strings each time it is asked
+    (so a placeholder added to a template is covered at once, with no list to keep): their
+    placeholders, the copy keys behind the ``$l_<key>`` ones, and ``subject``. The ``l_`` prefix is
+    refused as a whole by ``Layout``, because every copy key becomes ``l_<key>``."""
+    found = set().union(*(Template(text).get_identifiers() for text in (_HTML, _TEXT, _LOGO)))
+    keys = {name.removeprefix(_COPY_PREFIX) for name in found if name.startswith(_COPY_PREFIX)}
+    return frozenset(found | keys | {_SUBJECT})
 
 
 class EmailTemplateError(ValueError):
@@ -111,7 +129,9 @@ class EmailTemplateError(ValueError):
 @dataclass(frozen=True)
 class Layout:
     """What differs between templates. A row's copy key is its slot name; ``amount`` shows with
-    its currency. ``dates`` are real dates, the second never before the first."""
+    its currency. ``dates`` are real dates in the order of their slots in ``slots``, the second
+    never before the first. A slot may not be named like anything the template uses itself, or
+    like one of its own notes."""
 
     template_id: str  # the send contract's templateId pattern needs the 'etp_' prefix
     version: int
@@ -125,10 +145,16 @@ class Layout:
         """Refuses a layout that would silently skip a check or hide a value."""
         names = set(self.slots)
         date_slots = {name for name, slot in self.slots.items() if slot == DATE}
-        if set(self.rows) != names - {"customer_name", "currency"}:
+        taken = sorted(name for name in names if name in _reserved_names()
+                       or name in self.notes or name.startswith(_COPY_PREFIX))
+        if taken:
+            fault = f"slot name {taken} is used by the template itself"
+        elif set(self.rows) != names - {"customer_name", "currency"}:
             fault = "every slot but customer_name and currency must be a row, and no other"
         elif len(self.dates) not in (1, 2) or set(self.dates) != date_slots:
             fault = "dates must list every date slot, one or two of them"
+        elif self.dates != tuple(name for name, slot in self.slots.items() if slot == DATE):
+            fault = "dates must follow the order of the date slots in slots"
         elif ("amount" in names) != ("currency" in names):
             fault = "amount and currency go together"
         elif self.positive_amount and "amount" not in names:
@@ -150,7 +176,7 @@ class Layout:
 
 
 def _source(layout: Layout, lang: str, direction: str, copy: dict[str, str]) -> dict[str, str]:
-    words = {key if key == "subject" else f"l_{key}": text for key, text in copy.items()}
+    words = {key if key == _SUBJECT else _COPY_PREFIX + key: text for key, text in copy.items()}
     fixed = {"lang": lang, "dir": direction, "align": "right" if direction == "rtl" else "left"}
     # Right-to-left text part: each value in FSI ... PDI, so 2026-0042 is not shown as 0042-2026.
     fsi, pdi = (_FSI, _PDI) if direction == "rtl" else ("", "")
@@ -175,8 +201,7 @@ def _source(layout: Layout, lang: str, direction: str, copy: dict[str, str]) -> 
 
     return {"subject": words["subject"], "html": fill(markup, in_html),
             "text": fill(plain, in_text),
-            "logo": '<img src="$v" alt="" style="display:block;max-height:48px;max-width:200px;'
-                    'margin-bottom:8px"/>'}
+            "logo": _LOGO}
 
 
 _INVOICE_NOTICE = Layout(TEMPLATE_ID, TEMPLATE_VERSION, SLOTS,
@@ -306,7 +331,22 @@ def _check_slots(params: Mapping[str, Any], layout: Layout) -> dict[str, str]:
     # A look at the digits given, not a calculation: '0.00' is refused where nothing is not news.
     if layout.positive_amount and not values["amount"].strip("0.,"):
         raise EmailTemplateError("amount must be more than zero")
+    if "amount" in layout.slots:  # ``Layout`` makes amount and currency go together
+        _check_places(values["amount"], values["currency"])
     return values
+
+
+def _check_places(amount: str, currency: str) -> None:
+    """A look at the digits given, not a calculation: a fraction needs its currency's places. The
+    errors name the rule, never the amount or the currency given."""
+    places = CURRENCY_PLACES.get(currency)
+    if places is None:
+        raise EmailTemplateError("currency is not one this email supports "
+                                 f"({', '.join(sorted(CURRENCY_PLACES))})")
+    fraction = amount.partition(".")[2]
+    if fraction and len(fraction) != places:
+        raise EmailTemplateError("amount must have " + (f"exactly {places} decimal places"
+                                 if places else "no decimal places") + " for its currency")
 
 
 def _esc(value: str) -> str:

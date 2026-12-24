@@ -28,8 +28,9 @@ precision (more decimal places than the currency allows, trailing zeroes
 included: `IMP-PRECISION`). The unit rate is derived from the stated line value
 at the engine's rate precision when posting is built, so totals reconcile
 exactly. Stock comparison sums the stated line values exactly, with no rounding
-(Q-551); a unit rate is only derived from them, half up (ADR-0033). A helper
-(`derived_rate`) exists, but no code calls it yet; it refuses a rate whose booked
+(Q-551); a unit rate is only derived from them, half up (ADR-0033). A check
+(`derived_rate`) runs on every stock row at preview and again at apply, at nine
+price decimals (UNVERIFIED until the bench run); it refuses a rate whose booked
 value (quantity times rate, half up at currency precision) does not give the
 stated line value back (`IMP-PRECISION`). The market
 accountant confirms this rule before live use, and the engine's own rounding

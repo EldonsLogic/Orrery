@@ -12,8 +12,9 @@ import time
 
 from . import rows
 from .constants import (
-    CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS,
-    OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
+    CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, FILE_AT_PATH_REASONS, LOCK_SUFFIX,
+    MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING,
+    STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
 )
 from .errors import SpoolNotServing
 
@@ -139,8 +140,25 @@ class WriteStops:
 
     def _write_marker(self, suffix: str, reason: str) -> None:
         """Created exclusively, file and directory fsynced, reason and time only (section 1). An OSError means it may
-        not be durable: it pages once, never escapes, and the marker is retried."""
+        not be durable: it pages once, never escapes, and the marker is retried.
+
+        A marker for what the check of every write found at the path (`FILE_AT_PATH_REASONS`) is written only while the
+        lock file at the path is the one this writer holds (round-1 review, trap (i)): with the lock file moved away
+        with the database, another writer may own the file at the path now, and the marker would stop it at its next
+        start. Then it is withheld, never retried, and `marker_withheld` pages once."""
         ledger = self._ledger
+        if reason in FILE_AT_PATH_REASONS:
+            try:
+                ours = self._lock_file_is_ours()
+            except OSError as exc:  # not to be looked at: kept as unwritten, retried, the lock looked at again then
+                self._marker_unwritten(suffix, reason, exc)
+                return
+            if not ours:
+                with ledger.mutex:
+                    ledger.unwritten_markers.pop(suffix, None)
+                self._page("marker_withheld", f"{self.stream}: {suffix[1:]}: {reason}: the lock file at the path is "
+                                              "not the one this writer holds")
+                return
         try:
             try:
                 fd = os.open(self.path + suffix, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -154,16 +172,32 @@ class WriteStops:
                     os.close(fd)
             self._sync_directory()
         except OSError as exc:
-            self._marker_tried_at = _monotonic()  # before the flusher can see the marker, or it would not wait 5 s
-            with ledger.mutex:
-                first = suffix not in ledger.unwritten_markers
-                ledger.unwritten_markers[suffix] = reason
-            if first:
-                kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else suffix[1:]  # failed, corrupt
-                self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
+            self._marker_unwritten(suffix, reason, exc)
             return
         with ledger.mutex:
             ledger.unwritten_markers.pop(suffix, None)
+
+    def _marker_unwritten(self, suffix: str, reason: str, exc: OSError) -> None:
+        ledger = self._ledger
+        self._marker_tried_at = _monotonic()  # before the flusher can see the marker, or it would not wait 5 s
+        with ledger.mutex:
+            first = suffix not in ledger.unwritten_markers
+            ledger.unwritten_markers[suffix] = reason
+        if first:
+            kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else suffix[1:]  # failed, corrupt
+            self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
+
+    def _lock_file_is_ours(self) -> bool:
+        """The lock file at the path is the one `_lock_fd` holds: same device and inode. False if this writer holds no
+        lock, or if nothing or something else is at the path; an OSError if it cannot be looked at."""
+        if self._lock_fd is None:
+            return False
+        held = os.fstat(self._lock_fd)
+        try:
+            found = os.lstat(self.path + LOCK_SUFFIX)
+        except FileNotFoundError:
+            return False
+        return (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino)
 
     def _marker_wait(self) -> float:
         """For the flusher, in a file that has stopped and while flushes fail: 5 s after the last attempt, also if that

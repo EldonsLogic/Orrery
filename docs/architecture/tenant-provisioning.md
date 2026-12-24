@@ -157,7 +157,7 @@ Every step transition writes an internal audit record in the control-plane regio
 ## 9. Decisions needed
 1. **D-1** *(Resolved by `c51ebc8`, `#147`)* Provisioning code lives in `services/provisioning/` (`partner` lane in `scripts/lanes.json`), with control-plane DB schema coordination against Eldon's `services/control-plane/`.
 2. **D-2** Whether a sandbox (simulation) site is provisioned by the same workflow with `siteClass: sandbox`, and whether it is deleted after go-live.
-3. **D-3** Who may press resume and cancel on a blocked workflow while only two founders exist.
+3. **D-3** *(Resolved by Q-832, option A, both founders, 2026-12-19; the rule is in ADR-0040 item 22)* Who may press resume and cancel on a blocked workflow while only two founders exist.
 
 Secret metadata may be `reserved` (no value yet), `active`, or `pending_destruction`. Only the owning active workflow can finish its reservation. Read/use adoption is limited to active secrets of that same active workflow; pending destruction always blocks. Store operations and cancellation serialize on the workflow fence.
 

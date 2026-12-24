@@ -2,10 +2,10 @@
 
 Called once per apply, inside the caller's transaction, after the masters. The engine computes every
 ledger, stock and payment-ledger row; this module only fills documents with the approved figures and
-reads the ledger back. Engine documents are submitted with `_submit()`, the method the engine's own
-background submission runs, so entries over 100 lines post in the foreground of this one transaction
-instead of being queued (journal_entry.py:191-195, stock_reconciliation.py:1326-1338,
-submission_queue.py:100). The opening invoice tool is never used: from 50 rows it queues and commits.
+reads the ledger back. Engine documents are submitted with `_submit()`, frappe's own submit
+(document.py:1253-1255): the journal entry and stock reconciliation override `submit()` to queue above
+100 lines (journal_entry.py:191-195, stock_reconciliation.py:1326-1338; the job calls `submit()`,
+submission_queue.py:95), so here they post in the foreground of this one transaction. The opening invoice tool is never used: from 50 rows it queues and commits.
 """
 from __future__ import annotations
 
@@ -99,7 +99,13 @@ def post_opening(backend, plan, pending):
     stock = pending.get("Stock", [])
     if stock:
         items = []
+        # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
+        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3).
+        # A finer quantity would post a different value and fail the compare with no row named: refused first.
+        qty_places = f.new_doc("Stock Reconciliation Item").precision("qty")
         for index, row in stock:
+            if qty_places is None or -_dec(row["qty"]).normalize().as_tuple().exponent > qty_places:
+                raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
             warehouse = docname(row["warehouse"], "Warehouse")
             # The engine books stock on the warehouse's account, not on the row: they must be the same account.
             booked = backend._engine_call({"list": "Stock", "rows": [index]}, lambda: _warehouse_account(f, warehouse))
@@ -120,7 +126,7 @@ def post_opening(backend, plan, pending):
         submit({"list": "TrialBalance"}, {"doctype": "Journal Entry", "voucher_type": "Opening Entry",
                                           "is_opening": "Yes", "company": company,
                                           "posting_date": plan["posting_date"], "accounts": lines})
-    _check_posted(backend, tb_rows, docname, temporary, vouchers)
+    _check_posted(backend, company, tb_rows, docname, temporary, vouchers)
     return vouchers
 
 
@@ -151,16 +157,23 @@ def _warehouse_account(f, warehouse):
     return None
 
 
-def _check_posted(backend, tb_rows, docname, temporary, vouchers):
-    """Before the commit: ledger per account equals the approved trial balance; nothing waits for a job."""
+def _check_posted(backend, company, tb_rows, docname, temporary, vouchers):
+    """Before the commit: ledger per account equals the approved trial balance; nothing waits for a job.
+
+    Only this batch's vouchers count, by type, number and company (L1): another document's ledger rows never
+    make up for a missing or wrong one.
+    """
     f = backend.frappe
-    names = [name for _, name in vouchers] or [""]
-    marks = ",".join(["%s"] * len(names))
+    pairs = vouchers or [["", ""]]
+    match = " OR ".join(["(voucher_type=%s AND voucher_no=%s)"] * len(pairs))
     rows = f.db.sql(f"""SELECT account, CAST(SUM(debit) - SUM(credit) AS CHAR) AS net FROM `tabGL Entry`
-        WHERE voucher_no IN ({marks}) AND is_cancelled=0 GROUP BY account""", names, as_dict=True)
+        WHERE company=%s AND ({match}) AND is_cancelled=0 GROUP BY account""",
+                    [company, *(v for pair in pairs for v in pair)], as_dict=True)
     actual = {r["account"]: Decimal(r["net"]) for r in rows}
     if compare_ledger(expected_ledger(tb_rows, docname, temporary), actual):
         raise ImportFailure("IMP-RECONCILE", where={"list": "TrialBalance"})
+    names = [name for _, name in vouchers] or [""]
+    marks = ",".join(["%s"] * len(names))
     for doctype, field in (("Repost Item Valuation", "voucher_no"), ("Submission Queue", "ref_docname")):
         if f.db.sql(f"SELECT 1 FROM `tab{doctype}` WHERE `{field}` IN ({marks}) LIMIT 1", names):
             raise ImportFailure("IMP-RECOVERY")  # the engine would finish this later: not all or nothing

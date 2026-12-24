@@ -218,12 +218,15 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
                              {"account": "E13C4000", "account_type": "Other", "debit": "0", "credit": "60.00"}],
             "AR": [{"customer": "E13CC1", "amount": "50.00"}],
             "Stock": [{"item_code": "E13C-SKU-000", "warehouse": "E13C Main", "qty": "1", "amount": "10.00"}]}
+        queued = _queued()
         frappe.set_user(USER)
         from change_engine.importer import ImportFailure
         with self.assertRaises(ImportFailure) as exc:
             _apply(company, _source(company, "E13C-opening", datasets))
         frappe.set_user("Administrator")
-        print("ERP013-EVIDENCE test_03", exc.exception.to_dict()["code"], exc.exception.where, _vouchers(company))
+        print("ERP013-EVIDENCE test_03", exc.exception.to_dict()["code"], exc.exception.where, _vouchers(company),
+              "queued", queued, _queued())
+        self.assertEqual(_queued(), queued, "M4: a rolled-back opening leaves no queued job")
         self.assertEqual(exc.exception.code, "IMP-RECONCILE")
         self.assertEqual(exc.exception.where, {"list": "Stock", "rows": [1], "field": "account"})
         self.assertEqual(_vouchers(company), {"Sales Invoice": 0, "Purchase Invoice": 0, "Stock Reconciliation": 0,
@@ -259,6 +262,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
             finally:
                 frappe.destroy()
 
+        queued = _queued()
         threads = [threading.Thread(target=caller) for _ in range(2)]
         for t in threads:
             t.start()
@@ -269,6 +273,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         self.assertEqual(sorted(results), ["already_applied", "applied"])
         self.assertEqual(_vouchers(company)["Sales Invoice"], 1)
         self.assertGreaterEqual(max(waits), 2.5, "the second caller waited on the lock while the first posted")
+        self.assertEqual(_queued(), queued, "M4: no queued job")
 
     def test_05_a_party_the_importer_did_not_make_is_refused_not_duplicated(self):
         company = "ERP013 Live Shared"
@@ -305,6 +310,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
             {"TrialBalance": [{"account": "E13F1", "account_type": "Receivable", "debit": "30.00", "credit": "0"},
                               {"account": "E13F4000", "account_type": "Other", "debit": "0", "credit": "30.00"}]},
             {"AR": [{"customer": "E13FC1", "amount": "10.00"}, {"customer": "E13FC2", "amount": "20.00"}]}]
+        queued = _queued()
         frappe.set_user(USER)
         importer = OpeningImporter(_backend(company))
         for number, datasets in enumerate(parts, 1):
@@ -318,6 +324,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         frappe.set_user("Administrator")
         print("ERP013-EVIDENCE test_06", result["status"], again["status"], _vouchers(company))
         self.assertEqual((result["status"], again["status"]), ("applied", "already_applied"))
+        self.assertEqual(_queued(), queued, "M4: no queued job")
         self.assertEqual(_vouchers(company), {"Sales Invoice": 2, "Purchase Invoice": 0, "Stock Reconciliation": 0,
                                               "Journal Entry": 1})
 
@@ -354,6 +361,81 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         finally:
             frappe.db.set_value("Company", company, "default_inventory_account", default)
             frappe.db.commit()
+
+    def test_08_the_compare_the_voucher_filter_and_the_queue_check_hold_on_the_engine(self):
+        """H2 on the engine: an ordinary entry of the company is not counted; a posting that differs from the
+        approved balance and a voucher the engine would finish later are refused, and nothing stays."""
+        from change_engine.importer import ImportFailure, live_post
+
+        company = "ERP013 Live Checks"
+        _company(company, "E13G")
+        _masters(company, "E13G", accounts=2)
+        accounts = {n: frappe.db.get_value("Account", {"company": company, "account_number": n}, "name")
+                    for n in ("E13G4000", "E13G4001")}
+        ordinary = frappe.get_doc({"doctype": "Journal Entry", "company": company, "posting_date": DATE,
+                                   "accounts": [{"account": accounts["E13G4001"], "debit_in_account_currency": 50,
+                                                 "cost_center": frappe.db.get_value("Company", company, "cost_center")},
+                                                {"account": accounts["E13G4000"], "credit_in_account_currency": 50,
+                                                 "cost_center": frappe.db.get_value("Company", company, "cost_center")}]})
+        ordinary.insert(ignore_permissions=True)
+        ordinary.submit()
+        frappe.db.commit()
+        datasets = {
+            "TrialBalance": [{"account": "E13G1", "account_type": "Receivable", "debit": "70.00", "credit": "0"},
+                             {"account": "E13G4000", "account_type": "Other", "debit": "0", "credit": "60.00"},
+                             {"account": "E13G4001", "account_type": "Other", "debit": "0", "credit": "10.00"}],
+            "AR": [{"customer": "E13GC1", "amount": "70.00"}]}
+        queued = _queued()
+
+        def refused(batch, patch):
+            original = getattr(live_post, patch[0])
+            setattr(live_post, patch[0], patch[1](original))
+            try:
+                frappe.set_user(USER)
+                with self.assertRaises(ImportFailure) as exc:
+                    _apply(company, _source(company, batch, datasets))
+            finally:
+                setattr(live_post, patch[0], original)
+                frappe.set_user("Administrator")
+            return exc.exception.code
+
+        def moved(original):  # a posting bug: 1.00 booked on the wrong equity account, the entry still balances
+            def lines(tb_rows, docname, temporary):
+                out = original(tb_rows, docname, temporary)
+                out[0]["credit_in_account_currency"] = str(Decimal(out[0]["credit_in_account_currency"]) - 1)
+                out[1]["credit_in_account_currency"] = str(Decimal(out[1]["credit_in_account_currency"]) + 1)
+                return out
+            return lines
+
+        compare = refused("E13G-wrong", ("journal_lines", moved))
+        print("ERP013-EVIDENCE test_08 compare", compare, _vouchers(company))
+        self.assertEqual(compare, "IMP-RECONCILE")
+        original_check = live_post._check_posted
+
+        def with_queue_row(backend, company_, tb_rows, docname, temporary, vouchers):
+            frappe.db.sql("INSERT INTO `tabSubmission Queue` (name, ref_doctype, ref_docname, status) "
+                          "VALUES (%s, %s, %s, 'Queued')", (f"E13G-{vouchers[0][1]}", *vouchers[0]))
+            return original_check(backend, company_, tb_rows, docname, temporary, vouchers)
+
+        live_post._check_posted = with_queue_row
+        try:
+            frappe.set_user(USER)
+            with self.assertRaises(ImportFailure) as exc:
+                _apply(company, _source(company, "E13G-queued", datasets))
+        finally:
+            live_post._check_posted = original_check
+            frappe.set_user("Administrator")
+        print("ERP013-EVIDENCE test_08 queue", exc.exception.code, _vouchers(company))
+        self.assertEqual(exc.exception.code, "IMP-RECOVERY")
+        self.assertEqual(frappe.db.count("Submission Queue", {"name": ["like", "E13G-%"]}), 0)
+        self.assertEqual(_vouchers(company), {"Sales Invoice": 0, "Purchase Invoice": 0, "Stock Reconciliation": 0,
+                                              "Journal Entry": 1}, "only the ordinary entry stays")
+        frappe.set_user(USER)
+        result = _apply(company, _source(company, "E13G-opening", datasets))
+        frappe.set_user("Administrator")
+        print("ERP013-EVIDENCE test_08 filter", result["status"], _vouchers(company), "queued", queued, _queued())
+        self.assertEqual(result["status"], "applied", "the ordinary entry on E13G4000 is not counted")
+        self.assertEqual(_queued(), queued, "M4: no queued job")
 
 
 if __name__ == "__main__":

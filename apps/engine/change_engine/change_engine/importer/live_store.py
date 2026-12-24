@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from contextlib import contextmanager
 
 from .errors import ImportFailure
@@ -18,6 +19,7 @@ from .live_schema import T
 from .validation import OPENING_FIELDS, canonical
 
 NOW = "UTC_TIMESTAMP(6)"
+LIVE_POSTING_ALLOWED = False  # slice C recorded and ADR-0039 Accepted first; a test pins it (live.py re-exports it)
 
 
 def key_sha(key: str) -> str:
@@ -29,9 +31,19 @@ class LiveStateStore:
 
     _depth = 0
     _spoilt = False
+    _batch = None  # (tenant, batch_id, plan_hash) of the batch row this transaction wrote
+    _opening = None  # (tenant, company, batch_id) of the opening row this transaction wrote
 
-    def __init__(self, frappe_module):
+    def __init__(self, frappe_module, *, bench_evidence: bool = False):
+        """The switch sits here, so no subclass and no direct use writes a state row while it is off (L2)."""
+        self.refuse_when_off(bench_evidence)
         self.frappe = frappe_module
+
+    @staticmethod
+    def refuse_when_off(bench_evidence: bool):
+        if not LIVE_POSTING_ALLOWED and not (
+                bench_evidence and os.environ.get("CHANGE_ENGINE_ENV") in {"dev", "test"}):
+            raise RuntimeError("live opening import is switched off until slice C and ADR-0039")
 
     # -- SQL helpers ---------------------------------------------------------------------------------
     def _rows(self, query, values=()):
@@ -56,18 +68,43 @@ class LiveStateStore:
         """Registered as a before-commit callback: any commit while posting raises, so it never happens.
 
         Running pops it (CallbackManager.run), so it puts itself back and marks the transaction spoilt: an
-        engine path that swallowed the raise cannot commit later, and the final commit refuses too.
+        engine path that swallowed the raise cannot commit later, and the final commit refuses too. The
+        engine's commit empties both rollback queues before it runs this (database.py:1190-1193), so it puts
+        the rollback watcher back as well. It raises every time it puts itself back: the engine's queue loop
+        has no bound (utils/__init__.py:1272-1276).
         """
         if self._depth:
             self._spoilt = True
             self.frappe.db.before_commit.add(self._no_commit_inside)
+            self.frappe.db.before_rollback.add(self._rolled_back_by_other)
             raise ImportFailure("IMP-RECOVERY")
+
+    def _rolled_back_by_other(self):
+        """Before-rollback watcher (M1): a full rollback by anyone else drops our lock and our rows.
+
+        The engine's rollback has already emptied the commit queue when it runs this (database.py:1206-1210),
+        so the guard goes straight back and the transaction is spoilt: no later commit, ours included, can
+        persist what is left. It re-arms itself through the after-rollback queue, never the queue it runs
+        from. Outside our transaction (depth 0, our own rollback) it does nothing and re-arms nothing.
+        """
+        if self._depth:
+            self._spoilt = True
+            self.frappe.db.before_commit.add(self._no_commit_inside)
+            self.frappe.db.after_rollback.add(self._rearm_watch)
+
+    def _rearm_watch(self):
+        if self._depth:
+            self.frappe.db.before_rollback.add(self._rolled_back_by_other)
 
     def _guard_intact(self):
         """Before the one commit: no commit was tried, and no engine rollback cleared the guard (and our writes)."""
         functions = getattr(self.frappe.db.before_commit, "_functions", None)
         if self._spoilt or functions is None or self._no_commit_inside not in list(functions):
             raise ImportFailure("IMP-RECOVERY")
+        if self._opening is not None and not self._one(
+                f"SELECT 1 AS x FROM `{T}openings` WHERE tenant_id=%s AND company=%s AND batch_id=%s",
+                self._opening):
+            raise ImportFailure("IMP-RECOVERY")  # rolled back on the server with no engine call (a deadlock)
 
     @contextmanager
     def transaction(self):
@@ -75,26 +112,52 @@ class LiveStateStore:
         db = self.frappe.db
         self._refuse_unsafe_start()
         try:
-            db.rollback()  # no writes are pending (checked): only starts a fresh read view
-            db.before_commit.add(self._no_commit_inside)
-            self._depth, self._spoilt = 1, False
-            self._run(f"SELECT name FROM `{T}lock` WHERE name='importer' FOR UPDATE")
-            yield
-            self._before_commit()
-            self._guard_intact()
-            self._depth = 0
-            db.commit()
-        except BaseException:
+            try:
+                db.rollback()  # no writes are pending (checked): only starts a fresh read view
+                db.before_commit.add(self._no_commit_inside)
+                db.before_rollback.add(self._rolled_back_by_other)
+                self._depth, self._spoilt, self._batch, self._opening = 1, False, None, None
+                self._run(f"SELECT name FROM `{T}lock` WHERE name='importer' FOR UPDATE")
+                yield
+                self._before_commit()
+                self._guard_intact()
+            except BaseException:
+                self._depth = 0
+                try:
+                    db.rollback()
+                except Exception:
+                    raise ImportFailure("IMP-RECOVERY") from None
+                raise
             self._depth = 0
             try:
-                db.rollback()
+                db.commit()
             except Exception:
-                raise ImportFailure("IMP-RECOVERY") from None
-            raise
+                self._after_failed_commit()
         finally:
             self._depth = 0
+            self._batch = self._opening = None
             self._reset()
             self._forget_engine_messages()
+
+    def _after_failed_commit(self):
+        """M2: the engine raises from commit before the COMMIT (a callback) or after it (after-commit callbacks,
+        database.py:1193-1199). Our own batch row, read in a new transaction, says which; never guess.
+
+        Batch written and found with its plan: booked, so no error. Not found: truly rolled back, the error
+        stands. Not readable, or a transaction without a batch row: not known (IMP-RECOVERY), never IMP-WRITE.
+        """
+        batch = self._batch
+        try:
+            self.frappe.db.rollback()
+            found = self.journal(batch[0], batch[1]) if batch else None
+        except Exception:
+            raise ImportFailure("IMP-RECOVERY") from None
+        if batch is None:
+            raise ImportFailure("IMP-RECOVERY") from None
+        if found is None:
+            raise ImportFailure("IMP-WRITE") from None
+        if found["plan_hash"] != batch[2] or found["status"] != "applied":
+            raise ImportFailure("IMP-RECOVERY") from None
 
     def _reset(self):
         """Hook: drop whatever the subclass held for this transaction."""
@@ -153,6 +216,7 @@ class LiveStateStore:
                      (tenant_id, company)):
             raise ImportFailure("IMP-OPENING-CONFLICT")
         self._run(f"INSERT INTO `{T}openings` VALUES (%s,%s,%s)", (tenant_id, company, batch_id))
+        self._opening = (tenant_id, company, batch_id)
 
     def _journal_rows(self, plan, plan_hash, user_id, vouchers):
         distinct_confirmed_by = None
@@ -167,6 +231,7 @@ class LiveStateStore:
             VALUES (%s,%s,%s,%s,%s,'applied',%s,%s,%s,%s,{NOW})""",
                   (plan["tenant_id"], plan["batch_id"], plan["company"], plan_hash, user_id, plan["source_digest"],
                    distinct_confirmed_by, plan["pending_plan_hash"], canonical(vouchers)))
+        self._batch = (plan["tenant_id"], plan["batch_id"], plan_hash)
         for change in plan["master_changes"]:  # prior-value audit, in the same transaction as the postings
             self._run(f"INSERT INTO `{T}master_changes` VALUES (%s,%s,%s,%s,%s,%s,%s)",
                       (plan["tenant_id"], plan["batch_id"], change["entity"], key_sha(change["key"]), change["key"],

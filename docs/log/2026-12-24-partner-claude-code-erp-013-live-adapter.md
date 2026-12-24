@@ -68,3 +68,13 @@ Unknown.
 
 ## Next step
 ERP-013 slice B2 (the payment ledger per party, a field for every engine refusal, the tests of parts on the bench), B3 (packaging `services/` for the engine, the endpoint), then C (ERP-041 bench evidence at size), after the founders answer on the 10,000-row limit.
+
+## Fix round 1 (coordinator 239, review c238 of d3bf7177; Claude Opus 5.5)
+- H1: tests.yml lists the bench file as bench-only, so python-tests passes its path check again; no CI job runs the bench file (run_real_bench_ci.py is the next step, not this PR's file).
+- M1: a before-rollback watcher spoils the transaction and puts the guard back; the guard re-arms it (commit empties the rollback queues, database.py:1188-1193). The opening row is read again before the commit, in case of a server-side deadlock. Pinned frappe: 28 engine rollbacks among 31 `rollback(` hits outside tests, patches and commands, none in insert, save or submit.
+- M2: after a commit error, our batch row read in a new transaction decides: applied, IMP-WRITE, or IMP-RECOVERY (not known).
+- H2, M5: new offline tests through `post_opening`, on a stand-in that filters the ledger by company, type and number. L1 GL read by type, number and company; L2 the switch moved to LiveStateStore; L4 a quantity finer than the engine's precision gives IMP-NUMBER at its row, field qty. M3, M4, L3 are written in the README.
+- Eldon's #941 Lows 1 and 2: NFKC wording; test for two empty item names.
+- Text corrections: the bench has 7 tests at d3bf7177, not 6; the RQ queue was 133 before and after, as the bench output says (163 above was wrong); `_submit` is frappe's submit (document.py:1253-1255), and the queued job is at submission_queue.py:95.
+- Tests: ERP-013 CI-step files plus the bench file: 833 passed, 8 skipped. 25 code breaks in a scratch copy, all caught, each by an assertion: watcher, re-arm, guard re-arm, depth 0, opening re-read, read-back (booked, unreadable, no batch, plan), switch in base and before import, compare, repost, submission queue, company and type filter, stock account, _submit, qty and no precision, B8, B9, B2, B12, empty name.
+- Bench (project erp013fx, image sec004-w86p2-engine, the same pins): 8 of 8 passed, test_08 included; queue lengths equal around every opening posted or refused. Bench breaks: compare off, queue check off and the voucher filter off each made test_08 fail by an assertion (each on its own site); with the queue check off the run answered IMP-WRITE and booked nothing (0 sales invoices after), a true answer.

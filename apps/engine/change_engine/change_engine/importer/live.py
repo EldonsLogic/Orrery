@@ -14,14 +14,11 @@ Engine behaviour this relies on is cited in importer/README.md (pinned engine so
 from __future__ import annotations
 
 import json
-import os
 
 from ..tenant_id import is_valid_tenant_id
 from .errors import ImportFailure
-from .live_store import T, LiveStateStore, key_sha
+from .live_store import LIVE_POSTING_ALLOWED, T, LiveStateStore, key_sha  # noqa: F401 (the switch, read in live_store)
 from .validation import KEYS, _key_value, _spelling, canonical
-
-LIVE_POSTING_ALLOWED = False  # slice C recorded and ADR-0039 Accepted first; a test pins it
 
 DOCTYPES = {"Customer": "Customer", "Supplier": "Supplier", "Item": "Item", "Warehouse": "Warehouse",
             "Account": "Account"}
@@ -50,12 +47,10 @@ class FrappeImportBackend(LiveStateStore):
     """Runs inside a site request or bench script; `session` is trusted server configuration."""
 
     def __init__(self, session, *, bench_evidence: bool = False, frappe_module=None):
-        if not LIVE_POSTING_ALLOWED and not (
-                bench_evidence and os.environ.get("CHANGE_ENGINE_ENV") in {"dev", "test"}):
-            raise RuntimeError("live opening import is switched off until slice C and ADR-0039")
+        self.refuse_when_off(bench_evidence)  # before the engine is imported
         if frappe_module is None:
             import frappe as frappe_module
-        super().__init__(frappe_module)
+        super().__init__(frappe_module, bench_evidence=bench_evidence)  # the switch is checked there (L2)
         self._session = session
         self._pending = {}
 

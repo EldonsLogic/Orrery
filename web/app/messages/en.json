@@ -2785,10 +2785,11 @@
       "lint_failed": "The message did not pass the content check and was not sent.",
       "template_unavailable": "The message text could not be loaded, so nothing was sent.",
       "adapter_failed": "The message could not be delivered.",
-      "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "store_unavailable": "Messages are paused while we recover. Nothing was sent this time.",
       "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
       "invalid_notification": "The notification was not valid and was not sent.",
-      "duplicate": "This notification was already sent on this channel."
+      "duplicate": "This notification was already handled on this channel, so it was not sent again.",
+      "outcome_unknown": "We could not confirm that this message was sent. It may have gone out, so we will not send it again."
     },
     "templates": {
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",

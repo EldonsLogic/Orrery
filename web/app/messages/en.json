@@ -3114,6 +3114,8 @@
     }
   },
   "demo": {
+    "short": "Demo: made-up details only",
+    "more": "More",
     "signIn": {
       "title": "Try Seshna",
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
@@ -3169,8 +3171,6 @@
       "used": "This code was used.",
       "error": "The code could not be loaded. Reload this page.",
       "field": "Code from the test phone"
-    },
-    "short": "Demo: made-up details only",
-    "more": "More"
+    }
   }
 }

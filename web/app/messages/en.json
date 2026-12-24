@@ -466,7 +466,8 @@
       "event": {
         "created": "{name} created this record",
         "updated": "{name} changed this record",
-        "state": "{name} moved it to"
+        "state": "{name} moved it to",
+        "noApproval": "It needed no approval"
       },
       "actionsLabel": "Record actions",
       "yes": "Yes",

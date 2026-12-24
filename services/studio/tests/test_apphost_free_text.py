@@ -138,13 +138,13 @@ def test_what_only_the_ai_read_is_marked_for_the_owner_to_check(host, ai):
     reply = say(host, text)
     first = "We're Al Noor in Dubai with 2 branches."
     assert f"my reading of “{first}”, please check it" in reply and "my reading of “We send offers first”" in reply
-    assert f"2 (you said: “{first}”)" in reply
+    assert "2 (you said: “2 branches”)" in reply and reply.count(first) == 1   # the sentence stands in the line above
     say(host, "yes")
     ai.on("actually no offers, and 3 branches", [("q_quotes", {"q_quotes": False}, "no offers"),
                                                  ("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "actually no offers, and 3 branches")
-    said = "(you said: “actually no offers, and 3 branches”)."
-    assert f"I read No now {said} Please check it." in reply and f"you told me 2 before, and 3 now {said}" in reply
+    assert "you told me 2 before, and 3 now (you said: “actually no offers, and 3 branches”)" in reply
+    assert "I read No now (you said: “no offers”). Please check it." in reply   # the sentence stands in the line above
 
 
 def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_give_it(host, ai):
@@ -242,7 +242,8 @@ def test_the_owners_own_words_never_cost_them_the_reply(host, ai, word, locale):
     assert name in reply and new in reply and us.format(new) in reply and words["check"] in reply
     assert name in say(host, us.format(name), locale=locale)  # back to the first name: "I kept your earlier answer"
     assert words["outside"] in say(host, ask, locale=locale)
-    assert say(host, sell, locale=locale).count(sell) == 2
+    reply = say(host, sell, locale=locale)
+    assert reply.count(sell) == 1 and words["fact"].split("{quote}")[0][-1] + sell.split(word)[1].strip() in reply   # once in full, then the words of the second fact
     say(host, yes, locale=locale)
     assert ask in say(host, words["usual_reply"], locale=locale)
     assert draft(host)[1]["blueprint"]["company"]["legalName"]["en"] == name

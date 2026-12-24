@@ -182,9 +182,9 @@ def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_sta
 
 
 def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811
-    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold.
+    """A dictated message has no full stop, and it holds a "not": each line of the list shows all of it, more than one event of the stream may hold.
     The owner's "SQL" passes in the later events too."""
-    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
+    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days not later " + "and we sell many kinds of tiles " * 100
     ids = [q.id for q in CATALOG.questions if q.type == "boolean"][:9]
     ai.on(text, [(q, {CATALOG.get(q).keys[0]: True}, "many kinds of tiles") for q in ids])
     say(host, "hello")
@@ -359,3 +359,19 @@ def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
         assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words", "needs": "vat"}
     assert lines["q_vat_registered"]["needs"] == "vat_check"  # nobody answered it: a person checks
     assert not any("needs" in r for q, r in lines.items() if q not in (*said_vat, "q_vat_registered"))
+
+
+@pytest.mark.parametrize("text,first,second,short", [
+    ("Our two shops are in Cairo", "in Cairo", "two shops", True),
+    ("Our two shops are not in Cairo", "in Cairo", "two shops", False),
+    ("Our two shops were only planned in Cairo", "in Cairo", "two shops", False)])
+def test_a_sentence_stands_once_in_full_unless_a_word_in_it_turns_the_rest_around(host, ai, text, first, second, short):  # noqa: F811
+    finish(host)
+    ai.on(text, [("q_country", {"country": "eg"}, first), ("q_branches", {"branches": 2}, second)])
+    for q in ("q_country", "q_branches"):
+        session(host).answers.pop(q)
+    reply = say(host, text)
+    assert reply.count(text) == (1 if short else 2) and (f"(you said: “{second}”)" in reply) is short
+    say(host, "yes")
+    row = rows(host)["q_branches"]
+    assert (row["status"], row["around"][0] + row["quote"] + row["around"][1]) == ("said", text)   # the plan keeps the whole sentence

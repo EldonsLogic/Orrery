@@ -50,6 +50,9 @@ def test_each_line_that_was_understood_quotes_its_own_sentence(told):
     quotes = re.findall(r"[“«](.+?)[”»]", reply)
     assert len(sentences) == 5 and len(quotes) == len(FACTS)
     assert [q for q in quotes if sum(s in q or q.rstrip(".") in s for s in sentences) != 1] == []
+    assert [reply.count(s) for s in sentences] == [1] * 5   # once in full; the other facts of a sentence quote their own words
+    said = {words for _, *both in FACTS.values() for words in both}
+    assert [q for q in quotes if q.rstrip(".") not in sentences and q.removeprefix("و") not in said] == []   # "and" is one letter in front of the word
 
 
 @pytest.mark.parametrize("told", ["en", "ar"], indirect=True)

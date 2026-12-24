@@ -466,7 +466,8 @@
       "event": {
         "created": "أنشأ {name} هذا السجل",
         "updated": "عدّل {name} هذا السجل",
-        "state": "نقله {name} إلى"
+        "state": "نقله {name} إلى",
+        "noApproval": "لم يحتج إلى موافقة"
       },
       "actionsLabel": "إجراءات السجل",
       "yes": "نعم",

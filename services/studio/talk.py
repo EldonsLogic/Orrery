@@ -152,6 +152,26 @@ def _sentence(said: dict) -> str:
     return _own(sendable(before + said.get("quote", "") + after))
 
 
+# Words that can turn the rest of a sentence around ("we are not registered"). A sentence with one of them is never shortened.
+# "were" is no such word here: `_norm` makes it of "we're".
+_TURNS = frozenset(_norm("no not never none neither nor cannot dont doesnt didnt wont wasnt werent arent isnt havent hasnt without only but except unless until instead "
+                         "used was stopped لا ليس ليست لسنا لست لم لن ما غير بدون لكن ولكن فقط الا حتي كنا كان كانت سوي").split())
+
+
+class _Quotes:
+    """The owner's words beside the lines of one list. A sentence stands there in full once, where it comes up first. After that a
+    line quotes only the words that count for it, as the plan page marks them."""
+    def __init__(self):
+        self._shown = set()
+
+    def of(self, said: dict) -> str:
+        whole = _sentence(said)
+        if whole in self._shown and said.get("quote") and _TURNS.isdisjoint(_norm(" ".join(said.get("around", ()))).split()):
+            return _own(sendable(said["quote"]))
+        self._shown.add(whole)
+        return whole
+
+
 class Talk:
     def __init__(self, interviewer, port):
         self.iv, self.port = interviewer, port
@@ -241,18 +261,18 @@ class Talk:
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
-        """What is waiting for a yes, in the order of the questions, each with the owner's whole sentence. A choice or a yes/no
+        """What is waiting for a yes, in the order of the questions, each with the owner's words (`_Quotes`). A choice or a yes/no
         that code could not read in the quoted words asks the owner to check it; a changed one always does."""
-        lines, currency = [], _currency(s)
+        lines, currency, quotes = [], _currency(s), _Quotes()
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
                 line = words["change" if read_by_code(q, new, "") else "change_unread"]
                 lines.append(line.format(label=NAMES[lang][q.id], old=_value(q, a["values"], lang, currency),
-                                         new=_value(q, new, lang, currency), quote=_sentence(s.said.get(q.id, {}))))
+                                         new=_value(q, new, lang, currency), quote=quotes.of(s.said.get(q.id, {}))))
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
-                lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=_sentence(a)))
+                lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=quotes.of(a)))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 
     @staticmethod

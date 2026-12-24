@@ -108,7 +108,10 @@ export function splitTotals(data: RecordsData, model: FormModel): { fields: Form
   };
 }
 
-export type ActivityItem = { key: string; at: string; by: string; event: HistoryEntry['event']; stateLabel?: string; tone?: Tone };
+export type ActivityItem = { key: string; at: string; by: string; event: HistoryEntry['event'] | 'noApproval'; stateLabel?: string; tone?: Tone };
+
+/** The state of an order that no rule holds. Nobody moved it there, so its line is a sentence and no step. */
+const NO_APPROVAL = 'no_approval';
 
 /** The record's history, newest first, with workflow state labels from the Blueprint. */
 export function buildActivity(data: RecordsData, entityId: string, caller: Caller, locale: string, recordId?: string): ActivityItem[] {
@@ -118,7 +121,7 @@ export function buildActivity(data: RecordsData, entityId: string, caller: Calle
   return [...(open.rec.history ?? [])]
     .sort((a, b) => b.at.localeCompare(a.at))
     .map((h, i) => ({
-      key: `${h.at}-${i}`, at: h.at, by: h.by, event: h.event,
-      ...(h.event === 'state' && h.to ? { stateLabel: pick(stateOf(wf, h.to)?.labels, locale, h.to), tone: stateTone(data, entityId, wf, h.to) } : {}),
+      key: `${h.at}-${i}`, at: h.at, by: h.by, event: h.to === NO_APPROVAL ? 'noApproval' : h.event,
+      ...(h.event === 'state' && h.to && h.to !== NO_APPROVAL ? { stateLabel: pick(stateOf(wf, h.to)?.labels, locale, h.to), tone: stateTone(data, entityId, wf, h.to) } : {}),
     }));
 }

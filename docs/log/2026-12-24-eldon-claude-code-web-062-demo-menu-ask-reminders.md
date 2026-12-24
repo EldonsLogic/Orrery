@@ -156,3 +156,10 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The approval page names its count "Kinds of records and their lines". `owner_approval/sections.py` is as it was.
 - The stored practice company is written without spaces between its parts (about 6 % shorter), which makes room for the names of the build.
 - `main` at 7c32b3cca with Next.js 16.5.3 and #981 at 1560f1a67 are in: 3,254 web tests, the online build and the check of its inline scripts passed.
+
+## Four points of the look at the pictures (25 December)
+- The chat goes to the end of the page when only the name above the first line of the reply leaves the screen by that. "Yes, that's right" is then in sight at once on a common laptop screen.
+- The list of what was understood shows each sentence of the visitor in full once. A further fact of the same sentence quotes its own words, as the plan page marks them. A sentence with a word that
+  can turn its meaning around ("not", "only", "except") stands in full beside every fact.
+- The history of a record says "It needed no approval" as a sentence. Choice fields draw their own arrow, as far from the edge as the text, in both directions.
+- The build list keeps the count of its checks: what each check looked at is not part of the stored practice company.

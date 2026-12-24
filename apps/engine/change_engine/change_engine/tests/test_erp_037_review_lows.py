@@ -57,7 +57,9 @@ def _engine(company: SimpleNamespace):
     """A minimal engine module: only the Company record and the system time zone."""
     return SimpleNamespace(
         db=SimpleNamespace(get_single_value=lambda doctype, field: "Asia/Dubai"),
-        get_doc=lambda doctype, name: company if doctype == "Company" else None,
+        get_doc=lambda doctype, name: company if doctype == "Company" else SimpleNamespace(),
+        session=SimpleNamespace(user="Administrator"),  # ERP-025 slice 8
+        has_permission=lambda d, p="read", doc=None, throw=False: doc is not None,
     )
 
 
@@ -284,7 +286,8 @@ class TestAdapterSendsNoRateItDidNotFind(unittest.TestCase):
 # ------------------------------------------------------------------ #678 round 1, L1
 class TestCompanyThatCannotBeLoadedIsRefused(unittest.TestCase):
     """#678 round 1, L1: a Company that fails to load gave no country, so a UAE invoice printed as
-    neutral. In neutral mode the adapter now refuses; with no engine module nothing changes."""
+    neutral. Since ERP-025 slice 8 the adapter refuses in every mode (a missing seller fact is a
+    refusal); with no engine module nothing changes."""
 
     @staticmethod
     def _engine_failing(how):
@@ -294,21 +297,17 @@ class TestCompanyThatCannotBeLoadedIsRefused(unittest.TestCase):
             return None
 
         return SimpleNamespace(db=SimpleNamespace(get_single_value=lambda d, f: "Asia/Dubai"),
-                               get_doc=get_doc)
+                               get_doc=get_doc, session=SimpleNamespace(user="Administrator"),
+                               has_permission=lambda d, p="read", doc=None, throw=False:
+                               doc is not None)
 
-    def test_neutral_mode_refuses(self):
+    def test_every_mode_refuses(self):
         for how in ("raises", "returns None"):
-            for mode in ("auto", "neutral"):
+            for mode in ("auto", "neutral", "zatca_sa"):
                 with self.subTest(how=how, mode=mode), \
-                        self.assertRaisesRegex(ValueError, "company record could not be loaded"):
+                        self.assertRaisesRegex(ValueError, "^invoice_not_available: "):
                     sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode=mode,
                                                 frappe_module=self._engine_failing(how))
-
-    def test_zatca_mode_is_unchanged(self):
-        payload, mode = sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode="zatca_sa",
-                                                    frappe_module=self._engine_failing("raises"))
-        self.assertEqual(mode, "zatca_sa")
-        self.assertNotIn("country_code", payload["seller"])
 
     def test_without_an_engine_module_nothing_changes(self):
         payload, mode = sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode="neutral")

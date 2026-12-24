@@ -6,7 +6,7 @@
   --turn-gap: var(--space-3);
   display: flex;
   flex-direction: column;
-  min-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--main-pad-block));
+  min-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--main-pad-block) - var(--above-page, 0rem));
 }
 
 @media (min-width: 48rem) {
@@ -34,6 +34,11 @@
   max-inline-size: var(--chat-measure);
   margin-inline: auto;
   padding-block-end: var(--space-3);
+}
+
+/* What takes the focus scrolls clear of the docked message box (ChatScreen.tsx measures its height). */
+.column :is(a, button, summary) {
+  scroll-margin-block-end: var(--dock-block, 0rem);
 }
 
 .log {
@@ -452,12 +457,34 @@
   line-height: var(--text-label-line);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--motion-ease);
-  /* A prompt that takes focus scrolls clear of the docked message box, which is about this tall with its mode line. */
-  scroll-margin-block-end: calc(var(--control-lg) * 4);
 }
 
 .prompt:hover {
   background: color-mix(in srgb, var(--color-text) 6%, var(--color-surface));
+}
+
+/* The online demo's next steps (src/demo/NextSteps.tsx), in line with the words of the message they follow. */
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-inline-start: calc(var(--control-sm) + var(--space-1_5));
+  outline: none; /* holds the focus between two steps; it is no control */
+}
+
+.next:empty {
+  margin-block-start: calc(-1 * var(--turn-gap)); /* no gap while nothing is offered */
+}
+
+.next .prompt {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.next .prompt:first-child {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 /* The dock: sticky at the bottom of the screen, the column's width. Below the field's top edge it paints the page colour,

@@ -151,7 +151,23 @@
       "uae_buyer_raised_invoice_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة صادرة عن المشتري.", "en": "An invoice raised by the buyer cannot print yet.", "reviewed": false},
       "uae_agent_invoice_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة صادرة عن وكيل.", "en": "An invoice issued by an agent cannot print yet.", "reviewed": false},
       "uae_implementing_state_supply_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة توريد في دولة مطبقة.", "en": "An invoice for a supply in an Implementing State cannot print yet.", "reviewed": false},
-      "uae_tax_invoice_supplier_not_in_uae": {"ar": "يجب أن تكون دولة الشركة هي الإمارات العربية المتحدة.", "en": "The company's country must be the United Arab Emirates.", "reviewed": false}
+      "uae_tax_invoice_supplier_not_in_uae": {"ar": "يجب أن تكون دولة الشركة هي الإمارات العربية المتحدة.", "en": "The company's country must be the United Arab Emirates.", "reviewed": false},
+      "uae_field_supply_date": {"ar": "تاريخ التوريد", "en": "Date of supply", "reviewed": false},
+      "uae_field_buyer_vat_registered": {"ar": "العميل مسجل لضريبة القيمة المضافة", "en": "Customer registered for VAT", "reviewed": false},
+      "uae_field_reverse_charge": {"ar": "تطبق آلية الاحتساب العكسي", "en": "Reverse charge applies", "reviewed": false},
+      "uae_field_raised_by_buyer": {"ar": "فاتورة صادرة من المشتري", "en": "Invoice raised by the buyer", "reviewed": false},
+      "uae_field_agent_supply": {"ar": "توريد بواسطة وكيل", "en": "Supply made by an agent", "reviewed": false},
+      "uae_field_implementing_state_supply": {"ar": "توريد يعامل على أنه تم في دولة مطبقة", "en": "Supply treated as made in an Implementing State", "reviewed": false},
+      "uae_supply_date_after_issue": {"ar": "لا يمكن أن يكون تاريخ التوريد بعد تاريخ الفاتورة.", "en": "The date of supply cannot be later than the invoice date.", "reviewed": false},
+      "uae_invoice_facts_not_installed": {"ar": "حقول الفاتورة الضريبية لدولة الإمارات غير مثبتة على هذا الموقع. اطلب من المسؤول تحديث الموقع.", "en": "The UAE tax invoice fields are not installed on this site. Ask an administrator to update the site.", "reviewed": false},
+      "uae_field_answer_source": {"ar": "مصدر الإجابات (النظام أو شخص)", "en": "Source of the answers (system or person)", "reviewed": false},
+      "uae_field_buyer_vat_registered_help": {"ar": "نعم فقط إذا كان العميل مسجلاً لضريبة القيمة المضافة في الإمارات ورقم تسجيله الضريبي على الفاتورة. رقم ضريبي من دولة أخرى ليس رقم تسجيل ضريبي إماراتياً.", "en": "Yes only when the customer is registered for VAT in the UAE and its TRN is on the invoice. A VAT number from another country is not a TRN.", "reviewed": false},
+      "uae_field_supply_date_help": {"ar": "أقرب تاريخ من: تسليم السلع، أو إتمام الخدمة، أو استلام المبلغ، أو تاريخ هذه الفاتورة.", "en": "The earliest of: goods handed over, service finished, money received, this invoice's date.", "reviewed": false},
+      "uae_invoice_late_after_supply": {"ar": "تاريخ الفاتورة بعد تاريخ التوريد بأكثر من 14 يوماً. تصدر الفاتورة الضريبية خلال 14 يوماً من تاريخ التوريد.", "en": "The invoice date is more than 14 days after the date of supply. A tax invoice is due within 14 days of the date of supply.", "reviewed": false},
+      "uae_advance_allocated_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة خصصت لها دفعة مقدمة: تاريخ توريد واحد لا يبين الدفعة المقدمة والرصيد.", "en": "An invoice with an allocated advance payment cannot print yet: one date of supply cannot state both the advance and the balance.", "reviewed": false},
+      "uae_several_deliveries_unsupported": {"ar": "لا يمكن بعد طباعة فاتورة لعدة عمليات تسليم: تاريخ توريد واحد لا يبين كل عملية تسليم.", "en": "An invoice for several deliveries cannot print yet: one date of supply cannot state each delivery.", "reviewed": false},
+      "uae_invoice_posts_but_will_not_print": {"ar": "يمكن ترحيل هذه الفاتورة، لكن لا يمكن طباعتها كفاتورة ضريبية إماراتية، ولا يمكن تعديلها بعد الترحيل.", "en": "This invoice can be posted, but it cannot be printed as a UAE tax invoice, and it cannot be changed after posting.", "reviewed": false},
+      "uae_buyer_country_needed": {"ar": "الفاتورة تذكر أن العميل غير مسجل، لكن له رقم ضريبي. أضف عنوان الفوترة للعميل مع الدولة: هذا الجواب مقبول فقط لعميل خارج الإمارات.", "en": "The invoice says the customer is not registered for VAT, but the customer has a tax number. Add the customer's billing address with its country: this answer is accepted only for a customer outside the UAE.", "reviewed": false}
     }
   }
 }

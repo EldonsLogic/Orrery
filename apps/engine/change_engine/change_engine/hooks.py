@@ -49,11 +49,16 @@ before_install = "change_engine.patches.ce_sec_003_create_policy_tables.execute"
 after_install = [
     "change_engine.patches.erp_009_create_event_outbox.execute",
     "change_engine.patches.erp_030_net_total_discount.execute",
+    "change_engine.patches.cmp_046_uae_invoice_facts.execute",
 ]
 
-# ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. This one always stops it.
+# ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. These always stop it.
 # Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.
-never_skip_patches = ["change_engine.patches.erp_030_net_total_discount"]
+# CMP-046 (ADR-0142): the UAE tax invoice fields, so that a site is never left with a skipped install.
+never_skip_patches = [
+    "change_engine.patches.erp_030_net_total_discount",
+    "change_engine.patches.cmp_046_uae_invoice_facts",
+]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal
 # allowlist (Desk, /login, website routes and unlisted API calls all get a plain 404).
@@ -109,6 +114,14 @@ doc_events = {
     },
     "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
 }
+
+# CMP-046 (ADR-0142): a UAE company's draft invoice gets the suggested answers of its tax invoice
+# facts on every draft save; posting fills nothing and refuses a missing or contradicting fact. Added to the record
+# event hooks of Sales Invoice above, which a second "Sales Invoice" key would replace.
+doc_events["Sales Invoice"].update({
+    "validate": "change_engine.print_formats.uae_invoice_facts.fill_defaults",
+    "before_submit": "change_engine.print_formats.uae_invoice_facts.check_before_posting",
+})
 
 scheduler_events = {
     "all": ["change_engine.adapter.record_events.publish_pending"],

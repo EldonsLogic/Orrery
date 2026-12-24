@@ -402,6 +402,13 @@
   margin: 0;
 }
 
+/* Room for the focus ring of the folds under the sentence. */
+.covers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-0_5);
+}
+
 @media (min-width: 48rem) {
   .choose,
   .form {

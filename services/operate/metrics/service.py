@@ -30,8 +30,10 @@ class EventSnapshot:
     What was read and computed from it stays on it, so it ends with the request."""
     tenant_id: str
     events: tuple
-    times: dict = field(default_factory=dict, compare=False, repr=False)  # dates read so far, shared by its metrics
-    figures: dict = field(default_factory=dict, compare=False, repr=False)  # (id, params) -> (definition, result)
+    # Filled by the service only; `init=False` also keeps `dataclasses.replace` from copying them.
+    # times: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
+    times: dict = field(default_factory=dict, init=False, compare=False, repr=False)
+    figures: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
 
 class MetricService:
@@ -92,6 +94,8 @@ class MetricService:
         for e in source if known is None else ():
             if e.get("event_id") in seen or e.get("type") not in m.sources:
                 continue
+            if not e.get("event_id"):  # a second one without an id would pass for a repeat and be left out
+                raise MetricError("MET-006")
             seen.add(e.get("event_id"))
             events.append(e)
         try:

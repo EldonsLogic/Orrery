@@ -52,7 +52,8 @@ class EventList(list):
 def _read_time(s) -> datetime:
     # strptime takes one lock for the whole process per call, so threads queue for it: only for unusual forms
     if type(s) is str and _UTC.fullmatch(s):
-        return datetime.fromisoformat(s)
+        # `fromisoformat` takes a `Z`, or a fraction that is not 3 or 6 digits long, only from Python 3.11
+        return datetime.fromisoformat(s[:19] + "." + s[20:-1].ljust(6, "0") + "+00:00")
     return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
@@ -89,16 +90,17 @@ def parse_window(grain: str, params: dict):
 
 
 def _documents(events, window, filters=None, strict=True):
-    """Issued invoices and credit notes in the window. A filter keeps only documents whose data carries
-    exactly that value; an invoice without the field is excluded, but a credit note whose filtered field is
-    missing, null, empty or not a valid string refuses (MET-006), because dropping it would overstate
-    filtered revenue. strict=False skips that guard for metrics that never count credit notes."""
+    """Issued invoices and credit notes in the window. A missing or any other `document_type` refuses (MET-006),
+    because leaving that document out would give a false figure or a false zero. A filter keeps only documents
+    whose data carries exactly that value; an invoice without the field is excluded, but a credit note whose
+    filtered field is missing, null, empty or not a valid string refuses (MET-006), because dropping it would
+    overstate filtered revenue. strict=False skips that guard for metrics that never count credit notes."""
     filters = filters or {}
     for e in events:
         if e["type"] == "document.issued" and window[0] <= _when(e, events) < window[1]:
             d = e.get("data") or {}
             if d.get("document_type") not in ("invoice", "credit_note"):
-                continue
+                raise MetricError("MET-006")
             if strict and d["document_type"] == "credit_note" and any(
                     not isinstance(d.get(k), str) or not _DIM_VALUE.fullmatch(d[k]) for k in filters):
                 raise MetricError("MET-006")

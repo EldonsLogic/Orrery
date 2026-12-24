@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "services/blueprint/events"))
 
 from evstream import Context, MemoryStore, build_event  # noqa: E402
 
-from metrics import MetricError, MetricService, Principal, default_registry  # noqa: E402
+from metrics import MetricError, MetricService, Principal, default_registry, registry  # noqa: E402
 
 T = "t_abc"
 OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
@@ -72,6 +72,20 @@ def test_the_last_millisecond_counts_on_its_own_day():
     "2026-11-02T10:00:00.123456Z", "2026-11-02T10:00:00.000000Z"])
 def test_every_form_the_contract_allows_is_read(when):
     assert re.search(CONTRACT, when) and count(when) == 1
+
+
+@pytest.mark.parametrize("fraction,micros", [("", 0), (".5", 500000), (".12", 120000), (".123", 123000),
+                                             (".1234", 123400), (".000001", 1), (".123456", 123456)])
+def test_every_form_is_read_exactly_by_an_older_python(fraction, micros, monkeypatch):
+    class Older(datetime):
+        """`fromisoformat` before Python 3.11: no `Z`, and a fraction of 3 or 6 digits only."""
+        @classmethod
+        def fromisoformat(cls, s):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3}(\d{3})?)?(\+\d\d:\d\d)?", s):
+                raise ValueError(s)
+            return datetime.fromisoformat(s)
+    monkeypatch.setattr(registry, "datetime", Older)
+    assert registry._read_time(f"2026-11-02T10:00:00{fraction}Z") == datetime(2026, 11, 2, 10, 0, 0, micros, timezone.utc)
 
 
 @pytest.mark.parametrize("when", [

@@ -88,6 +88,8 @@ def test_each_date_is_read_once_in_a_run_of_all_metrics(reads):
     svc = service(month(40))
     run(svc, METRICS * 5, svc.snapshot(OWNER))
     assert sum(reads.values()) == 40
+    run(svc, METRICS, svc.snapshot(OWNER))  # the next request reads them again: the service keeps none
+    assert sum(reads.values()) == 80
 
 
 def test_a_metric_named_many_times_is_computed_once():
@@ -130,6 +132,19 @@ def test_a_kept_figure_is_never_given_to_another_tenant():
         assert code(lambda: svc.get(OTHER, events=mine, **ask)) == "MET-004"
         assert code(lambda: svc.get(OWNER, events=theirs, **ask)) == "MET-004"
     assert mine.figures is not theirs.figures and mine.times is not theirs.times
+
+
+def test_a_copied_snapshot_starts_with_nothing_kept():
+    svc = service([inv(1)])
+    mine = svc.snapshot(OWNER)
+    ask = dict(metric_id="sales.revenue", params=NOV, cache=False)
+    assert svc.get(OWNER, events=mine, **ask)["value"] == "10.00"
+    theirs = replace(mine, tenant_id="t_two", events=(inv(1, "2026-11-04T10:00:00Z", "77.00", "t_two"),))
+    assert theirs.figures == {} and theirs.times == {}
+    assert svc.get(OTHER, events=theirs, **ask)["value"] == "77.00"
+    for kept in ("figures", "times"):
+        with pytest.raises(TypeError):
+            EventSnapshot(T, (), **{kept: {}})
 
 
 def test_a_kept_figure_is_never_given_to_a_role_that_may_not_read_it():

@@ -74,3 +74,22 @@ Unknown.
 
 ## Next step
 OPR-046: review of this PR, then a measurement with a real loader before switch-on.
+
+## Second round, same day (claude-opus-5-6, worker subagent): the findings of the review at 5166d7ed2
+Review by claude-sonnet-5-6: changes needed (one Medium, two Low, one older finding), RULES 42 passed, Tier 3 kept.
+
+- **False zero.** Reproduced with `document.issued` built by `build_event` with the registered data (`einvoice_status`, `document_id`): `sales.revenue`, `sales.revenue_net`, `sales.order_count` (each also with a customer or branch filter) and `finance.receivables_outstanding` answered `0.00` or `0`, and next to a complete invoice they gave that invoice alone as the whole. Cause: `_documents` skipped a document whose `document_type` it could not place. It now refuses `MET-006`, for a missing type and for any value other than `invoice` and `credit_note` (`sales_invoice` and `debit_note` were skipped too). All four formulas read documents through that one place. An empty period, and a period that such an event lies outside of, still answer `0.00`.
+- **Too little, found with it.** Two events without an `event_id` counted as one, because the second passed for a repeat. `MetricService.get` now refuses them (`MET-006`), as it does a missing `sequence`. `build_event` always writes an id.
+- **Already refused, now tested:** a missing `total`, `tax_total` or payment `amount` (`MET-006`) and a missing `currency` (`MET-005`).
+- **M1.** `_read_time` hands `fromisoformat` six decimals and `+00:00`, which Python 3.9 reads. 300,010 altered dates on 3.9.6, 3.11.15 and 3.12.13 give one and the same digest, equal to the reviewed head on 3.12; 3.15.2 is equal to the reviewed head on 3.15.2 (its own `strptime` also takes an hour padded with a space). At the reviewed head 3.9.6 refused 108,378 dates in the contract's form and all four figures of the studio demo's sample data; now it gives the figures of 3.12.
+- **L1.** The test also runs a second request and expects every date to be read again.
+- **L2.** `times` and `figures` have `init=False`; a test copies a snapshot to another tenant with `dataclasses.replace`.
+- **Q-670.** One sentence added; the question stays open.
+
+Tests first: 56 failed and 150 passed before the change, 206 passed after it (`services/operate/tests/metrics`, `-n 2`, Python 3.12). 11 rules broken one at a time on a copy, each turned a named test red. The studio demo's sample data (10 events) gives the same four figures at 55e8599ed and now.
+
+Found, not changed, because each needs a changed metric definition:
+- The engine writes `sales_invoice.*` events and nothing in this repo emits `document.issued`. The metrics read `document.issued` only (`sources`), so a tenant with invoices in the engine still gets `0.00`, on main as well. The routes are off (ADR-0126 item 15).
+- With a customer or branch filter, an invoice without that field is left out in silence. That is the written rule (`docs/product/semantic-layer.md` sections 1 and 7) and has a test; the routes send no filter; the metric tool's port (`runtime/metric_tool.py`, not wired in production) hands one on.
+
+Not checked: Python 3.10 (not installed here), the test suite itself on Python 3.9 (no pytest or jsonschema there; the date reader and the demo figures were run directly), a real loader or database.

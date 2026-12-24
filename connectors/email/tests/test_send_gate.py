@@ -18,7 +18,7 @@ from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  #
 T, OTHER = "t_alpha", "t_beta"
 CONFIG = {"unsubscribe_host": "unsub.example.test",
           "clock": lambda: datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)}  # fixed send time for tests
-KEY = b"synthetic-test-key-not-a-secret"
+KEY = b"synthetic-first-key-not-a-secret"
 # Template revisions (EML-009, EML-017): typed parts, params fill labelled body slots only.
 PROMO = {"subject": "December offers", "body": [
     {"text": "Hello "}, {"slot": 0}, {"text": ", see "}, {"link": "https://shop.example.test/offers"},
@@ -188,7 +188,7 @@ def test_consent_of_other_tenant_does_not_count():
 
 def test_suppressed_recipient_refused_under_any_held_key_and_invalid_lift_not_honoured():
     s = make_store()
-    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key-not-a-secret"}
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
              "addressHash": address_hash(KEY, " CT_A@inbox.example.test"), "scope": "marketing", "supersedes": None}
     s.suppressions.append(entry)
@@ -591,7 +591,7 @@ def test_provider_without_usable_message_id_is_refused_and_not_resent():
 
 def test_send_record_uses_the_explicit_current_key_not_dict_order():
     s = make_store()
-    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key", "key_v1": KEY}  # v1 current though listed last
+    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key-not-a-secret", "key_v1": KEY}  # v1 current though listed last
     run(s, confirm(s, base("transactional")))
     [record] = s.provider_messages.values()
     assert record["addressHashKeyId"] == "key_v1"

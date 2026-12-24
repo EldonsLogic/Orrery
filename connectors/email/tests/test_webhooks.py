@@ -535,6 +535,22 @@ def test_hard_bounce_for_unrecorded_send_suppresses_the_recipient_from_our_claim
     assert resend_refused(s) == "EML-005"
 
 
+@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all"])
+def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothing_itself(weak):
+    scheme = "ecdsa_signed_timestamp"
+    s = unrecorded(scheme)
+    s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
+    assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
+    assert [e["addressHashKeyId"] for e in active(s, "hard_bounce")] == ["key_v1"]
+    if isinstance(weak, bytes):
+        s = unrecorded(scheme)
+        [claim] = s.recipient_claims.values()
+        claim.update(addressHashKeyId="key_v0", addressHash=address_hash(weak, A_ADDR))
+        s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
+        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
+        assert active(s) == [] and len(s.unmatched_email_events) == 1
+
+
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_complaint_for_unrecorded_send_suppresses_and_revokes(scheme):
     s = unrecorded(scheme)

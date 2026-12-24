@@ -19,6 +19,9 @@ from test_send_gate import KEY, OTHER, T, base, confirm, refused, run  # noqa: E
 from test_unsubscribe import mailed, post  # noqa: E402
 
 NEW = b"synthetic-second-key-not-a-secret"
+WEAK = {"none": None, "empty": b"", "space": b" ", "one letter": b"x", "31 bytes": b"synthetic-31-byte-key-not-secre", "blanks": b" " * 40,
+        "zeros": bytes(40), "text": "synthetic-text-key-not-a-secret-at-all"}
+weak_keys = pytest.mark.parametrize("weak", WEAK.values(), ids=WEAK)
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 ADDRESS = "ct_a@inbox.example.test"
 
@@ -156,7 +159,7 @@ def keys_gone(store, held, tenant=T):
         del store.hash_keys[tenant]
 
 
-@pytest.mark.parametrize("held", [None, {}, {"key_v1": None}, {"key_v1": b""}])
+@pytest.mark.parametrize("held", [None, {}] + [{"key_v1": weak} for weak in WEAK.values()], ids=["no entry", "no key", *WEAK])
 @pytest.mark.parametrize("opted_out", [True, False])
 def test_the_only_key_lost_is_alerted_once_and_nothing_is_sent(held, opted_out):
     s, token = mailed()
@@ -176,15 +179,53 @@ def test_the_only_key_lost_is_alerted_once_and_nothing_is_sent(held, opted_out):
     assert suppressed(s, T, "ct_b@inbox.example.test", "marketing") is False and s.audit == [alert]
 
 
-def test_no_entry_is_moved_to_a_key_that_is_blank():
+@weak_keys
+def test_no_entry_is_moved_to_a_weak_key_and_no_mail_goes_under_it(weak):
     s, token = mailed()
     post(s, token)
     rotate(s)
-    s.hash_keys[T]["key_v2"] = b""
+    s.hash_keys[T]["key_v2"] = weak
     before = copy.deepcopy(s.suppressions)
     with pytest.raises(SendRefused):
         rehash_suppressions(s, T)
     assert s.suppressions == before
+    refused("EML-005", s, again(s, 1))
+    s.contacts[(T, "ct_a")] = dict(s.contacts[(T, "ct_a")], address="other@inbox.example.test")
+    s.consents = [c for c in s.consents if c["status"] == "granted"]
+    refused("unavailable", s, again(s, 2))
+    assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v2"]
+
+
+@weak_keys
+def test_a_weak_key_beside_a_good_one_stops_the_sends_it_could_hide(weak):
+    s, token = mailed()
+    post(s, token)
+    s.consents = [c for c in s.consents if c["status"] == "granted"]
+    s.audit.clear()
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v1": weak, "key_v2": NEW}, "key_v2"
+    refused("unavailable", s, again(s, 1))
+    assert rehash_suppressions(s, T) == {"moved": 0, "kept": 1}  # nothing proves whose entry it is
+    refused("unavailable", s, again(s, 2))
+    assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v1"]  # and the run does not arm the alert for a key that is gone
+    assert rows_per_version(s, T)["key_v1"]["suppressions"] == 1
+    s.suppressions.clear()
+    assert run(s, again(s, 3))[0]["sent"] == ["ct_a"]  # no entry needs the weak one
+    assert "key_v9" not in rows_per_version(dict_key(s, "key_v9", weak), T)
+
+
+def dict_key(store, version, key):
+    store.hash_keys[T] = dict(store.hash_keys[T], **{version: key})
+    return store
+
+
+def test_a_key_of_exactly_32_bytes_is_held():
+    s, _ = mailed()
+    s.hash_keys[T] = {"key_v1": KEY}
+    assert len(KEY) == 32 and len(WEAK["31 bytes"]) == 31
+    s.suppressions.append({"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
+                           "addressHash": address_hash(KEY, ADDRESS), "scope": "all", "supersedes": None})
+    assert [suppressed(s, T, a, "marketing") for a in (ADDRESS, "ct_b@inbox.example.test")] == [True, False]
+    assert key_alerts(s) == []
 
 
 def test_every_lost_version_of_a_company_without_any_key_has_its_own_alert():

@@ -6,7 +6,7 @@ every lookup checks both, so nobody who opted out is mailed. ``rehash_suppressio
 has also checked the backups that name it.
 """
 
-from .gate import address_hash, current_key, single_address
+from .gate import address_hash, current_key, held_keys, single_address
 
 HASHED = ("suppressions", "recipient_claims", "provider_messages", "unsubscribe_tokens")
 
@@ -31,7 +31,7 @@ def rehash_suppressions(store, tenant):
     contact, or whose contact is erased or has another address now, keeps its version and still suppresses.
     """
     key_id, key = current_key(store, tenant)
-    keys, done = store.get("hash_keys", tenant), {"moved": 0, "kept": 0}
+    keys, done = held_keys(store, tenant), {"moved": 0, "kept": 0}
     for chain in _chains([r for r in store.rows("suppressions") if r.get("tenantId") == tenant]):
         if all(r["addressHashKeyId"] == key_id for r in chain):
             continue
@@ -49,7 +49,7 @@ def rehash_suppressions(store, tenant):
 
 def rows_per_version(store, tenant):
     """{key version: {table: rows naming it}} for this tenant, versions still held included with zero."""
-    used = {version: dict.fromkeys(HASHED, 0) for version in store.get("hash_keys", tenant) or {}}
+    used = {version: dict.fromkeys(HASHED, 0) for version in held_keys(store, tenant)}
     for table in HASHED:
         found = ([(r.get("tenantId"), r) for r in store.rows(table)] if table == "suppressions"
                  else [(r.get("tenantId", k[0]), r) for k, r in store.items(table)])

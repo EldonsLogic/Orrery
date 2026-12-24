@@ -70,6 +70,17 @@ def recipient_set_hash(contact_refs):
     return sha256_of(canonical_json(sorted(contact_refs)))
 
 
+def held_keys(store, tenant):
+    """{version: key} of the address-hash keys that can be used; the only reader of the table ``hash_keys``.
+
+    A key is at least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks or zeros. Anything
+    else counts as gone: a hash under a spoilt key matches nobody, and an opted-out address would look free. A wrong
+    key of the right length cannot be told apart here.
+    """
+    return {version: key for version, key in (store.get("hash_keys", tenant) or {}).items()
+            if isinstance(key, bytes) and len(key) >= 32 and key.strip(b"\0 \t\r\n\v\f")}
+
+
 def address_hash(key, address):
     normalised = address.strip().lower()
     return "hmac-sha256:" + hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -115,7 +126,7 @@ def suppressed(store, tenant, address, purpose):
     """
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
-        keys = {k: key for k, key in (store.get("hash_keys", tenant) or {}).items() if key and isinstance(key, bytes)}
+        keys = held_keys(store, tenant)
         rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
         if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
             return True
@@ -418,8 +429,8 @@ def message_key(provider_message_id):
 def current_key(store, tenant):
     """The tenant's current address-hash key, named explicitly (a store need not keep key order, review L7)."""
     key_id = store.get("hash_key_current", tenant)
-    key = (store.get("hash_keys", tenant) or {}).get(key_id)
-    if not isinstance(key_id, str) or not isinstance(key, bytes) or not key:
+    key = held_keys(store, tenant).get(key_id)
+    if not isinstance(key_id, str) or key is None:
         raise SendRefused("unavailable", "no current address-hash key")
     return key_id, key
 

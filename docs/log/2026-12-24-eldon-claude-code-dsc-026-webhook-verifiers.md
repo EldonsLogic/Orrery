@@ -55,8 +55,13 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 ## Review round 3 (Claude Sonnet 5.6, at `63b75d166`: RULES 42 passed, 1 Medium, 1 Low, both closed)
 - Medium: a company whose only key is lost got no alert. The alert now names every version an active opt-out or the current setting names and nobody holds, so it also comes for a company without opt-outs and for a lost current key while an older one is still held. A company that never had a key is refused without that alert.
 - Low: a store that went away between the mark and the audit row silenced the alert for good. Row and mark are one store step now (`append_once`, guarantee 8 for a durable store in the README). Tested with the store going away at every call of a whole send, before the call and after it wrote.
-- Found on the way: a blank stored key counted as held, so an opted-out address was "not on the list". It counts as gone now, and no entry is moved to a blank key.
+- Found on the way: an empty stored key counted as held, so an opted-out address was "not on the list". An empty key counts as gone now, and no entry is moved to it. Other weak keys: round 4.
 - 15 new tests fail on the source of `63b75d166`; 1,368 passed on this machine after the fix, with `cryptography` 51.0.1. 16 guards were taken out one at a time in a copy and each turned a test red. Two had no test in the first pass: one got a test, the other changed nothing and was removed.
+
+## Review round 4 (Claude Sonnet 5.6, at `bb7e564e5`: RULES 42 passed, round 3 closed, 1 Medium, closed)
+- Medium: a key of blanks or a short one still counted as held, so an opted-out address was mailed (sandbox only; live is refused). `gate.held_keys` is now the only reader of the stored keys, for sending, writing, the key change, the count of rows for each version, and the webhooks. A key needs 32 bytes or more (RFC 2104 section 3) and more than blanks or zeros; anything else counts as gone, with the same alert and refusal. A wrong key of the right length is not noticed.
+- The empty key has the same effect on `main` today.
+- 27 new or changed test cases fail on the source of `bb7e564e5`; 1,400 passed on this machine after the fix. 12 changes that undo a part of the rule, or let one path read the keys by itself, each turned a test red.
 
 ## Tokens or cost
 Unknown.

@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import sns
 from .errors import Unverified, VerificationUnavailable
-from .gate import address_hash, canonical_json, message_key, sha256_of, single_address
+from .gate import address_hash, canonical_json, held_keys, message_key, sha256_of, single_address
 from .suppression import when
 
 MAX_BODY = 1024 * 1024  # above SendGrid's 768 KB batch (review H1)
@@ -495,8 +495,7 @@ def _unrecorded_send(ctx, ev, dkey):
     no_id = ev["providerMessageId"] is None
     if (occurred is not None and occurred <= now + FUTURE_SKEW
             and not (no_id and ctx["scheme"] == "basic_auth_ip_allowlist")):
-        keys = store.get("hash_keys", tenant) or {}
-        hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
+        hashes = {(kid, address_hash(k, a)) for kid, k in held_keys(store, tenant).items() for a in ev["recipients"]}
         pool = [(k[0], c) for k, c in store.items("recipient_claims")
                 if isinstance(c, dict) and c.get("connectionRef") == connection and c.get("providerMessageId") is None]
         if no_id:

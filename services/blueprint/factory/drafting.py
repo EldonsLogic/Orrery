@@ -183,7 +183,7 @@ def _no_engine(*texts: str) -> None:
     for t in texts:
         plain = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.category(c).startswith("M"))
         w = tokens(plain)
-        if any(x in a for x in ENGINE_NAMES for a in w) or any(
+        if any(x in a for x in ENGINE_NAMES for a in w + tokens(plain.casefold())) or any(
                 "".join(w[i:i + len(x)]).startswith(x) for x in ENGINE_NAMES for i in range(len(w))):
             raise Refused(RIGID, ENGINE_NAMED)
 
@@ -441,9 +441,11 @@ class Drafter:
         tmp = placed = None
         try:
             rec["record_id"] = _safe(record_id, RECORD_RE)      # first: every refusal names the record that was asked for
-            rec.update(tenant_id=self.principal["tenant_id"], requester=self.principal["actor_id"])
-            # as the flag and review-queue staff gates, and no agent run or delegated session
-            if self.principal.get("realm") != STAFF_REALM or self.principal.get("actor_kind") != "user" \
+            who = self.principal["actor_id"]
+            rec.update(tenant_id=self.principal["tenant_id"], requester=who)
+            # as the flag and review-queue staff gates, a named person, and no agent run or delegated session
+            if not isinstance(who, str) or not who.strip() or self.principal.get("realm") != STAFF_REALM \
+                    or self.principal.get("actor_kind") != "user" \
                     or self.principal.get("mfa_satisfied") is not True \
                     or any(self.principal.get(k) is not None for k in DELEGATION_KEYS):
                 raise Refused(NOT_STAFF, "platform_staff_only")

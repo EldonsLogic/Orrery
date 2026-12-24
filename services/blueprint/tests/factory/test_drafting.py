@@ -423,6 +423,7 @@ def test_staff_principal_may_draft(env):
     {"mfa_satisfied": None},                                  # no MFA marker
     {"mfa_satisfied": False},                                 # MFA not satisfied
     {"mfa_satisfied": "true"},                                # not the boolean True
+    {"actor_id": ""}, {"actor_id": "  "}, {"actor_id": 5},   # nobody to record
     {"agent_id": "ag_1"}, {"on_behalf_of": "u_9"},            # an agent run, a delegated session
 ])
 def test_non_staff_principal_is_refused_before_any_model_call(env, tmp_path, change):
@@ -535,7 +536,8 @@ def test_ids_in_audit_are_only_copied_when_valid(env):                          
 # ---- the engine stays invisible (ADR-0016) --------------------------------------------------------------------------
 ENGINE = ["frappe", "Stored as a Frappe DocType", "Runs on ERPNext", "ERP Next", "erp-next", "Fra ppe", "F r a p p e",
           "Frap\u200bpe", "Frap\u00adpe", "Fr\u0430ppe", "\uff26\uff52\uff41\uff50\uff50\uff45", "Frapp\u00e9", "Fra\u0336ppe",
-          "frappe_like", "ERPNext15"]
+          "frappe_like", "ERPNext15",
+          "MYERPNext", "USERPNext", "GETERPNextVersion", "myfrappe"]
 
 
 def engine_refused(out, tmp_path):

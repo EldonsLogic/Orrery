@@ -1,13 +1,17 @@
 // Owner home view-model (WEB-029). Numbers come from code (the metrics layer later), words from i18n.
 import type { Locale } from '../i18n';
+import type { Cash, Read } from './practiceParts';
 
 export type LocalText = Readonly<Record<Locale, string>>;
-export type Money = { amount: number; currency: string };
+/** `amount` as text is an exact decimal and is shown as given; a number is shown with its currency's decimals. */
+export type Money = { amount: number | string; currency: string };
 
 export type KpiId = 'sales_month' | 'receivables' | 'awaiting_approval' | 'cash';
 export type Kpi = {
   id: KpiId;
   value: Money | { count: number };
+  /** WEB-062: what is not in the value yet because a person has not decided. */
+  waiting?: Money;
   /** Signed percent against last month; the word (up, down) comes from i18n, never colour alone. */
   change?: number;
   /** Items that need attention, shown with the warning icon and a word. */
@@ -18,9 +22,12 @@ export type Kpi = {
   trend?: ReadonlyArray<number>;
 };
 
-export type ApprovalKind = 'purchase_order' | 'supplier_payment' | 'credit_note' | 'discount';
+export type ApprovalKind =
+  | 'purchase_order' | 'supplier_payment' | 'credit_note' | 'discount'
+  | 'sales_order' | 'sales_invoice' | 'purchase_invoice' | 'payment_in' | 'payment_out';
 /** Drafted by Seshna, waiting for a person: nothing posts until someone approves. */
-export type Approval = { id: string; kind: ApprovalKind; ref: string; party: LocalText; amount: Money; reason: LocalText };
+/** A kind the screen does not know is shown as a plain waiting item. */
+export type Approval = { id: string; kind: ApprovalKind | (string & {}); ref: string; party: LocalText; amount: Money; reason: LocalText };
 
 export type ActivityKind = 'invoice_paid' | 'approved' | 'drafted' | 'stock_low' | 'order_created';
 export type Activity = {
@@ -36,7 +43,16 @@ export type Activity = {
 
 export type TodayFacts = { deliveries: number; collections: Money & { count: number }; payments: Money & { count: number } };
 
+/** WEB-062: set while home shows the judge's practice company, or why it cannot. */
+export type PracticeNote =
+  | { state: 'ready'; period: string; vat: boolean; waiting: number }
+  | { state: 'notApproved' | 'signedOut' | 'error' }
+  | { state: 'refused'; message: LocalText; again: boolean };
+
 export type HomeOverview = {
+  practice?: PracticeNote;
+  /** WEB-062: money in the bank and the cash box of the practice company. */
+  cash?: Read<Cash>;
   /** ISO date the figures are for. */
   asOf: string;
   /** BPL-020 build state; 'live' shows today, anything else shows the journey. */

@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Select, Spinner, Table, VisuallyHidden } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { failureOf, useCooldown, type ListFailure } from '../../lib/liveData';
 import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
@@ -25,7 +26,7 @@ export function ReportsMessages({ children }: { children: ReactNode }) {
 }
 
 /** One computed result: key-figure tiles for dashboards and non-table displays, a table for the rest. */
-export function ResultView({ result: res, kind }: { result: ReportResult; kind: ReportDefinition['kind'] }) {
+export function ResultView({ result: res, kind, beside }: { result: ReportResult; kind: ReportDefinition['kind']; /** WEB-062: said under a figure. */ beside?: (row: ResultRow) => ReactNode }) {
   const t = useTranslations('reports');
   const locale = useLocale();
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
@@ -50,6 +51,7 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
                 <Card className={styles.tile}>
                   <h3 className={styles.tileLabel}>{label(r)}</h3>
                   <p className={styles.figure}>{money(r)}</p>
+                  {beside?.(r)}
                   <p className={styles.muted}>{basis(r)}</p>
                 </Card>
               </li>
@@ -62,7 +64,7 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
           caption={t('table.caption', { name: name(res.labels) })}
           columns={[
             { key: 'metric', header: t('table.metric'), rowHeader: true, wrap: true, render: (r: ResultRow) => <>{label(r)}<span className={styles.rowBasis}>{basis(r)}</span></> },
-            { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => money(r) },
+            { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => <>{money(r)}{beside?.(r)}</> },
             { key: 'basis', header: t('table.basis'), className: styles.basisColumn, render: (r: ResultRow) => basis(r) },
           ]}
           rows={tableRows as unknown as Array<ResultRow & Record<string, unknown>>}
@@ -84,6 +86,13 @@ export const RetryButton = (props: { wait?: number; onClick: () => void }) => <R
 export const listReports = (port: ReportsPort, onFail?: (f: ListFailure) => void): Promise<ReadonlyArray<ReportDefinition> | null> =>
   port.list().catch((e: unknown) => { onFail?.(failureOf(e)); return null; });
 
+/** Moves the page to the chosen report's name, unless the stylesheet hides it there because the report is beside the list. */
+function moveTo(el: HTMLElement | null) {
+  if (!el || getComputedStyle(el).display === 'none') return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
 type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string; retryAfter?: number };
 
 /**
@@ -91,8 +100,8 @@ type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { k
  * the result as given (money is a string) and only formatted for display. Report labels come from a model, so they are
  * plain text children. Line, bar and pie metrics have a single value in v0 (no dimensions), so they show as key figures.
  */
-export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: string; after?: (result: ReportResult) => ReactNode }) {
-  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after } = props;
+export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: ReactNode; after?: (result: ReportResult) => ReactNode; beside?: (result: ReportResult, row: ResultRow) => ReactNode; /** WEB-062: the class of a heading that names the chosen report where it stands under the list; a choice moves the page there. */ chosen?: string }) {
+  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after, beside, chosen } = props;
   const t = useTranslations('reports');
   const locale = useLocale();
   const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
@@ -104,6 +113,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const [listAttempt, setListAttempt] = useState(0);
   const [refreshed, setRefreshed] = useState(false);
   const byRefresh = useRef(false); // the next read follows a Refresh click
+  const byChoice = useRef(false); // the next answer is to a report picked in the list
+  const heading = useRef<HTMLHeadingElement>(null);
   const periodId = useId();
 
   useEffect(() => {
@@ -135,10 +146,23 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     return () => { live = false; };
   }, [port, selected, period, periods, currency, attempt]);
 
+  // Only once the answer is there: until then the page may be too short to move.
+  useEffect(() => {
+    if (state.kind === 'loading' || !byChoice.current) return;
+    byChoice.current = false;
+    moveTo(heading.current);
+  }, [state]);
+
   // After a rate limit, Refresh waits out the Retry-After as the Retry button does.
   const wait = useCooldown(state.kind === 'error' ? state.retryAfter : undefined);
   const busy = (state.kind === 'loading' && periods.length > 0) || !selected || (state.kind === 'error' && wait > 0);
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
+  const current = defs?.find((d) => d.id === selected);
+  const choose = (id: string) => {
+    if (id === selected) return moveTo(heading.current); // nothing is read again
+    byChoice.current = true;
+    setSelected(id);
+  };
 
   const body = () => {
     if (periods.length === 0) return <Alert tone="info" title={t('state.noPeriods')} />;
@@ -152,15 +176,17 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
         </Alert>
       );
     }
-    return <ResultView result={state.result} kind={defs?.find((d) => d.id === state.result.report_id)?.kind ?? 'report'} />;
+    const { result } = state;
+    return <ResultView result={result} kind={defs?.find((d) => d.id === result.report_id)?.kind ?? 'report'} beside={beside && ((r) => beside(result, r))} />;
   };
 
   return (
     <section className={styles.page} aria-labelledby="reports-title">
-      {notice ? <Alert tone="info" title={notice} /> : null}
+      {typeof notice === 'string' ? notice && <Alert tone="info" title={notice} /> : notice}
       <div className={styles.title}>
         <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
-        <p className={styles.muted}>{t('intro')}</p>
+        {/* It speaks of the visitor's own records; the online demo shows a sample company's (WEB-062). */}
+        {onlineDemo() ? null : <p className={styles.muted}>{t('intro')}</p>}
       </div>
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
@@ -175,7 +201,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
             <ul className={styles.list}>
               {(defs ?? []).map((d) => (
                 <li key={d.id}>
-                  <button type="button" className={styles.pick} aria-current={d.id === selected} onClick={() => setSelected(d.id)}>
+                  <button type="button" className={styles.pick} aria-current={d.id === selected} onClick={() => choose(d.id)}>
                     <span className={styles.pickName}>{name(d.labels)}</span>
                     <span className={styles.kind}>{t(`list.kind.${d.kind}`)}</span>
                   </button>
@@ -183,6 +209,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
               ))}
             </ul>
           </nav>
+          {chosen && current ? <h2 ref={heading} tabIndex={-1} className={chosen}>{name(current.labels)}</h2> : null}
           <div className={styles.main} aria-live="polite">
             <div className={styles.head}>
               <Select id={periodId} label={t('controls.period')} value={period} onChange={(e) => setPeriod(e.target.value)}>

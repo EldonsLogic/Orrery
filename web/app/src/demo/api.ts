@@ -1,0 +1,91 @@
+// The online judge demo's own routes (WEB-062, ADR-0141, services/studio/online.py). Same origin; the browser sends the
+// session cookie and no script can read it. Every failure is an answer the screen can show.
+import { patientFetch } from './patient';
+
+const call = async (path: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
+  const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
+  return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+};
+const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+export type DemoSession = { signedIn: boolean };
+
+/** Null when the service could not be reached. */
+export async function demoSession(signal?: AbortSignal): Promise<DemoSession | null> {
+  try {
+    const { status, body } = await call('session', { signal });
+    if (status !== 200 || typeof body?.signedIn !== 'boolean') return null;
+    return { signedIn: body.signedIn };
+  } catch {
+    return null;
+  }
+}
+
+/** As many messages as the service sends (MAX_TURNS in online.py); a longer answer is cut to its latest ones. */
+export const MAX_TURNS = 100;
+/** What was said before this page opened. `older` is true when the service no longer holds the first messages. */
+export type DemoConversation = { turns: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }>; older: boolean };
+
+/** Null when it could not be read. The text is untrusted: it is shown as text only. */
+export async function demoConversation(signal?: AbortSignal): Promise<DemoConversation | null> {
+  try {
+    const { status, body } = await call('conversation', { signal });
+    if (status !== 200 || !Array.isArray(body?.turns)) return null;
+    const turns = (body.turns as Array<{ role?: unknown; text?: unknown } | null>).flatMap((m) =>
+      (m?.role === 'owner' || m?.role === 'seshna') && typeof m.text === 'string' ? [{ role: m.role === 'owner' ? ('user' as const) : ('assistant' as const), text: m.text }] : [],
+    );
+    return { turns: turns.slice(-MAX_TURNS), older: body.older === true || turns.length > MAX_TURNS };
+  } catch {
+    return null;
+  }
+}
+
+/** Ids of the steps the chat offers after its latest message, in order; none when they could not be read. */
+export async function demoNext(signal?: AbortSignal): Promise<ReadonlyArray<string>> {
+  try {
+    const { status, body } = await call('next', { signal });
+    return status === 200 && Array.isArray(body?.next) ? body.next.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable'] as const;
+export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
+
+/** Null when signed in, otherwise why not. */
+export async function demoSignIn(passcode: string): Promise<SignInError | null> {
+  try {
+    const { status, body } = await post('sign-in', { passcode });
+    if (status === 200) return null;
+    const code = (body?.error as { code?: unknown } | undefined)?.code;
+    return SIGN_IN_ERRORS.find((c) => c === code) ?? 'generic';
+  } catch {
+    return 'generic';
+  }
+}
+
+/** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again.
+ * A 401 on `sign-out` means that the session is already gone, so it counts as done. */
+export async function demoLeave(how: 'restart' | 'sign-out'): Promise<boolean> {
+  try {
+    const { status } = await post(how, {});
+    return status === 200 || (how === 'sign-out' && status === 401);
+  } catch {
+    return false;
+  }
+}
+
+/** `code` is null once it was used, until the next one. */
+export type PhoneCode = { code: string | null; seconds: number };
+
+export async function demoPhone(signal?: AbortSignal): Promise<PhoneCode | null> {
+  try {
+    const { status, body } = await call('phone', { signal });
+    const code = body?.code;
+    if (status !== 200 || typeof body?.seconds !== 'number' || !(code === null || (typeof code === 'string' && /^\d{6}$/.test(code)))) return null;
+    return { code, seconds: Math.min(Math.max(Math.ceil(body.seconds), 1), 30) };
+  } catch {
+    return null;
+  }
+}

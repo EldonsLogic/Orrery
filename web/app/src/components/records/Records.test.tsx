@@ -101,3 +101,11 @@ describe('record screens content', () => {
     expect(all).not.toMatch(new RegExp(['frap','pe|erp','next'].join(''), 'i'));
   });
 });
+
+// WEB-062: an item or customer of the practice company may have an empty history.
+describe.each([['en', 'No activity yet.'], ['ar', 'لا يوجد نشاط بعد.']] as const)('a record with no history (%s)', (l, sentence) => {
+  it.each([['customer', 'CUST-001'], ['item', 'ITM-001']])('%s: says that there is no activity yet', (entityId, recordId) => {
+    const data = { ...D, rows: { ...D.rows, [entityId]: D.rows[entityId]!.map((r) => ({ ...r, history: [] })) } };
+    expect(render(l, <RecordForm data={data} entityId={entityId} caller={owner} recordId={recordId} />)).toContain(sentence);
+  });
+});

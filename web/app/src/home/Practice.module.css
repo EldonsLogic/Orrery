@@ -1,0 +1,23 @@
+/* WEB-062: a department of the practice company shows no heading over an empty list (no quick starts, no stock figures). */
+.departments section:has(> ul:empty) {
+  display: none;
+}
+
+/* Stock is not counted (an older stored answer): the sentence above says so, no queue or record list claims there is nothing, and there is nothing to refresh. */
+.stock section section,
+.stock section button {
+  display: none;
+}
+
+/* Counted stock moves goods, not queues or documents: those two headings would only say that there is nothing. */
+.counted section[aria-labelledby='inventory-attention'],
+.counted section[aria-labelledby='inventory-recent'],
+.counted section[aria-labelledby='inventory-quick'] {
+  display: none;
+}
+
+/* Room for a six-digit balance on one line. */
+.departments section[aria-labelledby$='-figures'] > ul,
+.counted section[aria-labelledby$='-figures'] > ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+}

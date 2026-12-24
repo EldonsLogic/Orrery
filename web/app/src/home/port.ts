@@ -1,5 +1,7 @@
 import type { SessionClaims } from '../lib/session';
 import { liveHome, simulatingHome } from './fixture';
+import { practiceOn, readFigures } from './practice';
+import { cashOf } from './practiceParts';
 import type { HomeOverview } from './types';
 
 /**
@@ -12,10 +14,29 @@ export type HomePort = { overview: (claims: SessionClaims) => Promise<HomeOvervi
 export const FINANCE_ROLES = ['owner', 'accountant'];
 
 export const scopeOverview = (o: HomeOverview, roles: ReadonlyArray<string>): HomeOverview =>
-  roles.some((r) => FINANCE_ROLES.includes(r)) ? o : { ...o, today: null, kpis: [], approvals: [], activity: [] };
+  roles.some((r) => FINANCE_ROLES.includes(r)) ? o : { ...o, today: null, kpis: [], cash: undefined, approvals: [], activity: [] };
+
+/** WEB-062: home of the judge's practice company. No time of day and no past months exist, so no today, activity or trend. */
+export async function practiceOverview(): Promise<HomeOverview> {
+  const base: HomeOverview = { asOf: '', buildState: 'practice', simulated: true, today: null, kpis: [], approvals: [], activity: [] };
+  const answer = await readFigures();
+  if (answer.kind !== 'ready') {
+    return { ...base, practice: answer.kind === 'refused' ? { state: 'refused', message: answer.message, again: answer.again } : { state: answer.kind } };
+  }
+  const { data } = answer;
+  return {
+    ...base,
+    asOf: data.home.asOf,
+    kpis: data.home.kpis,
+    cash: cashOf(data.home.cash),
+    approvals: data.home.approvals,
+    practice: { state: 'ready', period: data.period.period, vat: data.vatRegistered, waiting: data.waiting },
+  };
+}
 
 export const fixtureHomePort: HomePort = {
   overview: async (claims) => {
+    if (practiceOn('/home/')) return scopeOverview(await practiceOverview(), claims.roles);
     const o = claims.tenantId === 'tenant-fixture-a' ? liveHome : claims.tenantId === 'tenant-fixture-b' ? simulatingHome : null;
     return o ? scopeOverview(o, claims.roles) : null;
   },

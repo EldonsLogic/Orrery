@@ -1,4 +1,4 @@
-"""WEB-050, ADR-0149: a failure in the middle, a retry, two at once. Nothing is half done and nothing is published twice."""
+"""WEB-050, ADR-0150: a failure in the middle, a retry, two at once. Nothing is half done and nothing is published twice."""
 import dataclasses
 import threading
 

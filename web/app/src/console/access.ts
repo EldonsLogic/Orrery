@@ -9,7 +9,8 @@ export type Permission =
   | 'audit.view.own'
   | 'audit.view.all'
   | 'factory.view'
-  | 'factory.review';
+  | 'factory.review'
+  | 'packs.view';
 
 /**
  * UI-ONLY PROPOSAL, not an authorization design. Identity has no staff role claim yet (Q-225 b), so
@@ -18,6 +19,8 @@ export type Permission =
  * owner or admin with step-up (ADR-0007 point 7), so no staff role here carries those permissions.
  * Factory review (PLT-014): the server's reviewer roles are `component_reviewer` and `platform_admin` (BPL-016);
  * which staff role maps to them is open (Q-470). These two permissions only decide what the screen offers.
+ * Pack publishing (`packs.view`, ADR-0150): the server lets the people on its signer roster read a pack and nobody else;
+ * of the roles here only the owner is one of them.
  */
 const TABLE: Readonly<Record<StaffRole, ReadonlyArray<Permission>>> = {
   support: ['tenants.view', 'grants.view.own', 'grants.request', 'audit.view.own'],
@@ -30,6 +33,7 @@ const TABLE: Readonly<Record<StaffRole, ReadonlyArray<Permission>>> = {
     'audit.view.all',
     'factory.view',
     'factory.review',
+    'packs.view',
   ],
 };
 

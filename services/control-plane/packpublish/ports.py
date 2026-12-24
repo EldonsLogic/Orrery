@@ -71,7 +71,7 @@ class DraftConflict(Exception):
 
 
 class DraftStore(Protocol):
-    """Drafts waiting for their sign-offs (ADR-0149). A published draft stays; its row is not written again."""
+    """Drafts waiting for their sign-offs (ADR-0150). A published draft stays; its row is not written again."""
 
     def get(self, draft_id: str) -> Optional[DraftRow]: ...
     def all(self) -> list: ...

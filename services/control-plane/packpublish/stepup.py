@@ -1,4 +1,4 @@
-"""What a sign-off and a publish ticket is bound to, and identity's tickets as the desk's step-up (ADR-0149, SEC-026).
+"""What a sign-off and a publish ticket is bound to, and identity's tickets as the desk's step-up (ADR-0150, SEC-026).
 
 A person agrees to what the screen showed. The browser and the desk therefore each build the same JSON array from the
 same fields, the browser from what it shows and the desk from its own row, and a ticket pays only for that digest:
@@ -11,7 +11,7 @@ the lowercase hex SHA-256 over the UTF-8 bytes of the compact array (separators 
 
 The target is the draft id. `statementDigest` (ADR-0071 1.4) covers the content, the diff and the kind of change; it
 does not cover the evidence, the follow-up review or the base, so those are named here. The example in
-`tests/packpublish/pack_binding_vector.json` is checked by the web tests too."""
+`contracts/pack-publish-routes.json` is checked by the web tests too."""
 from __future__ import annotations
 
 import hashlib

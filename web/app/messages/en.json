@@ -1751,7 +1751,8 @@
         "needs_two": "Needs two sign-offs",
         "needs_one": "Needs one more sign-off",
         "ready": "Ready to publish",
-        "published": "Published"
+        "published": "Published",
+        "withdrawn": "Withdrawn"
       },
       "kind": {
         "scheduled": "Scheduled change",
@@ -1777,7 +1778,9 @@
           "statutory": "Statutory",
           "product_choice": "Product choice"
         },
-        "locked": "Statutory values are locked for every tenant. They change only through a new published version."
+        "locked": "Statutory values are locked for every tenant. They change only through a new published version.",
+        "none": "Not set",
+        "firstVersion": "This country has no published version yet, so this list only compares with an unpublished pack. Read the whole pack before you sign."
       },
       "roles": {
         "market_accountant": "Market accountant",
@@ -1795,20 +1798,25 @@
           "signed": "Already signed.",
           "published": "This version is already published.",
           "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
-          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person.",
+          "withdrawn": "This version was withdrawn after it was published."
         }
       },
       "stepUp": {
         "title": "Confirm it is you",
         "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
-        "confirm": "Confirm and sign"
+        "confirm": "Confirm and sign",
+        "bodyLive": "You sign exactly the changes and evidence shown here, as {role}.",
+        "code": "Code from your authenticator app",
+        "codeHint": "Every sign-off and every publish needs a new 6-digit code."
       },
       "publish": "Publish version",
       "publishWhy": {
         "published": "This version is already published.",
         "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
         "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
-        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed.",
+        "withdrawn": "This version was withdrawn. Prepare a new version to publish again."
       },
       "publishConfirm": {
         "title": "Publish this version?",
@@ -1828,20 +1836,28 @@
         "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
         "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
         "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
-        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-013": "Your authenticator check is missing, already used or too old. Try again with a new code.",
         "PP-014": "Your signature did not verify. Use your own security key and try again.",
         "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
         "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
         "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
         "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
-        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
-        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-030": "The audit log could not be written, so nothing was signed or published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was signed or published. Try again in a minute.",
         "PP-040": "This request was already used for a different draft. Start again from the draft.",
         "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
         "not_wired": "Publishing is not connected yet. Nothing was changed.",
         "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
         "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
-        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening.",
+        "PP-016": "Another person already signed for this role. The draft needs a sign-off from the other role.",
+        "PP-017": "You cannot see or sign country packs, or your sign-in has ended. Sign in again. If that does not help, ask a founder to add you to the signer list.",
+        "PP-024": "This version is already published. There is nothing left to sign.",
+        "PP-025": "Someone else changed or signed this draft at the same moment, so nothing was saved for you. Read the draft again, then try with a new code.",
+        "PP-032": "We could not check who may sign, so nothing was signed or published. Try again in a minute.",
+        "PP-041": "We could not confirm whether this went through. Look at the draft in the list. If it has not changed, try again: a version is never published twice.",
+        "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was signed or published.",
+        "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was signed or published."
       }
     }
   },

@@ -1,4 +1,4 @@
-"""The staff desk of pack publishing (WEB-050, ADR-0149, Tier 3 compliance): who may see a draft, sign it, publish it.
+"""The staff desk of pack publishing (WEB-050, ADR-0150, Tier 3 compliance): who may see a draft, sign it, publish it.
 
 `PackPublisher` holds the rules of a sign-off and of a publish, but takes the signer, the role and the step-up from its
 caller. This is that caller, and it takes none of them from a request:
@@ -38,7 +38,7 @@ class PackDesk:
     def __init__(self, *, publisher: PackPublisher, drafts, identity, step_up, refusals, viewer_role: str | None = None):
         """`identity` is the IdentityService, `refusals(dict)` the platform security stream (best effort).
         `viewer_role` names the staff role that may read every draft and do nothing else; None (the default, until the
-        founders answer the question in ADR-0149) lets nobody read but the people on the roster."""
+        founders answer the question in ADR-0150) lets nobody read but the people on the roster."""
         self.pub, self.drafts, self.idn = publisher, drafts, identity
         self.step_up, self.refusals, self.viewer_role = step_up, refusals, viewer_role
 
@@ -225,7 +225,7 @@ class PackDesk:
 
     def save_draft(self, claims, draft_id, *, expected_seq: int, notes: dict, **proposal) -> int:
         """Prepares a draft or replaces the one at `expected_seq`, which drops its sign-offs. `proposal` goes to
-        `PackPublisher.draft`, so the diff people sign is always computed here. No route calls this (ADR-0149 item 8)."""
+        `PackPublisher.draft`, so the diff people sign is always computed here. No route calls this (ADR-0150 item 8)."""
         with self._noted("save_draft", claims, draft_id, None, []):
             staff = self._person(claims)
             draft = self.pub.draft(**proposal)

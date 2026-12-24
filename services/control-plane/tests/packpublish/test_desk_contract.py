@@ -1,4 +1,4 @@
-"""contracts/pack-publish-routes.json is what the browser, the gateway and the desk agree on (ADR-0149). The web tests
+"""contracts/pack-publish-routes.json is what the browser, the gateway and the desk agree on (ADR-0150). The web tests
 read the same file (`web/app/src/packpublish/httpPort.test.ts`)."""
 import json
 from pathlib import Path

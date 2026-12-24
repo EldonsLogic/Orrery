@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
-  "status": "draft (ADR-0149 Proposed, WEB-050)",
-  "description": "Staff routes of country pack publishing: what the browser sends, what the desk answers, and one worked example that both sides test against. Rules: docs/decisions/ADR-0149. Producer services/control-plane/packpublish/routes.py behind the gateway (route not built), consumer web/app/src/packpublish/httpPort.ts. Fictional data. The step-up route belongs to identity and the gateway; it is listed because the browser needs it.",
+  "status": "draft (ADR-0150 Proposed, WEB-050)",
+  "description": "Staff routes of country pack publishing: what the browser sends, what the desk answers, and one worked example that both sides test against. Rules: docs/decisions/ADR-0150. Producer services/control-plane/packpublish/routes.py behind the gateway (route not built), consumer web/app/src/packpublish/httpPort.ts. Fictional data. The step-up route belongs to identity and the gateway; it is listed because the browser needs it.",
   "routes": [
     {
       "method": "GET",

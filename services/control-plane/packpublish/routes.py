@@ -1,4 +1,4 @@
-"""What a staff route of pack publishing hands to the desk and answers (ADR-0149 item 7). Not a server: the gateway
+"""What a staff route of pack publishing hands to the desk and answers (ADR-0150 item 7). Not a server: the gateway
 checks the token (`verify_staff_human_token`), registers the routes and passes the verified claims and the raw body.
 
 A body is `{digest, ticket}`, for a sign-off also `signature`. Any other field, such as a role, a signer or a country, is

@@ -221,7 +221,7 @@ class PackPublisher:
     @_closed
     def check_publish(self, draft: Draft, sign_offs: list, actor: Actor) -> None:
         """Every refusal `publish` can give before it writes, and nothing written: the desk asks before it takes a
-        step-up, so a publish that cannot work costs nobody a code (ADR-0149)."""
+        step-up, so a publish that cannot work costs nobody a code (ADR-0150)."""
         self._recheck_draft(draft)
         now = self._check_pair(draft, sign_offs, actor)
         raw = _port("PP-031", self.store.latest_index, draft.country)

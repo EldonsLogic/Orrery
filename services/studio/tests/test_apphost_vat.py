@@ -364,8 +364,8 @@ def test_not_registered_elsewhere_after_an_open_answer_asks_the_vat_question(pla
 
 
 # ---- a Yes that the chat took from a VAT number (ADR-0139, P8)
-NO_READ = {"en": "Is your company registered for VAT? No (my reading of “{}”, please check it)",
-           "ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟ لا (هكذا فهمت قولك: «{}»، فتأكد من ذلك)"}
+NO_READ = {"en": "- Registered for VAT: No (my reading of “{}”, please check it)",
+           "ar": "- مسجلة في ضريبة القيمة المضافة: لا (هكذا فهمت قولك: «{}»، فتأكد من ذلك)"}
 NOT_YET = {"en": "we are not registered yet", "ar": "نحن غير مسجلين بعد"}
 NO = {"vat_registered": False}
 

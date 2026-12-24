@@ -174,6 +174,19 @@ describe('the decision', () => {
     expect(host.textContent).not.toContain('is approved.');
     expect(host.querySelectorAll('tbody tr')).toHaveLength(11);
   });
+  it('says why a payment was refused, and names its invoice in the list as the service holds it now', async () => {
+    const why = "A payment can't be approved before its invoice. Choose the invoice too and try again. Nothing was entered in the books.";
+    company = { ...first, held: waits.filter((h) => h.id !== 'INV-0003'), approved: ['INV-0003'] }; // read before another tab started again
+    onRelease = () => {
+      company = first;
+      return refusal('PRACTICE-PAYMENT', 409, why);
+    };
+    await mount();
+    await press('Approve Payment received PAY-0001');
+    expect(host.querySelector('[role="status"]')!.textContent).toContain(why);
+    expect(host.querySelector('#beside-PAY-0001')!.textContent).toContain('INV\u20110003');
+    expect(button('Approve Payment received PAY-0001').disabled).toBe(true);
+  });
   it('claims nothing when no answer comes', async () => {
     onRelease = () => {
       throw new TypeError('offline');

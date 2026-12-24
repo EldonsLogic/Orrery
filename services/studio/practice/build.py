@@ -56,6 +56,8 @@ ERRORS = {
                        "ar": "الشهر التجريبي لا يناسب هذه الخطة، لذلك لم يُشغَّل."},
     "PRACTICE-RELEASE": {"en": "One of the chosen items is not waiting for a decision. Nothing was entered in the books. Reload the list and choose again.",
                          "ar": "أحد العناصر المختارة لا ينتظر قرارًا. لم يُقيَّد أي شيء في الدفاتر. أعد تحميل القائمة واختر من جديد."},
+    "PRACTICE-PAYMENT": {"en": "A payment can't be approved before its invoice. Choose the invoice too and try again. Nothing was entered in the books.",
+                         "ar": "لا يمكن اعتماد دفعة قبل فاتورتها. اختر الفاتورة أيضًا وحاول مرة أخرى. لم يُقيَّد أي شيء في الدفاتر."},
     "PRACTICE-TEXT": {"en": "A name in the plan or the sample month can't be shown. Change the name and try again.",
                       "ar": "يوجد اسم في الخطة أو الشهر التجريبي لا يمكن عرضه. غيّر الاسم وحاول مرة أخرى."},
 }

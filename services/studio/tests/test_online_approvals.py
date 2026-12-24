@@ -77,7 +77,7 @@ def test_a_payment_waits_for_its_invoice(make):
     b = approved(make(Provider()))
     invoice = next(h["against"] for h in b.call("GET", PATH).json["held"] if h["id"] == "PAY-0001")
     row, r = kept(b), release(b, "PAY-0001")
-    assert r.status == 409 and r.json["error"]["code"] == "PRACTICE-RELEASE" and kept(b) == row and "PAY-0001" in waiting(b)
+    assert refused(r, 409, "PRACTICE-PAYMENT") and kept(b) == row and "PAY-0001" in waiting(b)
     assert release(b, "PAY-0001", invoice).status == 200 and not {"PAY-0001", invoice} & set(waiting(b))
 
 

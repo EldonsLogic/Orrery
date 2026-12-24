@@ -21,14 +21,20 @@ In the online judge demo, everything under "Your practice company" now comes fro
 - Tests: `services/studio/tests/test_online_approvals.py`, `test_online_limits.py` (new), `web/app/src/components/approvals/approvals.test.tsx`, `web/app/src/demo/patient.test.ts` (new), and the tests of the files above.
 
 - After the reviews of the records and the figures (24 December): `web/app/src/records/`, `web/app/src/home/`, `components/practice/WaitingSection.tsx`, `services/studio/practice/{figures,records}.py` and their tests. Names head the records, every amount says which side of VAT it is on, long amounts fit their tile, an item that belongs to another names it, a payment waits for its invoice.
-- Merged: `qa-009-practice-company` at 4cd972607. The service passes the digest stored at the approval to every part of the practice company.
+- Merged: `qa-009-practice-company` at aee85fe2f, its final head. The service passes the digest stored at the approval to every part of the practice company.
 
 ## Decisions
 - ADR-0141 (still Proposed): item 6 says what is stored for the approvals and what signing out does, item 7 which pages belong to the practice company, item 8 the limits on requests.
 - A chat message takes no place of its address in the limits, because it waits for the AI for seconds and judges may share one address.
 
+- One address works on six requests at once and four more wait, so that the health check and judges elsewhere are answered sooner; four practice companies being made leave places for reading.
+
+## Checks
+- Python: `services/studio/tests`, `services/datasets/tests`, `services/blueprint/tests/simulator`, all pass. Web: vitest, `node --test`, lint, types, both builds pass. Docs, hygiene, plan, lanes and secrets checks pass.
+- The whole path of a judge walked in a browser with a scripted AI, English and Arabic, 375 and 1280, light and dark: no finding. No call to a real AI was made.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-WEB-062: the partner's yes on ADR-0141, a review of this work by another model, a native reader for the new Arabic lines, then the host (README, "Steps for the person who sets up the host").
+WEB-062: payment reminders and questions about the practice company (`web-062-practice-ask`) join the menu; the partner's yes on ADR-0141, a review of this work by another model, a native reader for the new Arabic lines, then the host (README, "Steps for the person who sets up the host").

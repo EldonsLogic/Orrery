@@ -89,6 +89,7 @@ The plan and the month are the service's own. `approved_digest` is the digest st
 | 200 | the plan is approved | see above |
 | 409 `not_approved` | no plan, no decision yet, sent back, or an answer changed since | `{"error": {"code", "message": {"en", "ar"}}}` |
 | 409 `not_waiting` | an id of the release waits no longer, or never did; nothing was approved | same shape |
+| 409 `PRACTICE-PAYMENT` | a payment without its invoice; nothing was approved | the practice package's own words, same shape |
 | 409 `PRACTICE-...` | this approved plan or its month cannot be run | the practice package's own plain text, same shape: show it as it is |
 | 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks once more by itself after two seconds, then offers "Try again" |
 | 429 `daily_limit` | the space's messages of the day are used up; a build and a release count as one each | same shape |

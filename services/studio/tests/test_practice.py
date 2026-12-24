@@ -278,7 +278,7 @@ def test_releasing_the_two_bills_compares_payables_only():
 def test_a_payment_is_not_released_before_its_invoice():
     with pytest.raises(PracticeError) as e:
         release(plan(), small_month(), ["PAY-1"])
-    assert (e.value.code, e.value.where) == ("PRACTICE-RELEASE", "approve the invoice before its payment")
+    assert (e.value.code, e.value.where) == ("PRACTICE-PAYMENT", "approve the invoice before its payment")
 
 
 @pytest.mark.parametrize("ids", [["INV-1", "PAY-1"], ["PAY-1", "INV-1"], ["INV-1"]])
@@ -610,6 +610,22 @@ def test_a_month_it_cannot_run_is_refused_before_anything_is_built(name, monkeyp
 def test_a_month_with_another_vat_rate_than_the_plans_is_refused(tax):
     with pytest.raises(PracticeError) as e:
         practise(plan(vat_registered=True), small_month(tax=tax))
+    assert (e.value.code, e.value.where) == ("PRACTICE-MONTH", "month: tax rate of another plan")
+
+
+@pytest.mark.parametrize("planned, rate", [(7.7, "0.077"), (5, "0.05"), (14, "0.14"), (15, "0.15"), (0, "0")])
+def test_the_months_rate_is_the_plans_own_number(planned, rate):
+    bp = plan(vat_registered=True)
+    bp["compliance"]["vat"]["defaultRatePercent"] = planned   # 7.7 as a float: check_month alone, a plan file holds whole numbers
+    assert month_mod.check_month(small_month(tax=("VAT", rate)), bp).rate == Decimal(rate)
+
+
+@pytest.mark.parametrize("planned, rate", [(7.7, "0.0771"), (5, "0.15"), (0, "0.05"), (True, "0.01"), ("5", "0.05"), (float("nan"), "0.05")])
+def test_a_rate_that_is_not_the_plans_number_is_refused(planned, rate):
+    bp = plan(vat_registered=True)
+    bp["compliance"]["vat"]["defaultRatePercent"] = planned
+    with pytest.raises(PracticeError) as e:
+        month_mod.check_month(small_month(tax=("VAT", rate)), bp)
     assert (e.value.code, e.value.where) == ("PRACTICE-MONTH", "month: tax rate of another plan")
 
 

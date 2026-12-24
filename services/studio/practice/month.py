@@ -146,7 +146,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
     rate = Decimal(_number(tax.get("rate"), RATE, "tax rate", zero=True))
     _need(rate == 0 if tax["code"] == "ZERO" else registered, "tax without registration")
     planned = vat.get("defaultRatePercent") if registered else 0
-    _need(planned is None or rate * 100 == planned, "tax rate of another plan")   # both sides use this rate, so no comparison finds a wrong one
+    _need(planned is None or type(planned) in (int, float) and rate * 100 == Decimal(str(planned)), "tax rate of another plan")   # both sides use this rate, so no comparison finds a wrong one
     said = month.get("prices_include_vat", included)
     _need(isinstance(said, bool) and (rate == 0 or said == included), "prices with VAT")   # the month must follow the plan
     people = {"in": _names(month.get("customers"), "customers"), "out": _names(month.get("suppliers"), "suppliers")}
@@ -336,7 +336,7 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
             or len(set(approved)) != len(approved)):
         raise PracticeError("PRACTICE-RELEASE", "approved ids")
     if any(sample.docs[i]["against"] in postings and sample.docs[i]["against"] not in approved for i in approved):
-        raise PracticeError("PRACTICE-RELEASE", "approve the invoice before its payment")
+        raise PracticeError("PRACTICE-PAYMENT", "approve the invoice before its payment")
     posted = {postings[i] for i in approved if i in postings}   # an order posts nothing: releasing it only takes it off the list
     for source in sorted(posted):
         if port.post_approved(drafts[source])["status"] != "ok":

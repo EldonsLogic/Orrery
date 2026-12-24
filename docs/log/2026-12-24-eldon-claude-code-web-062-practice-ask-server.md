@@ -39,3 +39,8 @@ Claude Sonnet 5.6 reviewed the Opus code, then wrote these changes. A second mod
 - Two questions joined by "and" are both offered, none is dropped.
 - An AI's pick is an answer only when a word of the visitor is about it; a greeting or a name alone gets the choice of questions.
 - Checked: 913 tests of `test_practice_ask.py` and `test_practice_reminders.py` pass; of the sample phrasings only unknown names changed, from "which did you mean?" to "that name is not in the practice company".
+
+## The unknown name, narrowed (25 December), by claude-sonnet-5-6
+- A second reader found questions that name nobody and were told that the name is unknown. No name is looked for beside a document number, more ordinary words are known not to be names, and the sentence now says that not every word could be matched, which is true in both cases.
+- The same change also covers «متى يدفع علي», «رصيد علي» and "when will Total pay", which still showed a figure; "how much do we owe for stock" gives the buttons, not the value of the stock.
+- Checked: 1,171 tests of the ask, reminders and practice files pass; the new ones were red without the change. Not read by a second model yet.

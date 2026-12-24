@@ -88,11 +88,23 @@
   cursor: pointer;
 }
 
+.bell {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: var(--touch-target);
+  min-block-size: var(--touch-target);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+}
+
+.bell:hover,
 .menuButton:hover {
   background: var(--state-hover);
 }
 
 .menuButton:focus-visible,
+.bell:focus-visible,
 .railToggle:focus-visible,
 .userButton:focus-visible,
 .switchButton:focus-visible,

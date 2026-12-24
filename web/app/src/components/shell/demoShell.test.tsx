@@ -218,6 +218,15 @@ describe('staff console', () => {
     expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
   });
+  it('leads to the notifications by a bell with a name and no number, in the demo only', async () => {
+    const bell = () => host.querySelector('header a[href="/notifications/"]');
+    await mount(layout);
+    expect(bell()!.getAttribute('aria-label')).toBe(messages.en.demoNotifications.title);
+    expect(bell()!.textContent).toBe('');
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await mount(layout);
+    expect(bell()).toBeNull();
+  });
   it('claims no sign-in check that a judge never did', async () => {
     const said = messages.en.console.session;
     await mount(layout);

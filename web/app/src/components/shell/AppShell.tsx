@@ -27,6 +27,7 @@ import styles from './Shell.module.css';
 export function AppShell({ children, brand, updatesPort, demoNotice }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort; /** Set only by the online judge demo (ADR-0141): its notice, and a top bar without the sample account. */ demoNotice?: ReactNode }) {
   const demo = demoNotice !== undefined;
   const t = useTranslations('shell');
+  const bell = useTranslations('demoNotifications');
   const pathname = usePathname() ?? '';
   const { session, switchFailed, dismissError, retry } = useSession();
   const [drawer, setDrawer] = useState(false);
@@ -182,7 +183,11 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
             </Link>
           ) : null}
           {demo ? <span className={styles.demoGap} /> : <WorkspaceSwitcher claims={claims} memberships={memberships} />}
-          {demo ? null : <UnreadLink />}
+          {demo ? (
+            <Link href="/notifications/" className={styles.bell} aria-label={bell('title')}>
+              <Icon name="bell" size="md" />
+            </Link>
+          ) : <UnreadLink />}
           <LanguageSwitch always={demo} />
           {demo ? null : <UserMenu displayName={displayName} claims={claims} />}
         </header>

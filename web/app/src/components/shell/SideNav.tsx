@@ -55,6 +55,11 @@ const ICONS: Readonly<Record<string, IconName>> = {
   accountant: 'receipt',
   tools: 'settings',
   search: 'search',
+  notifications: 'bell',
+  sampleDocuments: 'receipt',
+  files: 'sheet',
+  connections: 'workflow',
+  memory: 'history',
   users: 'users',
   documents: 'file',
   'marketing/email': 'chat',
@@ -63,6 +68,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   'console/components': 'package',
   'console/packs': 'upload',
   'console/audit': 'history',
+  'console/controls': 'settings',
 };
 
 /**
@@ -81,6 +87,12 @@ function useDemoSections() {
   const accountant = useTranslations('demoAccountant');
   const tools = useTranslations('demoTools');
   const search = useTranslations('demoSearch');
+  const notifications = useTranslations('demoNotifications');
+  const documents = useTranslations('demoDocuments');
+  const files = useTranslations('demoFiles');
+  const connections = useTranslations('demoConnections');
+  const memory = useTranslations('demoMemory');
+  const controls = useTranslations('demoControls');
   // The entries whose word is not the menu's own (`shell.nav`) or whose address is not the page's own.
   const own: Readonly<Record<string, Partial<NavItem>>> = {
     practice: { label: practice('nav') },
@@ -91,6 +103,11 @@ function useDemoSections() {
     accountant: { label: accountant('title') },
     tools: { label: tools('title') },
     search: { label: search('title') },
+    notifications: { label: notifications('title') },
+    documents: { id: 'sampleDocuments', label: documents('title') }, // settings/documents has the id `documents`
+    files: { label: files('title') },
+    connections: { label: connections('title') },
+    memory: { label: memory('title') },
     'settings/users': { label: users('title') },
     onboarding: { label: group('onboarding') },
     'marketing/email': { label: group('email') },
@@ -100,6 +117,7 @@ function useDemoSections() {
     'console/components': { label: team('components') },
     'console/packs': { label: team('packs') },
     'console/audit': { label: team('audit') },
+    'console/controls': { label: controls('title') },
   };
   return () => DEMO_GROUPS.map((g) => ({
     id: g,

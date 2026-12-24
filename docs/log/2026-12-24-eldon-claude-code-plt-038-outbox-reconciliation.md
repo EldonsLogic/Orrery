@@ -39,7 +39,7 @@ The engine outbox (ERP-009, partner's lane) lets later events of a record pass i
 - `services/control-plane/tests/reconciliation` with the change: 201 passed. `test_outbox_checks.py` and `test_collector_limit.py` five times more: 87 passed each time.
 - 54 rules broken one at a time on a copy, from a green start: 53 made at least one named test fail. The one that did not (the gap numbers are whole numbers) was a second check of what `run_job` already refuses; it is removed, and two cases were added for the behaviour. A first round of this proof was thrown away: the unbroken code had one red test (a wrong expectation of mine). It hid three gaps: no test that events without a record do not hold each other up, a record that could commit without its event when the event's subject was bad (now fixed, with a test), and a check that did nothing (removed).
 - After that last edit the three test files run on CI only; a small script outside the repo showed the two new cases end as `failed`.
-- The whole control-plane suite runs on CI only (the Mac is loaded).
+- Draft PR #1023. The whole control-plane suite runs on CI only (the Mac is loaded): every check green at 456774182, the edited test files included. The commit after it changes this log and the test command in the README (it needs `jsonschema` and `referencing` now).
 - `check_docs.py` (0 errors, 1 old warning), `check_repo_hygiene.py`, `check_plan_independence.py`, `check_lanes.py`: OK.
 
 ## Tokens or cost

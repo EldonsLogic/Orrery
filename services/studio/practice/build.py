@@ -6,8 +6,10 @@ of synthetic data only, and the output says that the team check was skipped."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 from .. import _paths as P
@@ -79,6 +81,30 @@ def library() -> list:
     return [json.loads(p.read_text(encoding="utf-8")) for folder in (P.REGISTRY_DIR, REPORT_PARTS) for p in sorted(folder.glob("*.json"))]
 
 
+class Passed:
+    """The digests of the last plans that passed the validator. One approval asks for the same check three times, and it is most of
+    the work. A digest says nothing about the plan; it covers all of the plan and all of the component library, the two things that
+    the check is given. The rules and the schema are read once per process, and this memory ends with the process."""
+
+    def __init__(self, most: int):
+        self._most, self._seen, self._lock = most, OrderedDict(), threading.Lock()
+
+    def __contains__(self, key: str) -> bool:
+        with self._lock:
+            if key in self._seen:
+                self._seen.move_to_end(key)
+            return key in self._seen
+
+    def add(self, key: str) -> None:
+        with self._lock:
+            self._seen[key] = None
+            while len(self._seen) > self._most:
+                self._seen.popitem(last=False)
+
+
+PASSED = Passed(200)
+
+
 def check_plan(blueprint) -> tuple:
     """(own copy, digest). Plain data within the size limit that the validator accepts with the component library, as the
     compiler asks it to: `release` builds nothing, so it must refuse here what `practise` refuses."""
@@ -89,10 +115,13 @@ def check_plan(blueprint) -> tuple:
         digest = content_digest(plan)
     except BuildStateError as exc:
         raise PracticeError("PRACTICE-PLAN", f"plan: {exc}") from None
-    parts = Registry.from_manifests(library()).as_validation_context_registry()
-    found = validate(plan, ValidationContext(registry=parts)).errors
-    if found:
-        raise PracticeError("PRACTICE-PLAN", f"plan: {found[0].code}")
+    parts = library()
+    key = hashlib.sha256(f"{digest}\n{json.dumps(parts, sort_keys=True)}".encode("utf-8")).hexdigest()
+    if key not in PASSED:
+        found = validate(plan, ValidationContext(registry=Registry.from_manifests(parts).as_validation_context_registry())).errors
+        if found:
+            raise PracticeError("PRACTICE-PLAN", f"plan: {found[0].code}")
+        PASSED.add(key)
     return plan, digest
 
 

@@ -708,6 +708,60 @@ def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():
     assert subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
+@pytest.fixture
+def checks(monkeypatch):
+    """The plans the validator really looked at, with an empty memory of plans that passed."""
+    seen, real = [], build.validate
+    monkeypatch.setattr(build, "PASSED", build.Passed(3))
+    monkeypatch.setattr(build, "validate", lambda p, context: seen.append(content_digest(p)) or real(p, context))
+    return seen
+
+
+def test_the_very_same_plan_is_checked_once(checks):
+    mine = plan()
+    first = build.check_plan(mine)
+    assert build.check_plan(copy.deepcopy(mine)) == first and checks == [first[1]]
+    assert build.check_plan(mine)[0] is not mine  # still an own copy
+
+
+@pytest.mark.parametrize("change", [lambda p: p["company"]["legalName"].update(en="Another"), lambda p: p["meta"].update(createdAt="2026-01-01T00:00:00Z"),
+                                    lambda p: p["approvals"].reverse()])
+def test_a_plan_that_differs_in_anything_is_checked_itself(checks, change):
+    mine = plan()
+    build.check_plan(mine)
+    other = copy.deepcopy(mine)
+    change(other)
+    build.check_plan(other)
+    assert len(set(checks)) == 2
+
+
+def test_a_plan_is_checked_again_when_the_component_library_changed(checks, monkeypatch):
+    mine, parts = plan(), build.library()
+    build.check_plan(mine)
+    used = {c["id"] for c in mine["components"]}
+    monkeypatch.setattr(build, "library", lambda: [m for m in parts if m["id"] not in used])
+    with pytest.raises(PracticeError) as refused:
+        build.check_plan(mine)
+    assert refused.value.code == "PRACTICE-PLAN" and len(checks) == 2
+
+
+def test_only_a_plan_that_passed_is_remembered(checks):
+    bad = plan()
+    bad["roles"][0]["id"] = "Not An Id"
+    for _ in range(2):
+        with pytest.raises(PracticeError):
+            build.check_plan(bad)
+    assert len(checks) == 2 and not build.PASSED._seen
+
+
+def test_what_is_remembered_says_nothing_about_a_plan_and_has_an_end(checks):
+    for n in range(5):
+        build.check_plan(plan(limit=str(60_000 + n)))
+    assert len(build.PASSED._seen) == 3 and all(re.fullmatch(r"[0-9a-f]{64}", k) and v is None for k, v in build.PASSED._seen.items())
+    build.check_plan(plan(limit="60000"))  # the oldest was forgotten
+    assert len(checks) == 6
+
+
 def test_the_size_of_a_plan_has_its_own_limit():
     bp = plan()
     bp["notes"] = ["x" * 19_000] * 14

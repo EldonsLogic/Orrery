@@ -482,8 +482,8 @@
      "from": "pending_approval",
      "to": "approved",
      "actionLabels": {
-      "ar": "اعتماد",
-      "en": "Approve"
+      "ar": "اعتماد الطلب الكبير",
+      "en": "Approve large order"
      },
      "allowedRoles": [
       "owner"

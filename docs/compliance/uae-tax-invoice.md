@@ -81,7 +81,7 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
    | `custom_uae_implementing_state_supply` | Yes / No | Art. 59(12) | No only when the billing and delivery addresses are in the UAE; otherwise blank (Decree-Law Art. 27(3), 66) |
 
    Blank means nobody answered, so each is a choice with a blank option, not a tick box. Only an empty answer is filled; an answer in another spelling is left for the check, which refuses it. A seventh, hidden field will record whether each answer came from code or a person; code renews only its own suggestions and asks all five again for a new customer or an amendment. A customer abroad may be answered not registered with a foreign VAT number on file, which the page does not print as a TRN. The page reads the stored answers and never fills a default. The UAE print will also refuse an invoice with an allocated advance or with lines from more than one delivery note (one date of supply cannot state them), and will print only the TRN the posted invoice carries.
-2. **The standard VAT rate.** ADR-0125 asks the router to take it from the AE pack. The router reads `tax.standardVatRate` (a fraction as text) and refuses a standard-rated line without it. The pack holds none: Eldon's answer to Q-657 (ADR-0071 section 3.4) says packs carry no dated values, and the CMP-029 pack checks refuse rates. Where the rate comes from is an open founder question (ADR-0142 point 3), so every standard-rated line is still refused. The 5% rate is in Decree-Law Art. 3 (source above).
+2. **The standard VAT rate.** ADR-0125 asks the router to take it from the AE pack. The router reads `tax.standardVatRate` (a fraction as text) and refuses a standard-rated line without it. The pack holds none: Eldon's answer to Q-657 (ADR-0071 section 3.4) says packs carry no dated values, and the CMP-029 pack checks refuse rates. Both founders chose on 2026-12-24 where the rate comes from: one reviewed UAE VAT file (ADR-0142 point 3, option C; Q-945). It is not built yet, so every standard-rated line is still refused. The 5% rate is in Decree-Law Art. 3 (source above).
 
 | Refused by the router | Code |
 |---|---|
@@ -115,7 +115,7 @@ Sources for the branded UAE tax invoice layout (`tax_invoice_ae`, `apps/engine/c
 
 ### The short ADR: ADR-0142
 
-[ADR-0142](../decisions/ADR-0142-uae-tax-invoice-facts-on-the-invoice.md) (Proposed) settles the nine points below. Both founders must accept it before the code that installs the invoice fields merges, and before any change to `templateRef`. Until then the release switch stays `pending`. The points:
+[ADR-0142](../decisions/ADR-0142-uae-tax-invoice-facts-on-the-invoice.md) (accepted by both founders on 2026-12-24) settles the nine points below. The code that installs the invoice fields may merge now. The release switch stays `pending` until every item of the list in its point 2 is closed. The points:
 
 1. The six invoice fields: names, the blank-default Yes / No form, who answers them and when.
 2. `templateRef` as the switch the code reads at print time, next to the pack status. ADR-0125 item 6 says only when the reference may change.

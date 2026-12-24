@@ -88,7 +88,8 @@ def test_near_duplicate_names_require_a_bound_owner_confirmation(backend, monkey
         "required": {"*": []}, "fields": {"party": "customer_name", "item": "item_name"}}).to_dict()
     pending = importer.preview(source)
     assert pending["ok"] is False
-    assert {group["entity"] for group in pending["name_groups"]} == {"Item", "Customer"}
+    # ERP-013 slice 2b: groups name their list, field and rows, never the names.
+    assert {group["list"] for group in pending["name_groups"]} == {"Item", "Customer"}
     groups = [group["id"] for group in pending["name_groups"]]
     assert importer.preview(dict(source, owner_confirmed_distinct=groups))["errors"][0]["code"] == "IMP-SCHEMA"
     with pytest.raises(ImportFailure, match="IMP-REPORT"):
@@ -122,7 +123,7 @@ def test_similar_codes_are_not_name_findings_in_opening_details(backend):
     datasets["Customer"] = [{"customer_code": f"CUST-{suffix}"} for suffix in ("A", "B")]
     datasets["Item"] = [{"item_code": f"SKU-RED-{size}"} for size in ("S", "M")]
     datasets["AR"] = [{"customer": row["customer_code"], "amount": "25"} for row in datasets["Customer"]]
-    datasets["Stock"] = [{"item_code": row["item_code"], "warehouse": "W1", "qty": "1", "valuation_rate": "50"}
+    datasets["Stock"] = [{"item_code": row["item_code"], "warehouse": "W1", "qty": "1", "amount": "50"}
                          for row in datasets["Item"]]
     assert OpeningImporter(backend).preview(batch(datasets))["ok"]
 
@@ -147,11 +148,11 @@ def test_master_update_preserves_omissions_and_reports_explicit_clears(backend, 
 
 
 @pytest.mark.parametrize("mark", ["\u200e", "\u200f", "\u200c", "\u200d", "\u061c"])
-def test_arabic_text_keeps_directional_and_joining_marks(backend, mark):
+def test_arabic_names_refuse_directional_and_joining_marks(backend, mark):
     importer = OpeningImporter(backend)
     name = mark + "محمد" + mark + " أحمد"
-    apply(importer, batch({"Customer": [{"customer_name": name}]}))
-    assert backend.records("tenant-a", "Synthetic Trading")[0]["row"]["customer_name"] == name
+    refuses(importer, batch({"Customer": [{"customer_name": name}]}), "IMP-SCHEMA")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
     refuses(importer, batch({"Customer": [{"customer_name": mark + "＝1+1"}]}), "IMP-FORMULA")
 
 
@@ -159,8 +160,8 @@ def _two_control_datasets(entity, link_field, master_entity, master_row,
                           acct1, acct2, acct_type, first_val, second_val):
     side, other = ("credit", "debit") if acct_type == "Payable" else ("debit", "credit")
     val_key = "qty" if entity == "Stock" else "amount"
-    extra = {"warehouse": "W1", "valuation_rate": "10.00"} if entity == "Stock" else {}
-    second_extra = {"warehouse": "W1", "valuation_rate": "25.00"} if entity == "Stock" else {}
+    extra = {"warehouse": "W1", "amount": "50.00"} if entity == "Stock" else {}
+    second_extra = {"warehouse": "W1", "amount": "25.00"} if entity == "Stock" else {}
     t1 = "50.00" if entity == "Stock" else first_val
     t2 = "25.00" if entity == "Stock" else second_val
     total = "75.00" if entity == "Stock" else "100.00"
@@ -215,19 +216,18 @@ def test_invisible_marks_refused_in_codes_accounts_links_and_batch_id(backend):
     ar_acct_bad = batch()
     ar_acct_bad["datasets"]["AR"][0]["account"] = "1100\u061c"
     refuses(importer, ar_acct_bad, "IMP-SCHEMA")
-    # Name-only masters differing only by an invisible mark collide as duplicates.
+    # A name-only master twin carrying an invisible mark is refused by the mark (Q-556).
     refuses(importer, batch({"Customer": [
         {"customer_name": "Acme"},
         {"customer_name": "Acme\u200f"},
-    ]}), "IMP-DUPLICATE")
+    ]}), "IMP-SCHEMA")
 
 
-def test_alm_allowed_in_names_and_embedded_tab_is_schema_error(backend):
+def test_alm_refused_in_names_and_embedded_tab_is_schema_error(backend):
     importer = OpeningImporter(backend)
     name = "\u061cمحمد\u061c أحمد"
-    apply(importer, batch({"Customer": [{"customer_name": name, "territory": "الرياض"}]}))
-    stored, = backend.records("tenant-a", "Synthetic Trading")
-    assert stored["row"]["customer_name"] == name
+    refuses(importer, batch({"Customer": [{"customer_name": name, "territory": "الرياض"}]}), "IMP-SCHEMA")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
     refuses(importer, batch({"Customer": [{"customer_name": "\u061c＝1+1"}]}), "IMP-FORMULA")
     refuses(importer, batch({"Customer": [{"customer_name": "Buyer\tName"}]}), "IMP-SCHEMA")
     refuses(importer, batch({"Customer": [{"customer_name": "\tBuyer"}]}), "IMP-FORMULA")
@@ -424,8 +424,9 @@ def test_interrupted_legacy_migration_recovers_and_failure_rolls_back(tmp_path, 
         return conn
 
     monkeypatch.setattr(sqlite3, "connect", failing_connect)
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(ImportFailure) as failed:  # ERP-013 slice 2b, D8: a failed migration gives IMP-RECOVERY
         SQLiteImportBackend(atomic)
+    assert failed.value.code == "IMP-RECOVERY"
     monkeypatch.setattr(sqlite3, "connect", real_connect)
     with sqlite3.connect(atomic) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

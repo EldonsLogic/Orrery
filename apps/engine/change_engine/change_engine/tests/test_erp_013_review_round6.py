@@ -1,9 +1,14 @@
 """Round 6 PR #202 review regressions: strict key/link/metadata text hygiene (ERP-013, Tier 3)."""
 import copy
+import sqlite3
 
 import pytest
 
-from change_engine.importer import OpeningImporter, SQLiteImportBackend
+from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
+from change_engine.importer.validation import prepare_parts
+from change_engine.tests import test_erp_013_name_confirm as nc
+from change_engine.tests.test_erp_013_name_confirm import store  # noqa: F401  (fixture)
+from change_engine.tests.test_erp_013_opening_parts import CLAIM, code_of, part, post, posted, small
 from change_engine.tests.test_erp_013_opening_importer import apply, backend, batch, refuses
 from change_engine.tests.test_erp_013_review_fixes import opening_details
 
@@ -153,18 +158,18 @@ def test_ordinary_ascii_codes_clean_links_and_arabic_names_still_pass(backend):
     datasets = {
         "Customer": [{
             "customer_code": "CUST-01",
-            "customer_name": "\u200fشركة النور\u200e للتجارة",
+            "customer_name": "شركة النور للتجارة",
             "customer_group": "All Customer Groups",
             "territory": "الرياض",
         }],
         "Supplier": [{
             "supplier_code": "SUP-01",
-            "supplier_name": "\u061cمورد الخليج",
+            "supplier_name": "مورد الخليج",
             "supplier_group": "موردون محليون",
         }],
         "Item": [{
             "item_code": "SKU-100",
-            "item_name": "صنف\u200c قياسي",
+            "item_name": "صنف قياسي",
             "item_group": "البضائع",
             "stock_uom": "Nos",
         }],
@@ -183,18 +188,18 @@ def test_ordinary_ascii_codes_clean_links_and_arabic_names_still_pass(backend):
     assert apply(importer, source)["status"] == "applied"
     stored = {r["entity"]: r["row"] for r in backend.records("tenant-a", "Synthetic Trading")
               if r["entity"] in ("Customer", "Supplier", "Item")}
-    assert stored["Customer"]["customer_name"] == "\u200fشركة النور\u200e للتجارة"
+    assert stored["Customer"]["customer_name"] == "شركة النور للتجارة"
     assert stored["Customer"]["territory"] == "الرياض"
-    assert stored["Supplier"]["supplier_name"] == "\u061cمورد الخليج"
-    assert stored["Item"]["item_name"] == "صنف\u200c قياسي"
+    assert stored["Supplier"]["supplier_name"] == "مورد الخليج"
+    assert stored["Item"]["item_name"] == "صنف قياسي"
     # Formula prefixes on strict fields still return IMP-FORMULA, not IMP-SCHEMA.
     refuses(importer, batch({"Customer": [{"customer_code": " =SUM(1)"}]}), "IMP-FORMULA")
     refuses(importer, batch({"Customer": [{"customer_code": "＝1+1"}]}), "IMP-FORMULA")
-    # Name-only masters differing only by a format mark still collide as IMP-DUPLICATE.
+    # A name-only master twin carrying a format mark is refused by the mark (Q-556).
     refuses(importer, batch({"Customer": [
         {"customer_name": "شركة الفجر"},
         {"customer_name": "شركة الفجر\u200f"},
-    ]}), "IMP-DUPLICATE")
+    ]}), "IMP-SCHEMA")
 
 
 @pytest.mark.parametrize("twin", [
@@ -233,10 +238,100 @@ def test_warehouse_name_accepts_ordinary_ascii_and_clean_arabic(backend, warehou
         ],
         "Item": [{"item_code": "I1"}],
         "Warehouse": [{"warehouse_name": warehouse_name}],
-        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "valuation_rate": "100.00"}],
+        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "amount": "100.00"}],
     }
     source = batch(datasets)
     assert importer.preview(source)["ok"]
     assert apply(importer, source)["status"] == "applied"
     stored = [r["row"] for r in backend.records("tenant-a", "Synthetic Trading") if r["entity"] == "Warehouse"]
     assert stored == [{"warehouse_name": warehouse_name}]
+
+
+# #941 (ERP-013 slice 2b), Eldon 54: lost cover of the #932 round, and the six tests of Eldon's item 50 of #932.
+# Synthetic data only.
+
+
+def test_a_code_twin_inside_one_part_is_refused_at_staging_with_list_rows_and_part(store):
+    twins = part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha"},
+                               {"customer_code": "c1", "customer_name": "Gamma"}]}, 2, 3)
+    error = code_of(OpeningImporter(store).stage, twins)
+    assert (error.code, error.duplicate) == ("IMP-DUPLICATE", {"list": "Customer", "rows": [1, 2], "parts": [2, 2]})
+
+
+def test_a_store_of_the_932_version_with_waiting_parts_opens_takes_the_last_part_and_posts(tmp_path):
+    path = str(tmp_path / "claim.db")
+    first = SQLiteImportBackend(path, session=nc.session, company_currencies=nc.COMPANIES)
+    parts = small()
+    OpeningImporter(first).stage(parts[0])
+    OpeningImporter(first).stage(parts[1])
+    first.close()
+    old = sqlite3.connect(path)  # the columns this slice adds are not there in a #932 store
+    for column in ("staged_by", "confirmed_groups_json", "confirmed_by", "confirmed_at"):
+        old.execute(f"ALTER TABLE import_claim_parts DROP COLUMN {column}")
+    old.execute("ALTER TABLE import_distinct_confirmations DROP COLUMN confirmed_at")
+    old.commit()
+    old.close()
+    reopened = SQLiteImportBackend(path, session=nc.session, company_currencies=nc.COMPANIES)
+    try:
+        importer = OpeningImporter(reopened)
+        assert importer.stage(parts[2])["missing"] == []
+        assert post(importer)["status"] == "applied" and len(posted(reopened)) == 8
+    finally:
+        reopened.close()
+
+
+def test_item50_1_refused_withdraw_and_apply_of_parts_are_in_the_failures(store):
+    importer = OpeningImporter(store)
+    assert code_of(importer.withdraw_parts, dict(CLAIM)).code == "IMP-PARTS"
+    assert code_of(importer.apply_parts, dict(CLAIM), confirmed_by="someone-else", plan_hash="0" * 64).code == "IMP-CONFIRM"
+    assert [(f["code"], f["user_id"], f["batch_id"]) for f in store.failures("tenant-a")] == [
+        ("IMP-PARTS", "reviewer", "opening-1"), ("IMP-CONFIRM", "reviewer", "opening-1")]
+
+
+def test_item50_2_another_user_on_the_second_look_cannot_stage(store, monkeypatch):
+    calls, real = [], store.identity
+
+    def other_user_after_first_look():
+        calls.append(1)
+        return dict(real(), user_id="colleague") if len(calls) > 1 else real()
+    monkeypatch.setattr(store, "identity", other_user_after_first_look)
+    assert code_of(OpeningImporter(store).stage, small()[0]).code == "IMP-AUTH"
+    assert store.conn.execute("SELECT COUNT(*) FROM import_claim_parts").fetchone()[0] == 0
+
+
+def test_item50_3_an_empty_tax_number_in_a_part_clears_the_stored_one(store):
+    importer = OpeningImporter(store)
+    masters = batch({"Customer": [{"customer_code": "C1", "customer_name": "Alpha", "tax_id": "7"}]}, batch_id="masters-1")
+    importer.apply(masters, confirmed_by="reviewer", plan_hash=importer.preview(masters)["plan_hash"])
+    parts = small()
+    parts[1] = part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha", "tax_id": ""},
+                                  {"customer_code": "C2", "customer_name": "Gamma"}]}, 2, 3)
+    for source in parts:
+        importer.stage(source)
+    post(importer)
+    c1, = [r["row"] for r in posted(store) if r["entity"] == "Customer" and r["row"].get("customer_code") == "C1"]
+    assert "tax_id" not in c1
+
+
+def test_item50_4_a_part_with_an_empty_tax_number_then_without_that_field_is_a_conflict(store):
+    importer = OpeningImporter(store)
+    rows = [{"customer_code": "C1", "customer_name": "Alpha", "tax_id": ""}, {"customer_code": "C2", "customer_name": "Gamma"}]
+    importer.stage(part({"Customer": rows}, 2, 3))
+    rows[0].pop("tax_id")
+    assert code_of(importer.stage, part({"Customer": rows}, 2, 3)).code == "IMP-CONFLICT"
+
+
+def test_item50_5_a_part_with_the_check_report_of_other_rows_is_refused(store):
+    source = small()[1]  # two customers; the report below is of two other rows, so only its rows differ
+    other = part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha"},
+                               {"customer_code": "C3", "customer_name": "Delta"}]}, 2, 3)
+    source["prevalidation"] = other["prevalidation"]
+    assert code_of(OpeningImporter(store).stage, source).code == "IMP-REPORT"
+
+
+def test_item50_6_prepare_parts_with_part_3_on_another_date_is_a_conflict():
+    parts = small()
+    parts[2] = part(parts[2]["datasets"], 3, 3, posting_date="2026-01-02")
+    with pytest.raises(ImportFailure) as exc:
+        prepare_parts(parts, 10_000, lambda e, k: None, lambda t, c: "SAR")
+    assert exc.value.code == "IMP-CONFLICT"

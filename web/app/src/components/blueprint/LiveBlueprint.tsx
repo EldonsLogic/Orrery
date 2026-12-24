@@ -7,9 +7,11 @@ import { Alert } from '../../ui';
 import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
 import { demoToken, type LiveServices } from '../../lib/live';
+import { parseOrigins, type Origins } from '../../blueprint/origins';
+import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
 
-type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint };
+type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** A minimal check of the top-level parts the viewer reads; a draft without them is shown as an error, never drawn. */
@@ -27,7 +29,7 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
     });
     const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown }) : null;
     if (body?.status === 'incomplete') return { status: 'incomplete' };
-    if (body?.status === 'draft' && draftShape(body.blueprint)) return { status: 'draft', blueprint: body.blueprint };
+    if (body?.status === 'draft' && draftShape(body.blueprint)) return { status: 'draft', blueprint: body.blueprint, origins: parseOrigins(body) };
     return { status: 'error' };
   } catch {
     return { status: 'error' };
@@ -49,7 +51,13 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
 
   if (state.status === 'draft') {
     try {
-      return <BlueprintDocument view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)} locale={locale} />;
+      return (
+        <BlueprintDocument
+          view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
+          origins={<PlanOrigins origins={state.origins} />}
+          locale={locale}
+        />
+      );
     } catch {
       return <Alert tone="danger" title={t('title')}>{t('live.error')}</Alert>; // a malformed draft is not shown
     }

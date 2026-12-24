@@ -1,0 +1,119 @@
+/* Where each line came from (WEB-062). Foundation roles only (styles/foundation.css). The line and its value on one side,
+   the owner's words beside it from 48rem; on phones the words sit under the line. */
+.root,
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.root {
+  gap: var(--space-3);
+}
+
+.title,
+.groupTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+}
+
+.title {
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h2-line-ar);
+}
+
+.groupTitle {
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .groupTitle {
+  line-height: var(--text-h3-line-ar);
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-weight: var(--text-body-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-0_5) var(--space-3);
+  padding: var(--space-1_5) var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.row + .row {
+  border-block-start: var(--hairline);
+}
+
+@media (min-width: 48rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding-inline: var(--space-3);
+  }
+}
+
+.line {
+  display: grid;
+  align-content: start;
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .label {
+  line-height: var(--text-small-line-ar);
+}
+
+.value {
+  font-weight: var(--text-strong-weight);
+}
+
+.source {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-0_5);
+}
+
+.source p {
+  margin: 0;
+}
+
+.words {
+  font-weight: var(--text-label-weight);
+}

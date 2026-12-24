@@ -8,8 +8,8 @@ from __future__ import annotations
 # Section 1: library. STRICT tables need SQLite 3.37 or later.
 MIN_SQLITE_VERSION = (3, 37, 0)
 
-# Section 2: the schema version written in `owner.schema_version`.
-SCHEMA_VERSION = 1
+# Section 2: the schema version written in `owner.schema_version`. 2: the `used_keys` table (Q-925, option (a)).
+SCHEMA_VERSION = 2
 
 # Section 1 (P): files. Slice 1 builds `tenant` and `preauth`; the late file is slice 2 (TX10).
 FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
@@ -19,6 +19,10 @@ FAILED_MARKER_SUFFIX = ".failed"
 # (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
 CORRUPT_MARKER_SUFFIX = ".corrupt"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
+# Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
+# path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).
+FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "wal_gone", "wal_replaced")
+MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5
@@ -105,9 +109,15 @@ FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
 
-# Section 6.4: the defaults, and here also the most a caller may ask for.
+# Sections 6.4 (the defaults, and here also the most a caller may ask for) and 3 (M6).
 READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2
+WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS = 10, 1.0
+WAL_TRUNCATE_BUSY_TIMEOUT_MS = 0  # (P), Q-926 (5): not the 5 s of section 1, for which every write would wait
 FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
+# Section 6.3 (provisional, D1: SEC-008 owns the receipt shape): the statuses of a receipt. Only `committed` is implied
+# by a missing receipt, and only for a row that is not `write_through`.
+RECEIPT_STATUSES = frozenset({"committed", "rejected", "conflict"})
+RECEIPT_COMMITTED = "committed"
 
 # Section 1: fields the spool itself writes in every body; a caller may not set them.
 SPOOL_FIELDS = ("instance_id", "stream", "seq", "key_id", "phase", "audit_id", "tenant_id", "audit_class", "ts")
@@ -161,6 +171,12 @@ UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_id
 # so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
 # match it.
 TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
+# Fix round 1, M1 (P, Q-938; not a founder's decision): at most this many ids issued and not used yet per file (Q-925,
+# option (a)). `issue_audit_id` refuses above it; nothing is dropped or forgotten.
+ISSUED_UNUSED_CAP = 8192
+# README condition 16 (Eldon's line-by-line of #890): the operator id of `reconcile_missing` is a staff subject, the
+# `staffSubject` pattern of contracts/country-pack-common.schema.json without its end anchor; used with `re.fullmatch`.
+STAFF_SUBJECT_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}"
 SECURITY_REASON_MAX_BYTES = 256
 IDEMPOTENCY_KEY_MAX_BYTES = 256
 MALFORMED_PLACEHOLDER = "-malformed-"

@@ -1,8 +1,8 @@
 # ADR-0142: The facts of a UAE tax invoice live on the invoice, with safe defaults the user may change before posting (CMP-046 slice 2)
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending. Needs both founders (Tier 3, rigid zone): Eldon's line-by-line review (ADR-0031) and the security review (RULES 42).
+Approved by: both founders, 2026-12-24 (Tier 3, rigid zone). Eldon: line-by-line review (ADR-0031) and "accepted from my side" on PR #914 at d74d8d2f. Partner: "1. A" on the card "yes, accept it: nothing is filled in silently". With it every line below marked "Partner side" stands as written; nothing there is left to confirm. Point 3 (Q-945): both founders chose option C, one reviewed UAE VAT file (Eldon on PR #914, partner "8. A", the same day); it is not built yet, so standard-rated UAE invoices stay refused until it is. Security review (RULES 42): passed, recorded on PR #914.
 
 Plan ID: CMP-046.
 

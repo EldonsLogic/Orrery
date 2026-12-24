@@ -5,7 +5,9 @@ Expected values are computed per document and rounded half up to the currency ex
 summed. Stock value uses moving average per (item, warehouse) in replay order, rounded once at the end.
 Tolerance per metric (or family, or `default`; the first rule present wins): allowed = abs_minor +
 per_document_minor x documents + per_line_minor x lines (integers, capped, default 0 when no rule is given).
-Tax and net are rounded per document here and, in the engine, probably per line (Q-242): use per_line_minor.
+Tax is rounded once per document here and in the engine at its default setting (ADR-0125 and the ERP-014 property
+tests on the bench). Net is rounded once per document here and on each line by the simulated port and probably the
+engine (Q-242). per_line_minor is for that, and for a site set to round tax on each row; the default is zero (Q-363).
 """
 from __future__ import annotations
 

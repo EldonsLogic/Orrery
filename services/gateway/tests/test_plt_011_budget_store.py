@@ -4,6 +4,8 @@ Contract: contracts/model-call.md section 6; design: docs/architecture/model-gat
 """
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 from pathlib import Path
 import sys
@@ -21,6 +23,7 @@ from gateway import (  # noqa: E402
     BudgetLayer,
     BudgetPolicy,
     BudgetRefusedError,
+    BudgetStoreUnavailable,
     DEFAULT_ASSUMED_RATES,
     GatewayContext,
     GatewayMeter,
@@ -334,7 +337,7 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
 
         def slow(route, req, ctx):
             clock.now += 61
-            store.sweep()  # the sweeper releases the hold while the call is still out
+            store.sweep()  # the sweeper charges the sent hold its estimate while the call is still out (Q-923)
             return ProviderResponse(output="late secret", input_tokens=30, output_tokens=20)
 
         meter = _regional_meter(events)
@@ -347,7 +350,10 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
         self.assertNotIn("late secret", str(err.exception))
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["data"]["cost_micro_usd"], 50)
-        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 50)])
+        # Option A of Q-923: the estimate (50) was charged, so the reply corrects it, never adds to it. The late reply
+        # is still alerted, with no overrun (contract 6.3 as it reads before Eldon's change: 50).
+        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 0)])
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 50])
 
     def test_attribution_per_agent_and_grant_comes_from_the_verified_context(self) -> None:
         events: list = []
@@ -829,7 +835,7 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
 
         def very_late(route, req, ctx):
             clock.now += 61
-            store.sweep()  # released at its TTL (60)
+            store.sweep()  # charged its estimate at its TTL (60), Q-923
             clock.now += 301
             store.sweep()  # pruned after its retention (300)
             return ProviderResponse(output="late", input_tokens=5, output_tokens=5)
@@ -839,12 +845,139 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
         with self.assertRaises(ModelCallRefused) as err:
             router.execute(_ctx(), _req(5, 5))
         self.assertFalse(err.exception.reservation_released)
-        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 10)])
+        # Only what exceeds the charged estimate (nothing here) is charged again: never the whole cost twice.
+        self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 0)])
         self.assertEqual(len(events), 1)
         self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [10, 10])
         self.assertFalse(router.unsettled_charges(store))
         other = _regional(meter, store, _transport(1, 1))
         self.assertEqual(other.execute(_ctx("t_b"), _req(1, 1)).output, "ok:t_b")  # no latch for other tenants
+
+
+class _SqlError(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+class _StandIn:
+    """A stand-in connection: `answer` is what its server does with a statement."""
+
+    def __init__(self, answer) -> None:
+        self._answer, self.fetched, self.cancelled, self.terminated = answer, False, False, False
+
+    async def fetch(self, sql, *args):
+        self.fetched = True
+        try:
+            return await self._answer()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+async def _healthy():
+    return []
+
+
+async def _silent():
+    await asyncio.Event().wait()
+
+
+def _blocked_by(attempt_s: float):
+    """A live server whose statement is blocked: it ends it at its own limit (75% of ours) with 57014."""
+    async def answer():
+        await asyncio.sleep(max(1, int(attempt_s * 750)) / 1000)
+        raise _SqlError("57014")
+    return answer
+
+
+def _raises(exc: BaseException):
+    async def answer():
+        raise exc
+    return answer
+
+
+@unittest.skipIf(sys.version_info < (3, 11), "the PostgreSQL store needs Python 3.11")
+class IdleConnectionTests(unittest.TestCase):
+    """Eldon's #915 D9, without a server: which failures drop the healthy idle connections of the store."""
+
+    def db(self, attempt_s: float, answer, spares: int = 16):
+        from gateway.budget_postgres import _Database
+
+        db = _Database(dict, attempt_s, 8)
+        self.addCleanup(db.close)
+        watched = [_StandIn(_healthy), _StandIn(_healthy)]
+        used = [_StandIn(answer) for _ in range(spares)]  # popped from the end, so the watched two are taken last
+
+        async def connect():
+            used.append(_StandIn(answer))
+            return used[-1]
+        db._idle[:] = watched + used
+        db._connect = connect
+        return db, watched, used
+
+    def attempt(self, db, full: bool, cancel: bool = False) -> None:
+        async def run():
+            task = asyncio.ensure_future(db._once("SELECT 1", (), full))
+            if cancel:
+                await asyncio.sleep(0.01)
+                task.cancel()
+            await task
+        with self.assertRaises(BaseException):
+            asyncio.run(run())
+
+    def test_a_blocked_call_keeps_the_healthy_idle_connections(self) -> None:
+        def blocked_call(attempt_s: float, deadline_s: float):
+            db, watched, used = self.db(attempt_s, _blocked_by(attempt_s))
+            with self.assertRaises(BudgetStoreUnavailable):
+                db.call("reserve", "SELECT 1", (), deadline_s)
+            return db, watched, used
+        pairs = ((2.0, 4.0), (0.3, 0.5), (2.0, 15.0))
+        with ThreadPoolExecutor(len(pairs)) as pool:
+            results = list(pool.map(lambda pair: blocked_call(*pair), pairs))
+        for pair, (db, watched, used) in zip(pairs, results):
+            with self.subTest(pair=pair):
+                ran = [c for c in used if c.fetched]
+                self.assertGreaterEqual(len(ran), 2)
+                self.assertEqual([c.cancelled for c in ran], [True] + [False] * (len(ran) - 1))  # the last
+                self.assertTrue(all(c.terminated and c not in db._idle for c in ran))  # never reused
+                self.assertEqual([c.terminated for c in watched], [False, False])
+                self.assertEqual(db._idle[:2], watched)
+
+    def test_a_full_attempt_without_an_answer_drops_the_idle_connections(self) -> None:
+        db, watched, used = self.db(0.3, _silent, spares=1)
+        with self.assertRaises(BudgetStoreUnavailable):
+            db.call("reserve", "SELECT 1", (), 0.5)
+        self.assertTrue(used[0].cancelled and used[0].terminated)
+        self.assertEqual([c.terminated for c in watched], [True, True])
+        self.assertNotIn(watched[0], db._idle)
+
+    def test_a_dead_server_drops_them_even_on_a_shortened_attempt(self) -> None:
+        for exc in (OSError("broken pipe"), ConnectionResetError(), _SqlError("57P01"), _SqlError("08006")):
+            with self.subTest(exc=exc):
+                db, watched, used = self.db(2.0, _raises(exc), spares=1)
+                self.attempt(db, full=False)
+                self.assertTrue(used[0].terminated)
+                self.assertEqual([c.terminated for c in watched], [True, True])
+                self.assertEqual(db._idle, [])
+
+    def test_a_cancelled_attempt_drops_them_only_when_it_was_full(self) -> None:
+        for full in (False, True):
+            with self.subTest(full=full):
+                db, watched, used = self.db(2.0, _silent, spares=1)
+                self.attempt(db, full=full, cancel=True)
+                self.assertTrue(used[0].cancelled and used[0].terminated)
+                self.assertEqual([c.terminated for c in watched], [full, full])
+                self.assertEqual(db._idle, [] if full else watched)
+
+    def test_a_statement_limit_keeps_them(self) -> None:
+        db, watched, used = self.db(2.0, _raises(_SqlError("57014")), spares=1)
+        self.attempt(db, full=True)
+        self.assertTrue(used[0].terminated)
+        self.assertEqual(db._idle, watched)
 
 
 if __name__ == "__main__":

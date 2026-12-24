@@ -30,7 +30,7 @@ describe('draft fetch', () => {
   it('sends the bearer token and no cookies, and passes the draft on', async () => {
     const f = reply(200, { status: 'draft', blueprint: shaped });
     vi.stubGlobal('fetch', f);
-    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: shaped });
+    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: shaped, origins: null });
     expect(f.mock.calls[0]?.[0]).toBe(`${live.url}/v1/discovery/draft`);
     expect(f.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { authorization: `Bearer ${live.token}` } });
   });

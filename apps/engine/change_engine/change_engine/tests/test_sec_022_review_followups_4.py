@@ -9,6 +9,7 @@ Synthetic data only.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import unittest
 from unittest import mock
@@ -1295,6 +1296,18 @@ class TestSubjectIdMatchesPointer(_AdapterPlanBase):
             self.assertEqual(seen["in_memory"], seen["offline_engine"])
 
 
+def _older_engine_takes_type(adapter: ChangeEngineAdapter, step: dict):
+    """BPL-033 slice 2: the engine backend now refuses every `/type` change at plan (it writes none). The type-change
+    history these tests read is that of an older site, whose backend answered applied to a type change and wrote
+    nothing; this emulates that site. The in-memory adapter needs nothing."""
+    if adapter.frappe_backend is None or step["params"].get("property") != "/type":
+        return contextlib.nullcontext()
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch("change_engine.adapter.frappe_backend.unbuilt_definition_reason", return_value=None))
+    stack.enter_context(mock.patch.object(FrappeRuntimeBackend, "execute_step", lambda *a, **k: None))
+    return stack
+
+
 class TestTypeChangeHistoryRefusesOptions(_AdapterPlanBase):
     """Fix round 2 item 2: any earlier or same-artifact /type change defeats the non-link /options proof."""
 
@@ -1340,6 +1353,10 @@ class TestTypeChangeHistoryRefusesOptions(_AdapterPlanBase):
     ) -> None:
         inv = _inverse_for(base, target, [inv_step])
         art = _artifact([step], base=base, target=target, inverse=inv)
+        with _older_engine_takes_type(adapter, step):
+            self._plan_and_apply_gated(adapter, art, key)
+
+    def _plan_and_apply_gated(self, adapter: ChangeEngineAdapter, art: dict, key: str) -> None:
         pl = adapter.call("plan", _ctx(), {"artifact": art})
         self.assertTrue(pl["ok"], pl)
         self.assertEqual(pl["result"]["verdict"], "needs_gate_approval", pl)

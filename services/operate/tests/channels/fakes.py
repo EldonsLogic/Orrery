@@ -224,8 +224,8 @@ class FakePeople:
     member. A session is the pair itself, or ("fresh", tenant, user)."""
 
     def __init__(self, members=()):
-        self.versions = {m: 1 for m in members}
-        self.roles = {m: {"sales"} for m in members}
+        self.versions = dict.fromkeys(members, 1)
+        self.roles = {m: {"sales"} for m in self.versions}
         self.paused, self.fail = set(), False
 
     def member(self, tenant_id, user_id):

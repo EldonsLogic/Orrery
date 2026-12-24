@@ -31,9 +31,16 @@ The BPL-027 bench class gains five real-bench tests (test_09 to test_12, after t
 ## Still left out (not the whole trading template)
 Child tables, the attachment type, the stock report binding (stock_on_hand) and the unique customer and supplier codes are still taken out of the fixture before apply (`apply_ready`). Arabic labels on new fields are recorded, not written (slice 4 card).
 
+## Second run, after slice 4 (#966) was merged into this branch (coordinator 252)
+- Merge of 395e23ce (#966, slice 4 reviewed head) into this branch. Two conflicts, both resolved by keeping both sides: the test file (this branch's test_09 to test_12 and slice 4's `test_09_an_existing_report_is_changed_and_put_back`, every test unchanged; no two methods share a name, so none renamed) and `BPL027_MINIMUM_TESTS`, now 16, counted from the file (16 live tests in the class).
+- Bench run on this machine, fresh site, `REQUIRE_BPL027_LIVE=1`, project bpl027c252, same image and versions as above (frappe 15.131.0, erpnext 15.129.2, hrms 15.64.8, change_engine 0.1.0), run on an export of the merged working tree (test file sha256 e4d4123a...). Class run 2026-12-24 15:40:31 to 15:43:11 (+02:00): `Ran 16 tests in 158.070s`, `OK`, 0 skipped.
+- Red before, green now: test_12 (an update of our own existing report by a second revision) ended `recovery_required` in the first run; now it ends `applied`, reads back the new roles, changes only that report's rows (one role row removed), and rolls back to v1. Slice 4's fix (the report row and the stored outcome hold times as text) removed the cause found above. Both reads of `modified` were again the same datetime. Slice 4's own report test and every other test of the class pass too.
+- Still not proven: a compiled second revision that adds a field (above), the drill (not a test), and the parts of the trading template still left out (child tables, the attachment type, the stock report, the unique codes). Not the whole trading template.
+- Cleanup: containers, volumes, networks and the image tag of bpl027c252 removed by name; the scratch export deleted.
+
 ## Files touched
 - apps/engine/change_engine/change_engine/tests/test_bpl_027_fixture_real_adapter.py: test_09, 09b, 10, 11, 12 and their helpers (compiled revision, engine rows, information_schema column check).
-- infra/dev/docker/run_real_bench_ci.py: BPL027_MINIMUM_TESTS 10 to 15.
+- infra/dev/docker/run_real_bench_ci.py: BPL027_MINIMUM_TESTS 10 to 15, then 16 after the merge of slice 4.
 
 ## Decisions
 - None.
@@ -42,4 +49,4 @@ Child tables, the attachment type, the stock report binding (stock_on_hand) and 
 Unknown.
 
 ## Next step
-Slice 4 (BPL-033): the report baseline fix above (not run here), then rerun this class to confirm test_12. A `field.reorder` engine write (or a compiler option) before a field can be added by a second revision.
+Done in the second run: slice 4's report baseline fix is merged here and test_12 is green. Still open: a `field.reorder` engine write (or a compiler option) before a field can be added by a second revision.

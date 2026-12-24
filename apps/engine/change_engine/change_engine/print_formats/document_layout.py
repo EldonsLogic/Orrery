@@ -171,6 +171,12 @@ bdi[dir="rtl"] { direction: rtl; }
 }
 .delivery-box { border: 1px solid var(--doc-border); background: var(--doc-surface); margin-bottom: 4.5mm; break-inside: avoid; }
 .lines-table { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
+[data-document-kind="customer_statement"] .lines-table { table-layout: fixed; }
+[data-document-kind="customer_statement"] .lines-table th:nth-child(1) { width: 20mm; }
+[data-document-kind="customer_statement"] .lines-table th:nth-child(2) { width: 44mm; }
+[data-document-kind="customer_statement"] .lines-table th:nth-child(4) { width: 40mm; }
+[data-document-kind="customer_statement"] .lines-table th:nth-child(5) { width: 40mm; }
+[data-document-kind="customer_statement"] .lines-table td.desc-col { overflow-wrap: normal; }
 .lines-table th {
   background: var(--doc-panel); color: var(--brand-primary);
   border-top: 1.5px solid var(--brand-primary); border-bottom: 1.5px solid var(--brand-primary);
@@ -179,9 +185,12 @@ bdi[dir="rtl"] { direction: rtl; }
 }
 .th-ar, .th-en { font-size: 8.8pt; font-weight: 700; }
 .th-en { direction: ltr; }
-.lines-table td { border: 1px solid var(--doc-border-soft); padding: 2mm 1.5mm; vertical-align: top; font-size: 9pt; }
+.lines-table td {
+  border: 1px solid var(--doc-border-soft); padding: 2mm 1.5mm; vertical-align: top; font-size: 9pt;
+  overflow-wrap: anywhere;
+}
 .num-col { text-align: center; white-space: nowrap; }
-.code-col { text-align: center; white-space: nowrap; font-weight: 600; }
+.code-col { text-align: center; font-weight: 600; }
 .desc-col { text-align: right; }
 .item-desc-ar { font-weight: 600; color: var(--doc-text); }
 .item-desc-en { direction: ltr; text-align: left; font-weight: 500; color: var(--doc-text-secondary); }
@@ -212,6 +221,7 @@ bdi[dir="rtl"] { direction: rtl; }
 .notes-body, .terms-body { margin-top: 1mm; font-size: 9pt; color: var(--doc-text-secondary); }
 .terms-body div { margin-top: 0.8mm; }
 .terms-body div, .notes-body { unicode-bidi: plaintext; }
+.notes-box, .terms-box, .delivery-box { overflow-wrap: anywhere; }
 .status-pill {
   display: inline-block; margin-top: 1.5mm; padding: 0.6mm 2.2mm; font-size: 9pt; font-weight: 700;
   border: 1px solid currentColor; border-radius: 1mm; background: var(--doc-surface);

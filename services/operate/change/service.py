@@ -179,9 +179,9 @@ class ChangeService:
 
     def check_report_turn(self, principal, decision: RouteDecision) -> None:
         """May this turn save a report at all? The chat's port asks before a model drafts anything."""
-        self._check_caller(principal, "change_report_no_permission")
-        if not self.save_reports:
+        if not self.save_reports:  # before the role: while it is off nobody can save a report
             raise ChangeRefused("change_report_save_off")
+        self._check_caller(principal, "change_report_no_permission")
         self._check_decision(decision)
 
     def propose_report(self, principal, session_id: str, report: dict, decision: RouteDecision,

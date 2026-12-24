@@ -61,6 +61,10 @@ def test_a_record_type_this_company_calls_a_report_is_a_record(name, text):
 @pytest.mark.parametrize("text", ["Create a report of sales and delete customer 5",
                                   "Create a report of sales and show overdue invoices",
                                   "Create the report and give Ali the owner role",
+                                  "/change create a report of sales and give Ali the owner role",
+                                  "/change create a report of sales and delete the accountant role",
+                                  "/change create a report of sales and show overdue invoices",
+                                  "/غير أنشئ تقرير المبيعات وأعط علي دور المالك",
                                   "Create a sales report then email it to Ali",
                                   "أنشئ تقريرًا للمبيعات وأعط علي دور المالك", "أنشئ تقرير المبيعات ثم احذف العميل 5"])
 def test_a_report_request_with_a_second_order_asks_first(text):

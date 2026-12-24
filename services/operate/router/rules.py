@@ -138,6 +138,11 @@ def _saves_report(t: str, entity_names=()) -> bool:
         _REPORT_NAME.search(e) and re.search(rf"(?<!\w){re.escape(e)}(?!\w)", t) for e in map(normalise, entity_names))
 
 
+def _second_order(t: str) -> bool:
+    """A report request that asks for something else too: the person is asked which, so nothing is dropped in silence."""
+    return any(p.search(t) for p in (_THEN_READ, _THEN_ACT, _THEN_MORE))
+
+
 def rule_risk(t: str, mode: str) -> str:
     if mode not in ("act", "change"):
         return "R0"
@@ -163,6 +168,8 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         if mode in ("act", "change") and _ACT_BARE.match(body) and _is_bare_ref(body, entity_names):
             extra.add("ambiguous_reference")  # an explicit command still has to say which record
         if mode == "change" and _saves_report(body, entity_names):
+            if _second_order(body):
+                return RuleResult(None, "low", frozenset(reasons | extra | {"mixed_intent"}), meta=meta)
             return RuleResult(mode, "high", frozenset(reasons | extra | {REPORT_REQUEST}), True, "R2", meta, True)
         return RuleResult(mode, "high", frozenset(reasons | extra), True, rule_risk(t, mode), meta, True)
     t = _FILLER.sub("", t)
@@ -189,7 +196,7 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
             return done(None, "low", {"mixed_intent"})
         return done("ask", "high", {"read_verb"})
     if _saves_report(t, entity_names):
-        if any(p.search(t) for p in (_THEN_READ, _THEN_ACT, _THEN_MORE)):
+        if _second_order(t):
             return done(None, "low", {"mixed_intent"})
         # R2 whatever roles the words name: this turn can only end in one new report, or in nothing
         return RuleResult("change", "high", frozenset(reasons | {"imperative_action", REPORT_REQUEST}), True, "R2", meta)

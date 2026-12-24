@@ -255,13 +255,14 @@ def _visible_reports(deps, p: Principal) -> list:
 
 def _reports_list(deps, p):
     out, visible = [], _visible_reports(deps, p)
-    if len(visible) > MAX_LIST:  # the chat saves no report past this number; a setup made elsewhere can hold more
+    cut = len(visible) > MAX_LIST
+    if cut:  # the chat saves no report past this number; a setup made elsewhere can hold more
         log.warning("report list cut: %d of %d shown", MAX_LIST, len(visible))
         deps.counter.incr("/v1/reports", "list_cut")
     for r, roles, labels in visible[:MAX_LIST]:
         metrics = [{"ref": m["ref"], **({"display": m["display"]} if "display" in m else {})} for m in r["metrics"]]
         out.append({"id": r["id"], "kind": r["kind"], "labels": labels, "metrics": metrics, "visibleToRoles": roles})
-    return {"reports": out}, len(out)
+    return {"reports": out, **({"more": True} if cut else {})}, len(out)  # the reader is told that the list is cut
 
 
 def _departments_list(deps, p):

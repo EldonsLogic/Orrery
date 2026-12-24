@@ -161,6 +161,9 @@
           "items": {
             "$ref": "#/$defs/reportDefinition"
           }
+        },
+        "more": {
+          "const": true
         }
       },
       "required": [

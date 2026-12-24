@@ -21,6 +21,7 @@ A report drafted in the chat can be saved: the chat shows it in plain words, the
 - After the review of e7b4eaf1 (Claude Sonnet 5.6, RULES 42 passed, 3 Medium, 3 Low): the router wants the report to be the thing that is made, Arabic spellings covered, the name rules hold on a rename, 100 reports per company, report or dashboard in the preview, the row names the host wiring.
 - OPR-042 and OPR-039 checked against main: both are built (#635, #661). Open there: Eldon's acceptance of ADR-0112, and one clause in `contracts/tool-api.md` section 7 (a catalog entry's own `retryable` wins), which goes with the next Tool API version.
 - Saving is a switch, off by default: the partner's side answered on #1012 that the real adapter refuses a report of figures only at plan. Nobody is offered a save that could only fail after the yes.
+- After the re-check of 7b759303 (Claude Sonnet 5.6, RULES 42 passed, three Lows): a second order after `/change` is asked back, the switch answers before the role, and the report list tells the reader when it is cut (route contract 0.2.0, an optional `more`).
 
 ## Checks
 The new tests were run against the code before the review fixes (red) and after them. Each guard was broken once in a scratch copy to see its test turn red. Results are in the PR.

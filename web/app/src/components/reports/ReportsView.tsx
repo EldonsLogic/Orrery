@@ -82,9 +82,9 @@ export const runReport = (port: ReportsPort, id: string, params: ReportParams): 
 /** The retry button of the reports catalogue: see `components/RetryButton.tsx`. */
 export const RetryButton = (props: { wait?: number; onClick: () => void }) => <Retry ns="reports" className={styles.muted} {...props} />;
 
-/** Null means the list could not be read; `onFail` gets the reason (code and wait). */
-export const listReports = (port: ReportsPort, onFail?: (f: ListFailure) => void): Promise<ReadonlyArray<ReportDefinition> | null> =>
-  port.list().catch((e: unknown) => { onFail?.(failureOf(e)); return null; });
+/** Null means the list could not be read; `onFail` gets the reason (code and wait), `onCut` hears that there are more. */
+export const listReports = (port: ReportsPort, onFail?: (f: ListFailure) => void, onCut?: () => void): Promise<ReadonlyArray<ReportDefinition> | null> =>
+  port.list(onCut).catch((e: unknown) => { onFail?.(failureOf(e)); return null; });
 
 /** Moves the page to the chosen report's name, unless the stylesheet hides it there because the report is beside the list. */
 function moveTo(el: HTMLElement | null) {
@@ -105,6 +105,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const t = useTranslations('reports');
   const locale = useLocale();
   const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
+  const [cut, setCut] = useState(false); // the company has more reports than the list holds
   const [selected, setSelected] = useState<string | null>(null);
   const [period, setPeriod] = useState(periods[0]?.period ?? '');
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -121,10 +122,12 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     let live = true;
     setListFailed(null);
     let why: ListFailure = { code: 'network' };
-    listReports(port, (f) => { why = f; }).then((d) => {
+    let more = false;
+    listReports(port, (f) => { why = f; }, () => { more = true; }).then((d) => {
       if (!live) return;
       if (d === null) { setListFailed(why); return; }
       setDefs(d);
+      setCut(more);
       setSelected((s) => s ?? d[0]?.id ?? null);
     });
     return () => { live = false; };
@@ -198,6 +201,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       ) : (
         <div className={styles.layout}>
           <nav aria-label={t('list.label')}>
+            {cut && defs ? <p className={styles.muted}>{t('list.cut', { shown: defs.length })}</p> : null}
             <ul className={styles.list}>
               {(defs ?? []).map((d) => (
                 <li key={d.id}>

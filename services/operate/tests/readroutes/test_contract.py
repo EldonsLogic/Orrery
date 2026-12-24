@@ -42,6 +42,16 @@ def test_examples_match_the_schema(path):
     check(doc, name)
 
 
+def test_a_cut_list_matches_the_schema(make_deps, world):
+    first = world.reports["t_acme"][0]
+    world.reports["t_acme"] = [dict(first, id=f"r_{i:03d}") for i in range(101)]
+    doc = json.loads(call(make_deps()).body)
+    assert doc["more"] is True and len(doc["reports"]) == 100
+    check(doc, "reportsList")
+    with pytest.raises(jsonschema.ValidationError):
+        check({**doc, "more": False}, "reportsList")  # said only when there are more
+
+
 def test_schema_refuses_extra_keys_and_bad_units():
     with pytest.raises(jsonschema.ValidationError):
         check({"report_id": "x", "period": "2026-11", "as_of": "2026-11-21", "currency": "SAR"}, "runRequest")

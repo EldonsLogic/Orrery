@@ -136,6 +136,12 @@ def test_with_the_switch_off_the_chat_says_so_and_offers_nothing_to_confirm(ask,
     assert w.bps.submitted == [] and w.port._changes.store.active(TENANT, "u1", w.sid) is None
 
 
+def test_with_the_switch_off_a_role_without_setup_rights_hears_the_same():
+    w = World(save_reports=False)
+    said = w.say(ASK, Principal(TENANT, "u3", ("accountant",), "tok"))
+    assert said == ChangeRefused("change_report_save_off").text("en") and w.asked == []  # nobody can save one yet
+
+
 @pytest.mark.parametrize("value", [None, "true", 1])
 def test_only_true_turns_saving_on(value):
     refused("change_report_save_off", World(save_reports=value).propose)

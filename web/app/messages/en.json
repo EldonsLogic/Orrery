@@ -2061,6 +2061,11 @@
         ]
       }
     },
+    "demo": {
+      "documentsBody": "Lists you already have, such as customers and items, save you typing.",
+      "documentsPoint": "Bring in a list of customers or items on the Records page.",
+      "readyPoint": "You can return to this guide from the menu."
+    },
     "eyebrow": "Getting started",
     "reassure": "Nothing goes live without your approval.",
     "stepsLabel": "Steps in this guide",
@@ -3253,7 +3258,7 @@
       "retry": "Try again"
     },
     "build": {
-      "title": "How your plan became a system",
+      "title": "How your plan became a practice copy",
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
@@ -3278,7 +3283,8 @@
       "notYet": "Not yet",
       "warnings": "Needs a look",
       "notTested": "What this month did not test",
-      "noVat": "Your plan says the company is not registered for VAT, so this month has no VAT."
+      "noVat": "Your plan says the company is not registered for VAT, so this month has no VAT.",
+      "drafts": "{vat, select, yes {Sales, purchases and VAT} other {Sales and purchases}} here count every document of the month, also those that still wait. Home and Reports count only what a person has approved."
     },
     "waiting": {
       "title": "Waiting for a person",
@@ -3485,7 +3491,7 @@
   },
   "practiceReminders": {
     "title": "Payment reminders",
-    "intro": "For each invoice past its due date, code wrote a reminder from a fixed text. Read it, copy it if you like. This page can't send it.",
+    "intro": "For each invoice past its due date, code writes a reminder from a fixed text. Read it, copy it if you like. This page can't send it.",
     "loading": "Preparing the reminder drafts…",
     "open": "Still open",
     "due": "Was due on {day}",

@@ -33,7 +33,7 @@ function Status({ status, label }: { status: string; label: string }) {
 }
 
 /** The made-up month: each figure we expected beside what the practice copy showed, and what was not tested. */
-export function MonthSection({ month, notice, held, vat }: { month: Practice['month']; notice: Text; held: number; vat: boolean }) {
+export function MonthSection({ month, notice, held, drafts, vat }: { month: Practice['month']; notice: Text; held: number; /** An invoice or a bill still waits. */ drafts: boolean; vat: boolean }) {
   const t = useTranslations('practice.month');
   const locale = useLocale();
   // The words are the answer's own. No green tick while something still waits for a person.
@@ -104,6 +104,7 @@ export function MonthSection({ month, notice, held, vat }: { month: Practice['mo
         </tbody>
       </table>
       {rows.length < month.rows.length ? <p className={styles.quiet}>{t('noVat')}</p> : null}
+      {drafts ? <p className={styles.quiet}>{t('drafts', { vat: vat ? 'yes' : 'no' })}</p> : null}
       {month.warnings.length > 0 ? (
         <div className={styles.aside}>
           <h3 className={styles.subheading}>{t('warnings')}</h3>

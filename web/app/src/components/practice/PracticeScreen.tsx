@@ -25,14 +25,14 @@ export function PracticeScreen() {
     <div className={styles.page}>
       <header className={styles.head}>
         <h1 className={styles.title}>{t('title')}</h1>
-        <p className={styles.intro}>{t('intro')}</p>
+        {data ? <p className={styles.intro}>{t('intro')}</p> : null /* it says that the copy is made */}
       </header>
       {data ? (
         <>
           {/* The line above the page says it already; it is repeated only if the service ever words it differently. */}
           {company === shared('practice') ? null : <p className={styles.note}>{company}</p>}
           <BuildSection data={data} />
-          <MonthSection month={data.month} notice={data.notices.month} held={data.held.length} vat={data.vatRegistered} />
+          <MonthSection month={data.month} notice={data.notices.month} held={data.held.length} drafts={data.held.some((h) => h.kind.endsWith('_invoice'))} vat={data.vatRegistered} />
           <WaitingSection held={data.held} approved={data.approved.length} vat={data.vatRegistered} desk={desk} />
         </>
       ) : (

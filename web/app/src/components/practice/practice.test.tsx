@@ -107,6 +107,15 @@ describe('the states', () => {
       expect(await axeClean()).toEqual([]);
     }
   });
+  it.each(['en', 'ar'] as const)('says that the copy is made only when it is (%s)', async (locale) => {
+    const made = messages[locale].practice.intro;
+    answer(409, { error: { code: 'not_approved' } });
+    await mount(locale);
+    expect(host.textContent).not.toContain(made);
+    answer(200, fixture);
+    await mount(locale);
+    expect(host.textContent).toContain(made);
+  });
   it.each(['en', 'ar'] as const)('says to approve first, with the way there (%s)', async (locale) => {
     answer(409, { error: { code: 'not_approved' } });
     await mount(locale);
@@ -237,6 +246,23 @@ describe('the practice company', () => {
     answer(200, { ...changed((d) => void (d.month.rows[4]!.expected = '0.01')), vatRegistered: false });
     await mount(locale);
     expect(month().querySelectorAll('tbody tr')).toHaveLength(5); // a figure that is not zero is shown, whatever the plan says
+  });
+  it.each(['en', 'ar'] as const)('says that its sales count invoices that still wait, which Home and Reports do not (%s)', async (locale) => {
+    const line = (vat: string) => {
+      const said = messages[locale].practice.month.drafts;
+      return said.replace(/\{vat, select, yes \{(.*?)\} other \{(.*?)\}\}/, vat === 'yes' ? '$1' : '$2');
+    };
+    answer(200, fixture);
+    await mount(locale);
+    expect(host.textContent).toContain(line('yes'));
+    answer(200, { ...fixture, vatRegistered: false });
+    await mount(locale);
+    expect(host.textContent).toContain(line('no'));
+    for (const held of [fixture.held.filter((h) => !h.kind.endsWith('_invoice')), []]) { // only orders and payments, then nothing
+      answer(200, { ...fixture, held });
+      await mount(locale);
+      expect(host.textContent).not.toContain(line('yes'));
+    }
   });
   it('says so when nothing waits, and shows findings and a wording of the company sentence it does not know', async () => {
     answer(200, changed((d) => {

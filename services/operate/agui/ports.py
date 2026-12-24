@@ -67,6 +67,11 @@ class ApprovalReader(Protocol):
     def get(self, principal: Principal, approval_id: str) -> Optional[Approval]: ...
 
 
+class RolesUnread(Exception):
+    """The identity service said yes to a repeated check, and then the roles could not be read. Nobody gets in on it;
+    the yes still belongs into the number, since the identity service records nothing for it by itself."""
+
+
 class IdentityAdapter:
     """TokenVerifier over `IdentityService` (services/control-plane/identity)."""
 
@@ -78,11 +83,17 @@ class IdentityAdapter:
 
     def verify_again(self, token: str, tenant_id: str) -> Principal:
         """The same check for an open stream. A yes is not recorded one by one: it goes into `record_count`."""
-        return self._principal(self._identity.verify_customer_token(token, tenant_id, repeated=True), tenant_id)
+        claims = self._identity.verify_customer_token(token, tenant_id, repeated=True)
+        try:
+            return self._principal(claims, tenant_id)
+        except Exception as exc:
+            raise RolesUnread from exc
 
     def record_count(self, principal: Principal, screens: Iterable[str], minute: int, count: int) -> None:
+        """Each check covers every screen of the stream, so the whole number stands under each of them."""
         for screen in screens:
-            self._identity.record_repeated(principal.tenant_id, principal.subject, screen=screen, minute=minute, count=count)
+            self._identity.record_repeated(principal.tenant_id, principal.subject, screen=screen, minute=minute,
+                                           count=count)
 
     def _principal(self, claims, tenant_id: str) -> Principal:
         if claims.tenant != tenant_id:

@@ -23,6 +23,7 @@ from .calls import BoundedCalls, CallRefused, NotAsked
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
+from .ports import RolesUnread
 from .streaming import Pause, UpdatesStream
 
 log = logging.getLogger("agui")
@@ -117,10 +118,11 @@ class UpdatesConfig:
         log.error("agui alert name=item_given_up tenant=%s", tenant_id)
         self._alerts.send("item_given_up", tenant_id)
 
-    def checks_not_recorded(self, tenant_id: str, minute: int, count: int, error: Exception) -> None:
-        """The number of a stream's repeated identity checks may be missing from the audit log: it is in this line."""
-        log.error("agui alert name=checks_not_recorded tenant=%s minute=%s count=%s error=%s", tenant_id, minute, count,
-                  type(error).__name__)
+    def checks_not_recorded(self, tenant_id: str, person: str, screens, minute: int, count: int, error) -> None:
+        """The number of a stream's repeated identity checks may be missing from the audit log: all of it is in this
+        line. The hook is told the company only."""
+        log.error("agui alert name=checks_not_recorded tenant=%s person=%s screens=%s minute=%s count=%s error=%s",
+                  tenant_id, person, ",".join(screens), minute, count, type(error).__name__)
         self._alerts.send("checks_not_recorded", tenant_id)
 
     def ask(self, kind: str, tenant_id: str, seconds: float, fn, *args):
@@ -201,7 +203,7 @@ class _Checks:
         try:
             self._verifier.record_count(self._p, self._screens, minute, count)
         except Exception as exc:
-            self._cfg.checks_not_recorded(self._p.tenant_id, minute, count, exc)
+            self._cfg.checks_not_recorded(self._p.tenant_id, self._p.subject, self._screens, minute, count, exc)
             raise
 
 
@@ -397,6 +399,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
             fresh = deps.verifier.verify_again(_bearer(headers), p.tenant_id)
         except CallRefused:  # not a sign-out: the stream ends as failed, and the client comes back with its cursor
             raise
+        except RolesUnread:
+            checks.add()
+            raise AuthFailure(401)
         except Exception:
             raise AuthFailure(401)
         checks.add()

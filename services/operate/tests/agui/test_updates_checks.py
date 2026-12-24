@@ -94,7 +94,7 @@ def test_the_last_record_is_not_written_on_the_event_loop(world, checks):
     assert numbers(world)["hr", MINUTE] == len(checks) - 1 and [n.split("_")[0] for n in on] == ["agui-updates"]
 
 
-def test_a_number_that_cannot_be_written_ends_the_stream_and_alerts(world, checks, monkeypatch):
+def test_a_number_that_cannot_be_written_ends_the_stream_alerts_and_is_in_the_log(world, checks, monkeypatch, caplog):
     def down(*a, **kw):
         raise OSError("audit down")
 
@@ -104,6 +104,21 @@ def test_a_number_that_cannot_be_written_ends_the_stream_and_alerts(world, check
                                   on_alert=lambda *a: alerts.append(a)))
     assert notes(evs) == [] and evs[-1]["code"] == "internal_error" and world.deps.updates._open == {}
     assert soon(lambda: ("checks_not_recorded", "t_acme") in alerts)
+    assert f"tenant=t_acme person=u_1 screens=board,hr minute={MINUTE + 60} count=1 error=OSError" in caplog.text
+
+
+def test_a_yes_after_which_the_roles_cannot_be_read_is_in_the_number_and_ends_the_stream(world, checks, monkeypatch):
+    res, read = world.stream(world.sign_in("u_1", "staff"), polls=9, now=lambda: T0), world.identity.caller_roles
+
+    def roles(*a):
+        if len(checks) == 4:
+            raise OSError("roles down")
+        return read(*a)
+
+    monkeypatch.setattr(world.identity, "caller_roles", roles)
+    evs, _ = collect(res)
+    assert evs[-1]["code"] == "permission_denied" and len(checks) == 4
+    assert numbers(world) == {("board", MINUTE): 3, ("hr", MINUTE): 3} and len(records(world, "token.verify")) == 1
 
 
 @pytest.mark.parametrize("missing", ["verify_again", "record_count"])

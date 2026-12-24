@@ -2,7 +2,9 @@
 
 `mfa_satisfied` and `auth_time` are the outcome of authentication, supplied by
 the authenticator (the identity provider chosen in the spike), never by the
-end user's request. Every decision is audited; every failure denies."""
+end user's request. Every decision is audited; every failure denies.
+One exception: the repeated check of an open stream that says yes is counted by
+the caller, who hands in the number (`record_repeated`, ADR-0097 item 11)."""
 
 import hashlib
 import json
@@ -201,7 +203,8 @@ class IdentityService:
 
     def record_repeated(self, tenant_id, person_id, *, screen, minute, count) -> None:
         """One record for the repeated checks of a person on a screen in one minute that said yes. `minute` is its
-        first second. Several records may name the same minute (one per stream): their sum is the number."""
+        first second. Several records may name the same minute (one per stream): added up for one screen, they are the number of
+        that screen. Never add up two screens: a stream that shows both hands in the same checks under each."""
         if not (isinstance(screen, str) and re.fullmatch(r"[a-z_]{1,32}", screen) and _is_int(minute)
                 and minute >= 0 and minute % 60 == 0 and _is_int(count) and count > 0):
             raise IdentityError("IDN-051")

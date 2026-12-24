@@ -280,7 +280,7 @@ def world(make, tools):
 
         def stream(self, token, polls=2, **kw):
             cfg = UpdatesConfig(feed=OutboxNotificationFeed(store, rights.resolve), surface_roles=rights.surface_roles,
-                                authorize=rights.authorize, cursor_key=KEY, **kw)
+                                authorize=rights.authorize, cursor_key=KEY, product_domain="example.test", **kw)
             return updates(deps, cfg=cfg, token=token, data={"surfaces": ["hr", "board"]}, polls=polls)
 
     w = World()

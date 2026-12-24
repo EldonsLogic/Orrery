@@ -13,6 +13,9 @@ the cell starts, and an event that everybody may see happens for every tenant at
 - no stream is silent for as long as the web client waits before it gives a stream up (30 s);
 - the tenant with the trouble is shown nothing that could not be decided, and gets everything if the trouble ends;
 - every slot is given back.
+With `--identity-seconds 0.1 0.7 2` it measures instead what a slow identity service of one tenant does: below the
+time limit of 2 s none of its streams may fail or skip an event, at the limit they end as failed, and the others get
+everything as above.
 Exit code 1: a cell did not pass. `test_updates_load.py` runs the same code at a tiny size and asserts no speed."""
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ from agui.rights import FeedRights, Record  # noqa: E402
 from evstream import Context, MemoryStore, build_event  # noqa: E402
 
 TENANTS = ("t_load0", "t_load1", "t_load2")
+HOSTS = {f"{t[2:]}.example.test": t for t in TENANTS}
 SICK = TENANTS[0]  # the tenant whose service is in trouble, in the cells that have one
 CLIENT_PATIENCE = 30.0  # seconds: `idleTimeoutMs` in web/app/src/updates/ssePort.ts
 TOOL = {"name": "leave_request.get", "kind": "read", "entity": "leave_request",
@@ -55,6 +59,7 @@ class Cell:
     service: str = ""  # the service of tenant SICK that is in trouble, if any
     fails_for: float = 0.0  # it raises for so many seconds and is well again; 0: it never answers
     ends: str = "RUN_FINISHED"  # how a stream of SICK ends
+    takes: float = 0.0  # it answers, after so many seconds: SICK may fall behind but must not skip an event
 
 
 CELLS = (Cell("healthy"), Cell("services four times slower", slower=4),
@@ -70,14 +75,16 @@ class World:
         resolve_seconds = limits.pop("resolve_seconds", 1.0)
         self.cfg = UpdatesConfig(feed=OutboxNotificationFeed(self, rights.resolve, resolve_seconds=resolve_seconds),
                                  surface_roles=rights.surface_roles, authorize=rights.authorize,
-                                 cursor_key=os.urandom(32), **limits)
+                                 cursor_key=os.urandom(32), product_domain="example.test", **limits)
         self.deps = Dependencies(verifier=self, runtime=None, approvals=None, auditor=Auditor(self),
-                                 resolve_tenant=lambda host: host if host in TENANTS else None, updates=self.cfg)
+                                 resolve_tenant=HOSTS.get, updates=self.cfg)
 
     def answer(self, service: str, tenant: str, value):
         self.calls[service] += 1
         if self.trouble_since is not None and (service, tenant) == (self.cell.service, SICK):
-            if not self.cell.fails_for:
+            if self.cell.takes:
+                time.sleep(self.cell.takes)
+            elif not self.cell.fails_for:
                 self.over.wait()
             elif time.monotonic() - self.trouble_since < self.cell.fails_for:
                 raise OSError("down")
@@ -111,8 +118,8 @@ class World:
 async def watch(world: World, tenant: str, person: str, polls: int, opened: list) -> dict:
     """One screen: what it got and when, its longest silence and its last frame."""
     res = await asyncio.get_running_loop().run_in_executor(world.cfg.executor(), partial(
-        handle_updates_request, world.deps, method="POST", headers={"authorization": f"Bearer {person}"}, host=tenant,
-        body=b'{"surfaces":["hr"]}', max_polls=polls))
+        handle_updates_request, world.deps, method="POST", headers={"authorization": f"Bearer {person}"},
+        host=f"{tenant[2:]}.example.test", body=b'{"surfaces":["hr"]}', max_polls=polls))
     if res.status != 200:
         raise RuntimeError(f"a stream was refused: {res.status}")
     got, last, silence, end = [], time.monotonic(), 0.0, ""
@@ -127,7 +134,7 @@ async def watch(world: World, tenant: str, person: str, polls: int, opened: list
 
 
 async def _run(world: World, polls: int, people: int, every: float) -> dict:
-    opened, threads, number, calls, began = [], 0, 0, Counter(), time.monotonic()
+    opened, threads, stuck, number, calls, began = [], 0, 0, 0, Counter(), time.monotonic()
     others = threading.active_count()  # of the cells before this one: their idle threads stay until the process ends
     tasks = [asyncio.create_task(watch(world, t, f"u{i}", polls, opened)) for t in TENANTS for i in range(people)]
     try:
@@ -140,13 +147,17 @@ async def _run(world: World, polls: int, people: int, every: float) -> dict:
                 number += 1
                 for tenant in TENANTS:
                     world.happen(tenant, number)
-            threads = max(threads, threading.active_count() - others)
-            await asyncio.sleep(every)
+            again = time.monotonic() + every
+            while time.monotonic() < again:
+                threads = max(threads, threading.active_count() - others)
+                stuck = max(stuck, world.cfg._calls.stuck())
+                await asyncio.sleep(min(every, 0.05))
         streams = [t.result() for t in tasks]
     finally:
         world.over.set()
     seconds = time.monotonic() - start
-    return {"streams": streams, "events": number, "threads": threads, "seconds": time.monotonic() - began,
+    return {"streams": streams, "events": number, "threads": threads, "stuck": stuck,
+            "seconds": time.monotonic() - began,
             "per_second": {k: (n - calls[k]) / seconds for k, n in world.calls.items()}}
 
 
@@ -158,6 +169,8 @@ def grade(world: World, out: dict) -> dict:
     for s in out["streams"]:
         sick, ids = bool(cell.service) and s["tenant"] == SICK, [rid for rid, _ in s["got"]]
         expected = [] if sick and not cell.fails_for else everything
+        if sick and cell.takes:
+            expected = everything[:len(ids)]  # it may be behind when the measurement ends
         if ids != expected:
             faults.append(f"{s['tenant']} {s['person']}: {len(ids)} events shown, not the {len(expected)} expected")
         if s["end"] != (cell.ends if sick else "RUN_FINISHED"):
@@ -184,19 +197,26 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delay-ms", type=float, default=5.0, help="time one outside call takes")
     ap.add_argument("--every", type=float, default=2.0, help="seconds between two events of one tenant")
+    ap.add_argument("--identity-seconds", type=float, nargs="+", default=(), metavar="S",
+                    help="only these cells: the identity service of one tenant needs S seconds for each answer")
     a = ap.parse_args(argv)
+    limit = UpdatesConfig.call_seconds
+    cells = [Cell(f"identity answers in {s:g} s", service="identity", takes=s,
+                  ends="RUN_ERROR" if s >= limit else "RUN_FINISHED") for s in a.identity_seconds] or CELLS
     print(f"Machine: {platform.machine()}, {os.cpu_count()} cores, {platform.system()}, Python {platform.python_version()}; "
           f"load average at start {os.getloadavg()[0]:.1f}\n{len(TENANTS)} tenants with 10 streams each; one event per "
           f"tenant every {a.every:g} s; {a.delay_ms:g} ms per outside call\n\n"
-          "| cell | event to screen p50 | p95 | longest silence | threads | calls per second | result |\n"
-          "|---|---|---|---|---|---|---|", flush=True)
+          "| cell | event to screen p50 | p95 | longest silence | threads | stuck calls | that tenant's failed streams | "
+          "calls per second | result |\n|---|---|---|---|---|---|---|---|---|", flush=True)
     failed = False
-    for cell in CELLS:
+    for cell in cells:
         out, g = measure(cell, delay=a.delay_ms / 1000, every=a.every)
         ok = not g["faults"] and not g["slow"]
         failed |= not ok
         rates = ", ".join(f"{k} {n:.0f}" for k, n in sorted(out["per_second"].items()))
-        print(f"| {cell.name} | {g['p50']:.2f} s | {g['p95']:.2f} s | {g['silence']:.1f} s | {out['threads']} | {rates} | "
+        lost = sum(s["tenant"] == SICK and s["end"] == "RUN_ERROR" for s in out["streams"]) if cell.service else "-"
+        print(f"| {cell.name} | {g['p50']:.2f} s | {g['p95']:.2f} s | {g['silence']:.1f} s | {out['threads']} | "
+              f"{out['stuck']} | {lost} | {rates} | "
               f"{'pass' if ok else 'FAIL'}{' (too slow)' if g['slow'] else ''} |", flush=True)
         for fault in g["faults"][:5]:
             print(f"  {fault}", file=sys.stderr)

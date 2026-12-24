@@ -47,6 +47,12 @@ class StepUpVerifier(Protocol):
         accountant attested to. Without that, whoever holds a fresh unspent step-up ref could spend it on any
         target or windows (first use wins), because the scheduler computes the digest itself."""
 
+    def spent_on(self, ref: str, subject: str) -> Optional[str]:
+        """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
+        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
+        readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
+        refused `PU-013` for good and its market stays blocked."""
+
 
 class PinMover(Protocol):
     """The registry's own pin writer (CMP-047). It re-runs the ADR-0071 item 2 checks live, writes its own audit
@@ -78,6 +84,12 @@ class StoreConflict(Exception):
     Any other exception from a put means the outcome is unknown."""
 
 
+class ScheduleReader(Protocol):
+    """The read side of `UpgradeStore` that `PinRegistry` gets: the committed schedule, never a cached copy."""
+
+    def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
+
+
 class IndexHistory(Protocol):
     """Verified country indexes (CMP-047 `PinRegistry`)."""
 
@@ -100,9 +112,20 @@ class PinStore(Protocol):
         """(fingerprint, result) of a committed pin move, or None."""
 
     def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
-                   request_id: str, fingerprint: str, result: dict) -> None:
-        """Write the new pin, the row (its `pinSeq` and `rowSeq`) and the request in one atomic write, only when the
-        row's `rowSeq` still equals `expected_row_seq` and the request id is new."""
+                   request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None,
+                   schedule_move: Optional[tuple] = None) -> None:
+        """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
+        replacing an earlier record of that key) and, for a roll-back, its `approval_use` in one atomic write, only
+        when the row's `rowSeq` still equals `expected_row_seq` and the request id and the approval use are new."""
+
+    def approval_used(self, approval_use: str) -> bool:
+        """True when a committed roll-back stored this `approval_use`."""
+
+    def schedule_move(self, key: str) -> Optional[dict]:
+        """The record last committed under `key`, or None: a schedule's forward move of one tenant and market
+        (`pinregistry.schedule_move_key`: both versions, the content, the `pinSeq` it wrote and the one it replaced),
+        or the move a tenant stands on again after a roll-back (`pinregistry.pin_origin_key`). Written only by
+        `commit_pin`, so nobody who can only write schedules can change it."""
 
     def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
         """0 for a first row."""

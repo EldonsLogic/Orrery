@@ -120,10 +120,10 @@ def test_only_the_real_principal_type_is_accepted(system):
 
 # R5: separate derived keys, key ids, rotation
 def test_keys_are_separated_and_rotate(system):
-    s, rid = in_review(system, integrity_keys={"k1": b"first-master-key"}, integrity_key=None, key_id="k1")
+    s, rid = in_review(system, integrity_keys={"k1": b"first-master-key-of-32-bytes-or-more"}, integrity_key=None, key_id="k1")
     assert s._derived("k1", b"record-seal") != s._derived("k1", b"draft-digest") != s._derived("k1", b"tenant-ref")
     assert s.get(rid)["key_id"] == "k1" and s.get(rid)["draft_key_id"] == "k1"
-    s._keys["k2"] = b"second-master-key"
+    s._keys["k2"] = b"second-master-key-of-32-bytes-or-more"
     s._active = "k2"
     assert s.get(rid)["key_id"] == "k1"                                   # old record still verifies under its own key id
     s.submit_for_review(rid, T2, CLERK)
@@ -136,8 +136,8 @@ def test_keys_are_separated_and_rotate(system):
 
 
 def test_unknown_active_key_id_is_refused():
-    with pytest.raises(ValueError):
-        build(integrity_keys={"k1": b"x" * 16}, integrity_key=None, key_id="nope")
+    with pytest.raises(ValueError, match="key_id is not among"):
+        build(integrity_keys={"k1": b"x" * 32}, integrity_key=None, key_id="nope")
 
 
 # R6

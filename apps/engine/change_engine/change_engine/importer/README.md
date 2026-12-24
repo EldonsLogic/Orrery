@@ -56,10 +56,13 @@ entity, row or mapping field is accepted.
    are preserved; explicit `""` or `None` clears optional fields) before details,
    and journal the hash, source digest, approver, distinct confirmer and before/after snapshots. A
    changed master requires a new preview approval. An identical committed batch
-   returns `already_applied` using its original hash and source digest; an
+   returns `already_applied` using its original hash and source digest, found
+   before the master and price checks run, so a batch posted before a stricter
+   check still answers `already_applied` (N2); an
    altered batch returns `IMP-CONFLICT`. A different batch with any opening rows
    for the same `(tenant, company)` returns `IMP-OPENING-CONFLICT`, including
-   legacy reference records without a claim. There is no supersede/reversal
+   legacy reference records without a claim; while an unposted claim in parts
+   holds the company it returns `IMP-PARTS-WAITING` (see the parts section). There is no supersede/reversal
    path; master-only batches remain possible. Write/journal failure and
    confirmation (`IMP-CONFIRM`) failures roll back inserts **and
    prior-record updates** and record a sanitized failed attempt with the
@@ -83,12 +86,24 @@ entity, row or mapping field is accepted.
 | TrialBalance | account, account_type, debit, credit | batch and row index |
 | AR | customer, amount (optional: account) | batch and row index |
 | AP | supplier, amount (optional: account) | batch and row index |
-| Stock | item_code, warehouse, qty, valuation_rate (optional: account) | batch and row index |
+| Stock | item_code, warehouse, qty, amount (optional: account) | batch and row index |
 
 Master keys include tenant and company in storage. Keep the same key field on
 subsequent uploads: switching a name-only record to a new code is a different
 business key and requires prior owner resolution, never an automatic merge.
-Duplicate master keys and opening details that resolve to the same duplicate key return `IMP-DUPLICATE`.
+Duplicate master keys and opening details that resolve to the same duplicate key return `IMP-DUPLICATE`
+("Two records use the same code or name, or differ only in capitals, spaces or
+digits. Change one of them."; the Arabic text awaits native review). Twins in one
+batch are found before any balance line is matched to a record, so a twin is never
+reported as `IMP-REFERENCE`. Every stage's refusal names the list and the row
+numbers, never a value: `{"list": "Customer", "rows": [1, 3]}`. Rows count the rows
+of that list in the batch: row 1 is the first data row under the header, and blank
+sheet rows are not counted, so it is not always the spreadsheet's row number. A twin
+of a record that is already stored names only its own row and adds `"existing": true`.
+A false twin such as `AB-1` and `ab-1` is solved by giving one of them another
+code, also in every balance line that uses it. A record without a code whose name
+holds a sign such as `™` or `²` (which changes under `NFKC`) needs a code before a
+balance line can point to it: a link must not change under `NFKC` (`IMP-SCHEMA`).
 An opening batch may contain one trial-balance row per account, one AR row per
 customer and receivable control account, one AP row per supplier and payable
 control account, and one stock row per item and warehouse pair (live per-row
@@ -116,12 +131,26 @@ minus credit per account; mismatches or missing reconciliation return
 
 Amounts accept plain ASCII decimal strings, integers or finite `Decimal`.
 Binary floats, booleans, exponent strings, separators, negative amounts, NaN and
-Infinity are refused. Debit, credit, AR/AP amounts and stock valuation rates
+Infinity are refused. Debit, credit, AR/AP amounts and stock line values
 with more decimal places than the server-derived precision return `IMP-PRECISION`,
 including excess trailing zeroes. Stock quantity must exceed zero and supports
-up to 18 decimal places. Stock valuation rate may be zero. The comparison and
-preview sum each derived `qty * valuation_rate` using explicit `ROUND_HALF_UP`
-at currency precision. Source quantities and rates are preserved. Arithmetic
+up to 18 decimal places. Under Q-551 (a) the stated stock line value `amount` is
+authoritative and may be zero; a unit rate is not an input (`IMP-SCHEMA`). The
+comparison and preview sum stated line values exactly; nothing is rounded from
+`qty * rate`. `derived_rate(qty, amount, rate_precision, currency_precision=...)`
+derives the unit rate half up (ADR-0033) at the engine's rate precision. The engine
+books quantity times rate, so a rate whose booked value, rounded half up at
+currency precision, does not give the stated value back is refused
+(`IMP-PRECISION`; for example 200.00 for 3 pieces gives 66.67, which books 200.01),
+so totals reconcile exactly. It also refuses a quantity of zero or below, a negative
+value and any input that is not a finite `Decimal` (`IMP-NUMBER`). Preview and
+apply call it for every stock row at 9 price decimals (Eldon D20), as a check only:
+the price is neither stored nor hashed, so plan hashes do not change. A row whose
+price does not give its value back is refused and named
+(`IMP-PRECISION` with `"where": {"list": "Stock", "rows": [n]}`, plus `"parts"` for
+a claim in parts), with its own sentence: check the quantity, or use a bigger unit (Eldon 33). The bench proof of how many price decimals the engine keeps, and
+its own stock rounding, stay UNVERIFIED and belong to the posting slice. The market accountant has
+not yet confirmed this rule (Q-551), so live use stays refused. Arithmetic
 uses up to 38 significant input digits and an independent 128-digit Decimal
 context. Q-478 tracks how to import negative opening balances. No tax,
 exchange conversion or ledger-entry generation is implemented here.
@@ -134,39 +163,55 @@ comparison budget before its invocation (`IMP-LIMIT`); this conservative
 offline budget must be reassessed before live bulk import. Text starting with `=`, `+`, `-`, `@`, tab or carriage return is rejected (`IMP-FORMULA`) after
 NFKC detection-only normalization and leading Unicode whitespace/format/control
 removal. Embedded tabs, newlines and carriage returns fail with `IMP-SCHEMA`.
-Standard Arabic directional and joining marks (`\u200c`, `\u200d`, `\u200e`,
-`\u200f`, `\u061c`) are allowed only in name and free-text fields. Any other `Cf`
+The Arabic directional and joining marks (`\u200c`, `\u200d`, `\u200e`,
+`\u200f`, `\u061c`) are default-ignorable, so under Q-556 they are refused in
+every field, names included (`IMP-SCHEMA`), before anything is stored. A name
+pasted with such a hidden mark is refused; the person retypes the name without
+the hidden mark and uploads again. Any other `Cf`
 or `Cc` character anywhere in text — including `Cf` default-ignorables such as
 `U+200B` (ZWSP), `U+00AD` (SHY), `U+2060` (WJ), `U+FEFF` (BOM), `U+180E` and
-Unicode tag characters — is rejected with `IMP-FORMULA`. Name fields also refuse
-leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`),
-`U+2800` (Braille pattern blank), non-`Cf` Unicode default-ignorable code points
+Unicode tag characters — is rejected with `IMP-FORMULA`. All text also refuses blank-rendering symbols that are neither whitespace nor
+default-ignorable (`U+2800`, `U+1D159`, `U+FFFC`, `U+13441`, `U+13442`; a
+non-exhaustive list, UNVERIFIED completeness) and unassigned, private-use and
+surrogate code points (`IMP-SCHEMA`). The new Saudi riyal sign `U+20C1` (Unicode 17)
+passes by name, because Python 3.12 still reports it as unassigned.
+Name fields also refuse
+leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`), non-`Cf` Unicode default-ignorable code points
 (such as `U+034F`, `U+115F`, `U+1160`, `U+3164` and variation selectors), and
 runs of internal ASCII spaces (`IMP-SCHEMA`; refuse, never repair). Names are
 **never modified** and non-`NFC` input (such as vocalised Arabic typed with
 shadda before fatha, combining hamza/madda, or NFD accents) is accepted verbatim;
-name-based master business keys strip the five safe marks and apply Unicode
-`NFC` (never `NFKC`), so canonically equivalent twins are refused as
-`IMP-DUPLICATE` both within a batch and against stored masters while the stored
-value stays byte-identical to the input. Fullwidth forms, Arabic
-presentation-form twins, and blank-rendering symbols such as `U+1D159` remain
-recorded residuals in Q-556 (NFKC is not applied to names). Link fields keep
-the strict rule below, so a reference to a master whose name was typed in
-non-`NFC` form must be given in `NFC`; the as-typed spelling is refused with
-`IMP-SCHEMA` (fails closed). The importer accepts only exact built-in JSON
+under Q-556 name-based master business keys apply Unicode `NFKC` (names are never case folded), so canonically and
+compatibility-equivalent twins (fullwidth forms, Arabic presentation forms) are
+refused as `IMP-DUPLICATE` both within a batch and against stored masters while
+the stored value stays byte-identical to the input. Code keys (`customer_code`,
+`supplier_code`, `item_code`, `account_number`, and `warehouse_name`, which is
+treated as a code) compare after case folding, collapsing runs of spaces and
+folding every Unicode decimal digit (category `Nd`: Arabic-Indic `U+0660` to
+`U+0669`, Extended Arabic-Indic `U+06F0` to `U+06F9` and the digits of other
+scripts) to ASCII, so `C1`/`c1`, `X Y`/`X  Y` and `C12`/`C١٢`/`C۱۲` are twins.
+Superscript and circled digits are not decimal digits; they change under `NFKC`
+and stay refused (`IMP-SCHEMA`).
+A batch whose key spelling differs from the stored master with the same key
+is refused (`IMP-DUPLICATE`), never merged. Folding only finds twins: a link
+must spell the master's key exactly (names in `NFC`),
+or it is refused (`IMP-REFERENCE`, or `IMP-SCHEMA` for a non-`NFKC` link).
+The store carries a key-rule marker (`import_meta`, name `key_rules`). An empty
+store gets it when opened; a store that holds records without it, or with another
+version, is refused with `IMP-RECOVERY` when opened, before any write, and must be
+rebuilt (only synthetic offline stores exist). The importer accepts only exact built-in JSON
 types (`dict`, `list`, `str`, numbers, `None`); any subclass is refused with
 `IMP-SCHEMA` before it is copied, so a value cannot answer differently on a
 later read. Codes, account
 numbers, `warehouse_name`, link fields (including `customer_group`, `territory`,
 `supplier_group`, `item_group`, `stock_uom`, `parent_warehouse`,
 `parent_account` and opening detail links) and batch metadata (`tenant_id`,
-`company`, `batch_id`, `posting_date`, `currency`) refuse the five safe marks as
+`company`, `batch_id`, `posting_date`, `currency`) refuse the five marks above as
 well as leading or trailing whitespace, any non-ASCII whitespace, `U+2800`,
 non-`Cf` default-ignorable code points, and any value that changes under `NFKC`
 normalization (`IMP-SCHEMA`); it is UNVERIFIED whether the live engine strips
-whitespace on insert, and Q-556 tracks UNVERIFIED live engine collation behavior
-for visible code twins (`C1`/`c1`, `X Y`/`X  Y`, Arabic-Indic vs ASCII digits)
-and residual name twins. Accepted source spelling is unchanged. Numeric fields
+whitespace on insert, and live engine collation is still verified on the bench before
+production wiring (Q-556, ERP-041). Accepted source spelling is unchanged. Numeric fields
 follow their stricter decimal grammar.
 
 ## DSC-011 and DSC-019 integration
@@ -223,6 +268,91 @@ transaction boundaries; a native speaker reviews Arabic. Synthetic arithmetic
 regressions are not official vectors or certification evidence. Production
 posting and any applicable accountant/phase-exit acceptance remain separate
 review evidence. ERP-013 remains `doing` pending review and live posting (Q-303).
+
+## Engine entry point
+
+`entry.load_batch(body)` takes the raw request body (`bytes` or `str`) only and
+returns plain `json.loads` output (Q-303). It refuses an already parsed object
+such as a framework dict, duplicate JSON keys, `NaN`/`Infinity`, a number that
+overflows to infinity or is longer than 60 characters (`IMP-NUMBER`), a lone
+surrogate escape (`IMP-SCHEMA`), invalid UTF-8, a body over 8,000,000 UTF-8 bytes
+and nesting deep enough to exhaust recursion.
+`entry.call(importer, stage, body, ...)` first asks the backend's own identity for a
+signed-in human with the import capability (`IMP-AUTH` otherwise, before the body
+is read, ADR-0046), then runs one stage on it. No engine endpoint
+calls it yet; production wiring stays refused until the bench evidence is
+recorded and ADR-0039 is Accepted.
+
+## One opening in several parts (Q-550 (a))
+
+A company opening larger than one batch may hold (250 rows per list, about 2,000
+name characters per list for the near-duplicate check) goes in as parts of one
+claim. Each part is a batch with the same `batch_id` (the claim), company, date
+and currency, plus `"part": {"number": n, "of": N}` (2 to 40 parts; the whole
+claim holds at most `max_rows`, 10,000 rows).
+
+1. `stage(part)` checks the part on its own: schema, text, exact numbers, its
+   DSC-019 report and the server rerun, within the per-entity limits as for one
+   batch. It stores the part and its fingerprint (`staged`, with `staged` and
+   `missing` part numbers). The same part again with the same content returns
+   `already_staged`. Other content, another company, date, currency or part count
+   is refused (`IMP-CONFLICT`), and a part of another claim for a company that
+   already has one is refused: `IMP-PARTS-WAITING` while that set has not posted
+   (send the missing parts and post it, or withdraw it first), `IMP-OPENING-CONFLICT`
+   once it posted (Eldon 12). A part that would take the stored parts of the claim
+   past `max_rows` rows is refused before it is stored (`IMP-LIMIT`), counted under
+   the same write lock as the store, so two parts sent at once cannot both pass; a
+   repeat of a stored part still returns `already_staged` (Eldon 26). A part whose rerun finds
+   near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
+   is not built yet. A batch id that is already in use, by a posted batch or by a
+   claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
+   which says nothing about who holds it. Staging after the claim posted is refused
+   (`IMP-CONFLICT`) even for an identical part, not `already_staged`; harmless.
+2. `preview_parts(claim)` and `apply_parts(claim, confirmed_by=..., plan_hash=...)`
+   take `{"tenant_id", "company", "batch_id"}`. With a part missing they refuse
+   (`IMP-PARTS`) and nothing posts. Otherwise every stored part is checked again
+   and its fingerprint recomputed from its content (a stored part that changed is
+   refused, `IMP-RECOVERY`). Then one overall check runs over all rows together:
+   exact balance, each control account against its details, stock against its
+   account, twins and references across parts (Q-556 rules). A twin names the
+   list, the rows and the parts (`{"list": "Customer", "rows": [2, 2], "parts": [1, 2]}`).
+   The preview says `"name_check": "per_part"`: near-duplicate names were compared
+   inside each part only. Two lines of an opening list (TrialBalance, AR, AP, Stock)
+   for one account, customer, supplier or item are refused with their own text: add
+   them together into one line (Eldon D19).
+3. `apply_parts` posts everything in one transaction with the opening claim and
+   the journal, or nothing. A repeat returns `already_applied`; two callers at
+   once, one posts. The approval hash covers every row and every part
+   fingerprint. Detail keys count rows over all parts, so they never repeat.
+   A claim with no opening rows is refused (`IMP-SCHEMA`); masters alone go in one batch.
+4. `withdraw_parts(claim)` drops an unposted claim and its parts, so a corrected set
+   can be sent (a part cannot be changed in place). It records who withdrew which
+   part fingerprints. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
+   one-part batch under the claim's id, of any company, is refused instead (see 1),
+   so it can no longer lock the company's opening. A repeat `apply_parts` that returns
+   `already_applied` compares the plan hash, which covers every part, and the company; harmless.
+
+Near-duplicate names are only compared within a part, never across parts
+(the budget forbids it). Per-customer balances can then be split over two spellings
+of one customer in two parts; the total stays right. Exact twins (Q-556 rules) are
+still refused across parts. A claim in parts and a one-part opening hold the
+company in turn. One-part fingerprints, plan hashes and stored records are
+unchanged; the one-part path now refuses more (a batch id held by a claim, a stock
+price that does not give its value back) and may name a row (`where`). The store gains three tables (`import_claims`, `import_claim_parts`,
+`import_claim_withdrawals`).
+
+## Still open
+
+The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
+rule of Q-551, so live use stays refused. Production wiring waits for the live
+adapter, the bench evidence and ADR-0039. Before a screen uses the importer, every
+refusal must give the list, the row and the field, and name an invisible sign in a
+name as such (Eldon D4, D13); today only twins and stock prices name a row. That
+work is left whole for the next slice, with four more points of Eldon's #932 review:
+note who sent each part (11); `IMP-PARTS` names the missing part numbers, and a busy
+store is not reported as a wrong file (27); the other six tests of item 50; and a
+refusal about a waiting set gives its batch id to people of that company, because
+today nobody without it can withdraw the set.
 
 Run from the repository root:
 

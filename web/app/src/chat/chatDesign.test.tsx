@@ -80,6 +80,8 @@ describe('turns', () => {
       expect(out).toMatch(/href="\/records\/sales_order\/SO-00001\/?"/);
       expect(out).toMatch(/href="\/records\/sales_order\/SO-00002\/?"/);
       expect(out).toContain(messages[l].chat.sources.label);
+      // the link is named by what it shows, so it can be said aloud (WCAG 2.5.3)
+      expect(out).not.toMatch(/<a[^>]*aria-label=[^>]*href="\/records|<a[^>]*href="\/records[^>]*aria-label=/);
       expect(out).toContain('<bdi>Seshna</bdi>');
     });
   }

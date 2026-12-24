@@ -52,9 +52,9 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
   return (
     <article className={styles.detail} aria-labelledby={`h-${r.id}`}>
       <header className={styles.block}>
-        <h1 id={`h-${r.id}`}>
+        <h2 id={`h-${r.id}`} className={styles.recordTitle}>
           <Code v={r.id} />
-        </h1>
+        </h2>
         <p>
           {mark ? <><StatusMark status={mark} />{' '}</> : null}
           <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>{' '}
@@ -99,7 +99,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
       <ReviewActions key={r.id} record={r} reviewer={reviewer} minTenants={minTenants} port={port} onDone={onDone} />
 
       <Card as="section" className={styles.block} aria-labelledby={`risk-${r.id}`}>
-        <h2 id={`risk-${r.id}`}>{t('risk.title')}</h2>
+        <h3 id={`risk-${r.id}`}>{t('risk.title')}</h3>
         <p className={styles.note}>{t('risk.note')}</p>
         {typeof needWhy === 'string' ? (
           <p>
@@ -119,7 +119,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
             </p>
             {asList(cls.draft.reasons).length ? (
               <>
-                <h3>{t('risk.reasons')}</h3>
+                <h4>{t('risk.reasons')}</h4>
                 <ul>
                   {asList(cls.draft.reasons).map((w) => (
                     <li key={w}>{known('why', w) ?? <Code v={w} />}</li>
@@ -145,7 +145,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
       </Card>
 
       <Card as="section" className={styles.block} aria-labelledby={`draft-${r.id}`}>
-        <h2 id={`draft-${r.id}`}>{t('draft.title')}</h2>
+        <h3 id={`draft-${r.id}`}>{t('draft.title')}</h3>
         {!d ? (
           <p>{t('draft.none')}</p>
         ) : (
@@ -160,7 +160,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               <dt>{t('draft.description')}</dt>
               <dd><P v={d.manifest?.description} /></dd>
             </dl>
-            <h3>{t('draft.provides')}</h3>
+            <h4>{t('draft.provides')}</h4>
             <ul>
               {asList(d.manifest?.provides).flatMap((p, i) =>
                 asList(p?.artifacts).map((a, j) => (
@@ -170,7 +170,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 )),
               )}
             </ul>
-            <h3>{t('draft.capabilities')}</h3>
+            <h4>{t('draft.capabilities')}</h4>
             <ul>
               {asList(d.spec?.capabilities).map((c, i) => (
                 <li key={i}>
@@ -178,7 +178,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 </li>
               ))}
             </ul>
-            <h3>{t('draft.fields')}</h3>
+            <h4>{t('draft.fields')}</h4>
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <caption className={styles.srOnly}>{t('draft.fields')}</caption>
@@ -204,7 +204,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 </tbody>
               </table>
             </div>
-            <h3>{t('draft.permissions')}</h3>
+            <h4>{t('draft.permissions')}</h4>
             <ul>
               {asList(d.spec?.permissions).map((p, i) => (
                 <li key={i}>
@@ -212,19 +212,19 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 </li>
               ))}
             </ul>
-            <h3>{t('draft.i18nKeys')}</h3>
+            <h4>{t('draft.i18nKeys')}</h4>
             <p>{asList(d.spec?.i18n_keys).map((k, i) => <span key={i}><Code v={k} />{' '}</span>)}</p>
           </>
         )}
       </Card>
 
       <Card as="section" className={styles.block} aria-labelledby={`tests-${r.id}`}>
-        <h2 id={`tests-${r.id}`}>{t('tests.title')}</h2>
+        <h3 id={`tests-${r.id}`}>{t('tests.title')}</h3>
         {!d ? (
           <p>{t('draft.none')}</p>
         ) : (
           <>
-            <h3>{t('tests.plan')}</h3>
+            <h4>{t('tests.plan')}</h4>
             <ul>
               {asList(d.spec?.test_plan).map((p, i) => (
                 <li key={i}>
@@ -233,7 +233,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 </li>
               ))}
             </ul>
-            <h3>{t('tests.files')}</h3>
+            <h4>{t('tests.files')}</h4>
             <ul>
               {asList(d.manifest?.tests).map((x, i) => (
                 <li key={i}>
@@ -246,7 +246,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
       </Card>
 
       <Card as="section" className={styles.block} aria-labelledby={`gen-${r.id}`}>
-        <h2 id={`gen-${r.id}`}>{t('gen.title')}</h2>
+        <h3 id={`gen-${r.id}`}>{t('gen.title')}</h3>
         <p>
           <Badge tone={nTenants >= minTenants || r.generalisation?.attested_by ? 'success' : 'warning'}>
             {nTenants >= minTenants || r.generalisation?.attested_by ? t('gen.met') : t('gen.notMet')}
@@ -264,7 +264,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         </p>
         {d?.generalisation ? (
           <>
-            <h3>{t('gen.rationale')}</h3>
+            <h4>{t('gen.rationale')}</h4>
             <p className={styles.note}>{t('gen.rationaleNote')}</p>
             <p><P v={d.generalisation.rationale} /></p>
             {d.generalisation.tenant_specific ? <Badge tone="danger">{t('gen.tenantSpecific')}</Badge> : null}
@@ -273,16 +273,16 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
       </Card>
 
       <Card as="section" className={styles.block} aria-labelledby={`ev-${r.id}`}>
-        <h2 id={`ev-${r.id}`}>{t('evidence.title')}</h2>
+        <h3 id={`ev-${r.id}`}>{t('evidence.title')}</h3>
         <p className={styles.note}>{t('evidence.note')}</p>
         {Object.keys(r.tenants ?? {}).length === 0 ? (
           <p>{t('evidence.none')}</p>
         ) : (
           Object.entries(r.tenants).map(([ref, items]) => (
             <div key={ref} className={styles.tenant}>
-              <h3>
+              <h4>
                 {t('evidence.tenant')} <Code v={ref} />
-              </h3>
+              </h4>
               <ul>
                 {asList(items).map((e, i) => (
                   <li key={i}>
@@ -296,7 +296,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
       </Card>
 
       <Card as="section" className={styles.block} aria-labelledby={`hist-${r.id}`}>
-        <h2 id={`hist-${r.id}`}>{t('history.title')}</h2>
+        <h3 id={`hist-${r.id}`}>{t('history.title')}</h3>
         <ol className={styles.history}>
           {asList(r.history).map((e) => (
             <li key={e.seq}>

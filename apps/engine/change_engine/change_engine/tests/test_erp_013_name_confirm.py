@@ -7,6 +7,7 @@ import os
 import sqlite3
 
 import pytest
+from services.discovery.prevalidate import prevalidate
 
 from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
 from change_engine.importer import backend as backend_module
@@ -423,3 +424,135 @@ def test_a_retry_during_a_posting_whose_save_fails_is_not_already_applied(store,
     journal = store.journal("tenant-a", "opening-1")
     assert results["second"] == "applied" and journal and journal["status"] == "applied"
     assert len(store.records("tenant-a", "Synthetic Trading")) == 10
+
+
+# Eldon 38 (#941): one name under two codes, or under a code and without one, is a pair to show (rule same_name).
+# Shown and refused until the owner confirms, as Eldon recommended on 2026-12-24 (Q-556); his answer follows.
+
+SAME = {"both": [{"customer_code": "C1", "customer_name": "Alpha"}, {"customer_code": "C2", "customer_name": "Alpha"}],
+        "one": [{"customer_code": "C1", "customer_name": "Alpha"}, {"customer_code": "C2", "customer_name": "Gamma"},
+                {"customer_name": "Alpha"}],
+        "item": [{"customer_code": "C1", "customer_name": "Alpha"}, {"customer_code": "C2", "customer_name": "Gamma"}]}
+SAME_ROWS = {"both": ("Customer", [1, 2]), "one": ("Customer", [1, 3]), "item": ("Item", [1, 2])}
+
+
+def same_parts(case):
+    parts = small()
+    datasets = {"Customer": SAME[case]}
+    if case == "item":
+        datasets["Item"] = [{"item_code": "I1", "item_name": "Steel Bolt"}, {"item_code": "I2", "item_name": "Steel Bolt"}]
+    parts[1] = part(datasets, 2, 3)
+    return parts
+
+
+@pytest.mark.parametrize("case", ["both", "one", "item"])
+def test_one_name_under_two_codes_in_a_part_is_shown_refused_and_posts_once_confirmed(store, case):
+    importer = OpeningImporter(store)
+    parts = same_parts(case)
+    shown = importer.preview_part(parts[1])
+    entity, rows = SAME_ROWS[case]
+    assert [{k: g[k] for k in ("list", "rows")} for g in shown["name_groups"]] == [{"list": entity, "rows": rows}]
+    assert shown["errors"][0]["code"] == "IMP-REPORT" and "Steel" not in json.dumps(shown)
+    assert code_of(importer.stage, parts[1]).code == "IMP-REPORT"
+    importer.stage(parts[0])
+    assert confirm(importer, parts[1], shown)["status"] == "staged"
+    importer.stage(parts[2])
+    assert post(importer)["status"] == "applied"
+
+
+def test_one_name_without_any_code_stays_a_twin_and_is_never_shown_as_a_pair(store):
+    twins = part({"Customer": [{"customer_name": "Alpha"}, {"customer_name": "Alpha"}]}, 2, 3)
+    error = OpeningImporter(store).preview_part(twins)["errors"][0]
+    assert error["code"] == "IMP-DUPLICATE" and error["duplicate"] == {"list": "Customer", "rows": [1, 2], "parts": [2, 2]}
+
+
+def test_one_name_twice_next_to_another_spelling_is_one_group_not_two(store):
+    rows = [{"customer_code": "C1", "customer_name": "Alpha"}, {"customer_code": "C2", "customer_name": "Alpha"},
+            {"customer_code": "C3", "customer_name": "alpha"}]
+    shown = OpeningImporter(store).preview_part(part({"Customer": rows}, 2, 3))
+    assert [g["rows"] for g in shown["name_groups"]] == [[1, 2, 3]]
+
+
+def test_a_supplied_report_naming_a_same_name_group_is_still_refused(store):
+    rows = [{"customer_code": "C1", "customer_name": "Alpha"}, {"customer_code": "C2", "customer_name": "Alpha"},
+            {"customer_code": "C3", "customer_name": NAMES[0]}, {"customer_code": "C4", "customer_name": NAMES[1]}]
+    source = part({"Customer": rows}, 2, 3)
+    source["prevalidation"] = prevalidate(rows, {"required": {"*": []}, "fields": {"party": "customer_name"}}).to_dict()
+    assert OpeningImporter(store).preview_part(source)["name_groups"]  # the honest report passes the checks
+    for member in source["prevalidation"]["name_groups"]["party"][0]["members"]:
+        member["name"] = "Alpha"  # the report checks hold the caller to DSC-019's own groups, as before
+    shown = OpeningImporter(store).preview_part(source)
+    assert shown["errors"][0]["code"] == "IMP-REPORT" and "name_groups" not in shown
+
+
+@pytest.mark.parametrize("entity", ["Customer", "Item"])
+def test_one_name_under_two_codes_in_one_file_is_shown_refused_and_posts_once_confirmed(store, entity):
+    importer = OpeningImporter(store)
+    source = batch()
+    if entity == "Customer":
+        source["datasets"]["Customer"][1]["customer_name"] = "Synthetic buyer"
+    else:
+        source["datasets"]["Item"] = [{"item_code": "I1", "item_name": "Steel Bolt"},
+                                      {"item_code": "I2", "item_name": "Steel Bolt"}]
+    source = batch(source["datasets"])
+    preview = importer.preview(source)
+    assert [{k: g[k] for k in ("list", "rows")} for g in preview["name_groups"]] == [{"list": entity, "rows": [1, 2]}]
+    assert code_of(importer.apply, source, confirmed_by="reviewer", plan_hash=preview["plan_hash"]).code == "IMP-REPORT"
+    importer.confirm(source, confirmed_by="reviewer", plan_hash=preview["plan_hash"],
+                     owner_confirmed_distinct=[g["id"] for g in preview["name_groups"]])
+    final = importer.preview(source)
+    assert final["ok"] and final["owner_confirmed_distinct"] == [g["id"] for g in preview["name_groups"]]
+    assert importer.apply(source, confirmed_by="reviewer", plan_hash=final["plan_hash"])["status"] == "applied"
+
+
+def test_a_confirmed_same_name_pair_does_not_cover_other_rows(store):
+    importer = OpeningImporter(store)
+    datasets = batch()["datasets"]
+    datasets["Customer"][1]["customer_name"] = "Synthetic buyer"
+    source = batch(datasets)
+    preview = importer.preview(source)
+    importer.confirm(source, confirmed_by="reviewer", plan_hash=preview["plan_hash"],
+                     owner_confirmed_distinct=[g["id"] for g in preview["name_groups"]])
+    datasets["Customer"].append({"customer_code": "C3", "customer_name": "Synthetic buyer"})
+    longer = batch(datasets)
+    again = importer.preview(longer)
+    assert not again["ok"] and [g["rows"] for g in again["name_groups"]] == [[1, 2, 3]]
+    assert code_of(importer.apply, longer, confirmed_by="reviewer", plan_hash=again["plan_hash"]).code == "IMP-REPORT"
+
+
+# Eldon 16 (#941): the calls for parts name the field of a bad batch number and of a bad part header.
+
+def test_parts_calls_name_the_batch_id_and_part_fields(store):
+    importer = OpeningImporter(store)
+    hidden = dict(small()[0], batch_id="opening\u200b-1")
+    error = code_of(importer.stage, hidden)
+    assert error.where == {"field": "batch_id", "invisible": True}
+    bad = dict(small()[0], part={"number": 4, "of": 3})
+    error = code_of(importer.stage, bad)
+    assert (error.code, error.where) == ("IMP-SCHEMA", {"field": "part"})
+    assert importer.preview_parts(dict(CLAIM, batch_id="\u200f"))["errors"][0]["where"] == {
+        "field": "batch_id", "invisible": True}
+
+
+# Eldon 29 (#941): only control signs, signs that do not show and blank-looking symbols are called invisible.
+
+@pytest.mark.parametrize("cell,code,invisible", [
+    ("Al\u0600pha", "IMP-FORMULA", False),  # the Arabic number sign shows
+    ("Al\u0007pha", "IMP-FORMULA", True),  # a real control sign
+    ("Al\u200bpha", "IMP-FORMULA", True),  # a zero-width sign
+    ("Al\u2800pha", "IMP-SCHEMA", True),  # a blank-looking symbol
+])
+def test_only_signs_that_do_not_show_are_called_invisible(store, cell, code, invisible):
+    source = batch({"Customer": [{"customer_code": "C1", "customer_name": cell}]})
+    error = OpeningImporter(store).preview(source)["errors"][0]
+    assert error["code"] == code and error["where"].get("invisible", False) is invisible
+    assert error["where"]["field"] == "customer_name"
+
+
+# Eldon 32 (#941): a trial balance line with both a debit and a credit names the credit.
+
+def test_a_trial_balance_line_with_debit_and_credit_names_the_credit(store):
+    datasets = batch()["datasets"]
+    datasets["TrialBalance"][0]["credit"] = "0.1"
+    error = OpeningImporter(store).preview(batch(datasets))["errors"][0]
+    assert (error["code"], error["where"]) == ("IMP-SCHEMA", {"list": "TrialBalance", "rows": [1], "field": "credit"})

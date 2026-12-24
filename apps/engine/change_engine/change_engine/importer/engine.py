@@ -7,7 +7,7 @@ import re
 
 from .backend import ImportBackend
 from .errors import ImportFailure
-from .validation import (MASTER_FIELDS, OPENING_FIELDS, bounded, business_key, canonical, prepare,
+from .validation import (MASTER_FIELDS, OPENING_FIELDS, at, bounded, business_key, canonical, prepare,
                          one_part_source_digest, part_rows, prepare_parts, stage_part, text)
 
 
@@ -309,8 +309,13 @@ class OpeningImporter:
         bounded(source)
         detached = copy.deepcopy(source)
         reauth = self._authorize(detached, required_capability=capability)
-        if (reauth["tenant_id"] != tenant or reauth["user_id"] != user_id
-                or detached["tenant_id"] != tenant or text(detached.get("batch_id")) != batch_id):
+        if reauth["tenant_id"] != tenant or reauth["user_id"] != user_id or detached["tenant_id"] != tenant:
+            raise ImportFailure("IMP-AUTH")
+        try:
+            detached_batch_id = text(detached.get("batch_id"))
+        except ImportFailure as exc:
+            raise at(exc, {"field": "batch_id"}) from None  # Eldon 16: as the one-file path names it
+        if detached_batch_id != batch_id:
             raise ImportFailure("IMP-AUTH")
         if claim_only:
             if set(detached) != {"tenant_id", "company", "batch_id"}:

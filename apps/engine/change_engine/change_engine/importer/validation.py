@@ -174,8 +174,11 @@ def text(value, *, name_field: bool = False):
             invisible("IMP-SCHEMA")
         elif ch in ("\t", "\n", "\r"):
             fail("IMP-SCHEMA")
-        elif unicodedata.category(ch) in {"Cf", "Cc"}:
-            invisible("IMP-FORMULA")
+        elif unicodedata.category(ch) == "Cc" or (
+                unicodedata.category(ch) == "Cf" and (ch in BLANK_RENDERING or _is_default_ignorable(ch))):
+            invisible("IMP-FORMULA")  # a control sign, or a format sign that does not show
+        elif unicodedata.category(ch) == "Cf":
+            fail("IMP-FORMULA")  # Eldon 29: a visible format sign (the Arabic number sign) is not called invisible
     if any(ch in BLANK_RENDERING or (ch not in ARABIC_FORMAT_MARKS and _is_default_ignorable(ch)) for ch in value):
         invisible("IMP-SCHEMA")
     if (value != value.strip()
@@ -577,15 +580,17 @@ def _upstream(source, datasets, raw_rows, meta):
     """Phase C: the supplied DSC-019 report and the server rerun, within the per-entity limits."""
     report = check_report(source["prevalidation"], raw_rows, allow_name_groups=True)
     detected_groups = verify_upstream(datasets, meta)
+    # The supplied report is held to DSC-019's own groups only, as before Eldon 38: same_name is server-side.
+    dsc019_groups = [g for g in detected_groups if g["rule"] != "same_name"]
     upstream_names = {
-        kind: {n for g in detected_groups if g["kind"] == kind for n in g["members"]}
+        kind: {n for g in dsc019_groups if g["kind"] == kind for n in g["members"]}
         for kind in ("party", "item")
     }
     for kind in ("party", "item"):
         for grp in report["name_groups"][kind]:
             if {m["name"] for m in grp["members"]} - upstream_names[kind]:
                 fail("IMP-REPORT")
-    if report["findings"] and not detected_groups:
+    if report["findings"] and not dsc019_groups:
         fail("IMP-REPORT")
     return report, detected_groups
 
@@ -688,12 +693,15 @@ def _shown_groups(detected_groups, rows):
 def stage_part(source, max_rows, currency_lookup, lookup=None):
     """Prevalidate one part on its own (phases A and C, per-entity limits as today) and fingerprint it.
 
-    References, twins across parts and reconciliation wait for the overall check. Exact twins
-    (Q-556) inside the part, and against stored masters when lookup is given, are refused here,
+    References, twins across parts and reconciliation wait for the overall check. Twin keys
+    (Q-556: the same code, or the same name when there is no code) inside the part, and against stored masters when lookup is given, are refused here,
     before any near-duplicate group is shown, so they can never be confirmed. Near-duplicate
     groups are returned for the owner's confirmation; the fingerprint does not depend on it.
     """
-    number, of = part_header(source)
+    try:
+        number, of = part_header(source)
+    except ImportFailure as exc:
+        raise at(exc, {"field": "part"}) from None  # Eldon 16: the part header is the field
     try:
         meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(
             source, max_rows, currency_lookup, part=True)

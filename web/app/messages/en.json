@@ -2849,7 +2849,7 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now. Backups are gone after 7 days.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

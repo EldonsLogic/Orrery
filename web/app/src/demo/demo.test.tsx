@@ -69,6 +69,16 @@ describe('answers of the service', () => {
     }
     await expect(demoLeave('restart')).resolves.toBe(false);
   });
+  it.each([
+    ['sign-out', 200, true],
+    ['sign-out', 401, true], // the session is already gone
+    ['sign-out', 500, false],
+    ['restart', 200, true],
+    ['restart', 401, false],
+  ] as const)('%s answered with %i: done is %s', async (how, status, done) => {
+    vi.stubGlobal('fetch', reply(status, {}));
+    await expect(demoLeave(how)).resolves.toBe(done);
+  });
   it('keeps only messages it knows, and the latest ones of too many', async () => {
     const f = reply(200, { turns: [{ role: 'owner', text: 'Hi' }, { role: 'system', text: 'x' }, { role: 'seshna', text: 5 }, null, 'x', { role: 'seshna', text: 'Hello' }], older: 'yes' });
     vi.stubGlobal('fetch', f);
@@ -99,6 +109,12 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubGlobal('fetch', reply(503, { error: { code: 'unavailable' } }));
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.unavailable);
+  });
+
+  it('says on the sign-in page how long backups last', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    expect(host.textContent).toContain(locale === 'ar' ? 'وتُحذف النسخ الاحتياطية بعد 7 أيام.' : 'Backups are gone after 7 days.');
   });
 
   it('renders nothing on the sign-in page of any other build', async () => {

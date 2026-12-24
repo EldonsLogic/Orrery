@@ -65,10 +65,12 @@ export async function demoSignIn(passcode: string): Promise<SignInError | null> 
   }
 }
 
-/** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again. */
+/** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again.
+ * A 401 on `sign-out` means that the session is already gone, so it counts as done. */
 export async function demoLeave(how: 'restart' | 'sign-out'): Promise<boolean> {
   try {
-    return (await post(how, {})).status === 200;
+    const { status } = await post(how, {});
+    return status === 200 || (how === 'sign-out' && status === 401);
   } catch {
     return false;
   }

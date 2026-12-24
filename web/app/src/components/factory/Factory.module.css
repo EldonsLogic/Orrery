@@ -223,9 +223,3 @@
   flex-wrap: wrap;
   gap: var(--space-unit);
 }
-
-/* Headings and confirm prompts that take focus show the product's focus ring. */
-.screen [tabindex='-1']:focus-visible {
-  outline: var(--focus-ring-width) solid var(--color-primary);
-  outline-offset: var(--focus-ring-offset);
-}

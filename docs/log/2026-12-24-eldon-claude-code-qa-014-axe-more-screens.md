@@ -34,3 +34,4 @@ QA-014: real screen reader, Safari, Firefox and phone pass.
 - L1 to L4: comment on the two browser-default heading sizes; audit counts 20 (3 high, 10 medium, 7 low); "pack confirm step" asks for the prompt only; product focus ring on the headings and prompts that take focus.
 - main merged (users and roles included).
 - Open, same pattern outside this PR: `records/ConfirmWrite.tsx`, `payroll/PayrollViews.tsx` approval step.
+- Follow-up (coordinator): the same pattern closed in `records/ConfirmWrite.tsx` and the payroll approval step, test `records/confirmFocus.test.tsx` (red before). The two "Open" places above are closed. These two files and `styles/foundation.css` are taken word for word from `web-062-online-service` (2e8654b81); its one global focus ring replaces the two module rules added for L4.

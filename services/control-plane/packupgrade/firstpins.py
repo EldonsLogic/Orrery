@@ -79,12 +79,14 @@ class FirstPins:
 
     def _checked(self, idx, row, s) -> dict:
         """The pack of schedule `s`, when `s` may give this company its first version (`gives_first_version`): the
-        version is still allowed, its accountant's approval is still the stored one, and the company's settings fit."""
+        version is still allowed, its accountant's approval is still the stored one, nobody stopped the same content
+        later, and the company's settings fit."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         _need(_read(lambda: self.reg._allowed(idx, s["targetVersion"]) is not None and gives_first_version(
             s, tenant_id=tenant_id, country=country, cohort=row["cohort"], now=self.reg._now())), "no_approved_version")
         code = _read(lambda: boundary_refusal(s, s["id"], stepups=self.reg.stepups, trusted=self.reg.trusted))
         _need(code is None, code)
+        _need(_read(self.reg.schedules.stopped_after, s["id"]) is False, "content_stopped")
         self.reg._target(idx, row, s["targetVersion"], s["contentDigest"], s["publishId"])
         pack = self.reg._pack(country, s["targetVersion"], s["contentDigest"])
         self.reg._accepts(tenant_id, country, pack)
@@ -141,6 +143,38 @@ class FirstPins:
         except _Refused as e:
             if row is not None and e.code in RECORDED:
                 self._record(request_id, changed_by, row, e.code)
+            return _refusal(e.code)
+
+    def remove_draft(self, request_id, *, tenant_id, country, version, reason_ref, actor) -> dict:
+        """Take a sandbox or test company off the draft `version`: a founder, with a written reason, audited. It then has
+        no pack in this market and loads none (`pin_missing`), until a first pin or another draft. This is the way out
+        for a company that goes live elsewhere while this market has no approved version yet. Never a signed pin and
+        never a production row. Only the row changes: it no longer names the pin, and the next pin's number goes on.
+        Without a pin there is nothing to do (`current`), so a retry is safe."""
+        try:
+            _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
+                  and _full(SEMVER_RE, version) and _full(REF_RE, reason_ref), "input_invalid")
+            changed_by = self.reg._actor(actor)
+            _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
+            row = self.reg._row(tenant_id, country)
+            pin = self.reg._pin(row)
+            if pin is None:
+                return {"status": "current", "rowSeq": row["rowSeq"], "auditId": row["auditId"]}
+            _need(pin["source"] == "repo" and row["siteClass"] != "production", "pin_not_repo")
+            _need(pin["version"] == version, "pin_changed")
+            seq = row["rowSeq"] + 1
+            audit_id = self.reg._audit_id("remove_draft", request_id, tenant_id, country, seq)
+            new = {**{k: v for k, v in row.items() if k not in ("pinSeq", "scheduleRef")}, "rowSeq": seq,
+                   "changedBy": changed_by, "changedAt": self.reg._now(), "auditId": audit_id}
+            body = {"action": "country_pack.pin.removed", "tenantId": tenant_id, "countryCode": country,
+                    "source": "repo", "fromVersion": version, "toVersion": None, "pinSeq": pin["pinSeq"],
+                    "rowSeq": seq, "requestId": request_id, "reasonRef": reason_ref, "actor": changed_by}
+            store = self.reg.store
+            return self.reg._put(store.put_row, lambda: store.get_row(tenant_id, country), tenant_id, country,
+                                 row["rowSeq"], new, audit_id=audit_id, body=body, conflict="row_changed",
+                                 written={"status": "removed", "fromVersion": version, "rowSeq": seq,
+                                          "auditId": audit_id})
+        except _Refused as e:
             return _refusal(e.code)
 
     def _no_production(self, row):

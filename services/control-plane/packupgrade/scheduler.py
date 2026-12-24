@@ -66,8 +66,9 @@ class Actor:
 
 
 def session_ref(token_id: str) -> str:
-    """Identity's token id (`jti`) as the `ref` that actors, records and the contract need, as in `packpublish/desk.py`.
-    Identity's ids can begin with `-` or `_`, a `ref` cannot: the bare id would refuse about one session in 32."""
+    """Identity's token id (`jti`) as the `ref` that actors, records and the contract need. Identity's ids can begin with
+    `-` or `_`, a `ref` cannot: the bare id would refuse about one session in 32. The publisher writes the same form in
+    `packpublish/workflow.py` (`Actor.token_ref`, WEB-050). Its `Actor` takes the bare id, the one here the formed one."""
     _check(isinstance(token_id, str) and token_id != "", "PU-001")
     return "jti:" + token_id
 

@@ -12,6 +12,10 @@ class UpgradeStore(Protocol):
     def last_completed(self, country: str, cohort: str) -> Optional[dict]:
         """The market's newest schedule (by creation) that is `completed` now and names `cohort`, or None. One that was
         rolled back, or whose roll-back runs, is not completed."""
+    def stopped_after(self, schedule_id: str) -> bool:
+        """True when a schedule of the same market and `contentDigest` that was created later was stopped by a person:
+        its roll-back is approved, running or ended, or it is held with `staff`. An earlier completed schedule then no
+        longer gives that content to a new company."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -19,6 +23,9 @@ class UpgradeStore(Protocol):
     def put_schedule(self, schedule_id: str, expected_seq: int, schedule: dict,
                      request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic compare-and-set on the schedule's `seq` (0 for a new schedule); stores the request with it.
+        A real store (CMP-054) writes `rolled_back` only when, in the same transaction, no pin of the market is on the
+        schedule's content but those of tenants named in the schedule: the scheduler's own look (`companies_on`) comes
+        before the write, and a first pin can land in between.
         Raise on a conflict, a reused request id, or a write that would leave two open schedules for one market
         (checked inside the same atomic write)."""
 
@@ -106,6 +113,7 @@ class ScheduleReader(Protocol):
 
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
     def last_completed(self, country: str, cohort: str) -> Optional[dict]: ...
+    def stopped_after(self, schedule_id: str) -> bool: ...
     def open_schedule(self, country: str) -> Optional[str]: ...
 
 
@@ -159,7 +167,12 @@ class PinStore(Protocol):
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
         replacing an earlier record of that key), the `event` for the company's own event stream (an outbox row) and,
         for a roll-back, its `approval_use` in one atomic write, only when the row's `rowSeq` still equals
-        `expected_row_seq` and the request id and the approval use are new."""
+        `expected_row_seq` and the request id and the approval use are new.
+        The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
+        store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
+        for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
+        False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
+        list."""
 
     def put_request(self, request_id: str, fingerprint: str, result: dict) -> None:
         """Store the result of a request that writes no pin (a cancelled one). Raises `StoreConflict` when this id
@@ -176,7 +189,9 @@ class PinStore(Protocol):
         `commit_pin`, so nobody who can only write schedules can change it."""
 
     def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
-        """0 for a first row."""
+        """0 for a first row. For a production row a real store (CMP-054) must check in the same transaction that no
+        other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
+        keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
 
     def put_floor(self, country: str, key_env: str, expected_floor_seq: int, floor: dict) -> None:
         """0 for a first floor."""

@@ -311,6 +311,11 @@ def test_a_production_company_never_gets_a_repo_pin(r):
     only_the_refusal_written(r, before, "unsigned_repo_pack")
 
 
+def not_yet(countries, ways):
+    """The refusal of a production row, with what helps and where."""
+    return {"status": "refused", "code": "unsigned_repo_pack", "permanent": False, "countryCodes": countries, "ways": ways}
+
+
 def _row(r, country, site="production", tenant="tenant-s", rid="req:row-live"):
     return r.reg.set_row(rid, tenant_id=tenant, country=country, site_class=site, cohort="general", actor=SVC)
 
@@ -333,7 +338,7 @@ def test_a_row_of_another_market_that_is_not_valid_stops_a_draft(r):
 def test_a_company_on_a_draft_never_gets_a_production_row_in_another_market(r):
     """The other way into the same state. Rows of different site classes alone stay possible (Q-835 is open)."""
     r.pin_repo()
-    refused(_row(r, "AE"), "unsigned_repo_pack", True)
+    assert _row(r, "AE") == not_yet(["SA"], ["first_pin", "remove_draft"])
     assert _row(r, "AE", site="sandbox")["status"] == "written"
     r.store.seed_pin("tenant-s", "AE", "ae", "0.2.0", D2, PID["0.2.0"])  # signed there, so only the draft here stops it
 
@@ -341,7 +346,7 @@ def test_a_company_on_a_draft_never_gets_a_production_row_in_another_market(r):
         return r.reg.set_row("req:live-1", tenant_id="tenant-s", country="AE", site_class="production",
                              cohort="general", actor=FOUNDER)
 
-    refused(go_live(), "unsigned_repo_pack", True)
+    assert go_live() == not_yet(["SA"], ["first_pin", "remove_draft"])
     r.schedule("0.3.0")
     assert r.pin_first(tenant="tenant-s")["status"] == "moved"  # it leaves the draft for the approved version
     assert _row(r, "QA")["status"] == go_live()["status"] == "written"
@@ -401,7 +406,7 @@ def test_a_sandbox_company_leaves_its_draft_for_the_approved_version_and_can_the
         return r.reg.set_row(rid, tenant_id="tenant-s", country="SA", site_class="production", cohort="general",
                              actor=FOUNDER)
 
-    refused(go_live("req:live-1"), "unsigned_repo_pack", True)
+    assert go_live("req:live-1") == not_yet(["SA"], ["first_pin"])
     out, pin = r.pin_first(tenant="tenant-s"), r.pin("tenant-s")
     assert (out["fromVersion"], pin["version"], pin["pinSeq"], pin["source"]) == ("0.1.0", "0.3.0", 2, "store")
     assert pin["approval"]["scheduleRef"] == s["id"] and schema_errors(r, "tenant-s") == []

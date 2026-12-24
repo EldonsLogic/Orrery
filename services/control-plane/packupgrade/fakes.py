@@ -25,6 +25,12 @@ class FakeUpgradeStore:
                 and any(c["cohort"] == cohort for c in s["cohorts"])]
         return copy.deepcopy(max(done, key=lambda s: s["createdAt"])) if done else None
 
+    def stopped_after(self, schedule_id):
+        first = self.schedules[schedule_id]
+        return any(s["createdAt"] >= first["createdAt"] and (s.get("rollback") is not None or (
+            s["state"], s.get("holdReason")) == ("held", "staff")) for i, s in self.schedules.items()
+            if i != schedule_id and (s["countryCode"], s["contentDigest"]) == (first["countryCode"], first["contentDigest"]))
+
     def get_schedule(self, schedule_id):
         s = self.schedules.get(schedule_id)
         return None if s is None else copy.deepcopy(s)

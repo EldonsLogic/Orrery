@@ -454,5 +454,6 @@ def test_malformed_store_records_refuse_registry_unavailable(r):
 def test_unpinned_row_cannot_move_into_production(r):
     assert r.reg.set_row("req:row-t1", tenant_id="tenant-t", country="SA", site_class="test", cohort="general",
                          actor=SVC)["status"] == "written"
-    refused(r.reg.set_row("req:row-t2", tenant_id="tenant-t", country="SA", site_class="production",
-                          cohort="general", actor=FOUNDER), "unsigned_repo_pack", True)
+    assert r.reg.set_row("req:row-t2", tenant_id="tenant-t", country="SA", site_class="production", cohort="general",
+                         actor=FOUNDER) == {"status": "refused", "code": "unsigned_repo_pack", "permanent": False,
+                                            "countryCodes": ["SA"], "ways": ["first_pin"]}

@@ -224,6 +224,7 @@ def test_a_stop_signal_ends_a_run_that_waits_for_the_source(hang, monkeypatch):
     def interrupt(*_):
         if not hit.is_set():  # raise once, however often it is sent
             hit.set()
+            s.announce_stop()
             raise KeyboardInterrupt
     old = signal.signal(signal.SIGUSR1, interrupt)
     main, began = threading.main_thread().ident, time.monotonic()

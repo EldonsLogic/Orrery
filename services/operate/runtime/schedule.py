@@ -25,6 +25,7 @@ import re
 import secrets
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
@@ -81,26 +82,16 @@ def _rigid(name: str) -> bool:
     return any(w in flat for w in RIGID_SUBSTRINGS) or bool(_tokens(name) & RIGID_TOKENS)
 
 
-def _step(token: str, name: str, *args):
-    """One step of a run. Its refusals carry the run's token, so one the agent makes up is never taken for them."""
-    step = _RUNS[token][name]
-    try:
-        return step(*args)
-    except (ScheduleRefused, ModelCallRefused) as exc:
-        exc.raised_by = token
-        raise
-
-
 def _ctx_functions(token: str):
     """Plain functions whose only captured value is the token string (no bound method, meter or drafts list)."""
     def caller():
         return copy.deepcopy(_RUNS[token]["caller"])
 
     def complete(request):
-        return _step(token, "complete", request)
+        return _RUNS[token]["complete"](request)
 
     def draft(tool, args):
-        return _step(token, "draft", tool, args)
+        return _RUNS[token]["draft"](tool, args)
     return caller, complete, draft
 
 
@@ -174,11 +165,29 @@ class _Meter:
         self._began, self.deadline, self._gate = began, began + MAX_RUN_S, gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
         self.over: str | None = None                              # the code of the first wrong time
+        self.latest = began                                       # the latest time this run read
+        self._told = weakref.WeakKeyDictionary()                  # a step's refusal -> (code, detail) when raised
+
+    def refuse(self, code: str) -> "ScheduleRefused":
+        exc = ScheduleRefused(code)
+        self._told[exc] = code, ""
+        return exc
+
+    def told(self, exc) -> tuple:
+        """What a refusal that leaves the agent says: the code its step gave it, whatever the agent wrote on it since.
+        One no step of this run raised is the agent's own failure. (`over` and the gate keep a wrong time and a stop.)"""
+        return self._told.get(exc, ("run_failed", ""))
 
     def check_deadline(self):
         if self.over is None:
-            now = self._clock()
-            if not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self.deadline):
+            try:
+                now = self._clock()
+                if isinstance(now, (int, float)) and now <= MAX_EPOCH_S:
+                    self.latest = max(self.latest, now)
+                late = not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self.deadline)
+            except Exception:                                     # it raised, or gave a number too large to judge
+                now, late = -math.inf, False
+            if late:
                 self.over = "run_timeout"
             elif now < self._began:                               # before this run's start: the time is unknown
                 self.over = "clock_fault"
@@ -192,15 +201,17 @@ class _Meter:
 
     def complete(self, request: dict) -> dict:
         self.check_step()
+        request = _mask_blocks(dict(request, thread_tainted=True))   # unreadable: the agent's error, not the port's
         self.calls += 1
         before, charged = self._seen(), True
         try:
-            reply = copy.deepcopy(self._port.complete(_mask_blocks(dict(request, thread_tainted=True))))
+            reply = copy.deepcopy(self._port.complete(request))
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
+            self._told[exc] = "port_refused", exc.code
             raise
         except Exception as exc:                                  # the port failed, not the schedule
-            raise ScheduleRefused("platform_unavailable") from exc
+            raise self.refuse("platform_unavailable") from exc
         finally:
             self._attribute(before, charged)
         self.check_step()                                         # stopped during the call: the reply is not handed over
@@ -277,7 +288,9 @@ class Scheduler:
     the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once).
     `kill_switch` (`engaged` and `grant`, by tenant and agent) is required: a due slot of an agent that is killed or has
     no good grant is dropped, never deferred (ALP-025), and a stop seen during a run, or before `tick` returns,
-    discards its drafts; anything but `False` counts as engaged. It is never called while the scheduler lock is held."""
+    discards its drafts; anything but `False` counts as engaged. It is never called while the scheduler lock is held.
+    A host that is told to stop calls `announce_stop` before it raises: a stop signal (`HARD_STOP`) that leaves an agent
+    unannounced is that agent's failure."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, kill_switch, notifier=None):
         if not callable(market_for):
@@ -301,7 +314,13 @@ class Scheduler:
         self._fails: dict = {}
         self._inflight: set = set()
         self._last_now = None
+        self._stopping = False
         self._lock = threading.RLock()
+
+    def announce_stop(self) -> None:
+        """For the host's signal handler, before it raises (it takes no lock): the program is stopping. No further run
+        starts here, and a stop signal that ends the open run does not count against its schedule."""
+        self._stopping = True
 
     # -- schedule changes -------------------------------------------------------------------------------------------
     def create(self, who: Principal, *, tenant_id=None, owner_id=None, **spec) -> Schedule:
@@ -515,10 +534,12 @@ class Scheduler:
                 self._clock_event("agent.scheduler_clock_gap", last)   # spend ages out of an owner's window
             self._last_now = now
             ids = list(self._s)
-        out, finished = [], {}                                    # run id -> what its last look needs
+        out, begun = [], {}                                       # run id -> (schedule, meter, gate)
         for sid in ids:
+            if self._stopping:
+                break
             try:
-                rec = self._run(sid, now, agent, finished)
+                rec = self._run(sid, now, agent, begun)
             except HARD_STOP:
                 raise
             except Exception as exc:                               # one schedule never ends the tick for others
@@ -528,27 +549,35 @@ class Scheduler:
             if rec is not None:
                 out.append(rec)
         self._send_notices(now)
-        return [self._last_look(rec, now, *finished[rec.run_id]) if rec.drafts else rec for rec in out]
+        latest = max([now, *(meter.latest for _, meter, _ in begun.values())])
+        for i, rec in enumerate(out):
+            if rec.drafts:
+                out[i], latest = self._last_look(rec, latest, *begun[rec.run_id])
+        return out
 
-    def _last_look(self, rec: RunRecord, now, sch: Schedule, meter: _Meter, gate: RunGate) -> RunRecord:
+    def _last_look(self, rec: RunRecord, latest, sch: Schedule, meter: _Meter, gate: RunGate) -> tuple:
         """A finished run's drafts waited while other schedules ran and notices went out: they are withheld when the
-        agent was stopped or lost its grant meanwhile, or when the time is unknown. Its spend stays settled."""
+        agent was stopped, lost its grant or had its schedule changed meanwhile, or when the time is unknown, also when
+        it is before `latest`, the latest time read in this tick. The spend stays settled. Returns (record, latest)."""
         try:
             at = self._clock()
-            known = isinstance(at, (int, float)) and now <= at <= MAX_EPOCH_S
+            known = isinstance(at, (int, float)) and latest <= at <= MAX_EPOCH_S
         except Exception:
-            at, known = None, False
-        stop = gate.check(at if known else now)
-        if stop is None and known:
-            return rec
-        code, detail = stop or ("clock_fault", "")
+            known = False
+        latest = at if known else latest
+        stop = gate.check(latest) or (None if known else ("clock_fault", ""))
+        with self._lock:                                          # after the lookup, which may have waited
+            cur = self._s[rec.schedule_id]
+        if stop is None and cur.active and cur.version == sch.version:
+            return rec, latest
+        code, detail = stop or ("schedule_changed", "")
         try:                                                      # no cost here: `agent.run_completed` told it
             self._audit("agent.run_failed", sch, None, meter, run_id=rec.run_id, slot=rec.slot, code=code,
                         detail=detail, withheld=len(rec.drafts))
         except ScheduleRefused:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
             code, detail = "audit_unavailable", code
-        return replace(rec, outcome="failed", code=code, detail=detail, drafts=())
+        return replace(rec, outcome="failed", code=code, detail=detail, drafts=()), latest
 
     def pending_notices(self, tenant_id: str) -> tuple:
         """Undelivered notices of one tenant. For the host and tests only: never behind a tenant-facing route."""
@@ -661,6 +690,7 @@ class Scheduler:
         except BaseException as exc:                              # settle first; a hard stop is re-raised after
             t, stop = None, (None if isinstance(exc, Exception) else exc)
         if isinstance(t, (int, float)) and not isinstance(t, bool) and now <= t <= hi:   # no isfinite: it raises on a huge int; hi is finite
+            meter.latest = max(meter.latest, t)
             return t, stop                                        # a reading before the tick went backwards: a fault
         try:
             with self._lock:                                      # last_accepted is read under the lock
@@ -686,7 +716,7 @@ class Scheduler:
             except ValueError:
                 log.error("schedule %s suspended without an admin notice", sid)
 
-    def _run(self, sid: str, now, agent, finished: dict):
+    def _run(self, sid: str, now, agent, begun: dict):
         with self._lock:
             sch, _ = self._due(sid, now)
         if sch is None:
@@ -725,8 +755,12 @@ class Scheduler:
                 raise ScheduleRefused(exc.reason) from None
             except Exception as exc:
                 raise ScheduleRefused("market_unknown") from exc
-            start = self._clock()                                 # the deadline counts from this run's claim
-            if not (isinstance(start, (int, float)) and not isinstance(start, bool) and math.isfinite(start)):
+            try:
+                start = self._clock()                             # the deadline counts from this run's claim
+                known = isinstance(start, (int, float)) and not isinstance(start, bool) and math.isfinite(start)
+            except Exception:                                     # it raised, or gave a number too large to judge
+                known = False
+            if not known:
                 raise ScheduleRefused("clock_fault")
             _refuse_if_stopped(gate, max(start, now))             # switched off since the claim: no port is made
             try:
@@ -738,6 +772,7 @@ class Scheduler:
             if "tenant" not in tuple(getattr(port, "layers", ())) or "run" not in tuple(getattr(port, "layers", ())):
                 raise ScheduleRefused("tenant_budget_missing")
             meter = _Meter(port, sch, run_id, self._clock, max(start, now), gate)
+            begun[run_id] = sch, meter, gate
             meter.check_step()                                    # switched off meanwhile: the run never starts
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
@@ -746,7 +781,7 @@ class Scheduler:
             def draft(tool, args):
                 meter.check_step()
                 if not isinstance(tool, str) or tool not in sch.tools:
-                    raise ScheduleRefused("tool_not_allowed")
+                    raise meter.refuse("tool_not_allowed")
                 if len(drafts) >= MAX_DRAFTS:
                     raise ScheduleRefused("run_failed", "too many drafts")
                 drafts.append({"tool": tool, "args": copy.deepcopy(args), "tainted": True})
@@ -755,9 +790,12 @@ class Scheduler:
             try:
                 agent(RunContext(run_id, *_ctx_functions(token)))
             except (ScheduleRefused, ModelCallRefused) as exc:
-                if getattr(exc, "raised_by", None) is not token:  # the agent's own: a failure like any other
-                    raise ScheduleRefused("run_failed") from exc
-                raise
+                raise ScheduleRefused(*meter.told(exc)) from exc
+            except HARD_STOP as exc:
+                if self._stopping:
+                    raise
+                log.error("schedule %s raised %s, no stop was announced: its own failure", sid, type(exc).__name__)
+                raise ScheduleRefused("run_failed") from exc
             finally:
                 _RUNS.pop(token, None)
             meter.check_deadline()
@@ -777,12 +815,9 @@ class Scheduler:
                         overrun=cost > sch.run_cap, tainted=True)
             with self._lock:
                 self._fails.pop(sid, None)
-            finished[run_id] = sch, meter, gate
             return RunRecord(run_id, sid, slot, "completed", cost=cost, drafts=tuple(drafts))
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
-            code = exc.code if isinstance(exc, ScheduleRefused) else (
-                "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
-            detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            code, detail = (exc.code, exc.detail) if isinstance(exc, ScheduleRefused) else ("run_failed", "")
             cut_off = None                                        # the stop signal that ended the look below
             if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
                 try:

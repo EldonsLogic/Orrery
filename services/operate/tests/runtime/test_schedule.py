@@ -424,6 +424,7 @@ def test_keyboard_interrupt_still_settles_spend():
 
     def stop(ctx):
         call(ctx)
+        s.announce_stop()                                          # as the host's signal handler does
         raise KeyboardInterrupt
     clock.t = 1000
     with pytest.raises(KeyboardInterrupt):

@@ -41,11 +41,13 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
   const isPayment = (h: Held) => h.kind.startsWith('payment');
   const invoiceOf = (h: Held) => (isPayment(h) ? held.find((x) => x.id === h.against) : undefined);
   const whole = (h: Held) => name(h).replace(/-/g, '\u2011'); // a number in a sentence is not broken at its hyphen
-  const beside = (h: Held): string | null => {
+  // A name from the plan inside a sentence keeps its own direction.
+  const apart = (value: string) => (<bdi key="name">{value}</bdi>) as unknown as string; // t.rich draws it where the name goes
+  const beside = (h: Held): ReactNode => {
     const above = held.find((x) => x.id === h.against);
-    if (above) return t(isPayment(h) ? 'first' : 'orderToo', { item: whole(above) });
+    if (above) return t.rich(isPayment(h) ? 'first' : 'orderToo', { item: apart(whole(above)) });
     const below = held.find((x) => x.against === h.id && !isPayment(x));
-    return below ? t('invoiceToo', { item: whole(below) }) : null;
+    return below ? t.rich('invoiceToo', { item: apart(whole(below)) }) : null;
   };
   const together = (h: Held) => (beside(h) ? <span id={`beside-${h.id}`} className={styles.linked}>{beside(h)}</span> : null);
   const facts = (h: Held) => (
@@ -81,7 +83,7 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
   const said = (): ReactNode => {
     if (!result) return null;
     if (result.kind === 'approved') {
-      const what = result.items.length === 1 ? t('said.one', { item: whole(result.items[0]!) }) : t('said.many', { count: result.items.length });
+      const what = result.items.length === 1 ? t.rich('said.one', { item: apart(whole(result.items[0]!)) }) : t('said.many', { count: result.items.length });
       return <Alert role="presentation" tone="success" icon={<Icon name="statusDone" />} title={what}>{t('said.left', { count: held.length })}</Alert>;
     }
     if (result.kind === 'refused') {
@@ -95,14 +97,21 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
     return (
       <Alert role="presentation" tone="warning" title={t(unknown ? 'said.unknown' : 'said.unconfirmed')}>
         <p>{t(unknown ? 'said.unknownText' : 'said.failed')}</p>
-        <Button variant="secondary" size="sm" className={styles.retry} onClick={desk.refresh}>
+        <Button variant="secondary" size="sm" className={styles.retry} disabled={sending.length > 0} onClick={desk.refresh}>
           {t('said.refresh')}
         </Button>
       </Alert>
     );
   };
   return (
-    <section className={styles.section} aria-labelledby="practice-waiting">
+    // A held Enter is one press: its repeats would approve again an item that is still listed when the button comes back.
+    <section
+      className={styles.section}
+      aria-labelledby="practice-waiting"
+      onKeyDown={(e) => {
+        if (e.repeat && e.key === 'Enter') e.preventDefault();
+      }}
+    >
       <div className={styles.sectionHead}>
         <h2 id="practice-waiting" ref={heading} tabIndex={-1} className={styles.heading}>
           {t('title')}
@@ -126,7 +135,7 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
       {held.length === 0 ? null : (
         <div className={styles.decide}>
           <p className={styles.note}>
-            {everybody.length > 0 ? t('decide', { who: new Intl.ListFormat(locale, { type: 'conjunction' }).format(everybody) }) : t('decideAny')} {t('only')}
+            {everybody.length > 0 ? t.rich('decide', { who: apart(new Intl.ListFormat(locale, { type: 'conjunction' }).format(everybody)) }) : t('decideAny')} {t('only')}
           </p>
           <Button loading={sending.length > 1} disabled={sending.length > 0} onClick={() => desk.approve(held)}>
             {t('approveAll')}
@@ -196,7 +205,7 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
                   <td role="cell" className={styles.amount}>{sum(h)}</td>
                   {shared ? null : (
                     <td role="cell" className={styles.why}>
-                      {inLocale(h.reason, locale)} <span className={styles.quiet}>{t('approver')}: {who(h)}</span>
+                      <bdi>{inLocale(h.reason, locale)}</bdi> <span className={styles.quiet}>{t('approver')}: <bdi>{who(h)}</bdi></span>
                     </td>
                   )}
                   <td role="cell" className={styles.act}>{approve(h)}</td>

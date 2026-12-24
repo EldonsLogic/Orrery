@@ -1,4 +1,3 @@
-import { onlineDemo } from '../lib/live';
 import type { SessionClaims } from '../lib/session';
 import { liveHome, simulatingHome } from './fixture';
 import { practiceOn, readFigures } from './practice';
@@ -38,8 +37,7 @@ export async function practiceOverview(): Promise<HomeOverview> {
 export const fixtureHomePort: HomePort = {
   overview: async (claims) => {
     if (practiceOn('/home/')) return scopeOverview(await practiceOverview(), claims.roles);
-    // The online judge demo shows the first sample company to every visitor, marked as a sample on the page (WEB-062).
-    const o = claims.tenantId === 'tenant-fixture-a' || onlineDemo() ? liveHome : claims.tenantId === 'tenant-fixture-b' ? simulatingHome : null;
+    const o = claims.tenantId === 'tenant-fixture-a' ? liveHome : claims.tenantId === 'tenant-fixture-b' ? simulatingHome : null;
     return o ? scopeOverview(o, claims.roles) : null;
   },
 };

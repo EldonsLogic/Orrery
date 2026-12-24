@@ -160,7 +160,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
 
   return (
     <section className={styles.page} aria-labelledby="reports-title">
-      {typeof notice === 'string' ? <Alert tone="info" title={notice} /> : notice}
+      {typeof notice === 'string' ? notice && <Alert tone="info" title={notice} /> : notice}
       <div className={styles.title}>
         <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
         {/* It speaks of the visitor's own records; the online demo shows a sample company's (WEB-062). */}

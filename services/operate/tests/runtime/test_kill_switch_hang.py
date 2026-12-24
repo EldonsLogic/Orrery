@@ -260,6 +260,26 @@ def test_no_thread_for_a_lookup_counts_as_switched_off_and_blocks_nothing_later(
     assert ks._open == {} and RunGate(ks, "t_a", "agent_1").check(0) is None
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_a_stop_signal_while_a_lookup_starts_leaves_its_agent_free(started, monkeypatch):
+    class CutOff(threading.Thread):
+        def start(self):
+            if started:
+                super().start()
+                threads.append(self)
+            raise KeyboardInterrupt
+    ks, asked, threads = FakeKillSwitch(), [], []
+    quick = ks.source.flag
+    ks.source.flag = lambda *args: (asked.append(args), quick(*args))[1]
+    with monkeypatch.context() as m:
+        m.setattr(K.threading, "Thread", CutOff)
+        with pytest.raises(KeyboardInterrupt):
+            ks.engaged("t_a", "agent_1")
+    [t.join(5) for t in threads]
+    assert asked == [] and ks._open == {}, "a thread that did start asks nothing: the next lookup may be running"
+    assert RunGate(ks, "t_a", "agent_1").check(0) is None and len(asked) == 3
+
+
 def test_the_times_the_source_is_told_add_up_to_what_one_check_may_take():
     ks, told = FakeKillSwitch(), []
     for lookup in ("flag", "grant"):

@@ -76,10 +76,13 @@ class SourceKillSwitch:
         return False
 
     def _ask(self, read, ids: tuple):
-        until, out = time.monotonic() + LOOKUP_TIMEOUT_S, []
+        until, out, cut_off = time.monotonic() + LOOKUP_TIMEOUT_S, [], []
         share = LOOKUP_TIMEOUT_S / (len(LEVELS) + 1)              # one check asks for every level and the grant
 
         def work():
+            with self._turn:                                      # held by the starter until it waits for the answer
+                if cut_off:                                       # nobody waits, and the next lookup may be running
+                    return
             try:
                 answer = True, read(*ids, share)
             except BaseException as exc:                          # a stop signal reaches the waiting thread, never this
@@ -94,11 +97,12 @@ class SourceKillSwitch:
                 if left <= 0:
                     raise KillSwitchUnreadable("no answer")       # logged by the lookup that is stuck, if there is one
                 self._turn.wait(left)
-            self._open[ids] = until                               # before the start: a stop signal may end this wait
             try:
+                self._open[ids] = until                           # before the start: a stop signal may end this wait
                 threading.Thread(target=work, name="kill-switch-lookup", daemon=True).start()
-            except Exception:                                     # no thread to be had
-                del self._open[ids]
+            except BaseException:                                 # no thread, or a stop signal before or after it began
+                cut_off.append(True)                              # first: a thread that did begin then asks nothing
+                self._open.pop(ids, None)
                 raise
             answered = self._turn.wait_for(lambda: bool(out), until - time.monotonic())
         if not answered:

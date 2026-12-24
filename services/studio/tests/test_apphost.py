@@ -147,6 +147,25 @@ def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, 
     assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
 
 
+@pytest.mark.parametrize("quotes", ["yes", "no"])
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_no_price_lists_with_quotes_is_explained_in_one_sentence_and_the_plan_can_be_built(host, locale, quotes):
+    questions = {q.id: q.text[locale] for q in host.deps.runtime.interviewer.catalog.questions}
+    say(host, "hello", locale=locale)
+    say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
+    last = say(host, "Saudi Arabia", locale=locale)
+    for _ in range(150):
+        if draft(host)[1]["status"] == "draft":
+            break
+        last = say(host, quotes if questions["q_quotes"] in last else "no" if questions["q_price_lists"] in last else "I don't know", locale=locale)
+    blueprint, why = draft(host)[1]["blueprint"], apphost.LABELS[locale]["held_why_q_price_lists"]
+    parts = {c["id"] for c in blueprint["components"]}
+    if quotes == "yes":
+        assert f"- {questions['q_price_lists']} {why}" in last.split("\n") and {"sales.quote", "sales.price_list"} <= parts
+    else:
+        assert why not in last and not {"sales.quote", "sales.price_list"} & parts
+
+
 def test_an_over_long_name_names_the_limit_in_arabic_too(host):
     say(host, "مرحبا", locale="ar")
     say(host, "س" * 150, locale="ar")

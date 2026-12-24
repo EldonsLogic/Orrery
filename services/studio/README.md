@@ -49,6 +49,11 @@ Free-form answers (WEB-062, ADR-0139): add `--ai` and the owner can describe the
 
 Security: loopback bind, `Host` must be loopback, `Origin` (when sent) must match, writes need `Content-Type: application/json`, 1 MB body limit, strict JSON (no duplicate keys, no NaN), CSP `default-src 'self'` (Google Fonts allowed for styles and fonts, system fonts otherwise), `nosniff`, `no-store`. No stack traces leave the process. A response that would contain the engine's name is replaced by `STUDIO-ENGINE-NAME` (ADR-0016). The client builds every element with `textContent`; a test fails if the static JS uses an HTML sink.
 
+## Practice company (`practice/`, QA-009)
+`practise(blueprint, month)` builds a plan on the in-memory stand-in and runs a made-up month ([`plan_month.py`](../datasets/README.md)) through the plan's own tool list with the real simulator: build steps by kind, checks, what was left out, the month's figures and what waits for a person. `release(blueprint, month, approved_ids)` gives the same month with exactly those items released. Code only: no AI, network, clock or file write, and nothing is kept between calls. It is no evidence about a real system, and every part of the output says so (`standIn`, `realSystemBuilt`). A plan or month it can't use raises `PracticeError`: show `body()`, log `where`.
+
+The ids in `approved_ids` are tied to no plan or month, so a server must compare `planDigest` with the digest of the plan the owner approved and build the month itself (`sample_month(plan)`), never take either from the browser.
+
 ## Known limits
 Open questions are numbered in [`__init__.py`](__init__.py). In short: the first apply is an initial build, which the contract does not let you roll back; later applies are incremental (against the engine-form Blueprint last applied) and roll back one revision at a time, unless a step is irreversible; the simulated failure shows the automatic undo; the apply path compiles an engine-targeted copy, so its artifact id differs from the Compile tab; compiles run as sandbox; approvals are granted automatically; the QR timestamp is the dataset's invoice date. The figures are synthetic test expectations, not tax output.
 

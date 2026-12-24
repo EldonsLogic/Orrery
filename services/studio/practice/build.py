@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-import sys
 from collections import Counter
 from pathlib import Path
 
@@ -20,10 +19,8 @@ from build_state.canon import content_digest, plain  # type: ignore  # noqa: E40
 from build_state.errors import BuildStateError  # type: ignore  # noqa: E402
 from registry import Registry  # type: ignore  # noqa: E402
 from simulator.plan import AUTO_RUN  # type: ignore  # noqa: E402
-
-if str(P.REPO / "services" / "operate") not in sys.path:
-    sys.path.append(str(P.REPO / "services" / "operate"))
-from toolapi.generate import generate_tool_api  # type: ignore  # noqa: E402
+from validator import ValidationContext, validate  # type: ignore  # noqa: E402
+from services.operate.toolapi.generate import generate_tool_api  # noqa: E402  (services/operate stays off the import path)
 
 MAPPING = Path(__file__).with_name("mapping.json")
 REPORT_PARTS = P.BLUEPRINT_DIR / "library" / "reports"
@@ -34,12 +31,12 @@ STAND_IN = {"standIn": True, "realSystemBuilt": False}
 NOTICES = {
     "company": {"en": "Sample records for your plan. No real system has been built.",
                 "ar": "سجلات تجريبية لخطتك. لم يُبنَ أي نظام حقيقي بعد."},
-    "build": {"en": "Built on a stand-in inside this demo, to show the steps. The real build runs on our business system.",
-              "ar": "بُني على نظام بديل داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."},
+    "build": {"en": "Built on a practice system inside this demo, to show the steps. The real build runs on our business system.",
+              "ar": "بُني على نظام تجريبي داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."},
     "teamCheck": {"en": "In real use our team checks the plan before building. This demo skips that check.",
                   "ar": "في الاستخدام الفعلي يراجع فريقنا الخطة قبل البناء. هذا العرض يتجاوز هذه المراجعة."},
-    "month": {"en": "A made-up month, run on the same stand-in. It shows how we test a plan. It does not test the real system.",
-              "ar": "شهر تجريبي على النظام البديل نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."},
+    "month": {"en": "A made-up month, run on the same practice system. It shows how we test a plan. It does not test the real system.",
+              "ar": "شهر تجريبي على النظام التجريبي نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."},
 }
 STEP_LABELS = {
     "settings.set": {"en": "Company, tax and language settings", "ar": "إعدادات الشركة والضريبة واللغة"},
@@ -57,8 +54,8 @@ ERRORS = {
                       "ar": "لا يمكن بناء هذه الخطة في العرض. ارجع إلى المحادثة وراجع إجاباتك ثم اعتمد الخطة من جديد."},
     "PRACTICE-MONTH": {"en": "The sample month doesn't fit this plan, so the test month was not run.",
                        "ar": "الشهر التجريبي لا يناسب هذه الخطة، لذلك لم يُشغَّل."},
-    "PRACTICE-RELEASE": {"en": "One of the chosen items is not waiting for a decision. Nothing was posted. Reload the list and choose again.",
-                         "ar": "أحد العناصر المختارة لا ينتظر قرارًا. لم يُرحَّل أي شيء. أعد تحميل القائمة واختر من جديد."},
+    "PRACTICE-RELEASE": {"en": "One of the chosen items is not waiting for a decision. Nothing was entered in the books. Reload the list and choose again.",
+                         "ar": "أحد العناصر المختارة لا ينتظر قرارًا. لم يُقيَّد أي شيء في الدفاتر. أعد تحميل القائمة واختر من جديد."},
     "PRACTICE-TEXT": {"en": "A name in the plan or the sample month can't be shown. Change the name and try again.",
                       "ar": "يوجد اسم في الخطة أو الشهر التجريبي لا يمكن عرضه. غيّر الاسم وحاول مرة أخرى."},
 }
@@ -75,15 +72,26 @@ class PracticeError(ValueError):
         return {"ok": False, "error": {"code": self.code, "message": dict(ERRORS[self.code])}}
 
 
+def library() -> list:
+    """The component manifests of the demo: the Studio's own and the report parts the interview's plan uses."""
+    return [json.loads(p.read_text(encoding="utf-8")) for folder in (P.REGISTRY_DIR, REPORT_PARTS) for p in sorted(folder.glob("*.json"))]
+
+
 def check_plan(blueprint) -> tuple:
-    """(own copy, digest). Plain data within the size limit only; the validator itself runs in the tools and the compiler."""
+    """(own copy, digest). Plain data within the size limit that the validator accepts with the component library, as the
+    compiler asks it to: `release` builds nothing, so it must refuse here what `practise` refuses."""
     try:
         plan = plain(blueprint)
         if len(json.dumps(plan, ensure_ascii=False)) > MAX_PLAN_CHARS:
             raise PracticeError("PRACTICE-PLAN", "plan: size")
-        return plan, content_digest(plan)
+        digest = content_digest(plan)
     except BuildStateError as exc:
         raise PracticeError("PRACTICE-PLAN", f"plan: {exc}") from None
+    parts = Registry.from_manifests(library()).as_validation_context_registry()
+    found = validate(plan, ValidationContext(registry=parts)).errors
+    if found:
+        raise PracticeError("PRACTICE-PLAN", f"plan: {found[0].code}")
+    return plan, digest
 
 
 def make_tools(plan: dict) -> dict:
@@ -104,15 +112,19 @@ class PracticeSession(Session):
 
     def __init__(self, plan: dict):
         super().__init__(Engine("fake", FakeHarness, FAKE_UNSUPPORTED_FIELD_TYPES))
-        self._manifests += [json.loads(p.read_text(encoding="utf-8")) for p in sorted(REPORT_PARTS.glob("*.json"))]
+        self._manifests = library()
         self.registry = Registry.from_manifests(copy.deepcopy(self._manifests))
         self.mapping = json.loads(MAPPING.read_text(encoding="utf-8"))
+        # `unmapped` names every field of the full template that is not mapped. The owner may have answered that a part is
+        # not used; the compiler refuses a list that names a field the plan does not have.
+        have = {(e["id"], f["id"]) for e in plan["entities"] for f in e["fields"]}
+        self.mapping["unmapped"] = [u for u in self.mapping["unmapped"] if (u["blueprintEntity"], u["blueprintField"]) in have]
         self.blueprint = plan
 
 
 def _left_out(plan: dict) -> list:
-    return [{"en": f"{e['labels']['en']}: {f['labels']['en']}. The stand-in can't hold files.",
-             "ar": f"{e['labels']['ar']}: {f['labels']['ar']}. النظام البديل لا يحفظ الملفات."}
+    return [{"en": f"{e['labels']['en']}: {f['labels']['en']}. The practice system can't hold files.",
+             "ar": f"{e['labels']['ar']}: {f['labels']['ar']}. النظام التجريبي لا يحفظ الملفات."}
             for e in plan["entities"] for f in e["fields"] if f.get("type") in FAKE_UNSUPPORTED_FIELD_TYPES]
 
 

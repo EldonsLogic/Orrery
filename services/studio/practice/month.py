@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -23,6 +23,8 @@ QUANTITY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,3})?")
 MONEY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,2})?")
 RATE = re.compile(r"0(\.[0-9]{1,4})?")
 PERCENT = re.compile(r"100(\.0{1,2})?|[0-9]{1,2}(\.[0-9]{1,2})?")
+# Characters a name may not hold: control characters, line and paragraph separators, and the marks that turn text round.
+UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
 TENANT, SOURCE = "t_practice", "sample"
 ORDERS, INVOICES = ("sales_order", "purchase_order"), ("sales_invoice", "purchase_invoice")
 OPS = {"gt": lambda a, b: a > b, "gte": lambda a, b: a >= b, "lt": lambda a, b: a < b, "lte": lambda a, b: a <= b,
@@ -37,13 +39,15 @@ KIND_LABELS = {
 }
 OPEN_LABELS = {"receivables": {"en": "Money customers owe", "ar": "مبالغ مستحقة على العملاء"},
                "payables": {"en": "Money owed to suppliers", "ar": "مبالغ مستحقة للموردين"}}
-REASON = {"en": "The plan keeps this posting for a person.", "ar": "الخطة تترك ترحيل هذا المستند لشخص."}
-NOT_POSTED = {"en": "Orders: checked against the plan's approval rules, but not posted. The test month starts at the invoice.",
-              "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُرحَّل. يبدأ الشهر التجريبي من الفاتورة."}
-DUE_DATES = {"en": "Due dates: the plan's invoices keep payment terms in days, and the stand-in doesn't work out a due date from them.",
-             "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام البديل لا يحسب منها تاريخ الاستحقاق."}
+REASON = {"en": "Your plan leaves this for a person to approve.", "ar": "خطتك تترك الموافقة على هذا المستند لشخص."}
+NOT_POSTED = {"en": "Orders: checked against the plan's approval rules, but not entered in the books. The test month starts at the invoice.",
+              "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."}
+DUE_DATES = {"en": "Due dates: the plan's invoices keep payment terms in days, and the practice system doesn't work out a due date from them.",
+             "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام التجريبي لا يحسب منها تاريخ الاستحقاق."}
 SO_FAR = {"en": "Every figure we could compare matches. The rest wait for a person.",
           "ar": "كل رقم أمكنت مقارنته مطابق. والباقي ينتظر قرار شخص."}
+STILL_WAITING = {"en": "Every figure matches. Some items still wait for a person.",
+                 "ar": "كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص."}
 WORST_FIRST = ("invalid_actual", "mismatch", "not_compared", "blocked_by_approval", "within_tolerance", "match")
 
 
@@ -72,13 +76,15 @@ def _names(entries, where: str) -> dict:
     for e in entries:
         _need(isinstance(e, dict) and isinstance(e.get("id"), str) and ID.fullmatch(e["id"]) and e["id"] not in out, where)
         name = e.get("name")
-        _need(isinstance(name, dict) and all(isinstance(name.get(k), str) and 0 < len(name[k]) <= MAX_TEXT for k in ("en", "ar")), where)
+        _need(isinstance(name, dict) and all(isinstance(name.get(k), str) and 0 < len(name[k]) <= MAX_TEXT and not UNSEEN.search(name[k])
+                                             for k in ("en", "ar")), where)
         out[e["id"]] = {"en": name["en"], "ar": name["ar"]}
     return out
 
 
 def _vat(total: int, rate: Decimal, included: bool) -> int:
-    """VAT in minor units on a whole document, rounded once, half away from zero (ADR-0033)."""
+    """VAT in minor units on a whole document: rounded once per document (the engine's rule, ADR-0125 and the ERP-014 tests),
+    half away from zero (ADR-0033). The expected side only: the stand-in works its own VAT out."""
     with localcontext(CTX):
         if not included:
             return round_half_up(Decimal(total) * rate)
@@ -116,7 +122,7 @@ def _order_reason(plan: dict, rules: list) -> dict:
     """Why the order waits and who decides, in the plan's own words."""
     roles = {r["id"]: r["labels"] for r in plan["roles"]}
     steps = [s["approverRole"] for r in rules for s in sorted(r["steps"], key=lambda s: s["order"])]
-    return {"reason": {k: "; ".join(r["labels"][k] for r in rules) for k in ("en", "ar")},
+    return {"reason": {k: between.join(r["labels"][k] for r in rules) for k, between in (("en", "; "), ("ar", "؛ "))},
             "approvers": [{k: roles[s][k] for k in ("en", "ar")} for s in dict.fromkeys(steps)]}
 
 
@@ -204,11 +210,17 @@ class StandIn(SimulatedPort):
     """The simulator's in-memory port, which adds VAT on top, for a plan whose prices hold the VAT inside."""
     vat_included = False
 
+    @staticmethod
+    def _inside(gross: int, rate: Decimal) -> int:
+        """The VAT held in `gross`, in decimals. On purpose not `_vat`: were both sides one function, its mistakes would match."""
+        with localcontext(Context(prec=80, rounding=ROUND_HALF_UP)):
+            return int((Decimal(gross) * rate / (1 + rate)).to_integral_value())
+
     def _create(self, kind: str, m: dict, args: dict) -> dict:
         made = super()._create(kind, m, args)
         if self.vat_included and made["status"] == "ok" and kind in INVOICES:
             lines = self.docs[made["result"]["id"]]["lines"]
-            tax = _vat(sum(ln["net_minor"] for ln in lines), self.tax_rates[self.default_tax_code[kind]], True)
+            tax = self._inside(sum(ln["net_minor"] for ln in lines), self.tax_rates[self.default_tax_code[kind]])
             for ln in lines:
                 ln["tax_minor"] = 0
             lines[0]["tax_minor"] = tax   # kept on the document's first line: only document sums are ever read
@@ -338,9 +350,12 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
             held.append({"id": i, "kind": d["kind"], "label": dict(KIND_LABELS[d["kind"]]), "date": d["date"], "party": d["party"],
                          "partyName": dict(d["partyName"]), "amount": minor_to_str(d["total"], sample.currency), "currency": sample.currency, **why})
     warnings = _warnings(view, words)
-    so_far = view["verdict"] == "pass_with_warnings" and not warnings   # nothing to warn of: some postings are only still held
-    month = {**STAND_IN, "period": list(sample.period), "verdict": view["verdict"],
-             "verdictLabel": dict(SO_FAR) if so_far else words(view["verdictKey"]),
+    said = words(view["verdictKey"])
+    if view["verdict"] == "pass_with_warnings" and not warnings:   # nothing to warn of: some postings are only still held
+        said = dict(SO_FAR)
+    elif view["verdict"] == "pass" and held:   # an order above a limit: no figure depends on it, but "Passed" would say too much
+        said = dict(STILL_WAITING)
+    month = {**STAND_IN, "period": list(sample.period), "verdict": view["verdict"], "verdictLabel": said,
              "documents": report["summary"]["records"], "orders": sample.orders, "rows": _figures(view, words),
              "warnings": warnings, "notTested": ([dict(NOT_POSTED)] if sample.orders else []) + [dict(DUE_DATES)]}
     return month, held, list(approved)

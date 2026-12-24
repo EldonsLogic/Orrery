@@ -5,6 +5,7 @@ import copy
 import json
 import re
 import socket
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -30,13 +31,14 @@ TEMPLATE = REPO / "services/discovery/templates/trading-distribution/blueprint.t
 HELD = ["SO-1", "INV-1", "BILL-1", "INV-2", "BILL-2", "PAY-1"]   # in the order of the month
 
 
-def plan(limit="75000", country="ae", currency="AED", branches=1, **answers):
+def plan(limit="75000", country="ae", currency="AED", branches=1, no=(), **answers):
+    """`no`: the questions the owner answered with no."""
     company = {"name_en": "Al Noor Trading", "name_ar": "النور للتجارة", "country": country, "currency": currency,
                "branches": branches, **answers}
     if country == "sa" and answers.get("vat_registered"):   # the validator asks a registered Saudi company for its number
         company["vat_number"] = "300000000000003"
     done = apply_answers(instantiate(TEMPLATE, company, now="2026-12-24T00:00:00Z"),
-                         {"q_sales_order_threshold": limit, "q_sales_approver": "owner"})
+                         {"q_sales_order_threshold": limit, "q_sales_approver": "owner", **dict.fromkeys(no, False)})
     assert not done.held
     return done.blueprint
 
@@ -104,6 +106,27 @@ def test_the_mapping_is_the_one_the_rehearsal_uses():
     assert json.loads(build.MAPPING.read_text(encoding="utf-8")) == json.loads(fixture.read_text(encoding="utf-8"))
 
 
+NO = ("q_quotes", "q_credit_limits", "q_reorder_levels", "q_stock_transfers", "q_finance_department")
+
+
+@pytest.mark.parametrize("no", [*((q,) for q in NO), ("q_quotes", "q_price_lists"), ("q_price_lists", "q_quotes"), (*NO, "q_price_lists")],
+                         ids=lambda no: "+".join(q[2:] for q in no))
+def test_a_part_the_owner_does_not_use_never_stops_the_build(no, done):
+    bp = plan(no=no)
+    first = practise(bp, small_month())
+    c = first["build"]["checks"]
+    assert c["total"] == c["passed"] > 0 and first["build"]["stepCount"] <= done["build"]["stepCount"]
+    out = release(bp, small_month(), [h["id"] for h in first["held"]])
+    assert {r["status"] for r in out["month"]["rows"]} == {"match"} and out["month"]["verdict"] == "pass" and out["held"] == []
+
+
+def test_the_mapping_loses_only_the_fields_the_plan_does_not_have():
+    kept = {(u["blueprintEntity"], u["blueprintField"]) for u in build.PracticeSession(plan()).mapping["unmapped"]}
+    assert kept == {(u["blueprintEntity"], u["blueprintField"]) for u in json.loads(build.MAPPING.read_text(encoding="utf-8"))["unmapped"]}
+    less = {(u["blueprintEntity"], u["blueprintField"]) for u in build.PracticeSession(plan(no=("q_quotes", "q_credit_limits", "q_reorder_levels"))).mapping["unmapped"]}
+    assert kept - less == {("sales_order", "sales_quote"), ("customer", "credit_limit"), ("item", "reorder_level")} and less < kept
+
+
 def test_the_digest_is_the_one_the_owner_approved(done):
     assert done["planDigest"] == content_digest(plan())
 
@@ -144,6 +167,7 @@ def test_orders_wait_only_above_the_plans_own_limits():
     assert list(held) == ["OVER", "ELEVEN", "BOTH", "PO-OVER"] and out["month"]["orders"] == 7
     assert held["ELEVEN"]["amount"] == "111.25" and held["ELEVEN"]["reason"]["en"] == "Discount approval"
     assert held["BOTH"]["amount"] == "80000.00" and held["BOTH"]["reason"]["en"] == "Large sales order approval; Discount approval"
+    assert held["BOTH"]["reason"]["ar"] == "اعتماد أوامر البيع الكبيرة؛ اعتماد الخصم"
     assert [a["en"] for a in held["PO-OVER"]["approvers"]] == ["General manager", "Owner"]
     out = release(plan(), m, ["PO-OVER", "OVER"])
     assert [h["id"] for h in out["held"]][:2] == ["ELEVEN", "BOTH"] and out["month"]["rows"][0]["status"] == "blocked_by_approval"
@@ -171,6 +195,14 @@ def test_releasing_all_makes_receivables_and_payables_compare():
     got = rows(out)
     assert got["receivables"] == ("1651.40", "1651.40", "match") and got["payables"] == ("5605.00", "5605.00", "match")
     assert out["held"] == [] and out["released"] == HELD and out["month"]["verdict"] == "pass" and out["month"]["warnings"] == []
+
+
+def test_a_pass_with_an_order_still_waiting_says_so():
+    out = release(plan(), small_month(), HELD[1:])   # every posting, but not the large order
+    assert [h["id"] for h in out["held"]] == ["SO-1"] and out["month"]["verdict"] == "pass"
+    assert out["month"]["verdictLabel"] == {"en": "Every figure matches. Some items still wait for a person.",
+                                            "ar": "كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص."}
+    assert release(plan(), small_month(), HELD)["month"]["verdictLabel"] == {"en": "Passed", "ar": "ناجحة"}
 
 
 def test_releasing_one_changes_only_that_one(done):
@@ -235,6 +267,23 @@ def test_prices_that_include_vat_hold_it_inside():
     with pytest.raises(PracticeError):
         practise(bp, {**m, "prices_include_vat": False})   # the month was made for another plan
     assert practise(bp, m)["held"][1]["amount"] == "1200.00" and [h["id"] for h in out["held"]] == ["SO-1"]
+
+
+@pytest.mark.parametrize("included", [True, False])
+def test_a_wrong_expected_vat_does_not_match_the_stand_in(included, monkeypatch):
+    """Both sides work the VAT out by themselves: were it one function, a mistake in it would still show as "Matches"."""
+    bp, m = plan(vat_registered=True), small_month(tax=("VAT", "0.05"))
+    bp["compliance"]["vat"]["pricesIncludeVat"] = included
+    monkeypatch.setattr(month_mod, "_vat", lambda *a: 0)
+    out = practise(bp, m)
+    assert rows(out)["vat_output"][::2] == ("0.00", "mismatch") and rows(out)["vat_input"][2] == "mismatch"
+    assert out["month"]["verdict"] == "blocked"
+
+
+@pytest.mark.parametrize("rate", ["0.05", "0.14", "0.15", "0.1", "0.0825"])
+def test_the_two_ways_to_take_the_vat_out_of_a_price_agree(rate):
+    for total in (*range(0, 400), 10 ** 15, 10 ** 15 - 1, 10 ** 15 - 7):
+        assert month_mod.StandIn._inside(total, Decimal(rate)) == month_mod._vat(total, Decimal(rate), True), total
 
 
 def test_vat_half_way_rounds_up():
@@ -314,6 +363,17 @@ def test_every_part_says_that_it_ran_on_a_stand_in(done):
     text = "\n".join(strings(done))
     assert not ENGINE_NAME.search(text) and not re.search(r"\b(live|go-live|done|certified|in production|team_reviewed)\b", text, re.I)
     assert not re.search(r"SIM-[A-Z]|art_[0-9a-f]|sha256:|t_practice", text)   # nothing that looks like a record of a real system
+
+
+def test_the_page_texts_use_the_owners_words_and_still_say_what_this_is(done):
+    said = "\n".join([*strings(done), *strings([PracticeError(code).body() for code in build.ERRORS])])
+    assert not re.search(r"stand-in|\bpost(ed|ing)|النظام البديل|ترحيل|رحَّل", said)
+    assert done["notices"]["build"] == {
+        "en": "Built on a practice system inside this demo, to show the steps. The real build runs on our business system.",
+        "ar": "بُني على نظام تجريبي داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."}
+    assert done["notices"]["month"]["en"] == "A made-up month, run on the same practice system. It shows how we test a plan. It does not test the real system."
+    assert done["held"][1]["reason"] == {"en": "Your plan leaves this for a person to approve.", "ar": "خطتك تترك الموافقة على هذا المستند لشخص."}
+    assert "not entered in the books" in done["month"]["notTested"][0]["en"] and "ولا تُقيَّد في الدفاتر" in done["month"]["notTested"][0]["ar"]
 
 
 def test_all_text_is_in_both_languages_and_no_number_is_a_float(done):
@@ -427,6 +487,9 @@ BAD_MONTHS = {
     "too many lines": lambda m: m["documents"]["sales_invoice"][0].update(lines=[line("ITEM-1", "1", "1")] * 101),
     "too much text": lambda m: m["customers"][0]["name"].update(en="x" * 500),
     "too large": lambda m: m.update(notes=["x" * 19000] * 60),
+    **{f"a name with U+{ord(ch):04X}": lambda m, ch=ch: m["customers"][0]["name"].update(en=f"Paper{ch} Kite") for ch in
+       "\x00\n\x1b\x7f\x85\u061c\u200e\u200f\u2028\u2029\u202a\u202e\u2066\u2069"},
+    "an item name that turns the text round": lambda m: m["items"][0]["name"].update(ar="\u202eأرز"),
 }
 
 
@@ -458,6 +521,50 @@ def test_a_plan_it_cannot_build_gives_a_plain_error(change):
     body = e.value.body()
     assert e.value.code == "PRACTICE-PLAN" and set(body["error"]["message"]) == {"en", "ar"} and body["ok"] is False
     assert not re.search(r"Traceback|Error\(|CMP-|STUDIO-", json.dumps(body))
+
+
+def odd_plans():
+    def at(path, value):
+        def change(bp):
+            x = bp
+            for p in path[:-1]:
+                x = x[p]
+            x[path[-1]] = value
+        return change
+    label = ("approvals", 0, "labels")
+    return {"currency is a list": at(("company", "locale", "currency"), ["AED"]), "no approval label": at(label, None),
+            "approval label is a number": at((*label, "en"), 5), "approval label in one language": at(label, {"en": "Large"}),
+            "a very long approval label": at((*label, "en"), "x" * 19_000), "meta is text": at(("meta",), "x"),
+            "meta has no id": lambda bp: bp["meta"].pop("id"), "an unknown part": at(("components", -1, "id"), "core.unknown"),
+            "a guard with an odd comparison": lambda bp: next(g for w in bp["workflows"] for t in w["transitions"] for g in t.get("guards", [])).update(op={}),
+            "a rule with an odd comparison": at(("approvals", 0, "conditions", 0, "op"), {}), "a step with no role": at(("approvals", 0, "steps"), [{}]),
+            "an approver nobody has": at(("approvals", 0, "steps", 0, "approverRole"), "nobody"), "a role that is text": at(("roles", 0), "owner")}
+
+
+@pytest.mark.parametrize("name", odd_plans())
+@pytest.mark.parametrize("call", ["practise", "release"])
+def test_a_malformed_plan_is_refused_by_both_calls_with_a_plain_error(call, name):
+    bp = plan()
+    odd_plans()[name](bp)
+    with pytest.raises(PracticeError) as e:
+        practise(bp, small_month()) if call == "practise" else release(bp, small_month(), [])
+    assert e.value.code == "PRACTICE-PLAN" and e.value.where.startswith("plan")   # before anything is built
+
+
+@pytest.mark.parametrize("fault", [KeyError("x"), TypeError("x"), AttributeError("x"), IndexError("x"), ValueError("x"), ZeroDivisionError("x")])
+def test_a_fault_on_the_way_is_a_plain_error_that_names_its_kind(fault, monkeypatch):
+    def fails(*a):
+        raise fault
+    monkeypatch.setattr(practice, "run_month", fails)
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", f"run: {type(fault).__name__}", fault)
+
+
+def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():
+    """Two folders hold a package called `metrics`; a test that puts its own folder first must still be able to."""
+    code = "import sys; import services.studio.practice; print([p for p in sys.path if p.endswith('operate')])"
+    assert subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
 def test_the_size_of_a_plan_has_its_own_limit():

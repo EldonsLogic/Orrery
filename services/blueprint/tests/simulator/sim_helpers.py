@@ -97,7 +97,7 @@ def month_rows():
 
 def port(ts=None, rounds_each_line=True, **kw):
     """The tenant of these tests rounds VAT on each line, a fault the simulator must show and hold to its tolerance
-    (Q-362). `rounds_each_line=False` is the stand-in as it is: VAT rounded once per document (ADR-0033)."""
+    (Q-362). `rounds_each_line=False` is the stand-in as it is: VAT rounded once per document (ADR-0125, ERP-014 tests)."""
     from simulator import SimulatedPort
     from simulator.money import in_context, round_half_up
 

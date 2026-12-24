@@ -17,16 +17,24 @@ from .server import ENGINE_NAME
 _MARK = "\ufdd0"  # not a character: no text has it
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
 # What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
-# registered.
+# registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
 _NO_NUMBER = re.compile(r"(?:no )?(?:none|nothing|no (?:vat )?number|not (?:yet|applicable)|n a"
                         r"|(?:we|i) (?:have (?:none|no (?:vat )?number)"
                         r"|(?:dont|do not) have (?:one|it|any|(?:a|the) (?:vat )?number)))(?: yet)?"
                         r"|(?:لا )?(?:(?:لا يوجد|ما في|مفيش|بدون)(?: (?:لدي|لدينا|عندي|عندنا))?"
                         r"|(?:ليس|ما|لا) (?:لدي|لدينا|عندي|عندنا))(?: رقم(?: ضريبي)?)?(?: بعد)?")
-_UNREGISTERED = re.compile(r"(?:no )?(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|were) )?(?:not|arent|isnt)"
-                           r" (?:vat )?registered(?: for vat)?(?: yet)?"
-                           r"|(?:لا )?(?:(?:نحن|احنا|شركتنا|الشركه) )?(?:غير|مش|مو|لسنا|ليست) (?:مسجلين|مسجلون|مسجله)"
-                           r"(?: في (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
+_UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|have|has) )?)"
+                           r"(?:(?:not|no longer|arent|isnt) (?:vat )?registered|de ?registered)(?: (?:for|from) vat)?(?: yet| any ?more)?"
+                           r"|(?:لا )?(?:(?:(?:نحن|احنا|شركتنا|الشركه) )?"
+                           r"(?:غير|مش|مو|لسنا|ليست|لم نعد|ما عدنا|لم تعد(?: الشركه| شركتنا)?) (?:مسجلين|مسجلون|مسجله)"
+                           r"|الغينا (?:التسجيل|تسجيلنا))(?: (?:في|من) (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
+
+_ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|\bzatca\b|regist|ضريب|لقيمه المضافه|[منت]سجي?ل|سجلنا")
+
+
+def about_vat(text: str) -> bool:
+    """A statement that names VAT, tax, ZATCA or a registration."""
+    return not asks(text) and bool(_ABOUT_VAT.search(_plain_words(text)))
 
 
 def _plain_words(text: str) -> str:
@@ -46,7 +54,7 @@ def sendable(text: str) -> str:
 
 def _own(text: str) -> str:
     """Marks the owner's own words in a reply: the chat stream refuses words that name our inner parts, and those of the owner
-    may look like one ("Cairo Tables")."""
+    may look like one ("Cairo SQL")."""
     return _MARK + text.replace(_MARK, "") + _MARK
 
 
@@ -104,7 +112,7 @@ def _show(q, values: dict, lang: str) -> str:
     out = []
     for v in values.values():
         for x in v if isinstance(v, list) else [v]:
-            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{x:,}"
+            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{int(x) if x == int(x) else x:,}"
             if (shown or str(x)) not in out:
                 out.append(shown or str(x))
     return " / ".join(out)
@@ -131,10 +139,10 @@ class Talk:
         return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
 
     def _settle(self, s, yes: bool) -> None:
+        for qid in [q for q in self.iv.catalog.ids() if q in s.pending]:  # the country before the VAT answers that came with it
+            self.iv.resolve_contradiction(s, qid, yes)
         for qid in [q for q, a in s.answers.items() if a["status"] == "proposed"]:
             (self.iv.confirm if yes else self.iv.reject)(s, qid)
-        for qid in list(s.pending):
-            self.iv.resolve_contradiction(s, qid, yes)
         self.iv.advance(s)
 
     def can_finish(self, s) -> bool:

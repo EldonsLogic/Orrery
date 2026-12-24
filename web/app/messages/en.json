@@ -455,7 +455,8 @@
       "result": {
         "waiting_for_gateway": "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected.",
         "refused": "This action cannot be run from here.",
-        "saved_demo": "Saved in this tab only, as sample data."
+        "saved_demo": "Saved in this tab only, as sample data.",
+        "not_kept": "This browser could not keep it, so nothing was saved. Its space for this page may be full."
       },
       "details": "Details",
       "totals": "Totals",
@@ -511,14 +512,14 @@
       "upload": {
         "intro": "Choose a CSV file with a header row (up to {max} rows). Nothing is saved until you confirm at the end.",
         "file": "CSV file",
-        "hint": "Excel files are not read here yet: save the sheet as CSV.",
+        "hint": "Save an Excel sheet as CSV first.",
         "drop": "Drop a CSV file here",
         "or": "or",
         "choose": "Choose a file"
       },
       "fileError": {
         "tooBig": "The file is too large.",
-        "excel": "Excel files cannot be read here yet. Save the sheet as CSV and upload that.",
+        "excel": "This is an Excel file. Save the sheet as CSV and upload that.",
         "unterminatedQuote": "The file has an opening quote that never closes.",
         "empty": "The file needs a header row and at least one data row.",
         "tooManyRows": "The file has too many rows. Split it into smaller files.",
@@ -566,9 +567,12 @@
         "notOption": "Not one of the allowed values",
         "notLink": "No such linked record",
         "notEmail": "Not a valid email address",
-        "notPhone": "Not a valid phone number"
+        "notPhone": "Not a valid phone number",
+        "belowZero": "Must be zero or more",
+        "taken": "Another record already has this code"
       },
       "stepOf": "Step {n} of {total}",
+      "notImported": "Nothing was imported",
       "fileErrorTitle": "This file cannot be used"
     },
     "export": {
@@ -578,7 +582,7 @@
       "intro": "The file will hold {count, plural, one {# record} other {# records}} and {columns} columns. Fields you cannot see are not included.",
       "previewCaption": "Export preview",
       "empty": "No records to export.",
-      "excelLater": "Excel files are not produced here yet. Open the CSV in your spreadsheet program.",
+      "excelLater": "The file is a CSV. Excel and other spreadsheet programs open it.",
       "downloadCsv": "Download CSV",
       "back": "Go back",
       "records": "Records",
@@ -595,6 +599,45 @@
       "draftOrders": "Draft orders dated {month}, before tax: {count, plural, one {{n} order} other {{n} orders}}, {currency} {amount}",
       "reportsNote": "Sample report figures. Only the draft orders line counts orders created in this tab.",
       "liveReportsNote": "Report figures are computed from the synthetic Saudi dataset, so they can differ from the home screen. Only the draft orders line counts orders created in this tab."
+    },
+    "plan": {
+      "title": "Records",
+      "intro": "Every kind of record in your plan, filled with one made-up month: {from} to {to}.",
+      "masters": "People, items and prices",
+      "documents": "Documents",
+      "count": "{count, plural, =0 {None in the sample month} one {# record} other {# records}}",
+      "waiting": "{count} waiting",
+      "loading": "Preparing your practice company…",
+      "notApproved": {
+        "text": "Approve your plan first, and your practice company will appear here.",
+        "link": "Go to approval"
+      },
+      "refused": {
+        "title": "Your practice company could not be prepared",
+        "link": "Back to Chat"
+      },
+      "error": {
+        "title": "Your practice company did not load",
+        "text": "We could not get it from the server. Check your connection and try again.",
+        "retry": "Try again"
+      },
+      "noType": "Your plan has no records of this kind.",
+      "noRecord": "There is no record with this number here. A record you add yourself lasts for this visit, in the browser tab where you made it.",
+      "all": "All records",
+      "none": "The sample month has no records of this kind. You can add one here.",
+      "noneOther": "The sample month has no records of this kind. In your plan, these people can add them: {who}.",
+      "noneNobody": "The sample month has no records of this kind.",
+      "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
+      "visitTotals": "Line amounts, tax and totals stay empty on a document you add, because the system works them out.",
+      "imported": "{count, plural, one {# record added} other {# records added}}",
+      "held": {
+        "title": "Waiting for a person",
+        "who": "Who approves: {who}.",
+        "anyone": "a person on your team",
+        "then": ", then ",
+        "owed": "The paid and outstanding amounts stay empty until then.",
+        "go": "Go to Approvals"
+      }
     }
   },
   "shell": {
@@ -897,7 +940,9 @@
     },
     "title": "Business blueprint",
     "revision": "Version {n}",
-    "intro": "This is how your business is set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
+    "introDraft": "This is a draft of how your business would be set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "fromAnswers": "Draft from your answers",
     "introDept": "This is the part of the business blueprint that covers your department. You can read it but not change it on this page.",
     "toc": "On this page",
     "badge": {
@@ -1012,22 +1057,23 @@
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",
+      "when": "Only when {conditions}.",
       "legend": "In the diagram the first step has an accent outline and a last step has a heavy outline. Numbers match the list."
     },
     "flow": {
       "approval": "Needs approval ({name}) from: {approver}."
     },
     "guard": {
-      "eq": "Only when {field} is {value}.",
-      "neq": "Only when {field} is not {value}.",
-      "gt": "Only when {field} is more than {value}.",
-      "gte": "Only when {field} is {value} or more.",
-      "lt": "Only when {field} is less than {value}.",
-      "lte": "Only when {field} is {value} or less.",
-      "in": "Only when {field} is one of: {value}.",
-      "not_in": "Only when {field} is none of: {value}.",
-      "is_set": "Only when {field} is filled in.",
-      "is_not_set": "Only when {field} is empty."
+      "eq": "{field} is {value}",
+      "neq": "{field} is not {value}",
+      "gt": "{field} is more than {value}",
+      "gte": "{field} is {value} or more",
+      "lt": "{field} is less than {value}",
+      "lte": "{field} is {value} or less",
+      "in": "{field} is one of: {value}",
+      "not_in": "{field} is none of: {value}",
+      "is_set": "{field} is filled in",
+      "is_not_set": "{field} is empty"
     },
     "fieldType": {
       "string": "short text",
@@ -2049,6 +2095,16 @@
       "inbox": "Inbox"
     }
   },
+  "notCovered": {
+    "title": "Not covered yet",
+    "intro": "Our plan today is built for buying, storing and selling goods. Your kind of business also needs these parts, and the plan does not have them yet.",
+    "requested": "<brand>Seshna</brand> has written request <q>{id}</q> for this part. In this demo nobody works on it.",
+    "mayNotNeed": "In the plan, but your kind of business may not need: {parts}.",
+    "person": "You described your business in your own words: <q>“{words}”</q>. We have no list for it, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "personNoWords": "None of our kinds of business is yours, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "unknown": "You have not told us what kind of business you run, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "unavailable": "The list of what the plan does not cover could not be loaded. Reload this page before you decide."
+  },
   "planOrigins": {
     "title": "Where each line came from",
     "intro": "Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.",
@@ -2060,6 +2116,8 @@
     "assumed": "Assumed, please confirm",
     "held": "A person needs to add this. The plan does not show it yet.",
     "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
+    "needsVatCheck": "We do not know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",
+    "needsNoVat": "We found no VAT among the taxes of your country today, so the plan has an invoice and no VAT report. No accountant has checked this yet.",
     "missing": "Not given yet",
     "inPlan": "In the plan now: <v>{value}</v>",
     "countryUsual": "The usual setting for your country",
@@ -2071,6 +2129,7 @@
     },
     "line": {
       "q_company_name": "Company name",
+      "q_sector": "Kind of business",
       "q_country": "Country",
       "q_languages": "Languages",
       "q_currency": "Currency",
@@ -2112,6 +2171,7 @@
       "trade_name": "Trading name"
     },
     "cost": {
+      "planned": "AED 2,000 a month, planned",
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",
@@ -2148,6 +2208,17 @@
       "role": "Job role",
       "component": "Module"
     },
+    "kinds": {
+      "entity": "Records",
+      "workflow": "Processes",
+      "report": "Reports",
+      "role": "Job roles",
+      "component": "Modules",
+      "approval": "Approval rules",
+      "integration": "Connections to other tools",
+      "assistant": "Assistants",
+      "location": "Locations"
+    },
     "state": {
       "approval_spent": "The plan went back to draft. It needs a new version before it can be approved again.",
       "awaiting": "Waiting for your decision.",
@@ -2166,7 +2237,7 @@
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
-      "generic": "Something went wrong. Nothing was recorded.",
+      "generic": "Something went wrong, and we cannot tell whether your decision was recorded. Reload this page before you try again.",
       "OA-001": "This input is not valid.",
       "OA-002": "The time is not valid.",
       "OA-003": "You are not allowed to do this.",
@@ -2181,18 +2252,26 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
-      "code_missing": "Type the 6-digit code from your authenticator app first. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
       "itemsHeading": "Items to cover first",
-      "partial": "Some other items cannot be listed here. The gaps section above shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
+      "partial": "Some other items cannot be listed here. The gaps section below shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
       "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
       "BS-018Some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
     },
     "ui": {
       "actions": "Your decision",
+      "approvedTitle": "Your plan is approved",
+      "glance": "What you are approving",
+      "glanceApproved": "What you approved",
+      "glanceOther": "What was approved",
+      "glanceDecided": "What this plan holds",
+      "approvedByOther": "Approved by another owner",
+      "toDecision": "Go to your decision",
+      "toPart": "Go to this part",
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
@@ -2220,7 +2299,6 @@
       "country": "Country",
       "vatRegistered": "VAT registered",
       "eInvoicing": "E-invoicing mode",
-      "counts": "What the plan holds",
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
@@ -2229,6 +2307,23 @@
         "uae_e_invoicing": "UAE e-invoicing",
         "eg_e_invoice": "Egypt e-invoice"
       }
+    },
+    "glance": {
+      "said": "{count} from your words",
+      "held": "{count} for a person to add",
+      "assumed": "{count} assumed",
+      "missing": "{count} not given yet",
+      "assumedMeans": "“Assumed” means you did not talk about it, so the plan uses a usual setting.",
+      "needs": "To go live, these still have to be covered or checked: {items}.",
+      "others": "{count} more"
+    },
+    "after": {
+      "title": "What happens next",
+      "rejected": "Your plan was rejected",
+      "changes_requested": "Changes were requested to your plan",
+      "means": "Nothing will be built from this version.",
+      "next": "You can decide again when there is a new version of the plan.",
+      "nextChat": "To change the plan, say in the chat what should be different. When that changes the plan, you get a new version to decide on here. The chat cannot change everything yet."
     },
     "title": "Approve your plan",
     "intro": "Read this page, then choose. Nothing goes live from here.",
@@ -2247,7 +2342,46 @@
       "not_shown_notice": "Your approval covers the whole plan. We list every item by name. For job roles, approval rules, connections and assistants we also show what they allow and what limits or widens it: which records a role reaches, when a rule applies (its conditions), how long approvers have and who it passes to, and whether an assistant asks before each action. Other details, such as record fields, field limits, process steps, assistant usage caps and memory, are not listed here. These parts are also not listed:"
     },
     "gap": {
+      "item": {
+        "platform": {
+          "approvals": "Approval rules: your plan holds them. The part that applies them in the finished system is not in our library yet.",
+          "roles": "Job roles: your plan holds them. The part that controls what each person can see and do is not in our library yet."
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
+          "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+        },
+        "einvoicing": {
+          "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
+          "zatca_phase2": "E-invoicing in Saudi Arabia: the part that sends e-invoices is not in our library yet.",
+          "uae_e_invoicing": "E-invoicing in the UAE: the part that sends e-invoices is not in our library yet.",
+          "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
+        }
+      },
+      "partly": "Our library has only a part of this yet: {name}.",
+      "short": {
+        "business": {
+          "needs": "what this kind of business needs"
+        },
+        "platform": {
+          "approvals": "approval rules",
+          "roles": "job roles"
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia",
+          "ae": "VAT in the UAE",
+          "eg": "VAT in Egypt"
+        },
+        "einvoicing": {
+          "zatca_phase1": "issuing e-invoices in Saudi Arabia",
+          "zatca_phase2": "sending e-invoices in Saudi Arabia",
+          "uae_e_invoicing": "sending e-invoices in the UAE",
+          "eg_e_invoice": "sending e-invoices in Egypt"
+        }
+      },
       "kind": {
+        "business": "A person has to look at what your kind of business needs",
         "compliance": "Tax or legal rule",
         "component": "Module",
         "entity": "Record",
@@ -2268,7 +2402,8 @@
     },
     "gaps": {
       "none": "Everything in your plan is covered.",
-      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft."
+      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft.",
+      "blocks_production_short": "This plan cannot go live yet: some required items are not covered."
     },
     "sim": {
       "intro": "Before anything goes live, we run a test month on made-up data.",
@@ -2284,6 +2419,7 @@
     },
     "confirm": {
       "summary": "I read what you will build.",
+      "summaryAssumed": "I read what you will build, and I know that {count, plural, one {# line is} other {# lines are}} assumed.",
       "quote": "I read the price.",
       "gaps": "I read what is not covered."
     },
@@ -2336,7 +2472,8 @@
       "timeoutHours": "Hours to answer",
       "escalateToRole": "If no answer, passes to",
       "confirm": "Asks the user before each action",
-      "transitions": "Steps it may take"
+      "transitions": "Steps it may take",
+      "mode": "How many must approve"
     },
     "quote": {
       "line": {
@@ -2360,8 +2497,94 @@
       "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
-      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
       "examples": "The list of covered items and the prices are examples."
+    },
+    "module": {
+      "compliance": {
+        "zatca_sa": "E-invoicing for Saudi Arabia"
+      },
+      "core": {
+        "customer": "Customers",
+        "item": "Items you sell",
+        "sales_invoice": "Sales invoices",
+        "sales_order": "Sales orders",
+        "supplier": "Suppliers"
+      },
+      "finance": {
+        "payment_entry": "Payments"
+      },
+      "manufacturing": {
+        "recipes_work_orders": "Recipes and work orders"
+      },
+      "purchasing": {
+        "purchase_invoice": "Purchase invoices",
+        "purchase_order": "Purchase orders",
+        "purchase_receipt": "Goods received"
+      },
+      "reports": {
+        "my_orders": "Report: my orders",
+        "payables_aging": "Report: what you owe, by age",
+        "receivables_aging": "Report: what customers owe, by age",
+        "sales_overview": "Report: sales overview",
+        "stock_on_hand": "Report: stock by warehouse",
+        "vat_summary": "Report: VAT summary"
+      },
+      "restaurant": {
+        "kitchen": "Kitchen",
+        "menu_recipes": "Menu and recipes",
+        "tables": "Tables"
+      },
+      "sales": {
+        "credit_note": "Credit notes",
+        "delivery_note": "Delivery notes",
+        "price_list": "Price lists",
+        "quote": "Quotations",
+        "till": "Till"
+      },
+      "services": {
+        "projects_time": "Projects and time"
+      },
+      "stock": {
+        "ledger": "Stock movements",
+        "transfer": "Stock transfers between warehouses"
+      }
+    },
+    "value": {
+      "actions": {
+        "approve": "approve",
+        "cancel": "cancel",
+        "create": "create",
+        "export": "export",
+        "read": "see",
+        "submit": "send",
+        "update": "change"
+      },
+      "action": {
+        "submit": "It is sent"
+      },
+      "type": {
+        "branch": "Only these branches",
+        "company": "The whole company",
+        "own_records": "Only their own records",
+        "warehouse": "Only these warehouses"
+      },
+      "field": {
+        "discount_percent": "The discount",
+        "total_amount": "The total"
+      },
+      "op": {
+        "gt": "is more than",
+        "gte": "is at least",
+        "lt": "is less than",
+        "lte": "is at most",
+        "eq": "is",
+        "neq": "is not"
+      },
+      "mode": {
+        "any_one": "One person is enough",
+        "all": "Everyone in this role"
+      }
     }
   },
   "marks": {
@@ -3238,5 +3461,151 @@
     "secondPerson": "A second person must approve.",
     "notOwn": "Nobody approves their own.",
     "mayNeed": "May need an approval."
+  },
+  "demoDocuments": {
+    "title": "Tax invoice and receipt",
+    "intro": "Seshna made each example: Arabic and English on one page. The company, the customer and the tax numbers are made up.",
+    "choose": "Document",
+    "saudi": "Tax invoice, Saudi Arabia",
+    "uae": "Tax invoice, United Arab Emirates",
+    "receipt": "Payment receipt, Saudi Arabia",
+    "frame": "The document: {name}",
+    "qrTitle": "What the QR code holds",
+    "seller": "Seller",
+    "vatNumber": "VAT number",
+    "time": "Time (UTC)",
+    "total": "Total",
+    "vat": "VAT",
+    "qrNote": "This is the phase 1 QR code of the Saudi e-invoicing rules.",
+    "note": "Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.",
+    "band": "Example, not a valid tax document",
+    "unreadable": "This example could not be shown."
+  },
+  "demoFiles": {
+    "title": "Bring your files",
+    "intro": "Seshna checks a file before anything goes in. This small made-up file has mistakes on purpose.",
+    "summary": "Ready: {ready}. Needs your answer: {ask}. Stopped: {stopped}.",
+    "filter": "Show",
+    "all": "All rows",
+    "ready": "Ready",
+    "ask": "Needs your answer",
+    "stopped": "Stopped",
+    "caption": "The made-up file, row by row",
+    "row": "Row",
+    "status": "Result",
+    "number": "Number",
+    "date": "Date",
+    "party": "Customer",
+    "amount": "Quantity × price",
+    "total": "Total in the file",
+    "why": "Why is row {row} marked?",
+    "rowTitle": "Row {row}, {number}: {status}",
+    "open": "{status}: row {row}",
+    "stoppedThen": "The file goes in only after this row is corrected or taken out.",
+    "askThen": "It waits for your answer before it goes in.",
+    "duplicate": "This row is in the file twice.",
+    "wrongTotal": "The file says {stated}. Quantity times price is {expected}.",
+    "quantity": "The quantity is {qty}. It must be more than zero.",
+    "hijri": "This date is in the Hijri calendar. Write the Gregorian date.",
+    "currency": "This row is in {currency}. The company's books are in {base}.",
+    "names": "This looks like one customer spelled two ways: {variants}.",
+    "other": "The check marked this row.",
+    "note": "This page shows a ready example and takes no file. To try a CSV file of made-up data, open <link>your customers</link> and choose Import. A reader for Odoo is built and tested on made-up data; no Odoo system is connected here.",
+    "unreadable": "This example could not be shown."
+  },
+  "demoNotifications": {
+    "title": "Notifications",
+    "intro": "What waits for you in your practice company.",
+    "count": "{count, plural, one {# item needs your approval.} other {# items need your approval.}}",
+    "filter": "Show",
+    "all": "All kinds",
+    "item": "{item} needs your approval",
+    "open": "Open approvals",
+    "read": "This list shows what waited when the page last read it.",
+    "again": "Check again"
+  },
+  "demoConnections": {
+    "title": "Email and messages",
+    "intro": "Before a message leaves, code checks that it may. These messages are made up and ran in a test setup. No WhatsApp, SMS or email account is connected here.",
+    "came": "The message",
+    "did": "What Seshna did",
+    "choose": "Message",
+    "invoice": "An invoice notice by email to a customer",
+    "reply": "A WhatsApp reply within 24 hours of the customer's last message",
+    "neverAgreed": "An offer by email to a person who never agreed to get offers",
+    "askedToStop": "An offer by email to a person who asked you to stop",
+    "lateReply": "A WhatsApp reply more than 24 hours after the customer's last message",
+    "link": "A WhatsApp reply with a link in it",
+    "unknownCase": "A made-up message",
+    "allowed": "This message may go out.",
+    "refused": "This message is refused.",
+    "passed": "It passed the checks in the test setup.",
+    "noConsent": "This person has not agreed to get messages like this one.",
+    "stopped": "This person asked not to get messages like this one.",
+    "late": "More than 24 hours have passed since the customer's last message. Use an approved template.",
+    "content": "The text holds something that must not go out here, such as a key or a link.",
+    "other": "The check did not let it through.",
+    "unreadable": "This example could not be shown."
+  },
+  "demoMemory": {
+    "title": "Memory and masked text",
+    "intro": "Before the AI reads a message, code replaces the usual forms of phone numbers, email addresses and IBANs. It works by pattern: a name stays, and an unusual number can be missed.",
+    "came": "What came in",
+    "did": "What Seshna did",
+    "choose": "Example",
+    "maskEn": "Masking: a message in English",
+    "maskAr": "Masking: a message in Arabic",
+    "language": "Memory: a preference the user wrote",
+    "word": "Memory: a word this company uses",
+    "document": "Memory: a line read from a document",
+    "password": "Memory: a note that holds a password",
+    "unknownCase": "A made-up note",
+    "hidden": "The note is not shown here.",
+    "after": "What the AI reads",
+    "masked": "In this message the phone number, the email address and the IBAN are replaced.",
+    "maskedShort": "Masked",
+    "keptShort": "Kept",
+    "setAsideShort": "Set aside",
+    "refusedShort": "Refused",
+    "kept": "Kept for this user only.",
+    "setAside": "Set aside. It is used only after a person confirms it.",
+    "refusedSecret": "Refused: it looks like a password.",
+    "refused": "Refused. It was not kept.",
+    "note": "These are made-up examples. The assistant in this demo keeps no such notes.",
+    "madeUp": "This message is made up.",
+    "unreadable": "This example could not be shown."
+  },
+  "demoControls": {
+    "title": "Platform controls",
+    "intro": "Choose a control and see what it stopped or found. These examples ran in a test with made-up figures. The lasting audit log, the feature switch and the plan limits are not in use yet.",
+    "came": "What came in",
+    "did": "What Seshna did",
+    "choose": "Control",
+    "budget": "AI budget",
+    "audit": "Audit log",
+    "switch": "Feature switch",
+    "usage": "Plan usage",
+    "budgetCame": "A company may use {limit} AI tokens and has used {used}. A new request asks for {asked} more.",
+    "budgetVerdict": "Refused",
+    "budgetWhy": "This request would pass the limit, so it was refused before it ran.",
+    "auditCame": "The log held {count} entries and passed its check. Then we changed entry {changed}.",
+    "auditVerdict": "The change was found",
+    "auditWhy": "Each entry carries a fingerprint of what it says and of the one before it. We changed entry {changed}, and the check found it.",
+    "planApproved": "A plan was approved",
+    "invoiceApproved": "An invoice was approved",
+    "invoiceDeleted": "An invoice was deleted",
+    "userInvited": "A user was invited",
+    "otherEntry": "An entry",
+    "changedEntry": "{was}, changed to: {now}",
+    "switchCame": "A new feature is on for two made-up companies. Then our team turns it off for everyone.",
+    "switchVerdict": "Off for everyone",
+    "switchWhy": "Off for everyone: this feature stops for all companies at once.",
+    "company": "Company {n}: {before}, then {after}",
+    "on": "on",
+    "off": "off",
+    "usageCame": "A plan allows {allowance} online orders a month and {used} are counted. {asked} more arrive together.",
+    "usageVerdict": "Refused",
+    "usageWhy": "The {asked} more would pass the plan's limit, so none of them was counted.",
+    "unreadable": "This example could not be shown."
   }
 }

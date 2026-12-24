@@ -6,9 +6,10 @@ on:
     - cron: "17 5 * * 1"
   pull_request:
     paths:
-      - "services/blueprint/requirements.txt"
-      - "evals/requirements.txt"
-      - "components/compliance/country_pack/requirements.txt"
+      - "**requirements**.txt" # the same files as the pathspec below
+      - "web/pnpm-lock.yaml"
+      - "web/pnpm-workspace.yaml" # this and the next can hold version overrides
+      - "web/package.json"
       - ".github/workflows/audit.yml"
 
 permissions:
@@ -29,13 +30,40 @@ jobs:
         run: pip install pip-audit==2.9.0
       - name: Audit Python requirements for known vulnerabilities
         run: |
-          pip-audit -r services/blueprint/requirements.txt
-          pip-audit -r evals/requirements.txt
-          pip-audit -r services/discovery/requirements.txt
-          pip-audit -r components/compliance/country_pack/requirements.txt
+          # Every tracked file, so a new one cannot be forgotten; all are read before the job fails.
+          git ls-files -z '*requirements*.txt' > "$RUNNER_TEMP/files"
+          test -s "$RUNNER_TEMP/files"
+          failed=0
+          while IFS= read -r -d '' file; do
+            echo "== $file"
+            pip-audit -r "$file" < /dev/null || failed=1
+          done < "$RUNNER_TEMP/files"
+          exit "$failed"
       - name: Software bill of materials (CycloneDX) for the Python requirements
         run: pip-audit -r services/blueprint/requirements.txt -f cyclonedx-json -o sbom-python.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-python
           path: sbom-python.cdx.json
+
+  web-dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: Enable pnpm (version from web/package.json)
+        run: corepack enable
+      - name: Audit the web libraries that reach users
+        working-directory: web
+        run: pnpm audit --prod
+      # Reported only: five known advisories in build and test tools wait for a lockfile update (INF-006).
+      # When they are gone, drop the `||` part so that this step fails the job too.
+      - name: Audit the web build and test tools (reported, does not fail)
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: pnpm audit --dev || echo "::warning title=Web build and test tools::pnpm audit reports known vulnerabilities or could not run; see this step's log"

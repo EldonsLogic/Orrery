@@ -1,0 +1,147 @@
+/* The demo's own block above a page. It takes the room above the page and gives it back below, so a page that starts with
+   a full-bleed band (the plan, home) begins right under it. */
+.block {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: var(--page-max);
+  margin-inline: auto;
+  margin-block: calc(var(--main-pad-block) * -1) var(--main-pad-block);
+}
+
+/* A band under the group's line starts a little below it. */
+.block:has(> p) {
+  padding-block-end: var(--space-1_5);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+  border-block-end: var(--border-width) solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .notice {
+  line-height: var(--text-small-line-ar);
+}
+
+.notice p {
+  margin: 0;
+}
+
+/* From a small basis, so the line and Start again share one row on a phone too. */
+.words {
+  position: relative;
+  flex: 1 1 12rem;
+}
+
+.words p {
+  max-inline-size: var(--measure);
+  padding-block-end: var(--space-1);
+}
+
+/* As tall as the button beside it: one row, and room for a finger. */
+.words summary {
+  display: flex;
+  align-items: center;
+  column-gap: var(--space-1);
+  min-block-size: var(--control-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.words summary::-webkit-details-marker {
+  display: none;
+}
+
+.words summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0_5);
+  color: var(--color-primary);
+}
+
+/* Phones: once open, the facts take the whole row. */
+@media (max-width: 30rem) {
+  .words[open] {
+    flex-basis: 100%;
+  }
+}
+
+/* Phones: the arrow alone, so the line and Start again keep one row; the word stays for assistive technology. */
+@media (max-width: 30rem) {
+  .moreWord {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.words[open] .more > svg {
+  transform: rotate(180deg);
+}
+
+/* Focus that comes back up the page stops clear of the fixed top bar. */
+.notice :is(a, button, summary) {
+  scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
+}
+
+.notice a {
+  color: var(--color-primary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.loading {
+  display: grid;
+  place-items: center;
+  min-block-size: 100dvh;
+  padding: var(--space-3);
+}
+
+.phone {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 27.5rem;
+}
+
+.phone h2,
+.phone p {
+  margin: 0;
+}
+
+.phone h2 {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  font-weight: var(--text-h3-weight);
+}
+
+.code {
+  font-family: var(--font-heading);
+  font-size: var(--text-h1-fluid);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+}

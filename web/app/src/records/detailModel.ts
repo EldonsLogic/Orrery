@@ -1,6 +1,7 @@
 // Record detail view models (WEB-029): line items from child tables, the totals block and the record history. Pure.
 // Everything is read from the Blueprint, the tool set and the record; nothing is computed from amounts (numbers come from code).
 import { hiddenFields, toolFor, usable } from './access';
+import { recordHref } from './href';
 import { pick } from './labels';
 import { stateOf, stateTone, type Cell, type CellKind, type Tone } from './listModel';
 import type { FormModel } from './formModel';
@@ -73,7 +74,7 @@ export function buildLines(data: RecordsData, entityId: string, caller: Caller, 
           // The linked record's name only if the caller may open that entity; otherwise its number.
           const may = usable(toolFor(data.tools, f.target, 'get'), caller);
           const name = linkedName(data, f.target, s, caller);
-          return { columnId: f.id, kind, text: name ?? s, href: may ? `/records/${f.target}/${encodeURIComponent(s)}/` : undefined };
+          return { columnId: f.id, kind, text: name ?? s, href: may ? recordHref(f.target, s) : undefined };
         }
         if (f.type === 'select') return { columnId: f.id, kind, text: pick(f.options?.find((o) => o.value === s)?.labels, locale, s) };
         return { columnId: f.id, kind, text: s };

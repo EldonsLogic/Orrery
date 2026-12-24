@@ -475,6 +475,8 @@ class TestFrappeSalesInvoiceIntegration(unittest.TestCase):
                 stored_pfs[self.name] = self
 
         fm = SimpleNamespace(
+            session=SimpleNamespace(user="Administrator"),  # ERP-025 slice 8
+            has_permission=lambda d, p="read", doc=None, throw=False: doc is not None,
             db=SimpleNamespace(
                 get_single_value=lambda dt, fn: "Asia/Riyadh" if dt == "System Settings" else None,
                 exists=lambda dt, name: name in stored_pfs,
@@ -573,7 +575,9 @@ class TestFrappeSalesInvoiceIntegration(unittest.TestCase):
         company_qa = SimpleNamespace(company_name="Golden Trading Co", country="Qatar")
         fm = SimpleNamespace(
             db=SimpleNamespace(get_single_value=lambda dt, fn: "Asia/Qatar"),
-            get_doc=lambda dt, name: company_qa if dt == "Company" else None,
+            get_doc=lambda dt, name: company_qa if dt == "Company" else SimpleNamespace(),
+            session=SimpleNamespace(user="Administrator"),  # ERP-025 slice 8
+            has_permission=lambda d, p="read", doc=None, throw=False: doc is not None,
         )
         si_qa = SimpleNamespace(
             name="ACC-SINV-QA-0001",
@@ -990,7 +994,9 @@ class TestLineDiscountAllocation(unittest.TestCase):
         company_qa = SimpleNamespace(company_name="Golden Trading Co", country="Qatar")
         fm = SimpleNamespace(
             db=SimpleNamespace(get_single_value=lambda dt, fn: "Asia/Qatar"),
-            get_doc=lambda dt, name: company_qa if dt == "Company" else None,
+            get_doc=lambda dt, name: company_qa if dt == "Company" else SimpleNamespace(),
+            session=SimpleNamespace(user="Administrator"),  # ERP-025 slice 8
+            has_permission=lambda d, p="read", doc=None, throw=False: doc is not None,
         )
         si_qa = SimpleNamespace(
             name="ACC-SINV-QA-0002", company="Golden Trading Co", customer="CUST-001",
@@ -1063,3 +1069,221 @@ class TestLineDiscountAllocation(unittest.TestCase):
         style = doc_html[doc_html.index(".line-alloc {"):doc_html.index(".summary-section {")]
         self.assertNotRegex(style, r"#[0-9a-fA-F]{3,6}\b|font-family")
         self.assertIn("var(--doc-text)", style)
+
+
+# ------------------------------------------------------------------ ERP-025 slice 8
+def _card(**fields) -> SimpleNamespace:
+    """An engine record: attributes, ``get`` and the field levels a user may read (level 0)."""
+    card = SimpleNamespace(**fields)
+    card.get = lambda key, default=None: getattr(card, key, default)
+    card.get_permlevel_access = lambda ptype: [0]
+    return card
+
+
+class _RightsEngine:
+    """A synthetic engine that answers rights per record, as the signed-in ``user``."""
+
+    def __init__(self, records, invoice, *, user="accounts.user@example.test", denied=(),
+                 levels=None, country="Saudi Arabia"):
+        self.session = SimpleNamespace(user=user)
+        self.db = SimpleNamespace(get_single_value=lambda dt, f: "Asia/Riyadh")
+        self.records, self.invoice, self.denied = records, invoice, set(denied)
+        self.levels = levels or {}  # doctype -> {fieldname: permlevel}
+        self.asked = []
+        self.local = SimpleNamespace(message_log=[{"message": "an earlier message"}])
+
+    def get_doc(self, doctype, name):
+        if (doctype, name) not in self.records:  # the engine queues a message, then raises
+            self.local.message_log.append({"message": f"{doctype} {name} not found"})
+            raise LookupError(name)
+        return self.records[(doctype, name)]
+
+    def has_permission(self, doctype, ptype="read", doc=None, throw=False):
+        known = doc is self.invoice or any(doc is r for r in self.records.values())
+        self.asked.append((doctype, ptype))
+        return known and not throw and (doctype, ptype) not in self.denied
+
+    def get_meta(self, doctype):
+        fields = [SimpleNamespace(fieldname=f, permlevel=lvl)
+                  for f, lvl in self.levels.get(doctype, {}).items()]
+        if doctype == "Sales Invoice":
+            tables = [SimpleNamespace(fieldname="items", options="Sales Invoice Item")]
+        else:
+            tables = []
+        return SimpleNamespace(fields=fields, get_table_fields=lambda: tables)
+
+
+def _ksa_records() -> dict:
+    return {
+        ("Company", "Al-Noor Trading Est"): _card(
+            company_name="Al-Noor Trading Est", custom_company_name_ar="مؤسسة النور للتجارة",
+            tax_id="300000000000003", custom_cr_number="1010123456", country="Saudi Arabia"),
+        ("Address", "ADDR-COMP-1"): _card(
+            address_line1="King Fahd Road", custom_building_no="1234", pincode="12345",
+            city="Riyadh", custom_district="Al-Olaya", country="Saudi Arabia"),
+        ("Customer", "CUST-GULF"): _card(
+            customer_name="Gulf Enterprises LLC", custom_customer_name_ar="شركة المشاريع الخليجية",
+            tax_id="310122393500003", customer_primary_address="ADDR-CUST-1"),
+        ("Address", "ADDR-CUST-1"): _card(
+            address_line1="Prince Sultan Street", custom_building_no="5678", pincode="23456",
+            city="Jeddah", custom_district="Al-Rawdah", country="Saudi Arabia"),
+    }
+
+
+def _ksa_invoice(**changes) -> SimpleNamespace:
+    fields = dict(
+        name="ACC-SINV-2026-0001", company="Al-Noor Trading Est", company_address="ADDR-COMP-1",
+        customer="CUST-GULF", customer_name="Gulf Enterprises LLC", customer_address="ADDR-CUST-1",
+        posting_date=date(2026, 11, 17), posting_time=timedelta(hours=14, minutes=30),
+        currency="SAR", is_pos=0, is_return=0, is_debit_note=0, net_total=Decimal("200.00"),
+        total_taxes_and_charges=Decimal("30.00"), grand_total=Decimal("230.00"),
+        taxes=[SimpleNamespace(rate=15.0)],
+        items=[_card(item_code="ITEM-001", item_name="Office Desk Chair", qty=2,
+                     rate=Decimal("100.00"), discount_amount=Decimal("0.00"),
+                     net_amount=Decimal("200.00"), item_tax_rate=json.dumps({"VAT 15%": 15.0}))])
+    fields.update(changes)
+    return _card(**fields)
+
+
+def _qatar_records() -> dict:
+    return {
+        ("Company", "Golden Trading Co"): _card(company_name="Golden Trading Co", country="Qatar"),
+        ("Address", "ADDR-QA-1"): _card(address_line1="Corniche Street", city="Doha",
+                                        country="Qatar"),
+        ("Customer", "CUST-001"): _card(customer_name="CUST-001"),
+    }
+
+
+def _qatar_invoice() -> SimpleNamespace:
+    return _card(
+        name="ACC-SINV-QA-0001", company="Golden Trading Co", company_address="ADDR-QA-1",
+        customer="CUST-001", customer_name="CUST-001", posting_date="2026-11-17",
+        posting_time="10:00:00", currency="QAR", is_return=0, is_debit_note=0,
+        net_total=Decimal("150.00"), total_taxes_and_charges=Decimal("0.00"),
+        grand_total=Decimal("150.00"), taxes=[],
+        items=[_card(item_code="ITEM-001", item_name="Trading Item", qty=10,
+                     rate=Decimal("15.00"), net_amount=Decimal("150.00"))])
+
+
+def _sha(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class TestInvoiceRecordsReadWithTheUsersRights(unittest.TestCase):
+    """ERP-025 slice 8: the invoice and the cards it prints are read only with the user's rights."""
+
+    # sha256 of the print on base 4dc65d44 (the old loader), all records readable.
+    _PINS = {"ksa": "172c54fa96928bd32c3b4724665882b7cd38b1604cea44e0211afd73be0e30bd",
+             "neutral": "ca18a89012621f28c7a176d273c7c86a3681174c3ba3fa66a5acafcaa35cebac",
+             "uae": "99182dd802023d84c3b53b178967e7319323f953302086ec6542b3bf356daca7"}
+
+    def _engine(self, kind="ksa", **kwargs):
+        records, invoice = ((_ksa_records(), _ksa_invoice()) if kind == "ksa"
+                            else (_qatar_records(), _qatar_invoice()))
+        return _RightsEngine(records, invoice, **kwargs), invoice
+
+    @staticmethod
+    def _sha_of_print(invoice, engine) -> str:
+        with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": "test"}):
+            return _sha(render_frappe_sales_invoice_html(invoice, frappe_module=engine))
+
+    def _refused(self, code, engine, invoice, mode="auto"):
+        from change_engine.print_formats.bilingual_tax_invoice import InvoiceReadRefused
+
+        with self.assertRaises(InvoiceReadRefused) as caught:
+            render_frappe_sales_invoice_html(invoice, mode=mode, frappe_module=engine)
+        self.assertEqual(caught.exception.code, code)
+        for word in ("frappe", "erpnext", "Sales Invoice", "Address", "CUST", "Al-Noor"):
+            self.assertNotIn(word, str(caught.exception))
+
+    def test_a_permitted_users_print_is_byte_for_byte_the_same(self):
+        for kind in ("ksa", "neutral"):
+            with self.subTest(kind=kind):
+                engine, invoice = self._engine(kind)
+                self.assertEqual(self._sha_of_print(invoice, engine), self._PINS[kind])
+                self.assertIn(("Sales Invoice", "read"), engine.asked)
+        from change_engine.tests import test_cmp_046_uae_tax_invoice as uae
+        from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
+
+        use_signed_vat_copy(self)  # the shipped UAE VAT file is a draft (CMP-046 slice 3)
+        with patch.object(uae.routing, "_load_ae_pack", return_value=uae._pack()):
+            self.assertEqual(self._sha_of_print(uae._posted(), uae._Site()), self._PINS["uae"])
+
+    def test_each_record_the_user_may_not_read_is_refused_in_every_mode(self):
+        for kind, mode in (("ksa", "auto"), ("ksa", "zatca_sa"), ("neutral", "auto"),
+                           ("neutral", "neutral")):
+            doctypes = ("Sales Invoice", "Company", "Customer", "Address")
+            for doctype in doctypes:
+                with self.subTest(kind=kind, mode=mode, doctype=doctype):
+                    engine, invoice = self._engine(kind, denied={(doctype, "read")})
+                    self._refused("invoice_not_available", engine, invoice, mode)
+        engine, invoice = self._engine(denied={("Sales Invoice", "read")})  # the adapter alone
+        with self.assertRaisesRegex(ValueError, "^invoice_not_available: "):
+            sales_invoice_to_zatca_dict(invoice, frappe_module=engine)
+
+    def test_each_address_alone_is_refused(self):
+        for which in ("ADDR-COMP-1", "ADDR-CUST-1"):
+            with self.subTest(address=which):
+                engine, invoice = self._engine()
+                card = engine.records[("Address", which)]
+                engine.has_permission = (lambda d, p="read", doc=None, throw=False, card=card:
+                                         doc is not card)
+                self._refused("invoice_not_available", engine, invoice)
+
+    def test_an_unreadable_customer_address_never_turns_into_a_simplified_invoice(self):
+        engine, _ = self._engine()
+        invoice = _ksa_invoice(customer_address=None, tax_id=None)  # reached through the card
+        card = engine.records[("Address", "ADDR-CUST-1")]
+        engine.invoice = invoice
+        engine.has_permission = lambda d, p="read", doc=None, throw=False: doc is not card
+        self._refused("invoice_not_available", engine, invoice)
+
+    def test_a_missing_record_no_user_and_guest_are_refused(self):
+        engine, invoice = self._engine()
+        del engine.records[("Customer", "CUST-GULF")]
+        self._refused("invoice_not_available", engine, invoice)
+        # Missing and not allowed must look the same: the lookup's message is gone, others stay.
+        self.assertEqual(engine.local.message_log, [{"message": "an earlier message"}])
+        for user in (None, "", "Guest"):
+            with self.subTest(user=user):
+                engine, invoice = self._engine(user=user)
+                self._refused("invoice_not_available", engine, invoice)
+                self.assertEqual(engine.asked, [])
+
+    def test_a_hidden_filled_field_is_refused_and_the_invoice_is_not_changed(self):
+        for doctype, field in (("Company", "tax_id"), ("Customer", "tax_id"),
+                               ("Address", "city"), ("Sales Invoice", "grand_total"),
+                               ("Sales Invoice Item", "rate")):
+            with self.subTest(doctype=doctype):
+                engine, invoice = self._engine(levels={doctype: {field: 1}})
+                before = dict(vars(invoice))
+                self._refused("invoice_field_not_readable", engine, invoice)
+                self.assertEqual(vars(invoice), before)
+
+    def test_hidden_fields_that_are_blank_or_never_read_and_administrator_print_as_before(self):
+        engine, invoice = self._engine(levels={
+            "Company": {"custom_vat_note": 1, "default_bank_account": 1},
+            "Sales Invoice": {"margin_note": 1, "custom_zatca_invoice_type": 1},
+            "Sales Invoice Item": {"valuation_rate": 1, "margin_rate_or_amount": 1}})
+        engine.records[("Company", "Al-Noor Trading Est")].default_bank_account = "BANK-1"
+        invoice.margin_note = "internal"
+        invoice.custom_zatca_invoice_type = None  # read by the print, but blank
+        invoice.items[0].valuation_rate = Decimal("55.00")
+        invoice.items[0].margin_rate_or_amount = 0  # the engine stores an unset number as 0
+        self.assertEqual(self._sha_of_print(invoice, engine), self._PINS["ksa"])
+        engine, invoice = self._engine(user="Administrator", levels={"Company": {"tax_id": 1}})
+        self.assertEqual(self._sha_of_print(invoice, engine), self._PINS["ksa"])
+
+    def test_an_engine_error_while_checking_is_a_refusal(self):
+        engine, invoice = self._engine()
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("synthetic")
+
+        engine.has_permission = boom
+        self._refused("invoice_not_available", engine, invoice)
+        engine, invoice = self._engine()
+        engine.get_meta = boom
+        self._refused("invoice_field_not_readable", engine, invoice)

@@ -60,8 +60,8 @@ describe('app shell (Arabic, rtl)', () => {
     expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
   });
   it('links to users and roles only for a role that may open them (WEB-010)', () => {
-    if (fixtureSession.status !== 'ready') throw new Error('fixture');
-    const as = (...roles: string[]): SessionState => ({ ...fixtureSession, claims: { ...fixtureSession.claims, roles } } as SessionState);
+    const as = (role: string): SessionState =>
+      fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [role] } } : fixtureSession;
     const out = render(<HomeView />, as('owner'));
     expect(out).toMatch(/href="\/settings\/users\/?"/);
     expect(out).toContain(`data-label="${ar.nav.users}"`);

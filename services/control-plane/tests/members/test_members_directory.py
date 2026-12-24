@@ -55,6 +55,7 @@ def test_what_is_not_a_live_customer_sign_in_with_a_second_factor_gets_nothing(w
     w.held[(A, "p-sales")] = (OWNER,)  # became an owner after a sign-in without a second factor
     for bad in (None, {"subject": "p-owner", "tenant": A}, staff, weak):
         assert w.routes.list(bad) == (401, {"code": "denied"})
+    assert {e[3:] for e in w.logged()} == {(None, None)}  # above all no staff id in the log of the customers
     w.t += 3600
     assert w.routes.list(old) == (401, {"code": "denied"})
 
@@ -136,6 +137,7 @@ def _boom(*_):
 
 
 @pytest.mark.parametrize("fault", [
+    lambda w: w.held.update({(A, "p-owner"): TimeoutError()}),  # the reader's own roles: no reason to sign in again
     lambda w: w.held.update({(A, "p-sales"): TimeoutError()}),
     lambda w: w.held.update({(A, "p-sales"): ("sales_rep",)}),
     lambda w: w.held.update({(A, "p-sales"): (RoleInfo("Sales Rep"),)}),
@@ -146,7 +148,8 @@ def _boom(*_):
     lambda w: setattr(w.directory, "invites", None),
     lambda w: setattr(w.directory, "invites", lambda t: tuple(dataclasses.replace(i, tenant_id=B) for i in w.invites_of(A))),
     lambda w: setattr(w.directory, "blueprint", _boom),
-    lambda w: w.plans.update({A: {"roles": []}}),
+    lambda w: w.plans.update({A: {**w.plans[A], "roles": []}}),
+    lambda w: w.plans.update({A: {**w.plans[A], "roles": w.plans[A]["roles"][:1] * (directory.MAX_ROLES + 1)}}),
     lambda w: w.plans.update({A: {**w.plans[A], "locations": []}}),
 ])
 def test_a_part_that_cannot_be_read_gives_a_plain_refusal_and_no_half_list(w, fault):
@@ -161,6 +164,13 @@ def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
     many = (first, *(Membership(f"p-{i}", A) for i in range(directory.MAX_MEMBERS - 1)))
     w.repo.memberships_for_tenant = lambda t: many
     assert len(w.read()["members"]) == directory.MAX_MEMBERS
+    w.invite()
+    still_open = w.invites_of(A)[0]
+    ended = (dataclasses.replace(still_open, expires_at=w.t),)
+    w.directory.invites = lambda t: (still_open,) * directory.MAX_INVITES + ended  # ended ones do not count
+    assert len(w.read()["invites"]) == directory.MAX_INVITES
+    w.directory.invites = lambda t: (still_open,) * (directory.MAX_INVITES + 1)
+    assert code(w.read) == "MBR-002"
 
 
 # --- the log ----------------------------------------------------------------------------------------------------

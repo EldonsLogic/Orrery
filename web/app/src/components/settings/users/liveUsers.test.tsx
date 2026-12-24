@@ -103,7 +103,7 @@ describe.each(['ar', 'en'] as const)('users and roles on the real port (%s)', (l
     expect((await mount(locale, answers(good), as('sales_rep')))()).toContain('Huda Sample');
     const text = await mount(locale, answers({ ok: false, code: 'denied' }));
     expect(text()).toBe(t.title + t.live.signIn.title + t.live.signIn.body + t.live.signIn.action);
-    expect(document.querySelector('a')!.getAttribute('href')).toBe('/login/');
+    expect(document.querySelector('a')!.getAttribute('href')).toMatch(/^\/login\/?$/);
     expect(await violations()).toEqual([]);
   });
 

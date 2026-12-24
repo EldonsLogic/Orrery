@@ -81,7 +81,8 @@ class MemberDirectory:
             who.update(subject=claims.subject, tenant=claims.tenant)
             roles = self.idn.caller_roles(claims, claims.tenant)
         except IdentityError as e:
-            raise MembersError("MBR-002" if e.code in ("IDN-012", "IDN-051") else "denied") from None
+            # IDN-012: the role store did not answer, which signing in again would not cure
+            raise MembersError("MBR-002" if e.code == "IDN-012" else "denied") from None
         _check(is_owner_or_admin(roles), "MBR-001")
         return claims.tenant
 

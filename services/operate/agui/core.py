@@ -10,6 +10,7 @@ from typing import Callable, Iterator, Optional
 
 from . import events as ev
 from .audit import Auditor
+from .calls import CallRefused
 from .errors import AuthFailure, DomainFailure, InputRejected, to_error
 from .ports import AgentRuntime, ApprovalReader, Principal, RuntimeContext, RuntimeUsage, TokenVerifier
 from .request import RunRequest, parse_run_input
@@ -80,6 +81,8 @@ def authenticate(deps: Dependencies, headers: dict, host: str) -> Principal:
         p = deps.verifier.verify(token, tenant)
     except AuthFailure:
         deps.auditor.denied(tenant, "no_token")
+        raise
+    except CallRefused:  # the identity service did not answer: a fault (500), not a sign-out (401)
         raise
     except Exception:
         deps.auditor.denied(tenant, "invalid_session")

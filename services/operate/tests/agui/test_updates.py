@@ -610,7 +610,8 @@ def test_field_authorization_removes_fields_the_caller_may_not_see(make):
     assert notes(evs)[0]["params"] == {"name": "Layla"} and "Salary" not in raw
 
 
-def test_authorizer_failure_or_bad_answer_denies_closed(make):
+def test_authorizer_failure_or_bad_answer_shows_nothing(make):
+    """An error leaves the item undecided (tried again, then given up); an answer that is no field set is a denial."""
     deps, store = make()
 
     def boom(p, n):
@@ -618,7 +619,7 @@ def test_authorizer_failure_or_bad_answer_denies_closed(make):
             raise RuntimeError("down")
         return ["name"] if n.seq == 2 else frozenset({"name"})  # a list is not a field set: denied
 
-    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom)))
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom, undecided_tries=2)))
     assert [n["refId"] for n in notes(evs)] == ["thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
 
 

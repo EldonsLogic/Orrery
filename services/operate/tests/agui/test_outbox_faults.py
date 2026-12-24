@@ -4,12 +4,14 @@ import logging
 
 import pytest
 
+from agui.notifications import Unresolved
 from agui.outbox import OutboxNotificationFeed
 from evstream import MemoryStore
 
 from conftest import make  # noqa: F401  (make is a fixture)
 from test_outbox_feed import ALL, SALES, emit, resolve
 from test_updates import cfg_for, collect, notes, updates
+from test_updates_alerts import soon
 
 
 class Faulty:
@@ -56,7 +58,8 @@ def test_a_badly_shaped_event_is_skipped_counted_and_alerted(how, cursor):
                                   on_alert=lambda *a: alerts.append(a))
     items, scanned = feed.read_page(SALES, ALL, cursor, 10)
     assert [n.ref_id for n in items] == ["thr_1", "thr_3"] and scanned == 3
-    assert feed.resolve_failure_count == 1 and alerts == [("resolve_failed", "t_acme")]
+    assert feed.resolve_failure_count == 1
+    assert soon(lambda: alerts) and alerts == [("resolve_failed", "t_acme")]
 
 
 @pytest.mark.parametrize("how", ["sequence_missing", "sequence_not_an_int", "event_not_an_object"])
@@ -84,7 +87,7 @@ def test_a_resolver_error_logs_its_type_only(caplog):
         raise RuntimeError("no row for employee emp_secret")
 
     with caplog.at_level(logging.DEBUG, logger="agui"):
-        assert OutboxNotificationFeed(store, down).read(SALES, ALL, None, 10) == []
+        assert OutboxNotificationFeed(store, down).read(SALES, ALL, None, 10) == [Unresolved(1)]
     assert "emp_secret" not in caplog.text and "RuntimeError" in caplog.text
     assert all(r.exc_info is None for r in caplog.records)
 
@@ -100,6 +103,7 @@ def test_a_failing_alert_hook_does_not_log_the_resolver_error_text(caplog):
         raise ValueError("pager down")
 
     with caplog.at_level(logging.DEBUG, logger="agui"):
-        assert OutboxNotificationFeed(store, down, on_alert=hook).read(SALES, ALL, None, 10) == []
-    assert "emp_secret" not in caplog.text and "ValueError" in caplog.text
+        assert OutboxNotificationFeed(store, down, on_alert=hook).read(SALES, ALL, None, 10) == [Unresolved(1)]
+        assert soon(lambda: "ValueError" in caplog.text)
+    assert "emp_secret" not in caplog.text
     assert all(r.exc_info is None for r in caplog.records)

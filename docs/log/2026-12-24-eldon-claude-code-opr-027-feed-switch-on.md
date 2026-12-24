@@ -1,0 +1,28 @@
+# Session log: opr-027-feed-switch-on
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code / Claude Opus 5.6
+Plan IDs: OPR-027
+
+## Summary
+Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on are closed: a bounded retry of items nobody could decide, alert hooks that cannot hold the feed, and a time limit on every outside call. The route stays off.
+
+## Files touched
+- services/operate/agui/calls.py: new; runs an outside call on a thread of its own with a time limit, stuck calls capped per tenant and kind and in total.
+- services/operate/agui/alerts.py: new; hands alerts to the hook on one thread of its own, limited per name and tenant and in all.
+- services/operate/agui/updates.py: every call to the verifier, feed, authorizer, audit store and tenant lookup goes through the time limit; an undecided item holds the position and is asked about again, up to `undecided_tries` polls; a page that takes long is continued on the next poll.
+- services/operate/agui/outbox.py: a resolver that fails or does not answer gives an `Unresolved` in the event's place; a first backlog is looked up newest first and only as far as it is shown.
+- services/operate/agui/notifications.py: `Unresolved`. core.py: no answer from the identity service is a fault, not a sign-out. app.py: the updates request is answered off the event loop.
+- docs/decisions/ADR-0097 (Proposed): items 3, 4, 8 and new item 9. contracts/updates-stream.md: one sentence on `live.ping`.
+- services/operate/tests/agui/: new test_updates_retry.py and test_updates_calls.py; alert limits in test_updates_alerts.py; four older tests follow the new behaviour of an error (undecided, not denied).
+
+## Decisions
+- An undecided item holds everything behind it instead of being overtaken: order and one-position cursors stay, nothing is sent twice, and a service that is down gets one question per poll, not one per item. Price: an event that can never be decided delays its tenant's streams by one round of tries (about 30 s). In ADR-0097 item 4.
+- The advisor and sub-agents were not used (the brief for this work excludes both).
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Second PR, stacked on this one (OPR-027): the real map from screen to role, resolver and authorizer, then the load measurement.

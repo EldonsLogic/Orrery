@@ -51,6 +51,13 @@ class Notification:
     audience_roles: tuple = ()
 
 
+@dataclass(frozen=True)
+class Unresolved:
+    """Stands in a feed's answer for an event whose content could not be looked up. It carries the position only:
+    whose it is and what it says are not known. The stream shows nothing for it and asks again (ADR-0097 item 4)."""
+    seq: int
+
+
 class NotificationFeed(Protocol):
     """Read-only, scoped by the principal it is given. Real feeds sit on the outbox events (ADR-0076 item 7).
 
@@ -62,7 +69,8 @@ class NotificationFeed(Protocol):
 
     A feed that skips events (see `outbox.py`) may also offer `read_page(principal, surfaces, cursor, limit) ->
     (items, scanned_to)`, used instead of `read`: with no cursor it returns at most the newest `limit` items, and
-    the stream continues from `scanned_to`."""
+    the stream continues from `scanned_to`. Such a feed puts an `Unresolved` in the place of an event it could not
+    look up, with `scanned_to` before it."""
 
     def read(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> Iterable[Notification]:
         """Return notifications with seq greater than the cursor, oldest first."""

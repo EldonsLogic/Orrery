@@ -4,11 +4,13 @@ import pytest
 from agui import Principal, handle_updates_request
 from agui import cursor as cursors
 from agui.audit import Auditor
+from agui.notifications import Unresolved
 from agui.outbox import ENTITIES, OutboxNotificationFeed, Target
 from evstream import Context, MemoryStore, build_event
 
 from conftest import HOST, FakeRuntime, make  # noqa: F401  (make is a fixture)
 from test_updates import KEY, cfg_for, collect, notes, updates
+from test_updates_alerts import soon
 
 SALES = Principal("t_acme", "u_1", ("sales",), "s1")
 ALL = ("board", "inbox", "hr")
@@ -79,7 +81,7 @@ def test_unmapped_entities_unasked_surfaces_and_unresolved_records_are_skipped()
     assert OutboxNotificationFeed(store, lambda t, e: None).read(SALES, ALL, None, 10) == []
 
 
-def test_a_resolver_failure_skips_that_event_only():
+def test_a_resolver_failure_leaves_the_event_undecided_and_the_others_whole():
     store = MemoryStore()
     emit(store, "card", rid="1")
     emit(store, "card", rid="2")
@@ -91,8 +93,10 @@ def test_a_resolver_failure_skips_that_event_only():
 
     alerts = []
     feed = OutboxNotificationFeed(store, flaky, on_alert=lambda *a: alerts.append(a))
-    assert [n.ref_id for n in feed.read(SALES, ALL, None, 10)] == ["card_2"]
-    assert feed.resolve_failure_count == 1 and alerts == [("resolve_failed", "t_acme")]  # counted, own tenant only
+    first, second = feed.read(SALES, ALL, None, 10)
+    assert first == Unresolved(1) and second.ref_id == "card_2"
+    assert feed.resolve_failure_count == 1
+    assert soon(lambda: alerts) and alerts == [("resolve_failed", "t_acme")]  # own tenant only
 
 
 def test_a_failing_alert_hook_does_not_stop_the_feed_and_a_none_is_not_a_failure():
@@ -109,7 +113,7 @@ def test_a_failing_alert_hook_does_not_stop_the_feed_and_a_none_is_not_a_failure
         return None
 
     feed = OutboxNotificationFeed(store, flaky, on_alert=hook)
-    assert feed.read(SALES, ALL, None, 10) == [] and feed.resolve_failure_count == 1
+    assert feed.read(SALES, ALL, None, 10) == [Unresolved(1)] and feed.resolve_failure_count == 1
 
 
 def test_entity_table_values_are_known_surfaces_and_wire_ref_types():

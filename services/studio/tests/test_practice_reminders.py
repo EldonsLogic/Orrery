@@ -1,6 +1,7 @@
 """WEB-062: payment reminder drafts of the practice company. Amounts and due dates are those of the records; nothing is sent."""
 from __future__ import annotations
 
+import copy
 import json
 from datetime import date, timedelta
 from decimal import Decimal
@@ -9,6 +10,7 @@ import pytest
 
 from studio_testlib import REPO
 from test_practice import digest_of, release
+from test_practice_figures import figures
 from test_practice_records import PLANS, changed, company_records, sample_month
 from services.studio.practice import PracticeError, reminders as reminders_module
 from services.studio.practice.build import STAND_IN
@@ -74,16 +76,22 @@ def test_a_payment_that_waits_is_named_beside_the_draft():
     assert not any(d["paymentsWaiting"] for d in reminders(plan, month, approved(plan, month))["drafts"])
 
 
-def test_without_a_due_date_the_plans_payment_days_count():
-    plan, month = SHORT[7], sample_month(SHORT[7])
-    ids = approved(plan, month, "sales_invoice")
-    before = reminders(plan, month, ids)["drafts"]
+def test_an_invoice_without_a_due_date_is_late_nowhere():
+    """The rule of the reports: a due date is the plan's field and the invoice's own day. Without either no page calls the invoice late."""
+    plan = copy.deepcopy(SHORT[7])
+    entity = next(e for e in plan["entities"] if e["id"] == "sales_invoice")
+    entity["fields"] = [f for f in entity["fields"] if f["id"] != "due_date"]
+    without_field, month = (plan, sample_month(plan)), sample_month(SHORT[7])
+    assert reminders(SHORT[7], month, approved(SHORT[7], month, "sales_invoice"))["drafts"]
     for invoice in month["documents"]["sales_invoice"]:
         del invoice["due_date"]
-    assert reminders(plan, month, ids)["drafts"] == before and before
-    for c in month["customers"]:
-        c.pop("payment_terms_days")
-    assert reminders(plan, month, ids)["drafts"] == before
+    for plan, month in (without_field, (SHORT[7], month)):
+        ids = approved(plan, month, "sales_invoice")
+        out, page = reminders(plan, month, ids), figures(plan, month, ids)
+        assert out["drafts"] == [] and "ahead" not in out and out["empty"] == {"reason": "none_late", "waiting": 0, "next": None}
+        assert reminders(plan, month, ids, day(month["period"][1], 90))["drafts"] == []
+        by_invoice = next(t for t in page["reports"]["tables"]["receivables_aging"] if t["id"] == "by_invoice")
+        assert by_invoice["rows"] and "days_late" not in [c["id"] for c in by_invoice["columns"]]
 
 
 def test_an_invoice_due_on_the_last_day_is_not_late():

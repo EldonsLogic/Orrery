@@ -60,7 +60,7 @@ function Row({ row }: { row: AskRow }) {
     <li className={styles.row}>
       <div className={styles.rowTop}>
         <div className={styles.rowName}>
-          {row.ref && row.type ? <Link href={recordHref(row.type, row.ref)}>{name}</Link> : null}
+          {row.ref && row.type ? <Link href={recordHref(row.type, row.ref)} className={styles.target}>{name}</Link> : null}
           <bdi>{row.label}</bdi>
         </div>
         {row.value ? (
@@ -147,11 +147,12 @@ export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: {
       {answer ? <p className={styles.quiet}>{t('asOf', { day: dayText(answer.period[1], locale) })}</p> : null}
       {link ? (
         <p>
-          <Link href={link.href} className={styles.open}>
+          <Link href={link.href} className={`${styles.open} ${styles.target}`}>
             {t('open', { page: t(`pages.${link.name}`) })} <Icon name="pageForward" size="sm" />
           </Link>
         </p>
       ) : null}
+      {reply.kind === 'which' && reply.by === 'ai' ? <p className={styles.quiet}>{t('chosenWhich')}</p> : null}
       {reply.kind === 'which' ? (
         <ul className={styles.choices}>
           {reply.options.map((o) => (

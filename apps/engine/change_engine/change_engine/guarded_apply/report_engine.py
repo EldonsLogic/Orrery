@@ -9,6 +9,7 @@ Implements PRD-001 (Declarative Primitive 4: Report Builder) and ADR-001 / ADR-0
 - Native Frappe Report Builder JSON formatting.
 """
 
+import copy
 import hashlib
 import json
 import logging
@@ -361,6 +362,50 @@ def get_report_preview_data(
     return preview_rows
 
 
+# BPL-033 slice 5 A: the engine's own bookkeeping on a report row and on each of its child rows (readers). A save sets
+# them, so they are never compared and never written back: the engine keeps a written `modified` as the time the row was
+# read and refuses a save of an older one (frappe/model/document.py:717, :1014-1022), and it updates a child row by its
+# name, silently doing nothing when that row is gone (:593-623, :2370-2395).
+_REPORT_BOOKKEEPING = frozenset({"creation", "modified", "modified_by", "owner", "idx", "docstatus",
+                                 "_user_tags", "_comments", "_assign", "_liked_by", "_seen", "__onload"})
+_CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield", "idx", "creation", "modified",
+                                    "modified_by", "owner", "docstatus", "doctype"})
+
+
+class ReportChangedSinceCheck(Exception):
+    """The report is no longer the row the revert checked (or it went away): nothing was written."""
+
+
+def restorable_report(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of a report row (the engine's `as_dict`, or its stored text form) that can be written over the current one:
+    without the row's times and without the child rows' own names and places, so the save neither refuses it as stale
+    nor updates child rows that no longer exist. The caller's row is not changed."""
+    out = copy.deepcopy({k: v for k, v in row.items() if k not in ("creation", "modified", "modified_by")})
+    for key, value in out.items():
+        if isinstance(value, list) and all(isinstance(r, dict) for r in value):
+            out[key] = [{k: v for k, v in r.items() if k not in _CHILD_ROW_BOOKKEEPING} for r in value]
+    return out
+
+
+def report_fingerprint(row: Dict[str, Any]) -> Dict[str, Any]:
+    """What a report row holds, without the engine's bookkeeping (times, names, owner, places, document state): the
+    same for the engine's `as_dict` and its stored text form. Reader rows (`roles`) count in any order; the rows of
+    every other child table (columns, filters) count in their order. A field an engine upgrade adds reads as a change
+    (the revert is then refused: fail closed). The key `custom_role_readers` (#979 M4, added by the adapter's
+    `get_report_state` and `apply_report`) counts like any other value."""
+    plain = json.loads(json.dumps(row, default=str))
+    out: Dict[str, Any] = {}
+    for key, value in plain.items():
+        if key in _REPORT_BOOKKEEPING:
+            continue
+        if isinstance(value, list) and all(isinstance(r, dict) for r in value):
+            value = [{k: v for k, v in r.items() if k not in _CHILD_ROW_BOOKKEEPING} for r in value]
+            if key == "roles":
+                value = sorted(value, key=lambda r: json.dumps(r, sort_keys=True))
+        out[key] = value
+    return out
+
+
 def execute_report_deployment(
     db: Any,
     deployment_id: str,
@@ -535,12 +580,9 @@ def execute_report_deployment(
         if hasattr(db, "get_report") and callable(getattr(db, "get_report", None)):
             prev_report = db.get_report(rd.report_name)
         elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "exists"):
+            # BPL-033 slice 5 A: a failed read raises (no intent exists yet); never "no report before".
             if frappe.db.exists("Report", rd.report_name):
-                try:
-                    prev_doc = frappe.get_doc("Report", rd.report_name)
-                    prev_report = prev_doc.as_dict()
-                except Exception:
-                    pass
+                prev_report = frappe.get_doc("Report", rd.report_name).as_dict()
 
         baseline_snapshot: Dict[str, Any] = {
             "had_existing_report": bool(prev_report),
@@ -641,11 +683,52 @@ def execute_report_deployment(
             "roles": [{"role": r} for r in rd.roles if r],
         }
 
+        # BPL-033 slice 4 (#953 fix round 1, residual 1): the locks are advisory, so a desk save could land between the
+        # Step 5 read and this write. Ask the db adapter, where it offers it (`report_changed`), to read the report again
+        # just before the write, as a locking read, and refuse when it is no longer the Step 5 row (`REPORT_CHANGED`).
+        # Fix round 1 (M2): a re-read that fails, times out, deadlocks or reads a time it cannot compare saw no change, so
+        # it has its own disposition (`REPORT_REREAD_FAILED`) and the owner is never told of a hand change. The session is
+        # settled first (a deadlock rolls the transaction back); nothing was written, so the outcome is clean, and it is
+        # still finalized, so the intent leaves no hold. A session that cannot be relied on is held, never finalized.
+        report_changed = getattr(db, "report_changed", None)
+        if callable(report_changed):
+            try:
+                disposition = "REPORT_CHANGED" if report_changed(rd.report_name, prev_report if isinstance(prev_report, dict)
+                                                                 else None) else None
+            except Exception:
+                logger.exception("the report %s could not be read again before the write", deployment_id)
+                disposition = "REPORT_REREAD_FAILED"
+                if not settle_apply(db, failed=True):
+                    return engine_refusal(session_discarded_response(), deployment_id, "SESSION_DISCARDED", start_time,
+                                          doctype=doctype)
+            if disposition:
+                changed = disposition == "REPORT_CHANGED"
+                outcome = {
+                    "deployment_id": deployment_id,
+                    "status": "FAILED_CLEAN",
+                    "success": False,
+                    "stage": "APPLY",
+                    "disposition": disposition,
+                    "reason_code": "report_changed" if changed else "report_reread_failed",
+                    "reason": ("The report changed after it was read; nothing was written." if changed
+                               else "The report could not be read again before the write; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+                try:
+                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": outcome})
+                except Exception:
+                    logger.exception("finalization of %s failed after a refused write", deployment_id)
+                    outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+                return outcome
+
         # Step 7: Create or update Report document
         apply_error = None
+        written = None
         try:
             if hasattr(db, "apply_report") and callable(getattr(db, "apply_report", None)):
-                db.apply_report(rd.report_name, report_doc_dict)
+                written = db.apply_report(rd.report_name, report_doc_dict)
             elif frappe and hasattr(frappe, "get_doc"):
                 if frappe.db.exists("Report", rd.report_name):
                     r_doc = frappe.get_doc("Report", rd.report_name)
@@ -710,6 +793,9 @@ def execute_report_deployment(
                 "columns_count": len(rd.columns),
                 "filters_count": len(rd.filters),
                 "baseline_snapshot": baseline_snapshot,
+                # BPL-033 slice 5 A: the row as this deployment wrote it, so its revert can refuse a report changed
+                # since (`report_fingerprint`); None when the writer did not return it (the revert then refuses).
+                "written_report": report_fingerprint(written) if isinstance(written, dict) else None,
                 "execution_time_ms": execution_time_ms,
             }
 

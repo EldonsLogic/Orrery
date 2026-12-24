@@ -214,6 +214,15 @@
   color: var(--color-primary);
 }
 
+/* A link that stands alone is as easy to press as a button. */
+.target {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-0_5);
+  min-block-size: var(--touch-target);
+}
+
 .open {
   display: inline-flex;
   align-items: center;

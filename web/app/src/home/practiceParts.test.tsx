@@ -548,6 +548,23 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
   });
 
+  it('the report of what customers owe leads to the reminders, with its tables and without, and no other report does', async () => {
+    const way = () => [...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'));
+    for (const from of [data.before, data.after, data.late]) {
+      serve(from);
+      await mount(<ReportsPage />, locale);
+      await report('receivables_aging', from, locale);
+      expect(way()!.textContent).toBe(messages[locale].practiceReminders.title);
+      expect(way()!.className).toContain('inlineLink');
+      await report('payables_aging', from, locale);
+      expect(way()).toBeUndefined();
+    }
+    pages.missing = ['/reminders/'];
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect(way()).toBeUndefined();
+  });
+
   it('"Go to" leads only to pages of the practice company', async () => {
     pages.samples = ['/reminders/'];
     await mount(dept('sales'), locale);

@@ -1,8 +1,10 @@
 """Payment reminder drafts of the practice company (WEB-062, the idea of OPR-016): fixed texts filled by code, no AI, and nothing here
-can send. Only a sales invoice that is entered, not fully paid and past its due date on the month's last day gets a draft. The amount
-is the open amount of its record. A payment that still waits for a person is named beside the draft: the customer may have paid.
+can send. Only a sales invoice that is entered, not fully paid and past its due date on the month's last day gets a draft: the rule of the
+table of open invoices in Reports. The amount is the open amount of its record. A payment that still waits for a person is named beside the draft: the customer may have paid.
 With the usual payment days nothing is late yet when the month ends, so `on` asks for a look ahead: the same drafts as they would be on
-a later day if nobody paid until then. It changes nothing, and the answer says that it is a look ahead."""
+a later day if nobody paid until then. It changes nothing, and the answer says that it is a look ahead.
+The caller is somebody who may see the whole practice company. Any use outside the demo has to leave out what the person's role may
+not see before it calls this module."""
 from __future__ import annotations
 
 import re
@@ -47,22 +49,24 @@ def _look_day(on, last: date) -> date:
     raise LookAheadError("PRACTICE-DATE", "on")
 
 
-def _due(invoice: dict, customer: dict, plan: dict):
-    """The invoice's own due date. A month without one: the invoice date plus the customer's payment days, or else the plan's
-    usual ones. None when there is no payment term either, and then the invoice is never called late."""
-    if invoice.get("due_date"):
-        return date.fromisoformat(invoice["due_date"])
-    usual = (f.get("default") for e in plan["entities"] if e["id"] in ("customer", "sales_invoice") for f in e["fields"] if f["id"] == "payment_terms_days")
-    days = customer.get("payment_terms_days", next((d for d in usual if d is not None), None))
-    return None if days is None else date.fromisoformat(invoice["date"]) + timedelta(days=int(days))
+def _due_dates(plan: dict, month: dict) -> dict:
+    """Sales invoice -> its due date, as Reports reads it: the invoice's own, when the plan has the field. No other invoice is ever late."""
+    if not any(f["id"] == "due_date" for e in plan["entities"] if e["id"] == "sales_invoice" for f in e["fields"]):
+        return {}
+    return {d["id"]: date.fromisoformat(d["due_date"]) for d in month["documents"]["sales_invoice"] if d.get("due_date")}
 
 
-def made_of(made: dict, plan: dict, released, approved_digest: str) -> dict:
-    """`made`, the parts `practice` (from release, with the ids that were `approved`) and `records` worked out before, when they are of
-    exactly this plan with exactly these approvals. Raises PracticeError for any other."""
-    digests = {approved_digest, content_digest(plan), made["practice"]["planDigest"], made["records"]["planDigest"]}
-    if len(digests) != 1 or made["practice"]["approved"] != list(released):
-        raise PracticeError("PRACTICE-PLAN", "made: of another plan")
+def made_of(made: dict, plan: dict, month: dict, released, approved_digest: str) -> dict:
+    """`made`, the parts `practice` (from release, with the ids that were `approved`) and `records` worked out before, when both are of
+    exactly this plan and month with exactly these approvals. The records name no approvals, so what waits in them has to be what waits
+    in the other part. Raises PracticeError for any other."""
+    done, records = made["practice"], made["records"]
+    documents = {kind: [d["id"] for d in docs] for kind, docs in month["documents"].items()}
+    rows = {kind: [r["id"] for r in records["rows"].get(kind, [])] for kind in documents}
+    waiting = {r["id"] for kind in documents for r in records["rows"].get(kind, []) if "waiting" in r}
+    if (len({approved_digest, content_digest(plan), done["planDigest"], records["planDigest"]}) != 1 or done["approved"] != list(released)
+            or records["period"] != list(month["period"]) or rows != documents or waiting != {h["id"] for h in done["held"]}):
+        raise PracticeError("PRACTICE-PLAN", "made: of another plan, month or approvals")
     return made
 
 
@@ -72,16 +76,15 @@ def reminders(plan: dict, month: dict, released=(), on=None, *, approved_digest:
     day, as "YYYY-MM-DD" and at most AHEAD_DAYS later: the drafts of that day, if nobody paid until then. Without `on`, when nothing
     is late yet, `ahead` names such a day, if one has drafts. `made` are the same records worked out before (see `made_of`). Raises
     PracticeError."""
-    records = made_of(made, plan, released, approved_digest)["records"] if made else \
+    records = made_of(made, plan, month, released, approved_digest)["records"] if made else \
         company_records(plan, month, list(released), approved_digest=approved_digest)   # checks all four
     last = date.fromisoformat(records["period"][1])
     day = last if on is None else _look_day(on, last)
     customers = {c["id"]: c for c in month["customers"]}
-    invoices = {d["id"]: d for d in month["documents"]["sales_invoice"]}
+    dates = _due_dates(plan, month)
     rows = records["rows"].get("sales_invoice", [])
     entered = [r for r in rows if "waiting" not in r]
-    unpaid = [(due, r) for r in entered if Decimal(r["outstanding_amount"]["value"]) > 0
-              and (due := _due(invoices[r["id"]], customers[r["customer"]], plan)) is not None]
+    unpaid = [(dates[r["id"]], r) for r in entered if r["id"] in dates and Decimal(r["outstanding_amount"]["value"]) > 0]
     main = plan["company"].get("languages", {}).get("primary")
     unpaid.sort(key=lambda pair: (pair[0], pair[1]["id"]))
     drafts = []

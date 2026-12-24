@@ -9,7 +9,7 @@ import re
 import unicodedata
 from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 
-from .errors import ImportFailure
+from .errors import NAME_ROUTE_MESSAGES, ImportFailure
 from .upstream import MAX_PREVALIDATION_ROWS, check_report as _check_report, verify_upstream as _verify_upstream
 
 MASTER_FIELDS = {
@@ -388,6 +388,40 @@ def master_context(rows, row_clears, lookup):
     return changes, references, master_update_fields, tb_account_keys, detail_accounts
 
 
+def name_routes(rows):
+    """Eldon #941 Low 3: lines that name a master by a name that a master with a code in the same batch carries too.
+
+    Such a line goes to the master without a code (the name is its key; the other one is keyed by its code), and the
+    preview says so with list, row and field, never the name. Masters stored earlier are not compared here.
+    """
+    notes = []
+    for entity, links in OPENING_LINKS.items():
+        for field, target in links + ((("account", "Account"),) if entity in CONTROL_TYPES else ()):
+            code_field, name_field = (KEYS[target] + (None,))[:2]
+            if name_field is None:
+                continue
+            masters = rows.get(target, [])
+            coded = {_spelling(name_field, m[name_field]) for m in masters if m.get(code_field) and m.get(name_field)}
+            plain = {_spelling(name_field, m[name_field]) for m in masters if not m.get(code_field) and m.get(name_field)}
+            for idx, row in enumerate(rows.get(entity, []), 1):
+                value = row.get(field)
+                if isinstance(value, str) and _spelling(name_field, value) in coded & plain:
+                    notes.append({"list": entity, "rows": [idx], "field": field})
+    return notes
+
+
+def _route_notes(notes, offsets=None):
+    """The preview's notes, in both languages; in a claim in parts, rows are given per part."""
+    en, ar = NAME_ROUTE_MESSAGES
+    shown = []
+    for where in notes:
+        if offsets is not None:
+            where = _part_pointer(ImportFailure("IMP-REFERENCE", where=where), offsets).where
+        shown.append({"note": "by_name", "messages": {"en": en, "ar": ar}, "ar_review": "unreviewed_arabic",
+                      "where": where})
+    return shown
+
+
 def derived_rate(qty, amount, rate_precision, *, currency_precision):
     """Q-551: unit rate derived from the stated line value at the engine's rate precision.
 
@@ -656,7 +690,8 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                   "reconciliations": reconciliations, "plan_hash": digest,
                   "owner_confirmed_distinct": confirmed_ids,
                   "master_updates": len(master_update_fields),
-                  "master_update_fields": master_update_fields}
+                  "master_update_fields": master_update_fields,
+                  **({"notes": _route_notes(routes)} if (routes := name_routes(rows)) else {})}
 
 
 # Q-550 (a): one opening claim in several parts. A part is a batch with `part: {"number": n, "of": N}`.
@@ -797,4 +832,5 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=Non
                   "totals": {k: format(v, "f") for k, v in totals.items()},
                   "reconciliations": reconciliations, "plan_hash": digest,
                   "owner_confirmed_distinct": sorted(i for c in confirmed for i in c["groups"]),
-                  "master_updates": len(master_update_fields), "master_update_fields": master_update_fields}
+                  "master_updates": len(master_update_fields), "master_update_fields": master_update_fields,
+                  **({"notes": _route_notes(routes, offsets)} if (routes := name_routes(merged)) else {})}

@@ -118,6 +118,14 @@ def test_a_no_that_names_the_thing_is_read_as_before(qid, text):
     assert read(qid, text) is False
 
 
+@pytest.mark.parametrize("text", [
+    "no extra", "no extra VAT", "no extra tax", "no, not extra", "no separate VAT", "no separate tax", "no, not separate", "no, nothing extra", "no plus VAT",
+    "no, plus VAT", "no, extra VAT", "no, separate VAT", "no, VAT extra", "no, tax separate"])
+def test_a_no_beside_extra_or_separate_is_asked_again_at_both_questions_about_vat(text):
+    """"No extra VAT" means that the prices hold it, and "no, plus VAT" that they do not. Neither says that nobody is registered."""
+    assert [read(q, text) for q in ("q_prices_include_vat", "q_vat_registered")] == [None, None]
+
+
 @pytest.mark.parametrize("text", ["no, included", "no, inclusive", "no, with VAT", "no, it's included", "لا، شاملة", "لا، تشمل", "لا، مع الضريبة"])
 def test_prices_that_hold_the_vat_are_never_read_as_prices_without_it(text):
     assert read("q_prices_include_vat", text) is None

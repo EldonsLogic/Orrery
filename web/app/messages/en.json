@@ -2067,7 +2067,7 @@
     "assumed": "Assumed, please confirm",
     "held": "A person needs to add this. The plan does not show it yet.",
     "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
-    "needsVatCheck": "We do not know whether you are registered for VAT, so the plan keeps the tax invoice and the VAT report. Check this with your accountant.",
+    "needsVatCheck": "We do not know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",
     "needsNoVat": "We found no VAT among the taxes of your country today, so the plan has an invoice and no VAT report. No accountant has checked this yet.",
     "missing": "Not given yet",
     "inPlan": "In the plan now: <v>{value}</v>",
@@ -2258,6 +2258,7 @@
     },
     "gap": {
       "kind": {
+        "business": "A person has to look at what your kind of business needs",
         "compliance": "Tax or legal rule",
         "component": "Module",
         "entity": "Record",

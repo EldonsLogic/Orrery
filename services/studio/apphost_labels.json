@@ -31,7 +31,7 @@
     "removed": "I've removed those. Let's go one question at a time.",
     "nothing": "I didn't find a new fact in that message.",
     "left_out": "I left out something I couldn't match to your words.",
-    "not_shown": "I can't show that reply here, and I kept nothing from it that you haven't confirmed. Send me any message and I'll ask again.",
+    "not_shown": "I can't show that reply here, and I kept nothing from it that you haven't confirmed. Send me any message and we'll go on.",
     "hidden_number": "I left out a long number, in case it's a registration, tax or phone number. If it's an amount, write it like 75,000. If it's your registration or VAT number, send it on its own when I ask for it.",
     "outside": "That's outside what I can do here. I've noted it for a person to follow up.",
     "noted": "You also asked for this. A person will follow up:",
@@ -47,7 +47,7 @@
     "sector_manufacturing": "your factory",
     "sector_other": "I've noted what your business does in your own words: “{words}”. Our plan today is built for buying, storing and selling goods. I'll use those parts. I have no list of what else you need.",
     "sector_other_no_words": "I've noted that none of these is your business. Our plan today is built for buying, storing and selling goods. I'll use those parts. I have no list of what else you need.",
-    "vat_open": "I don't know whether you are registered for VAT, so the plan keeps the tax invoice and the VAT report. Check this with your accountant.",
+    "vat_open": "I don't know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",
     "no_vat": "We found no VAT among the taxes of your country today, so your plan has an invoice and no VAT report. No accountant has checked this yet."
   },
   "ar": {
@@ -82,7 +82,7 @@
     "removed": "حذفتها. لنتابع سؤالًا بعد سؤال.",
     "nothing": "لم أجد معلومة جديدة في هذه الرسالة.",
     "left_out": "تركت شيئًا لم أستطع مطابقته مع كلماتك.",
-    "not_shown": "لا أستطيع عرض ذلك الرد هنا، ولم أحتفظ منه بشيء لم تؤكده. أرسل لي أي رسالة وسأسألك من جديد.",
+    "not_shown": "لا أستطيع عرض ذلك الرد هنا، ولم أحتفظ منه بشيء لم تؤكده. أرسل لي أي رسالة وسنتابع.",
     "hidden_number": "تركت رقمًا طويلًا لأنه قد يكون رقم سجل أو رقمًا ضريبيًا أو رقم هاتف. إن كان مبلغًا فاكتبه هكذا: 75,000. وإن كان رقم السجل التجاري أو الرقم الضريبي فأرسله وحده عندما أسألك عنه.",
     "outside": "هذا خارج ما أستطيع فعله هنا. سجّلته ليتابعه أحد أعضاء الفريق.",
     "noted": "طلبت أيضًا ما يلي، وسيتابعه أحد أعضاء الفريق:",
@@ -98,7 +98,7 @@
     "sector_manufacturing": "مصنعك",
     "sector_other": "سجّلت ما تعمله شركتك بكلماتك: «{words}». خطتنا اليوم مُعدّة لشراء البضائع وتخزينها وبيعها. سأستخدم هذه الأجزاء، وليست لدي قائمة بما تحتاج إليه غير ذلك.",
     "sector_other_no_words": "سجّلت أن نشاط شركتك ليس بين هذه الخيارات. خطتنا اليوم مُعدّة لشراء البضائع وتخزينها وبيعها. سأستخدم هذه الأجزاء، وليست لدي قائمة بما تحتاج إليه غير ذلك.",
-    "vat_open": "لا أعرف هل شركتك مسجلة في ضريبة القيمة المضافة، لذلك تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة. تأكد من ذلك مع محاسبك.",
+    "vat_open": "لا أعرف هل شركتك مسجلة في ضريبة القيمة المضافة. تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة، لكن ليس فيها تسجيل ضريبي ولا فوترة إلكترونية. تأكد من ذلك مع محاسبك.",
     "no_vat": "لم نجد ضريبة القيمة المضافة بين ضرائب بلدك اليوم، لذلك في خطتك فاتورة وليس فيها تقرير لهذه الضريبة. ولم يراجع ذلك أي محاسب بعد."
   }
 }

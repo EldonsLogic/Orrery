@@ -17,23 +17,24 @@ from .server import ENGINE_NAME
 _MARK = "\ufdd0"  # not a character: no text has it
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
 # What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
-# registered.
+# registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
 _NO_NUMBER = re.compile(r"(?:no )?(?:none|nothing|no (?:vat )?number|not (?:yet|applicable)|n a"
                         r"|(?:we|i) (?:have (?:none|no (?:vat )?number)"
                         r"|(?:dont|do not) have (?:one|it|any|(?:a|the) (?:vat )?number)))(?: yet)?"
                         r"|(?:لا )?(?:(?:لا يوجد|ما في|مفيش|بدون)(?: (?:لدي|لدينا|عندي|عندنا))?"
                         r"|(?:ليس|ما|لا) (?:لدي|لدينا|عندي|عندنا))(?: رقم(?: ضريبي)?)?(?: بعد)?")
-_UNREGISTERED = re.compile(r"(?:no )?(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|were) )?(?:not|arent|isnt)"
-                           r" (?:vat )?registered(?: for vat)?(?: yet)?"
-                           r"|(?:لا )?(?:(?:نحن|احنا|شركتنا|الشركه) )?(?:غير|مش|مو|لسنا|ليست) (?:مسجلين|مسجلون|مسجله)"
-                           r"(?: في (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
+_UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|have|has) )?)"
+                           r"(?:(?:not|no longer|arent|isnt) (?:vat )?registered|de ?registered)(?: (?:for|from) vat)?(?: yet| any ?more)?"
+                           r"|(?:لا )?(?:(?:(?:نحن|احنا|شركتنا|الشركه) )?"
+                           r"(?:غير|مش|مو|لسنا|ليست|لم نعد|ما عدنا|لم تعد(?: الشركه| شركتنا)?) (?:مسجلين|مسجلون|مسجله)"
+                           r"|الغينا (?:التسجيل|تسجيلنا))(?: (?:في|من) (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
 
-_ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|regist|ضريب|[منت]سجي?ل|سجلنا")
+_ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|\bzatca\b|regist|ضريب|لقيمه المضافه|[منت]سجي?ل|سجلنا")
 
 
 def about_vat(text: str) -> bool:
-    """A statement that names VAT, tax or a registration."""
-    return not asks(text) and bool(_ABOUT_VAT.search(_norm(text)))
+    """A statement that names VAT, tax, ZATCA or a registration."""
+    return not asks(text) and bool(_ABOUT_VAT.search(_plain_words(text)))
 
 
 def _plain_words(text: str) -> str:

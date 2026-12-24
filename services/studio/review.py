@@ -55,9 +55,9 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
-def owner_view(blueprint: dict, principal) -> dict:
+def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", needs(blueprint))
+    gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", needs(blueprint, known))
     quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

@@ -2,13 +2,17 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. Nothing is put online before all three.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before all three.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
 the event ends. Today the interview, the plan and the approval run only on a founder's machine: Q-896 (the page holds a
 token), ADR-0133 (test-only sign-in parts) and ADR-0139 (AI use) each allow local use only. The gateway sign-in that a
 customer-facing host needs does not exist yet.
+
+ADR-0133 and ADR-0139 are themselves only Proposed. This record also touches ADR-0007 (one account per person: here judges
+share one passcode and have no account), ADR-0016 (the engine is invisible: this holds here too) and ADR-0018 item 5 (only
+made-up data on a host abroad: a judge may type something real, item 11).
 
 ## Decision
 A second, separate host, `services/studio/online.py`. The local host (`apphost.py`) keeps its loopback lock.
@@ -17,12 +21,15 @@ The first pull request of this work (#943) brings only the storage with its limi
 requests of WEB-062.
 
 1. **Purpose and data.** One made-up-data demo behind one shared login. No customer, no pilot, no real data. The screen says
-   so, says that an AI service reads the messages, and says when answers are deleted. It is switched off when the event ends.
+   so, says that an AI service reads the messages, and says when answers are deleted. It ends on a set day (item 3).
 2. **Spaces.** Each browser that signs in gets its own space with its own tenant id, interview, plan, approval and AI limit.
    A space is one runtime object; nothing is looked up across spaces.
 3. **Sign-in (exception to Q-896).** A long shared passcode opens a space. The browser holds a random `__Host-` cookie:
    HttpOnly, Secure, SameSite=Strict. The database holds only its digest, tied to the passcode: a new passcode ends every session. The page never holds a token. Every POST needs our own
    Origin. The screens and the service share one origin, so there is no cross-origin access.
+   **End day.** The host's settings name it, and without one the service does not start. From that day on (UTC, the server's
+   clock) it takes no sign-in and makes no AI call. "Sign out" and the 30 days go on deleting. A founder sets the day when the
+   host is deployed. Not built yet: it comes with the service.
 4. **Approval (extends ADR-0133 beyond loopback, for this host only).** The real identity and MFA services still demand a
    fresh code for each decision, accept each code once and lock after repeated wrong codes. The code is shown to the signed-in
    judge in a box marked "Test phone", with the words "In real use, this code is only on the owner's phone". It shows how
@@ -31,15 +38,19 @@ requests of WEB-062.
    company (item 7) has a short prompt of its own.
    A stored ledger reserves the worst-case cost of each call before it is sent: 0.25 US dollars per space, 1 for all spaces
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
+   The ledger takes only whole amounts, a space it knows and a reservation that is still open. A cost above its reservation
+   counts in full. A full disk or any other database error means that the call is not sent.
    For a hosted use, ADR-0139 (it comes to main with pull request #898) asks for our gateway service, a data processing
    agreement, approved region routes and a security review. This host runs without the first three, for made-up data only.
    The AI provider keeps what it receives for a time: it says up to 30 days, with exceptions, such as up to 2 years when its
    safety systems flag it (ADR-0139 has the source). "Start again" and "Sign out" delete nothing there.
-6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the visitor's
+6. **Storage.** One SQLite file on the host's encrypted disk, which only the service's own user can read. One process holds it
+   while it runs; a second one cannot open it, so it does not start. It holds the interview answers with the owner's words, the visitor's
    conversation, the draft's creation time, counts and AI cost. Disk encryption and backups are host settings, UNVERIFIED
    until the host is set up. The conversation is both sides of the chat. `GET /v1/demo/conversation` serves it back to the
    space's own cookie, so it shows again after a page change or a reload. It holds the latest 100 messages, at most 40,000
-   characters in all; older ones are dropped, and a message that names the engine is left out. Stored answers are untrusted
+   characters in all; older ones are dropped, and a message that names the engine is left out. The store itself refuses an
+   interview with its conversation, or a practice company, of more than 400,000 characters, and keeps the earlier one. Stored answers are untrusted
    and pass the interview's own validation when read. The common shapes of phone numbers, e-mails and IBANs, and most numbers of 8 digits or more, are
    masked before storing, in the conversation, in the owner's quoted words and in typed answers such as the company name.
    Names and short local phone numbers are not masked. Company registration and VAT numbers stay in their answers, because
@@ -62,8 +73,8 @@ requests of WEB-062.
    takes only those its own month holds for a person, a payment only with or after its invoice, and works out every page again from the month and this one list, so no
    two pages can disagree. A newly approved plan starts with an empty list. All of it lives in the space's own row, so "Start
    again", "Sign out" and the 30 days delete it with everything else.
-   "Sign out" also ends the session: no cookie opens that space again. Its row stays without content until the 30 days are
-   over, because its AI cost still counts for its address.
+   "Sign out" also ends the session: no cookie opens that space again, and nothing is saved in it any more. Its row stays
+   without content until the 30 days are over, because its AI cost still counts for its address.
 7. **Screens.** Every product screen is served, except the product's own sign-in and password pages, which the passcode page
    replaces. The screens stand in four groups, and each page of the last three says whose data it shows. The menu shows every page
    of the four groups, on each of them.
@@ -113,7 +124,23 @@ requests of WEB-062.
    or passcode. When a daily or total limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.
 10. **Where.** One small container in Frankfurt, deployed by hand from reviewed code on `main`. Made-up data may be hosted
-    abroad (ADR-0018 item 5). The AI key and the passcode live only in the host's secret store.
+    abroad (ADR-0018 item 5); for what judges type, see item 11. The AI key and the passcode live only in the host's secret store.
+11. **People's data.** Judges type their own words. The page asks for made-up details, but a judge can still type a real
+    name, company or number, and that can be personal data.
+    - *Hidden or not:* the common shapes of phone numbers, e-mails and IBANs, and most long numbers, are hidden before storing
+      and before the AI (items 6 and 7, ADR-0139). Names, places and short numbers are not, nor, in our storage, the
+      registration and VAT numbers given as answers.
+    - *Where it goes, and for how long:* to our host in Frankfurt, until 30 days after the last visit, and 7 more days in
+      backups; and to an AI provider abroad, for up to 30 days, in some cases up to 2 years (item 5). "Start again" and
+      "Sign out" delete it on our host at once, not in the backups and not at the provider.
+    - *Notice:* it comes before the passcode on the sign-in page, so before the first word. It says in Arabic and English what
+      is kept, where and for how long, how to delete it, what the AI provider may keep, and whom to write to: hello@seshna.com.
+    - *Ground (proposed; a founder must decide it before the host goes online):* the judge reads the notice and chooses to go on.
+    - *Law:* which law applies, and whether this ground and the copy at the provider are allowed under it, is UNVERIFIED; no
+      counsel has answered. What the repo has: [the PDPL of Saudi Arabia and of the UAE](../compliance/data-protection-and-residency.md),
+      [Egypt's Law 151 of 2020 and Qatar's Law 13 of 2016](../compliance/data-protection-egypt-qatar.md),
+      [Saudi rules on AI calls abroad](../compliance/cmp-019-saudi-ai-and-hosting-rules.md), and questions 8 and 10 and the
+      privacy notice in the [legal checklist](../legal/checklist.md).
 
 ## Alternatives rejected
 - Wait for the gateway sign-in: it will not exist before the deadline.
@@ -129,8 +156,8 @@ requests of WEB-062.
   header is checked, because the limits per visitor count by that address. The service refuses to start on a public address
   without that setting, and refuses every sign-in, with a message to a founder, when the header holds no usable visitor address.
   The last entry of the header counts: it is the one the host's own proxy added. IPv6 visitors count per /48 network.
-- When the event ends, one founder (proposed: Eldon) deletes the host, its disk and its backups, the AI key and the
-  passcode; nothing switches off by itself.
+- On the end day sign-in and the AI stop by themselves (item 3). Then one founder (proposed: Eldon) deletes the host, its disk
+  and its backups, the AI key and the passcode.
 
 ## Supersedes
 none

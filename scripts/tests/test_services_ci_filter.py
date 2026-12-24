@@ -81,6 +81,13 @@ class ServiceFilterTests(unittest.TestCase):
         for path, consumers in (
             ('services/blueprint/events/evstream.py', ('gateway', 'operate', 'engine', 'discovery', 'studio', 'evals')),
             ('services/datasets/generator.py', ('studio',)),
+            ('web/app/messages/ar.json', ('studio',)),
+            ('web/app/vercel.json', ('studio',)),
+            ('web/app/src/samples/documents.json', ('studio',)),
+            ('web/app/src/practice-tools/answers.fixture.json', ('studio',)),
+            ('apps/engine/change_engine/change_engine/print_formats/invoice.py', ('studio', 'engine')),
+            ('connectors/messaging/send.py', ('studio',)),
+            ('services/control-plane/flags.py', ('studio', 'control_plane')),
             ('services/control-plane/identity.py', ('operate',)),
             ('components/core/trading_ar/pack.py', ('studio', 'engine')),
         ):

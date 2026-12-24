@@ -1137,9 +1137,9 @@ def test_nothing_in_the_service_opens_the_database_file_a_second_time(make, tmp_
     assert b.call("GET", "/v1/discovery/draft").status == b.approve().status == 200
     made = b.call("GET", "/v1/demo/practice").json
     assert b.call("POST", "/v1/demo/practice/release", {"ids": [made["held"][0]["id"]], "planDigest": made["planDigest"]}).status == 200
-    for path in ("/healthz", "/demo/", "/v1/demo/session", "/v1/demo/records", "/v1/demo/figures", "/v1/demo/reminders"):
+    for path in ("/healthz", "/demo/", "/v1/demo/session", "/v1/demo/records", "/v1/demo/figures", "/v1/demo/reminders", "/v1/demo/tools", "/v1/demo/accountant"):
         assert b.call("GET", path).status == 200, path
-    for path, body in (("/v1/demo/ask", {"text": "who owes us money", "lang": "en"}), ("/v1/discovery/try", {"kind": "sales_order", "amount": "80,000"}),
+    for path, body in (("/v1/demo/ask", {"text": "who owes us money", "lang": "en"}), ("/v1/demo/search", {"role": "owner", "text": "trading"}), ("/v1/discovery/try", {"kind": "sales_order", "amount": "80,000"}),
                        ("/v1/demo/restart", {}), ("/v1/demo/sign-out", {})):
         assert b.call("POST", path, body).status == 200, path
     app._purged = 0

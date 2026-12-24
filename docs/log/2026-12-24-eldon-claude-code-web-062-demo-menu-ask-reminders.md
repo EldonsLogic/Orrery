@@ -65,6 +65,10 @@ The online demo now has every page in one menu, questions and payment reminders 
   (`test_online_plan_pages.py`). A searched word is in no log and in no table.
 - The tests of #955 know three rules of this branch: questions are not counted once the rest may be skipped, the price is one planned sum, and the country's currency
   is filled in. The example story in the chat names the kind of business, so the plan page does not say that nobody told us.
+- `.github/workflows/tests.yml`: a change of the web texts, the page headers, the example files, the print formats, the connectors or the control plane runs the
+  service's tests too, because they compare those files.
+- Rules broken on purpose and red: a late write after Start again (company, AI answer), the pace of the plan pages, extra keys and a large body of a search, a
+  plan other than the approved one, the list of what is missing worked out each time.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

@@ -314,7 +314,7 @@ class PinRegistry:
     @staticmethod
     def _event(row, pin, from_version, follow_ups) -> dict:
         """The company's own record of its pin change, `country_pack.pin_changed` (ADR-0071 section 5, ADR-0093 section
-        8), written with the pin or not at all. It carries the change's one audit id and never a staff id, a reason or
+        9), written with the pin or not at all. It carries the change's one audit id and never a staff id, a reason or
         an approver. The store that sends it adds the company's `sequence`."""
         data = {"country": pin["countryCode"], "pack_id": pin["packId"], "from_version": from_version,
                 "to_version": pin["version"], "source": pin["source"], "change_kind": pin["changeKind"],
@@ -332,8 +332,8 @@ class PinRegistry:
 
     def _abort(self, audit_id, body):
         """The intent entry stays; a second entry records that nothing was written (a lost compare-and-set, a cancel,
-        or a check that no longer holds). Best effort: a failed abort write leaves an intent with no
-        outcome, which the store's state answers."""
+        or a check that no longer holds). Best effort: a failed abort write leaves an intent with no outcome, which
+        the store's state answers."""
         try:
             self.audit.write(audit_id.replace("audit:pin-", "audit:pin-abort-"),
                              {**body, "phase": "aborted", "at": self._now()})

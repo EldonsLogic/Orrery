@@ -53,6 +53,11 @@ def host(ai):
     srv.server_close()
 
 
+def asked(srv, qid, reply):
+    """The reply ends in this question. Once the rest may be skipped, the questions are not counted, so their words are the proof."""
+    return session(srv).current == qid and srv.deps.runtime.interviewer.catalog.get(qid).text["en"] in reply
+
+
 def session(srv):
     return next(iter(srv.deps.runtime._sessions.values()))[0]
 
@@ -139,7 +144,7 @@ def test_what_only_the_ai_read_is_marked_for_the_owner_to_check(host, ai):
                                                  ("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "actually no offers, and 3 branches")
     said = "(you said: “actually no offers, and 3 branches”)."
-    assert f"I read No now {said} Please check it." in reply and f"You told me 2 before, and 3 now {said}" in reply
+    assert f"I read No now {said} Please check it." in reply and f"you told me 2 before, and 3 now {said}" in reply
 
 
 def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_give_it(host, ai):
@@ -381,9 +386,10 @@ def test_with_the_ai_down_a_question_left_open_is_said(host):
         assert "Please try again" in say(host, "Arabic plus French")
     assert "so I left that question open" in say(host, "Arabic plus French") and session(host).current == "q_currency"
     at(host, "q_cr_number")
-    for line in ("Please try again", "Please try again", "6/34"):  # nothing was given, so nothing was left out
+    for again in (True, True, False):  # nothing was given, so nothing was left out
         reply = say(host, "I don't know")
-        assert line in reply and "left that question open" not in reply
+        assert ("Please try again" in reply) is again and "left that question open" not in reply
+    assert asked(host, "q_size_band", reply)
 
 
 def test_a_change_the_owner_takes_back_is_said_with_the_ai_down(host):
@@ -410,8 +416,8 @@ def at(host, qid, answers=()):
 
 
 @pytest.mark.parametrize("ai_on", [True, False])
-@pytest.mark.parametrize("said,asked_again,registered", [("I don't know", "30/34", True), ("No", "31/34", False)])
-def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai, said, asked_again, registered, ai_on):
+@pytest.mark.parametrize("said,again,registered", [("I don't know", "q_vat_registered", True), ("No", "q_vat_number", False)])
+def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai, said, again, registered, ai_on):
     at(host, "q_vat_registered")
     say(host, said)
     if ai_on:
@@ -420,7 +426,7 @@ def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai,
     assert "you said" in say(host, VAT)
     say(host, "yes")
     reply = say(host, "usual settings")
-    assert "You gave a VAT number" in reply and asked_again in reply and "Restart" not in reply
+    assert "You gave a VAT number" in reply and asked(host, again, reply) and "Restart" not in reply
     reply = say(host, "usual settings")
     assert draft(host)[1]["status"] == "draft", reply
     answers = session(host).answers
@@ -439,11 +445,11 @@ def test_no_vat_number_is_a_way_out_and_nothing_is_made_up(host, ai, registered,
     if registered == "No":  # a number after the "no": the number is asked again
         say(host, VAT)
         say(host, "yes")
-        assert "31/34" in say(host, "usual settings")
+        assert asked(host, "q_vat_number", say(host, "usual settings"))
     reply = say(host, no)
     assert "I've left that number empty" in reply and ai.calls == [] and "q_vat_number" not in s.answers
     if registered == "Yes" and "regist" in no + ("regist" if "مسجل" in no else ""):
-        assert "You told me Yes before, and I read No now" in reply
+        assert "you told me Yes before, and I read No now" in reply
         say(host, "yes")
         registered = "No"
     say(host, "usual settings")
@@ -461,10 +467,10 @@ def test_the_no_about_registration_can_be_changed_when_the_number_is_given_again
     for text in ("No", VAT, "yes", "usual settings"):
         reply = say(host, text)
     for _ in range(2):
-        assert "You gave a VAT number" in reply and "31/34" in reply
+        assert "You gave a VAT number" in reply and asked(host, "q_vat_number", reply)
         say(host, VAT)
         reply = say(host, "yes")
-        assert "You gave a VAT number" in reply and "30/34" in reply
+        assert "You gave a VAT number" in reply and asked(host, "q_vat_registered", reply)
         reply = say(host, "no")  # still not registered: the number is asked again
     say(host, VAT)
     say(host, "yes")
@@ -600,7 +606,7 @@ def test_a_hundred_people_are_asked_about_again(host, ai, ai_on):
     if ai_on:
         ai.on("100", [("q_size_band", {"q_size_band": "100+"}, "100")])
     reply = say(host, "100")
-    assert "6/34" in reply and "50-100" in reply and "q_size_band" not in s.answers
+    assert asked(host, "q_size_band", reply) and "50-100" in reply and "q_size_band" not in s.answers
     say(host, "50-100")
     a = s.answers["q_size_band"]
     assert (a["values"], a["status"]) == ({"q_size_band": "50-100"}, "confirmed")
@@ -644,7 +650,7 @@ def test_the_yes_can_be_taken_back_after_the_last_question(host, ai, ai_on):
         ai.on("we are not registered")
     assert "I took Yes for VAT registration" in say(host, "usual settings") and s.state == "complete"
     reply = say(host, "we are not registered")
-    assert "Saved: not registered for VAT." in reply and "You gave a VAT number" in reply and "31/34" in reply
+    assert "Saved: not registered for VAT." in reply and "You gave a VAT number" in reply and asked(host, "q_vat_number", reply)
     assert "Your Blueprint draft is ready" in say(host, "no") and draft(host)[1]["status"] == "draft"
     assert s.answers["q_vat_registered"]["values"] == {"vat_registered": False} and ai.calls == []
 

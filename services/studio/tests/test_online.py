@@ -478,7 +478,8 @@ def test_the_chat_offers_every_step_from_the_first_yes_to_the_decision(make):
 def test_questions_are_counted_until_the_usual_settings_are_offered(make):
     b = Browser(make()).sign_in()  # no AI: one question at a time
     b.say("hello")
-    assert re.search(r"\d+/\d+\. ", b.say("Al Noor Trading"))
+    assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading")  # a typed name counts once the owner says yes
+    assert re.search(r"\d+/\d+\. ", b.say("yes"))
 
 
 @pytest.mark.parametrize("language", ["en", "ar"])
@@ -545,7 +546,7 @@ def test_without_an_ai_the_interview_still_works(make):
     b = Browser(make()).sign_in()
     b.say("hello")
     assert "1/34" in b.say(STORY)
-    assert "2/34" in b.say("Al Noor Trading")
+    assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading") and "2/34" in b.say("yes")
 
 
 def test_message_limits(make):
@@ -1013,7 +1014,7 @@ def test_the_ai_connection_of_a_space_serves_this_hosts_made_up_companies_and_no
 
 
 @pytest.mark.parametrize("around,kept", [
-    (["We are Al Noor, call 0501234567, ", " with 2 branches"], ["We are Al Noor, call [pd:phone], ", " with 2 branches"]),
+    (["We are Al Noor, call 0501234567, ", " with 2 branches"], ["We are Al Noor, call [pd:number], ", " with 2 branches"]),
     (["We are Al Noor, mail a", "@example.com please"], None)])
 def test_the_rest_of_the_owners_sentence_is_stored_with_phones_and_mails_hidden(around, kept):
     words = {"quote": "b" if kept is None else "in Dubai", "around": list(around)}

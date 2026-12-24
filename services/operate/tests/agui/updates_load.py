@@ -128,6 +128,7 @@ async def watch(world: World, tenant: str, person: str, polls: int, opened: list
 
 async def _run(world: World, polls: int, people: int, every: float) -> dict:
     opened, threads, number, calls, began = [], 0, 0, Counter(), time.monotonic()
+    others = threading.active_count()  # of the cells before this one: their idle threads stay until the process ends
     tasks = [asyncio.create_task(watch(world, t, f"u{i}", polls, opened)) for t in TENANTS for i in range(people)]
     try:
         while len(opened) < len(tasks) and not any(t.done() for t in tasks):
@@ -139,7 +140,7 @@ async def _run(world: World, polls: int, people: int, every: float) -> dict:
                 number += 1
                 for tenant in TENANTS:
                     world.happen(tenant, number)
-            threads = max(threads, threading.active_count())
+            threads = max(threads, threading.active_count() - others)
             await asyncio.sleep(every)
         streams = [t.result() for t in tasks]
     finally:

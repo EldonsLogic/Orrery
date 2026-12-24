@@ -186,3 +186,10 @@ def test_the_default_limits_together_stay_under_the_silence_the_web_client_accep
     and the last item of it (identity and record check, twice, and the audit of a refusal)."""
     cfg = cfg_for(FakeFeed())
     assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 7 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
+
+
+def test_the_streams_of_one_tenant_cannot_hold_every_thread_the_streams_share(hang):
+    cfg = cfg_for(FakeFeed())
+    for _ in range(cfg.max_streams_per_tenant):
+        cfg.executor().submit(hang)
+    assert cfg.executor().submit(lambda: "served").result(timeout=5) == "served"

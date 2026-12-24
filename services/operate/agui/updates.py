@@ -54,7 +54,8 @@ class UpdatesConfig:
     deadline_seconds: float = 300.0
     batch: int = 50
     max_events: int = 500
-    step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    step_workers: int = 16  # threads that run the steps of async streams; separate from the pool the chat stream uses.
+    # More than `max_streams_per_tenant`: the streams of a tenant whose service hangs must not hold them all
     call_seconds: float = 2.0  # the longest wait for one answer of the verifier, the authorizer or the audit store
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay

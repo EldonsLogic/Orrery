@@ -87,9 +87,9 @@ def _reading(tools: list, entity: str) -> dict | None:
     """The one definition that says who may read `entity`; none, or two, and nobody may."""
     found = [t for t in tools if isinstance(t, dict) and t.get("name") == f"{entity}.get"]
     tool = found[0] if len(found) == 1 else None
-    if tool is None or tool.get("entity") != entity or tool.get("kind") != "read" or not isinstance(tool.get("requires"), dict):
+    if tool is None or tool.get("entity") != entity or tool.get("kind") != "read":
         return None
-    return tool
+    return tool if isinstance(tool.get("requires"), dict) else None
 
 
 def _readers(tool: dict | None) -> dict:

@@ -16,8 +16,8 @@ export function RunList({ access, rows }: { access: PayrollAccess; rows: readonl
   if (!access.view) return <Blocked title={t('runs.title')} message="denied" />;
   const columns: Array<TableColumn<Run>> = [
     { key: 'period', header: t('fields.period'), rowHeader: true, render: (r) => <Link href={runHref(r.id)} className={styles.link}>{period(r.period)}</Link> },
-    { key: 'market', header: t('fields.market'), render: (r) => t(`market.${r.market}`) },
     { key: 'status', header: t('fields.status'), render: (r) => <Status status={r.status} /> },
+    { key: 'market', header: t('fields.market'), render: (r) => t(`market.${r.market}`) },
     { key: 'headcount', header: t('fields.people'), numeric: true, render: (r) => <Amount value={String(r.headcount)} /> },
   ];
   if (access.salaries) columns.push({ key: 'net', header: t('fields.net'), numeric: true, render: (r) => (r.totals ? <Money value={r.totals.net} currency={r.currency} /> : null) });
@@ -100,7 +100,8 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
       <Fragment key="approve">
         <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
         <div className={styles.actions}>
-          <Button onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
+          {/* The question takes a click of its own: the second click of a double-click on "Approve run" can land here. */}
+          <Button onClick={(e) => { if (e.detail < 2) onStatus('approved'); }}>{t('approval.confirmApprove')}</Button>
           <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
       </Fragment>
@@ -108,7 +109,7 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'return')
     body = (
       <Fragment key="return">
-        <TextField autoFocus label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <TextField autoFocus required requiredMark={t('approval.required')} label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
           <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
           <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
@@ -191,7 +192,7 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
         columns={columns}
         rows={run.lines}
         rowKey={(l) => l.employeeId}
-        empty={t('runs.empty')}
+        empty={t('runs.noPeople')}
       />
       <Decision run={run} access={access} status={shown} onStatus={setStatus} />
     </Frame>

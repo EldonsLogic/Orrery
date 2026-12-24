@@ -41,7 +41,8 @@
       "payDate": "Pay date {date}",
       "lines": "People in this run",
       "linesIn": "People in this run, amounts in {currency}",
-      "empty": "No payroll runs yet."
+      "empty": "No payroll runs yet.",
+      "noPeople": "No people in this run."
     },
     "issues": {
       "title": "Check before approving",
@@ -64,6 +65,7 @@
       "cancel": "Cancel",
       "sendBack": "Send back",
       "reason": "What needs to change?",
+      "required": "(required)",
       "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
@@ -110,7 +112,7 @@
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
       "preview": "Preview, amounts in {currency}",
-      "notConnected": "Downloading is not available on sample data.",
+      "notConnected": "The file is not made yet.",
       "fields": {
         "qid": "QID",
         "account": "Bank account",

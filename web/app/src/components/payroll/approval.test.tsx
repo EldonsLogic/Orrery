@@ -50,6 +50,26 @@ describe.each(['en', 'ar'] as const)('payroll decision (%s)', (l) => {
     expect(document.querySelectorAll('button')).toHaveLength(0);
   });
 
+  it('a double-click that lands on the confirming button approves nothing', async () => {
+    await mount(l);
+    await press(m.approve);
+    const click = (detail: number) => act(async () => { button(m.confirmApprove).dispatchEvent(new MouseEvent('click', { bubbles: true, detail })); });
+    await click(2);
+    await click(3);
+    expect(text()).not.toContain(m.approvedNow);
+    expect(text()).toContain(status.awaiting_approval);
+    // control: a click of its own approves
+    await click(1);
+    expect(text()).toContain(m.approvedNow);
+  });
+
+  it('says in words that the reason is required', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    expect(document.querySelector('label')!.textContent).toBe(`${m.reason} ${m.required}`);
+    expect(document.querySelector('input')!.required).toBe(true);
+  });
+
   it('cancel approves nothing and returns focus to Approve', async () => {
     await mount(l);
     await press(m.approve);

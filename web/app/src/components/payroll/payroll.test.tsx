@@ -208,6 +208,42 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     expect(out).toContain(`<h2 id="${id}"`);
     expect(out.slice(out.indexOf(`<h2 id="${id}"`)).split('</h2>')[0]).toContain(t.payslip.documentTitle.split(' {')[0]);
   });
+  const exportPages = [
+    ['qatarWps', QatarWps, 1],
+    ['egyptForms', EgyptForms, 2],
+    ['saudiMudad', SaudiMudad, 1],
+    ['uaeWps', UaeWps, 1],
+  ] as const;
+  it.each(exportPages)('%s marks itself as sample data under the title and says why there is no file', (_, View, downloads) => {
+    const out = render(locale, <View access={owner} rows={runs} />);
+    expect(out.indexOf(t.sampleNotice)).toBeGreaterThan(out.indexOf('</h1>'));
+    expect(out.indexOf(t.sampleNotice)).toBeLessThan(out.indexOf('<table'));
+    expect(out.split(t.exports.notConnected)).toHaveLength(downloads + 1);
+    expect(t.exports.notConnected).not.toContain(locale === 'ar' ? 'التجريبية' : 'sample data');
+  });
+  it('shows the layout notice on the Qatar and Egypt pages', () => {
+    expect(render(locale, <QatarWps access={owner} rows={runs} />)).toContain(t.exports.qatarWps.layout);
+    expect(render(locale, <EgyptForms access={owner} rows={runs} />)).toContain(t.exports.egyptForms.layout);
+  });
+  it.each(exportPages)('%s says a run without people has none, not that there are no runs', (_, View) => {
+    const none = runs.map((r) => ({ ...r, lines: [] }));
+    const out = render(locale, <View access={owner} rows={none} />);
+    expect(out).toContain(t.runs.noPeople);
+    expect(out).not.toContain(t.runs.empty);
+  });
+  it('says the same on the run page', () => {
+    const out = render(locale, <RunRecord access={owner} id="qa-2026-12" rows={runs.map((r) => ({ ...r, lines: [] }))} />);
+    expect(out).toContain(t.runs.noPeople);
+    expect(out).not.toContain(t.runs.empty);
+  });
+  it('puts the status right after the month in the run list', () => {
+    const out = render(locale, <RunList access={owner} rows={runs} />);
+    const heads = [...out.matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
+    expect(heads.slice(0, 2)).toEqual([t.fields.period, t.fields.status]);
+  });
+  it('draws the sample Saudi IDs at ten characters', () => {
+    for (const e of employees.filter((x) => x.code.startsWith('SA-'))) expect(e.nationalIdMasked).toMatch(/^•{6}\d{4}$/);
+  });
   it('asks for an approved run before any export', () => {
     expect(render(locale, <QatarWps access={owner} rows={[]} />)).toContain(t.exports.noRun);
     expect(render(locale, <EgyptForms access={owner} rows={[]} />)).toContain(t.exports.noRun);

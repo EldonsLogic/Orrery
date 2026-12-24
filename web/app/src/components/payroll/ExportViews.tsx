@@ -48,6 +48,7 @@ function Source({ run, newer }: { run: Run; newer?: Run }) {
   const { t, period } = useText();
   return (
     <>
+      <p className={styles.muted}>{t('sampleNotice')}</p>
       <p className={styles.muted}>
         {t('exports.source', { period: period(run.period) })} <Link href={runHref(run.id)} className={styles.link}><Code>{run.code}</Code></Link>
       </p>
@@ -95,7 +96,7 @@ export function QatarWps({ access, rows }: { access: PayrollAccess; rows: readon
             ]}
             rows={run.lines}
             rowKey={(l) => l.employeeId}
-            empty={t('runs.empty')}
+            empty={t('runs.noPeople')}
           />
           <Download label={t('exports.qatarWps.download')} />
         </>
@@ -136,7 +137,7 @@ export function EgyptForms({ access, rows }: { access: PayrollAccess; rows: read
               ]}
               rows={run.lines}
               rowKey={(l) => l.employeeId}
-              empty={t('runs.empty')}
+              empty={t('runs.noPeople')}
             />
             <Download label={t('exports.egyptForms.downloadInsurance')} />
           </section>
@@ -152,7 +153,7 @@ export function EgyptForms({ access, rows }: { access: PayrollAccess; rows: read
               ]}
               rows={run.lines}
               rowKey={(l) => l.employeeId}
-              empty={t('runs.empty')}
+              empty={t('runs.noPeople')}
             />
             <Download label={t('exports.egyptForms.downloadTax')} />
           </section>
@@ -185,7 +186,7 @@ function WageFile({ access, rows, market, id }: { access: PayrollAccess; rows: r
             columns={[person, { key: 'net', header: t('fields.net'), numeric: true, render: (l: Line) => (l.pay ? <Amount value={l.pay.net} /> : null) }]}
             rows={run.lines}
             rowKey={(l) => l.employeeId}
-            empty={t('runs.empty')}
+            empty={t('runs.noPeople')}
           />
           <Download label={t(`exports.${id}.download`)} />
         </>

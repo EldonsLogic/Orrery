@@ -71,8 +71,8 @@ export const employees: readonly Employee[] = [
   { id: 'e3', code: 'QA-003', name: { en: 'Ravi Menon', ar: 'رافي مينون' }, job: { en: 'Warehouse supervisor', ar: 'مشرف المستودع' }, nationalIdMasked: '•••••••1190', bankAccountMasked: '••••5526' },
   { id: 'e4', code: 'EG-001', name: { en: 'Nour El Sayed', ar: 'نور السيد' }, job: { en: 'Accountant', ar: 'محاسبة' }, nationalIdMasked: '••••••••••6014', bankAccountMasked: '••••2290', insuranceNumberMasked: '••••••55' },
   { id: 'e5', code: 'EG-002', name: { en: 'Karim Fathy', ar: 'كريم فتحي' }, job: { en: 'Driver', ar: 'سائق' }, nationalIdMasked: '••••••••••9873', bankAccountMasked: '••••7741', insuranceNumberMasked: '••••••08' },
-  { id: 'e6', code: 'SA-001', name: { en: 'Huda Salem', ar: 'هدى سالم' }, job: { en: 'Branch manager', ar: 'مديرة الفرع' }, nationalIdMasked: '••••••••3382', bankAccountMasked: '••••6108' },
-  { id: 'e7', code: 'SA-002', name: { en: 'Faisal Omar', ar: 'فيصل عمر' }, job: { en: 'Storekeeper', ar: 'أمين مستودع' }, nationalIdMasked: '••••••••9046', bankAccountMasked: '••••4473' },
+  { id: 'e6', code: 'SA-001', name: { en: 'Huda Salem', ar: 'هدى سالم' }, job: { en: 'Branch manager', ar: 'مديرة الفرع' }, nationalIdMasked: '••••••3382', bankAccountMasked: '••••6108' },
+  { id: 'e7', code: 'SA-002', name: { en: 'Faisal Omar', ar: 'فيصل عمر' }, job: { en: 'Storekeeper', ar: 'أمين مستودع' }, nationalIdMasked: '••••••9046', bankAccountMasked: '••••4473' },
   { id: 'e8', code: 'AE-001', name: { en: 'Lina Kassem', ar: 'لينا قاسم' }, job: { en: 'Office coordinator', ar: 'منسقة المكتب' }, nationalIdMasked: '•••••••••••2715', bankAccountMasked: '••••9031' },
   { id: 'e9', code: 'AE-002', name: { en: 'Sameer Ali', ar: 'سمير علي' }, job: { en: 'Delivery coordinator', ar: 'منسق التوصيل' }, nationalIdMasked: '•••••••••••5590', bankAccountMasked: '••••1864' },
 ];

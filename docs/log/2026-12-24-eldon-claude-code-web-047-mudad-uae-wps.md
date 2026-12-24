@@ -29,3 +29,8 @@ Unknown.
 
 ## Next step
 Arabic copy still needs a native-speaker review (RULES 32). The layouts need the official Mudad and SIF documents before the payroll service writes a file (CMP-015, CMP-048).
+
+## Added after the first review (claude-opus-5-6: approve after fixes, RULES 42 pass)
+All points (1 Medium, 9 Low) closed in one push: status after month, separate click to approve, required reason, export page wording and sample notice, Arabic wording, tests. 105 tests pass (26 of them failed first).
+Row correction to "Next step" above: the Saudi wage file is CMP-016 and the UAE wage file is CMP-014 (CMP-015 carries Egypt and Qatar).
+The native-speaker read of the `payroll.*` Arabic is named in WEB-053. No open row holds connecting these screens to the payroll service.

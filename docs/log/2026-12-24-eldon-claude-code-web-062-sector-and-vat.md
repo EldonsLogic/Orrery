@@ -41,6 +41,7 @@ Every text in the tests against every question (64,575 pairs), before and after 
 - services/discovery: `questions.json` (`q_sector`), `sector_needs.json` (new), `interview/extract.py`, `interview/apply_answers.py`, `interview/free_text.py`, `gap_analysis/analyse.py`, READMEs, tests
 - services/studio: `sector.py` (new), `apphost.py`, `origins.py`, `review.py`, `decide.py`, `talk.py`, labels, README, tests
 - web/app: `components/origins/NotCovered.tsx` (new), `blueprint/notCovered.ts` (new), both live screens, messages in English and Arabic
+- evals/tests/test_e2e_rehearsal.py: the rehearsal answers the new question too
 - docs/decisions/ADR-0139 (Proposed): the number of questions
 
 ## Decisions

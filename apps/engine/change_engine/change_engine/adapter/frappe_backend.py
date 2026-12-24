@@ -274,10 +274,13 @@ def legacy_report_refusal(row: Any, legacy: dict[str, Any]) -> str | None:
     type): its undo could not be made. `protected_subject` when a person changed it (module, standard flag, report type,
     who may read it, columns, filters, sort, total row): a hand-made report is never changed or moved. The `json` is what
     `execute_report_deployment` (Step 6) writes for the payload `_deploy_report` sends; roles compare as a set (the engine
-    keeps child rows with their own names and order)."""
+    keeps child rows with their own names and order). On the way back after a later failure `legacy` is the definition the
+    fix wrote (fix round 2): the row is then compared on that definition's type."""
     if not isinstance(row, dict):
         return "unsupported_value_type"
-    doctype = entity_to_doctype(FrappeRuntimeBackend.NO_ENTITY_REPORT_TYPE)
+    # Fix round 2 (Eldon's change 2): the undo of the fix passes the definition the fix wrote (with its entity), so the way
+    # back compares the row with what the fix left, readers included, before it writes; a legacy definition has no entity.
+    doctype = entity_to_doctype(legacy.get("entity") or FrappeRuntimeBackend.NO_ENTITY_REPORT_TYPE)
     try:
         disabled = int(row.get("disabled") or 0)
     except (TypeError, ValueError):

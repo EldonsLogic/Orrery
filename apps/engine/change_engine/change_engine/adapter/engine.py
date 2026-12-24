@@ -2318,7 +2318,10 @@ class ChangeEngineAdapter:
                         # (`_legacy_report`). Columns and roles are rebuilt from that definition, as the old code built them.
                         on_engine = {**undo, "params": {"definition": {
                             **legacy, "entity": self.frappe_backend.NO_ENTITY_REPORT_TYPE}}}
-                    self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine)
+                    # Fix round 2 (Eldon's change 2): the engine row must still be what the fix wrote (readers too),
+                    # compared before the write and under the report engine's locks; a person's change since holds the run.
+                    self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine,
+                               legacy_report=entry["step"]["params"]["definition"] if legacy is not None else None)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

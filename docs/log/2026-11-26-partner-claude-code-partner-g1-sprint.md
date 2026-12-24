@@ -1788,3 +1788,15 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Advisor (one call, Opus 5.5): the next BPL-033 slice starts from the bench branch, after the rerun, not from #966.
 - 13:39Z: the partner answered all seven open cards (own message 13:38Z in the partner's own chat), verbatim "R. A / O: A / P: B / L: A / M: A / N: A / Q: A"; posted on #963, #954, #967, #970 and #976. Q-957 is now answered the same by both founders (option 1). Q-958 differs: the partner chose option 2, Eldon option 1 (13:09Z); it stays open, both founders as the interim, and the partner is told.
 - #975 and #976: fix round 1 of 2 by Opus 5.5 running.
+- BPL-027: the bench class ran again with slice 4 (#966) merged in: 16 of 16 on the real engine, 0 skipped, the update of our own existing report included (Opus 5.5). Opened as #977 on top of #966; round 1 by Sonnet 5.5 running. Eldon asked on #966 (13:48Z).
+- #970: fix-check and RULES 42 PASS by Sonnet 5.5, no Blocker or High, four Lows (posted 13:44Z); Eldon asked for the line-by-line at 70df86ed.
+- #955 (Eldon's): approved at 2707623c by Opus 5.5 (13:52Z), RULES 42 PASS, one new Low.
+- #971: fix round 1 of 2 by Opus 5.5 pushed at f8b88f19 (M3, alerts found by a replay, moves to slice C); fix-check by Sonnet 5.5 running.
+- Open cards for the partner: Q-958 (the founders differ) and the changed rules of the demo AI (ADR-0139, by #955).
+- Coordinator 252 retires at its context limit about 13:59Z; 253 carries on in this log.
+- #975 and #976: fix round 1 of 2 by Opus 5.5 is built (all findings of the round; the reading of the VAT by the accountant's account is a later slice); not pushed yet: one test that came in with main needs the signed copy of the rate file first. 253 commits, pushes and has it checked.
+- Coordinator 253 started 13:57Z (automatic start 120 of 125). Rows finished today: 3; active 8 of 8.
+- #975 (UAE VAT rate file): fix round 1 pushed at 1de8a76b; #976 follows, then both go to the fix-check (Sonnet 5.5).
+- #954 (Eldon's demo sample documents): delta check by Opus 5.5, APPROVED at 1195ce48 (14:03Z): the example band is now on the page and at the QR code or total; a tight cut from the title to the QR code still has none (told to the founders); one Low.
+- #977 (BPL-027 spine tests on the real engine): round 1 by Sonnet 5.5 PASS, five Low, posted 14:03Z; the Lows go into the next BPL-033 slice.
+- BPL-033 slice 5a (undo of a change to one of our own reports): builder started 13:57Z, Opus 5.5, on the head of #977.

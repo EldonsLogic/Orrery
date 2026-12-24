@@ -29,6 +29,9 @@ The Lows of both reads of #935 are closed, and asking for a staff change, approv
 - Low, closed: the list of what still uses the 300 s window names the pack `sign_off`, and the rollout `hold` as a kept choice.
 - Local, on a copy: the new tests were red on the code before this round; each of the 9 new guards taken out once turned a test red, as did the 22 of the first version.
 
+## Re-check (Claude Sonnet 5.6 at 15cf2ffe2: PASS, all three closed; 1 new Low)
+- Low, closed: ADR-0047 F2 now says that a staff role taken away between the last question and the write is not seen, and what closes that. Text only, no code changed.
+
 ## Tokens or cost
 Unknown.
 

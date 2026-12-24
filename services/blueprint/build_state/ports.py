@@ -18,9 +18,16 @@ Validator: `(content) -> list` of error codes; empty means valid (services/bluep
 Reviews: `verify(tenant_id, item_id, content, pinned_seq, pinned_head) -> dict`, a thin adapter over the PLT-013
 `ReviewQueue.verify_evidence` using the `evidence_reader` service principal (Q-490).
 Simulations: `load(tenant_id, simulation_id) -> dict`, the BPL-018 report from the host's own store.
-Engine: `apply(tenant_id, kind, idempotency_key, content_digest) -> "confirmed" | "failed" | "unknown"` and
+Engine: `apply(tenant_id, kind, idempotency_key, content_digest, artifact_hash) -> "confirmed" | "failed" | "unknown"` and
 `status(tenant_id, idempotency_key) -> same`, a thin adapter over the engine-adapter contract (idempotent by key);
-`kind` is "sandbox" or "live". The machine never names or reaches the engine itself.
+`kind` is "sandbox" or "live". The machine never names or reaches the engine itself. The adapter applies exactly the
+compiled artifact whose `integrity.contentHash` is `artifact_hash` (the one the tool set was checked with) or answers "failed".
+Tool sets (OPR-021): `publish(tenant_id, kind, content)` and `verify(tenant_id, kind, content, release) -> dict` with
+exactly the keys tenantId, blueprintId, kind (echoes), refusal (None, or "assistant_tools", "assistant_instructions",
+"tools", "stored"), items (the ids of the assistants meant) and release ({revision, blueprintHash, artifactHash, setDigest},
+None on a refusal); `services/operate/toolapi/publish.py` is that port. `publish` compiles the plan, makes its tools,
+validates with them and with the instruction catalogue, refuses on BP-AST-014 and BP-AST-015 as on every error (Q-157,
+Q-162), signs the set and stores it. `verify` reads the stored set back against the sealed release and validates again.
 Owner approvals: `verify(tenant_id, blueprint_id, content_digest, quote_digest, subject) -> dict` with exactly the keys tenantId,
 blueprintId, contentDigest, quoteDigest (echoes), approvedBy (`subject` when that owner's sealed approval covers this
 digest and quote, else None), blocked (a rejection, request for changes or hold), quoteCurrent (the quote is still the

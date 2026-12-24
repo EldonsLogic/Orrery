@@ -114,10 +114,11 @@ class Sims:
 
 class Engine:
     def __init__(self):
-        self.script, self.calls, self.statuses, self.status_script = [], [], {}, []
+        self.script, self.calls, self.statuses, self.status_script, self.artifacts = [], [], {}, [], []
 
-    def apply(self, t, kind, key, digest):
+    def apply(self, t, kind, key, digest, artifact_hash):
         self.calls.append((t, kind, key, digest))
+        self.artifacts.append(artifact_hash)
         r = self.script.pop(0) if self.script else "confirmed"
         if isinstance(r, BaseException):
             raise r
@@ -128,6 +129,34 @@ class Engine:
         if isinstance(r, BaseException):
             raise r
         return r
+
+
+def sha(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+class ToolSets:
+    """Mimics the `tool_sets` port (OPR-021): one release per kind and content; `patch` and `refusal` script an answer."""
+    def __init__(self):
+        self.calls, self.refusal, self.items, self.patch, self.raises, self.override = [], None, [], {}, False, None
+
+    def _answer(self, op, t, kind, plan):
+        self.calls.append((op, t, kind, plan["meta"]["id"]))
+        if self.raises:
+            raise RuntimeError("down")
+        if self.override is not None:
+            return self.override[0]
+        tag = f"{t}|{kind}|{json.dumps(plan, sort_keys=True)}"
+        release = {"revision": plan["meta"]["revision"], "blueprintHash": sha("b" + tag), "artifactHash": sha("a" + tag), "setDigest": sha("s" + tag)}
+        return {"tenantId": t, "blueprintId": plan["meta"]["id"], "kind": kind, "refusal": self.refusal, "items": list(self.items),
+                "release": None if self.refusal else release, **self.patch}
+
+    def publish(self, t, kind, plan):
+        return self._answer("publish", t, kind, plan)
+
+    def verify(self, t, kind, plan, release):
+        self.asked = release
+        return self._answer("verify", t, kind, plan)
 
 
 QD = hashlib.sha256(b"quote-1").hexdigest()
@@ -169,13 +198,13 @@ class Clock:
 class World:
     def __init__(self, roles=("owner",), keys=KEYS):
         self.idn, self.bps, self.rev, self.sims, self.engine, self.clock = Identity(), Blueprints(), Reviews(), Sims(), Engine(), Clock()
-        self.oa = OwnerApprovals()
+        self.oa, self.tools = OwnerApprovals(), ToolSets()
         self.ledger = SignOffLedger(keys, "k1")
         self.errors = []
         self.audit = []
         self.m = BuildStateMachine(identity=self.idn, blueprints=self.bps, validator=lambda c: list(self.errors), reviews=self.rev,
                                    simulations=self.sims, signoffs=self.ledger, engine=self.engine, clock=self.clock,
-                                   owner_approvals=self.oa, integrity_keys=keys, key_id="k1", required_signoff_roles=roles, audit=self.audit.append)
+                                   owner_approvals=self.oa, tool_sets=self.tools, integrity_keys=keys, key_id="k1", required_signoff_roles=roles, audit=self.audit.append)
         self.report = copy.deepcopy(h.run(blueprint_id=BP, blueprint_digest=content_digest(content()))[0])
         self.sims.put(self.report)
         self.sim_id = self.report["simulationId"]

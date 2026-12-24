@@ -14,6 +14,8 @@ ledger maths. What is a stand-in is listed in the QA-009 log, not hidden here.
 import copy
 import datetime as dt
 from decimal import Decimal
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -41,6 +43,8 @@ from quote import default_price_book, generate_quote  # noqa: E402
 from simulator import review, signoff  # noqa: E402
 from simulator.money import minor_to_str  # noqa: E402
 from toolapi.generate import generate_tool_api  # noqa: E402
+from toolapi.publish import Publisher  # noqa: E402
+from toolapi.releases import PlanRefused, Releases, ReleaseStore  # noqa: E402
 from validator.report import ValidationContext  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
@@ -124,10 +128,33 @@ class NoHolds:
         return False
 
 
+def compile_for(content, kind):
+    """One compile for both sides: the tool set is checked with exactly the artifact the engine port applies. A production
+    compile needs the certified registry and a verified mapping (synthetic); a sandbox takes the draft."""
+    if kind == "sandbox":
+        return cmp.compile_fixture(bp=content, reg=cmp.registry(cmp.manifests() + report_library()), mp=mapping_fixture(), environment="sandbox")
+    mapping = cmp.resolve_golden_item(mapping_fixture())   # production refuses the dated rigid-target exception (BPL-062)
+    mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
+    mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
+    return compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")
+
+
+class KeyService:
+    """Stand-in for the key service (ADR-0038): one key, made per run."""
+    def __init__(self):
+        self._key = os.urandom(32)
+
+    def sign(self, key_id, payload):
+        return hmac.new(self._key, key_id.encode() + payload, hashlib.sha256).digest()
+
+    def verify(self, key_id, payload, signature):
+        return hmac.compare_digest(self.sign(key_id, payload), signature)
+
+
 class EnginePort:
     """The machine's engine port over the compiler and the adapter fake: compile what the host holds (never what the
-    caller sends), apply to one fake site per kind, answer only confirmed or failed. A production compile needs the
-    certified registry and a verified mapping (synthetic, from the interview-template mapping fixture); a sandbox takes the draft."""
+    caller sends), apply to one fake site per kind, answer only confirmed or failed. It applies only the artifact that the
+    tool set was checked with (OPR-021)."""
     SITES = {"sandbox": ("t_rehearsal_sbx", "sandbox"), "live": ("t_rehearsal_live", "production")}
 
     def __init__(self, blueprints, bp_id):
@@ -137,19 +164,13 @@ class EnginePort:
         self.h = FakeHarness(adapter_fake.FakeAdapter(require_binding=True))
         self.calls, self.artifacts, self.sites = [], {}, set()
 
-    def apply(self, t, kind, key, digest):
+    def apply(self, t, kind, key, digest, artifact_hash):
         self.calls.append((kind, key, digest))
         content = self.blueprints.load(t, self.bp_id)
         if content_digest(content) != digest:
             return "failed"
-        if kind == "live":
-            mapping = cmp.resolve_golden_item(mapping_fixture())   # production refuses the dated rigid-target exception (BPL-062)
-            mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
-            mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
-            res = compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")
-        else:
-            res = cmp.compile_fixture(bp=content, reg=cmp.registry(cmp.manifests() + report_library()), mp=mapping_fixture(), environment="sandbox")
-        if not res.ok:
+        res = compile_for(content, kind)
+        if not res.ok or res.artifact["integrity"]["contentHash"] != artifact_hash:
             return "failed"
         site, klass = self.SITES[kind]
         if site not in self.sites:
@@ -193,7 +214,7 @@ class Rehearsal:
     """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
     `cover_reports` (default) adds the library report components and the synthetic platform stub so nothing blocks production; without it the
     template's reports, roles and approvals stay uncovered and go-live must be refused (BPL-071, DSC-020)."""
-    def __init__(self, monkeypatch, cover_reports=True, environment="production"):
+    def __init__(self, monkeypatch, store_path, cover_reports=True, environment="production"):
         self.environment = environment
         # Open questions Q-53 (canonical adapter id) and Q-77 (Studio drops the attachment field for the fake): the
         # fake names the engine "frappe" and lacks "attachment", the compiler output targets "change_engine".
@@ -216,8 +237,12 @@ class Rehearsal:
         self.rev, self.sims, self.engine = bs.Reviews(), bs.Sims(), EnginePort(self.bps, self.bp_id)
         self.rev.patch = {"subjectRef": self.bp_id}
         self.ledger = SignOffLedger(KEYS, "k1")
-        late = _Late()
-        self.m = BuildStateMachine(identity=Ident(), blueprints=self.bps, validator=RealValidator(), reviews=self.rev, simulations=self.sims,
+        late, keys = _Late(), KeyService()
+        ctx = ValidationContext(registry=cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]).as_validation_context_registry())
+        # A plain file store on a path of its own; the live pin comes from the machine's sealed log.
+        self.releases = Releases(ReleaseStore(store_path), keys, frozenset({"rehearsal"}), live_pin=lambda t: self.m.live_release(t))
+        self.publisher = Publisher(releases=self.releases, compiler=compile_for, context=lambda t: ctx, signer=keys, key_id="rehearsal")
+        self.m = BuildStateMachine(tool_sets=self.publisher, identity=Ident(), blueprints=self.bps, validator=RealValidator(), reviews=self.rev, simulations=self.sims,
                                    signoffs=self.ledger, engine=self.engine, clock=self.clock, owner_approvals=late, integrity_keys=KEYS,
                                    key_id="k1")
         self.oa = oa.OwnerApproval(identity=Ident(oa.Principal), blueprints=self.bps, quotes=Store(self.quote), gaps=Store(self.gap),
@@ -306,8 +331,13 @@ def refused(fn, *a, **k):
 
 
 @pytest.fixture
-def w(monkeypatch):
-    return Rehearsal(monkeypatch)
+def store_path(tmp_path):
+    return tmp_path / "releases.db"
+
+
+@pytest.fixture
+def w(monkeypatch, store_path):
+    return Rehearsal(monkeypatch, store_path)
 
 
 def test_every_template_report_is_covered_by_its_library_component(w):
@@ -371,9 +401,32 @@ def test_e2e_discovery_to_simulated_month_with_golden_sale_to_live(w):
     live = w.engine.artifacts["live"]
     assert live["blueprint"]["target"]["hash"] == sbx["blueprint"]["target"]["hash"]   # the content the owner approved
     assert [c[0] for c in w.engine.calls] == ["sandbox", "live"] and {c[2] for c in w.engine.calls} == {content_digest(w.bp)}
+    # the live tool set is the one that was checked, signed and sealed at go-live, made with the artifact that was applied
+    assert w.m.live_release(T)["artifactHash"] == live["integrity"]["contentHash"]
+    tools = {t["name"]: t for t in w.releases.live(T)["tools"]}
+    assert tools["sales_invoice.create"]["source"] == {"blueprint_revision": w.bp["meta"]["revision"], "component": next(
+        f"{c['id']}@{c['version']}" for c in live["components"] if c["id"] == "core.sales_invoice")}
     # 8 the golden-path sale posted only after its approval (before go-live)
     assert [port.docs[i]["kind"] for i in port.post_order] == ["sales_invoice"]
     assert w.m.verify_tenant(T) == [] and w.m.status(T, w.bp_id)["state"] == "live"
+
+
+def test_an_assistant_without_checked_instructions_stops_the_build(w):
+    """OPR-021 (Q-157): no instruction catalogue exists yet, so a plan with an assistant that needs one is not built."""
+    role = next(r for r in w.bps.v["roles"] if r.get("function") == "sales")
+    w.bps.v["assistants"] = [{"id": "sales_assistant", "department": "sales", "labels": {"ar": "مساعد المبيعات", "en": "Sales assistant"},
+                              "roles": [role["id"]], "instructionsKey": "assistants.sales.instructions", "tools": [{"tool": "customer.list"}],
+                              "limits": {"perCall": {"maxToolCalls": 8, "maxRows": 100}, "perDay": {"maxToolCalls": 200, "maxWrites": 40}},
+                              "memory": {"scope": "session"}, "provenance": {"source": "template", "ref": "x@0.1.0", "humanEdited": False}}]
+    assert RealValidator()(w.bps.v) == []   # the draft passes with warnings, so the owner can still approve it
+    w.m.create("author", **w.args())
+    w.decide()
+    w.team_review()
+    with pytest.raises(BuildStateError) as e:
+        w.m.build_sandbox("runner", **w.args())
+    assert (e.value.code, e.value.items) == ("BS-020", ("sales_assistant",)) and w.engine.calls == []
+    with pytest.raises(PlanRefused):
+        w.releases.live(T)
 
 
 def test_unapproved_blueprint_cannot_pass_any_later_gate_or_go_live(w):
@@ -421,7 +474,7 @@ def test_failed_sandbox_apply_stops_the_build_before_simulation(w, monkeypatch):
     w.m.create("author", **w.args())
     w.decide()
     w.team_review()
-    monkeypatch.setattr(w.engine, "apply", lambda t, kind, key, digest: "failed")
+    monkeypatch.setattr(w.engine, "apply", lambda t, kind, key, digest, artifact_hash: "failed")
     assert refused(w.m.build_sandbox, "runner", **w.args()) == "BS-015"
     assert w.m.status(T, w.bp_id)["state"] == "team_reviewed"
     w.simulate_month()
@@ -472,11 +525,11 @@ def test_a_stale_quote_cannot_be_approved(w):
     assert w.m.status(T, w.bp_id)["state"] == "draft"
 
 
-def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
+def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch, store_path):
     """BPL-071 (PR #505 review): without the report library and the platform stub the template's report components,
     reports, roles and approvals are uncovered. The owner may still approve the draft and the build reaches cutover and
     sign-off, but go-live is refused and nothing is applied live."""
-    w = Rehearsal(monkeypatch, cover_reports=False)
+    w = Rehearsal(monkeypatch, store_path, cover_reports=False)
     uncovered = [r for r in w.gap["requirements"] if r["status"] == "uncovered"]
     assert w.gap["summary"]["uncovered"] == len(uncovered) > 0   # partner review L5: the summary count agrees
     assert {r["kind"] for r in uncovered} == {"component", "report", "platform"}
@@ -494,10 +547,10 @@ def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
     assert w.m.status(T, w.bp_id)["state"] == "simulated"
 
 
-def test_a_gap_report_made_for_the_sandbox_never_goes_live(monkeypatch):
+def test_a_gap_report_made_for_the_sandbox_never_goes_live(monkeypatch, store_path):
     """PR #505 finding 4: go-live in machine.py is the single production-eligibility enforcement point. A quote that is
     not production eligible (here: the gap analysis ran against the sandbox) reaches cutover but go-live refuses."""
-    w = Rehearsal(monkeypatch, environment="sandbox")
+    w = Rehearsal(monkeypatch, store_path, environment="sandbox")
     assert w.quote["blocks_production"] is False and w.quote["production_eligible"] is False
     to_cutover(w)
     with pytest.raises(BuildStateError) as e:

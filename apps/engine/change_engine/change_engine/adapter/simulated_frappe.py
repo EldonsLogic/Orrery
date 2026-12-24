@@ -339,6 +339,10 @@ class SimulatedSiteDB:
         self.rows.setdefault(tbl, {})
         self.table_columns.setdefault(tbl, _std_columns())
 
+        if dt == "Report" and not doc.get("modified"):
+            # BPL-033 slice 4 fix round 1: the engine stamps `modified` (DATETIME(6)) on every save; here only a row that has
+            # none (a new report), so older tests that compare whole report rows stay equal. A test's hand save sets its own.
+            doc["modified"] = self.site_now()
         if dt == "Custom Field":
             prev = self.rows[tbl].get(name)
             doc["creation"] = prev.get("creation") if prev is not None else self.site_now()
@@ -433,7 +437,8 @@ class SimulatedFrappeDB:
     def _site(self) -> SimulatedSiteDB:
         return self._rt.current_site_db()
 
-    def table_exists(self, doctype: str) -> bool:
+    def table_exists(self, doctype: str, cached: bool = True) -> bool:
+        # `cached`: the engine reads past its table cache when False; one session here, no cache to skip
         tbl = doctype if doctype.startswith("tab") else f"tab{doctype}"
         return tbl in self._site.table_columns
 

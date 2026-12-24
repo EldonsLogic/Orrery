@@ -19,6 +19,7 @@ The pack publishing screen now has a real server side in our lane (the staff des
 
 ## Found by the checks
 - CI failed now and then: a token id that begins with `-` or `_` was refused as a `ref` (PP-001), about one session in 32. The desk now writes `jti:` plus the id. `rollback_pin` and the scheduler in `packupgrade/` have the same check and need the same form before CMP-054 connects them (ADR-0150, known limits).
+- Guard check on a copy: 43 guards of the desk, the step-up, the routes and the publisher were taken out one at a time. Seven had no test that noticed (some hidden by the token id failure), then three more; each now has one, and all 43 turn a test red. The 147 desk and publisher tests passed five times in a row.
 
 ## Decisions
 - ADR-0150 (Proposed). `packs.view` as its own permission is Eldon's decision of 2026-12-04.

@@ -1,0 +1,87 @@
+// QA-014: what is checked on one page. Every finding is a plain sentence that starts with its kind.
+import { install } from './in-page.mjs';
+
+const INSTALL = `window.qa014 = (${install.toString()})(); true`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Tab through the whole page: reach, visible focus, not hidden behind anything, no trap, order. */
+export async function keyboard(page, { skipLink }) {
+  const found = [];
+  await page.evaluate(INSTALL);
+  const { tabbable, positive } = await page.evaluate('qa014.remember()');
+  for (const who of positive) found.push(`order: positive tabindex on ${who}`);
+  let stops = 0;
+  let ended = false;
+  for (let i = 0; i < tabbable + 40; i += 1) {
+    await page.press('Tab');
+    const s = await page.evaluate('qa014.stop()');
+    if (s.end || s.again) {
+      ended = true;
+      break;
+    }
+    stops += 1;
+    if (s.hidden) found.push(`focus not visible: ${s.who} is off the screen or has no size`);
+    else if (s.obscured) found.push(`focus obscured: ${s.who} is behind something`);
+    if (s.noRing) found.push(`focus not visible: ${s.who} looks the same with and without focus`);
+    if (s.backwards) found.push(`order: Tab goes back up the page to ${s.who}`);
+  }
+  const { unreached, mouseOnly } = await page.evaluate('qa014.missed()');
+  if (!ended) found.push(`trap: Tab never leaves the page after ${stops} stops`);
+  for (const who of unreached) found.push(`reach: Tab never reaches ${who}`);
+  for (const who of mouseOnly) found.push(`reach: only the mouse can use ${who}`);
+  if (skipLink) found.push(...(await skip(page)));
+  return found;
+}
+
+/** The first Tab is the skip link, and using it moves focus into the main area. Call on a freshly loaded page. */
+async function skip(page) {
+  await page.evaluate('history.replaceState(null, "", location.pathname); document.activeElement?.blur(); document.querySelectorAll("[data-qa014-seen]").forEach((e) => e.removeAttribute("data-qa014-seen")); window.getSelection().removeAllRanges(); document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex"); scrollTo(0, 0)');
+  await page.press('Tab');
+  const first = await page.evaluate('({ main: document.activeElement?.getAttribute("href") === "#main" && document.querySelectorAll("#main").length === 1, who: qa014.describe(document.activeElement) })');
+  if (!first.main) return [`skip link: the first Tab stop is ${first.who}, not a link to the one #main`];
+  await page.press('Enter');
+  await sleep(50);
+  await page.press('Tab');
+  const inside = await page.evaluate('!document.activeElement || document.activeElement === document.body || Boolean(document.getElementById("main").contains(document.activeElement))');
+  return inside ? [] : ['skip link: after using it, the next Tab stop is outside the main area'];
+}
+
+/** Every opener works with Enter, closes with Escape and takes focus back. */
+export async function openers(page) {
+  const found = [];
+  await page.evaluate(INSTALL);
+  const list = await page.evaluate('qa014.openers()');
+  for (const [i, who] of list.entries()) {
+    const before = await page.evaluate(`qa014.opener(${i}, true)`);
+    if (before.gone || !before.focused) continue;
+    await page.press('Enter');
+    await sleep(120);
+    const open = await page.evaluate(`qa014.opener(${i}, false)`);
+    if (open.gone) continue;
+    if (open.expanded !== 'true' && !(open.dialog && !before.dialog)) {
+      found.push(`dialog: Enter does not open ${who}`);
+      continue;
+    }
+    await page.press('Tab');
+    await sleep(50);
+    await page.press('Escape');
+    await sleep(120);
+    const after = await page.evaluate(`qa014.opener(${i}, false)`);
+    if (after.expanded === 'true') found.push(`dialog: Escape does not close ${who}`);
+    else if (!after.focused) found.push(`dialog: closing ${who} leaves focus on ${after.now}`);
+  }
+  return found;
+}
+
+export async function reflow(page) {
+  await page.evaluate(INSTALL);
+  return (await page.evaluate('qa014.reflow()')).map((f) => `reflow: ${f}`);
+}
+
+/** axe in a real browser: the WCAG A and AA rules up to 2.2, with colour contrast and target size. */
+export async function axe(page, source) {
+  await page.evaluate(`${source}; true`);
+  const result = await page.evaluate(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } })
+    .then((r) => r.violations.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target.join(' ') + ((n.any[0]?.data?.contrastRatio) ? ' ' + n.any[0].data.contrastRatio + ':1' : '')) })))`);
+  return result.flatMap((v) => v.nodes.slice(0, 6).map((n) => `axe ${v.id}: ${n} (${v.help})`));
+}

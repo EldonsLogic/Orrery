@@ -1,0 +1,123 @@
+// QA-014: the functions that run inside the page. Injected as source (`install`), so they use nothing from Node.
+export function install() {
+  const SELECTOR = 'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex], [contenteditable="true"]';
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const describe = (el) => {
+    if (!el) return 'nothing';
+    const name = (el.getAttribute('aria-label') || el.innerText || el.labels?.[0]?.innerText || el.getAttribute('name') || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const cls = typeof el.className === 'string' && el.className ? `.${el.className.split(' ')[0].replace(/__[\w-]{5,}$/, '')}` : '';
+    return `${el.tagName.toLowerCase()}${el.id && !/^[«:_]/.test(el.id) ? `#${el.id}` : ''}${cls}${name ? ` "${name}"` : ''}`;
+  };
+  const tabbables = () =>
+    [...document.querySelectorAll(SELECTOR)].filter(
+      (el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && shown(el) &&
+        // one stop for each radio group: the checked one, else the first
+        (el.type !== 'radio' || el === (document.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`) ?? document.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]`))),
+    );
+  const look = (el) => {
+    if (!el) return '';
+    return ['', '::after', '::before'].map((pseudo) => {
+      const s = getComputedStyle(el, pseudo || null);
+      return [s.outlineStyle === 'none' ? '' : `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`, s.boxShadow, s.borderColor, s.borderWidth, s.backgroundColor, s.textDecorationLine, s.transform, s.opacity, s.clipPath].join('|');
+    }).join('#');
+  };
+  const looks = (el) => [el, el.parentElement, el.nextElementSibling, el.labels?.[0]].map(look);
+  const before = new Map();
+
+  return {
+    describe,
+    /** Call with nothing focused: remembers how every control looks, so that focus can be told apart. */
+    remember() {
+      document.activeElement?.blur();
+      before.clear();
+      for (const el of tabbables()) before.set(el, looks(el));
+      return { tabbable: before.size, positive: [...document.querySelectorAll('[tabindex]')].filter((el) => el.tabIndex > 0).map(describe) };
+    },
+    /** The focused element after one Tab. */
+    stop() {
+      const el = document.activeElement;
+      if (!el || el === document.body || el === document.documentElement) return { end: true };
+      const again = el.hasAttribute('data-qa014-seen');
+      el.setAttribute('data-qa014-seen', '');
+      const r = el.getBoundingClientRect();
+      const points = [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]];
+      const hit = points.some(([x, y]) => {
+        const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
+        return top && (el.contains(top) || top.contains(el) || [...(el.labels ?? [])].some((l) => l.contains(top)));
+      });
+      const known = before.get(el);
+      const prev = window.qa014prev;
+      window.qa014prev = el;
+      return {
+        again,
+        who: describe(el),
+        hidden: r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= document.documentElement.clientWidth || r.bottom <= 0 || r.top >= innerHeight,
+        obscured: !hit,
+        noRing: known ? looks(el).every((now, i) => now === known[i]) : false,
+        backwards: !again && prev?.isConnected ? Boolean(el.compareDocumentPosition(prev) & Node.DOCUMENT_POSITION_FOLLOWING) : false,
+      };
+    },
+    /** Controls Tab never reached, and things that act on a click but take no focus. */
+    missed() {
+      const unreached = tabbables().filter((el) => !el.hasAttribute('data-qa014-seen')).map(describe);
+      const mouseOnly = [...document.querySelectorAll('body *')].filter((el) => {
+        const props = el[Object.keys(el).find((k) => k.startsWith('__reactProps')) ?? ''];
+        if (!props?.onClick && !el.onclick) return false;
+        if (el.closest('a[href], button, label, summary, input, select, textarea, [tabindex]')) return false;
+        // a wrapper that only listens for its own controls, or a backdrop whose dialog has Escape, is not a control
+        return shown(el) && !el.querySelector(SELECTOR) && getComputedStyle(el).cursor === 'pointer';
+      }).map(describe);
+      return { unreached, mouseOnly };
+    },
+    /** Loss at this width: the page scrolls sideways, content is cut off, or something other than a table scrolls sideways. */
+    reflow() {
+      const width = document.documentElement.clientWidth;
+      const found = new Set();
+      const page = document.documentElement.scrollWidth - width;
+      for (const el of document.querySelectorAll('body *')) {
+        if (!shown(el) || el.closest('[aria-hidden="true"], [inert], svg, select')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 2 || r.height <= 2) continue; // visually hidden text
+        const s = getComputedStyle(el);
+        const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        const scrollsSideways = /auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1;
+        const table = el.matches('table, pre') || el.querySelector('table, pre') || el.closest('table, pre');
+        if (scrollsSideways && !table && !el.matches('input, textarea')) found.add(`scrolls sideways: ${describe(el)}`);
+        if (hasText && /hidden|clip/.test(s.overflowX + s.overflowY) && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 2)) found.add(`cut off: ${describe(el)}`);
+        if (!hasText && !el.matches('input, select, textarea, button, img')) continue;
+        for (let up = el.parentElement; ; up = up.parentElement) {
+          if (!up || up === document.body || up === document.documentElement) {
+            if (r.right > width + 1 || r.left < -1) {
+              if (page > 1 || s.position === 'fixed') found.add(`outside the screen: ${describe(el)}`);
+              else if (r.right > 1 && r.left < width - 1) found.add(`cut off at the screen edge: ${describe(el)}`);
+            }
+            break;
+          }
+          const ox = getComputedStyle(up).overflowX;
+          if (/auto|scroll/.test(ox)) break;
+          if (/hidden|clip/.test(ox)) {
+            const box = up.getBoundingClientRect();
+            // wholly outside: parked off screen (a carousel slide, a closed menu); partly outside: cut off
+            if (box.width > 2 && r.right > box.left && r.left < box.right && (r.right > box.right + 1 || r.left < box.left - 1)) found.add(`cut off by its box: ${describe(el)}`);
+            break;
+          }
+        }
+      }
+      if (page > 1) found.add(`the page scrolls sideways by ${page} px`);
+      return [...found];
+    },
+    /** Buttons that open something: each gets a number so the runner can drive them one by one. */
+    openers() {
+      return tabbables().filter((el) => el.hasAttribute('aria-expanded') || el.hasAttribute('aria-haspopup')).map((el, i) => {
+        el.dataset.qa014opener = i;
+        return describe(el);
+      });
+    },
+    opener(i, focus) {
+      const el = document.querySelector(`[data-qa014opener="${i}"]`);
+      if (!el) return { gone: true };
+      if (focus) el.focus();
+      return { expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
+    },
+  };
+}

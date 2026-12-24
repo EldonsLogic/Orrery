@@ -22,6 +22,11 @@ export default tseslint.config(
     languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
   },
   {
+    // QA-014 browser pass: Node code, and functions (in-page.mjs) that are injected into the page.
+    files: ['scripts/a11y-browser/*.mjs'],
+    languageOptions: { globals: Object.fromEntries(['Buffer', 'URL', 'Request', 'Response', 'setTimeout', 'clearTimeout', 'window', 'document', 'getComputedStyle', 'Node', 'CSS', 'MutationObserver', 'addEventListener', 'innerHeight'].map((name) => [name, 'readonly'])) },
+  },
+  {
     // web/public is plain Node ESM on the Web-standard Request/Response (no framework).
     files: ['public/**/*.mjs'],
     languageOptions: { globals: { URL: 'readonly', URLSearchParams: 'readonly', Request: 'readonly', Response: 'readonly', Buffer: 'readonly', TextEncoder: 'readonly' } },

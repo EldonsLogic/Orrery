@@ -262,10 +262,10 @@ class DiscoveryRuntime:
     def _other_currency(self, session, words: dict) -> list:
         """An amount the owner named in another currency is never taken as the company's: its question comes back."""
         own = currency.of_company(session.answers)
-        changed = [q for q in MONEY if q in session.pending and currency.another(session.said.get(q, {}), own)]
+        changed = [q for q in MONEY if q in session.pending and currency.another(session.said.get(q, {}), own, session.pending[q][q])]
         for qid in changed:
             self.interviewer.resolve_contradiction(session, qid, False)
-        given = [q for q in MONEY if currency.another(session.answers.get(q, {}), own)]
+        given = [q for q in MONEY if q in session.answers and currency.another(session.answers[q], own, session.answers[q]["values"][q])]
         self.interviewer.ask_again(session, *given)
         if given:
             self.interviewer.advance(session)

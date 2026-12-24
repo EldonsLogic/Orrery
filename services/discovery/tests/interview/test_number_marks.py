@@ -97,6 +97,43 @@ def test_a_dash_that_is_no_minus_takes_nothing_away():
     assert told("In 2020-2025 orders above 2025 needed me", LIMIT, 2025, "above 2025")["values"] == {LIMIT.id: 2025}
 
 
+@pytest.mark.parametrize("text,found", [("Orders above 75000 100 percent", [75000, 100]), ("75000 100", [75000, 100]), ("فوق ٧٥٠٠٠ ١٠٠", [75000, 100]),
+                                        ("1,000 500", [1000, 500]), ("100 75000", [100, 75000]), ("2025 500 orders", [2025, 500])])
+def test_a_complete_number_never_joins_the_next_group(text, found):
+    assert numbers(text) == found and number_values(text) == set(found)
+    assert parse_deterministic(LIMIT, text) is None and parse_deterministic(BRANCHES, text) is None  # two numbers: asked again
+
+
+@pytest.mark.parametrize("text", ["75000 100 000", "500 100 percent", "1010 123 456", "1010 123 456SAR", "3000 1234 5600 003"])
+def test_a_number_that_may_be_one_or_two_is_asked_again(text):
+    assert parse_deterministic(LIMIT, text) is None and parse_deterministic(BRANCHES, text) is None
+
+
+@pytest.mark.parametrize("text,value,quote", [
+    ("Orders above 50 thousand need me", 50, "Orders above 50"), ("Orders above 2 million need me", 2, "above 2"), ("above 50k", 50, "above 50"),
+    ("above 5 lakh", 5, "above 5"), ("above 5 lakh", 5, "above 5 lakh"), ("above 1 billion", 1, "above 1 billion"),
+    ("above 50 thousands", 50, "above 50 thousands"), ("الطلبات فوق 50 ألف", 50, "الطلبات فوق 50"), ("فوق ٥٠ الفا", 50, "فوق ٥٠")])
+def test_the_ai_cannot_leave_out_the_thousand_or_the_million(text, value, quote):
+    assert told(text, LIMIT, value, quote) is None
+
+
+def test_a_lakh_and_a_billion_are_read_whole():
+    assert told("above 5 lakh", LIMIT, 500000, "above 5 lakh") and told("above 1 billion", LIMIT, 10 ** 9, "above 1 billion")
+    assert parse_deterministic(LIMIT, "5 lakh") is None and parse_deterministic(LIMIT, "2 crore") is None
+
+
+@pytest.mark.parametrize("typed", ["50·000", "50_000", "50 , 000", "50 ,000"])
+def test_an_odd_mark_between_the_groups_does_not_let_a_part_through(typed):
+    text = f"Orders above {typed} need me"
+    assert told(text, LIMIT, 50, "Orders above 50") is None and told(text, LIMIT, 50, "50") is None
+    assert parse_deterministic(LIMIT, text) is None
+
+
+@pytest.mark.parametrize("text,value", [("Limit-5000", 5000), ("limit—5,000", 5000), ("فوق-5000", 5000)])
+def test_a_dash_right_after_a_word_is_no_minus(text, value):
+    assert parse_deterministic(LIMIT, text) == {LIMIT.id: value} and told(text, LIMIT, value, text)["values"] == {LIMIT.id: value}
+
+
 def test_two_numbers_with_a_period_between_them_stay_two():
     assert day_values("branch 5 2 months 300") == {5, 60, 300}  # what is left without the period is not "5 300"
 

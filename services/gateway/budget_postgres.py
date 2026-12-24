@@ -1,6 +1,6 @@
 """Durable regional budget store on PostgreSQL (PLT-011, ADR-0138) behind the `BudgetStore` port.
 
-The rules live in SQL functions (`migrations/0001_budget_store.sql`): each port operation is one statement and so one
+The rules live in SQL functions (`migrations/0001_budget_store.sql`, replaced in part by `0002_sent_holds.sql`): each port operation is one statement and so one
 transaction, so a gateway that dies or hangs never holds a lock or leaves half a write. This module only calls them,
 retries, and checks every answer. Every failure is `BudgetStoreUnavailable`, which the router turns into
 `budget_refused`/`meter_unavailable`; no driver text leaves this module.
@@ -47,7 +47,12 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 # (lock timeout); and 25006 (read only), because a commit can meet a demoted primary. Anything else (a refused login, a
 # missing right, the wrong region) fails at once.
 _RETRY_STATES = ("08", "40", "53", "57", "55P03", "25006")
-# A login that can do more than run the seven functions is a deployment mistake: refuse to work with it. It may be a
+# Errors after which the other idle connections are likely dead too (Eldon's #888 L1): no SQLSTATE (a broken socket,
+# or our own time limit on a full attempt), connection failures, and a server shutting down or restarting. 57014 (a
+# statement cancelled by its time limit) is not one of them: it ends only its own connection. Nor is our own clock on a
+# last attempt cut short by the deadline, which can end before the server's limit does (Eldon's #915 D9).
+_DEAD_SERVER_STATES = ("08", "57P01", "57P02", "57P03")
+# A login that can do more than run the eight functions is a deployment mistake: refuse to work with it. It may be a
 # member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
 # neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema.
 _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
@@ -63,7 +68,7 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                        WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
         OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve', 'commit_hold',
-                'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of'))"""
+                'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 
 
@@ -100,8 +105,9 @@ class _Database:
         end, pause = time.monotonic() + deadline_s, 0.05
         while True:
             try:
-                async with asyncio.timeout(min(self._attempt_s, max(0.0, end - time.monotonic()))):
-                    return await self._once(sql, args)
+                limit_s = min(self._attempt_s, max(0.0, end - time.monotonic()))
+                async with asyncio.timeout(limit_s):
+                    return await self._once(sql, args, limit_s >= self._attempt_s)
             except Exception as exc:
                 # Name and code only: driver text can carry a host, a user or row values.
                 state = getattr(exc, "sqlstate", None)
@@ -116,14 +122,21 @@ class _Database:
             await asyncio.sleep(pause)
             pause = min(pause * 2, 1.0)
 
-    async def _once(self, sql: str, args: Sequence[Any]) -> list[Any]:
+    async def _once(self, sql: str, args: Sequence[Any], full: bool) -> list[Any]:
+        """One attempt. `full`: it had the whole attempt limit, so a live server answers by its own limit."""
         async with self._slots:
             conn = self._idle.pop() if self._idle else await self._connect()
             try:
                 rows = await conn.fetch(sql, *args)
-            except BaseException:
+            except BaseException as exc:
                 conn.terminate()  # its state is unknown: never reused
-                self._drop_idle()  # after a database restart the others are dead too
+                state = getattr(exc, "sqlstate", None)
+                if state is None:
+                    # Cancelled on a shortened attempt: our clock, not the server, ended it, so the others are kept.
+                    if full or not isinstance(exc, asyncio.CancelledError):
+                        self._drop_idle()  # silent on a full attempt, or a broken socket: the others are dead too
+                elif str(state).startswith(_DEAD_SERVER_STATES):
+                    self._drop_idle()  # after a database restart the others are dead too
                 raise
             self._idle.append(conn)
             return rows
@@ -140,7 +153,9 @@ class _Database:
         if not (given["host"] in _LOOPBACK or (isinstance(tls, ssl.SSLContext) and tls.check_hostname
                                                and tls.verify_mode == ssl.CERT_REQUIRED)):
             raise ValueError("a remote budget store needs TLS with a verified server name")
-        limit = str(max(1, int(self._attempt_s * 1000)))
+        # Below our own time limit, so the server ends a blocked statement first with a SQLSTATE (57014 or 55P03)
+        # and the other idle connections are kept (Eldon's #915 change 2).
+        limit = str(max(1, int(self._attempt_s * 750)))
         conn = await asyncpg.connect(**given, server_settings={
             # The server gives up when this client does, and a commit is on disk before it is reported.
             "application_name": "gateway_budget", "statement_timeout": limit, "lock_timeout": limit,
@@ -268,6 +283,15 @@ class PostgresBudgetStore(BudgetStore):
             _log.error("budget store charge has no known outcome: id=%s", hold_id)
             raise
 
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        self._check_tenant(tenant_id)  # before money is spent, as for a reservation
+        row = self._one("mark", "SELECT * FROM gateway_budget.mark_sent($1, $2, $3)", (hold_id, tenant_id),
+                        self._deadline_s)
+        if not isinstance(row["marked"], bool):
+            raise _odd("mark")
+        if not row["marked"]:
+            raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
+
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
         row = self._one("release", "SELECT * FROM gateway_budget.release_hold($1, $2, $3, $4)",
                         (hold_id, tenant_id, _new_hold_id()), self._deadline_s)
@@ -287,7 +311,8 @@ class PostgresBudgetStore(BudgetStore):
                        for key, has_cap in zip(("cost", "tokens"), capped)))
 
     def sweep(self) -> tuple[str, ...]:
-        """Housekeeping: caps do not depend on it. At most 1000 holds per call, so run it on a schedule."""
+        """Charges sent holds past their TTL their estimate once and ends unsent ones free; prunes old records. Caps
+        do not depend on it. At most 1000 holds per call, so run it on a schedule."""
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2)", (self.region, self._retention),
                              self._deadline_s)
         return tuple(row[0] for row in rows)
@@ -345,8 +370,11 @@ def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens:
             or not isinstance(over_cap, bool)):
         raise _odd(op)
     over = _count(op, row["over_cost"]), _count(op, row["over_tokens"])
-    if over[0] > cost or over[1] > tokens or (late and over != (cost, tokens)) or (over_cap and over == (0, 0)):
+    # A late commit of a sent hold overruns only by what exceeds its estimate (Q-923), so for a commit `late` no longer
+    # means the whole cost is overrun. A late charge without a hold still is (#915 change 3).
+    if (over[0] > cost or over[1] > tokens or (op == "charge" and late and over != (cost, tokens))
+            or (over_cap and over == (0, 0))):
         raise _odd(op)
-    kinds = (("overrun",) if over != (0, 0) else ()) + (("platform_over_cap",) if over_cap else ())
+    kinds = (("overrun",) if over != (0, 0) or late else ()) + (("platform_over_cap",) if over_cap else ())
     return CommitOutcome(hold_id, late, *over, tuple(OverrunAlert(kind, tenant_id, hold_id, *over, late)
                                                      for kind in kinds))

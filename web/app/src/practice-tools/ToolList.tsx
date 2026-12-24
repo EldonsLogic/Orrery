@@ -17,13 +17,13 @@ function ActionRow({ action, roles }: { action: Action; roles: string[] }) {
     <details className={styles.fold}>
       <summary>
         <Icon name="chevronDown" className={styles.sign} />
-        <span className={practice.stepName}>{inLocale(action.label, locale)}</span>
+        <span className={styles.name}>{inLocale(action.label, locale)}</span>
         <Badge>{t('levelOf', { level: action.level })}</Badge>
       </summary>
       <div className={styles.inside}>
         <p>{t(`says.${action.assistant}`)}</p>
         <dl className={practice.facts}>
-          <dt>{t('roles')}</dt>
+          <dt>{t(action.moves.length ? 'someRoles' : 'roles')}</dt>
           <dd>{people(action.roles)}</dd>
           {action.approvers.length ? (
             <>
@@ -62,7 +62,6 @@ function Tools({ data }: { data: ToolRows }) {
     .filter((type) => type.actions.length);
   return (
     <>
-      <p className={practice.intro}>{t('intro', { company: inLocale(data.company, locale) })}</p>
       <dl className={practice.totals}>
         {([['total', data.total], ['assistant', data.assistant], ['people', people]] as const).map(([key, value]) => (
           <div key={key} className={practice.total}>
@@ -112,5 +111,10 @@ function Tools({ data }: { data: ToolRows }) {
 /** What the assistant may do in the judge's company: every action of the approved plan, with its risk level and its people. */
 export function ToolList() {
   const t = useTranslations('demoTools');
-  return <PlanPage title={t('title')} read={readTools}>{(data) => <Tools data={data} />}</PlanPage>;
+  const locale = useLocale();
+  return (
+    <PlanPage title={t('title')} intro={(d) => t('intro', { company: inLocale(d.company, locale) })} read={readTools}>
+      {(data) => <Tools data={data} />}
+    </PlanPage>
+  );
 }

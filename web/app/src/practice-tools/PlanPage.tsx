@@ -17,7 +17,7 @@ export function PlanState({ answer, retry }: { answer: Exclude<Loaded<unknown>, 
 }
 
 /** A page that reads one answer about the approved plan and draws it, under a heading that is there from the start. */
-export function PlanPage<T>({ title, read, children }: { title: string; read: (signal: AbortSignal) => Promise<Loaded<T>>; children: (data: T) => ReactNode }) {
+export function PlanPage<T>({ title, intro, read, children }: { title: string; intro: (data: T) => string; read: (signal: AbortSignal) => Promise<Loaded<T>>; children: (data: T) => ReactNode }) {
   const [answer, setAnswer] = useState<Loaded<T> | null>(null);
   const [turn, setTurn] = useState(0);
   useEffect(() => {
@@ -35,7 +35,10 @@ export function PlanPage<T>({ title, read, children }: { title: string; read: (s
   };
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>{title}</h1>
+      <header className={styles.head}>
+        <h1 className={styles.title}>{title}</h1>
+        {answer?.kind === 'ready' ? <p className={styles.intro}>{intro(answer.data)}</p> : null}
+      </header>
       {answer?.kind === 'ready' ? children(answer.data) : <PlanState answer={answer} retry={retry} />}
     </div>
   );

@@ -2186,8 +2186,8 @@
      "ar": "قواعد الترحيل"
     },
     "text": {
-     "en": "Each document type writes to the books by fixed rules of Seshna, outside this plan.",
-     "ar": "كل نوع من المستندات يُقيَّد في الدفاتر بقواعد ثابتة في Seshna، خارج هذه الخطة."
+     "en": "What a document writes to the books follows fixed rules of Seshna, outside this plan.",
+     "ar": "ما يُقيَّد في الدفاتر عن كل مستند يتبع قواعد ثابتة في Seshna، خارج هذه الخطة."
     },
     "rows": [],
     "rules": []
@@ -2310,12 +2310,12 @@
      },
      "matched": [
       {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
-      },
-      {
        "ar": "اسم المورد",
        "en": "Supplier name"
+      },
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
       }
      ]
     }
@@ -2376,12 +2376,12 @@
      },
      "matched": [
       {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
-      },
-      {
        "ar": "اسم المورد",
        "en": "Supplier name"
+      },
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
       }
      ]
     }

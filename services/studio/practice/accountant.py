@@ -13,8 +13,8 @@ from .tool_list import approved_plan, company_name
 WORDS = {lang: labels(lang) for lang in ("en", "ar")}
 ORDER = ("approval_thresholds", "tax_vat", "e_invoicing", "numbering", "posting_rules", "chart_of_accounts")   # what the owner decided first
 TEXTS = {
-    "posting_rules": {"en": "Each document type writes to the books by fixed rules of Seshna, outside this plan.",
-                      "ar": "كل نوع من المستندات يُقيَّد في الدفاتر بقواعد ثابتة في Seshna، خارج هذه الخطة."},
+    "posting_rules": {"en": "What a document writes to the books follows fixed rules of Seshna, outside this plan.",
+                      "ar": "ما يُقيَّد في الدفاتر عن كل مستند يتبع قواعد ثابتة في Seshna، خارج هذه الخطة."},
     "chart_of_accounts": {"en": "The list of accounts comes with the settings of your country, outside this plan.",
                           "ar": "يأتي دليل الحسابات مع إعدادات بلدك، خارج هذه الخطة."},
     "numbering": {"en": "The first number of each record type.", "ar": "الرقم الأول لكل نوع من السجلات."},

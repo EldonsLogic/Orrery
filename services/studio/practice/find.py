@@ -75,4 +75,4 @@ def find(blueprint: dict, records: dict, *, role: str, text: str, approved_diges
         **STAND_IN, "company": company_name(plan), "role": role, "roles": [{"role": w, "label": label} for w, label in offered.items()],
         "sees": [entities[kind]["pluralLabels"] for kind in seen[0]["sources"]],
         "hits": [{"kind": h.source, "type": entities[h.source]["labels"], "id": h.id, "name": named[h.source, h.id],
-                  "matched": [fields[h.source, m] for m in h.matched]} for h in hits if f"{h.source}_name" in h.fields]})
+                  "matched": [fields[h.source, m] for m in sorted(h.matched, key=lambda m: m != f"{h.source}_name")]} for h in hits if f"{h.source}_name" in h.fields]})

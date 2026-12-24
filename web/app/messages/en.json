@@ -3632,6 +3632,7 @@
       "never": "Only a person may do this. The assistant can't."
     },
     "roles": "Who may do it",
+    "someRoles": "Who may do one or more of its steps",
     "approvers": "Who approves it",
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",

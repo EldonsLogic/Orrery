@@ -16,7 +16,7 @@ function RuleRow({ rule }: { rule: Rule }) {
     <details className={styles.fold}>
       <summary>
         <Icon name="chevronDown" className={styles.sign} />
-        <span className={practice.stepName}>{inLocale(rule.label, locale)}</span>
+        <span className={styles.name}>{inLocale(rule.label, locale)}</span>
         <span className={practice.quiet}>{when.length ? when.join(locale === 'ar' ? '، ' : ', ') : t('always')}</span>
       </summary>
       <div className={styles.inside}>
@@ -40,10 +40,9 @@ export function AccountantView() {
   const t = useTranslations('demoAccountant');
   const locale = useLocale();
   return (
-    <PlanPage title={t('title')} read={readAccountant}>
+    <PlanPage title={t('title')} intro={(d) => t('intro', { company: inLocale(d.company, locale) })} read={readAccountant}>
       {(data) => (
         <>
-          <p className={practice.intro}>{t('intro', { company: inLocale(data.company, locale) })}</p>
           <p className={practice.note}>{t('signs')}</p>
           {data.sections.map((s) => (
             <section key={s.title.en} className={practice.section}>

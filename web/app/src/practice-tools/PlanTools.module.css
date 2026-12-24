@@ -49,6 +49,12 @@
   transform: rotate(180deg);
 }
 
+/* Beside a long word at the end it takes the first line for itself. */
+.name {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
 .inside {
   padding-block-end: var(--space-1_5);
   padding-inline: var(--space-1_5);

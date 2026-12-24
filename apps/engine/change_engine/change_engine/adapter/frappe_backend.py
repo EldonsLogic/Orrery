@@ -390,7 +390,7 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
         else:
             # fix round 1: the engine's row holds its times as datetimes (`modified`, `creation`, also in each role row),
             # and the report engine stores this row in its JSON outcome (`baseline_snapshot`): times as their text form,
-            # which `report_changed` parses back (UNVERIFIED on the bench that the engine's `as_dict` keeps datetimes)
+            # which `report_changed` parses back (the engine's `as_dict` keeps datetimes: real bench, 2026-12-24)
             row = json.loads(json.dumps(row, default=str))
         if self.report_check is not None:
             self.report_check(row)

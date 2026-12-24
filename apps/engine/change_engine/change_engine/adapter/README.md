@@ -115,8 +115,8 @@ never as text (fix round 1). A re-read that fails, times out or deadlocks, or a 
 the step ends `engine_unavailable` (`REPORT_REREAD_FAILED`), side-effect free unless the same step made the report's type
 first, so earlier steps are compensated. A failed read at the report engine's own first read of the report (Step 5, under its
 locks) is never taken for "no report" (it is the same refusal).
-UNVERIFIED on the engine: that its row read and its locking read give `modified` as times that compare equal, and that
-the locking read gives nothing for a missing report (the bench run of another builder). Known gaps: the report engine's lock is
+Shown on the real bench (BPL-027 bench run, 2026-12-24): the row read and the locking read give `modified` as equal
+datetimes, and the locking read gives nothing for a missing report. Known gaps: the report engine's lock is
 advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike. A
 `report.upsert` of a report that already has an entity is not compared with the definition the site should hold, on the change
 and on its undo, so a hand change to that report made before the step starts is overwritten.

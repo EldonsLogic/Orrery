@@ -9,6 +9,8 @@ Implements Frappe Document Lifecycle policy checks:
 from dataclasses import dataclass, field, asdict
 from decimal import Decimal
 from enum import Enum
+import json
+from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Optional, Set, Union
 
@@ -30,6 +32,25 @@ except ImportError:
         pass
     ValidationError = _FrappeValidationError
     frappe = None
+
+
+_GENERIC_STORE_REASON = "Runtime policies could not be loaded; the change is refused (fail closed)."
+_SITE_MISMATCH_COPY = Path(__file__).resolve().parents[1] / "i18n" / "policy_site_mismatch.json"
+
+
+def _store_refusal_reason(exc: Exception) -> str:
+    """The reason a person reads when the policy store refuses. ERP-022: stored rules of a restored, copied or renamed
+    site get a plain sentence in both languages (no site name, command or engine name); every other failure, and a
+    missing or broken text file, keeps the generic text. The caller refuses either way."""
+    try:
+        from .policy_store import PolicySiteMismatchError
+        if isinstance(exc, PolicySiteMismatchError):
+            copy = json.loads(_SITE_MISMATCH_COPY.read_text(encoding="utf-8"))["strings"]["refusal"]
+            if isinstance(copy.get("en"), str) and isinstance(copy.get("ar"), str) and copy["en"] and copy["ar"]:
+                return f"{copy['en']}\n{copy['ar']}"
+    except Exception:
+        pass
+    return _GENERIC_STORE_REASON
 
 
 class PolicyType(str, Enum):
@@ -573,12 +594,12 @@ class RuntimePolicyCatalog:
 
         try:
             policies = self.get_active_policies(doctype, stage=stage, site_id=site_id)
-        except Exception:
+        except Exception as exc:
             # The policy store could not be read: deny rather than skip persisted policies.
             result = PolicyEvaluationResult(
                 allowed=False,
                 violated_policies=[POLICY_STORE_UNAVAILABLE],
-                reasons=["Runtime policies could not be loaded; the change is refused (fail closed)."],
+                reasons=[_store_refusal_reason(exc)],
             )
             if raise_exception:
                 raise RuntimePolicyViolation(

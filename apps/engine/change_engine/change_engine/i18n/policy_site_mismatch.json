@@ -1,0 +1,10 @@
+{
+  "about": "ERP-022 (ADR-0155): the reason a person reads when a change is refused because the company's stored rules came with a restored, copied or renamed site. No site name, no command, no engine name (ADR-0016). 'reviewed' is the native Arabic review (ADR-0033).",
+  "strings": {
+    "refusal": {
+      "en": "This change is on hold because your company's business rules need a check by support after a recent move of your workspace. Please contact support; nothing was saved.",
+      "ar": "هذا التغيير معلّق لأن قواعد العمل الخاصة بشركتك تحتاج إلى مراجعة من فريق الدعم بعد نقل مساحة العمل مؤخرًا. يُرجى التواصل مع الدعم؛ لم يُحفظ أي شيء.",
+      "reviewed": false
+    }
+  }
+}

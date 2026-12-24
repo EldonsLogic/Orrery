@@ -1,0 +1,143 @@
+{
+ "sources": {
+  "own": "web/marketing/content/resources/trust.json",
+  "access": "web/marketing/content/resources/trust.json",
+  "harm": "SECURITY.md",
+  "messages": "docs/legal/dpa-outline-for-counsel.md",
+  "records": "web/marketing/content/pages/accountants.json",
+  "testing": "web/marketing/content/resources/trust.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "Acceptable use",
+  "metaDescription": "What you may and may not do with the Seshna website and service.",
+  "h1": "Acceptable use",
+  "answer": "Use Seshna for your own lawful business, and leave other people’s data and accounts alone.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "own",
+    "heading": "Your own business",
+    "list": [
+     "Put in only data you have the right to use.",
+     "Give each person their own sign-in, and remove it when they leave."
+    ]
+   },
+   {
+    "id": "access",
+    "heading": "Other companies and limits",
+    "list": [
+     "Do not try to reach another company’s data.",
+     "Do not try to get around roles, approvals or usage limits."
+    ]
+   },
+   {
+    "id": "harm",
+    "heading": "No harm",
+    "list": [
+     "Do not upload harmful software.",
+     "Do not overload the website or the service, or copy them by automated means."
+    ]
+   },
+   {
+    "id": "messages",
+    "heading": "Messages you send",
+    "body": [
+     "Send messages only to people who agreed to receive them, and follow the rules of the channel you use."
+    ]
+   },
+   {
+    "id": "records",
+    "heading": "Honest records",
+    "body": [
+     "Do not use Seshna to make false documents, to hide income or to break tax or labour law."
+    ]
+   },
+   {
+    "id": "testing",
+    "heading": "Security testing",
+    "body": [
+     "Ask us in writing before you test security. Report a problem to hello@seshna.com with “Security” in the subject, without customer data."
+    ]
+   },
+   {
+    "id": "breach",
+    "heading": "If these rules are broken",
+    "gap": "When access may be limited or ended, with what notice: founders and counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "الاستخدام المقبول",
+  "metaDescription": "ما يجوز وما لا يجوز عند استخدام موقع Seshna وخدمتها.",
+  "h1": "الاستخدام المقبول",
+  "answer": "استخدم <bdi>Seshna</bdi> لأعمالك المشروعة، ولا تقترب من بيانات الآخرين وحساباتهم.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "own",
+    "heading": "أعمالك أنت",
+    "list": [
+     "لا تُدخل إلا البيانات التي يحق لك استخدامها.",
+     "امنح كل شخص تسجيل دخول خاصا به، وأزله عند مغادرته."
+    ]
+   },
+   {
+    "id": "access",
+    "heading": "الشركات الأخرى والصلاحيات",
+    "list": [
+     "لا تحاول الوصول إلى بيانات شركة أخرى.",
+     "لا تحاول الالتفاف على الأدوار أو الاعتمادات أو حدود الاستخدام."
+    ]
+   },
+   {
+    "id": "harm",
+    "heading": "لا ضرر",
+    "list": [
+     "لا ترفع برمجيات ضارة.",
+     "لا تُثقل الموقع أو الخدمة، ولا تنسخهما بوسائل آلية."
+    ]
+   },
+   {
+    "id": "messages",
+    "heading": "الرسائل التي ترسلها",
+    "body": [
+     "لا ترسل الرسائل إلا لمن وافق على تلقيها، والتزم بقواعد القناة التي تستخدمها."
+    ]
+   },
+   {
+    "id": "records",
+    "heading": "سجلات صادقة",
+    "body": [
+     "لا تستخدم <bdi>Seshna</bdi> لإنشاء مستندات مزورة أو إخفاء الدخل أو مخالفة قانون الضرائب أو العمل."
+    ]
+   },
+   {
+    "id": "testing",
+    "heading": "اختبار الأمن",
+    "body": [
+     "اطلب موافقتنا كتابة قبل اختبار الأمن. وأبلغ عن أي مشكلة على <bdi>hello@seshna.com</bdi> واكتب «Security» في العنوان دون بيانات عملاء."
+    ]
+   },
+   {
+    "id": "breach",
+    "heading": "إذا خولفت هذه القواعد",
+    "gap": "When access may be limited or ended, with what notice: founders and counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

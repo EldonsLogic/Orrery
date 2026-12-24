@@ -1,0 +1,115 @@
+{
+ "sources": {
+  "accountants": "web/marketing/content/pages/accountants.json",
+  "filing": "web/marketing/content/pages/accountants.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "Partners: accountants, integrators and technology partners",
+  "metaDescription": "How an accountant works with a Seshna client, and how to reach us about partnering.",
+  "h1": "How can your firm work with Seshna?",
+  "answer": "An accountant is part of every Seshna Blueprint: the owner builds it, you review the finance parts. Seshna is pre-launch.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "accountants",
+    "heading": "Accountants",
+    "list": [
+     "You review the finance setup, then sign off a section or ask for changes with a note.",
+     "The owner makes the changes. You never edit the Blueprint.",
+     "If the Blueprint changes, earlier sign-offs no longer count.",
+     "A person who works with several companies can use one login, with a separate role in each."
+    ],
+    "links": [
+     {
+      "page": "accountants",
+      "label": "What an accountant sees"
+     }
+    ]
+   },
+   {
+    "id": "filing",
+    "heading": "Filing stays with the company",
+    "body": [
+     "Seshna prepares worksheets and files, and never files a VAT, zakat or other tax return on the company’s behalf."
+    ]
+   },
+   {
+    "id": "programme",
+    "heading": "Partner programme terms",
+    "gap": "Accountant partner programme: what a partner gets and what is asked of them"
+   },
+   {
+    "id": "integrators",
+    "heading": "Integrators",
+    "gap": "Whether integrators are invited, and on what terms"
+   },
+   {
+    "id": "technology",
+    "heading": "Technology partners",
+    "gap": "Named technology partners who agreed to be listed"
+   },
+   {
+    "id": "contact",
+    "heading": "Talk to us",
+    "body": [
+     "Email hello@seshna.com with “Partner” in the subject. Say who you are, which market you work in and how you want to work together. Do not include client data."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "الشركاء: المحاسبون والمنفّذون وشركاء التقنية",
+  "metaDescription": "كيف يعمل المحاسب مع عميل يستخدم Seshna، وكيف تتواصل معنا بشأن الشراكة.",
+  "h1": "كيف تعمل شركتك مع <bdi>Seshna</bdi>؟",
+  "answer": "المحاسب جزء من كل مخطط في <bdi>Seshna</bdi>: يبنيه صاحب العمل وتراجع أنت الأجزاء المالية. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "accountants",
+    "heading": "المحاسبون",
+    "list": [
+     "تراجع الإعداد المالي ثم تعتمد القسم أو تطلب تعديلات مع ملاحظة.",
+     "يُجري صاحب العمل التعديلات، ولا تعدّل أنت المخطط أبدا.",
+     "إذا تغيّر المخطط سقطت الاعتمادات السابقة.",
+     "من يعمل مع عدة شركات يستخدم تسجيل دخول واحدا، وله دور مستقل في كل شركة."
+    ],
+    "links": [
+     {
+      "page": "accountants",
+      "label": "ما الذي يراه المحاسب"
+     }
+    ]
+   },
+   {
+    "id": "filing",
+    "heading": "تقديم الإقرارات يبقى على الشركة",
+    "body": [
+     "تجهّز <bdi>Seshna</bdi> أوراق العمل والملفات، ولا تقدّم أي إقرار لضريبة القيمة المضافة أو الزكاة أو غيرهما نيابة عن الشركة."
+    ]
+   },
+   {
+    "id": "programme",
+    "heading": "شروط برنامج الشركاء",
+    "gap": "Accountant partner programme: what a partner gets and what is asked of them"
+   },
+   {
+    "id": "integrators",
+    "heading": "المنفّذون",
+    "gap": "Whether integrators are invited, and on what terms"
+   },
+   {
+    "id": "technology",
+    "heading": "شركاء التقنية",
+    "gap": "Named technology partners who agreed to be listed"
+   },
+   {
+    "id": "contact",
+    "heading": "تحدّث إلينا",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi> واكتب «شريك» في عنوان الرسالة. اذكر من أنت، والسوق الذي تعمل فيه، وكيف تودّ التعاون. لا ترفق بيانات عملاء."
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,167 @@
+{
+ "sources": {
+  "scope": "web/marketing/content/resources/facts.json",
+  "form": "web/marketing/src/site/demo-request.ts",
+  "use": "web/marketing/messages/en.json",
+  "device": "web/marketing/src/components/site/ThemeToggle.tsx",
+  "host": "web/marketing/vercel.json",
+  "rights": "docs/brand/brand.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "Privacy policy",
+  "metaDescription": "What this website and our email address receive about you, and what we use it for.",
+  "h1": "Privacy policy",
+  "answer": "This website does not collect or store what you type into it. If you email us, we use what you send to reply.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "scope",
+    "heading": "What this page covers",
+    "body": [
+     "This website and the emails you send us. Seshna is not open to customers yet, so the product holds no customer data."
+    ]
+   },
+   {
+    "id": "form",
+    "heading": "The demo request form",
+    "body": [
+     "The form opens your own email app with your answers filled in. The website does not send or store them. We receive them only if you send that email: your name, email address, company, company size, country, preferred language and message."
+    ]
+   },
+   {
+    "id": "use",
+    "heading": "What we use it for",
+    "body": [
+     "We use these details only to reply to your request."
+    ]
+   },
+   {
+    "id": "device",
+    "heading": "What stays in your browser",
+    "body": [
+     "This website sets no cookies and runs no analytics or advertising trackers. The cookie page explains the one item it keeps in your browser."
+    ]
+   },
+   {
+    "id": "host",
+    "heading": "The company that hosts the site",
+    "body": [
+     "Vercel serves these pages. Like any web host, it receives your IP address and browser details in order to deliver them."
+    ]
+   },
+   {
+    "id": "rights",
+    "heading": "Asking about your data",
+    "body": [
+     "To ask what we hold about you, or to have it corrected or deleted, email hello@seshna.com."
+    ]
+   },
+   {
+    "id": "controller",
+    "heading": "Who is responsible for your data",
+    "gap": "Controller: company legal name and address; data protection contact if counsel asks for one"
+   },
+   {
+    "id": "basis",
+    "heading": "Legal basis",
+    "gap": "Legal basis per market: for counsel"
+   },
+   {
+    "id": "keep",
+    "heading": "How long we keep emails",
+    "gap": "How long enquiry emails are kept, and which mail provider holds them"
+   },
+   {
+    "id": "transfers",
+    "heading": "Where your data goes",
+    "gap": "Countries of processing and the transfer basis: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "سياسة الخصوصية",
+  "metaDescription": "ما الذي يصل إلى هذا الموقع وإلى بريدنا عنك، وفيمَ نستخدمه.",
+  "h1": "سياسة الخصوصية",
+  "answer": "لا يجمع هذا الموقع ما تكتبه فيه ولا يخزنه. وإذا راسلتنا استخدمنا ما ترسله للرد عليك.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "scope",
+    "heading": "ما تشمله هذه الصفحة",
+    "body": [
+     "هذا الموقع ورسائلك إلينا. و<bdi>Seshna</bdi> غير متاحة للعملاء بعد، فلا يحتفظ المنتج ببيانات أي عميل."
+    ]
+   },
+   {
+    "id": "form",
+    "heading": "نموذج طلب العرض التوضيحي",
+    "body": [
+     "يفتح النموذج تطبيق البريد لديك وقد عُبّئت فيه إجاباتك. ولا يرسلها الموقع ولا يخزنها. ولا تصلنا إلا إذا أرسلت تلك الرسالة: اسمك وبريدك وشركتك وحجمها ودولتك ولغتك المفضلة ورسالتك."
+    ]
+   },
+   {
+    "id": "use",
+    "heading": "فيمَ نستخدمها",
+    "body": [
+     "نستخدم هذه البيانات فقط للرد على طلبك."
+    ]
+   },
+   {
+    "id": "device",
+    "heading": "ما يبقى في متصفحك",
+    "body": [
+     "لا يضع هذا الموقع ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني. وتشرح صفحة ملفات الارتباط العنصر الوحيد الذي يحفظه في متصفحك."
+    ]
+   },
+   {
+    "id": "host",
+    "heading": "الشركة المستضيفة للموقع",
+    "body": [
+     "تقدّم Vercel هذه الصفحات. وكأي مستضيف ويب، يصلها عنوان الإنترنت (IP) وبيانات متصفحك لكي ترسل إليك الصفحات."
+    ]
+   },
+   {
+    "id": "rights",
+    "heading": "طلباتك بشأن بياناتك",
+    "body": [
+     "لتعرف ما نحتفظ به عنك، أو لتصحيحه أو حذفه، راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   },
+   {
+    "id": "controller",
+    "heading": "المسؤول عن بياناتك",
+    "gap": "Controller: company legal name and address; data protection contact if counsel asks for one"
+   },
+   {
+    "id": "basis",
+    "heading": "الأساس القانوني",
+    "gap": "Legal basis per market: for counsel"
+   },
+   {
+    "id": "keep",
+    "heading": "مدة حفظ الرسائل",
+    "gap": "How long enquiry emails are kept, and which mail provider holds them"
+   },
+   {
+    "id": "transfers",
+    "heading": "أين تذهب بياناتك",
+    "gap": "Countries of processing and the transfer basis: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

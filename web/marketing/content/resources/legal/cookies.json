@@ -1,0 +1,92 @@
+{
+ "sources": {
+  "cookies": "web/marketing/vercel.json",
+  "storage": "web/marketing/src/components/site/ThemeToggle.tsx",
+  "remove": "web/marketing/src/components/site/ThemeToggle.tsx",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "Cookie policy",
+  "metaDescription": "This website sets no cookies. It keeps your light or dark choice in your browser.",
+  "h1": "Cookie policy",
+  "answer": "This website sets no cookies and runs no analytics or advertising trackers.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "cookies",
+    "heading": "Cookies",
+    "body": [
+     "None. That is why the site shows no cookie banner."
+    ]
+   },
+   {
+    "id": "storage",
+    "heading": "One item in your browser",
+    "body": [
+     "When you press the light or dark switch, your choice is saved in your browser’s local storage under the name seshna-theme. It stays on your device and is not sent to us."
+    ]
+   },
+   {
+    "id": "remove",
+    "heading": "How to remove it",
+    "body": [
+     "Clear the site data for this website in your browser settings."
+    ]
+   },
+   {
+    "id": "product",
+    "heading": "The signed-in product",
+    "gap": "Cookies of the signed-in product, to list before it opens"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "سياسة ملفات الارتباط",
+  "metaDescription": "لا يضع هذا الموقع ملفات ارتباط. ويحفظ اختيارك للمظهر الفاتح أو الداكن في متصفحك.",
+  "h1": "سياسة ملفات الارتباط",
+  "answer": "لا يضع هذا الموقع ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "cookies",
+    "heading": "ملفات الارتباط",
+    "body": [
+     "لا يوجد أي منها، ولهذا لا يعرض الموقع شريط موافقة."
+    ]
+   },
+   {
+    "id": "storage",
+    "heading": "عنصر واحد في متصفحك",
+    "body": [
+     "عندما تضغط زر المظهر الفاتح أو الداكن يُحفظ اختيارك في التخزين المحلي لمتصفحك باسم seshna-theme. ويبقى على جهازك ولا يُرسل إلينا."
+    ]
+   },
+   {
+    "id": "remove",
+    "heading": "كيف تزيله",
+    "body": [
+     "امسح بيانات هذا الموقع من إعدادات متصفحك."
+    ]
+   },
+   {
+    "id": "product",
+    "heading": "المنتج بعد تسجيل الدخول",
+    "gap": "Cookies of the signed-in product, to list before it opens"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

@@ -641,6 +641,38 @@ def execute_report_deployment(
             "roles": [{"role": r} for r in rd.roles if r],
         }
 
+        # BPL-033 slice 4 (#953 fix round 1, residual 1): the locks are advisory, so a desk save could land between the
+        # Step 5 read and this write. Read the report again just before the write, as a locking read, where the db adapter
+        # offers one (`report_fingerprint`), and refuse when it is no longer the Step 5 row (or cannot be read). Nothing was
+        # written, so the outcome is clean; it is still finalized, so the intent leaves no hold.
+        fingerprint = getattr(db, "report_fingerprint", None)
+        if callable(fingerprint):
+            base = (str(prev_report.get("name")), str(prev_report.get("modified"))) if isinstance(prev_report, dict) else None
+            try:
+                changed = fingerprint(rd.report_name) != base
+            except Exception:
+                logger.exception("the report %s could not be read again before the write", deployment_id)
+                changed = True
+            if changed:
+                outcome = {
+                    "deployment_id": deployment_id,
+                    "status": "FAILED_CLEAN",
+                    "success": False,
+                    "stage": "APPLY",
+                    "disposition": "REPORT_CHANGED",
+                    "reason_code": "report_changed",
+                    "reason": "The report changed after it was read; nothing was written.",
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+                try:
+                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": outcome})
+                except Exception:
+                    logger.exception("finalization of %s failed after a refused write", deployment_id)
+                    outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+                return outcome
+
         # Step 7: Create or update Report document
         apply_error = None
         try:

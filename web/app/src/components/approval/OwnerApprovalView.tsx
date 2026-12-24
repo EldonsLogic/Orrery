@@ -99,7 +99,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   const mine = status.kind === 'done' || view.blockers.some((b) => b.key === 'already_decided');
   const mayDecide = status.kind !== 'done' && view.decisions.some((d) => d.allowed);
   const closed = settled !== null && !mayDecide;
-  const next = isApproved ? approved : null;
+  const next = isApproved && !mayDecide ? approved : null; // a second owner may still decide on an approved plan
   // The send button goes away with the form, so focus moves to the heading above what happened. Only after a decision made
   // here; and the host's own "approved" takes it from there unless the owner has already moved on.
   const result = useRef<HTMLHeadingElement>(null);
@@ -188,6 +188,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       return <ul className={styles.detail}>{v.map((x, i) => <li key={i}>{typeof x === 'object' && x !== null ? permission(x as Detail) : String(x)}</li>)}</ul>;
     }
     if (Array.isArray(v)) {
+      // Steps in the order they happen: a plan numbers them, but may list them in another order.
+      if (k === 'steps') v = [...v].sort((a, b) => Number((a as Detail).order) - Number((b as Detail).order));
       return v.every((x) => typeof x !== 'object' && x !== null)
         ? <bdi>{new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(v.map((x) => plain(k, String(x))))}</bdi>
         : v.map((x, i) => (typeof x === 'object' && x !== null ? detail(x as Detail, `${k}${i}`) : <bdi key={`${k}${i}`}>{String(x)}</bdi>));
@@ -307,7 +309,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
     </>
   );
   // Our own open parts have a sentence of their own; anything else shows its kind and reference, so no gap is hidden.
-  const gapWords = (path: string, ref: string) => (/^[a-z_]+\.[a-z_]+$/.test(ref) && t.has(`${path}.${ref}`) ? t(`${path}.${ref}`) : null);
+  const gapWords = (path: string, ref: string) => (/^[a-z_]+\.[a-z0-9_]+$/.test(ref) && t.has(`${path}.${ref}`) ? t(`${path}.${ref}`) : null);
   // The view's own sentence invites a decision on the draft, so an approved plan gets it without that part.
   const notLive = (s: GapsSection, short: boolean) =>
     !s.blocksProductionKey ? null : short && s.blocksProductionKey === 'oa.gaps.blocks_production' ? t('gaps.blocks_production_short') : say(s.blocksProductionKey);
@@ -330,7 +332,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       <ul className={styles.rows}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {gapWords('gap.item', g.ref) ?? <>{say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}</>}
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {(g.status === 'uncovered' ? gapWords('gap.item', g.ref) : null) ?? <>{say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}</>}
           </li>
         ))}
       </ul>
@@ -440,7 +442,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
         )}
         {back ? <div className={styles.toDecision}>{back}</div> : null}
       </header>
-      {next ?? afterwards}
+      {next ? <>{blocked}{next}</> : afterwards}
       {next || closed ? glance : (
       <div className={styles.top}>
       {glance}

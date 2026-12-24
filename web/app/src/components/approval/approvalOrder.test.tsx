@@ -133,6 +133,13 @@ describe('the whole plan stays on the page', () => {
     expect(folds()[0]!.textContent).toContain('own_branch');
     expect(folds()[0]!.textContent).toContain('Supplier');
   });
+  it('shows who approves first above who approves next, whatever the order of the list', () => {
+    const [first, next] = [{ ...rule.steps[0]!, order: 1, approverRole: 'manager' }, { ...rule.steps[0]!, order: 2 }];
+    mount(withSections({ items: [...items.slice(0, 3), item('role', 'manager', 'Sales manager', role), item('approval', 'big', 'Large orders', { ...rule, steps: [next, first] })] }));
+    const text = folds().find((d) => d.querySelector('summary')!.textContent === 'Large orders')!.textContent!;
+    expect(text).toContain('Sales manager');
+    expect(text.indexOf('Sales manager')).toBeLessThan(text.indexOf('Owner'));
+  });
   it('opens every fold when the owner picks Approve, so all of it is shown while the three ticks are given', async () => {
     mount(plan);
     await click(button(T.decision.reject));
@@ -222,6 +229,28 @@ describe('an approved plan', () => {
     expect(host.querySelector('h1')!.textContent).toBe(T.ui.approvedTitle);
     expect(button(T.decision.reject).disabled).toBe(false);
     expect(host.textContent).toContain(T.step_up_notice);
+  });
+  it.each(LOCALES)('a second owner who may still reject it can, also where the page has a way on (%s)', async (l) => {
+    const m = messages[l].ownerApproval;
+    const port = fakePort();
+    mount({ ...approvedPlan, blockers: [], decisions: plan.decisions.map((d) => ({ ...d, allowed: d.key !== 'approve' })) }, l, { port, approved: <h2>Next</h2> });
+    expect(host.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+    await click(button(m.decision.reject));
+    const reason = host.querySelector('select')!;
+    await act(async () => {
+      reason.value = reason.options[1]!.value;
+      reason.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click(button(m.ui.submit.replace('{decision}', m.decision.reject)));
+    expect(port.calls.map((c) => c.decision)).toEqual(['reject']);
+    expect(host.querySelector('h1')!.textContent).toBe(m.after.rejected);
+  });
+  it.each(LOCALES)('says why it cannot go live, once and above the way on (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    mount({ ...approvedPlan, buildBlock: { code: 'BS-018', items: ['vat:vat.sa'] } }, l, { approved: <h2>Next</h2> });
+    expect(host.textContent!.split(m.buildBlock.title)).toHaveLength(2);
+    const next = [...host.querySelectorAll('h2')].find((h) => h.textContent === 'Next')!;
+    expect(before([...host.querySelectorAll('[role="status"]')].find((e) => e.textContent!.includes(m.buildBlock.title))!, next)).toBe(true);
   });
 });
 

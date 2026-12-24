@@ -177,25 +177,34 @@ describe('approval page in live mode', () => {
     expect(m.error.code_missing).not.toMatch(/authenticator|المصادقة/);
   });
 
+  const approvedView = { ...off, state: { value: 'approved', labelKey: 'oa.state.approved' }, buildStateKey: 'oa.build.owner_approved', blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
+  const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+  /** Types a code and presses Send on the open form. */
+  async function sendCode(locale: 'ar' | 'en' = 'en') {
+    const m = messages[locale].ownerApproval;
+    const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(m.ui.submit.replace('{decision}', m.decision.approve));
+    await settle();
+  }
+  async function openApprove(locale: 'ar' | 'en' = 'en') {
+    await mount(locale);
+    await press(messages[locale].ownerApproval.decision.approve);
+    for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+  }
+
   describe('a tab left open while the plan was decided elsewhere', () => {
-    const approvedView = { ...off, state: { value: 'approved', labelKey: 'oa.state.approved' }, buildStateKey: 'oa.build.owner_approved', blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
     async function send(code: string, later: () => Response) {
-      const m = messages.en.ownerApproval;
       let reads = 0;
       vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? new Response(JSON.stringify({ error: { code } }), { status: 409 })
         : reads++ === 0 ? new Response(JSON.stringify({ status: 'review', view: fixtureReview })) : later())));
-      await mount();
-      const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
-      await press(m.decision.approve);
-      for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
-      const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await press(m.ui.submit.replace('{decision}', m.decision.approve));
-      await act(() => new Promise((r) => setTimeout(r, 20)));
-      return { m, reads: () => reads };
+      await openApprove();
+      await sendCode();
+      return { m: messages.en.ownerApproval, reads: () => reads };
     }
     it('shows the approved plan instead of asking again', async () => {
       const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
@@ -214,6 +223,42 @@ describe('approval page in live mode', () => {
     it.each(['step_up_failed', 'step_up_locked', 'OA-006'])('reads nothing again for a refusal that says it all (%s)', async (code) => {
       const { reads } = await send(code, () => new Response('', { status: 500 }));
       expect(reads()).toBe(1);
+    });
+  });
+
+  describe('an answer that comes late or not at all', () => {
+    const says = (view: unknown) => new Response(JSON.stringify({ status: 'review', view }));
+    /** Decisions are answered from `decisions`, reads of the plan from `reads`, one after the other. */
+    const service = (decisions: (() => Response)[], reads: (() => Response | Promise<Response>)[]) =>
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? decisions : reads).shift()!()));
+    const refused = () => new Response(JSON.stringify({ error: { code: 'OA-005' } }), { status: 409 });
+
+    it.each([
+      ['the owner has approved', () => new Response(JSON.stringify({ ok: true }))],
+      ['another owner has approved', refused],
+    ])('an old answer does not put "waiting" back after %s', async (_, second) => {
+      let late: (r: Response) => void = () => {};
+      service([refused, second], [() => says(fixtureReview), () => new Promise((r) => { late = r; }), () => says(approvedView)]);
+      await openApprove();
+      await sendCode();
+      await sendCode();
+      const m = messages.en.ownerApproval;
+      expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+      late(says(fixtureReview)); // read before the approval, and slow
+      await settle();
+      expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+      expect(host!.textContent).not.toContain(m.state.awaiting);
+    });
+
+    it.each(['en', 'ar'] as const)('a lost answer is not called "nothing was recorded" (%s)', async (locale) => {
+      const lost = () => { throw new TypeError('connection lost'); };
+      service([lost], [() => says(fixtureReview), lost]);
+      await openApprove(locale);
+      await sendCode(locale);
+      const said = host!.querySelector('#oa-refused')!.textContent;
+      expect(said).toBe(messages[locale].ownerApproval.error.generic);
+      expect(said).not.toMatch(/nothing was recorded|لم يُسجَّل/i);
+      expect(said).toContain(locale === 'ar' ? 'أعد تحميل هذه الصفحة' : 'Reload this page');
     });
   });
 
@@ -258,6 +303,23 @@ describe('approval page in live mode', () => {
     expect(text).not.toContain('platform.roles');
     expect(text).toContain(`${g.kind.platform}: platform.other`);
     expect(host!.querySelectorAll('section[aria-labelledby="oa-gaps"] li')).toHaveLength(3);
+  });
+
+  describe.each(['en', 'ar'] as const)('a legal part that is open (%s)', (locale) => {
+    const g = messages[locale].ownerApproval.gap;
+    const line = async (ref: string, status: 'partial' | 'uncovered') => {
+      const items = [{ kindKey: 'oa.gap.kind.compliance', status, statusKey: `oa.gap.status.${status}`, ref }];
+      const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, items } : s));
+      vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+      await mount(locale);
+      return host!.querySelector('section[aria-labelledby="oa-gaps"] li')!.textContent;
+    };
+    it('is not called missing from our library when it is partly covered', async () => {
+      expect(await line('einvoicing.uae_e_invoicing', 'partial')).toBe(`${g.status.partial} ${g.kind.compliance}: einvoicing.uae_e_invoicing`);
+    });
+    it.each(['uae_e_invoicing', 'zatca_phase1', 'zatca_phase2'] as const)('is said in words when it is not covered (%s)', async (mode) => {
+      expect(await line(`einvoicing.${mode}`, 'uncovered')).toBe(`${g.status.uncovered} ${g.item.einvoicing[mode]}`);
+    });
   });
 
   it.each([

@@ -34,7 +34,9 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   const { url, token, online } = services;
   const td = useTranslations('demo');
   const [decided, setDecided] = useState(0); // the test phone shows its next code after each decision
+  const asked = useRef(0); // how often the plan was asked for: a slow answer never replaces what was asked for after it
   const load = useCallback((signal?: AbortSignal) => {
+    asked.current += 1; // nothing can be asked while this one is under way, so its own answer is always the newest
     void fetchReview({ url, token, online }, signal).then((s) => {
       if (!signal?.aborted) setState(s);
     });
@@ -42,8 +44,9 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   // After a refusal: another tab or owner may have decided meanwhile. Only the same plan's newer state replaces what is on
   // the screen; anything else keeps the page and the reason (a changed plan is OA-006, which asks to read it again).
   const refresh = useCallback(() => {
+    const mine = ++asked.current;
     void fetchReview({ url, token, online }).then((s) => {
-      if (s.status === 'review') setState((old) => (old.status === 'review' && formKey(old.view) === formKey(s.view) ? s : old));
+      if (s.status === 'review' && mine === asked.current) setState((old) => (old.status === 'review' && formKey(old.view) === formKey(s.view) ? s : old));
     });
   }, [url, token, online]);
   useEffect(() => {

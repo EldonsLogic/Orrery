@@ -217,6 +217,11 @@
   border-block-start: var(--hairline);
 }
 
+.glance .line + .line {
+  margin-block-start: var(--space-0_5);
+  padding-block-start: var(--space-0_5);
+}
+
 .name {
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -304,6 +309,11 @@
 
 :lang(ar) .detail {
   line-height: var(--text-small-line-ar);
+}
+
+/* One approver after the other: the space shows where the next step begins. */
+.detail + .detail {
+  margin-block-start: var(--space-1_5);
 }
 
 .priceCard {

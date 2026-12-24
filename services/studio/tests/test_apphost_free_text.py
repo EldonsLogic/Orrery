@@ -143,8 +143,16 @@ def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_gi
 def test_a_vat_number_is_kept_and_nothing_else_is_guessed_when_the_ai_fails(host):
     say(host, "hello")
     reply = say(host, "Our VAT number is 300012345600003")
-    assert "one question at a time" in reply and "you said: “300012345600003”" in reply
+    assert "one question at a time" in reply and "you said: “Our VAT number is 300012345600003”" in reply
     assert list(session(host).answers) == ["q_vat_number"]  # the message is not taken for a company name
+
+
+def test_the_vat_number_of_another_company_is_listed_with_what_the_owner_said_about_it(host, ai):
+    text = "300012345600003 is the VAT number of our sister company, call Omar on 0551234567"
+    ai.on(text.replace("300012345600003", "[pd:number]").replace("0551234567", "[pd:phone]"))
+    say(host, "hello")
+    assert "you said: “300012345600003 is the VAT number of our sister company, call Omar on …”" in say(host, text)
+    assert "300012345600003" not in json.dumps(ai.calls) and session(host).answers["q_vat_number"]["status"] == "proposed"
 
 
 def test_an_instruction_is_flagged_and_approves_nothing(host, ai):

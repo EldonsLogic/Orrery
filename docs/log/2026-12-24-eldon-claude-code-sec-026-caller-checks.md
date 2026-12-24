@@ -24,8 +24,16 @@ The identity core checks its own callers before it ends sessions, suspends or re
 - GitHub at a61a88dca: 2269 control-plane tests pass, all checks green.
 - Local, on a copy: each of 56 guards of this PR and #1002 taken out once. 54 turned a test red at once. One was covered by a neighbouring guard (a tenant closed while it is suspended) and one had no test (a dead session that ends its own sessions); both tests are added.
 
+## Review round (Claude Sonnet 5.6 at 422ab6d6c: PASS, 1 Medium, 4 Low; #1002 merged first)
+- Medium, closed: a suspension or lift applied after the sessions of the person who asked were ended. One rule for this and for the staff change now (`_requester_counts`, and `requester_row` inside the write).
+- Low, closed: a saved change whose answer was lost was logged as refused. The store finds its own write again by a random id per try; an outcome that stays unknown is settled by the next approve call.
+- Low, closed: a failed platform record dropped the tenant's record. Each is tried on its own and a missing one is written later.
+- Low, closed: the owner who stays must have a second factor.
+- Low, closed: `check_role_grant` and the unguarded removal of the owner role are in the list of what is left.
+- Local, on a copy: the new tests were red on the code before this round. Taking the new guards out once showed one without a test (whose write it was, two windows of one person) and a gap beside it (another admin completes the log before the store looks again); both are closed with tests.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Review of both SEC-026 drafts, #1002 first. Then review-queue `claim`, the MFA factor changes and the pack `rollback_pin` on tickets (SEC-026).
+Review of both SEC-026 drafts, #1002 first. Then review-queue `claim`, the MFA factor changes and the pack `rollback_pin` and `sign_off` on tickets, a caller check for `check_role_grant`, and the owner rule for taking the owner role away (SEC-026).

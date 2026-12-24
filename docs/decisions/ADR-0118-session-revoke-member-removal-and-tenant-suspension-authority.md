@@ -39,8 +39,9 @@ Eldon accepted all four answers below on 2026-12-10. The partner has not answere
 ## As built (SEC-026)
 `services/control-plane/identity/revocation.py`, with the digests in `bindings.py`. No route calls it yet.
 - Items 1 to 5 and 7: the methods check their caller, spend a ticket for everything but one's own sessions, and check again after it.
-- Item 3: the store refuses, inside the write, to suspend or remove an owner unless another owner is active. Who is an owner comes from the tenant's role store, which is not part of that transaction.
-- Item 4: request and approval by two `platform_admin`s, also for the lift. The founder role alone does not count, linked accounts count as one person, and the person who asked must still be an admin at approval. A request lives 24 hours and is void after any suspension or lift. The lift goes back to the status before (trial or active). The tenant's own audit shows the role only.
+- Item 3: the store refuses, inside the write, to suspend or remove an owner unless another owner is active and has a second factor, because an owner cannot sign in without one. Who is an owner comes from the tenant's role store, which is not part of that transaction. Taking the owner role away there is not guarded: the role-change path, when it is built, must ask the same rule.
+- Item 4: request and approval by two `platform_admin`s, also for the lift. The founder role alone does not count, linked accounts count as one person, and the person who asked must still be an admin at approval, with an active account and no session ended since they asked. A request lives 24 hours and is void after any suspension or lift. The lift goes back to the status before (trial or active). The tenant's own audit shows the role only. A result record that could not be written stays noted on the request, and the next approve call writes it.
+- `check_role_grant` still trusts its caller; this ADR does not name it.
 - Refused until decided: a member who is neither owner nor admin leaving on their own; a hold by one admin; any staff role other than `platform_admin` (Q-225 (b)).
 
 ## Supersedes

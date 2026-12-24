@@ -9,7 +9,7 @@ from test_plt034 import Roles, code, staff
 
 from identity import Channel, IdentityError, TenantChange, TenantStatus
 from identity.bindings import TENANT_APPROVE, TENANT_REQUEST, tenant_change_digest, tenant_request_digest
-from identity.models import TenantState
+from identity.models import PrincipalKind, TenantState
 from identity.repository import AUDITED, InMemoryRepository
 from identity.revocation import TENANT_CHANGE_TTL
 
@@ -116,11 +116,30 @@ def test_one_person_cannot_do_both_steps(s):
     assert not suspended(s)
 
 
-@pytest.mark.parametrize("lost", [lambda w: w.idn.staff_roles.table.pop("s-admin"),
-                                  lambda w: row(w, "s-admin", active=False)], ids=["role", "account"])
-def test_the_one_who_asked_must_still_be_an_admin(s, lost):
-    cid = ask(s)
+GONE = [lambda w: w.idn.staff_roles.table.pop("s-admin"), lambda w: row(w, "s-admin", active=False),
+        lambda w: w.repo.bump_staff_session("s-admin"), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
+
+
+@pytest.mark.parametrize("suspend", [True, False], ids=["suspend", "lift"])
+@pytest.mark.parametrize("lost", GONE, ids=["role", "account", "sessions", "no person"])
+def test_a_request_dies_with_the_right_of_the_person_who_asked(s, lost, suspend):
+    if not suspend:
+        approve(s, ask(s, who="s-admin3"))
+    cid = ask(s, suspend)
     lost(s)
+    assert code(lambda: approve(s, cid)) == "IDN-085" and suspended(s) is not suspend
+    assert "requester_no_longer_counts" in s.audit.events()[-1].detail
+
+
+@pytest.mark.parametrize("lost", GONE[1:], ids=["account", "sessions", "no person"])
+def test_the_store_asks_for_the_requester_inside_the_write(s, lost):
+    cid, write = ask(s), s.repo._cas_tenant_change
+
+    def late(*a):  # after every check of the service, between the store's own read and its write
+        s.repo._cas_tenant_change = write
+        lost(s)
+        return write(*a)
+    s.repo._cas_tenant_change = late
     assert code(lambda: approve(s, cid)) == "IDN-085" and not suspended(s)
 
 
@@ -141,7 +160,8 @@ def test_each_step_needs_its_own_ticket(s):
 
 
 @pytest.mark.parametrize("field, value", [("tenant_id", "t-b"), ("suspend", False), ("seq", 1), ("requested_by", "s-2"),
-                                          ("requested_at", 5), ("expires_at", 5), ("change_id", "x")])
+                                          ("requested_at", 5), ("expires_at", 5), ("change_id", "x"),
+                                          ("requester_session", 9)])
 def test_the_approver_signs_every_field_that_was_shown(s, field, value):
     cid = ask(s)
     c = s.staff_claims("s-admin2")
@@ -154,10 +174,11 @@ def test_the_approver_signs_every_field_that_was_shown(s, field, value):
     (lambda w, cid: w.idn.staff_roles.table.pop("s-admin2"), "IDN-071"),
     (lambda w, cid: w.repo.bump_staff_session("s-admin2"), "IDN-009"),
     (lambda w, cid: row(w, "s-admin", active=False), "IDN-085"),
+    (lambda w, cid: w.repo.bump_staff_session("s-admin"), "IDN-085"),
     (lambda w, cid: tenant(w, status=TenantStatus.DELETED), "IDN-084"),
     (lambda w, cid: w.repo._tenant_changes.update({cid: dataclasses.replace(
         w.repo.get_tenant_change(cid), tenant_id="t-b")}), "IDN-085")],
-    ids=["role", "sessions", "the first admin", "tenant closed", "another request under the same id"])
+    ids=["role", "sessions", "the first admin", "their sessions", "tenant closed", "another request under the same id"])
 def test_what_changed_while_identity_answered_applies_nothing(s, change, want):
     cid = ask(s)
     redeem = s.idn.step_up_redeemer
@@ -217,10 +238,11 @@ def test_a_request_from_before_a_lift_does_not_suspend_again(s):
     assert code(lambda: approve(s, stale)) == "IDN-085" and not suspended(s)
 
 
-def test_two_approvers_at_once_apply_it_once(s):
+@pytest.mark.parametrize("second", ["s-admin3", "s-admin2"], ids=["two people", "one person in two windows"])
+def test_two_approvals_at_once_apply_it_once(s, second):
     cid = ask(s)
     calls = []
-    for who in ("s-admin2", "s-admin3"):
+    for who in ("s-admin2", second):
         c = s.staff_claims(who)
         calls.append((c, ticket(s, c, cid)))
     write, ready, out = s.repo._cas_tenant_change, threading.Barrier(2), []
@@ -283,15 +305,65 @@ def test_without_the_intent_record_nothing_is_suspended(s):
     assert suspended(s)
 
 
-@pytest.mark.parametrize("missing", [None, "t-a"], ids=["platform record", "tenant record"])
-def test_a_result_that_cannot_be_logged_is_not_plain_success_and_not_a_refusal(s, missing):
-    cid = ask(s)
-    failing(s, lambda kw: kw["action"] == "tenant.suspend" and kw["tenant"] == missing)
+def results(w, denied=0):
+    """Which logs hold the result, and that nothing calls it a refusal."""
+    assert len([e for e in w.audit.events() if e.decision == "deny"]) == denied
+    return [e.tenant for e in w.audit.events() if e.action == "tenant.suspend"]
+
+
+@pytest.mark.parametrize("missing, kept", [((None,), ["t-a"]), (("t-a",), [None]), ((None, "t-a"), [])],
+                         ids=["platform record", "tenant record", "both"])
+def test_one_missing_record_does_not_drop_the_other_and_is_written_later(s, missing, kept):
+    cid, customer = ask(s), s.claims("p-owner")
+    failing(s, lambda kw: kw["action"] == "tenant.suspend" and kw["tenant"] in missing)
     assert code(lambda: approve(s, cid)) == "IDN-087"
-    assert suspended(s) and not [e for e in s.audit.events() if e.decision == "deny"]
+    assert suspended(s) and results(s) == kept
+    c = s.staff_claims("s-admin3")
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-087" and results(s) == kept
+    del s.audit.record
+    assert code(lambda: s.idn.approve_tenant_change(customer, cid)) == "IDN-006" and results(s, 1) == kept
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"  # costs no ticket, changes nothing
+    assert sorted(results(s, 1), key=str) == [None, "t-a"] and s.repo.get_tenant("t-a").suspension_seq == 1
+    late = [e for e in s.audit.events() if e.action == "tenant.suspend" and e.tenant is None][-1]
+    assert late.subject == "s-admin2" and ("logged_by=s-admin3" in late.detail) is (None in missing)
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"
+    assert len([e for e in s.audit.events() if e.action == "tenant.suspend"]) == 2  # nothing is left to write
 
 
-def test_a_store_that_answers_with_an_error_is_unknown_and_not_a_refusal(s):
+@pytest.mark.parametrize("busy_before", [0, 7], ids=["first try", "last try"])
+def test_a_saved_change_whose_answer_was_lost_is_found_again(s, busy_before):
+    cid, write, tries = ask(s), s.repo._cas_tenant_change, []
+
+    def lost_answer(*a):
+        tries.append(1)
+        if len(tries) > busy_before:
+            write(*a)
+        return False
+    s.repo._cas_tenant_change = lost_answer
+    assert s.repo._CAS_TRIES == 8
+    approve(s, cid)
+    assert suspended(s) and results(s) == [None, "t-a"] and len(tries) == busy_before + 1
+
+
+def test_a_lost_answer_is_no_refusal_even_if_another_admin_completed_the_log_first(s):
+    cid, write, c = ask(s), s.repo._cas_tenant_change, s.staff_claims("s-admin3")
+
+    def lost_answer(*a):
+        write(*a)
+        assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"
+        return False
+    s.repo._cas_tenant_change = lost_answer
+    approve(s, cid)
+    assert suspended(s) and results(s) == [None, "t-a"]
+
+
+def test_a_second_try_of_the_same_person_does_not_claim_the_first_ones_write(s):
+    change = s.repo.get_tenant_change(ask(s))
+    assert s.repo.apply_tenant_change(change, "s-admin2", AUDITED).approved_by == "s-admin2"
+    assert s.repo.apply_tenant_change(change, "s-admin2", AUDITED) is None
+
+
+def test_a_store_that_answers_with_an_error_is_unknown_until_the_next_look(s):
     cid = ask(s)
 
     def lost_reply(*a):
@@ -301,6 +373,9 @@ def test_a_store_that_answers_with_an_error_is_unknown_and_not_a_refusal(s):
     assert code(lambda: approve(s, cid)) == "IDN-087"
     last = s.audit.events()[-1]
     assert (last.action, last.decision, last.code) == ("tenant.suspend.outcome_unknown", "allow", "IDN-087")
+    assert results(s) == []
+    assert code(lambda: s.idn.approve_tenant_change(s.staff_claims("s-admin2"), cid)) == "IDN-085"
+    assert results(s) == [None, "t-a"]
 
 
 def busy(w):
@@ -331,9 +406,9 @@ def test_the_store_refuses_a_change_without_the_service(s):
 
 
 def test_the_digests_are_pinned():
-    change = TenantChange("c-1", "t-é", True, 3, "s-1", 1_900_000_000, 1_900_086_400)
+    change = TenantChange("c-1", "t-é", True, 3, "s-1", 1_900_000_000, 1_900_086_400, 4)
     assert tenant_change_digest(change) == hashlib.sha256(
-        '["tenant.suspension.approve/v1","c-1","t-é",true,3,"s-1",1900000000,1900086400]'.encode()).hexdigest()
+        '["tenant.suspension.approve/v1","c-1","t-é",true,3,"s-1",1900000000,1900086400,4]'.encode()).hexdigest()
     assert tenant_request_digest("t-a", False) == hashlib.sha256(
         b'["tenant.suspension.request/v1","t-a",false]').hexdigest()
     assert (TENANT_REQUEST, TENANT_APPROVE) == ("tenant.suspension.request", "tenant.suspension.approve")

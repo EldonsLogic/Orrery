@@ -229,13 +229,16 @@ def alone(w, how):
         w.repo.bump_membership_session("p-owner2", "t-a", status=MembershipStatus.SUSPENDED)
     elif how == "disabled":
         w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), active=False))
+    elif how == "no second factor":
+        w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), mfa_enrolled=False))
+        assert code(lambda: w.login("p-owner2")) in ("IDN-013", "IDN-014")  # this owner could not come in
     else:
         w.resolver.roles[("t-a", "p-owner2")] = RuntimeError("down")
 
 
 @pytest.mark.parametrize("act", ENDING)
-@pytest.mark.parametrize("other", ["never had one", "suspended", "disabled", "unreadable"])
-def test_the_last_active_owner_stays(s, act, other):
+@pytest.mark.parametrize("other", ["never had one", "suspended", "disabled", "no second factor", "unreadable"])
+def test_the_last_owner_who_can_sign_in_stays(s, act, other):
     alone(s, other)
     c = s.claims("p-owner")
     t = pay(s, act, c, "p-owner")
@@ -250,6 +253,18 @@ def test_an_owner_may_step_down_while_another_is_active(s, act):
     run(s, act, c, "p-owner", pay(s, act, c, "p-owner"))
     row = s.repo.get_membership("p-owner", "t-a")
     assert row is None or row.status is MembershipStatus.SUSPENDED
+
+
+@pytest.mark.parametrize("act", ENDING)
+def test_the_store_asks_for_the_second_factor_of_the_owner_who_stays(s, act):
+    write, c = s.repo._write_membership, s.claims("p-owner")
+
+    def late(*a):  # after every check of the service
+        alone(s, "no second factor")
+        return write(*a)
+    s.repo._write_membership = late
+    assert code(lambda: run(s, act, c, "p-owner", pay(s, act, c, "p-owner"))) == "IDN-082"
+    assert s.repo.get_membership("p-owner", "t-a").status is MembershipStatus.ACTIVE
 
 
 @pytest.mark.parametrize("first", ENDING)

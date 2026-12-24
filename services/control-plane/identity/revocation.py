@@ -11,7 +11,7 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, SESSION_REVOKE, STAFF_SESS
                        TENANT_REQUEST, member_act_digest, staff_session_digest, tenant_change_digest,
                        tenant_request_digest)
 from .errors import IdentityError
-from .models import (OPEN_TENANT, MembershipStatus, PrincipalKind, Realm, StaffChangeStatus, TenantChange,
+from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
 from .policy import is_owner, is_owner_or_admin, resolve_roles
 from .repository import AUDITED
@@ -192,7 +192,7 @@ class Revocation:
                                tenant_request_digest(tenant_id, suspend))
             now = self.now()
             change = TenantChange(secrets.token_urlsafe(16), tenant_id, suspend, tenant.suspension_seq,
-                                  caller.subject, now, now + TENANT_CHANGE_TTL)
+                                  caller.subject, now, now + TENANT_CHANGE_TTL, caller.session_version)
             self.repo.put_tenant_change(change)
             return change.change_id
 
@@ -206,10 +206,7 @@ class Revocation:
             raise IdentityError("IDN-086", "approver_is_requester")
         if self._same_person(caller.subject, change.requested_by):
             raise IdentityError("IDN-086", "approver_linked_to_requester")
-        asker = self.repo.get_staff(change.requested_by)  # two staff admins, both still in office
-        if (asker is None or not asker.active or asker.kind is not PrincipalKind.HUMAN
-                or RESTRICTED_STAFF_ROLE not in self.staff_roles_of(change.requested_by)):
-            raise IdentityError("IDN-085", "requester_not_platform_admin")
+        self._requester_counts(change, "IDN-085")
         if self._changeable(change.tenant_id, change.suspend).suspension_seq != change.seq:
             raise IdentityError("IDN-085", "suspended_or_lifted_since")
         return change
@@ -217,22 +214,19 @@ class Revocation:
     def approve_tenant_change(self, caller, change_id, step_up_ticket=None) -> None:
         """`step_up_ticket`: `TENANT_APPROVE`, the change id, `tenant_change_digest(change)`. The tenant row and the
         `applied` mark are one write, so one request works once. The platform log gets the intent before the
-        write and the result after it, with both staff ids; the tenant's own log gets the result with the role
-        only (Q-455). IDN-087: saved, or perhaps saved, but not fully logged; that is never logged as a refusal."""
+        write. IDN-087: saved, or perhaps saved, but not fully logged; that is never logged as a refusal. Approving
+        it again then writes only the records that are missing (no ticket) and answers IDN-085."""
         me = getattr(caller, "subject", None)
         with self.decision("tenant.change.approve", Realm.STAFF, me, None, f"change={change_id}") as ctx:
+            self._finish_tenant_log(ctx, caller, change_id)
             shown = self._tenant_change_open_to(caller, change_id)
             self._spend(caller, step_up_ticket, TENANT_APPROVE, change_id, tenant_change_digest(shown))
             change = self._tenant_change_open_to(caller, change_id)
             if change != shown:
                 raise IdentityError("IDN-085", "request_changed")
-            act = "tenant.suspend" if change.suspend else "tenant.lift"
-            who = f"tenant={change.tenant_id} requested_by={change.requested_by} approved_by={me} change={change_id}"
-
-            def log(action, decision=ALLOW, code="OK", subject=me, tenant=None, detail=who):
-                self.audit.record(at=self.clock(), action=action, decision=decision, code=code,
-                                  realm=Realm.STAFF.value, subject=subject, tenant=tenant, detail=detail)
-            log(f"{act}.apply_intent")
+            act, who = self._tenant_act(change, me)
+            self.audit.record(at=self.clock(), action=f"{act}.apply_intent", decision=ALLOW, code="OK",
+                              realm=Realm.STAFF.value, subject=me, tenant=None, detail=who)
             if not change.suspend:  # no session from before may live again; a busy row keeps the tenant suspended
                 self._bump_all(self.repo.memberships_for_tenant(change.tenant_id))
             try:
@@ -251,8 +245,42 @@ class Revocation:
                     self._bump_all(self.repo.memberships_for_tenant(change.tenant_id))
                 except Exception:  # the status alone already blocks every session; the lift ends them first
                     self._record(DENY, "tenant.suspend.sessions", me, who, "IDN-075")
+            self._log_tenant_change(done)
+
+    @staticmethod
+    def _tenant_act(change, approver) -> tuple:
+        return ("tenant.suspend" if change.suspend else "tenant.lift",
+                f"tenant={change.tenant_id} requested_by={change.requested_by} approved_by={approver} "
+                f"change={change.change_id}")
+
+    def _finish_tenant_log(self, ctx, caller, change_id) -> None:
+        """An applied change with a result record missing: write it, for any platform admin."""
+        self._restricted_caller(caller)
+        change = self.repo.get_tenant_change(change_id) if isinstance(change_id, str) else None
+        if change is None or change.status is not StaffChangeStatus.APPLIED or not change.unlogged:
+            return
+        ctx["no_deny"] = True  # the records stand in; nothing was approved or refused now
+        self._log_tenant_change(change, f" logged_by={caller.subject}")
+        raise IdentityError("IDN-085", "already_applied")
+
+    def _log_tenant_change(self, change, late="") -> None:
+        """The result: the platform log with both staff ids, the tenant's own log with the role only (Q-455).
+        One that fails does not stop the other, and stays noted on the change until it is written: a record
+        may be there twice, but is not lost. IDN-087 while one is missing."""
+        act, who = self._tenant_act(change, change.approved_by)
+        records = {"platform": (change.approved_by, None, who + late),
+                   "tenant": (RESTRICTED_STAFF_ROLE, change.tenant_id, "")}
+        missing = []
+        for log in change.unlogged:
+            subject, tenant, detail = records[log]
             try:
-                log(act)
-                log(act, subject=RESTRICTED_STAFF_ROLE, tenant=change.tenant_id, detail="")
+                self.audit.record(at=self.clock(), action=act, decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                  subject=subject, tenant=tenant, detail=detail)
             except Exception:
-                raise IdentityError("IDN-087") from None
+                missing.append(log)
+        try:
+            self.repo.note_tenant_change_logs(change, tuple(missing))
+        except Exception:
+            pass  # still noted as missing: the next approve call writes it once more
+        if missing:
+            raise IdentityError("IDN-087")

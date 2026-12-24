@@ -37,14 +37,15 @@ the same transaction that another owner's membership and person are active (lock
 rows), and `apply_tenant_change` writes the tenant row and the change row in one
 transaction. Who is an owner comes from the tenant's own role store, outside it."""
 
+import secrets
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from typing import Optional
 
 from .errors import IdentityError
-from .models import (OPEN_TENANT, GrantStatus, Invite, Membership, MembershipStatus, Person,
-                     PrincipalKind, RefreshRecord, StaffChange, StaffChangeStatus, StaffIdentity,
+from .models import (OPEN_TENANT, TENANT_CHANGE_LOGS, GrantStatus, Invite, Membership, MembershipStatus,
+                     Person, PrincipalKind, RefreshRecord, StaffChange, StaffChangeStatus, StaffIdentity,
                      SupportGrant, TenantChange, TenantState, TenantStatus)
 
 
@@ -182,10 +183,12 @@ class Repository(ABC):
         """Write `new` only if the stored person still equals `expected`, atomically."""
 
     def has_active_member(self, tenant_id: str, person_ids) -> bool:
-        """One of these people is active and has an active membership in the tenant."""
+        """One of these owners can sign in here: active, with an active membership and a second
+        factor, which an owner's sign-in needs (`policy.MFA_FUNCTIONS`)."""
         for pid in person_ids:
             m, p = self.get_membership(pid, tenant_id), self.get_person(pid)
-            if m is not None and m.status is MembershipStatus.ACTIVE and p is not None and p.active:
+            if m is not None and m.status is MembershipStatus.ACTIVE and p is not None and p.active \
+                    and p.mfa_enrolled is True:
                 return True
         return False
 
@@ -266,24 +269,36 @@ class Repository(ABC):
     @abstractmethod
     def get_tenant_change(self, change_id: str) -> Optional[TenantChange]: ...
     @abstractmethod
-    def _cas_tenant_change(self, exp_tenant, new_tenant, exp_change, new_change) -> bool:
+    def _cas_tenant_change(self, asker, exp_tenant, new_tenant, exp_change, new_change) -> bool:
         """One transaction: both rows, each written only if it still equals its expected
-        row; False (nothing written) otherwise."""
+        row and the asker's staff row still equals `asker`; False (nothing written) otherwise."""
+    @abstractmethod
+    def note_tenant_change_logs(self, change: TenantChange, unlogged: tuple) -> bool:
+        """Set only `unlogged`, if the stored row still equals `change`; False otherwise."""
 
     def apply_tenant_change(self, change: TenantChange, approver: str, authority) -> Optional[TenantChange]:
         """Suspend the tenant, or lift it to the status it had, and mark the change applied
         in ONE transaction, on the current tenant row (a concurrent MFA change is kept).
         None, with nothing written, if the change is no longer `change` or the tenant was
-        suspended, lifted or closed since it was asked for. Audited service methods only."""
+        suspended, lifted or closed since it was asked for; IDN-085 if the person who asked no
+        longer counts. A write whose answer was lost is found again by its `apply_id`. Audited
+        service methods only."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        done = replace(change, status=StaffChangeStatus.APPLIED, approved_by=approver)
-        for _ in range(self._CAS_TRIES):
-            cur = self.get_tenant(change.tenant_id)
-            if (cur is None or cur.suspension_seq != change.seq
-                    or self.get_tenant_change(change.change_id) != change
+        done = replace(change, status=StaffChangeStatus.APPLIED, approved_by=approver,
+                       apply_id=secrets.token_urlsafe(16), unlogged=TENANT_CHANGE_LOGS)
+        for tries_left in range(self._CAS_TRIES, -1, -1):
+            cur, stored = self.get_tenant(change.tenant_id), self.get_tenant_change(change.change_id)
+            if stored is not None and stored.apply_id == done.apply_id:
+                return stored  # written by this call; only the answer was lost
+            if not tries_left:
+                break
+            if (cur is None or cur.suspension_seq != change.seq or stored != change
                     or change.status is not StaffChangeStatus.PENDING):
                 return None
+            asker = self.requester_row(change)
+            if asker is None:
+                raise IdentityError("IDN-085", "requester_no_longer_counts")
             if change.suspend and cur.status in OPEN_TENANT:
                 to, was = TenantStatus.SUSPENDED, cur.status
             elif (not change.suspend and cur.status is TenantStatus.SUSPENDED
@@ -292,7 +307,7 @@ class Repository(ABC):
             else:
                 return None
             new = replace(cur, status=to, suspended_from=was, suspension_seq=cur.suspension_seq + 1)
-            if self._cas_tenant_change(cur, new, change, done):
+            if self._cas_tenant_change(asker, cur, new, change, done):
                 return done
         raise IdentityError("IDN-075")
 
@@ -632,9 +647,17 @@ class InMemoryRepository(Repository):
     def get_tenant_change(self, change_id):
         return self._tenant_changes.get(change_id)
 
-    def _cas_tenant_change(self, exp_tenant, new_tenant, exp_change, new_change):
+    def note_tenant_change_logs(self, change, unlogged):
         with self._staff_lock:
-            if (self._tenants.get(new_tenant.tenant_id) != exp_tenant
+            if self._tenant_changes.get(change.change_id) != change:
+                return False
+            self._tenant_changes[change.change_id] = replace(change, unlogged=unlogged)
+            return True
+
+    def _cas_tenant_change(self, asker, exp_tenant, new_tenant, exp_change, new_change):
+        with self._staff_lock:
+            if (self._staff.get(asker.staff_id) != asker
+                    or self._tenants.get(new_tenant.tenant_id) != exp_tenant
                     or self._tenant_changes.get(new_change.change_id) != exp_change):
                 return False
             self._tenants[new_tenant.tenant_id] = new_tenant

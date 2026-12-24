@@ -36,6 +36,6 @@ def tenant_request_digest(tenant_id, suspend) -> str:
 
 def tenant_change_digest(change) -> str:
     """`["tenant.suspension.approve/v1", change_id, tenant_id, suspend, seq, requested_by, requested_at,
-    expires_at]`."""
+    expires_at, requester_session]`."""
     return digest("tenant.suspension.approve/v1", change.change_id, change.tenant_id, change.suspend, change.seq,
-                  change.requested_by, change.requested_at, change.expires_at)
+                  change.requested_by, change.requested_at, change.expires_at, change.requester_session)

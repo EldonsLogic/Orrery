@@ -41,8 +41,8 @@ class ControlPlaneAccess:
         if not isinstance(req.agent_id, str) or not req.agent_id:
             raise Denied("agent_unknown")
         from runtime.kill_switch import RunGate  # here, not above: the runtime package imports this one
-        if self._kill is None or RunGate(self._kill, req.tenant_id, req.agent_id).check(self._identity.now()) is not None:
-            raise Denied("agent_stopped")
+        if RunGate(self._kill, req.tenant_id, req.agent_id).check(self._identity.now()) is not None:
+            raise Denied("agent_stopped")  # also without a kill switch: it cannot be read, so the agent stops
         move = req.arguments.get("transition_id")
         if self._agent_may is None or \
                 self._agent_may(req.tenant_id, req.agent_id, req.user_id, req.tool, move) is not True:

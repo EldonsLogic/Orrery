@@ -148,7 +148,7 @@ def test_the_checker_reads_rules_for_rows_and_refuses_sets_from_before_them(bp):
     assert get["field_access"]["hidden_by_role"]["sales_rep"] == ["lines.unit_price"]
     assert check_tool_api(defs) == []
     assert "TAPI-SHAPE-003" in {i.code for i in check_tool_api({**defs, "toolApiVersion": "0.2.0"})}
-    for bad in ("lines.", ".unit_price", "lines.unit_price.x", "lines unit_price", "Lines.unit_price"):
+    for bad in ("lines.", ".unit_price", "lines.unit_price.value", "lines unit_price", "Lines.unit_price"):
         broken = copy.deepcopy(defs)
         next(t for t in broken["tools"] if t["name"] == "sales_order.get")["field_access"]["hidden_by_role"]["sales_rep"] = [bad]
         assert "TAPI-SHAPE-005" in {i.code for i in check_tool_api(broken)}
@@ -201,6 +201,10 @@ def test_everybody_who_may_read_items_reads_all_of_them(shop, who):
 
 
 def test_only_reading_items_is_shared(bp, tmp_path):
+    item = entity(bp, "item")  # without a cost there is nothing to hide, so only the scope is left to stop an export
+    item["fields"] = [f for f in item["fields"] if f["id"] != "cost_price"]
+    for p in (p for r in bp["roles"] for p in r["permissions"]):
+        p["hiddenFields"] = [f for f in p.get("hiddenFields", []) if f != "cost_price"]
     role(bp, "sales_rep")["permissions"] = [p for p in role(bp, "sales_rep")["permissions"] if p["entity"] != "item"]
     role(bp, "sales_rep")["permissions"].append({"entity": "item", "actions": ["read", "create", "update", "export"]})
     w = world(bp, tmp_path)

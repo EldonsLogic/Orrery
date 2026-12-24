@@ -57,9 +57,11 @@ def staff_request_digest(action, staff_a, staff_b, flag) -> str:
 
 def staff_change_digest(change) -> str:
     """The request the approver is shown: `["staff.change.approve/v1", change_id, action, staff_a,
-    staff_b, flag, requested_by, requested_at, expires_at]` (times are integers)."""
+    staff_b, flag, requested_by, requested_at, expires_at, requester_session]` (times and the session
+    version are integers)."""
     return _digest("staff.change.approve/v1", change.change_id, change.action, change.staff_a, change.staff_b,
-                   change.flag, change.requested_by, change.requested_at, change.expires_at)
+                   change.flag, change.requested_by, change.requested_at, change.expires_at,
+                   change.requester_session)
 
 
 def secret_hash(secret: str) -> str:
@@ -536,10 +538,19 @@ class IdentityService:
             check()
             now = self.now()
             change = StaffChange(secrets.token_urlsafe(16), action, staff_a, staff_b, flag,
-                                 caller.subject, now, now + STAFF_CHANGE_TTL)
+                                 caller.subject, now, now + STAFF_CHANGE_TTL,
+                                 requester_session=caller.session_version)
             self.repo.put_change(change)
             self._notify(change, "requested")
             return change.change_id
+
+    def _requester_counts(self, change, code) -> None:
+        """Two people decide, so the one who asked must still count when the other approves:
+        an active human with the role, and no session ended since. The store asks for the
+        account and the sessions again inside the write."""
+        if (self.repo.requester_row(change) is None
+                or RESTRICTED_STAFF_ROLE not in self.staff_roles_of(change.requested_by)):
+            raise IdentityError(code, "requester_no_longer_counts")
 
     def _approvable(self, caller, change_id) -> tuple:
         """Every check of an approval except its ticket: (request, clock, settle, reclaim)."""
@@ -573,6 +584,7 @@ class IdentityService:
                (change.requested_by, change.staff_a, change.staff_b)):
             raise IdentityError("IDN-071", "approver_linked_to_party")
         if not settle:
+            self._requester_counts(change, "IDN-073")
             self._validate_change(change.action, change.staff_a, change.staff_b,
                                   change.flag, change.requested_by)
             if (change.action == "founder" and self.repo.any_founder_ever()

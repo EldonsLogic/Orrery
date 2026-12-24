@@ -225,7 +225,10 @@ class MigrationGrantService:
             source, start, state = self._issuable(staff, tenant_id, blueprint_id, revision, target_version)
             ref = self._pay(staff, step_up_ticket, issue_binding(
                 tenant_id, support_grant_id, blueprint_id, revision, start, target_version, state, source))
-            self._caller(staff, support_grant_id, tenant_id)  # identity may answer late: asked again before any write
+            # identity may answer late: everything is asked again before any write, the revision too
+            self._caller(staff, support_grant_id, tenant_id)
+            if self._issuable(staff, tenant_id, blueprint_id, revision, target_version) != (source, start, state):
+                raise MigrationGrantError("MGV-005")
             now = self._clock()
         except MigrationGrantError as e:
             self._deny(staff, support_grant_id, tenant_id, e.code)

@@ -339,6 +339,12 @@ class SimulatedSiteDB:
         self.rows.setdefault(tbl, {})
         self.table_columns.setdefault(tbl, _std_columns())
 
+        if dt in ("Report", "Workflow") and not doc.get("modified"):
+            # BPL-033 slice 3 fix round 2 (Eldon's change 1): the engine's `as_dict` holds `creation` and `modified` as
+            # datetimes (DATETIME(6)). Stamped once, at insert (a saved row carries its own), so tests that compare whole
+            # rows stay equal; the engine moves `modified` on every save.
+            doc["modified"] = self.site_now()
+            doc.setdefault("creation", doc["modified"])
         if dt == "Custom Field":
             prev = self.rows[tbl].get(name)
             doc["creation"] = prev.get("creation") if prev is not None else self.site_now()
@@ -419,7 +425,7 @@ def engine_cint(value: Any) -> int:
     """The engine's `cint`: an integer, or 0 for anything it cannot read as one (`"True"` reads as 0)."""
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - as the engine's `cint` (frappe v15.131.0 utils/data.py): "inf" reads as 0 too
         return 0
 
 

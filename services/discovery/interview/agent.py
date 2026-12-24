@@ -95,10 +95,18 @@ class Interviewer:
 
     def _advance(self, s: Session) -> None:
         for q in self.catalog.questions:
+            if q.id == "q_vat_number" and self._no_vat(s):
+                s.retries.pop(q.id, None)  # so it is asked once the No becomes a Yes, whatever happened before
+                continue
             if q.id not in s.answers and s.retries.get(q.id, 0) <= self.max_retries:
                 s.current, s.state = q.id, "asking"
                 return
         s.current, s.state = None, "complete"
+
+    def _no_vat(self, s: Session) -> bool:
+        """There is no VAT number to ask for: the owner's own No, or a country where we found no VAT."""
+        return (self._val(s, "q_vat_registered", "vat_registered") is False
+                or not instantiate_module().vat_applies(self._val(s, "q_country", "country")))
 
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
@@ -293,12 +301,21 @@ class Interviewer:
         s.retries.pop(qid, None)
         self._advance(s)
 
+    @staticmethod
+    def ask_again(s: Session, *qids: str) -> None:
+        """These answers no longer hold: their questions are open again, from the next `advance` on."""
+        for qid in qids:
+            s.answers.pop(qid, None)
+            s.retries.pop(qid, None)
+
     def resolve_contradiction(self, s: Session, qid: str, keep_new: bool) -> None:
         if qid not in s.pending:
             raise InterviewError("no open contradiction for that question")
         new, words = s.pending.pop(qid), s.said.pop(qid, None)
         if keep_new:
             s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
+            if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country
+                self.ask_again(s, *(x for x in ("q_vat_registered", "q_vat_number") if s.answers.get(x, {}).get("status") != "proposed"))
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:
@@ -336,9 +353,12 @@ class Interviewer:
                 answers.update({k: v for k, v in a["values"].items() if not (isinstance(v, str) and v in SENTINELS)})
             else:
                 interview[q.id] = a["values"][q.id]
-        errors: list = []
+        errors, rules = [], instantiate_module()
+        if not rules.vat_applies(answers.get("country")):  # the answers stay as given; the plan has no registration and no number
+            answers["vat_registered"] = False
+            answers.pop("vat_number", None)
         try:
-            instantiate_module().check_answers(dict(answers))
+            rules.check_answers(dict(answers))
         except Exception as e:  # noqa: BLE001 - InstantiationError from a script loaded by path
             errors.append(str(e))
         missing = [q.id for q in self.catalog.questions if q.required and q.id not in s.answers]

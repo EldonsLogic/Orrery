@@ -60,7 +60,7 @@ def test_one_message_answers_several_questions_as_proposals_with_the_owners_word
     d = iv.draft_input(s)
     assert d["ready"] is False and "branches" not in d["answers"] and "q_customer_terms" not in d["interview"]
     assert len(port.calls) == 1 and port.calls[0]["task"] == "extract_message"
-    assert s.current == "q_languages"  # the next question nobody has answered
+    assert s.current == "q_sector"  # the next question nobody has answered
 
 
 def test_arabic_dual_and_thousands_are_found_in_the_owners_words(iv):
@@ -173,7 +173,7 @@ def test_two_registration_numbers_are_never_joined_into_one(iv, text):
 
 def test_a_number_is_a_registration_number_only_when_its_question_is_on_the_screen(iv):
     s = iv.start("s1")
-    for qid in ("q_company_name", "q_country", "q_languages", "q_currency"):
+    for qid in ("q_company_name", "q_sector", "q_country", "q_languages", "q_currency"):
         s.answers[qid] = {"values": {}, "source": "owner", "status": "confirmed"}
     iv.advance(s)
     port = Port(fact("q_branches", 2, "2 branches", "branches"))
@@ -447,11 +447,56 @@ FIRST = "We're Al Noor Trading with two shops. "
     ("مسجلون في الضريبة؟ لا", "مسجلون في الضريبة", "مسجلون في الضريبة؟ لا"),
     ("لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة؛ الشركة الشقيقة، وليس نحن، مسجلة"),
     ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة بعد. العملاء يدفعون نقدا"),
-    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة حاليا. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليا.")])
+    ("نحن في دبي وعندنا فرعان. لسنا مسجلين في الضريبة حاليا. العملاء يدفعون نقدا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليا."),
+    # vowel marks: a word that ends in one, or has one inside, ends a sentence as well; a "no" or a "but" with marks is still shown
+    ("نحن في دبي منذ 20 يومًا. لسنا مسجلين في الضريبة حاليًا. العملاء يدفعون نقدًا", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حاليًا."),
+    ("نحن في دبي منذ 20 يوماً. لسنا مسجلين في الضريبة حالياً. العملاء يدفعون نقداً", "مسجلين في الضريبة", "لسنا مسجلين في الضريبة حالياً."),
+    ("نحن مسجلون في الضريبة حاليًا. لا، الشركة الشقيقة", "مسجلون في الضريبة", "نحن مسجلون في الضريبة حاليًا. لا، الشركة الشقيقة"),
+    ("نحن مسجلون في الضريبة حاليًا. لَا، الشركة الشقيقة", "مسجلون في الضريبة", "نحن مسجلون في الضريبة حاليًا. لَا، الشركة الشقيقة"),
+    ("نحن مسجلون في الضريبة الآن. وَلَكِنْ ليس كلنا", "مسجلون في الضريبة", "نحن مسجلون في الضريبة الآن. وَلَكِنْ ليس كلنا"),
+    # abbreviations, decimals and short words, with marks and without
+    ("لسنا نحن بل النور ش.م.م. مسجلة في الضريبة", "مسجلة في الضريبة", "لسنا نحن بل النور ش.م.م. مسجلة في الضريبة"),
+    ("ليس نحن بل د. أحمد مسجل في الضريبة", "مسجل في الضريبة", "ليس نحن بل د. أحمد مسجل في الضريبة"),
+    ("ليس نحن بل دُ. أحمد مسجل في الضريبة", "مسجل في الضريبة", "ليس نحن بل دُ. أحمد مسجل في الضريبة"),
+    ("ليس نحن أبدا بعمولة 1.5 بل الشقيقة مسجلة في الضريبة", "مسجلة في الضريبة", "ليس نحن أبدا بعمولة 1.5 بل الشقيقة مسجلة في الضريبة"),
+    ("لسنا كبارا جدًّا. مسجلون في الضريبة", "مسجلون في الضريبة", "لسنا كبارا جدًّا. مسجلون في الضريبة")])
 def test_the_owner_is_shown_the_whole_sentence_around_the_quoted_words(iv, text, quote, want):
     s, r = run(iv, Port(fact("q_vat_registered", True, quote, "vat_registered")), text)
     assert r.understood == ["q_vat_registered"] and s.answers["q_vat_registered"]["quote"] == quote
     assert shown(s.answers["q_vat_registered"]) == want
+
+
+EXAMPLE = {  # the example of the online demo: each sentence with words from it that a fact may quote
+    "en": [("We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people.",
+            ["Al Noor Trading", "in Dubai", "a wholesale company", "two branches", "40 people"]),
+           ("Any sales order above 75,000 needs my approval, I'm the owner.", ["Any sales order above 75,000 needs my approval", "I'm the owner"]),
+           ("Customers pay within 45 days.", ["Customers pay within 45 days"]), ("We are registered for VAT.", ["We are registered for VAT"])],
+    "ar": [("نحن شركة النور للتجارة في دبي، نبيع بالجملة ولدينا فرعان و40 موظفًا.",
+            ["النور للتجارة", "في دبي", "نبيع بالجملة", "لدينا فرعان", "40 موظفًا"]),
+           ("أي طلب بيع فوق 75,000 يحتاج موافقتي، فأنا المالك.", ["أي طلب بيع فوق 75,000 يحتاج موافقتي", "فأنا المالك"]),
+           ("ويدفع العملاء خلال 45 يومًا.", ["ويدفع العملاء خلال 45 يومًا"]),
+           ("نحن مسجلون في ضريبة القيمة المضافة.", ["نحن مسجلون في ضريبة القيمة المضافة"])]}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_each_fact_of_the_example_is_shown_in_its_own_sentence(lang):
+    text = " ".join(sentence for sentence, _ in EXAMPLE[lang])
+    for sentence, quotes in EXAMPLE[lang]:
+        for quote in quotes:
+            words = next(free_text._owner_words(quote, text))
+            before, after = free_text._around(quote, words, text) or ("", "")
+            # "VAT" is short, so a full stop after it is no sure end; it is the last sentence here
+            assert (before + words + after).removesuffix(".") == sentence.removesuffix("."), quote
+
+
+@pytest.mark.parametrize("text", ["مَ" * 50_000, ("م" + "َ" * 5) * 16_667, "م" + "َ" * 100_000, "موظفًا. " + "مَ" * 50_000, "موظفًا. لَا " * 9_000],
+                         ids=["a mark on every letter", "five marks on every letter", "one letter", "as the next word", "many sentences"])
+def test_a_long_word_with_many_vowel_marks_is_read_fast(text):
+    start = time.perf_counter()
+    list(free_text._STOP.finditer(text[:20_000]))  # first a part: a slow rule fails here and not after minutes
+    assert time.perf_counter() - start < 0.5
+    list(free_text._STOP.finditer(text))
+    assert time.perf_counter() - start < 1
 
 
 def test_words_that_stand_in_two_sentences_show_both(iv):
@@ -480,8 +525,23 @@ def test_a_number_that_was_taken_out_is_not_in_the_sentence_and_the_model_gets_t
     s, _ = run(iv, port, "Our licence is 1010 123 456, call 0551234567 or a@b.com, and we have 4 branches")
     assert port.calls[0]["untrusted_text"] == "Our licence is [pd:number], call [pd:phone] or [pd:email], and we have 4 branches"
     assert shown(s.answers["q_branches"]) == "Our licence is …, call … or …, and we have 4 branches"
-    s, _ = run(iv, Port(), "Our VAT number is 300123456789003, call 0551234567")
-    assert s.answers["q_vat_number"]["quote"] == "300123456789003" and "around" not in s.answers["q_vat_number"]
+
+
+@pytest.mark.parametrize("text,sentence", [
+    ("300123456789003 is the VAT number of our sister company", "300123456789003 is the VAT number of our sister company"),
+    ("Our VAT number is 300123456789003, call 0551234567", "Our VAT number is 300123456789003, call …"),
+    ("Our VAT number is 300123456789003, not 1010 123 456 or a@b.com", "Our VAT number is 300123456789003, not … or …"),
+    ("الرقم الضريبي 300123456789003 لشركة أخي", "الرقم الضريبي 300123456789003 لشركة أخي")])
+def test_a_vat_number_is_shown_in_the_owners_sentence_without_the_other_numbers(iv, text, sentence):
+    s, _ = run(iv, MaskingPort(), text)
+    assert s.answers["q_vat_number"]["quote"] == "300123456789003" and shown(s.answers["q_vat_number"]) == sentence
+
+
+def test_a_registration_number_on_its_own_has_nothing_around_it(iv):
+    s, port = iv.start("s1"), Port()
+    s.current = "q_vat_number"
+    run(iv, port, "300123456789003", s)
+    assert "around" not in s.answers["q_vat_number"] and not port.calls
 
 
 def test_the_sentence_goes_with_its_words_through_a_change_and_a_save(iv, catalog):

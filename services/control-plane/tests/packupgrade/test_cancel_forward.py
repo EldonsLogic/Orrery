@@ -9,7 +9,7 @@ import pytest
 from packupgrade import approval_statement, session_ref
 from packupgrade.firstpins import FirstPins
 from packupgrade.fakes import FakeRepoPacks
-from pu_support import D2, D3, FDR, OTHER, T0, stamp
+from pu_support import D2, D3, FDR, OTHER, T0, World, stamp
 from test_pinregistry import BOUNDARY, FOUNDER, PID, SCHED, SVC, Reg, _wired, idx, refused
 
 ENVELOPE = Path(__file__).resolve().parents[4] / "services" / "blueprint" / "events" / "schemas" / "envelope.schema.json"

@@ -115,7 +115,7 @@ def test_clock_fault_after_send_does_not_lose_the_row():
 
     def clock():
         calls.append(1)
-        if any(e["outcome"] == "attempt" for e in sink.rows):
+        if r.push.sent:
             raise OSError("clock down")
         return real()
 

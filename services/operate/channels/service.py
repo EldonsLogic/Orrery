@@ -550,7 +550,8 @@ class ChannelService:
                 interrupt = interrupt or e
                 break
         if not written:
-            interrupt = interrupt or self._row_lost(event, tries)
+            exit_met = self._row_lost(event, tries)  # on its own line: after an exit too, the row is handed over
+            interrupt = interrupt or exit_met
         if interrupt is not None:
             raise interrupt
 

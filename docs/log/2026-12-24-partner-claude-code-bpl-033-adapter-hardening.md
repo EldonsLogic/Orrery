@@ -38,3 +38,10 @@ BPL-033 slice 2 (undo cases from #402, report metric binding or refusal, relatio
 - Committed the slice as written (74c58f64e). This commit names the new test file in `.github/workflows/tests.yml`: CI runs only the files listed there.
 - Founder card above: kept as option 1, refuse (coordinator's choice under the partner's overnight delegation, to confirm in the morning).
 - Next: round 1 and the RULES 42 security review by Claude Sonnet 5.5, then Eldon's line-by-line review.
+
+## Fix round 1 (coordinator 224, Claude Opus 5.5 fixer; review by Claude Sonnet 5.5 at 1fa7505c)
+No review by Eldon on #917 when the round started.
+- High 1 (an undo could be refused half way): fixed. During compensation only, the backend may put back a definition it would refuse to add today, when the stored inverse's add or upsert restores, on the same pointer, exactly the definition the site held before the step it undoes (a copy taken before each step). The grant (`FrappeRuntimeBackend.restoring`) is bound to the backend, the thread and the step object; it skips only that one refusal; readiness and plan never honour it. A different stored definition is refused and the run ends in `recovery_required`. A rollback that needs such a restore is a new plan and is refused before any write (`rejected`, `unsupported_value_type`).
+- Low 4: `field.add` with `attachment`, an unknown type or a non-text type is refused at readiness and execute; docstring corrected. Low 5 and 7: only the double `unbuilt(step)` call fixed; the rest goes to slices 2 and 3. Low 6: tests added (report entity `""` and `0`, non-list relations, plan level for relation and report, the raw trading fixture, the MariaDB "no engine User" check).
+- Medium 2 and 3, Low 8: PR text.
+- Tests: new module 18 of 18 (engine report and relation field read back after undo); 15 related modules 284 passed (25 skipped); conformance 385 and 385; MariaDB job modules 66 of 66 on a throwaway container `c224-bpl033-mariadb` (removed). 13 scratch-copy breaks, all caught.

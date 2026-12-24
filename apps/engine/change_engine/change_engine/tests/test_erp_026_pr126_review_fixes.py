@@ -41,12 +41,14 @@ class Backend:
     def __init__(self):
         self.on_provision = None
         self.on_sync = None
+        self.synced = []  # BPL-033: each member sync the engine was asked to write (memberRefs)
 
     def provision_tenant_site(self, tenant, inp, snapshot):
         if self.on_provision:
             self.on_provision()
 
     def sync_members(self, tenant, members, mode, all_members):
+        self.synced.append(sorted(m["memberRef"] for m in members))
         if self.on_sync:
             hook, self.on_sync = self.on_sync, None
             hook()
@@ -321,9 +323,11 @@ class MariaCases(Cases, MariaDBBase):
         self.assertEqual(res["error"]["code"], "concurrent_change")
         self.assertEqual(self.members(w1), {M1: "active"})
         self.assertEqual(w1.store.get_site("t_alpha").sync_version, 1)
+        self.assertEqual(backend.synced, [[M1]], "an engine User was written for a sync the store rolled back")
         retry = self.sync(w1, "sync_real_key_0002", 2, [(M1, "disabled")])
         self.assertTrue(retry["ok"] and not retry["replayed"], retry)
         self.assertEqual(self.members(w1), {M1: "disabled"})
+        self.assertEqual(backend.synced, [[M1], [M1]])
 
 
 # ---- finding 5: tenant binding and tenant_id on adapter_events

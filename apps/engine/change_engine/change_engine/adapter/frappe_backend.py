@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -163,15 +164,23 @@ def _step_entity_id(step: dict[str, Any]) -> str:
     return str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
 
 
+def _engine_field_type_known(fld: Any) -> bool:
+    """True when this backend has an engine type for the field's Blueprint type (a missing type is `string`)."""
+    bp_type = fld.get("type", "string") if isinstance(fld, dict) else None
+    return isinstance(bp_type, str) and bp_type in BLUEPRINT_TO_FRAPPE_FIELDTYPE
+
+
 def unbuilt_definition_reason(step: Any) -> str | None:
     """BPL-033: `unsupported_value_type` when the step asks for something this backend would not build, so it is refused
-    rather than applied in part with the rest ignored in silence. None when the backend builds all of it.
+    rather than applied in part with the rest ignored in silence. None when the backend builds all of it. The one
+    exception is the adapter's own undo of a step it just ran (`FrappeRuntimeBackend.restoring`).
 
     - `entity.add` of an entity with no contract mapping that carries inline relations: the backend creates that type
       itself and no adapter creates inline relations (engine-adapter.md 9.3 item 4), so nothing would hold them. (A 0.4.0
       `relation.add` of a child table is refused too, below: this backend builds no child table yet.) On a mapped built-in type they stay as they were (the contract
       sample's `sales_order.lines` is applied by ADP-C-034); that case is still open (BPL-033).
-    - `entity.add` with a field type the backend has no engine type for (for example `attachment`), mapped or not.
+    - `entity.add` (mapped or not) or `field.add` with a field type the backend has no engine type for (for example
+      `attachment`): the field would be dropped, or written as a plain text field.
     - `relation.add` that is not a single reference: it is written as one Link field, which holds neither a child table,
       nor many to many, nor many references.
     - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
@@ -186,9 +195,10 @@ def unbuilt_definition_reason(step: Any) -> str | None:
         entity_id = _step_entity_id(step)
         if relations and not is_contract_mapped_entity(entity_id):
             return "unsupported_value_type"
-        if any(
-            isinstance(fld, dict) and fld.get("type", "string") not in BLUEPRINT_TO_FRAPPE_FIELDTYPE for fld in fields
-        ):
+        if any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
+            return "unsupported_value_type"
+    elif kind == "field.add":
+        if params.get("definition") is not None and not _engine_field_type_known(defn):
             return "unsupported_value_type"
     elif kind == "relation.add":
         if defn.get("kind", "reference") != "reference" or defn.get("cardinality", "one") != "one":
@@ -198,6 +208,10 @@ def unbuilt_definition_reason(step: Any) -> str | None:
             return "unsupported_value_type"
     return None
 
+
+
+# The adapter's undo grant (`FrappeRuntimeBackend.restoring`): (backend, step object) while one compensation step runs.
+_RESTORE_GRANT = threading.local()
 
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
@@ -835,9 +849,24 @@ class FrappeRuntimeBackend:
         """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None."""
         return unbuilt_definition_reason(step)
 
-    def _refuse_unbuilt(self, step: dict[str, Any]) -> None:
+    @contextlib.contextmanager
+    def restoring(self, step: dict[str, Any]) -> Iterator[None]:
+        """BPL-033 (review High 1 on #917): while the adapter's compensation runs this exact step object, it may put back a
+        definition this backend would refuse to add today (a site built before these refusals holds one). Only
+        `ChangeEngineAdapter._compensate` opens it, and only for a stored inverse's restore of exactly the definition the
+        site held before the step it undoes. It is bound to this backend, this thread and the step object (never to any
+        field of a plan, step or artifact), and it waives `_refuse_unbuilt` only: every other check still runs."""
+        previous = getattr(_RESTORE_GRANT, "grant", None)
+        _RESTORE_GRANT.grant = (self, step)
+        try:
+            yield
+        finally:
+            _RESTORE_GRANT.grant = previous
+
+    def _refuse_unbuilt(self, step: dict[str, Any], *, undo_may_restore: bool = True) -> None:
         reason = unbuilt_definition_reason(step)
-        if reason:
+        grant = getattr(_RESTORE_GRANT, "grant", None) if undo_may_restore else None
+        if reason and not (grant is not None and grant[0] is self and grant[1] is step):
             raise self._refuse(reason)
 
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
@@ -1118,7 +1147,7 @@ class FrappeRuntimeBackend:
                 raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
             for step in steps:
                 if step.get("kind") == "report.upsert":
-                    self._refuse_unbuilt(step)  # BPL-033: a report with no entity is refused, never put on another type
+                    self._refuse_unbuilt(step, undo_may_restore=False)  # BPL-033: a report with no entity, never another type
                 if step.get("kind") not in ("location.upsert", "location.disable"):
                     continue
                 params = step.get("params") or {}
@@ -1179,13 +1208,13 @@ class FrappeRuntimeBackend:
             if kind == "entity.add":
                 entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                 self._refuse_protected_entity(entity_id)
-                self._refuse_unbuilt(step)
+                self._refuse_unbuilt(step, undo_may_restore=False)
                 self._check_entity_add(f, entity_id, entity_to_doctype(entity_id), params.get("definition") or {}, made_types, made)
                 continue
             parents = subject.get("parents") or []
             entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
             self._refuse_protected_entity(entity_id)
-            self._refuse_unbuilt(step)
+            self._refuse_unbuilt(step, undo_may_restore=False)
             doctype = entity_to_doctype(entity_id)
             defn = params.get("definition") or {"id": subject.get("id") or "field", "type": "string"}
             fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or ("rel" if kind == "relation.add" else "field")))

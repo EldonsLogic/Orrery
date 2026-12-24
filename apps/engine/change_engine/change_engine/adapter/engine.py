@@ -7,6 +7,7 @@ tests only), step journaling, and additive-only non-destructive schema state.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -1508,7 +1509,8 @@ class ChangeEngineAdapter:
             # BPL-033: a step the engine backend would build only in part (an inline relation, a relation that is not one
             # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses.
             unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
-            reason = ("blocked", unbuilt(step)) if callable(unbuilt) and unbuilt(step) else None
+            unbuilt_code = unbuilt(step) if callable(unbuilt) else None
+            reason = ("blocked", unbuilt_code) if unbuilt_code else None
             reason = reason or (
                 self._storage_reason(segs, defn)
                 if ddl != "none" or kind in ("field.add", "entity.add")
@@ -2053,6 +2055,7 @@ class ChangeEngineAdapter:
                 "step": step,
                 "executed": False,
                 "before": self._read_prop(site, step),
+                "held": self._held_element(site, step),
             }
             journal.append(entry_j)
             if self._take_fault("deadline", seq):
@@ -2156,6 +2159,39 @@ class ChangeEngineAdapter:
         return _MISSING if cur is _MISSING else copy.deepcopy(cur)
 
     @staticmethod
+    def _held_element(site: SiteRecord, step: dict[str, Any]) -> Any:
+        """A copy of the element the site holds at the step's pointer before the step runs (BPL-033), or _MISSING. Kept
+        only for the steps whose stored undo can restore a definition: a removal, an add or an upsert."""
+        if step["kind"] == "settings.set" or not step["kind"].endswith((".quarantine", ".disable", ".add", ".upsert")):
+            return _MISSING
+        found = _walk(site.config, _cfg_segs(step["pointer"]))
+        return _MISSING if found is _MISSING else copy.deepcopy(found)
+
+    def _undo_restore(self, entry: dict[str, Any], undo: dict[str, Any], counterpart: dict[str, Any] | None):
+        """BPL-033 (review High 1 on #917): the context the undo step runs in. A site built before the engine backend
+        refused some definitions (a report with no entity, an inline relation on an unmapped entity, a child-table
+        relation) still holds them; undoing a step that removed or replaced one must be able to put it back, though no
+        plan may add it now. The backend waives that one refusal (`restoring`) only when all of these hold, else the
+        refusal stands and compensation fails closed: the undo comes from the stored inverse (`counterpart`), it is an
+        add or upsert on the same pointer as the step it undoes, and its definition equals what the site held at that
+        pointer before that step ran. Nothing in a plan, step or artifact can open it."""
+        restoring = getattr(self.frappe_backend, "restoring", None) if self.frappe_backend is not None else None
+        held = entry.get("held", _MISSING)
+        if not (
+            callable(restoring)
+            and counterpart is not None
+            and entry.get("executed")
+            and held is not _MISSING
+            and undo["kind"].endswith((".add", ".upsert"))
+            and undo["kind"].rsplit(".", 1)[0] == entry["step"]["kind"].rsplit(".", 1)[0]
+            and undo["pointer"] == entry["step"]["pointer"]
+            and isinstance(undo.get("params"), dict)
+            and undo["params"].get("definition") == held
+        ):
+            return contextlib.nullcontext()
+        return restoring(undo)
+
+    @staticmethod
     def _undo_for(entry: dict[str, Any], counterpart: dict[str, Any] | None, used: set[int]) -> dict[str, Any]:
         step = entry["step"]
         if counterpart is not None:
@@ -2200,7 +2236,9 @@ class ChangeEngineAdapter:
                     if guard is not None:
                         guard()
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
-                    self._exec(site, self._undo_for(entry, counterpart, used), persist_storage=True, guard=guard)
+                    undo = self._undo_for(entry, counterpart, used)
+                    with self._undo_restore(entry, undo, counterpart):
+                        self._exec(site, undo, persist_storage=True, guard=guard)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

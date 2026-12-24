@@ -15,7 +15,7 @@ TABLE = frozenset({
 OUTCOME_UNKNOWN = "outcome_unknown"
 # Why a guard refused, for the audit row only: a fixed word, never the address or a part of it.
 DETAILS = frozenset({"address_format", "push_host", "push_hosts_unreadable", "send_limit_unreadable",
-                     "redirects_not_refused", "sends_in_flight", "tenant_sends_in_flight"})
+                     "redirects_not_refused", "sends_in_flight", "tenant_sends_in_flight", "role_removed", "inbox"})
 
 
 class ChannelFailure(Exception):
@@ -30,8 +30,8 @@ class ChannelFailure(Exception):
 
 # What a signed-in person reads while linking a phone or opening a link: `channels.person.<code>`. Each names the way out.
 PERSON = frozenset({
-    "signed_out", "confirm_identity", "not_offered", "phone_format", "too_many_codes", "code_not_sent", "code_wrong",
-    "code_closed", "phone_taken", "link_used", "link_expired", "link_unknown", "try_again",
+    "signed_out", "confirm_identity", "not_offered", "no_role", "phone_format", "too_many_codes", "code_not_sent",
+    "code_wrong", "code_closed", "phone_taken", "link_used", "link_expired", "link_unknown", "try_again",
 })
 
 

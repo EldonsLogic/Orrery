@@ -62,11 +62,20 @@ def test_a_consent_field_must_be_the_exact_text(field):
 
 @pytest.mark.parametrize("field, value", [("tenant_id", Liar("x")), ("user_id", Liar("x")), ("channel", Liar("x")),
                                           ("member_version", True), ("member_version", None), ("member_version", 1.0),
-                                          ("member_version", 2)])
+                                          ("member_version", 2), ("roles", frozenset()), ("roles", {"sales"}),
+                                          ("roles", None), ("roles", frozenset({"sales", "approver"}))])
 def test_a_binding_field_must_be_the_exact_value(field, value):
     r = rig(lambda e: None)
     b = r.bindings._rows["t1", "u1", "push"]
     r.bindings._rows["t1", "u1", "push"] = dataclasses.replace(b, **{field: value})
+    assert by_channel(r.svc.notify(note()))["push"].reason == "no_binding" and r.push.sent == []
+
+
+@pytest.mark.parametrize("answer", [1, True, channels.Person("t1", "u1", True, frozenset({"sales"})),
+                                    channels.Person("t1", "u1", 1, ["sales"])])
+def test_a_faulty_answer_about_the_person_refuses(answer):
+    r = rig(lambda e: None)
+    r.people.member = lambda *a: answer
     assert by_channel(r.svc.notify(note()))["push"].reason == "no_binding" and r.push.sent == []
 
 
@@ -227,7 +236,7 @@ def test_a_unit_that_was_reserved_although_the_call_failed_is_given_back(error):
     else:
         with pytest.raises(error):
             send(r)
-    assert used(r) == (0 if error is OSError else 1)
+    assert used(r) == 0
     r.budget.reserve = real
     assert send(r).status == "sent"
 

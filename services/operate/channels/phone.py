@@ -2,9 +2,10 @@
 sections 5 and 9; ADR-0151).
 
 A phone number is an address and not an identity. It counts for a person once they entered, in their own signed-in
-session, the code that was sent to it: six digits, one per opt-in, for ten minutes and five tries. Consent and link are
-written in that one step and never without each other. The link then counts only while the person's membership stays the
-one it was made under.
+session, the code that was sent to it: six digits, one per opt-in, for ten minutes and five wrong tries. Consent and link
+are written in that one step and never without each other. The link then counts only while the person's membership stays
+the one it was made under and they keep every role they had then. A number that somebody holds goes to another person
+only when its holder has left or has unlinked it.
 
 Ending is easier than starting: withdrawing needs only a session, and a STOP only the phone. Both end the consent, the
 link and every open opt-in at once and wipe the number."""
@@ -22,6 +23,7 @@ from .service import audit_written, critical, is_phone
 from .templates import CONSENT_VERSIONS, consent_text
 
 _CODE = re.compile(r"[0-9]{6}")
+_DIGITS = {start + i: str(i) for start in (0x0660, 0x06F0) for i in range(10)}  # Arabic-Indic, as Arabic keyboards type
 # Placeholders. A guesser gets at most CODES_PER_PERSON * CODE_TRIES tries a day against a million codes, and the owner of
 # a number at most CODES_PER_NUMBER messages a day, from every company together.
 CODE_MINUTES, CODE_TRIES, OFFER_SECONDS = 10, 5, 3600
@@ -56,15 +58,20 @@ class AddressVault:
 
 
 class PhoneOptIn:
-    def __init__(self, people, store, channels, audit, clock, *, link_age: float, catalog_dir: str | None = None):
+    def __init__(self, people, store, channels, audit, clock, *, catalog_dir: str | None = None):
         # people: People. store: OptInStore. channels: ChannelService, which sends the code behind its own guards.
-        # link_age: `ChannelConfig.binding_max_age`, after which a link no longer keeps its number from somebody else.
         self._people, self._store, self._channels = people, store, channels
-        self._audit, self._clock, self._link_age, self._catalog = audit, clock, link_age, catalog_dir
+        self._audit, self._clock, self._catalog = audit, clock, catalog_dir
+
+    def _member(self, claims, *, fresh: bool = False):
+        person = self._people.signed_in(claims, fresh=fresh)
+        if not person.roles:
+            raise PersonRefused("no_role")
+        return person
 
     def offer(self, claims, locale: str) -> Offer:
         """The text the person is about to agree to. Its version and language are written down here and now."""
-        person = self._people.signed_in(claims)
+        person = self._member(claims)
         try:
             self._channels.check_open(CHANNEL, person.tenant_id)
         except ChannelFailure:
@@ -77,7 +84,8 @@ class PhoneOptIn:
 
     def send_code(self, claims, opt_in_id: str, phone: str, locale: str) -> None:
         """The person agreed and entered a number. Needs a recent sign-in with a second factor."""
-        person = self._people.signed_in(claims, fresh=True)
+        person = self._member(claims, fresh=True)
+        phone = phone.translate(_DIGITS) if type(phone) is str else phone
         if not is_phone(phone):
             raise PersonRefused("phone_format")
         locale, code = locale if locale in LOCALES else "ar", f"{secrets.randbelow(10 ** 6):06d}"
@@ -88,39 +96,53 @@ class PhoneOptIn:
             self._log(person.tenant_id, person.user_id, f"code_{'limited' if answer == 'limited' else 'refused'}")
             raise PersonRefused("too_many_codes" if answer == "limited" else "code_closed")
         sent = self._channels.send_code(person.tenant_id, person.user_id, opt_in_id, phone, code, locale, CODE_MINUTES)
-        if sent.status == "refused":  # an unknown one may have arrived: the person can still enter it
+        if sent.status == "refused":  # an unknown one may have arrived: the person can still enter it, and it counts
+            self._try(lambda: self._store.unsent(person, opt_in_id))
             raise PersonRefused("code_not_sent")
 
     def confirm(self, claims, opt_in_id: str, code: str) -> None:
-        """The code links the phone to this person, once. No link without its audit row."""
-        person, consent_id = self._people.signed_in(claims), str(uuid.uuid4())
-        if type(code) is not str or not _CODE.fullmatch(code):
+        """The code links the phone to this person, once. A link whose audit row is refused is undone. Where that fails
+        too, or the store does not say whether it made the link, a CRITICAL log names the person and the consent."""
+        person, consent_id = self._member(claims), str(uuid.uuid4())
+        code = code.translate(_DIGITS) if type(code) is str else ""
+        if not _CODE.fullmatch(code):
             raise PersonRefused("code_wrong")
 
         def ask():
-            return self._store.confirm(person, opt_in_id, code, consent_id, PURPOSE, tries=CODE_TRIES,
-                                       link_age=self._link_age)
+            try:
+                return self._store.confirm(person, opt_in_id, code, consent_id, PURPOSE, tries=CODE_TRIES)
+            except Exception:
+                self._log(person.tenant_id, person.user_id, "confirm_unknown", consent_id)
+                self._may_exist(person, consent_id)
+                raise PersonRefused("try_again") from None
 
-        answer = self._try(ask)
+        answer = ask()
         if answer == "taken" and self._try(lambda: self._holder_left(person, opt_in_id)):
-            answer = self._try(ask)
+            answer = ask()
         if answer != "ok":
             self._log(person.tenant_id, person.user_id, f"confirm_{answer if answer in ('wrong', 'taken') else 'gone'}")
             raise PersonRefused({"wrong": "code_wrong", "taken": "phone_taken"}.get(answer, "code_closed"))
         if not self._log(person.tenant_id, person.user_id, "linked", consent_id):
-            self._try(lambda: self._store.close(person.tenant_id, person.user_id, CHANNEL, "audit_unavailable"))
+            try:
+                self._store.close(person.tenant_id, person.user_id, CHANNEL, "audit_unavailable")
+            except Exception:
+                self._may_exist(person, consent_id)
             raise PersonRefused("try_again")
 
+    @staticmethod
+    def _may_exist(person, consent_id) -> None:
+        critical("phone link may exist without an audit row: tenant_id=%s user_id=%s consent_id=%s", person.tenant_id,
+                 person.user_id, consent_id)
+
     def _holder_left(self, person, opt_in_id) -> bool:
-        """The proven number still belongs to a link that counts for nobody: its person left. End it, so the number goes
-        to the person who holds the phone now. A holder who is still a member keeps it."""
-        h = self._store.holder(person, opt_in_id)
-        if h is None:
-            return True  # gone in the meantime
-        if self._people.member_version(h.tenant_id, h.user_id) == h.member_version:
-            return False
-        self._store.close(h.tenant_id, h.user_id, CHANNEL, "membership_ended")
-        self._log(h.tenant_id, h.user_id, "membership_ended")
+        """Whoever has the proven number left the company, and nobody said so (`leave`): say it now, so the number goes
+        to the person who has the phone. Everybody else keeps it, also when they are suspended or have to link it anew
+        because their sessions ended; they can unlink it."""
+        holder = self._store.holder(person, opt_in_id)
+        if holder is not None:
+            if self._people.has_left(*holder) is not True:
+                return False
+            self.leave(*holder)
         return True
 
     def withdraw(self, claims, channel: str) -> None:
@@ -134,11 +156,12 @@ class PhoneOptIn:
     def stop(self, phone: str) -> None:
         """A STOP from this number. The inbound webhook calls it, after its signature check, for a message that the
         messaging connector's `sanitise` flags `opt_out_keyword`. It raises when the store fails, so that the webhook
-        answers with an error and the provider sends the STOP again."""
+        answers with an error and the provider sends the STOP again. Every STOP leaves an audit row: whose link it
+        ended, the same one when it comes again, or that the number had none."""
         if not is_phone(phone):
             raise ValueError("not a phone number")
-        for tenant_id, user_id in self._store.stop(CHANNEL, phone):
-            self._log(tenant_id, user_id, "stopped")
+        for tenant_id, user_id in self._store.stop(CHANNEL, phone) or [(None, None)]:
+            self._log(tenant_id, user_id, "stopped" if tenant_id else "stopped_without_link")
 
     def leave(self, tenant_id: str, user_id: str) -> None:
         """For whoever ends a membership: wipes the numbers and empties the inbox now. The links stopped counting with

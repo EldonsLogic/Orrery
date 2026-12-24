@@ -142,7 +142,7 @@ def while_confirming(w, second):
     oid, _ = w.coded(P1, A)
     code = AddressVault(XorBox(), channels_pg.KEY).code(oid, "123456")
     return overlapping(
-        w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, $3, 5, 0)",
+        w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, '{sales}', $3, 5)",
         (oid, code, NOW), lambda: second(oid))
 
 
@@ -189,8 +189,16 @@ def test_a_send_that_waits_for_the_budget_counts_what_was_spent_meanwhile(w):
 
 def test_a_link_opened_twice_at_once_opens_once(w):
     w.s.inbox.put("t1", "u1", "e1", "run_failed", 1, "h1", 60)
-    assert overlapping(w, "SELECT status FROM channels.link_open('t1', 'u1', 'h1', $1)", (NOW,),
+    assert overlapping(w, "SELECT status FROM channels.link_open('t1', 'u1', 'h1', 'call-1', $1)", (NOW,),
                        lambda: w.s.inbox.open(P1, "h1")) == ("ok", ("used", None))
+
+
+def test_a_link_that_is_asked_again_by_the_same_call_still_opens(w):
+    """What `ChannelDatabase.call` does when the first answer is lost."""
+    w.s.inbox.put("t1", "u1", "e1", "run_failed", 1, "h1", 60)
+    ask = "SELECT status, (item).opened_at FROM channels.link_open('t1', 'u1', 'h1', $2, $1)"
+    got = [tuple(w.db.admin(ask, NOW + i * 90, call)[0]) for i, call in enumerate(("one", "one", "two"))]
+    assert got == [("ok", NOW), ("ok", NOW), ("used", None)]
 
 
 def test_a_company_of_another_region_is_refused_before_anything_is_sent(w):

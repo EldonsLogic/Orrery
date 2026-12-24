@@ -70,8 +70,9 @@ class MemoryBindingStore:
         self._rows: dict[tuple, Binding] = {}
         self.fail = False
 
-    def bind(self, tenant_id, user_id, channel, address, now: float, member_version: int = 1) -> Binding:
-        b = Binding(tenant_id, user_id, channel, address, now, True, member_version)
+    def bind(self, tenant_id, user_id, channel, address, now: float, member_version: int = 1,
+             roles=("sales",)) -> Binding:
+        b = Binding(tenant_id, user_id, channel, address, now, True, member_version, frozenset(roles))
         self._rows[(tenant_id, user_id, channel)] = b
         return b
 
@@ -219,24 +220,34 @@ class XorBox:
 
 
 class FakePeople:
-    """Members by (tenant, user) with their version. A session is the pair itself, or ("fresh", tenant, user)."""
+    """Members by (tenant, user) with their version and roles; without a version they left, and a paused one is no active
+    member. A session is the pair itself, or ("fresh", tenant, user)."""
 
     def __init__(self, members=()):
         self.versions = {m: 1 for m in members}
-        self.fail = False
+        self.roles = {m: {"sales"} for m in members}
+        self.paused, self.fail = set(), False
 
-    def member_version(self, tenant_id, user_id):
+    def member(self, tenant_id, user_id):
         if self.fail:
             raise OSError("identity down")
-        return self.versions.get((tenant_id, user_id))
+        who = (tenant_id, user_id)
+        if who not in self.versions or who in self.paused:
+            return None
+        return Person(*who, self.versions[who], frozenset(self.roles[who]))
+
+    def has_left(self, tenant_id, user_id):
+        if self.fail:
+            raise OSError("identity down")
+        return (tenant_id, user_id) not in self.versions
 
     def signed_in(self, claims, *, fresh=False):
-        who = claims[-2:] if isinstance(claims, tuple) else None
-        if self.versions.get(who) is None:
+        person = self.member(*claims[-2:]) if isinstance(claims, tuple) else None
+        if person is None:
             raise PersonRefused("signed_out")
         if fresh and claims[0] != "fresh":
             raise PersonRefused("confirm_identity")
-        return Person(*who, self.versions[who])
+        return person
 
 
 class MemoryOptInStore:
@@ -245,6 +256,7 @@ class MemoryOptInStore:
     def __init__(self, consent, bindings, inbox, vault, clock):
         self.consent, self.bindings, self.inbox, self.vault, self.clock = consent, bindings, inbox, vault, clock
         self.rows: dict[str, dict] = {}
+        self.stopped: dict[tuple, tuple] = {}  # (tenant, user, channel) -> the number whose STOP ended it, and when
         self.fail = False
         self._lock = RLock()
 
@@ -258,7 +270,8 @@ class MemoryOptInStore:
         self._mine(person, opt_in_id)
         self.rows.setdefault(opt_in_id, dict(
             tenant=person.tenant_id, user=person.user_id, channel=channel, version=text_version, language=language,
-            created=self.clock(), phone=None, code=None, coded=None, until=None, tries=0, consent=None, closed=False))
+            created=self.clock(), phone=None, code=None, coded=None, until=None, tries=0, wrong=None, consent=None,
+            closed=False))
 
     def set_code(self, person, opt_in_id, channel, phone, code, *, valid, offer_age, per_person, per_number):
         with self._lock:
@@ -274,36 +287,41 @@ class MemoryOptInStore:
             r.update(phone=phone, code=self.vault.code(opt_in_id, code), coded=now, until=now + valid)
             return "ok"
 
+    def unsent(self, person, opt_in_id):
+        with self._lock:
+            r = self._mine(person, opt_in_id)
+            if r is not None:
+                r.update(closed=True, coded=None, phone=None)
+
     def _held_by(self, channel, phone):
         return next((b for (_, _, c), b in self.bindings._rows.items() if c == channel and b.address == phone), None)
 
-    def confirm(self, person, opt_in_id, code, consent_id, purpose, *, tries, link_age):
+    def confirm(self, person, opt_in_id, code, consent_id, purpose, *, tries):
         with self._lock:
             r, now = self._mine(person, opt_in_id), self.clock()
             if r is None:
                 return "gone"
-            if r["consent"] == consent_id:
-                return "ok"
+            if consent_id in (r["consent"], r["wrong"]):  # this call again
+                return "ok" if r["consent"] == consent_id else "wrong"
             if r["closed"] or r["code"] is None or r["until"] <= now or r["tries"] >= tries:
                 return "gone"
-            r["tries"] += 1
             if r["code"] != self.vault.code(opt_in_id, code):
+                r.update(tries=r["tries"] + 1, wrong=consent_id)
                 return "wrong"
             b = self._held_by(r["channel"], r["phone"])
-            if b is not None and b.verified_at < now - link_age:
-                self.bindings.revoke(b.tenant_id, b.user_id, b.channel)
-            elif b is not None and (b.tenant_id, b.user_id) != (r["tenant"], r["user"]):
+            if b is not None and (b.tenant_id, b.user_id) != (r["tenant"], r["user"]):
                 return "taken"
             c = self.consent.grant(r["tenant"], r["user"], r["channel"], purpose, now, text_version=r["version"],
                                    language=r["language"], consent_id=consent_id)
-            self.bindings.bind(r["tenant"], r["user"], r["channel"], r["phone"], now, person.member_version)
+            self.bindings.bind(r["tenant"], r["user"], r["channel"], r["phone"], now, person.member_version, person.roles)
+            self.stopped.pop((r["tenant"], r["user"], r["channel"]), None)
             r.update(consent=c.consent_id, closed=True)
             return "ok"
 
     def holder(self, person, opt_in_id):
         r = self._mine(person, opt_in_id)
         b = None if r is None or r["closed"] else self._held_by(r["channel"], r["phone"])
-        return None if b is None else Person(b.tenant_id, b.user_id, b.member_version)
+        return None if b is None else (b.tenant_id, b.user_id)
 
     def close(self, tenant_id, user_id, channel, reason):
         if self.fail:
@@ -318,6 +336,7 @@ class MemoryOptInStore:
                 self.bindings.revoke(tenant_id, user_id, c)
             if channel is None:
                 self.inbox.empty(tenant_id, user_id)
+                self.stopped = {k: v for k, v in self.stopped.items() if k[:2] != (tenant_id, user_id)}
 
     def stop(self, channel, phone):
         if self.fail:
@@ -328,14 +347,16 @@ class MemoryOptInStore:
                     r["closed"] = True
             b = self._held_by(channel, phone)
             if b is None:
-                return []
+                return [k[:2] for k, (number, _) in self.stopped.items() if (k[2], number) == (channel, phone)]
             self.close(b.tenant_id, b.user_id, channel, "stop")
+            self.stopped[b.tenant_id, b.user_id, channel] = (phone, self.clock())
             return [(b.tenant_id, b.user_id)]
 
     def sweep(self, *, opt_in_age, link_kept, link_age):
         now = self.clock()
         self.rows = {k: r for k, r in self.rows.items() if max(r["created"], r["coded"] or 0) >= now - opt_in_age}
         self.inbox.links = {k: v for k, v in self.inbox.links.items() if v["until"] >= now - link_kept}
+        self.stopped = {k: v for k, v in self.stopped.items() if v[1] >= now - link_age}
         for b in list(self.bindings._rows.values()):
             if b.verified_at < now - link_age:
                 self.bindings.revoke(b.tenant_id, b.user_id, b.channel)

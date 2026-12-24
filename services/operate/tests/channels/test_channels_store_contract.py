@@ -1,10 +1,12 @@
 """One set of tests for the stores behind the channel ports: the in-memory doubles that the other tests use, and the
 PostgreSQL ones (OPR-015, ADR-0151). What differs here would make the other tests prove nothing."""
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import channels_pg
 import pytest
+from channel_helpers import Rig, by_channel, note
 from fakes import (MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore, MemoryInboxStore,
                    MemoryOptInStore, MemorySendGuards, MemoryTenantSettings, XorBox)
 
@@ -12,7 +14,8 @@ from channels import AddressVault, ChannelStores, Person
 
 NOW = 1_798_000_000.0  # 2026-12-23 04:26:40 UTC
 A, B = "+966500000001", "+966500000002"
-P1, P2, OTHER = Person("t1", "u1", 1), Person("t1", "u2", 1), Person("t2", "u1", 1)
+P1, P2, OTHER = (Person(tenant, user, 1, frozenset({"sales", "stock"}))
+                 for tenant, user in (("t1", "u1"), ("t1", "u2"), ("t2", "u1")))
 DAY = 86400
 
 
@@ -28,9 +31,8 @@ class World:
         args = {"valid": 600, "offer_age": 3600, "per_person": 5, "per_number": 3, **kw}
         return oid, self.s.opt_ins.set_code(person, oid, channel, phone, code, **args)
 
-    def confirm(self, oid, person=P1, code="123456", consent_id=None, tries=5, link_age=90 * DAY):
-        return self.s.opt_ins.confirm(person, oid, code, consent_id or f"c-{oid}", "notifications", tries=tries,
-                                      link_age=link_age)
+    def confirm(self, oid, person=P1, code="123456", consent_id=None, tries=5):
+        return self.s.opt_ins.confirm(person, oid, code, consent_id or f"c-{oid}", "notifications", tries=tries)
 
     def link(self, person=P1, phone=A):
         oid, answer = self.coded(person, phone)
@@ -206,7 +208,7 @@ def test_the_right_code_writes_consent_and_link_together_and_once(w):
     assert (c.consent_id, c.tenant_id, c.user_id, c.channel, c.purpose, c.granted_at, c.granted_by, c.text_version,
             c.language, c.revoked_at) == (f"c-{oid}", "t1", "u1", "whatsapp", "notifications", NOW + 60, "u1",
                                           "consent-v1", "ar", None)
-    assert (b.address, b.verified_at, b.active, b.member_version) == (A, NOW + 60, True, 1)
+    assert (b.address, b.verified_at, b.active, b.member_version, b.roles) == (A, NOW + 60, True, 1, P1.roles)
     assert w.confirm(oid) == "ok"  # the same call again, after a lost answer
     assert w.confirm(oid, consent_id="another-call") == "gone"  # the code is spent
 
@@ -222,8 +224,31 @@ def test_nobody_else_can_use_an_opt_in(w, person):
 
 def test_wrong_codes_run_out(w):
     oid, _ = w.coded()
-    assert [w.confirm(oid, code="000000", tries=3) for _ in range(4)] == ["wrong"] * 3 + ["gone"]
+    tries = [w.confirm(oid, code="000000", consent_id=f"c-{i}", tries=3) for i in (1, 1, 2, 2, 3, 3, 4)]
+    assert tries == ["wrong"] * 6 + ["gone"]  # a call that is repeated after a lost answer is one try
     assert w.confirm(oid, tries=3) == "gone" and w.binding() is None and w.consent() is None
+
+
+def test_a_code_that_did_not_go_out_closes_and_does_not_count(w):
+    for i in range(4):
+        oid, answer = w.coded(P1, A, oid=f"n{i}", per_person=2, per_number=2)
+        assert answer == "ok"
+        for person in (P2, OTHER):  # not theirs
+            w.s.opt_ins.unsent(person, oid)
+        assert w.confirm(oid, code="000000", consent_id=f"w{i}") == "wrong"
+        w.s.opt_ins.unsent(P1, oid)
+        assert w.confirm(oid) == "gone" and w.binding() is None
+    assert [w.coded(P1, A, oid=f"m{i}", per_person=2)[1] for i in range(3)] == ["ok", "ok", "limited"]
+    assert [w.coded(P2, A, oid=f"k{i}")[1] for i in range(2)] == ["ok", "limited"]
+
+
+def test_a_right_code_for_a_number_that_is_taken_is_no_try(w):
+    w.link(P1, A)
+    oid, _ = w.coded(P2, A)
+    assert w.confirm(oid, P2, code="000000", consent_id="c-1", tries=2) == "wrong"
+    assert [w.confirm(oid, P2, consent_id=f"c-{i}", tries=2) for i in (2, 3)] == ["taken"] * 2
+    w.s.opt_ins.close("t1", "u1", None, "membership_ended")
+    assert w.confirm(oid, P2, consent_id="c-3", tries=2) == "ok"
 
 
 def test_a_code_and_an_offer_end_with_their_time(w):
@@ -255,16 +280,18 @@ def test_a_number_belongs_to_one_person_in_the_whole_region(w):
     for person in (P2, OTHER):
         oid, _ = w.coded(person, A)
         assert w.confirm(oid, person) == "taken" and w.binding(person) is None and w.consent(person) is None
-        assert w.s.opt_ins.holder(person, oid) == P1
+        assert w.s.opt_ins.holder(person, oid) == ("t1", "u1")
     assert w.binding().address == A
     w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn")
     assert w.confirm(oid, OTHER) == "ok" and w.binding(OTHER).address == A
 
 
-def test_an_expired_link_no_longer_keeps_its_number(w):
+def test_an_expired_link_keeps_its_number_until_the_sweep_ends_it(w):
     w.link(P1, A)
     w.clock[0] += 91 * DAY
     oid, _ = w.coded(OTHER, A)
+    assert w.confirm(oid, OTHER) == "taken" and w.binding().address == A
+    w.s.opt_ins.sweep(opt_in_age=2 * DAY, link_kept=7 * DAY, link_age=90 * DAY)
     assert w.confirm(oid, OTHER) == "ok" and w.binding() is None
 
 
@@ -295,7 +322,28 @@ def test_a_stop_ends_whatever_the_number_has_and_says_whose_it_was(w):
     assert w.s.opt_ins.stop("whatsapp", A) == [("t1", "u1")]
     assert w.consent().revoked_at == NOW and w.binding() is None and w.confirm(oid, OTHER) == "gone"
     assert w.binding(P2).address == B and w.consent(P2).revoked_at is None
-    assert w.s.opt_ins.stop("whatsapp", A) == [] == w.s.opt_ins.stop("whatsapp", "+966599999999")
+    assert w.s.opt_ins.stop("whatsapp", "+966599999999") == [] == w.s.opt_ins.stop("push", A)
+
+
+def test_a_stop_that_comes_again_names_the_same_link_until_there_is_a_new_one(w):
+    w.link(P1, A)
+    assert [w.s.opt_ins.stop("whatsapp", A) for _ in range(3)] == [[("t1", "u1")]] * 3
+    w.clock[0] += 5
+    assert w.s.opt_ins.stop("whatsapp", A) == [("t1", "u1")] and w.consent().revoked_at == NOW  # the first one counts
+    w.link(P1, B)
+    assert w.s.opt_ins.stop("whatsapp", A) == [] and w.binding().address == B
+    w.s.opt_ins.stop("whatsapp", B)
+    w.s.opt_ins.close("t1", "u1", None, "membership_ended")  # leaving wipes the last trace of the number
+    assert w.s.opt_ins.stop("whatsapp", B) == []
+
+
+def test_the_trace_of_a_stop_ends_with_the_age_of_a_link(w):
+    w.link(P1, A)
+    w.s.opt_ins.stop("whatsapp", A)
+    for days, left in ((89, [("t1", "u1")]), (2, [])):
+        w.clock[0] += days * DAY
+        w.s.opt_ins.sweep(opt_in_age=2 * DAY, link_kept=7 * DAY, link_age=90 * DAY)
+        assert w.s.opt_ins.stop("whatsapp", A) == left
 
 
 def test_the_end_of_a_membership_ends_everything_of_that_person_there(w):
@@ -345,3 +393,34 @@ def test_parallel_openings_of_one_link_open_it_once(w):
     w.s.inbox.put("t1", "u1", "e1", "run_failed", 1, "h1", 60)
     with ThreadPoolExecutor(6) as pool:
         assert sorted(s for s, _ in pool.map(lambda _: w.s.inbox.open(P1, "h1"), range(6))) == ["ok"] + ["used"] * 5
+
+
+# --- the whole service on these stores --------------------------------------------------------------------------------
+def service(w, sent):
+    """Reminders by WhatsApp to u1 of t1, on the stores of this world and with a provider that takes a moment."""
+    w.setting("t1", cleared=True, units=2)
+    w.link(P1, A)
+    s, rig = w.s, Rig(whatsapp=True, push=False)
+    guards = MemorySendGuards([])
+    provider = rig.wa.send
+    rig.wa.send = lambda m: (time.sleep(0.05), sent.append(m), provider(m))[-1]
+    rig.people.roles["t1", "u1"] = set(P1.roles)
+    rig.svc._consent, rig.svc._bindings, rig.svc._settings, rig.svc._claims = s.consent, s.bindings, s.settings, s.claims
+    rig.svc._spend, rig.svc._links, rig.svc._guards, rig.svc._clock = s.spend, s.opt_ins, guards, lambda: w.clock[0]
+    return lambda event: by_channel(rig.svc.notify(note(event_id=event)))["whatsapp"]
+
+
+def test_one_event_sent_by_eight_workers_at_once_goes_out_once(w):
+    sent = []
+    send = service(w, sent)
+    with ThreadPoolExecutor(8) as pool:
+        got = sorted(str(d.reason) for d in pool.map(lambda _: send("evt-1"), range(8)))
+    assert got == ["None"] + ["duplicate"] * 7 and len(sent) == 1
+
+
+def test_at_the_edge_of_the_budget_only_what_is_left_goes_out(w):
+    sent = []
+    send = service(w, sent)
+    with ThreadPoolExecutor(6) as pool:
+        got = sorted(str(d.reason) for d in pool.map(lambda i: send(f"evt-{i}"), range(6)))
+    assert got == ["None"] * 2 + ["budget_exhausted"] * 4 and len(sent) == 2

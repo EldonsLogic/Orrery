@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from channel_helpers import Rig, by_channel, note
 from channels_pg import KEY
-from fakes import MemoryInboxStore, MemoryOptInStore, XorBox
+from fakes import XorBox
 
 import channels
 from channels import (CONSENT_VERSIONS, AddressVault, IdentityPeople, PersonRefused, PhoneOptIn, consent_text,
@@ -28,10 +28,7 @@ class Phones(Rig):
     def __init__(self, whatsapp=True, **kw):
         super().__init__(whatsapp=whatsapp, **{"tenants": ("t1", "t2"), **kw})
         self.audit = lambda e: self.audit_log.append(e)
-        clock = lambda: self.now[0]  # noqa: E731
-        self.inbox_store = MemoryInboxStore(clock)
-        self.store = MemoryOptInStore(self.consent, self.bindings, self.inbox_store, AddressVault(XorBox(), KEY), clock)
-        self.phones = PhoneOptIn(self.people, self.store, self.svc, lambda e: self.audit(e), clock, link_age=90 * 86400)
+        self.phones = PhoneOptIn(self.people, self.store, self.svc, lambda e: self.audit(e), lambda: self.now[0])
 
     def ask(self, who=U1, phone=A, locale="en"):
         o = self.phones.offer(who, locale)
@@ -57,6 +54,10 @@ def refused(code, call, *args):
     with pytest.raises(PersonRefused) as e:
         call(*args)
     assert e.value.code == code and e.value.message_key == f"channels.person.{code}"
+
+
+ARABIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+PERSIAN = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
 def wrong(code):
@@ -154,7 +155,7 @@ def test_a_code_is_used_once_ends_with_its_time_and_its_tries():
     refused("code_closed", r.phones.confirm, U1, o.opt_in_id, r.code())
 
 
-@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", "١٢٣٤٥٦", 123456, None, "123456\n"])
+@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", "¹²³⁴⁵⁶", "१२३४५६", 123456, None, "123456\n"])
 def test_something_that_is_no_code_is_no_try(code):
     r = Phones()
     o = r.ask()
@@ -163,12 +164,47 @@ def test_something_that_is_no_code_is_no_try(code):
 
 
 @pytest.mark.parametrize("phone", ["0500000001", "966500000001", "+0500000001", "+96650 000 0001", "+966500000001\n",
-                                   "+٩٦٦٥٠٠٠٠٠٠٠١", "", None, 966500000001, "+1234567890123456"])
+                                   "+٠٥٠٠٠٠٠٠٠١", "", None, 966500000001, "+1234567890123456"])
 def test_a_number_that_is_not_complete_is_named_and_costs_nothing(phone):
     r = Phones()
     o = r.phones.offer(U1, "en")
     refused("phone_format", r.phones.send_code, fresh(U1), o.opt_in_id, phone, "en")
     r.phones.send_code(fresh(U1), o.opt_in_id, A, "en")
+
+
+@pytest.mark.parametrize("digits", [ARABIC, PERSIAN])
+def test_a_number_and_a_code_may_be_typed_in_arabic_digits(digits):
+    r = Phones()
+    o = r.ask(U1, A.translate(digits))
+    assert r.wa.sent[-1].address == A
+    r.phones.confirm(U1, o.opt_in_id, r.code().translate(digits))
+    assert r.bindings.get("t1", "u1", "whatsapp").address == A
+
+
+@pytest.mark.parametrize("why", ["budget", "provider", "audit"])
+def test_a_code_that_was_not_sent_does_not_count_for_the_day(why):
+    r = Phones(budget=0 if why == "budget" else 99)
+    r.wa.fail_with = RuntimeError("down") if why == "provider" else None
+    sink = r.svc._audit
+    r.svc._audit = (lambda e: 1 / 0) if why == "audit" else sink
+    for _ in range(6):
+        o = r.phones.offer(U1, "en")
+        refused("code_not_sent", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
+        refused("code_closed", r.phones.confirm, U1, o.opt_in_id, "000000")
+    r.budget.limits["t1"], r.wa.fail_with, r.svc._audit = 99, None, sink
+    for _ in range(3):
+        r.ask()
+    o = r.phones.offer(U1, "en")
+    refused("too_many_codes", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
+
+
+def test_a_code_that_may_have_arrived_counts_for_the_day():
+    r = Phones(budget=99)
+    r.wa.fail_with = TimeoutError()
+    for _ in range(3):
+        r.ask()
+    o = r.phones.offer(U1, "en")
+    refused("too_many_codes", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
 
 
 def test_the_owner_of_a_number_is_not_flooded():
@@ -250,6 +286,28 @@ def test_no_link_without_its_audit_row(sink, caplog):
     assert "outcome=linked" in caplog.text and "tenant_id=t1" in caplog.text and A not in caplog.text
 
 
+def test_a_link_that_can_be_neither_recorded_nor_undone_is_named_in_the_log(caplog):
+    r = Phones()
+    o, r.audit = r.ask(), lambda e: False
+    r.store.close = lambda *a: 1 / 0
+    with caplog.at_level(logging.CRITICAL, logger="seshna.channels"):
+        refused("try_again", r.phones.confirm, U1, o.opt_in_id, r.code())
+    consent = r.consent.latest("t1", "u1", "whatsapp", "notifications")
+    assert consent.revoked_at is None and "may exist without an audit row" in caplog.text
+    assert f"tenant_id=t1 user_id=u1 consent_id={consent.consent_id}" in caplog.text and A not in caplog.text
+
+
+def test_a_confirm_whose_answer_is_lost_leaves_a_row_and_a_log(caplog):
+    r = Phones()
+    o, real = r.ask(), r.store.confirm
+    r.store.confirm = lambda *a, **kw: (real(*a, **kw), 1 / 0)
+    with caplog.at_level(logging.CRITICAL, logger="seshna.channels"):
+        refused("try_again", r.phones.confirm, U1, o.opt_in_id, r.code())
+    consent = r.consent.latest("t1", "u1", "whatsapp", "notifications")
+    assert r.rows() == ["confirm_unknown"] and r.audit_log[-1]["consent_id"] == consent.consent_id in caplog.text
+    assert "may exist without an audit row" in caplog.text
+
+
 # --- the way out ------------------------------------------------------------------------------------------------------
 def test_a_withdrawal_holds_at_once_also_when_the_audit_is_down():
     r = Phones()
@@ -266,11 +324,28 @@ def test_a_stop_ends_the_link_and_every_open_code_of_that_number():
     o = r.ask(T2, A)
     r.phones.stop(A)
     assert r.send().reason == "consent_revoked" and r.rows() == ["linked", "stopped"]
+    assert (r.audit_log[-3]["tenant_id"], r.audit_log[-3]["user_id"]) == U1
     refused("code_closed", r.phones.confirm, T2, o.opt_in_id, r.code())
     with pytest.raises(ValueError):
         r.phones.stop("STOP")
     r.link()  # a new agreement by the person themselves
     assert r.send(event_id="evt-9").status == "sent"
+
+
+def test_every_stop_leaves_a_row_that_names_whose_link_it_ended():
+    r = Phones()
+    r.phones.stop(A)
+    r.link()
+    real = r.store.stop
+    r.store.stop = lambda *a: (real(*a), 1 / 0)
+    with pytest.raises(ZeroDivisionError):  # the first answer is lost, and the provider sends the STOP again
+        r.phones.stop(A)
+    r.store.stop = real
+    r.phones.stop(A)
+    r.phones.stop(A)
+    assert [(e["outcome"], e["tenant_id"], e["user_id"]) for e in r.audit_log if e["event"] == "channel.opt_in"] == [
+        ("stopped_without_link", None, None), ("linked", *U1), ("stopped", *U1), ("stopped", *U1)]
+    assert A not in repr(r.audit_log)
 
 
 def test_the_messaging_connector_knows_the_words_of_the_consent_text():
@@ -284,7 +359,7 @@ def test_the_messaging_connector_knows_the_words_of_the_consent_text():
 
 
 @pytest.mark.parametrize("step", ["claim", "reserve", "attempt"])
-@pytest.mark.parametrize("end", ["withdraw", "stop", "leave", "member"])
+@pytest.mark.parametrize("end", ["withdraw", "stop", "leave", "member", "role"])
 def test_an_end_that_comes_while_a_reminder_is_on_its_way_out_wins(step, end):
     """The reminder has passed every check when the person ends it, a moment before the send."""
     r = Phones()
@@ -293,7 +368,8 @@ def test_an_end_that_comes_while_a_reminder_is_on_its_way_out_wins(step, end):
 
     def end_now():
         {"withdraw": lambda: r.phones.withdraw(U1, "whatsapp"), "stop": lambda: r.phones.stop(A),
-         "leave": lambda: r.phones.leave("t1", "u1"), "member": lambda: r.people.versions.pop(U1)}[end]()
+         "leave": lambda: r.phones.leave("t1", "u1"), "member": lambda: r.people.versions.pop(U1),
+         "role": lambda: r.people.roles[U1].clear()}[end]()
 
     if step == "attempt":
         r.svc._audit = lambda e: (r.audit_log.append(e), e["outcome"] == "attempt" and end_now())[0]
@@ -302,7 +378,7 @@ def test_an_end_that_comes_while_a_reminder_is_on_its_way_out_wins(step, end):
         real = getattr(port, name)
         setattr(port, name, lambda *a: (end_now(), real(*a))[1])
     d = r.send(event_id="evt-7")
-    assert d.reason == ("no_binding" if end == "member" else "consent_revoked") and len(r.wa.sent) == sent
+    assert d.reason == ("no_binding" if end in ("member", "role") else "consent_revoked") and len(r.wa.sent) == sent
     assert r.budget.used == spent and not r.claims.is_claimed("t1", "evt-7", "u1", "whatsapp")
     assert [e["outcome"] for e in r.audit_log if e.get("event_id") == "evt-7" and e["channel"] == "whatsapp"] == [
         "attempt", d.reason]
@@ -314,6 +390,42 @@ def test_a_reminder_never_goes_to_a_number_that_was_replaced_a_moment_ago():
     real = r.claims.claim
     r.claims.claim = lambda *a: (r.bindings.bind("t1", "u1", "whatsapp", B, r.now[0]), real(*a))[1]
     assert r.send().reason == "no_binding" and all(m.template_id == "phone_code" for m in r.wa.sent)
+
+
+# --- a role that is gone ----------------------------------------------------------------------------------------------
+def test_a_person_who_loses_a_role_loses_the_link_and_does_not_get_it_back_with_the_role():
+    r = Phones()
+    r.people.roles[U1] = {"approver", "sales"}
+    r.link()
+    r.people.roles[U1].add("stock")  # one more changes nothing
+    assert r.send(event_id="e-1").status == "sent"
+    r.people.roles[U1].remove("approver")
+    assert r.send(event_id="e-2").reason == "no_binding" and r.bindings._rows == {}
+    (row,) = [e for e in r.audit_log if e.get("event_id") == "e-2" and e["channel"] == "whatsapp"]
+    assert row["detail"] == "role_removed"
+    r.people.roles[U1].add("approver")
+    assert r.send(event_id="e-3").reason == "consent_revoked"
+    r.link()
+    assert r.send(event_id="e-4").status == "sent"
+
+
+def test_a_lost_role_sends_nothing_also_when_the_link_cannot_be_ended():
+    r = Phones()
+    r.link()
+    r.people.roles[U1] = {"stock"}
+    r.store.fail = True
+    assert r.send().reason == "store_unavailable" and all(m.template_id == "phone_code" for m in r.wa.sent)
+
+
+def test_a_person_without_a_role_is_offered_nothing_and_can_still_withdraw():
+    r = Phones()
+    o = r.ask()
+    r.people.roles[U1].clear()
+    for call, *args in ((r.phones.offer, U1, "en"), (r.phones.send_code, fresh(U1), o.opt_in_id, A, "en"),
+                        (r.phones.confirm, U1, o.opt_in_id, r.code())):
+        refused("no_role", call, *args)
+    r.phones.withdraw(U1, "whatsapp")
+    assert r.bindings._rows == {} and r.rows() == ["withdrawn"]
 
 
 # --- a leaver, with the real identity service --------------------------------------------------------------------------
@@ -328,8 +440,10 @@ def world():
         sys.path.remove(str(here))
 
     class Roles:
+        names = ("sales",)
+
         def roles_for(self, tenant_id, person_id):
-            return (RoleInfo("sales", functions=frozenset({"sales"})),)
+            return tuple(RoleInfo(name, functions=frozenset({name})) for name in self.names)
 
         def permissions_for(self, tenant_id, person_id):
             return frozenset()
@@ -354,6 +468,7 @@ def world():
     def join():
         repo.put_membership(Membership("u1", "t1", session_version=idn.next_session_version("u1", "t1")))
 
+    r.roles = idn.roles
     r.idn, r.repo, r.sign_in, r.join, r.Status, r.Membership = idn, repo, sign_in, join, MembershipStatus, Membership
     return r
 
@@ -403,6 +518,49 @@ def test_the_number_of_a_leaver_goes_to_the_person_who_has_the_phone_now(world):
     assert r.rows() == ["linked", "confirm_taken", "membership_ended", "linked"]
 
 
+@pytest.mark.parametrize("still", ["end_person_sessions", "suspend_membership"])
+def test_a_holder_who_is_still_a_member_keeps_the_number_until_they_unlink_it(world, still):
+    r = world
+    r.repo.put_membership(r.Membership("u1", "t2"))
+    link(r, r.sign_in())
+    getattr(r.idn, still)(*(("u1",) if still == "end_person_sessions" else ("u1", "t1")))
+    o, claims = r.phones.offer(r.sign_in("t2"), "en"), r.sign_in("t2")
+    r.phones.send_code(claims, o.opt_in_id, A, "en")
+    refused("phone_taken", r.phones.confirm, claims, o.opt_in_id, r.code())
+    assert r.rows() == ["linked", "confirm_taken"] and r.bindings.get("t1", "u1", "whatsapp").address == A
+    r.repo.bump_membership_session("u1", "t1", status=r.Status.ACTIVE)
+    r.phones.withdraw(r.sign_in("t1"), "whatsapp")
+    r.phones.confirm(claims, o.opt_in_id, r.code())
+    assert r.rows()[2:] == ["withdrawn", "linked"]
+
+
+def test_the_right_code_on_the_last_try_still_counts_when_the_holder_has_left(world):
+    r = world
+    r.repo.put_membership(r.Membership("u1", "t2"))
+    link(r, r.sign_in())
+    r.idn.remove_membership("u1", "t1")
+    there = r.sign_in("t2")
+    o = r.phones.offer(there, "en")
+    r.phones.send_code(there, o.opt_in_id, A, "en")
+    for _ in range(4):
+        refused("code_wrong", r.phones.confirm, there, o.opt_in_id, wrong(r.code()))
+    r.phones.confirm(there, o.opt_in_id, r.code())
+    assert r.bindings.get("t2", "u1", "whatsapp").address == A
+
+
+def test_the_roles_are_asked_of_the_identity_service_at_every_message(world):
+    r = world
+    link(r, r.sign_in())
+    assert r.send(event_id="e-1").status == "sent"
+    for broken in ((None,), 5):
+        r.roles.names = broken
+        assert r.send(event_id="e-2").reason == "store_unavailable"
+    r.roles.names = ("stock",)
+    assert r.send(event_id="e-2").reason == "no_binding"
+    r.roles.names = ()
+    refused("no_role", r.phones.offer, r.sign_in(), "en")
+
+
 def test_a_number_needs_a_recent_second_factor(world):
     r = world
     for claims in (r.sign_in(ago=3600), r.sign_in(mfa=False)):
@@ -417,7 +575,9 @@ def test_an_identity_service_that_is_down_sends_nothing(world):
     r.repo.get_membership = lambda *a: 1 / 0
     assert r.send().reason == "store_unavailable"
     with pytest.raises(ZeroDivisionError):
-        r.people.member_version("t1", "u1")
+        r.people.member("t1", "u1")
+    with pytest.raises(ZeroDivisionError):
+        r.people.has_left("t1", "u1")
 
 
 def test_leaving_wipes_the_number_and_the_inbox():

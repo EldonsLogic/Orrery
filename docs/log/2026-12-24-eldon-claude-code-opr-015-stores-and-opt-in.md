@@ -14,7 +14,7 @@ The channel has durable stores, a way to link a phone to a person and to end tha
 ## Files touched
 - `services/operate/channels/`: `migrations/0001_channels.sql`, `postgres.py`, `people.py`, `phone.py`, `inbox.py` (new); `service.py`, `ports.py`, `models.py`, `errors.py`, `templates.py`.
 - `services/operate/tests/channels/`: five new test files, `channels_pg.py`, the doubles in `fakes.py`; three old tests follow the new port signatures.
-- `web/app/messages/{en,ar}.json`: consent texts, the code message, 13 refusals (Arabic not reviewed by a native reader).
+- `web/app/messages/{en,ar}.json`: consent texts, the code message, 14 refusals (Arabic not reviewed by a native reader).
 - `.github/workflows/tests.yml`: the store tests on a PostgreSQL 17 container; `services/operate/requirements.txt`, `NOTICE.md`, licence register: asyncpg.
 - ADR-0151 (new, Proposed), ADR-0143 (partner's yes, what is built), section 13, `services/operate/README.md`, the plan row.
 
@@ -24,8 +24,12 @@ The channel has durable stores, a way to link a phone to a person and to end tha
 
 ## Questions for the founders (in the PR, with a recommendation)
 1. Does a new version of the consent text need a fresh consent?
-2. Does "sign out everywhere" also unlink the phone? Built as yes.
+2. Does "sign out everywhere" also unlink the phone? Built as yes. The ordinary sign-out must then end one session only.
 3. May one number belong to people in two companies (design question 1)? Built as no.
+
+## Review of PR #1016 (Claude Sonnet 5.6, at 806e65b3): 3 Medium, 8 Low, all closed
+- A repeated STOP leaves its audit row; a number moves only when its holder left or unlinked it; a lost role ends the link, asked at every message.
+- The right code after a leaver's number was freed counts; a repeated call gets the first answer; a unit is given back after an exit in `reserve`; a link that may exist without its row is logged; Arabic digits are read; a code that did not go out does not count for the day; an inbox that cannot be written leaves audit rows; parallel sends are tested through the whole service; what is left is listed in full.
 
 ## Checks
 - The channel tests ran on GitHub and on a throwaway PostgreSQL 17 on the Mac, which is deleted. No Docker on the Mac.

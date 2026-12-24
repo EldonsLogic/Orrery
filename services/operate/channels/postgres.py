@@ -13,12 +13,13 @@ import os
 import ssl
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from .models import Binding, Consent, InboxItem, Person
+from .models import Binding, Consent, InboxItem
 
 _LOG = logging.getLogger("seshna.channels")
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
@@ -156,7 +157,8 @@ class PostgresBindings(_Store):
         if r is None or r["ended_at"] is not None:
             return None
         address = self._vault.open(bytes(r["address_sealed"]), tenant_id, user_id, channel)
-        return Binding(r["tenant_id"], r["user_id"], r["channel"], address, r["verified_at"], True, r["member_version"])
+        return Binding(r["tenant_id"], r["user_id"], r["channel"], address, r["verified_at"], True,
+                       r["member_version"], frozenset(r["roles"]))
 
 
 class PostgresSettings(_Store):
@@ -216,15 +218,17 @@ class PostgresOptIns(_Store):
                          v.seal(phone, person.tenant_id, person.user_id, channel), v.lookup(channel, phone),
                          v.code(opt_in_id, code), now, now + valid, now - offer_age, per_person, per_number)[0]
 
-    def confirm(self, person, opt_in_id, code, consent_id, purpose, *, tries, link_age):
-        now = self._clock()
+    def unsent(self, person, opt_in_id):
+        self._one("opt_in_unsent", person.tenant_id, person.user_id, opt_in_id, self._clock())
+
+    def confirm(self, person, opt_in_id, code, consent_id, purpose, *, tries):
         return self._one("opt_in_confirm", person.tenant_id, person.user_id, opt_in_id,
-                         self._vault.code(opt_in_id, code), consent_id, purpose, person.member_version, now, tries,
-                         now - link_age)[0]
+                         self._vault.code(opt_in_id, code), consent_id, purpose, person.member_version,
+                         sorted(person.roles), self._clock(), tries)[0]
 
     def holder(self, person, opt_in_id):
         r = self._one("number_holder", person.tenant_id, person.user_id, opt_in_id)
-        return None if r is None else Person(r["tenant_id"], r["user_id"], r["member_version"])
+        return None if r is None else (r["tenant_id"], r["user_id"])
 
     def close(self, tenant_id, user_id, channel, reason):
         self._one("close_links", tenant_id, user_id, channel, reason, self._clock())
@@ -249,7 +253,7 @@ class PostgresInbox(_Store):
         return [_item(r) for r in self._rows("inbox_items", person.tenant_id, person.user_id, limit)]
 
     def open(self, person, link_hash):
-        r = self._one("link_open", person.tenant_id, person.user_id, link_hash, self._clock(),
+        r = self._one("link_open", person.tenant_id, person.user_id, link_hash, str(uuid.uuid4()), self._clock(),
                       select="x.status, (x.item).*")
         return r["status"], _item(r) if r["status"] == "ok" else None
 

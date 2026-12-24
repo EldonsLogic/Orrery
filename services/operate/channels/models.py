@@ -62,7 +62,9 @@ class Binding:
     address: str
     verified_at: float
     active: bool = True
-    member_version: int | None = None  # the person's membership when they proved it (`People`); another one refuses
+    # What the person was when they proved the address (`People`). Another membership, or one role less, refuses.
+    member_version: int | None = None
+    roles: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -75,10 +77,11 @@ class Delivery:
 
 @dataclass(frozen=True)
 class Person:
-    """A signed-in member of one company, made by `People` from a verified session and never from a request."""
+    """An active member of one company, made by `People` and never from a request."""
     tenant_id: str
     user_id: str
     member_version: int
+    roles: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

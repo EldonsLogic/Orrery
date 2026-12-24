@@ -48,22 +48,26 @@ CREATE TABLE channels.consent (
   revoked_by text
 );
 CREATE INDEX consent_newest ON channels.consent (tenant_id, user_id, channel, purpose, seq DESC);
--- One row per person and channel. Ending a link wipes the address and its hash.
+-- One row per person and channel. Ending a link wipes the address and its hash. Only a STOP leaves the hash behind, as
+-- `stopped_hash`, so that the same STOP sent again still finds whose link it ended.
 CREATE TABLE channels.binding (
   tenant_id text NOT NULL,
   user_id text NOT NULL,
   channel text NOT NULL,
   consent_id text NOT NULL REFERENCES channels.consent (consent_id),
   member_version bigint NOT NULL,
+  roles text[] NOT NULL CHECK (cardinality(roles) > 0),  -- the person's roles when they made the link
   verified_at double precision NOT NULL,
   address_sealed bytea,
   address_hash text,
+  stopped_hash text,
   ended_at double precision,
   end_reason text,
   PRIMARY KEY (tenant_id, user_id, channel),
   CHECK (num_nulls(address_sealed, address_hash) = CASE WHEN ended_at IS NULL THEN 0 ELSE 2 END)
 );
 CREATE UNIQUE INDEX binding_one_person ON channels.binding (channel, address_hash);
+CREATE INDEX binding_stopped ON channels.binding (channel, stopped_hash);
 CREATE TABLE channels.opt_in (
   opt_in_id text PRIMARY KEY,
   tenant_id text NOT NULL,
@@ -77,7 +81,8 @@ CREATE TABLE channels.opt_in (
   code_hash text,
   coded_at double precision,
   code_until double precision,
-  tries integer NOT NULL DEFAULT 0,
+  tries integer NOT NULL DEFAULT 0,  -- wrong ones
+  last_wrong text,  -- the call that tried last, so that its repeat is not a second try
   consent_id text,
   closed_at double precision
 );
@@ -125,6 +130,7 @@ CREATE TABLE channels.link (
   event_id text NOT NULL,
   expires_at double precision NOT NULL,
   used_at double precision,
+  used_by text,  -- the call that opened it
   FOREIGN KEY (tenant_id, user_id, event_id) REFERENCES channels.inbox ON DELETE CASCADE
 );
 CREATE INDEX link_item ON channels.link (tenant_id, user_id, event_id);
@@ -223,10 +229,20 @@ BEGIN
   RETURN 'ok';
 END $$;
 
--- The right code writes the consent and the link together, once. 'ok', 'wrong', 'taken' (another person's live link
--- has this number) or 'gone' (nothing to confirm: closed, no code, too late, or too many tries).
+-- The code was not sent after all: it closes and does not count for the day.
+CREATE FUNCTION channels.opt_in_unsent(p_tenant text, p_user text, p_id text, p_now double precision)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM channels.enter(p_tenant);
+  UPDATE channels.opt_in o SET closed_at = coalesce(o.closed_at, p_now), coded_at = NULL, address_sealed = NULL,
+    address_hash = NULL WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user;
+END $$;
+
+-- The right code writes the consent and the link together, once. 'ok', 'wrong', 'taken' (another person's link has
+-- this number; that is no try) or 'gone' (nothing to confirm: closed, no code, too late, or too many tries).
+-- p_consent names the call, and the consent if the call writes one.
 CREATE FUNCTION channels.opt_in_confirm(p_tenant text, p_user text, p_id text, p_code text, p_consent text,
-    p_purpose text, p_member_version bigint, p_now double precision, p_tries integer, p_live_since double precision)
+    p_purpose text, p_member_version bigint, p_roles text[], p_now double precision, p_tries integer)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE r channels.opt_in;
 BEGIN
@@ -235,26 +251,26 @@ BEGIN
     WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user FOR UPDATE;
   IF NOT FOUND THEN RETURN 'gone'; END IF;
   IF r.consent_id = p_consent THEN RETURN 'ok'; END IF;  -- this call again, after its answer was lost
+  IF r.last_wrong = p_consent THEN RETURN 'wrong'; END IF;
   IF r.closed_at IS NOT NULL OR r.code_hash IS NULL OR r.code_until <= p_now OR r.tries >= p_tries THEN
     RETURN 'gone';
   END IF;
-  UPDATE channels.opt_in o SET tries = o.tries + 1 WHERE o.opt_in_id = p_id;
-  IF r.code_hash <> p_code THEN RETURN 'wrong'; END IF;
-  PERFORM channels.anywhere();  -- a link past its age no longer keeps the number from its next owner
-  UPDATE channels.binding b SET address_sealed = NULL, address_hash = NULL, ended_at = p_now, end_reason = 'expired'
-    WHERE b.channel = r.channel AND b.address_hash = r.address_hash AND b.verified_at < p_live_since;
-  PERFORM channels.enter(p_tenant);
+  IF r.code_hash <> p_code THEN
+    UPDATE channels.opt_in o SET tries = o.tries + 1, last_wrong = p_consent WHERE o.opt_in_id = p_id;
+    RETURN 'wrong';
+  END IF;
   BEGIN
     INSERT INTO channels.consent (consent_id, tenant_id, user_id, channel, purpose, granted_at, granted_by, text_version,
         language)
       VALUES (p_consent, p_tenant, p_user, r.channel, p_purpose, p_now, p_user, r.text_version, r.language);
-    INSERT INTO channels.binding AS b (tenant_id, user_id, channel, consent_id, member_version, verified_at,
+    INSERT INTO channels.binding AS b (tenant_id, user_id, channel, consent_id, member_version, roles, verified_at,
         address_sealed, address_hash)
-      VALUES (p_tenant, p_user, r.channel, p_consent, p_member_version, p_now, r.address_sealed, r.address_hash)
+      VALUES (p_tenant, p_user, r.channel, p_consent, p_member_version, p_roles, p_now, r.address_sealed,
+        r.address_hash)
       ON CONFLICT (tenant_id, user_id, channel) DO UPDATE SET consent_id = excluded.consent_id,
-        member_version = excluded.member_version, verified_at = excluded.verified_at,
-        address_sealed = excluded.address_sealed, address_hash = excluded.address_hash, ended_at = NULL,
-        end_reason = NULL;
+        member_version = excluded.member_version, roles = excluded.roles, verified_at = excluded.verified_at,
+        address_sealed = excluded.address_sealed, address_hash = excluded.address_hash, stopped_hash = NULL,
+        ended_at = NULL, end_reason = NULL;
   EXCEPTION WHEN unique_violation THEN RETURN 'taken';
   END;
   UPDATE channels.opt_in o SET consent_id = p_consent, closed_at = p_now, address_sealed = NULL WHERE o.opt_in_id = p_id;
@@ -263,7 +279,7 @@ END $$;
 
 -- Who has the number of this person's own open opt-in: for the service only, to end the link of someone who left.
 CREATE FUNCTION channels.number_holder(p_tenant text, p_user text, p_id text)
-RETURNS TABLE (tenant_id text, user_id text, member_version bigint)
+RETURNS TABLE (tenant_id text, user_id text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE r channels.opt_in;
 BEGIN
@@ -271,12 +287,13 @@ BEGIN
   SELECT * INTO r FROM channels.opt_in o WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user
     AND o.closed_at IS NULL;
   PERFORM channels.anywhere();
-  RETURN QUERY SELECT b.tenant_id, b.user_id, b.member_version FROM channels.binding b
+  RETURN QUERY SELECT b.tenant_id, b.user_id FROM channels.binding b
     WHERE b.channel = r.channel AND b.address_hash = r.address_hash;
 END $$;
 
--- Withdrawal, or the end of a membership when p_channel is NULL: that also empties the inbox. The open opt-ins go
--- first: a confirm that is running holds its row, so this waits for it and then ends what it wrote.
+-- Withdrawal, a lost role, or the end of a membership when p_channel is NULL: that also empties the inbox. The open
+-- opt-ins go first: a confirm that is running holds its row, so this waits for it and then ends what it wrote. An opt-in
+-- keeps the hash of its number until `sweep`, because the codes of a number are counted for a day.
 CREATE FUNCTION channels.close_links(p_tenant text, p_user text, p_channel text, p_reason text, p_now double precision)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -289,11 +306,13 @@ BEGIN
   UPDATE channels.consent c SET revoked_at = p_now, revoked_by = p_reason WHERE c.tenant_id = p_tenant
     AND c.user_id = p_user AND c.channel = coalesce(p_channel, c.channel) AND c.revoked_at IS NULL;
   IF p_channel IS NULL THEN
+    UPDATE channels.binding b SET stopped_hash = NULL WHERE b.tenant_id = p_tenant AND b.user_id = p_user;
     DELETE FROM channels.inbox i WHERE i.tenant_id = p_tenant AND i.user_id = p_user;  -- and its links
   END IF;
 END $$;
 
--- STOP from a number: every link and open opt-in it has, in whatever company. Answers whose links ended.
+-- STOP from a number: every link and open opt-in it has, in whatever company. Answers whose link this STOP ended, also
+-- when it is repeated after a lost answer or sent again.
 CREATE FUNCTION channels.number_stop(p_channel text, p_hash text, p_now double precision)
 RETURNS TABLE (tenant_id text, user_id text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -303,12 +322,16 @@ BEGIN
   UPDATE channels.opt_in o SET closed_at = p_now, address_sealed = NULL
     WHERE o.channel = p_channel AND o.address_hash = p_hash AND o.closed_at IS NULL;
   RETURN QUERY WITH ended AS (
-      UPDATE channels.binding b SET address_sealed = NULL, address_hash = NULL, ended_at = p_now, end_reason = 'stop'
-      WHERE b.channel = p_channel AND b.address_hash = p_hash RETURNING b.tenant_id, b.user_id),
+      UPDATE channels.binding b SET address_sealed = NULL, address_hash = NULL, ended_at = p_now, end_reason = 'stop',
+        stopped_hash = p_hash WHERE b.channel = p_channel AND b.address_hash = p_hash RETURNING b.tenant_id, b.user_id),
     revoked AS (
       UPDATE channels.consent c SET revoked_at = p_now, revoked_by = 'stop' FROM ended e
       WHERE c.tenant_id = e.tenant_id AND c.user_id = e.user_id AND c.channel = p_channel AND c.revoked_at IS NULL)
     SELECT e.tenant_id, e.user_id FROM ended e;
+  IF NOT FOUND THEN
+    RETURN QUERY SELECT b.tenant_id, b.user_id FROM channels.binding b
+      WHERE b.channel = p_channel AND b.stopped_hash = p_hash;
+  END IF;
 END $$;
 
 -- A claim belongs to one attempt. Giving it back leaves a mark, so that a claim of the same attempt that was cut off and
@@ -407,25 +430,26 @@ BEGIN
     ORDER BY i.created_at DESC, i.event_id LIMIT p_limit;
 END $$;
 -- 'unknown' says the same for a link that does not exist and for somebody else's, and leaves theirs unused.
-CREATE FUNCTION channels.link_open(p_tenant text, p_user text, p_link text, p_now double precision, OUT status text,
-    OUT item channels.inbox)
+-- p_call names the call, so that its repeat gets the item again and any other call finds the link used.
+CREATE FUNCTION channels.link_open(p_tenant text, p_user text, p_link text, p_call text, p_now double precision,
+    OUT status text, OUT item channels.inbox)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE l channels.link;
 BEGIN
   PERFORM channels.enter(p_tenant);
   SELECT * INTO l FROM channels.link x WHERE x.link_hash = p_link AND x.tenant_id = p_tenant AND x.user_id = p_user
     FOR UPDATE;
-  status := CASE WHEN NOT FOUND THEN 'unknown' WHEN l.used_at IS NOT NULL THEN 'used'
+  status := CASE WHEN NOT FOUND THEN 'unknown' WHEN l.used_by = p_call THEN 'ok' WHEN l.used_at IS NOT NULL THEN 'used'
                  WHEN l.expires_at <= p_now THEN 'expired' ELSE 'ok' END;
   IF status = 'ok' THEN
-    UPDATE channels.link x SET used_at = p_now WHERE x.link_hash = p_link;
+    UPDATE channels.link x SET used_at = coalesce(x.used_at, p_now), used_by = p_call WHERE x.link_hash = p_link;
     UPDATE channels.inbox i SET opened_at = coalesce(i.opened_at, p_now) WHERE i.tenant_id = p_tenant
       AND i.user_id = p_user AND i.event_id = l.event_id RETURNING i.* INTO item;
   END IF;
 END $$;
 
--- Housekeeping, run on a schedule: nothing above depends on it. Wipes the numbers of links past their age and of
--- opt-ins older than the day their codes count for, and removes links that ended.
+-- Housekeeping, run on a schedule. Ends links past their age, which frees their numbers; wipes the hash that a STOP left
+-- behind after the same time; removes opt-ins older than the day their codes count for, and inbox links that ended.
 CREATE FUNCTION channels.sweep(p_now double precision, p_opt_ins_before double precision,
     p_links_before double precision, p_live_since double precision)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -435,14 +459,15 @@ BEGIN
   DELETE FROM channels.link l WHERE l.expires_at < p_links_before;
   UPDATE channels.binding b SET address_sealed = NULL, address_hash = NULL, ended_at = p_now, end_reason = 'expired'
     WHERE b.ended_at IS NULL AND b.verified_at < p_live_since;
+  UPDATE channels.binding b SET stopped_hash = NULL WHERE b.stopped_hash IS NOT NULL AND b.ended_at < p_live_since;
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA channels FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE channels_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;  -- for later migrations
 GRANT USAGE ON SCHEMA channels TO channels_runtime;
 GRANT EXECUTE ON FUNCTION channels.region, channels.push_hosts, channels.send_seconds, channels.settings_of,
-  channels.latest_consent, channels.binding_of, channels.opt_in_start, channels.opt_in_code, channels.opt_in_confirm,
-  channels.number_holder, channels.close_links, channels.number_stop, channels.claim_event, channels.release_claim,
-  channels.is_claimed, channels.budget_reserve, channels.budget_charge, channels.budget_release, channels.inbox_put,
-  channels.inbox_items, channels.link_open, channels.sweep TO channels_runtime;
+  channels.latest_consent, channels.binding_of, channels.opt_in_start, channels.opt_in_code, channels.opt_in_unsent,
+  channels.opt_in_confirm, channels.number_holder, channels.close_links, channels.number_stop, channels.claim_event,
+  channels.release_claim, channels.is_claimed, channels.budget_reserve, channels.budget_charge,
+  channels.budget_release, channels.inbox_put, channels.inbox_items, channels.link_open, channels.sweep TO channels_runtime;
 COMMIT;

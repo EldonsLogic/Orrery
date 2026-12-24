@@ -10,7 +10,7 @@ import hashlib
 import secrets
 
 from .errors import PersonRefused
-from .models import CHANNELS, Delivery, InboxItem, Notification
+from .models import Delivery, InboxItem, Notification
 
 LINK_SECONDS = 86400  # placeholder from design section 4
 MAX_ITEMS = 50
@@ -34,7 +34,7 @@ class Inbox:
             try:
                 self._store.put(tenant_id, user_id, event_id, kind, count, _hash(link_id), LINK_SECONDS)
             except Exception:
-                return tuple(Delivery(c, "refused", "store_unavailable") for c in CHANNELS)
+                return self._channels.refuse(n, "store_unavailable", "inbox")
         return self._channels.notify(n)
 
     def items(self, claims) -> list[InboxItem]:

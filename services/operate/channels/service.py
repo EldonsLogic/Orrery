@@ -2,13 +2,14 @@
 
 Per channel, in order: valid notification, channel flag, tenant clearance, user consent (given by the user, not revoked,
 not in the future, a text version that counts and its language), verified binding (literal-true active, made under the
-person's membership of now, not expired, not verified in the future), address and send guards (below), render and lint,
-adapter present, idempotency claim on (tenant, event, user, channel), WhatsApp budget reservation, mandatory "attempt"
-audit, consent and binding once more, send. So a withdrawal, a STOP or the end of a membership wins until the send
-begins. Times from stores and the clock must be finite numbers, else the channel refuses. Any missing fact, store fault,
-audit fault or adapter fault before the send refuses, is audited when the audit is up, and nothing is sent (fail
-closed). Once the provider accepted the message in time the result is always "sent" (a later acceptance leaves it
-"unknown"): a failed spend update is audited as `spend_record_failed`, never turned into a refusal.
+person's membership of now and with no role lost since, not expired, not verified in the future), address and send
+guards (below), render and lint, adapter present, idempotency claim on (tenant, event, user, channel), WhatsApp budget
+reservation, mandatory "attempt" audit, consent and binding once more, send. So a withdrawal, a STOP, a lost role or the
+end of a membership wins until the send begins; a lost role also ends the link for good. Times from stores and the clock
+must be finite numbers, else the channel refuses. Any missing fact, store fault, audit fault or adapter fault before the
+send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the message
+in time the result is always "sent" (a later acceptance leaves it "unknown"): a failed spend update is audited as
+`spend_record_failed`, never turned into a refusal.
 
 Claim and reservation name their attempt and are given back whenever nothing was sent (a refusal, an exit, a send thread
 stopped before it could call the adapter), also when the call that made them failed, so a redelivery may try again. Once
@@ -43,7 +44,7 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 
 from .errors import OUTCOME_UNKNOWN, ChannelFailure
-from .models import CHANNELS, KINDS, LOCALES, PURPOSE, Delivery, Notification, Outbound
+from .models import CHANNELS, KINDS, LOCALES, PURPOSE, Delivery, Notification, Outbound, Person
 from .templates import CONSENT_VERSIONS, lint_text, render_code, render_template
 
 # Refusals whose text says that nothing went out: before one is given, the claim store is asked about an earlier send.
@@ -145,11 +146,12 @@ class ChannelConfig:
 
 class ChannelService:
     def __init__(self, config, adapters, consent, bindings, settings, audit, clock, spend, claims, guards, alert,
-                 people):
+                 people, links):
         # spend: BudgetStore port, required. Missing or faulty means every WhatsApp send is budget_exhausted.
         # claims: ClaimStore port, required. Missing or faulty means every send is store_unavailable.
         # guards: SendGuards port, required. Missing or faulty means every send is store_unavailable.
         # people: People port, required. Missing or faulty means every send is store_unavailable.
+        # links: OptInStore port, required, to end the link of a person who lost a role.
         # audit: AuditSink; it must raise on failure, and a return of False counts as a failure.
         # alert: AuditAlert port, required and callable (checked here, at start-up): a row lost after a send attempt
         # is retried `audit_retries` times, then alerted, then logged at CRITICAL; it is never silently dropped.
@@ -159,7 +161,7 @@ class ChannelService:
         self._cfg, self._adapters = config, dict(adapters)
         self._consent, self._bindings, self._settings = consent, bindings, settings
         self._audit, self._clock, self._spend, self._claims = audit, clock, spend, claims
-        self._guards, self._people = guards, people
+        self._guards, self._people, self._links = guards, people, links
         self._in_flight, self._flight_lock = {}, Lock()  # (channel, tenant_id): sends in flight, never 0
 
     def notify(self, n: Notification) -> tuple[Delivery, ...]:
@@ -202,6 +204,12 @@ class ChannelService:
 
         return self._one(n, "whatsapp", prepare)
 
+    def refuse(self, n: Notification, code: str, detail: str) -> tuple[Delivery, ...]:
+        """For a step in front of the channels that failed: every channel refuses, each with its audit row."""
+        for c in CHANNELS:
+            self._write_audit(n, c, str(uuid.uuid4()), "", code, None, detail=detail)
+        return tuple(Delivery(c, "refused", code) for c in CHANNELS)
+
     def _audit_invalid(self, n) -> None:
         ref = lambda v: v if isinstance(v, str) and _REF.fullmatch(v) else None  # noqa: E731
         try:
@@ -237,9 +245,10 @@ class ChannelService:
                 claimed = False
                 raise ChannelFailure("duplicate")
             if channel == "whatsapp":
-                fits = self._reserve(n.tenant_id, attempt_id, EXPECTED_WHATSAPP_COST)
-                reserved = 0 if fits is False else EXPECTED_WHATSAPP_COST  # a call that failed may still have reserved
+                reserved = EXPECTED_WHATSAPP_COST  # before the call, for the same reason
+                fits = self._reserve(n.tenant_id, attempt_id, reserved)
                 if fits is not True:
+                    reserved = 0 if fits is False else reserved  # a clear no reserved nothing
                     raise ChannelFailure("budget_exhausted")
             self._write_audit(n, channel, attempt_id, text, "attempt", None, ctx.get("consent_id"), strict=True)
             if "address" in ctx and self._agreed(n, channel, ctx) != ctx["address"]:
@@ -451,9 +460,15 @@ class ChannelService:
         if b is None or b.active is not True or not (_is(b.tenant_id, n.tenant_id) and _is(b.user_id, n.user_id)
                                                      and _is(b.channel, channel)):
             raise ChannelFailure("no_binding")
-        member = self._guard(lambda: self._people.member_version(n.tenant_id, n.user_id))
-        if type(member) is not int or type(b.member_version) is not int or member != b.member_version:
+        person = self._guard(lambda: self._people.member(n.tenant_id, n.user_id))
+        if (type(person) is not Person or type(person.member_version) is not int or type(b.member_version) is not int
+                or person.member_version != b.member_version):
             raise ChannelFailure("no_binding")  # left, suspended, or every session ended since the phone was linked
+        if type(person.roles) is not frozenset or type(b.roles) is not frozenset or not b.roles:
+            raise ChannelFailure("no_binding")
+        if not b.roles <= person.roles:  # ended here, so that getting the role back does not bring the link back
+            self._guard(lambda: self._links.close(n.tenant_id, n.user_id, channel, "role_removed"))
+            raise ChannelFailure("no_binding", "role_removed")
         if not _finite(b.verified_at) or b.verified_at > now or now - b.verified_at > self._cfg.binding_max_age:
             raise ChannelFailure("binding_expired")  # a binding verified in the future is bad data: re-verify
         a = b.address  # the one store field that leaves for the provider: bad data refuses before claim and spend

@@ -73,11 +73,14 @@ class TenantSettings(Protocol):
 class People(Protocol):
     """Who is a member now, from the identity service. The channel stores never decide it."""
 
-    def member_version(self, tenant_id: str, user_id: str) -> int | None:
-        """The version of the person's membership, or None when they are not an active member of an open company. It
-        changes whenever every session of the person there ends: second factor changed, suspended, removed. A phone
-        link counts only for the version it was made under, so a leaver loses it at once and does not get it back."""
+    def member(self, tenant_id: str, user_id: str) -> Person | None:
+        """The person with the version of their membership and their roles of now, or None when they are not an active
+        member of an open company. The version changes whenever every session of the person there ends: second factor
+        changed, suspended, removed. A phone link counts only for the version it was made under, so a leaver loses it
+        at once and does not get it back; and only while they hold every role they had then."""
         ...
+
+    def has_left(self, tenant_id: str, user_id: str) -> bool: ...  # True only when no membership exists; paused is one
 
     def signed_in(self, claims, *, fresh: bool = False) -> Person:
         """The person behind a live, verified session, or `PersonRefused`. `fresh` also asks for a recent sign-in with
@@ -131,19 +134,23 @@ class OptInStore(Protocol):
         number across all companies). Keeps the number sealed and the code only as a keyed hash."""
         ...
 
-    def confirm(self, person: Person, opt_in_id: str, code: str, consent_id: str, purpose: str, *, tries: int,
-                link_age: float) -> str:
+    def unsent(self, person: Person, opt_in_id: str) -> None: ...  # the code did not go out: closed and not counted
+
+    def confirm(self, person: Person, opt_in_id: str, code: str, consent_id: str, purpose: str, *, tries: int) -> str:
         """The right code, once and in time, writes the consent and the link in one step: "ok", "wrong", "taken" (another
-        person's live link has the number) or "gone"."""
+        person's link has the number) or "gone". `consent_id` is new for every call a person makes."""
         ...
 
-    def holder(self, person: Person, opt_in_id: str) -> Person | None: ...  # who has that number; never shown
+    def holder(self, person: Person, opt_in_id: str) -> tuple[str, str] | None: ...  # who has that number; never shown
 
     def close(self, tenant_id: str, user_id: str, channel: str | None, reason: str) -> None:
         """Ends the open opt-ins, the consent and the link, and wipes the number. No channel: every one, and the inbox."""
         ...
 
-    def stop(self, channel: str, phone: str) -> list[tuple[str, str]]: ...  # the same for a number, in every company
+    def stop(self, channel: str, phone: str) -> list[tuple[str, str]]:
+        """The same for a number, in every company. Answers (tenant, user) of the links that its STOP ended, also when
+        the same STOP comes again."""
+        ...
 
     def sweep(self, *, opt_in_age: float, link_kept: float, link_age: float) -> None: ...
 

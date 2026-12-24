@@ -84,6 +84,8 @@ def test_nothing_is_sent_when_the_inbox_cannot_be_written():
     r.opt_in("push")
     r.store.fail = True
     assert {(d.status, d.reason) for d in r.deliver().values()} == {("refused", "store_unavailable")}
+    assert [(e["channel"], e["outcome"], e["detail"], e["event_id"]) for e in r.audit_log] == [
+        (c, "store_unavailable", "inbox", "evt-1") for c in ("push", "whatsapp")]
     assert r.push.sent == [] and r.claims.claimed == set()
     for call, *args in ((r.inbox.items, U1), (r.inbox.open, U1, "x" * 32)):
         refused("try_again", call, *args)

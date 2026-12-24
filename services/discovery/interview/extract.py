@@ -120,8 +120,14 @@ def numbers(text: str) -> list:
     return out
 
 
-# Everyday names of a country, beside the full label and the code of the question list.
-_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات")}
+# Everyday names of a country or a kind of business, beside the full label and the code of the question list.
+_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات"),
+         "trading_distribution": ("trading", "wholesale", "wholesaler", "import", "importer", "distribution", "distributor", "تجارة", "تجارية",
+                                  "جملة", "استيراد", "توزيع", "موزع", "مستورد"),
+         "retail": ("retailer", "store", "محل", "متجر", "تجزئة"),
+         "restaurant": ("cafe", "café", "coffee shop", "مطعم", "مقهى", "كافيه"), "services": ("service", "agency", "خدمات", "وكالة"),
+         "manufacturing": ("manufacturer", "تصنيع"),
+         "other": ("something else", "none of these", "none of them", "غير ذلك", "شيء آخر", "نشاط آخر")}
 
 
 @lru_cache(maxsize=256)
@@ -144,8 +150,37 @@ _NO_ANSWER = re.compile(r"(?:^| )(?:dunno|maybe|perhaps|probably|no (?:comment|p
                         r"|مشكل|فارق))[^\W_]*)(?= |$)")
 _PART = re.compile(r"[^,;:.!?\n،؛؟]+[?؟]?")
 _NOT = re.compile(r"(?:^| )(?:not|never|cannot|no longer|(?:is|are|do|does|did|was|were|ca|wo)nt|مش|مو|ليس|ليست|لسنا"
-                  r"|غير(?! الي )|لا [نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
+                  r"|غير(?! الي )|لا (?!نحن )[نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
 _ONLY = re.compile(r"(?:^| )(?:only|just|outside|فقط|بس|الا|سوي|خارج)(?= |$)")  # "we don't sell outside Egypt" is Egypt
+
+# "We left Egypt", "anyone but the owner", and "outside" without a "not" beside it.
+_AWAY = re.compile(r"(?:^| )(?:left|leaving|moved from|closed|except|excluding|(?<!no one )(?<!nobody )(?<!none )but|تركنا|غادرنا|خرجنا|اغلقنا|قفلنا"
+                   r"|عدا|باستثناء)(?= |$)")
+_OUTSIDE = re.compile(r"(?:^| )(?:outside|خارج|الا|سوي)(?= |$)")
+# A yes or a no beside one of these is about another time.
+_NOT_NOW = re.compile(r"(?:^| )(?:next|soon|almost|progress|pending|was|were|قريبا?|بعدين|(?:ال)?(?:جاي|قادم)[هة]?)(?= |$)")
+
+# What stands beside a no. A word of `_BUT` says the thing itself ("no, we are", "لا، عندنا"), so it needs a "not" as well.
+_BUT = set("we i it they there are is am do does did have has its thats weve theyre registered include included inclusive always sometimes usually"
+           " often mostly all both everything already still right active نحن احنا انا عندنا عندي لدينا لدي مسجل مسجلين مسجلون مسجله تسجيل نسجل"
+           " شامل شامله تشمل يوجد توجد موجود موجوده فيه نستخدمها دايما دائما احيانا غالبا الكل كله كلها".split())
+_NO_BUT = re.compile(r"(?:^| )(?:no (?:issues?|objections?|harm|of course)|dont (?:worry|mind)|لا (?:[نيت]?مانع|يمنع|اعتراض|تقلق)"
+                     r"|(?:لا|ما) (?:زال|زلنا|[نيت]زال)|(?:not|never|longer) (?:unregistered|without|exclu\w+)|(?:مش|مو|ليس|لسنا) (?:غير|بدون))(?= |$)")
+_PAUSED = re.compile(r"(?:^|\s)(?:no|لا|كلا)\s*[،,.;؛:!\-]+\s*(?!نحن)[نيت]")  # "لا، نصدر" is not "لا نصدر"
+_TWO_WORDS = re.compile(r"\b(?:are|(?<!we )were|is|do|does|have) not\b")  # "no, we are not" has the length of "no, we aren't"
+# At these questions a wrong No takes the tax out of the plan, so every word beside the no must be one of `_BUT` or of these.
+_VAT = ("q_vat_registered", "q_prices_include_vat")
+_BESIDE_NO = set("not never dont doesnt arent isnt havent hasnt yet really currently now longer thanks thank you sorry vat tax unregistered without"
+                 " excluded excluding exclusive plus extra separate"
+                 " شكرا عفوا اسف للاسف بعد لسه لسا حاليا الان الحين ليس ليست لسنا غير لم ما بدون ضريبه الضريبه".split())
+
+
+def _stays_no(q: Question, n: str, text: str) -> bool:
+    """The words beside the no leave it one: "no thanks" and "no, not yet" do, "no, registered" and "لا مانع" do not."""
+    beside = set(n.replace("\u0629", "\u0647").split()) - NO
+    denied = _NOT.search(n) or beside & {"havent", "hasnt", "لم", "ما"}
+    return (bool(denied or not beside & _BUT) and not _NO_BUT.search(n) and not _PAUSED.search(comparison_copy(text))
+            and (q.id not in _VAT or beside <= _BUT | _BESIDE_NO))
 
 
 def _says(text: str, name: str) -> bool:
@@ -157,19 +192,57 @@ def _says(text: str, name: str) -> bool:
         if m := _name_in(name).search(n):
             rest = n[m.end():]
             n = n[:m.end()] + ("" if rest.startswith((" not ", " مش ", " مو ")) else rest)
-            parts.append(not (asked and asks(part)) and not (_NOT.search(n) and not _ONLY.search(n)))
+            unsaid = not _ONLY.search(n) if _NOT.search(n) else _OUTSIDE.search(n)
+            parts.append(not (asked and asks(part)) and not unsaid and not _AWAY.search(n))
     return any(parts) or not parts and bool(_name_in(name).search(_norm(text)))
+
+
+# "We run a restaurant in Doha" names the business. "We sell to restaurants", "a barber shop" and "we closed our shop" only
+# mention one: beside the name, code takes these words and a place behind it, and nothing else.
+_BUSINESS_WORDS = set("we i it its is are am were im this our my the a an one and or company business firm owner run own have operate"
+                      " manage do in small family hi hello yes well ok"
+                      " نحن احنا انا عندنا عندي لدينا لدي ندير نملك نمتلك نشغل شركه شركتنا مؤسسه مشروع مشروعنا نشاط نشاطنا هي هو عباره عن"
+                      " نعمل نشتغل في او و صغير صغيره عائلي".split())
+_PLACE = {"in", "at", "with", "based", "near", "called", "في", "مع", "اسمه", "اسمها"}
+
+
+def _business(q: Question, text: str) -> Optional[str]:
+    n = _norm(text).replace("\u0629", "\u0647")  # the two are typed interchangeably at the end of a word
+    names = {x.replace("\u0629", "\u0647"): v for v, _ in q.options for x in _option_names(q, v)}
+    if asks(text) or n not in names and (_NOT.search(n) or re.search(r"\b(?:we|i|it) (?:were|was)\b", n)):
+        return None
+    named = set()
+    for x in sorted(names, key=len, reverse=True):  # "coffee shop" before "shop"
+        found = re.sub(rf"(?:^| )\u0648?(?:\u0627\u0644)?{re.escape(x)}[s\u0627]?(?= |$)", " *", n)
+        named |= {names[x]} if found != n else set()
+        n = found
+    before, _, after = n.rpartition("*")
+    rest = after.split()
+    while rest and rest[0] in _BUSINESS_WORDS - _PLACE:
+        rest.pop(0)
+    plain = all(t in _BUSINESS_WORDS or t == "*" or t.isdigit() for t in before.split())
+    return named.pop() if len(named) == 1 and plain and (not rest or rest[0] in _PLACE or rest[0].startswith("بال")) else None
+
+
+# "50 thousand" is not 50, "2 months" is not 2 days and "not 3" is not 3: the question is asked again. `_norm` has made "آ" and "أ" "ا".
+_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
+                       r"|(?:و|ب)?(?:ال)?(?:مي[هة]|م[اي]?ئ[هة]|الف|الاف|تلاف|الفين|مليون|مليونين|ملايين|مليار|نص|نصف|اسبوع|اسبوعين|اسابيع"
+                       r"|شهر|شهرين|شهور|اشهر|سن[هة]|سنتين|سنين|سنوات))(?= |$)")
+
+_PERCENT = re.compile(r"(?:^| )(?:ب|في?) ?ال(?:مي[هة]|م[اي]?ئ[هة])(?= |$)")  # "10 بالمية" is ten percent, and "5 مية" five hundred
 
 
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
-    n = _norm(text)
+    if q.id == "q_sector":
+        return {q.id: v} if (v := _business(q, text)) else None
+    n = _norm(text) if q.type != "boolean" else _TWO_WORDS.sub("dont", _norm(text))
     toks = n.split()
     if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:
         return {q.keys[0]: whole}
-    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n):
+    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n) and not _NOT_NOW.search(n):
         yes, no = any(t in YES for t in toks), any(t in NO for t in toks)
-        if yes != no and not (yes and _NOT.search(n.replace("why not", ""))):  # "not correct", "yes, not really"
+        if yes != no and (not _NOT.search(n.replace("why not", "")) if yes else _stays_no(q, n, text)):  # "not correct", "yes, not really"
             return {q.keys[0]: yes}
     elif q.type == "choice":
         hits = ([v for v, _ in q.options if n in _option_names(q, v)]  # "50-100" is not also "100+"
@@ -179,7 +252,9 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)
-        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()):
+        if q.id == "q_discount_threshold":
+            n = _PERCENT.sub("", n)
+        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not asks(text) and not _NOT_BARE.search(n):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
 

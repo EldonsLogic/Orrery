@@ -167,6 +167,7 @@ class Space(DiscoveryRuntime):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
+        self._lacks = (None, "")  # (those answers, what that plan does not cover as text), see `_not_covered`
         lock = _Answers()
         ai = SpaceAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         # For a typed question to the practice company. It reads none of the answers, so it doesn't keep their lock.
@@ -234,6 +235,12 @@ class Space(DiscoveryRuntime):
             self._plan = answers(), json.dumps(made[0]), made[3]
         _, plan, held = self._plan
         return json.loads(plan), None, "", held
+
+    def _not_covered(self, blueprint: dict, session, p):
+        """Kept like the plan, and for the same answers: `draft` has just called `_build`."""
+        if self._lacks[0] != self._plan[0]:
+            self._lacks = self._plan[0], json.dumps(super()._not_covered(blueprint, session, p))
+        return json.loads(self._lacks[1])
 
     def _world(self, blueprint: dict):
         world, key = super()._world(blueprint), content_digest(blueprint)

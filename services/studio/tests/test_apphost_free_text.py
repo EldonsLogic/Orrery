@@ -64,7 +64,7 @@ def session(srv):
 
 def test_one_story_one_yes_and_the_usual_settings_reach_a_draft(host, ai):
     first = say(host, "hello")
-    assert "in your own words" in first and "1/34" not in first
+    assert "in your own words" in first and "1/35" not in first
     reply = say(host, STORY)
     assert "you said: “Customers pay in 45 days”" in reply and "75,000" in reply and "United Arab Emirates" in reply
     assert "Is that right?" in reply and draft(host)[1]["status"] == "incomplete"
@@ -82,7 +82,7 @@ def test_no_drops_everything_and_asks_one_question_at_a_time(host):
     say(host, "hello")
     say(host, STORY)
     reply = say(host, "no")
-    assert "removed" in reply and "1/34" in reply and session(host).answers == {}
+    assert "removed" in reply and "1/35" in reply and session(host).answers == {}
 
 
 def test_a_correction_changes_only_that_fact(host, ai):
@@ -124,7 +124,7 @@ def test_a_request_outside_the_job_is_noted_and_shown_again_at_the_end(host, ai)
     ai.on(ask, other=[ask])
     say(host, "hello")
     reply = say(host, ask)
-    assert "outside what I can do" in reply and "1/34" in reply
+    assert "outside what I can do" in reply and "1/35" in reply
     say(host, STORY)
     say(host, "yes")
     assert f"A person will follow up:\n- {ask}" in say(host, "usual settings")
@@ -161,8 +161,22 @@ def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_gi
 def test_a_vat_number_is_kept_and_nothing_else_is_guessed_when_the_ai_fails(host):
     say(host, "hello")
     reply = say(host, "Our VAT number is 300012345600003")
-    assert "one question at a time" in reply and "you said: “300012345600003”" in reply
+    assert "one question at a time" in reply and "you said: “Our VAT number is 300012345600003”" in reply
     assert list(session(host).answers) == ["q_vat_number"]  # the message is not taken for a company name
+
+
+@pytest.mark.parametrize("qid,text,shown", [("q_sales_order_threshold", "50,000", "50,000"), ("q_discount_threshold", "7.5", "7.5")])
+def test_with_the_ai_down_a_whole_number_is_shown_without_a_decimal(host, qid, text, shown):
+    at(host, qid)
+    assert f"{shown} (you said: “about {text}”)" in say(host, f"about {text}")
+
+
+def test_the_vat_number_of_another_company_is_listed_with_what_the_owner_said_about_it(host, ai):
+    text = "300012345600003 is the VAT number of our sister company, call Omar on 0551234567"
+    ai.on(text.replace("300012345600003", "[pd:number]").replace("0551234567", "[pd:phone]"))
+    say(host, "hello")
+    assert "you said: “300012345600003 is the VAT number of our sister company, call Omar on …”" in say(host, text)
+    assert "300012345600003" not in json.dumps(ai.calls) and session(host).answers["q_vat_number"]["status"] == "proposed"
 
 
 def test_an_instruction_is_flagged_and_approves_nothing(host, ai):
@@ -176,10 +190,11 @@ def test_an_instruction_is_flagged_and_approves_nothing(host, ai):
 def test_when_the_ai_fails_the_interview_still_reaches_a_draft(host, ai):
     say(host, "hello")
     reply = say(host, "A long story about our company that the service cannot read today, sorry")
-    assert "one question at a time" in reply and "1/34" in reply and session(host).answers == {}
+    assert "one question at a time" in reply and "1/35" in reply and session(host).answers == {}
     reply = say(host, "Sample Trading Co. / شركة اختبار للتجارة")
     assert "you said: “Sample Trading Co. / شركة اختبار للتجارة”" in reply and "reply no" in reply
-    assert "2/34" in say(host, "yes")
+    assert "2/35" in say(host, "yes")
+    say(host, "wholesale")
     say(host, "Saudi Arabia")
     say(host, "usual settings")
     assert draft(host)[1]["status"] == "draft"
@@ -203,8 +218,8 @@ def test_arabic(host, ai):
     assert "تم الحفظ" in say(host, "نعم", locale="ar")
 
 
-REFUSED = ["Tables", "TABLETS", "Tabuk", "Tabby", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"]  # by the stream
-PLAIN = ["Modules", "Field", "Record", "Desk", "Server", "Form", "Report"]
+REFUSED = ["tabSales", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"]  # by the stream
+PLAIN = ["Tables", "TABLETS", "Tabuk", "Tabby", "Modules", "Field", "Record", "Desk", "Server", "Form", "Report"]
 
 
 @pytest.mark.parametrize("locale", ["en", "ar"])
@@ -251,6 +266,16 @@ def test_a_word_that_only_the_ai_wrote_is_not_the_owners(host, ai):
     assert split_own("You: " + _own("a\ufdd0b") + ".") == ("You: ab.", [(5, 7)])  # the mark cannot come from a text
 
 
+def test_a_changed_value_with_a_word_only_the_ai_wrote_is_left_out(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    text = "We are now Site Config Trading"
+    ai.on(text, [("q_company_name", {"name_en": "Site_Config Trading", "name_ar": "Site Config Trading"}, "Site Config Trading")])
+    reply = say(host, text)
+    assert apphost.LABELS["en"]["left_out"] in reply and "ite_" not in reply and session(host).pending == {}
+
+
 @pytest.mark.parametrize("locale", ["en", "ar"])
 def test_a_reply_that_is_refused_becomes_a_fixed_sentence_and_nothing_unseen_counts(host, ai, monkeypatch, caplog, locale):
     words = apphost.LABELS[locale]
@@ -283,6 +308,7 @@ def test_the_engine_name_is_not_repeated_in_a_change(host, ai):
 NAME = ("q_company_name", {"name_en": "Al Noor Trading", "name_ar": "Al Noor Trading"}, "Al Noor Trading")
 NAME_AR = ("q_company_name", {"name_en": "النور للتجارة", "name_ar": "النور للتجارة"}, "النور للتجارة")
 VAT = "300012345600003"
+NAMED = f"VAT number {VAT}"  # after a No the number is not asked for, so it is only read with its name
 
 
 @pytest.mark.parametrize("locale,yes,usual,talk", [
@@ -332,11 +358,11 @@ def test_the_last_number_said_before_the_yes_is_the_one_stored(host, ai):
 
 
 @pytest.mark.parametrize("locale,yes,typed", [
-    ("en", "yes", ["Sample Trading Co.", "Saudi Arabia", "I don't know", "I don't know", "1010 123 456", "25-49", "we have 3 branches",
+    ("en", "yes", ["Sample Trading Co.", "wholesale", "Saudi Arabia", "I don't know", "I don't know", "1010 123 456", "25-49", "we have 3 branches",
                    "I don't know", "yes", "I don't know", "I don't know", "75,000", "7.5", "100000", "the owner", "yes", "yes", "no",
                    "within 45 days", "yes", "yes we do", "no", "30", "yes", "by cartons", "no", "yes", "no", "no", "yes",
                    "3000 1234 5600 003", "quarterly", "I don't know", "yes"]),
-    ("ar", "نعم", ["شركة الاختبار للتجارة", "السعودية", "لا أعرف", "لا أعرف", "١٠١٠ ١٢٣ ٤٥٦", "25-49", "عندنا ٣ فروع",
+    ("ar", "نعم", ["شركة الاختبار للتجارة", "جملة", "السعودية", "لا أعرف", "لا أعرف", "١٠١٠ ١٢٣ ٤٥٦", "25-49", "عندنا ٣ فروع",
                    "لا أعرف", "نعم", "لا أعرف", "لا أعرف", "٧٥٬٠٠٠", "٧٫٥", "100000", "المالك", "نعم", "نعم", "لا",
                    "خلال ٤٥ يوم", "نعم", "نعم", "لا", "30", "نعم", "بالكرتون", "لا", "نعم", "لا", "لا", "نعم",
                    "٣٠٠٠ ١٢٣٤ ٥٦٠٠ ٠٠٣", "ربع سنوياً", "لا أعرف", "نعم"])])
@@ -368,7 +394,7 @@ def test_with_the_ai_down_a_short_message_waits_for_a_yes(host, text):
 def test_with_the_ai_down_a_flagged_text_or_the_engine_name_is_not_an_answer(host, text, line):
     say(host, "hello")
     reply = say(host, text)
-    assert line in reply and text not in reply and "1/34" in reply and session(host).answers == {}
+    assert line in reply and text not in reply and "1/35" in reply and session(host).answers == {}
 
 
 @pytest.mark.parametrize("text,stored", [("we have 2 branches", 2), ("60 days later", None), ("not sure, maybe 45", None)])
@@ -423,7 +449,7 @@ def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai,
     if ai_on:
         ai.on("hello there")
         say(host, "hello there")
-    assert "you said" in say(host, VAT)
+    assert "you said" in say(host, NAMED if said == "No" else VAT)
     say(host, "yes")
     reply = say(host, "usual settings")
     assert "You gave a VAT number" in reply and asked(host, again, reply) and "Restart" not in reply
@@ -443,11 +469,12 @@ def test_no_vat_number_is_a_way_out_and_nothing_is_made_up(host, ai, registered,
         ai.on(no)
     say(host, registered)
     if registered == "No":  # a number after the "no": the number is asked again
-        say(host, VAT)
+        say(host, NAMED)
         say(host, "yes")
         assert asked(host, "q_vat_number", say(host, "usual settings"))
+    calls = len(ai.calls)
     reply = say(host, no)
-    assert "I've left that number empty" in reply and ai.calls == [] and "q_vat_number" not in s.answers
+    assert "I've left that number empty" in reply and len(ai.calls) == calls and "q_vat_number" not in s.answers
     if registered == "Yes" and "regist" in no + ("regist" if "مسجل" in no else ""):
         assert "you told me Yes before, and I read No now" in reply
         say(host, "yes")
@@ -464,7 +491,7 @@ def test_the_no_about_registration_can_be_changed_when_the_number_is_given_again
     if ai_on:
         ai.on("hello there")
         say(host, "hello there")
-    for text in ("No", VAT, "yes", "usual settings"):
+    for text in ("No", NAMED, "yes", "usual settings"):
         reply = say(host, text)
     for _ in range(2):
         assert "You gave a VAT number" in reply and asked(host, "q_vat_number", reply)
@@ -502,9 +529,10 @@ def test_a_required_answer_is_asked_until_it_is_given(ai, locale, yes, usual, un
         say(srv, "Sample Trading Co.", locale=locale)
         if with_ai:
             say(srv, yes, locale=locale)
+        say(srv, "جملة" if locale == "ar" else "wholesale", locale=locale)
         for text in unread * 2:
             reply = say(srv, text, locale=locale)
-            assert words["needed"] in reply and "2/34" in reply and words["skipped"] not in reply
+            assert words["needed"] in reply and "3/35" in reply and words["skipped"] not in reply
         say(srv, country, locale=locale)
         assert session(srv).answers["q_country"]["values"] == {"country": "eg"}
         for _ in range(0 if with_ai else 32):
@@ -539,7 +567,7 @@ def test_with_the_ai_down_a_question_is_never_an_answer(host, qid, text):
 @pytest.mark.parametrize("name", ["May I Foods", "How Much Co", "What Is New Co", "Who Is It LLC", "Is Trading", "هل للتجارة"])
 def test_with_the_ai_down_a_company_name_may_open_like_a_question(host, name):
     say(host, "hello")
-    assert f"(you said: “{name}”)" in say(host, name) and "2/34" in say(host, "yes")
+    assert f"(you said: “{name}”)" in say(host, name) and "2/35" in say(host, "yes")
     a = session(host).answers["q_company_name"]
     assert (a["values"], a["status"]) == ({"name_en": name, "name_ar": name}, "confirmed")
 
@@ -558,7 +586,7 @@ def test_a_company_name_with_skip_or_later_inside_a_word_is_taken(host, ai, name
     if mode != "no ai":  # there a typed answer counts at once
         assert f"(you said: “{name}”)" in reply
         reply = say(host, "yes")
-    assert "2/34" in reply
+    assert "2/35" in reply
     a = session(host).answers["q_company_name"]
     assert (a["values"], a["status"], a.get("quote", name)) == (values, "confirmed", name)
 
@@ -909,4 +937,4 @@ def test_without_the_flag_nothing_changes_and_labels_match():
 def test_usual_settings_before_the_required_answers_asks_for_what_is_missing_without_the_ai(host, ai):
     say(host, "hello")
     reply = say(host, "usual settings")
-    assert "1/34" in reply and ai.calls == [] and session(host).answers == {}
+    assert "1/35" in reply and ai.calls == [] and session(host).answers == {}

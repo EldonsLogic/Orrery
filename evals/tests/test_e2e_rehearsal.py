@@ -202,7 +202,7 @@ class Rehearsal:
         self.t = int(NOW.timestamp())
         iv = Interviewer(load_catalog(), NamePort())
         s = iv.start("rehearsal-1", "en")
-        for text in ("Sample Trading Co. / شركة اختبار للتجارة", "Saudi Arabia"):
+        for text in ("Sample Trading Co. / شركة اختبار للتجارة", "wholesale", "Saudi Arabia"):
             iv.answer(s, text)
         while s.state != "complete":
             iv.answer(s, "I don't know")

@@ -60,7 +60,7 @@ def test_one_message_answers_several_questions_as_proposals_with_the_owners_word
     d = iv.draft_input(s)
     assert d["ready"] is False and "branches" not in d["answers"] and "q_customer_terms" not in d["interview"]
     assert len(port.calls) == 1 and port.calls[0]["task"] == "extract_message"
-    assert s.current == "q_languages"  # the next question nobody has answered
+    assert s.current == "q_sector"  # the next question nobody has answered
 
 
 def test_arabic_dual_and_thousands_are_found_in_the_owners_words(iv):
@@ -173,7 +173,7 @@ def test_two_registration_numbers_are_never_joined_into_one(iv, text):
 
 def test_a_number_is_a_registration_number_only_when_its_question_is_on_the_screen(iv):
     s = iv.start("s1")
-    for qid in ("q_company_name", "q_country", "q_languages", "q_currency"):
+    for qid in ("q_company_name", "q_sector", "q_country", "q_languages", "q_currency"):
         s.answers[qid] = {"values": {}, "source": "owner", "status": "confirmed"}
     iv.advance(s)
     port = Port(fact("q_branches", 2, "2 branches", "branches"))
@@ -480,8 +480,23 @@ def test_a_number_that_was_taken_out_is_not_in_the_sentence_and_the_model_gets_t
     s, _ = run(iv, port, "Our licence is 1010 123 456, call 0551234567 or a@b.com, and we have 4 branches")
     assert port.calls[0]["untrusted_text"] == "Our licence is [pd:number], call [pd:phone] or [pd:email], and we have 4 branches"
     assert shown(s.answers["q_branches"]) == "Our licence is …, call … or …, and we have 4 branches"
-    s, _ = run(iv, Port(), "Our VAT number is 300123456789003, call 0551234567")
-    assert s.answers["q_vat_number"]["quote"] == "300123456789003" and "around" not in s.answers["q_vat_number"]
+
+
+@pytest.mark.parametrize("text,sentence", [
+    ("300123456789003 is the VAT number of our sister company", "300123456789003 is the VAT number of our sister company"),
+    ("Our VAT number is 300123456789003, call 0551234567", "Our VAT number is 300123456789003, call …"),
+    ("Our VAT number is 300123456789003, not 1010 123 456 or a@b.com", "Our VAT number is 300123456789003, not … or …"),
+    ("الرقم الضريبي 300123456789003 لشركة أخي", "الرقم الضريبي 300123456789003 لشركة أخي")])
+def test_a_vat_number_is_shown_in_the_owners_sentence_without_the_other_numbers(iv, text, sentence):
+    s, _ = run(iv, MaskingPort(), text)
+    assert s.answers["q_vat_number"]["quote"] == "300123456789003" and shown(s.answers["q_vat_number"]) == sentence
+
+
+def test_a_registration_number_on_its_own_has_nothing_around_it(iv):
+    s, port = iv.start("s1"), Port()
+    s.current = "q_vat_number"
+    run(iv, port, "300123456789003", s)
+    assert "around" not in s.answers["q_vat_number"] and not port.calls
 
 
 def test_the_sentence_goes_with_its_words_through_a_change_and_a_save(iv, catalog):

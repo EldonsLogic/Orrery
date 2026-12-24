@@ -12,7 +12,7 @@ report = analyse(blueprint_dict, library)   # library: registry.Registry or a li
 | Kind | Source | Covered when |
 |---|---|---|
 | `compliance` | `compliance.eInvoicing` (mode other than none) | the named `componentId` is in the library and provides a `compliance.` capability |
-| `component` | `components[]` bindings | the component exists in a version inside `versionRange` |
+| `component` | `components[]` bindings, and the `needs` argument: parts this kind of business needs and the Blueprint does not hold (WEB-062, `sector_needs.json`) | the component exists in a version inside `versionRange` |
 | `entity`, `workflow`, `report` | same-named arrays | a manifest provides an artifact of the same type and ref |
 | `integration`, `vat`, `payroll`, `wps`, `platform` | `integrations[].connector` gives `integration.<connector>`; registered VAT gives `vat.<cc>`; payroll gives `payroll.<cc>` and `wps.<cc>`; roles and approvals give `platform.roles` and `platform.approvals` | an eligible manifest provides that capability id (Q-340) |
 

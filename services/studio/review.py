@@ -18,6 +18,8 @@ from quote import generate_quote  # noqa: E402
 from quote.pricebook import digest, load_price_book  # noqa: E402
 from registry import Registry  # noqa: E402
 
+from .sector import needs  # noqa: E402
+
 # the one price the screen shows, "AED 2,000 a month, planned", in every country: the owner's decision is bound to a
 # quote of exactly this, so no amount the owner cannot see is ever sealed
 PLANNED = load_price_book(Path(__file__).with_name("planned_price.json"))
@@ -76,7 +78,7 @@ def for_screen(view: dict, blueprint: dict) -> dict:
 
 def owner_view(blueprint: dict, principal) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, library(), "sandbox")
+    gap = analyse(blueprint, library(), "sandbox", needs(blueprint))
     quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

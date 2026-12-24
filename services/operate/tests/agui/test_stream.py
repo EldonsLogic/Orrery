@@ -1,10 +1,11 @@
 import json
+import time
 
 import pytest
 from conftest import HOST, body, collect
 
 from agui import handle_request
-from agui.events import ENGINE_MARKERS, sanitize
+from agui.events import ENGINE_MARKERS, MAX_FIELD_CHARS, sanitize
 
 
 def call(deps, token="tok-a", host=HOST, data=None, headers=None, method="POST"):
@@ -76,18 +77,61 @@ def test_unknown_and_forbidden_events_dropped(make):
     assert sanitize({"type": "CUSTOM", "name": "approval.pending", "value": "str"}) is None
 
 
-@pytest.mark.parametrize("word", ["Tables", "Tabuk", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"])
+def content(text, **own):
+    return {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m1", "delta": text, **own}
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\x08", "\x0c", "\x0b", "\x1f"])
+def test_a_line_break_does_not_hide_a_word(gap):
+    for word in ("tabSales Order", "TabItem", "SQL error", "Frap" "pe", "ERP" "NEXT"):
+        assert sanitize(content(f"Hi{gap}{word}")) is None, word
+        assert sanitize({"type": "STATE_SNAPSHOT", "snapshot": {"a": [f"Hi{gap}{word}"]}}) is None, word
+        assert sanitize(content(f"Hi{gap}{word}", own=[(0, 2)])) is None, word
+    assert sanitize(content("a\\frap" "pe")) is None  # a typed backslash is not a line break
+
+
+@pytest.mark.parametrize("text", [
+    "وtabSales Order", "الـtabSales Order", "بtabItem", "الـSQL", "وSQL", "SQLو", "في SQLها", "main.pyو", "ملفmain.py،", "tabItemو", "٣SQL"])
+def test_a_letter_of_another_alphabet_does_not_hide_a_word(text):
+    """Arabic joins "and", "in" and "the" to the next word."""
+    assert sanitize(content(text)) is None and sanitize(content(f"مرحبا\n{text}")) is None
+    assert sanitize({"type": "STATE_SNAPSHOT", "snapshot": {"a": [text]}}) is None
+
+
+@pytest.mark.parametrize("text", [
+    "الTables", "والtablets", "جدول المبيعات وTable 4", "فرع Tabukو", "لدينا 3 فروع في تبوك، و12 طاولة", "النظام يحسب الضريبة ويرسل الفاتورة", "sequel", "mysqlx",
+    "happy.python", "Stable stock", "a_tabB", "SQLite", "قاعدة بيانات", "الإجمالي 1,250.00 ر.س.", "copy.pyramid", "wiki.pyx"])
+def test_ordinary_arabic_and_english_text_passes(text):
+    assert sanitize(content(text)) == content(text)
+
+
+@pytest.mark.parametrize("unit", ["والجدول ", "وtab", "الـsq", ".py_", "tab ", "\n", "ا" * 50, "tabtabtab", "Table و"])
+def test_the_check_stays_fast_on_a_long_text(unit):
+    text = (unit * MAX_FIELD_CHARS)[:MAX_FIELD_CHARS]
+    start = time.perf_counter()
+    assert sanitize(content(text)) == content(text)
+    assert time.perf_counter() - start < 0.5  # a few thousandths of a second, with room for a busy machine
+
+
+@pytest.mark.parametrize("text", [
+    "table", "Tables", "TABLETS", "tabby", "We are in\nTabuk", "1.\tTables\r\n2.\ttable",
+    "| Item | Qty |\n|---|---|\n| Table | 2 |\n\n- tablets\n- Tabs", "مرحبا،\nلدينا فرعان في\nتبوك:\n- طاولات\n\tTabuk",
+    "Orders:\n1. 75,000 AED\n2. a \"quoted\" line\nsequel"])
+def test_ordinary_text_with_line_breaks_passes(text):
+    assert sanitize(content(text)) == content(text)
+
+
+@pytest.mark.parametrize("word", ["tabSales", "TabItem", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"])
 def test_a_word_of_the_user_is_not_ours_and_every_other_word_is_checked_as_before(word):
-    def content(text, **own):
-        return {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m1", "delta": text, **own}
     text = f"Your name: Cairo {word}."
     start, end, bad = text.index("Cairo"), len(text) - 1, ENGINE_MARKERS.search(text)
     assert sanitize(content(text)) is None
     assert sanitize(content(text, own=[(start, end)])) == content(text)  # the places are for this check, never on the wire
     for own in ([], [(0, start)], [(start, bad.end() - 1)], [(bad.start() + 1, end)], [(start,)], [("0", "99")], [None], "ab", 7, None):
         assert sanitize(content(text, own=own)) is None, own
-    for ours in ("`tabSales Order`", "tables", "SELECT in SQL", "/apps/x", word):  # the same kind of word, written by us or by a model
+    for ours in ("`tabSales Order`", "tabItem", "SELECT in SQL", "/apps/x", word):  # the same kind of word, written by us or by a model
         assert sanitize(content(f"{text} {ours}", own=[(start, end)])) is None, ours
+    assert sanitize({**content(text, own=[(start, end)]), "messageId": "tabSales"}) is None  # the other fields too
     for name in ("Frap" "pe House", "ERP" "Next"):  # the engine's name is refused in the user's words too (ADR-0016)
         assert sanitize(content(name, own=[(0, len(name))])) is None
     assert sanitize({"type": "TEXT_MESSAGE_END", "messageId": word, "own": [(0, 99)]}) is None

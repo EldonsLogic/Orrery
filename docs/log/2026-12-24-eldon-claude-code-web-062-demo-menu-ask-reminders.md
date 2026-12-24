@@ -54,6 +54,9 @@ The online demo now has every page in one menu, questions and payment reminders 
   called made up. The two sentences that denied a bank account and a stock count are gone. What a button says is understood when it is typed.
 - The chat pull request (#946) at its new head is merged: the notice stands above the passcode, a hung service is given up after 20 seconds, and an old step never
   answers a new question. On top of it stay the page of the end day and that a new sign-in forgets what the last person typed in this tab.
+- #955 at 50d775b11 is merged (kind of business, invoice without VAT, the stream check of #944). By hand: eight files. The decision is bound to the same gap report
+  as the page shows: our library and the needs of the kind of business. On the approval page the missing parts stand before the lines of the plan
+  (`beforePlan` in `OwnerApprovalView.tsx`). A space works that list out once for the same answers, like the plan.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

@@ -31,6 +31,7 @@ from quote import generate_quote  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
 from .review import PLANNED, library  # noqa: E402
+from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
 AUTHOR = "agt_demo_interview"  # the interview records the draft; an agent author can never pass a gate
@@ -135,7 +136,7 @@ class Approvals:
         now = clock()
         self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
-        gap = analyse(blueprint, library(), "sandbox")
+        gap = analyse(blueprint, library(), "sandbox", needs(blueprint))
         quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
         late = _Late()
         self.machine = BuildStateMachine(

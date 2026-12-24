@@ -5,6 +5,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useTranslations } from 'next-intl';
 import { Alert, Button, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
+import { NotCovered } from '../components/origins/NotCovered';
 import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
 import { WayOn } from '../demo/WayOn';
@@ -105,7 +106,15 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}<TryPlan services={services} origins={state.origins} /></>} />
+        <OwnerApprovalView
+          view={state.view}
+          port={port}
+          origins={state.origins}
+          beforePlan={state.notCovered === null ? null : <NotCovered data={state.notCovered} />}
+          coverageNote={t('live.examples')}
+          stepUp={stepUp}
+          approved={<>{online ? <WayOn /> : null}<TryPlan services={services} origins={state.origins} /></>}
+        />
       </Drawn>
     );
   }

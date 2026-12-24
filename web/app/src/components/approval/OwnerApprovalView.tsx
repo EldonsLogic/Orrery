@@ -24,6 +24,8 @@ type Props = {
   initialChoice?: DecisionKey | null;
   /** Where each line came from; null when the host could not say, absent when it has no such list. */
   origins?: Origins | null;
+  /** What the plan lacks for the owner's kind of business, shown before the lines of the plan. */
+  beforePlan?: ReactNode;
   /** What the host says about its list of covered items. */
   coverageNote?: string;
   /** What proves the owner is present, shown just above the send button (a code is short-lived). */
@@ -56,7 +58,7 @@ export function OwnerApprovalView(props: Props) {
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNote, stepUp, approved }: Props) {
+function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan, coverageNote, stepUp, approved }: Props) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const to = useTranslations('planOrigins');
@@ -528,6 +530,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       </div>
       )}
       <div className={styles.doc}>
+      {beforePlan ? <div className={styles.part}>{beforePlan}{back}</div> : null}
       {origins === undefined ? null : <div className={styles.part}><PlanOrigins origins={origins} deciding={undecided} headingId="oa-origins" />{back}</div>}
       {parts.map((s) => (
         <div key={s.id} className={styles.part}>

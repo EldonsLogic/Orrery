@@ -31,6 +31,13 @@ _UNREGISTERED = re.compile(r"(?:no )?(?:(?:we|i|it|the company|our company) )?(?
                            r"|(?:لا )?(?:(?:نحن|احنا|شركتنا|الشركه) )?(?:غير|مش|مو|لسنا|ليست) (?:مسجلين|مسجلون|مسجله)"
                            r"(?: في (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
 
+_ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|regist|ضريب|[منت]سجي?ل|سجلنا")
+
+
+def about_vat(text: str) -> bool:
+    """A statement that names VAT, tax or a registration."""
+    return not asks(text) and bool(_ABOUT_VAT.search(_norm(text)))
+
 
 def _plain_words(text: str) -> str:
     return _norm(text).replace("\u0629", "\u0647")  # the two are typed interchangeably at the end of a word
@@ -66,7 +73,7 @@ def sendable(text: str) -> str:
 
 def _own(text: str) -> str:
     """Marks the owner's own words in a reply: the chat stream refuses words that name our inner parts, and those of the owner
-    may look like one ("Cairo Tables")."""
+    may look like one ("Cairo SQL")."""
     return _MARK + text.replace(_MARK, "") + _MARK
 
 
@@ -124,7 +131,7 @@ def _show(q, values: dict, lang: str) -> str:
     out = []
     for v in values.values():
         for x in v if isinstance(v, list) else [v]:
-            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{x:,}"
+            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{int(x) if x == int(x) else x:,}"
             if (shown or str(x)) not in out:
                 out.append(shown or str(x))
     return " / ".join(out)
@@ -154,10 +161,10 @@ class Talk:
         return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
 
     def _settle(self, s, yes: bool) -> None:
+        for qid in [q for q in self.iv.catalog.ids() if q in s.pending]:  # the country before the VAT answers that came with it
+            self.iv.resolve_contradiction(s, qid, yes)
         for qid in [q for q, a in s.answers.items() if a["status"] == "proposed"]:
             (self.iv.confirm if yes else self.iv.reject)(s, qid)
-        for qid in list(s.pending):
-            self.iv.resolve_contradiction(s, qid, yes)
         self.iv.advance(s)
 
     def can_finish(self, s) -> bool:

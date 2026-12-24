@@ -6,6 +6,7 @@ import json
 import select
 import socket
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -85,6 +86,53 @@ def test_refuses_an_app_origin_beyond_loopback(origin):
         apphost.make_server(port=0, token=TOKEN, origin=origin)
 
 
+def test_a_question_that_was_never_shown_takes_no_answer(host, monkeypatch):
+    """A refused reply hides its question. The first one takes any text as the company's name."""
+    words = apphost.LABELS["en"]
+    with monkeypatch.context() as m:
+        m.setitem(words, "question", "`tabSales Order` {number} {total} {text}")
+        assert say(host, "hello") == words["not_shown"]
+    reply = say(host, "Al Noor Trading")
+    session = next(iter(host.deps.runtime._sessions.values()))[0]
+    assert words["resume"] in reply and apphost.load_catalog().questions[0].text["en"] in reply and session.answers == {}
+    say(host, "Al Noor Trading")  # the question has been shown now
+    assert "q_company_name" in session.answers
+
+
+def test_the_sentence_for_a_hidden_reply_says_what_happens_next():
+    """The next message is not read, whatever it says: its reply is the question."""
+    assert apphost.LABELS["en"]["not_shown"].endswith("Send me any message and I'll ask again.")
+    assert apphost.LABELS["ar"]["not_shown"].endswith("أرسل لي أي رسالة وسأسألك من جديد.")
+
+
+def test_a_second_message_waits_until_a_refused_reply_is_dealt_with(monkeypatch):
+    """Sent at the same moment as the one whose reply is refused, it must not answer the question that nobody saw."""
+    runtime, words = apphost.DiscoveryRuntime(), apphost.LABELS["en"]
+    p = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("owner",))
+    replies, second = {}, None
+
+    def send(text):
+        ctx = SimpleNamespace(principal=p, locale="en", thread_id="th-1", user_text=text)
+        replies[text] = "".join(x.get("delta", "") for x in runtime.run(ctx))
+
+    def refuse_the_first(event):
+        nonlocal second
+        if second is None:  # the first reply is built and about to be refused: the second message comes now
+            second = threading.Thread(target=send, args=("Al Noor Trading",))
+            second.start()
+            second.join(0.5)
+            return None
+        return event
+    monkeypatch.setattr(apphost, "sanitize", refuse_the_first)
+    send("hello")
+    second.join(10)
+    session = next(iter(runtime._sessions.values()))[0]
+    assert replies["hello"] == words["not_shown"] and session.answers == {}
+    assert words["resume"] in replies["Al Noor Trading"] and "1/35" in replies["Al Noor Trading"]
+    send("Al Noor Trading LLC")  # that question was seen, and its answer counts
+    assert session.answers["q_company_name"]["values"]["name_en"] == "Al Noor Trading LLC"
+
+
 @pytest.mark.parametrize("value", ["Frap" "pe Trading", "Sample \ud800 Trading"])
 def test_a_reply_that_cannot_be_sent_is_a_500_with_no_detail(host, monkeypatch, value):
     monkeypatch.setattr(host.deps.runtime, "draft", lambda principal: {"status": "draft", "blueprint": value})
@@ -124,7 +172,7 @@ def test_interview_to_blueprint_draft(host, locale):
     first = say(host, "hello", locale=locale)
     assert "1/" in first  # the greeting is never taken as an answer
     replies = [first, say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale),
-               say(host, "Saudi Arabia", locale=locale)]
+               say(host, "wholesale", locale=locale), say(host, "Saudi Arabia", locale=locale)]
     for i in range(150):
         if draft(host)[1]["status"] == "draft":
             break
@@ -145,25 +193,23 @@ def test_only_the_owner_role_gets_questions_or_a_draft(host, monkeypatch):
     assert draft(host)[0] == 403
 
 
-@pytest.mark.parametrize("name,country,vat", [("Sample Trading Co.", "Qatar", "yes"),
-                                              ("Frap" "pe Trading", "Saudi Arabia", "no"),
-                                              ("Sample \ud800 Trading", "Saudi Arabia", "no"),
-                                              ("S" * 150, "Saudi Arabia", "no")])
-def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, name, country, vat):
+@pytest.mark.parametrize("name", ["Frap" "pe Trading", "Sample \ud800 Trading", "S" * 150])
+def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, name):
     def reply(text):
         return say(host, text)
 
     reply("hello")
     reply(name)
-    last = reply(country)
+    reply("wholesale")
+    last = reply("Saudi Arabia")
     for _ in range(150):
         if "cannot be used" in last or "is ready" in last:
             break
-        last = reply(vat if "registered for VAT" in last else "I don't know")
+        last = reply("no" if "registered for VAT" in last else "I don't know")
     assert "cannot be used" in last and "is ready" not in last
     assert (f"at most {apphost.MAX_NAME} characters" in last) == (len(name) > apphost.MAX_NAME)
     assert draft(host) == (200, {"status": "incomplete"})
-    fixed = reply("no" if country == "Qatar" else "Sample Trading Co.")
+    fixed = reply("Sample Trading Co.")
     assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
 
 
@@ -189,6 +235,7 @@ def test_no_price_lists_with_quotes_is_explained_in_one_sentence_and_the_plan_ca
 def test_an_over_long_name_names_the_limit_in_arabic_too(host):
     say(host, "مرحبا", locale="ar")
     say(host, "س" * 150, locale="ar")
+    say(host, "جملة", locale="ar")
     last = say(host, "Saudi Arabia", locale="ar")
     for _ in range(150):
         if "لا يمكن استخدام" in last:
@@ -217,6 +264,7 @@ def review(srv, token=TOKEN):
 def finish(srv, country="Saudi Arabia", locale="en"):
     say(srv, "hello", locale=locale)
     say(srv, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
+    say(srv, "جملة" if locale == "ar" else "wholesale", locale=locale)
     say(srv, country, locale=locale)
     for _ in range(150):
         if draft(srv)[1]["status"] == "draft":

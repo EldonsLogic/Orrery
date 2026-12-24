@@ -96,6 +96,8 @@ describe('answers of the service', () => {
       await expect(demoConversation()).resolves.toBeNull();
     }
     await expect(demoLeave('restart')).resolves.toBe(false);
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await expect(demoSession()).resolves.toEqual({ signedIn: false, ended: true });
   });
   it.each([
     ['sign-out', 200, true],
@@ -125,6 +127,8 @@ describe('answers of the service', () => {
   it('names why a sign-in failed', async () => {
     vi.stubGlobal('fetch', reply(403, { error: { code: 'wrong_passcode' } }));
     await expect(demoSignIn('x')).resolves.toBe('wrong_passcode');
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await expect(demoSignIn('x')).resolves.toBe('ended');
     vi.stubGlobal('fetch', reply(500, { error: { code: 'constructor' } }));
     await expect(demoSignIn('x')).resolves.toBe('generic');
   });
@@ -157,19 +161,65 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it('says before the passcode what is kept, where and how long, what opening the demo means, and whom to write to', async () => {
+  it('says before the passcode in four labelled points what is typed, kept and copied, and what opening means', async () => {
     vi.stubGlobal('fetch', reply(200, { signedIn: false }));
     await mount(<DemoSignIn brand={null} />, locale);
     const said =
       locale === 'ar'
-        ? ['وتُحذف النسخ الاحتياطية بعد 7 أيام.', 'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله.', 'في الولايات المتحدة مدة تصل إلى 30 يومًا، وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين', 'لا يحذفان هذه النسخة.', 'إذا فتحت العرض التجريبي فأنت توافق على ذلك.', 'hello@seshna.com']
-        : ['Backups are gone after 7 days.', 'The AI provider may keep a copy of what it receives.', 'in the United States for up to 30 days, longer in some cases, such as up to 2 years', 'Start again and Sign out do not delete that copy.', 'If you open the demo, you agree to this.', 'hello@seshna.com'];
-    const form = host.querySelector('form')!;
-    const before = form.textContent!.slice(0, form.textContent!.indexOf(d.signIn.passcode));
-    const places = said.map((words) => before.indexOf(words));
-    expect(places).not.toContain(-1);
-    expect(places).toEqual([...places].sort((a, b) => a - b)); // the notice, then what opening means, then the help line
-    expect(host.querySelector('a[href="mailto:hello@seshna.com"]')!.textContent).toBe('hello@seshna.com');
+        ? [
+            ['ما تكتبه', 'بيانات وهمية فقط. خدمة ذكاء اصطناعي تقرأ رسائلك.'],
+            [
+              'ما نحفظه',
+              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو الآن بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت مدة تصل إلى 30 يومًا بعد آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وتُحذف النسخ الاحتياطية بعد 7 أيام.',
+            ],
+            [
+              'نسخة المزوّد',
+              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
+            ],
+            ['موافقتك', 'إذا فتحت العرض التجريبي فأنت توافق على ذلك.'],
+          ]
+        : [
+            ['You type', 'Made-up details only. An AI service reads your messages.'],
+            [
+              'We keep',
+              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days.',
+            ],
+            [
+              'AI copy',
+              'The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
+            ],
+            ['Your yes', 'If you open the demo, you agree to this.'],
+          ];
+    const list = host.querySelector('form dl')!;
+    const shown = [...list.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.tagName === 'DD' ? dt.nextElementSibling.textContent : null]);
+    expect(shown).toEqual(said);
+    const follows = (node: Element) => Boolean(list.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const mail = host.querySelector('a[href="mailto:hello@seshna.com"]')!;
+    expect(mail.textContent).toBe('hello@seshna.com');
+    expect([follows(mail), follows(host.querySelector('input')!)]).toEqual([true, true]);
+  });
+
+  it('takes the last refusal away while the next try runs', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    vi.stubGlobal('fetch', reply(403, { error: { code: 'wrong_passcode' } }));
+    host.querySelector('input')!.value = 'nope';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    vi.stubGlobal('fetch', hung());
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(button(d.signIn.submitting)).toBeDefined();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('says that the demo has ended, when the page opens and when a passcode is sent', async () => {
+    const ended = locale === 'ar' ? 'انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com.' : 'This demo has ended. Write to hello@seshna.com.';
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
   });
 
   it('says that a service that hangs was not reached, and lets the visitor try', async () => {

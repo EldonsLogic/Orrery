@@ -160,8 +160,12 @@ class StatementRefused(ValueError):
         self.code = code
 
 
-def _statement_problems(document_html: str) -> list[str]:
-    """What a label search cannot see: heading order, the whole title and one last line."""
+def _statement_problems(document_html: str, last_line: str | None) -> list[str]:
+    """What a label search cannot see: heading order, the whole title and one last line.
+
+    ``last_line`` is the key render chose from the figure's sign (``_last_line``); with it the last
+    line must carry exactly that pair, without it (a stored page) any of the three.
+    """
     builder = _TreeBuilder()
     builder.feed(document_html)
     builder.close()
@@ -177,7 +181,8 @@ def _statement_problems(document_html: str) -> list[str]:
         problems.append("the title is not the locked statement title in both languages")
     rows = [n for n in nodes if n.tag == "tr" and n.inside(lambda p: p.tag == "tbody")]
     last = [n for n in rows if "last-line" in n.attrs.get("class", "").split()]
-    allowed = [list(_pair(k)) for k in _LAST_LINES]
+    allowed = [list(_pair(k)) for k in (_LAST_LINES if last_line is None else (last_line,))
+               if k in _LAST_LINES]
     cells = [c for c in last[0].children if c.tag == "td"] if last else []
     words = [s.content() for s in cells[0].children if s.tag == "span"] if cells else []
     if len(last) != 1 or last[0] is not rows[-1] or words not in allowed \
@@ -186,19 +191,23 @@ def _statement_problems(document_html: str) -> list[str]:
     return problems
 
 
-def verify_customer_statement_layout(document_html: str) -> list[str]:
-    """Every deviation from the locked statement layout (empty means compliant)."""
+def verify_customer_statement_layout(document_html: str, *,
+                                     last_line: str | None = None) -> list[str]:
+    """Every deviation from the locked statement layout (empty means compliant).
+
+    ``last_line``, when given, is the expected last-line key; an unknown key matches nothing.
+    """
     try:
         problems = _verify(document_html, _KIND, CUSTOMER_STATEMENT_SPEC)
         if isinstance(document_html, str) and not problems:
-            problems = _statement_problems(document_html)
+            problems = _statement_problems(document_html, last_line)
         return problems
     except RecursionError:  # hostile nesting depth: fail closed
         return ["document is nested too deeply to verify"]
 
 
 def _text(where: str, value: Any) -> str:
-    """Plain text as in the ERP-017 emails: no control, format, bidi or invisible characters."""
+    """Plain text under ``clean_text``: the ERP-017 emails' character rule plus its row limit."""
     try:
         return clean_text(where, value, MAX_TEXT)
     except DocumentTextError as exc:
@@ -328,15 +337,16 @@ def _balance_row(key: str, sides: tuple[Decimal, Decimal], places: int) -> str:
     )
 
 
-def _last_line(balance: Decimal, places: int) -> str:
+def _last_line(balance: Decimal, places: int) -> tuple[str, str]:
     """The engine's balance on the end date: the label from its sign alone, the figure unsigned.
 
-    The label carries the direction, so a minus beside "Credit in your favour" would read as a
-    double negative; dropping the sign changes no digit of the engine's figure.
+    Returns the label's key (render passes it to the page check) and the row. The label carries
+    the direction, so a minus beside "Credit in your favour" would read as a double negative;
+    dropping the sign changes no digit of the engine's figure.
     """
     key = _OWED if balance > 0 else _IN_FAVOUR if balance < 0 else _NOTHING
     ar, en = _pair(key)
-    return (
+    return key, (
         '<tr class="grand-row last-line">'
         f'<td class="desc-col" colspan="3"><span class="bi-ar">{_esc(ar)}</span> '
         f'<span class="bi-en">{_esc(en)}</span></td>'
@@ -402,13 +412,14 @@ def render_customer_statement_html(
         raise StatementRefused("statement_closing_balance_disagrees",
                                "the closing balance figure disagrees with the closing row")
 
+    last_key, last_row = _last_line(balance, places)
     rows = [_balance_row("opening_balance", opening, places)]
     rows += [_entry_row(e, c, places) for e, c in zip(entries, checked)]
     if not entries:
         rows.append(f'<tr><td class="desc-col muted" colspan="5">{_bi("no_entries")}</td></tr>')
     rows += [_balance_row("period_total", total, places),
              _balance_row("closing_totals", closing, places),
-             _last_line(balance, places)]
+             last_row]
     head = _lines_head(list(_HEADINGS))
     lines = ('<table class="lines-table" data-locked-region="lines">'
              f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
@@ -430,7 +441,7 @@ def render_customer_statement_html(
         token_block=render_token_block(brand.primary_color, brand.accent_color),
         body_html=body,
     )
-    problems = verify_customer_statement_layout(document)
+    problems = verify_customer_statement_layout(document, last_line=last_key)
     if problems:
         raise LockedLayoutViolation(problems)
     return document

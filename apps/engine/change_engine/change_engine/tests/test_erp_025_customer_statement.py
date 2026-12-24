@@ -145,6 +145,20 @@ class TestPrintsOnlyTheReportsFigures(unittest.TestCase):
                     total={DR: "10.250", CR: "0"}, **_close("10.375", "0"))
         self.assertIn('<bdi dir="ltr">10.375</bdi>', _doc(self, data))
 
+    def test_a_three_decimal_figure_off_by_0_001_is_refused(self):
+        # 10.371, 10.372 and 10.373 are the same figure at 2 places under every rounding: the
+        # check must compare all 3 places of the currency (review c228, Medium 1).
+        data = _statement()
+        data.update(account_currency="KWD", opening={DR: "0.122", CR: "0"},
+                    entries=[_entry("2026-11-05", "Sales Invoice", "Sales Invoice", "INV-1",
+                                    dr="10.250", account_currency="KWD")],
+                    total={DR: "10.250", CR: "0"}, **_close("10.372", "0"))
+        self.assertIn('<bdi dir="ltr">10.372</bdi>', _doc(self, data))
+        for figure in ("10.371", "10.373"):
+            with self.subTest(figure=figure):
+                data["ledger_balance_on_to_date"] = figure
+                self.assertEqual(_code(self, data), "statement_closing_balance_disagrees")
+
 
 class TestOtherCompaniesOrCustomers(unittest.TestCase):
     def test_an_entry_of_another_company_customer_or_party_kind_is_refused(self):
@@ -347,7 +361,8 @@ class TestPersonalData(unittest.TestCase):
 
 class TestHostileText(unittest.TestCase):
     def test_bidi_control_non_text_and_over_long_values_are_refused(self):
-        for bad in ("INV\u202e1", "INV\u200b1", "INV\n1", {"a": 1}, 12345, True, "X" * 141):
+        for bad in ("INV\u202e1", "INV\u200b1", "INV\n1", {"a": 1}, 12345, True, "X" * 141,
+                    "\u0bcc" * 60, "x" + "\u0301" * 5, "INV" + "\u1161" * 5):
             for where in ("voucher_no", "party", "account", "company"):
                 with self.subTest(where=where, bad=bad):
                     data = _statement()
@@ -358,6 +373,12 @@ class TestHostileText(unittest.TestCase):
                         for row in data["entries"]:
                             row[where] = bad
                     self.assertEqual(_code(self, data), "statement_invalid")
+
+    def test_korean_thai_lao_and_a_skin_tone_print(self):
+        data = _statement()
+        data["customer"]["name"] = "서울 무역 회사 น้ำ กำลัง ນ້ຳ ຄຳ \U0001f44d\U0001f3fd"
+        data["entries"][0]["voucher_no"] = "INV-\u1100\u1161\u11a8\u1100"
+        self.assertIn("서울 무역 회사", _doc(self, data))
 
     def test_markup_in_a_document_number_is_escaped(self):
         data = _statement()
@@ -839,6 +860,56 @@ class TestLockedHeadingsTitleAndLabelsChange3(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotEqual(page, doc)
                 self.assertNotEqual(verify_customer_statement_layout(page), [])
+
+
+LAST_LINE_PAIRS = {"amount_you_owe": ("المبلغ المستحق عليكم", "Amount you owe"),
+                   "credit_in_your_favour": ("رصيد دائن لصالحكم", "Credit in your favour"),
+                   "nothing_owed": ("لا يوجد مبلغ مستحق", "Nothing owed")}
+
+
+def _settled() -> dict:
+    data = _statement()
+    data.update(opening={DR: "0", CR: "0"}, entries=[], total={DR: "0", CR: "0"},
+                **_close("0", "0"))
+    return data
+
+
+def _by_last_line() -> dict:
+    return {"amount_you_owe": _statement(), "credit_in_your_favour": _one_entry("40.00", side=CR),
+            "nothing_owed": _settled()}
+
+
+class TestExpectedLastLineMedium2(unittest.TestCase):
+    """Review c228, Medium 2: render passes the label it chose to the page check, so a last line
+    replaced whole by another of the three pairs is refused."""
+
+    def test_a_last_line_replaced_whole_by_another_pair_is_refused(self):
+        for key, data in _by_last_line().items():
+            doc = _doc(self, data)
+            self.assertEqual(verify_customer_statement_layout(doc, last_line=key), [])
+            ar, en = LAST_LINE_PAIRS[key]
+            for other, (other_ar, other_en) in LAST_LINE_PAIRS.items():
+                if other == key:
+                    continue
+                with self.subTest(expected=key, printed=other):
+                    page = _replace_once(doc, f'<span class="bi-ar">{ar}</span>',
+                                         f'<span class="bi-ar">{other_ar}</span>')
+                    page = _replace_once(page, f'<span class="bi-en">{en}</span>',
+                                         f'<span class="bi-en">{other_en}</span>')
+                    self.assertEqual(verify_customer_statement_layout(page), [])  # any of three
+                    self.assertEqual(verify_customer_statement_layout(page, last_line=key),
+                                     ["the statement must end with exactly one locked last line"])
+        self.assertNotEqual(verify_customer_statement_layout(_doc(self), last_line="other"), [])
+
+    def test_render_passes_the_label_it_chose_to_the_page_check(self):
+        from change_engine.print_formats import customer_statement
+
+        for key, data in _by_last_line().items():
+            with self.subTest(key=key), mock.patch.object(
+                    customer_statement, "verify_customer_statement_layout",
+                    wraps=verify_customer_statement_layout) as check:
+                render_customer_statement_html(data)
+                check.assert_called_once_with(mock.ANY, last_line=key)
 
 
 def _rows_raw(doc: str) -> list[str]:

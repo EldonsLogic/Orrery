@@ -25,11 +25,13 @@ lists (empty when there are none) and both currency fields as numbers, 0 when un
 stores currency fields as numbers that default to 0; UNVERIFIED in a real record until wiring), so
 None means the record was not read whole and is refused.
 
-Method and reference print with a break point (``<wbr/>``) after every 20 characters without a
-space (the count starts again after each space), so 140 characters without a space wrap inside
-their cell instead of widening the block that holds the amount, and ordinary words are not cut.
-Each character is escaped on its own after any break point before it, so a break never falls
-inside an escaped character, and never between a letter and its combining mark.
+The receipt number (in the header and the footer), method and reference print with a break point
+(``<wbr/>``) after every 20 characters without a space (the count starts again after each space),
+so 140 characters without a space wrap inside their cell instead of widening the block that holds
+the amount, and ordinary words are not cut. Each character is escaped on its own after any break
+point before it, so a break never falls inside an escaped character, and never before a character
+that joins the one before it (``document_text.joins_previous``: a combining mark, Hangul jamo,
+SARA AM or a skin tone).
 
 The locked layout spec is ``PAYMENT_RECEIPT_SPEC`` here; registering it in
 ``document_layout.DOCUMENT_KINDS`` is left to the owner of that file. Its own labels are
@@ -57,7 +59,6 @@ The renderer reads no clock. Duties of the wiring slice (the caller):
 from __future__ import annotations
 
 import re
-import unicodedata
 from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping
@@ -90,7 +91,7 @@ from .document_reconciliation import (
     on_grid,
     snapshot_document,
 )
-from .document_text import DocumentTextError, check_party, clean_text
+from .document_text import DocumentTextError, check_party, clean_text, joins_previous
 
 _KIND = "payment_receipt"
 _POSTED = 1
@@ -221,7 +222,7 @@ def _breakable(text: str) -> str:
     """Escaped text with a ``<wbr/>`` after every 20 characters without a space."""
     out, run = [], 0
     for char in text:
-        if run >= _BREAK_EVERY and unicodedata.category(char) not in ("Mn", "Mc", "Me"):
+        if run >= _BREAK_EVERY and not joins_previous(char):
             out.append("<wbr/>")
             run = 0
         out.append(_esc(char))
@@ -247,6 +248,16 @@ def _payment_region(amount: str, currency: str, method: str, reference: str,
         f'<th class="tot-en">{_esc(en)}</th></tr></table>'
         f'<table class="meta-table">{rows}</table></div></div>'
     )
+
+
+def _footer(brand: Any, number: str) -> str:
+    """The shared footer, with the receipt number given break points like the other long texts."""
+    footer = _footer_region(brand, number)
+    plain = f'<span class="footer-ref">{_ltr(number)}</span>'
+    if footer.count(plain) != 1:  # the shared footer changed shape: fail closed
+        raise LockedLayoutViolation(["the footer does not hold the receipt number once"])
+    return footer.replace(plain, f'<span class="footer-ref"><bdi dir="ltr">{_breakable(number)}'
+                                 "</bdi></span>")
 
 
 def _note_region() -> str:
@@ -307,7 +318,7 @@ def render_branded_payment_receipt_html(
 
     title = _pair("payment_receipt_title")
     meta = [
-        (_pair("receipt_number"), _ltr(number)),
+        (_pair("receipt_number"), f'<bdi dir="ltr">{_breakable(number)}</bdi>'),
         (_pair("payment_date"), _ltr(posted)),
         *_hijri_rows(posted, locale, compliance_profile),
     ]
@@ -320,7 +331,7 @@ def render_branded_payment_receipt_html(
         + _payment_region(format_amount(paid, places), currency, text["method"],
                           text["reference"], text["reference_date"])
         + _note_region()
-        + _footer_region(brand, number)
+        + _footer(brand, number)
     )
     document = render_document_shell(
         kind=_KIND,

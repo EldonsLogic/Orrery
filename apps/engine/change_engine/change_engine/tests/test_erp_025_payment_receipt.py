@@ -21,6 +21,7 @@ from change_engine.print_formats.document_text import (
     MAX_TEXT,
     DocumentTextError,
     clean_text,
+    joins_previous,
 )
 from change_engine.print_formats.payment_receipt import (
     PAYMENT_RECEIPT_SPEC,
@@ -375,9 +376,12 @@ class TestPaymentReceiptText(unittest.TestCase):
                 self.assertLess(len(str(caught.exception)), 200)
 
 
+ROW_REFUSED = "f has more than 4 combining marks or joining letters in a row"
+
+
 class TestDocumentTextHelper(unittest.TestCase):
     """The shared rule, equal to the customer statement's ``_text``; the ERP-017 email set plus a
-    limit of 4 combining marks in a row, which the emails do not have."""
+    limit of 4 combining marks or joining letters in a row, which the emails do not have."""
 
     def test_plain_text_is_stripped_and_kept(self):
         self.assertEqual(clean_text("f", "  Gulf <Office>  "), "Gulf <Office>")
@@ -411,8 +415,33 @@ class TestDocumentTextHelper(unittest.TestCase):
                               "\u0bcc" * 60, "x" + "\u0301" * 139):
                     with self.assertRaises(DocumentTextError) as caught:
                         clean_text("f", value)
-                    self.assertEqual(str(caught.exception),
-                                     "f has more than 4 combining marks in a row")
+                    self.assertEqual(str(caught.exception), ROW_REFUSED)
+
+    def test_more_than_4_joining_letters_in_a_row_are_refused(self):
+        """#912 review, new finding: jamo, SARA AM and skin tones count like marks, mixed too."""
+        for char in ("\u1100", "\u1161", "\u11a8", "\u11ff", "\ua960", "\ua97c", "\ud7b0",
+                     "\ud7cb", "\ud7fb", "\u0e33", "\u0eb3", "\U0001f3fb", "\U0001f3ff"):
+            with self.subTest(char=hex(ord(char))):
+                self.assertEqual(clean_text("f", "x" + char * 4 + "y"), "x" + char * 4 + "y")
+                for value in ("x" + char * 5, "ab " + char * 5 + " c", "x" + char * 139):
+                    with self.assertRaises(DocumentTextError) as caught:
+                        clean_text("f", value)
+                    self.assertEqual(str(caught.exception), ROW_REFUSED)
+        mixed = "\u1161\u0301\u0e33\U0001f3fb"
+        self.assertEqual(clean_text("f", "x" + mixed + "y"), "x" + mixed + "y")
+        for extra in ("\u11a8", "\u0eb3", "\u0301", "\U0001f3ff"):
+            with self.subTest(extra=hex(ord(extra))), self.assertRaises(DocumentTextError):
+                clean_text("f", "x" + mixed + extra)
+
+    def test_korean_thai_lao_and_one_skin_tone_pass(self):
+        for value in ("서울 무역 주식회사", "น้ำ กำลัง ทำ", "ນ້ຳ ຄຳ ລາວ", "\U0001f44d\U0001f3fd",
+                      "\u1100\u1161\u11a8 \u1100\u1161"):  # one decomposed syllable: 3 jamo
+            with self.subTest(value=value):
+                self.assertEqual(clean_text("f", value), value)
+        # Decomposed Korean: two syllables of 2 jamo pass, more than 4 jamo together are refused.
+        self.assertEqual(clean_text("f", "\u1112\u1161\u1102\u1161"), "\u1112\u1161\u1102\u1161")
+        with self.assertRaises(DocumentTextError):
+            clean_text("f", "\u1112\u1161\u11ab\u1102\u1161")
 
     def test_fully_vocalised_arabic_and_other_marked_scripts_pass(self):
         """Measured runs: Arabic, Thai, Devanagari and pointed Hebrew 2 to 3; a Quranic stack 4."""
@@ -599,8 +628,9 @@ class TestCombiningMarksAndWordBreaks(unittest.TestCase):
     """Eldon D9: a row of marks cannot be wrapped, and break points must not cut ordinary words."""
 
     def test_a_row_of_marks_is_refused_in_number_method_and_reference(self):
-        for path in (("name",), ("mode_of_payment",), ("reference_no",)):
-            for value in ("\u0bcc" * 60, "x" + "\u0301" * 139):
+        for path in (("name",), ("mode_of_payment",), ("reference_no",), ("customer", "name")):
+            for value in ("\u0bcc" * 60, "x" + "\u0301" * 139, "\u1161" * 140, "\u1100" * 140,
+                          "\u0e01" + "\u0e33" * 139, "\U0001f44d" + "\U0001f3fb" * 139):
                 with self.subTest(path=path, value=hex(ord(value[-1]))):
                     self.assertEqual(_code(self, _set(_full(), path, value)), "receipt_invalid")
 
@@ -613,6 +643,39 @@ class TestCombiningMarksAndWordBreaks(unittest.TestCase):
                 self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
                 self.assertIn("<wbr/>க", doc)
                 self.assertNotIn("<wbr/>\u0bcc", doc)
+
+    def test_a_long_receipt_number_breaks_in_the_header_and_the_footer(self):
+        pieces = "<wbr/>".join(["W" * 20] * 7)
+        doc = _render({**_receipt(), "name": "W" * 140})
+        self.assertEqual(verify_payment_receipt_layout(doc), [])
+        self.assertIn(f'<td class="meta-value"><bdi dir="ltr">{pieces}</bdi></td>', doc)
+        self.assertIn(f'<span class="footer-ref"><bdi dir="ltr">{pieces}</bdi></span>', doc)
+        self.assertNotIn("&lt;wbr", doc)
+        self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
+
+    def test_a_footer_without_the_number_once_is_refused(self):
+        from change_engine.print_formats import payment_receipt
+
+        shared = payment_receipt._footer_region
+        for name, change in (("missing", lambda f: f.replace("ACC-PAY", "XXX")),
+                             ("twice", lambda f: f.replace("</div>", f + "</div>", 1))):
+            with self.subTest(name), mock.patch.object(
+                    payment_receipt, "_footer_region", lambda b, n: change(shared(b, n))):
+                with self.assertRaises(LockedLayoutViolation):
+                    _render(_receipt())
+
+    def test_a_break_point_never_falls_before_a_joining_letter(self):
+        # Groups of 3 characters put the 21st character on a joining letter.
+        for group in ("\u0e19\u0e49\u0e33", "\u0e99\u0ec9\u0eb3", "x\uac00\u11a8",
+                      "a\U0001f44d\U0001f3fd"):
+            for path in (("name",), ("mode_of_payment",), ("reference_no",)):
+                with self.subTest(group=hex(ord(group[-1])), path=path):
+                    doc = _render(_set(_full(), path, group * 10))
+                    self.assertIn("<wbr/>", doc)
+                    self.assertIn(group * 2, doc.replace("<wbr/>", ""))
+                    for char in group[1:]:
+                        if joins_previous(char):
+                            self.assertNotIn("<wbr/>" + char, doc)
 
     def test_ordinary_arabic_prints_without_a_break_point(self):
         for value in (SENTENCE_ARABIC, VOCALISED_ARABIC):

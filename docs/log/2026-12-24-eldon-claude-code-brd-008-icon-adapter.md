@@ -23,7 +23,11 @@ Server adapter for BRD-008: an uploaded logo (SVG, PNG, JPEG) becomes the tenant
 - BRD-008 stays `doing`: no product path calls the adapter.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
+
+## Tests
+- `test_tkn_icons.py`, `test_tkn_vendor.py`, `test_tkn_brand_tools.py`: 104 passed (Python 3.12, Pillow 13.0.0). The new tests were written before the code; no failing run was made first (test queue).
+- Licence, inventory, engine-import, hygiene, docs and secret checks: pass. Web tests and the full suites: left to CI.
 
 ## Next step
 BRD-008: Eldon to say whether the row closes now (SEC-006 owns the gate and the call, BAU-080) or stays open until the upload route calls `build_icon_set`.

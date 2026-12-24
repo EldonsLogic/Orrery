@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
-from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, clean_untrusted, detect_language, grounded, is_unknown,
-                      parse_deterministic)
-from .session import Session
+from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted, detect_language, grounded,
+                      is_unknown, parse_deterministic)
+from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
 # Defaults that name a rule of the template or country pack rather than a value to send to the instantiator.
@@ -71,6 +71,17 @@ class Interviewer:
         return Prompt(q.id, lang, q.section_title.get(lang, q.section), q.text.get(lang) or q.text["en"], opts,
                       self.catalog.ids().index(q.id) + 1, len(self.catalog.questions))
 
+    def begin_turn(self, s: Session, qid: Optional[str] = None) -> None:
+        if s.turns >= self.max_turns:
+            s.flag("budget", qid, "turn limit reached")
+            raise InterviewError("turn limit reached")
+        s.turns += 1
+
+    def advance(self, s: Session) -> None:
+        """Re-check the answers against each other and move to the next open question."""
+        self._cross_checks(s)
+        self._advance(s)
+
     def _advance(self, s: Session) -> None:
         for q in self.catalog.questions:
             if q.id not in s.answers and s.retries.get(q.id, 0) <= self.max_retries:
@@ -79,16 +90,14 @@ class Interviewer:
         s.current, s.state = None, "complete"
 
     # ------------------------------------------------------------------ owner turn
-    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None) -> TurnResult:
-        """Process one owner message for the current question, or for `qid` (a correction)."""
+    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
+        """Process one owner message for the current question, or for `qid` (a correction). With `sure=False` what was
+        read is kept with the owner's words and waits for a yes."""
         qid = qid or s.current
         q = self.catalog.get(qid) if qid else None
         if q is None:
             raise InterviewError("no question to answer")
-        if s.turns >= self.max_turns:
-            s.flag("budget", qid, "turn limit reached")
-            raise InterviewError("turn limit reached")
-        s.turns += 1
+        self.begin_turn(s, qid)
         mark = len(s.flags)
         text, hits = clean_untrusted(owner_text, MAX_OWNER_TEXT)
         if hits:
@@ -98,6 +107,8 @@ class Interviewer:
         accepted: list = []
         if not text.strip():
             self._fail(s, q, "empty answer")
+        elif is_unknown(text) and answers_too(text):
+            self._fail(s, q, "an answer beside \"I don't know\"")
         elif is_unknown(text):
             self._use_default(s, q, accepted)
         else:
@@ -121,7 +132,9 @@ class Interviewer:
             else:
                 if not confident:
                     s.flag("uncertain", q.id, "low confidence; the owner must confirm")
-                if self._store(s, q, values, "owner", "confirmed" if confident else "proposed", None):
+                if self._store(s, q, values, "owner", "confirmed" if confident and sure else "proposed", None):
+                    if not sure:
+                        s.answers[q.id]["quote"] = " ".join(text.split())[:MAX_QUOTE]
                     accepted.append(q.id)
         self._cross_checks(s)
         self._advance(s)
@@ -136,21 +149,35 @@ class Interviewer:
         if q.default is None:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1   # required with no default: ask again, then defer
             return
-        key = q.keys[0]
+        key, usual = q.keys[0], q.default
+        if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:
+            usual = True  # a company that has a VAT number is registered
         if len(q.keys) == 1 and q.id not in s.answers:
-            s.answers[q.id] = {"values": {key: q.default}, "source": "template", "status": "default"}
+            s.answers[q.id] = {"values": {key: usual}, "source": "template", "status": "default"}
             accepted.append(q.id)
+
+    def use_defaults(self, s: Session) -> None:
+        """The owner takes the usual setting for every open optional question; one with no usual setting stays open."""
+        for q in self.catalog.questions:
+            if q.id not in s.answers and not q.required:
+                self._use_default(s, q, [])
+                if q.id not in s.answers:
+                    s.retries[q.id] = self.max_retries + 1
+        self.advance(s)
 
     # ------------------------------------------------------------------ model port
     def _call(self, s: Session, request: dict) -> Any:
-        if self.port is None:
+        return self.call_port(s, self.port, request)
+
+    def call_port(self, s: Session, port: Optional[ExtractionPort], request: dict) -> Any:
+        if port is None:
             return None
         if s.port_calls >= self.max_port_calls:
             s.flag("budget", None, "model call limit reached")
             return None
         s.port_calls += 1
         try:
-            return self.port.extract(request)
+            return port.extract(request)
         except Exception as e:  # noqa: BLE001 - any port failure fails closed
             s.flag("extraction_rejected", request.get("question", {}).get("id"), f"model port error: {type(e).__name__}")
             return None
@@ -223,9 +250,18 @@ class Interviewer:
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
+            if source == "owner":
+                s.pending.pop(q.id, None)  # the owner went back to the confirmed value
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {})}
         s.retries.pop(q.id, None)
+        return True
+
+    def propose(self, s: Session, q: Question, values: dict, quote: str) -> bool:
+        """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
+        if not self._store(s, q, values, "owner", "proposed", None):
+            return False
+        s.answers[q.id]["quote"] = quote
         return True
 
     def confirm(self, s: Session, qid: str) -> None:

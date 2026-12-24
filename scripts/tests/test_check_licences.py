@@ -251,6 +251,15 @@ class PythonTests(unittest.TestCase):
         self.assertIn("is not a recorded version", run(files={"r/requirements.txt": pinned.replace("4.26.0", "9.9.9")})[1])
         self.assertIn("has no licence", run(files={"r/requirements.txt": pinned.replace("jsonschema", "leftpad")})[1])
 
+    def test_a_refused_or_unknown_licence_is_as_red_with_hashes_as_without(self):
+        for licence, why in (("AGPL-3.0-only", "blocked everywhere"), ("GPL-3.0-or-later", "never allowed"), ("MIT AND AGPL-3.0-only", "blocked everywhere"),
+                             ("WTFPL", "not on the allow-list"), ("UNKNOWN", "not on the allow-list"), ("", "no licence declared")):
+            policy = {"python": {"copied": {"licence": licence, "versions": ["1.0"]}}}
+            code, out = run(files={"r/requirements.txt": "copied==1.0 --hash=sha256:" + "a" * 64 + "\n"}, policy=policy)
+            self.assertEqual(code, 1, licence)
+            self.assertRegex(out, "Python dependency copied .*" + why)
+            self.assertEqual((code, out), run(files={"r/requirements.txt": "copied==1.0\n"}, policy=policy))
+
     def test_a_hash_that_pip_would_refuse_or_that_hides_another_option_is_rejected(self):
         h = "--hash=sha256:" + "a" * 64
         for line in (f"jsonschema>=4 {h}", f"jsonschema {h}", "jsonschema==4.26.0 --hash=sha256:abc",

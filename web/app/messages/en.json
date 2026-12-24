@@ -79,7 +79,7 @@
     "payslip": {
       "title": "Payslip",
       "view": "View",
-      "open": "Open the payslip of {name}",
+      "open": "View the payslip of {name}",
       "back": "Back to the {period} run",
       "language": "Payslip language",
       "languages": {
@@ -1919,8 +1919,7 @@
       "unknown": "Something went wrong. Try again."
     },
     "sources": {
-      "label": "Sources",
-      "open": "Open {record}"
+      "label": "Sources"
     },
     "tools": {
       "list": "List {entity}",

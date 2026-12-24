@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Button, Card, Icon, Mark, VisuallyHidden } from '../../ui';
@@ -27,6 +27,16 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
   const current = onboardingSteps.indexOf(step);
   const total = onboardingSteps.length;
   const points = t.raw(`steps.${step}.points`) as string[];
+  // Back goes away on the first step and Next on the last: keyboard focus then moves to the step title.
+  const title = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current && document.activeElement === document.body) title.current?.focus();
+  }, [state]);
+  const go = (to: OnboardingState) => {
+    moved.current = true;
+    setState(to);
+  };
 
   return (
     <section className={styles.page} aria-labelledby="onboarding-title">
@@ -66,7 +76,7 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
           <p className={styles.progress} aria-live="polite">
             {t('progress', { current: state.index + 1, total })}
           </p>
-          <h1 id="onboarding-title" className={styles.title}>
+          <h1 id="onboarding-title" ref={title} tabIndex={-1} className={styles.title}>
             {t(`steps.${step}.title`)}
           </h1>
           <p className={styles.body}>{t(`steps.${step}.body`)}</p>
@@ -80,7 +90,7 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
           </ul>
           <div className={styles.actions}>
             {canGoBack(state) ? (
-              <Button variant="secondary" size="lg" onClick={() => setState(back(state))}>
+              <Button variant="secondary" size="lg" onClick={() => go(back(state))}>
                 {t('back')}
               </Button>
             ) : null}
@@ -90,7 +100,7 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
                 {t('start')}
               </Link>
             ) : (
-              <Button size="lg" className={styles.forward} onClick={() => setState(next(state))}>
+              <Button size="lg" className={styles.forward} onClick={() => go(next(state))}>
                 {t('next')}
               </Button>
             )}

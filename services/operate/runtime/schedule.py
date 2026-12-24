@@ -8,6 +8,8 @@ A run only sees a `RunContext` (caller, complete, draft): the model-call port si
 taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
 enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
 item 11): unknown, or Egypt with no recorded approval, refuses the run (`market_unknown`, `market_not_approved`).
+The kill switch and the agent's grant are looked up again before a slot is claimed, before the run starts, before and
+after every model call, before every draft and at the end (`kill_switch.RunGate`); a stop is final for its run.
 Drafts are re-checked, copied and marked tainted; nothing executes; no ledger, stock, tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
@@ -28,6 +30,7 @@ from dataclasses import dataclass, replace
 from . import authority as A
 from .admin_notice import notice_for
 from .allowlist import resolve_allowlist
+from .kill_switch import RunGate
 from .model_call_fake import REF_TRUST, ModelCallRefused, content_hash
 from .redact import verify_redacted
 
@@ -40,7 +43,7 @@ CODES = frozenset({"invalid_schedule", "not_found", "tenant_mismatch", "owner_mi
                    "clock_fault", "port_refused", "run_failed", "run_timeout", "audit_unavailable",
                    "tenant_budget_missing", "schedule_limit", "roles_unavailable", "platform_unavailable",
                    "already_active", "schedule_changed", "market_unknown", "market_not_approved",
-                   "kill_switch_engaged"})
+                   "kill_switch_engaged", "grant_not_active"})
 FIELDS = ("agent_role", "tools", "cadence_s", "start_at", "run_cap", "period_s", "period_cap")
 # Platform defaults (ADR-0064 item 6; placeholders per Q-156, UNVERIFIED against real pricing).
 MIN_CADENCE_S, MIN_PERIOD_S, MAX_PERIOD_S = 300, 86400, 366 * 86400
@@ -152,23 +155,30 @@ def _int(v, lo, hi) -> bool:
 
 
 class _Meter:
-    """Private wrapper around the port: forces taint, attributes committed cost to this run, enforces the deadline."""
+    """Private wrapper around the port: forces taint, attributes committed cost to this run, enforces the deadline and
+    the kill switch."""
 
-    def __init__(self, port, sch: Schedule, run_id: str, clock, deadline):
+    def __init__(self, port, sch: Schedule, run_id: str, clock, deadline, gate: RunGate):
         self._port, self._sch, self._run_id, self._clock, self.deadline = port, sch, run_id, clock, deadline
+        self._gate = gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
 
     def check_deadline(self):
         now = self._clock()
         if not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self.deadline):
             raise ScheduleRefused("run_timeout")
+        return now
+
+    def check_step(self):
+        """Around every step of the run: in time, and neither switched off nor without a good grant right now."""
+        _refuse_if_stopped(self._gate, self.check_deadline())
 
     def complete(self, request: dict) -> dict:
-        self.check_deadline()
+        self.check_step()
         self.calls += 1
         before, charged = self._seen(), True
         try:
-            return copy.deepcopy(self._port.complete(_mask_blocks(dict(request, thread_tainted=True))))
+            reply = copy.deepcopy(self._port.complete(_mask_blocks(dict(request, thread_tainted=True))))
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
             raise
@@ -176,6 +186,8 @@ class _Meter:
             raise ScheduleRefused("platform_unavailable") from exc
         finally:
             self._attribute(before, charged)
+        self.check_step()                                         # stopped during the call: the reply is not handed over
+        return reply
 
     def _seen(self):
         try:
@@ -203,6 +215,12 @@ class _Meter:
 
     def settled(self) -> int:
         return max(self.cost, self._sch.run_cap) if self.unattributed else self.cost
+
+
+def _refuse_if_stopped(gate: RunGate, now) -> None:
+    stop = gate.check(now)
+    if stop is not None:
+        raise ScheduleRefused(*stop)
 
 
 def _mask_blocks(request: dict) -> dict:
@@ -240,14 +258,15 @@ class Scheduler:
     seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
     (required: there is no default, so a host cannot forget the OPR-026 market check); `notifier.notify(notice)` tells
     the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once).
-    `kill_switch.engaged(tenant, schedule)` is required: a due slot of a killed agent is dropped, never deferred
-    (ALP-025), and a kill seen at the end of a run discards its drafts; anything but `False` counts as engaged."""
+    `kill_switch` (`engaged` and `grant`, by tenant and agent) is required: a due slot of an agent that is killed or has
+    no good grant is dropped, never deferred (ALP-025), and a stop seen during a run ends it and discards its drafts;
+    anything but `False` counts as engaged. It is never called while the scheduler lock is held."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, kill_switch, notifier=None):
         if not callable(market_for):
             raise TypeError("market_for is required")
-        if not callable(getattr(kill_switch, "engaged", None)):
-            raise TypeError("kill_switch needs an engaged method")
+        if not (callable(getattr(kill_switch, "engaged", None)) and callable(getattr(kill_switch, "grant", None))):
+            raise TypeError("kill_switch needs an engaged and a grant method")
         self._kill = kill_switch
         if notifier is not None and not callable(getattr(notifier, "notify", None)):
             raise TypeError("notifier needs a notify method")
@@ -556,21 +575,28 @@ class Scheduler:
             cur = int((now - sch.start_at) // sch.cadence_s) if now >= sch.start_at else -1
             self._last_slot[sid] = max(self._last_slot.get(sid, -1), cur)
 
-    def _claim(self, sid: str, now):
-        """Under the lock: re-read the schedule and claim its slot, or say why not. Returns (sch, slot, refusal)."""
+    def _due(self, sid: str, now):
+        """Under the lock: (schedule, slot) when a slot is due, else (None, -1). Changes nothing."""
         sch = self._s.get(sid)
         if sch is None or not sch.active or now < sch.start_at:
-            return None, -1, None
+            return None, -1
         slot = int((now - sch.start_at) // sch.cadence_s)
         if slot <= self._last_slot.get(sid, -1) or now - self._claimed_at.get(sid, -math.inf) < MIN_CADENCE_S:
-            return None, -1, None                                 # real-time floor: start_at edits cannot speed it up
-        killed = self._killed(sch)
-        if killed is None and sid in self._inflight:
+            return None, -1                                       # real-time floor: start_at edits cannot speed it up
+        return sch, slot
+
+    def _claim(self, sid: str, now, stop):
+        """Under the lock: re-read the schedule and claim its slot, or say why not. Returns (sch, slot, refusal).
+        `stop` is the gate's answer, looked up just before the lock was taken."""
+        sch, slot = self._due(sid, now)
+        if sch is None:
+            return None, -1, None
+        if stop is None and sid in self._inflight:
             return sch, slot, "overlap"
         self._last_slot[sid] = slot
         self._claimed_at[sid] = now
-        if killed is not None:
-            return sch, slot, killed                              # the slot is claimed, so it is dropped (ALP-025)
+        if stop is not None:
+            return sch, slot, stop                                # the slot is claimed, so it is dropped (ALP-025)
         try:
             roles = self._roles_of(sch.tenant_id, sch.owner_id)
             roles = tuple(roles) if isinstance(roles, tuple) else None
@@ -585,16 +611,6 @@ class Scheduler:
         self._inflight.add(sid)
         self._held[sid] = sch.run_cap
         return sch, slot, None
-
-    def _killed(self, sch: Schedule):
-        """None when the switch is released for this agent; else the refusal (ALP-035, ALP-036: unreachable is engaged)."""
-        try:
-            answer = self._kill.engaged(sch.tenant_id, gateway_agent_id(sch.id))
-        except Exception:
-            answer = None
-        if answer is False:
-            return None
-        return ("kill_switch_engaged", "engaged" if answer is True else "unreachable")
 
     def _settled_at(self, now, meter):
         """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
@@ -635,7 +651,13 @@ class Scheduler:
 
     def _run(self, sid: str, now, agent):
         with self._lock:
-            sch, slot, why = self._claim(sid, now)
+            sch, _ = self._due(sid, now)
+        if sch is None:
+            return None
+        gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid))
+        stop = gate.check(now)                                    # outside the lock: a slow store holds up no change
+        with self._lock:
+            sch, slot, why = self._claim(sid, now, stop)
             if sch is None:
                 return None
             run_id = f"srun_{sid}_v{sch.version}_{slot}"
@@ -647,7 +669,7 @@ class Scheduler:
                 kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
                 if why == "budget_exhausted":
                     extra["budget_kind"] = "period"                                      # registry field name
-                if why == "kill_switch_engaged":                                         # not a budget path
+                if stop is not None:                                                     # not a budget path
                     self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
                 else:
                     self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
@@ -677,13 +699,14 @@ class Scheduler:
             start = self._clock()                                 # the deadline counts from this run's claim
             if not (isinstance(start, (int, float)) and not isinstance(start, bool) and math.isfinite(start)):
                 raise ScheduleRefused("clock_fault")
-            meter = _Meter(port, sch, run_id, self._clock, max(start, now) + MAX_RUN_S)
+            _refuse_if_stopped(gate, max(start, now))             # switched off since the claim: the run never starts
+            meter = _Meter(port, sch, run_id, self._clock, max(start, now) + MAX_RUN_S, gate)
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
                                                 "agent_id", "run_id", "thread_id")} | {"correlation_id": run_id}
 
             def draft(tool, args):
-                meter.check_deadline()
+                meter.check_step()
                 if not isinstance(tool, str) or tool not in sch.tools:
                     raise ScheduleRefused("tool_not_allowed")
                 if len(drafts) >= MAX_DRAFTS:
@@ -701,9 +724,7 @@ class Scheduler:
                 cur = self._s[sid]
             if not cur.active or cur.version != sch.version:      # disabled, suspended or edited mid-run
                 raise ScheduleRefused("schedule_changed")
-            killed = self._killed(sch)
-            if killed is not None:                                # killed mid-run: no drafts reach the queue
-                raise ScheduleRefused(*killed)
+            meter.check_step()                                    # stopped mid-run: no drafts reach the queue
             if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
             drafts = [{"tool": d["tool"], "args": copy.deepcopy(d.get("args")), "tainted": True} for d in drafts]
@@ -718,8 +739,9 @@ class Scheduler:
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
             code = exc.code if isinstance(exc, ScheduleRefused) else (
                 "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
-            detail = exc.code if isinstance(exc, ModelCallRefused) else (
-                exc.detail if code == "kill_switch_engaged" else "")
+            detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            if gate.stop is not None:                             # whatever the agent raised after it was stopped
+                code, detail = gate.stop
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,

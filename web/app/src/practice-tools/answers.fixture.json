@@ -1,0 +1,2434 @@
+{
+ "tools": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "company": {
+   "en": "Al Noor Trading",
+   "ar": "النور للتجارة"
+  },
+  "roles": [
+   {
+    "ar": "المالك",
+    "en": "Owner"
+   },
+   {
+    "ar": "المدير العام",
+    "en": "General manager"
+   },
+   {
+    "ar": "محاسب",
+    "en": "Accountant"
+   },
+   {
+    "ar": "مندوب مبيعات",
+    "en": "Sales representative"
+   },
+   {
+    "ar": "مدير مبيعات الفرع",
+    "en": "Branch sales manager"
+   },
+   {
+    "ar": "مسؤول المشتريات",
+    "en": "Purchasing officer"
+   },
+   {
+    "ar": "أمين مستودع",
+    "en": "Warehouse keeper"
+   }
+  ],
+  "total": 91,
+  "assistant": 83,
+  "levels": [
+   31,
+   38,
+   7,
+   8,
+   7
+  ],
+  "types": [
+   {
+    "label": {
+     "ar": "عميل",
+     "en": "Customer"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change contact details",
+       "ar": "تعديل بيانات التواصل"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "مورد",
+     "en": "Supplier"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change bank details",
+       "ar": "تعديل البيانات البنكية"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change contact details",
+       "ar": "تعديل بيانات التواصل"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "صنف",
+     "en": "Item"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "قائمة أسعار",
+     "en": "Price list"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "عرض سعر",
+     "en": "Sales quote"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Cancel",
+       "ar": "إلغاء"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "أمر بيع",
+     "en": "Sales order"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change its status",
+       "ar": "تغيير حالته"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": true,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       6
+      ],
+      "approvers": [
+       1
+      ],
+      "moves": [
+       {
+        "label": {
+         "ar": "اعتماد",
+         "en": "Confirm"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إرسال للاعتماد (خصم)",
+         "en": "Send for approval (discount)"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إرسال للاعتماد (مبلغ كبير)",
+         "en": "Send for approval (large order)"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "اعتماد الطلب الكبير",
+         "en": "Approve large order"
+        },
+        "person": true
+       },
+       {
+        "label": {
+         "ar": "اعتماد الخصم",
+         "en": "Approve discount"
+        },
+        "person": true
+       },
+       {
+        "label": {
+         "ar": "إعادة للمسودة",
+         "en": "Return to draft"
+        },
+        "person": true
+       },
+       {
+        "label": {
+         "ar": "تأكيد التسليم",
+         "en": "Confirm delivery"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إصدار الفاتورة",
+         "en": "Issue invoice"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إلغاء",
+         "en": "Cancel"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إلغاء الطلب المعتمد",
+         "en": "Cancel approved order"
+        },
+        "person": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "إذن تسليم",
+     "en": "Delivery note"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Submit",
+       "ar": "تقديم"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "فاتورة ضريبية",
+     "en": "Tax invoice"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change its status",
+       "ar": "تغيير حالته"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": [
+       {
+        "label": {
+         "ar": "إصدار الفاتورة",
+         "en": "Issue invoice"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إلغاء المسودة",
+         "en": "Discard draft"
+        },
+        "person": false
+       }
+      ]
+     },
+     {
+      "label": {
+       "ar": "إلغاء الفاتورة",
+       "en": "Cancel invoice"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0,
+       1
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "تسجيل السداد الكامل",
+       "en": "Mark as paid"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "إشعار دائن",
+     "en": "Credit note"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       3,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       4
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Submit",
+       "ar": "تقديم"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       4
+      ],
+      "approvers": [
+       2
+      ],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "أمر شراء",
+     "en": "Purchase order"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "does",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Change its status",
+       "ar": "تغيير حالته"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": true,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [
+       0,
+       1
+      ],
+      "moves": [
+       {
+        "label": {
+         "ar": "اعتماد وإرسال للمورد",
+         "en": "Confirm and send to supplier"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إرسال للاعتماد",
+         "en": "Send for approval"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "اعتماد أمر الشراء",
+         "en": "Approve purchase order"
+        },
+        "person": true
+       },
+       {
+        "label": {
+         "ar": "إعادة للمسودة",
+         "en": "Return to draft"
+        },
+        "person": true
+       },
+       {
+        "label": {
+         "ar": "تأكيد الاستلام",
+         "en": "Confirm receipt"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إغلاق الأمر",
+         "en": "Close order"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إلغاء",
+         "en": "Cancel"
+        },
+        "person": false
+       },
+       {
+        "label": {
+         "ar": "إلغاء الأمر",
+         "en": "Cancel order"
+        },
+        "person": false
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "إذن استلام",
+     "en": "Purchase receipt"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Submit",
+       "ar": "تقديم"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "فاتورة مورد",
+     "en": "Supplier invoice"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Submit",
+       "ar": "تقديم"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "دفعة",
+     "en": "Payment"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 2,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Submit",
+       "ar": "تقديم"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "ar": "تحويل مخزني",
+     "en": "Stock transfer"
+    },
+    "actions": [
+     {
+      "label": {
+       "en": "View",
+       "ar": "عرض"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "List",
+       "ar": "قائمة"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Create",
+       "ar": "إنشاء"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Export",
+       "ar": "تصدير"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       0,
+       1
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "en": "Update",
+       "ar": "تعديل"
+      },
+      "level": 1,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "إرسال الشحنة",
+       "en": "Dispatch"
+      },
+      "level": 3,
+      "assistant": "asks",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "تأكيد الاستلام",
+       "en": "Confirm receipt"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   },
+   {
+    "label": {
+     "en": "The whole company",
+     "ar": "الشركة كلها"
+    },
+    "actions": [
+     {
+      "label": {
+       "ar": "موافقاتي",
+       "en": "My approvals"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "استعلام مقياس",
+       "en": "Query a metric"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "تشغيل تقرير",
+       "en": "Run a report"
+      },
+      "level": 0,
+      "assistant": "reads",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "قرار اعتماد",
+       "en": "Decide an approval"
+      },
+      "level": 3,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0,
+       1,
+       2
+      ],
+      "approvers": [],
+      "moves": []
+     },
+     {
+      "label": {
+       "ar": "اقتراح تعديل المخطط",
+       "en": "Propose a Blueprint change"
+      },
+      "level": 4,
+      "assistant": "never",
+      "conditional": false,
+      "roles": [
+       0
+      ],
+      "approvers": [],
+      "moves": []
+     }
+    ]
+   }
+  ]
+ },
+ "accountant": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "company": {
+   "en": "Al Noor Trading",
+   "ar": "النور للتجارة"
+  },
+  "sections": [
+   {
+    "title": {
+     "en": "Approval thresholds",
+     "ar": "حدود الموافقات"
+    },
+    "text": null,
+    "rows": [],
+    "rules": [
+     {
+      "label": {
+       "ar": "اعتماد أوامر البيع الكبيرة",
+       "en": "Large sales order approval"
+      },
+      "applies": {
+       "en": "Sales order: Submit",
+       "ar": "أمر بيع: إرسال"
+      },
+      "when": [
+       {
+        "en": "Total above AED 50,000.00",
+        "ar": "الإجمالي أكبر من AED 50,000.00"
+       }
+      ],
+      "steps": [
+       {
+        "role": {
+         "ar": "المدير العام",
+         "en": "General manager"
+        },
+        "mode": {
+         "en": "Any one approver",
+         "ar": "أي موافق واحد"
+        },
+        "hours": 48,
+        "then": {
+         "ar": "المالك",
+         "en": "Owner"
+        }
+       }
+      ]
+     },
+     {
+      "label": {
+       "ar": "اعتماد الخصم",
+       "en": "Discount approval"
+      },
+      "applies": {
+       "en": "Sales order: Submit",
+       "ar": "أمر بيع: إرسال"
+      },
+      "when": [
+       {
+        "en": "Discount percent above 10%",
+        "ar": "نسبة الخصم أكبر من 10%"
+       }
+      ],
+      "steps": [
+       {
+        "role": {
+         "ar": "المدير العام",
+         "en": "General manager"
+        },
+        "mode": {
+         "en": "Any one approver",
+         "ar": "أي موافق واحد"
+        },
+        "hours": 24,
+        "then": {
+         "ar": "المالك",
+         "en": "Owner"
+        }
+       }
+      ]
+     },
+     {
+      "label": {
+       "ar": "اعتماد أوامر الشراء الكبيرة",
+       "en": "Large purchase order approval"
+      },
+      "applies": {
+       "en": "Purchase order: Submit",
+       "ar": "أمر شراء: إرسال"
+      },
+      "when": [
+       {
+        "en": "Total above AED 100,000.00",
+        "ar": "الإجمالي أكبر من AED 100,000.00"
+       }
+      ],
+      "steps": [
+       {
+        "role": {
+         "ar": "المدير العام",
+         "en": "General manager"
+        },
+        "mode": {
+         "en": "Any one approver",
+         "ar": "أي موافق واحد"
+        },
+        "hours": null,
+        "then": null
+       },
+       {
+        "role": {
+         "ar": "المالك",
+         "en": "Owner"
+        },
+        "mode": {
+         "en": "Any one approver",
+         "ar": "أي موافق واحد"
+        },
+        "hours": null,
+        "then": null
+       }
+      ]
+     },
+     {
+      "label": {
+       "ar": "اعتماد إشعارات الدائن",
+       "en": "Credit note approval"
+      },
+      "applies": {
+       "en": "Credit note: Submit",
+       "ar": "إشعار دائن: إرسال"
+      },
+      "when": [],
+      "steps": [
+       {
+        "role": {
+         "ar": "محاسب",
+         "en": "Accountant"
+        },
+        "mode": {
+         "en": "Any one approver",
+         "ar": "أي موافق واحد"
+        },
+        "hours": 24,
+        "then": {
+         "ar": "المدير العام",
+         "en": "General manager"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": {
+     "en": "Tax and VAT",
+     "ar": "الضريبة وضريبة القيمة المضافة"
+    },
+    "text": null,
+    "rows": [
+     {
+      "label": {
+       "en": "VAT registered",
+       "ar": "مسجّل في ضريبة القيمة المضافة"
+      },
+      "value": {
+       "en": "Yes",
+       "ar": "نعم"
+      }
+     },
+     {
+      "label": {
+       "en": "Default VAT rate",
+       "ar": "نسبة الضريبة الافتراضية"
+      },
+      "value": {
+       "en": "5%",
+       "ar": "5%"
+      }
+     },
+     {
+      "label": {
+       "en": "VAT filing period",
+       "ar": "فترة تقديم الإقرار"
+      },
+      "value": {
+       "en": "Quarterly",
+       "ar": "ربع سنوي"
+      }
+     },
+     {
+      "label": {
+       "en": "Prices include VAT",
+       "ar": "الأسعار شاملة الضريبة"
+      },
+      "value": {
+       "en": "No",
+       "ar": "لا"
+      }
+     },
+     {
+      "label": {
+       "en": "Tax number",
+       "ar": "الرقم الضريبي"
+      },
+      "value": {
+       "en": "Not given",
+       "ar": "غير مذكور"
+      }
+     }
+    ],
+    "rules": []
+   },
+   {
+    "title": {
+     "en": "E-invoicing",
+     "ar": "الفوترة الإلكترونية"
+    },
+    "text": null,
+    "rows": [
+     {
+      "label": {
+       "en": "E-invoicing mode",
+       "ar": "نمط الفوترة الإلكترونية"
+      },
+      "value": {
+       "en": "UAE e-invoicing",
+       "ar": "الفوترة الإلكترونية الإماراتية"
+      }
+     },
+     {
+      "label": {
+       "en": "Environment",
+       "ar": "البيئة"
+      },
+      "value": {
+       "en": "Sandbox",
+       "ar": "تجريبي"
+      }
+     }
+    ],
+    "rules": []
+   },
+   {
+    "title": {
+     "en": "Document numbering",
+     "ar": "ترقيم المستندات"
+    },
+    "text": {
+     "en": "The first number of each record type.",
+     "ar": "الرقم الأول لكل نوع من السجلات."
+    },
+    "rows": [
+     {
+      "label": {
+       "ar": "عميل",
+       "en": "Customer"
+      },
+      "value": {
+       "en": "CUS-00001",
+       "ar": "CUS-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "مورد",
+       "en": "Supplier"
+      },
+      "value": {
+       "en": "SUP-00001",
+       "ar": "SUP-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "صنف",
+       "en": "Item"
+      },
+      "value": {
+       "en": "ITM-00001",
+       "ar": "ITM-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "عرض سعر",
+       "en": "Sales quote"
+      },
+      "value": {
+       "en": "QT-00001",
+       "ar": "QT-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "أمر بيع",
+       "en": "Sales order"
+      },
+      "value": {
+       "en": "SO-00001",
+       "ar": "SO-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "إذن تسليم",
+       "en": "Delivery note"
+      },
+      "value": {
+       "en": "DN-00001",
+       "ar": "DN-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "فاتورة ضريبية",
+       "en": "Tax invoice"
+      },
+      "value": {
+       "en": "INV-00001",
+       "ar": "INV-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "إشعار دائن",
+       "en": "Credit note"
+      },
+      "value": {
+       "en": "CN-00001",
+       "ar": "CN-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "أمر شراء",
+       "en": "Purchase order"
+      },
+      "value": {
+       "en": "PO-00001",
+       "ar": "PO-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "إذن استلام",
+       "en": "Purchase receipt"
+      },
+      "value": {
+       "en": "GRN-00001",
+       "ar": "GRN-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "فاتورة مورد",
+       "en": "Supplier invoice"
+      },
+      "value": {
+       "en": "PINV-00001",
+       "ar": "PINV-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "دفعة",
+       "en": "Payment"
+      },
+      "value": {
+       "en": "PAY-00001",
+       "ar": "PAY-00001"
+      }
+     },
+     {
+      "label": {
+       "ar": "تحويل مخزني",
+       "en": "Stock transfer"
+      },
+      "value": {
+       "en": "STR-00001",
+       "ar": "STR-00001"
+      }
+     }
+    ],
+    "rules": []
+   },
+   {
+    "title": {
+     "en": "Posting rules",
+     "ar": "قواعد الترحيل"
+    },
+    "text": {
+     "en": "Each document type writes to the books by fixed rules of Seshna, outside this plan.",
+     "ar": "كل نوع من المستندات يُقيَّد في الدفاتر بقواعد ثابتة في Seshna، خارج هذه الخطة."
+    },
+    "rows": [],
+    "rules": []
+   },
+   {
+    "title": {
+     "en": "Chart of accounts",
+     "ar": "دليل الحسابات"
+    },
+    "text": {
+     "en": "The list of accounts comes with the settings of your country, outside this plan.",
+     "ar": "يأتي دليل الحسابات مع إعدادات بلدك، خارج هذه الخطة."
+    },
+    "rows": [],
+    "rules": []
+   }
+  ]
+ },
+ "search": {
+  "owner": {
+   "standIn": true,
+   "realSystemBuilt": false,
+   "company": {
+    "en": "Al Noor Trading",
+    "ar": "النور للتجارة"
+   },
+   "role": "owner",
+   "roles": [
+    {
+     "role": "owner",
+     "label": {
+      "ar": "المالك",
+      "en": "Owner"
+     }
+    },
+    {
+     "role": "accountant",
+     "label": {
+      "ar": "محاسب",
+      "en": "Accountant"
+     }
+    },
+    {
+     "role": "purchasing",
+     "label": {
+      "ar": "مسؤول المشتريات",
+      "en": "Purchasing officer"
+     }
+    }
+   ],
+   "sees": [
+    {
+     "ar": "العملاء",
+     "en": "Customers"
+    },
+    {
+     "ar": "الأصناف",
+     "en": "Items"
+    },
+    {
+     "ar": "الموردون",
+     "en": "Suppliers"
+    }
+   ],
+   "hits": [
+    {
+     "kind": "customer",
+     "type": {
+      "ar": "عميل",
+      "en": "Customer"
+     },
+     "id": "CUST-003",
+     "name": {
+      "ar": "الينابيع للتوزيع ذ.م.م",
+      "en": "Al Yanabee Distribution LLC"
+     },
+     "matched": [
+      {
+       "ar": "اسم العميل",
+       "en": "Customer name"
+      },
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
+      }
+     ]
+    },
+    {
+     "kind": "customer",
+     "type": {
+      "ar": "عميل",
+      "en": "Customer"
+     },
+     "id": "CUST-008",
+     "name": {
+      "ar": "دار الوفاء للتوزيع ذ.م.م",
+      "en": "Dar Al Wafa Distribution LLC"
+     },
+     "matched": [
+      {
+       "ar": "اسم العميل",
+       "en": "Customer name"
+      },
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
+      }
+     ]
+    },
+    {
+     "kind": "supplier",
+     "type": {
+      "ar": "مورد",
+      "en": "Supplier"
+     },
+     "id": "SUP-001",
+     "name": {
+      "ar": "الشروق للتوزيع ذ.م.م",
+      "en": "Al Shorouk Distribution LLC"
+     },
+     "matched": [
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
+      },
+      {
+       "ar": "اسم المورد",
+       "en": "Supplier name"
+      }
+     ]
+    }
+   ]
+  },
+  "purchasing": {
+   "standIn": true,
+   "realSystemBuilt": false,
+   "company": {
+    "en": "Al Noor Trading",
+    "ar": "النور للتجارة"
+   },
+   "role": "purchasing",
+   "roles": [
+    {
+     "role": "owner",
+     "label": {
+      "ar": "المالك",
+      "en": "Owner"
+     }
+    },
+    {
+     "role": "accountant",
+     "label": {
+      "ar": "محاسب",
+      "en": "Accountant"
+     }
+    },
+    {
+     "role": "purchasing",
+     "label": {
+      "ar": "مسؤول المشتريات",
+      "en": "Purchasing officer"
+     }
+    }
+   ],
+   "sees": [
+    {
+     "ar": "الأصناف",
+     "en": "Items"
+    },
+    {
+     "ar": "الموردون",
+     "en": "Suppliers"
+    }
+   ],
+   "hits": [
+    {
+     "kind": "supplier",
+     "type": {
+      "ar": "مورد",
+      "en": "Supplier"
+     },
+     "id": "SUP-001",
+     "name": {
+      "ar": "الشروق للتوزيع ذ.م.م",
+      "en": "Al Shorouk Distribution LLC"
+     },
+     "matched": [
+      {
+       "ar": "البريد الإلكتروني",
+       "en": "Email"
+      },
+      {
+       "ar": "اسم المورد",
+       "en": "Supplier name"
+      }
+     ]
+    }
+   ]
+  },
+  "nothing": {
+   "standIn": true,
+   "realSystemBuilt": false,
+   "company": {
+    "en": "Al Noor Trading",
+    "ar": "النور للتجارة"
+   },
+   "role": "purchasing",
+   "roles": [
+    {
+     "role": "owner",
+     "label": {
+      "ar": "المالك",
+      "en": "Owner"
+     }
+    },
+    {
+     "role": "accountant",
+     "label": {
+      "ar": "محاسب",
+      "en": "Accountant"
+     }
+    },
+    {
+     "role": "purchasing",
+     "label": {
+      "ar": "مسؤول المشتريات",
+      "en": "Purchasing officer"
+     }
+    }
+   ],
+   "sees": [
+    {
+     "ar": "الأصناف",
+     "en": "Items"
+    },
+    {
+     "ar": "الموردون",
+     "en": "Suppliers"
+    }
+   ],
+   "hits": []
+  }
+ }
+}

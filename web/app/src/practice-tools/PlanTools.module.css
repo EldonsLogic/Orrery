@@ -1,0 +1,92 @@
+/* What the assistant may do, search as one role, and the accountant's view (WEB-062, slice E2). The page, its sections, figures and
+   lists are those of the practice company (Practice.module.css); here is only what opens and closes, and the search form. */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.fold {
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-0_5) var(--space-1);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.sign {
+  flex: none;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.fold[open] .sign {
+  transform: rotate(180deg);
+}
+
+.inside {
+  padding-block-end: var(--space-1_5);
+  padding-inline: var(--space-1_5);
+}
+
+.choice {
+  max-inline-size: 24rem;
+}
+
+.search {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-block-end: var(--hairline);
+}
+
+.hit:last-child {
+  border-block-end: 0;
+}
+
+.rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-0_5) var(--space-2);
+  padding-block: var(--space-1);
+  border-block-end: var(--hairline);
+}
+
+.rows dt {
+  color: var(--color-text-muted);
+}

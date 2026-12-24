@@ -43,7 +43,7 @@ REPORT = dataclasses.replace(REPORT, reasons=("needs_confirmation", "report_obje
 
 
 class World:
-    def __init__(self, draft=GOOD, bp=None, allowed=("owner",)):
+    def __init__(self, draft=GOOD, bp=None, allowed=("owner",), **switch):
         self.clock, self.bps, self.audit, self.asked = Clock(), FakeBlueprints(bp), [], []
         self.registry = default_registry()
 
@@ -54,7 +54,8 @@ class World:
             return copy.deepcopy(draft)
         self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter)
         self.port = wire_report_save(self.builder, blueprints=self.bps, drafter=ScriptedDrafter([]), clock=self.clock,
-                                     allowed_roles=set(allowed), audit=self.audit.append)
+                                     allowed_roles=set(allowed), audit=self.audit.append,
+                                     **(switch or {"save_reports": True}))
         self.chat = ChatService(store=MemoryChatStore(), runtime_factory=Factory(), ids=SequentialIds(),
                                 clock=self.clock, router=IntentRouterAdapter(IntentRouter()), change=self.port)
         self.n, self.sid = 0, None
@@ -124,6 +125,35 @@ def test_the_drafter_gets_the_words_and_only_the_metrics_this_person_may_read():
     rep = Principal(TENANT, "u2", ("sales_rep",), SESSION)  # may change the setup here, but reads no metric
     e = refused("RPT-002", w.propose, rep)
     assert e.text("en") == ENTRIES["report_no_metrics_available"]["messages"]["en"] and len(w.asked) == 1
+
+
+@pytest.mark.parametrize("ask,words", [(ASK, "Reports cannot be saved from the chat yet"), (ASK_AR, "لا يمكن حفظ التقارير")])
+def test_with_the_switch_off_the_chat_says_so_and_offers_nothing_to_confirm(ask, words):
+    w = World(save_reports=False)
+    said = w.say(ask)
+    assert words in said and "Monthly sales" not in said and w.asked == []
+    w.say("yes")
+    assert w.bps.submitted == [] and w.port._changes.store.active(TENANT, "u1", w.sid) is None
+
+
+@pytest.mark.parametrize("value", [None, "true", 1])
+def test_only_true_turns_saving_on(value):
+    refused("change_report_save_off", World(save_reports=value).propose)
+
+
+def test_a_host_that_sets_nothing_saves_no_report():
+    w = World()
+    port = wire_report_save(w.builder, blueprints=w.bps, drafter=ScriptedDrafter([]), clock=w.clock, allowed_roles={"owner"})
+    refused("change_report_save_off", port.propose, OWNER, SESSION, ASK, REPORT)
+    assert w.asked == []
+
+
+def test_saving_switched_off_between_the_preview_and_the_yes_saves_nothing():
+    w = World()
+    pv = w.propose()
+    w.port._changes.save_reports = False
+    refused("change_report_save_off", w.confirm, pv)
+    assert w.bps.calls == []
 
 
 def test_who_may_not_change_the_setup_may_not_save_and_no_model_is_asked():
@@ -218,7 +248,7 @@ FULL = {**GOOD, "provenance": {"source": "interview", "ref": "report_builder", "
 def service(reports, bp=None):
     bps = FakeBlueprints(bp)
     return ChangeService(blueprints=bps, drafter=ScriptedDrafter([]), clock=Clock(), allowed_roles={"owner"},
-                         reports=reports), bps
+                         reports=reports, save_reports=True), bps
 
 
 @pytest.mark.parametrize("extra", [{"entity": "sales_invoice"}, {"filters": []}, {"schedule": {"frequency": "daily"}},
@@ -391,7 +421,8 @@ def test_every_metric_has_a_name_in_both_languages():
 
 # ---- undo, and the host's import order -----------------------------------------------------------------------------
 def test_a_saved_report_is_applied_and_taken_back_like_any_other_change():
-    """The diff the chat hands over, through the real compiler and the contract's fake adapter."""
+    """The diff the chat hands over, through the real compiler and the contract's fake adapter. The real engine adapter
+    still refuses such a report at plan, which this test cannot show: saving is off until then (ADR-0154, decision 9)."""
     sys.path.insert(0, str(ROOT / "services/blueprint/tests/compiler"))
     import cmp_helpers as H
     from adapter import testkit as tk

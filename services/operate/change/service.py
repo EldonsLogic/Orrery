@@ -72,14 +72,18 @@ def _clock_ok(now) -> bool:
 class ChangeService:
     def __init__(self, *, blueprints: BlueprintPort, drafter: ChangeDrafterPort, clock: Callable[[], float],
                  allowed_roles, store=None, audit: Optional[Callable[[dict], None]] = None,
-                 ttl_s: float = DEFAULT_TTL_S, max_ops: int = MAX_PREVIEW_OPS, reports: Optional[ReportPort] = None):
-        """`reports` checks and describes a report before it is saved (OPR-008); without it no report can be saved."""
+                 ttl_s: float = DEFAULT_TTL_S, max_ops: int = MAX_PREVIEW_OPS, reports: Optional[ReportPort] = None,
+                 save_reports: bool = False):
+        """`reports` checks and describes a report before it is saved (OPR-008); without it no report can be saved.
+        `save_reports` is the host's switch, and only `True` turns it on: the real engine adapter refuses a report that
+        holds only figures, so nothing is offered that could only fail after the yes (ADR-0154, decision 9)."""
         if type(ttl_s) not in (int, float) or not math.isfinite(ttl_s) or ttl_s <= 0:
             raise ChangeRefused("change_unavailable")
         self.bp, self.drafter, self.clock = blueprints, drafter, clock
         self.allowed_roles = frozenset(allowed_roles)  # required: no default role may change the configuration
         self.store = store or InMemoryProposalStore()
         self.audit, self.ttl_s, self.reports = audit, ttl_s, reports
+        self.save_reports = save_reports is True
         self.max_ops = min(int(max_ops), MAX_PREVIEW_OPS)  # never confirm more ops than a preview lists
 
     # ---- helpers -------------------------------------------------------------------------------------------
@@ -101,6 +105,8 @@ class ChangeService:
 
     def _check_report(self, principal, report: dict) -> None:
         """The report check, with the rights of `principal` as they are now. Any doubt refuses."""
+        if not self.save_reports:
+            raise ChangeRefused("change_report_save_off")
         if self.reports is None:
             raise ChangeRefused("change_unavailable")
         try:
@@ -174,6 +180,8 @@ class ChangeService:
     def check_report_turn(self, principal, decision: RouteDecision) -> None:
         """May this turn save a report at all? The chat's port asks before a model drafts anything."""
         self._check_caller(principal, "change_report_no_permission")
+        if not self.save_reports:
+            raise ChangeRefused("change_report_save_off")
         self._check_decision(decision)
 
     def propose_report(self, principal, session_id: str, report: dict, decision: RouteDecision,

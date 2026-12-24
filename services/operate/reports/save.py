@@ -102,5 +102,6 @@ class ReportSavePort:
 
 
 def wire_report_save(builder, **change_service) -> ReportSavePort:
-    """`ChatService(change=wire_report_save(builder, blueprints=..., drafter=..., clock=..., allowed_roles=...))`."""
+    """`ChatService(change=wire_report_save(builder, blueprints=..., drafter=..., clock=..., allowed_roles=...))`.
+    Saving stays off until the host adds `save_reports=True`, once the engine adapter takes such a report."""
     return ReportSavePort(ChangeService(reports=ReportChecks(builder), **change_service), builder)

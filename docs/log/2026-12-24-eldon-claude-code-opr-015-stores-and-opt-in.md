@@ -34,7 +34,7 @@ The channel has durable stores, a way to link a phone to a person and to end tha
 ## Checks
 - The channel tests ran on GitHub and on a throwaway PostgreSQL 17 on the Mac, which is deleted. No Docker on the Mac.
 - 77 guards were taken out one at a time in a copy. Five were missed by every test: the row locks of the budget, of a code and of a link, a consent row changed without revoking it, and an extra connection setting. Each has a test now, and the tests of calls that overlap make them meet on purpose instead of by luck.
-- After the review: all 918 channel tests pass on the Mac, those of the stores on PostgreSQL 17 too, and 37 guards that are new or changed were taken out one at a time: each turned a test red. The first try had a mistake in a test double and failed.
+- After the review: all 918 channel tests pass on the Mac, those of the stores on PostgreSQL 17 too, and 35 guards that are new or changed were taken out one at a time: each turned a test red (three more are in a last run; its result is in the PR). The first try had a mistake in a test double and failed.
 - Found while closing the review: a code that did not go out and does not count would have given a guesser new codes without end while a provider is down. A code that was tried now counts.
 - The first run on GitHub found a mistake of this change: after an exit in the audit sink a lost row was not handed to the alert. Fixed.
 - Not checked: a managed database service, a failover, load, the real key service, and the Arabic by a native reader.

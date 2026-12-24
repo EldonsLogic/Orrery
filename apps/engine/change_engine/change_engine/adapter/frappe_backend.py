@@ -39,7 +39,7 @@ from change_engine.adapter.mapping import (
     rule_flags,
 )
 from change_engine.adapter.store_api import is_production
-from change_engine.api.endpoints import FrappeDeploymentAdapter
+from change_engine.api.endpoints import FrappeDeploymentAdapter, _read_site_ids
 from change_engine.guarded_apply.property_setter_engine import (
     PROPERTY_TYPE_MAP,
     execute_property_setter_deployment,
@@ -83,7 +83,6 @@ _SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z0-9_ ]+$")
 _BP_PROP_TO_FRAPPE = {
     "/label": ("label", "Data"),
     "/labels/en": ("label", "Data"),
-    "/labels/ar": ("label", "Data"),
     "/required": ("reqd", "Check"),
     "/readOnly": ("read_only", "Check"),
     "/hidden": ("hidden", "Check"),
@@ -175,9 +174,49 @@ def _one_reference(defn: Any) -> bool:
     return isinstance(defn, dict) and defn.get("kind", "reference") == "reference" and defn.get("cardinality", "one") == "one"
 
 
-# BPL-033 (Eldon's change 2 on #917): the relation properties that turn one reference into something else. The backend
-# holds a relation as one Link field and cannot change what it is, so a step that sets either is refused.
-UNBUILT_RELATION_PROPERTIES = frozenset({"cardinality", "kind"})
+# BPL-033 slice 2 (Eldon's D21 on #917): the properties a set_property step writes on the engine, each as one property
+# setter that the guarded writer reads back. Every other property is refused at plan (`unsupported_value_type`), so no
+# step answers "applied" with nothing written: the engine holds no place for it (`/labels/ar`, `/min`, `/max`,
+# `/computed`, `/onDelete`), or it changes storage or rights that an undo cannot put back exactly (`/type`, `/precision`,
+# `/maxLength`, `/target`, `/visibleToRoles`, `/cardinality`, `/kind`, `/id`). `/labels` writes the English label, the
+# one the engine holds (as `field.add` does). `/hidden`, `/description` and `/label` are kept for older callers.
+WRITTEN_PROPERTIES: dict[str, dict[str, tuple[str, str]]] = {
+    "field.set_property": {"/labels": ("label", "Data"), **{
+        p: _BP_PROP_TO_FRAPPE[p] for p in ("/labels/en", "/label", "/required", "/readOnly", "/hidden", "/default",
+                                           "/description", "/options")}},
+    "relation.set_property": {"/labels": ("label", "Data"), "/labels/en": ("label", "Data"),
+                              "/required": ("reqd", "Check")},
+}
+# `/unique` and `/indexed` write nothing (Q-603): they pass only when the engine field already holds the value.
+HELD_ONLY_PROPERTIES = frozenset({"/unique", "/indexed"})
+# What a step with no `after` writes when removing the property setter leaves the field holding another value (the field
+# was created with it). A property not listed here cannot be unset on the engine, so such a step is refused, and so is a
+# step that sets it from nothing (no `before`): its undo would be that unset, and a later failing step would lock the site.
+UNSET_VALUES: dict[str, Any] = {"reqd": 0, "read_only": 0, "hidden": 0, "default": "", "description": "", "options": ""}
+
+
+def unwritten_property(step: dict[str, Any], element: Any = None) -> bool:
+    """True when a field or relation `set_property` step asks for something this backend does not write in full.
+    `element` is the record's field or relation when the caller has it (the plan); else the step's `before` is read."""
+    kind = step.get("kind")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    prop, after = params.get("property"), params.get("after")
+    if kind == "field.set_property" and prop in HELD_ONLY_PROPERTIES:
+        return False
+    written = WRITTEN_PROPERTIES.get(str(kind), {}).get(prop) if isinstance(prop, str) else None
+    if written is None:
+        return True
+    if (after is None or params.get("before") is None) and written[0] not in UNSET_VALUES:
+        return True
+    if after is None:
+        return False
+    if prop != "/labels":
+        return False
+    if not (isinstance(after, dict) and isinstance(after.get("en"), str) and after["en"]):
+        return True
+    # Only the Arabic label changes: the engine label (the English one) stays, so nothing would be written.
+    held = element.get("labels") if isinstance(element, dict) else params.get("before")
+    return isinstance(held, dict) and held.get("en") == after["en"]
 
 
 def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
@@ -196,9 +235,12 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
       nor many to many, nor many references.
     - `relation.quarantine` of a relation that is not a single reference (the record's `element` when given, else the
       step's definition; none at all is not shown to be one): the engine never held it, and its undo could not be built.
-    - `field.set_property` of `/type` to a type the backend has no engine type for (for example `attachment`; a step
-      with no `after` too): it would answer applied with nothing written (Eldon's D5 on #917).
-    - `relation.set_property` of `/cardinality` or `/kind`: the Link field cannot become another kind of relation.
+    - `field.set_property` or `relation.set_property` of a property `WRITTEN_PROPERTIES` does not list (`/type` among
+      them, Eldon's D5 on #917, and `/cardinality` or `/kind` of a relation), or one it cannot unset: it would answer
+      applied with nothing written (`unwritten_property`, Eldon's D21 on #917).
+    - `field.quarantine` of a field, or `entity.quarantine` of a mapped entity with a field, whose type has no engine type (the
+      record's `element` when given, else the step's definition): an older site answered applied to `/type` =
+      `attachment`; its undo would re-add a field this backend refuses, so a later failing step would lock the site.
     - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
     if not isinstance(step, dict):
         return None
@@ -223,13 +265,14 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
         held = element if isinstance(element, dict) else params.get("definition")
         if not _one_reference(held):
             return "unsupported_value_type"
-    elif kind == "field.set_property":
-        if params.get("property") == "/type" and not _engine_field_type_known({"type": params.get("after")}):
+    elif kind in WRITTEN_PROPERTIES:
+        if unwritten_property(step, element):
             return "unsupported_value_type"
-    elif kind == "relation.set_property":
-        prop = params.get("property")
-        head = prop.split("/")[1] if isinstance(prop, str) and prop.startswith("/") and len(prop) > 1 else None
-        if head in UNBUILT_RELATION_PROPERTIES:
+    elif kind == "field.quarantine" or (kind == "entity.quarantine" and is_contract_mapped_entity(_step_entity_id(step))):
+        # An own type's undo (`entity.add`) writes nothing while the engine holds the type (slice 1, Eldon's change 1).
+        held = element if isinstance(element, dict) else params.get("definition")
+        fields = [held] if kind == "field.quarantine" else (held.get("fields") if isinstance(held, dict) else None)
+        if isinstance(fields, list) and any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
             return "unsupported_value_type"
     elif kind == "report.upsert":
         if not defn.get("entity"):
@@ -925,6 +968,98 @@ class FrappeRuntimeBackend:
         if not self._doctype_exists(f, doctype) or f.get_meta(doctype).get_field(fieldname) is None:
             raise self._refuse("unsupported_value_type")
 
+    @staticmethod
+    def _step_field(step: dict[str, Any]) -> tuple[str, str]:
+        """The engine type and field name a field or relation step names, read as `execute_step` reads them (an add names
+        its field by the definition's id first)."""
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+        if step.get("kind") in ("field.add", "relation.add") and defn.get("id"):
+            subject = {**subject, "id": defn["id"]}
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        parents = subject.get("parents") if isinstance(subject.get("parents"), list) else []
+        entity_id = str(parents[0]["id"]) if parents and isinstance(parents[0], dict) else (segs[1] if len(segs) > 1 else "entity")
+        return entity_to_doctype(entity_id), _sanitize_custom_fieldname(str(subject.get("id") or (segs[-1] if segs else "")))
+
+    _AUDIT_TABLE = "Change Engine Audit"
+
+    def _adapter_placed(self, f: Any, tenant_id: str, doctype: str, fieldname: str) -> bool:
+        """BPL-033 slice 2 (D2 of #916): did this adapter place the field? Read on the engine, never from the step: a field
+        of a type the adapter made (its own definition), a field an `entity.add` created (the entity-field journal), or
+        one the guarded field writer created for this site (its audit row). A field placed by hand or shipped with the
+        engine is none of these. Read-only (no table is created here); a failed read raises."""
+        if self._adapter_owns_doctype(f, doctype) and f.db.sql(
+            "SELECT name FROM `tabDocField` WHERE parent = %s AND fieldname = %s", (doctype, fieldname)
+        ):
+            return True
+        if fieldname in self._journaled_fields(f, doctype):
+            return True
+        if not f.db.table_exists(self._AUDIT_TABLE):
+            return False
+        read_ids = _read_site_ids(tenant_id, f, self.site_resolver)  # and the host name rows written before CE-SEC-008 use
+        rows = f.db.sql(
+            f"SELECT COUNT(*) FROM `tab{self._AUDIT_TABLE}` WHERE site_id IN ({', '.join(['%s'] * len(read_ids))}) "
+            "AND doctype = %s AND fieldname = %s AND status = 'APPLIED' AND deployment_id LIKE %s",
+            (*read_ids, doctype, fieldname, "dep\\_cf\\_%"),
+        )
+        return bool(rows and int(rows[0][0] or 0))
+
+    _FIELD_WRITE_KINDS = frozenset({*WRITTEN_PROPERTIES, "field.quarantine", "relation.quarantine"})
+
+    def _refuse_unplaced_field(self, f: Any, tenant_id: str, step: dict[str, Any], made: set[tuple[str, str]]) -> None:
+        """BPL-033 slice 2 (Eldon's D2 on #916): no property change, prefilled default or type change on a field this
+        adapter did not place (`_adapter_placed`): placed by hand or shipped with the engine (`protected_subject`).
+        - `set_property` and `quarantine` (which writes `hidden` and `reqd`) need a field the engine holds (a missing one is
+          `unsupported_value_type`: a setter on it would hold nothing) that the adapter placed, or one an earlier step of
+          the same run adds (`made`).
+        - `field.add` and `relation.add` of a field the engine already holds would restore it (writing `hidden`, `reqd`,
+          `read_only`), so the held field must be one the adapter placed; a field not on the engine is created."""
+        kind = step.get("kind")
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        if params.get("property") in HELD_ONLY_PROPERTIES:
+            return  # `/unique` and `/indexed` write nothing: `_refuse_unheld_constraint` judges them
+        if kind not in self._FIELD_WRITE_KINDS and kind not in ("field.add", "relation.add"):
+            return
+        doctype, fieldname = self._step_field(step)
+        if (doctype, fieldname) in made:
+            return
+        held = self._doctype_exists(f, doctype) and f.get_meta(doctype).get_field(fieldname) is not None
+        if not held:
+            if kind in self._FIELD_WRITE_KINDS:
+                raise self._refuse("unsupported_value_type")
+            return
+        if not self._adapter_placed(f, tenant_id, doctype, fieldname):
+            raise self._refuse("protected_subject")
+
+    def _refuse_unheld_constraint(self, f: Any, step: dict[str, Any]) -> None:
+        """`/unique` and `/indexed` are DDL this backend deploys nowhere (Q-603): the step passes only when the engine field
+        already holds exactly the requested value, and then there is nothing to write."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        prop_ptr = params.get("property")
+        if step.get("kind") != "field.set_property" or prop_ptr not in HELD_ONLY_PROPERTIES:
+            return
+        doctype, fieldname = self._step_field(step)
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        meta = f.get_meta(doctype) if self._doctype_exists(f, doctype) else None
+        named = (fieldname, str(subject.get("id") or str(step.get("pointer") or "").rsplit("/", 1)[-1]))
+        holders = [x for x in (meta.get_field(n) for n in named) if x is not None] if meta is not None else []
+        wanted = bool(params.get("after"))
+        if not holders or any(self._has_constraint(x, prop_ptr) != wanted for x in holders):
+            raise self._refuse("unique_or_index")
+
+    def inspect_property_plan(self, tenant_id: str, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice 2: the plan's answer for a field or relation step (add, set_property, quarantine), read on the engine with the checks
+        execute runs (`_refuse_unplaced_field`, `_refuse_unheld_constraint`), so a step the plan accepts is not refused
+        at apply. Read-only. None when execute would let it through."""
+        with self._site_session(tenant_id) as (f, _):
+            try:
+                self._refuse_unplaced_field(f, tenant_id, step, set())
+                self._refuse_unheld_constraint(f, step)
+            except FrappeBackendError as exc:
+                return ("blocked", str(exc.details.get("reasonCode") or exc.code))
+        return None
+
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
@@ -945,6 +1080,7 @@ class FrappeRuntimeBackend:
                     self._add_entity(f, dep, tenant_id, entity_id, doctype, params.get("definition") or {})
 
                 elif kind == "entity.quarantine":
+                    self._refuse_unbuilt(f, step)  # BPL-033 slice 2: a field with no engine type, before any write
                     entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                     if is_contract_mapped_entity(entity_id):
                         self._quarantine_entity_fields(f, dep, tenant_id, entity_to_doctype(entity_id))
@@ -972,6 +1108,7 @@ class FrappeRuntimeBackend:
                 elif kind in ("field.quarantine", "relation.quarantine"):
                     self._refuse_unbuilt(f, step)  # BPL-033: a relation that is not one reference, before any write
                     self._refuse_unheld_relation(f, step)  # and one the engine holds no field for
+                    self._refuse_unplaced_field(f, tenant_id, step, set())  # and one the adapter did not place (slice 2)
                     parents = subject.get("parents") or []
                     entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
                     doctype = entity_to_doctype(entity_id)
@@ -979,28 +1116,24 @@ class FrappeRuntimeBackend:
                     self._quarantine_field(dep, tenant_id, doctype, fieldname)
 
                 elif kind in ("field.set_property", "relation.set_property"):
-                    self._refuse_unbuilt(f, step)  # BPL-033: /cardinality or /kind of a relation, before any write
-                    parents = subject.get("parents") or []
-                    entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
-                    doctype = entity_to_doctype(entity_id)
-                    fieldname = _sanitize_custom_fieldname(str(subject.get("id") or segs[-1]))
+                    self._refuse_unbuilt(f, step)  # BPL-033: a property this backend does not write, before any write
+                    self._refuse_unplaced_field(f, tenant_id, step, set())  # and a field it did not place (D2 of #916)
+                    self._refuse_unheld_constraint(f, step)  # and a /unique or /indexed the engine field does not hold
+                    doctype, fieldname = self._step_field(step)
                     prop_ptr = str(params.get("property") or "")
-                    mapped = _BP_PROP_TO_FRAPPE.get(prop_ptr)
-                    if prop_ptr in ("/unique", "/indexed"):
-                        # Unique and index are DDL this backend deploys nowhere (Q-603), so the step applies only when the
-                        # engine field already holds exactly the requested value, and then there is nothing to write.
-                        meta = f.get_meta(doctype)
-                        named = (fieldname, str(subject.get("id") or segs[-1]))
-                        holders = [x for x in (meta.get_field(n) for n in named) if x is not None]
-                        wanted = bool(params.get("after"))
-                        if not holders or any(self._has_constraint(x, prop_ptr) != wanted for x in holders):
-                            raise self._refuse("unique_or_index")
-                    elif mapped:
+                    mapped = WRITTEN_PROPERTIES[kind].get(prop_ptr)
+                    if prop_ptr in HELD_ONLY_PROPERTIES:
+                        pass  # Q-603: the engine field already holds exactly the requested value; nothing to write
+                    elif mapped is None:
+                        raise self._refuse("unsupported_value_type")  # second line behind `_refuse_unbuilt`
+                    else:
                         frappe_prop, frappe_ptype = mapped
-                        if "after" not in params or params.get("after") is None:
-                            self._delete_property_setter(dep, doctype, fieldname, frappe_prop)
+                        if params.get("after") is None:
+                            self._unset_property(f, dep, tenant_id, doctype, fieldname, frappe_prop, frappe_ptype)
                         else:
                             val = params["after"]
+                            if prop_ptr == "/labels":
+                                val = val["en"]  # the English label, the one the engine holds (`unwritten_property`)
                             if frappe_prop == "options" and isinstance(val, list):
                                 val = "\n".join(
                                     str(o.get("value") or o.get("id") or "")
@@ -1212,10 +1345,16 @@ class FrappeRuntimeBackend:
                 f.db.sql("SELECT 1")
             except Exception as exc:
                 raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
+            made: set[tuple[str, str]] = set()  # fields an earlier step of this run adds (BPL-033 slice 2)
             for step in steps:
+                if step.get("kind") in ("field.add", "relation.add"):
+                    made.add(self._step_field(step))
                 if step.get("kind") not in ("entity.add", "field.add", "relation.add"):  # those: `_check_entity_refusals`
                     self._refuse_unbuilt(f, step)  # BPL-033: every other kind, read on the engine before the first step
                     self._refuse_unheld_relation(f, step)
+                    self._refuse_unplaced_field(f, tenant_id, step, made)  # slice 2: set_property on a field not ours
+                    if self._step_field(step) not in made:
+                        self._refuse_unheld_constraint(f, step)
                 if step.get("kind") not in ("location.upsert", "location.disable"):
                     continue
                 params = step.get("params") or {}
@@ -1230,7 +1369,7 @@ class FrappeRuntimeBackend:
                     company_name=explicit_company if isinstance(explicit_company, str) else None,
                     require_company=True,
                 )
-            self._check_entity_refusals(f, steps)
+            self._check_entity_refusals(f, steps, tenant_id)
 
     @staticmethod
     def _check_step_shapes(steps: list[dict[str, Any]]) -> None:
@@ -1256,7 +1395,7 @@ class FrappeRuntimeBackend:
             if bad:
                 raise FrappeBackendError("invalid_request", {"fields": [bad]}, stage="prepare", side_effect_free=True)
 
-    def _check_entity_refusals(self, f: Any, steps: list[dict[str, Any]]) -> None:
+    def _check_entity_refusals(self, f: Any, steps: list[dict[str, Any]], tenant_id: str | None = None) -> None:
         """BPL-041: the BPL-031 refusals of entity.add, field.add and relation.add, found before the first step runs.
 
         Same checks, error type and reason codes as the execute path (``protected_subject``, ``subject_missing``,
@@ -1288,6 +1427,8 @@ class FrappeRuntimeBackend:
             fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or ("rel" if kind == "relation.add" else "field")))
             held = self._held_fields(f, doctype, [fieldname], made_types, made)
             if held:
+                if (doctype, fieldname) not in made and doctype not in made_types:
+                    self._refuse_unplaced_field(f, str(tenant_id), step, set())  # slice 2: a restore of a field not ours
                 if any(self._lacks_constraint(x, defn.get("unique"), defn.get("indexed")) for x in held):
                     raise self._refuse("unique_or_index")
             else:  # execute creates the type if it is missing (`_ensure_doctype_exists`), then the field, never with a constraint
@@ -1632,6 +1773,8 @@ class FrappeRuntimeBackend:
                 and not self._adapter_owns_doctype(f, doctype)):
             raise FrappeBackendError("recovery_required", stage="execute")
         has_meta = snap.has_meta
+        if has_meta and snap.has_col and not self._adapter_placed(f, tenant_id, doctype, fieldname):
+            raise self._refuse("protected_subject")  # BPL-033 slice 2 (D2 of #916): never restore a field not ours
         if has_meta and snap.has_col:
             # Non-destructive restore of a quarantined field (preserve column & existing rows!). The field exists, so a
             # unique or index request is only accepted if it already carries it (it is never added here, Q-603).
@@ -1713,6 +1856,17 @@ class FrappeRuntimeBackend:
             return
         dep.delete_property_setter(doctype, fieldname, property_name)
         dep.clear_doctype_cache(doctype)
+
+    def _unset_property(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str, fieldname: str,
+                        property_name: str, property_type: str) -> None:
+        """BPL-033 slice 2: a step with no `after`. Removing the property setter puts back what the field was created with;
+        when that is not the unset value (`UNSET_VALUES`: a field created mandatory, or with a default), the unset value
+        is written as a setter, so the engine holds what the step asks for, read back by the guarded writer."""
+        self._delete_property_setter(dep, doctype, fieldname, property_name)
+        unset = UNSET_VALUES[property_name]
+        held = getattr(f.get_meta(doctype).get_field(fieldname), property_name, None)
+        if (int(held or 0) if property_type == "Check" else (held or "")) != unset:
+            self._apply_property_setter(dep, tenant_id, doctype, fieldname, property_name, unset, property_type)
 
     def _apply_property_setter(
         self,

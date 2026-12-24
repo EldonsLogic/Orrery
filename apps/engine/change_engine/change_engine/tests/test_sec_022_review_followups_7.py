@@ -30,6 +30,12 @@ from change_engine.tests.test_sec_022_review_followups_4 import (
 _ENTITY_PHASE = {"entity.set_property": 6, "entity.quarantine": 16}
 
 
+def _plan_rule_only():
+    """BPL-033 slice 2: the engine backend refuses the properties it does not write with the same code as the allow-list
+    rule these tests pin. The controls switch the backend's own refusal off, so they still see only this rule."""
+    return mock.patch("change_engine.adapter.frappe_backend.unbuilt_definition_reason", return_value=None)
+
+
 def _entity_step(kind: str, pointer: str, params: dict | None = None, *, eid: str = "customer") -> dict:
     if kind == "entity.set_property":
         params = params or {"property": "/labels/en", "before": "customer", "after": "Customer"}
@@ -212,6 +218,10 @@ class TestFieldTypeOnlyAsExactType(_Base):
             with self.subTest(adapter=name):
                 rev = self._seed_with_fields(adapter, f"idemp_f7_exact_{name}")
                 _, res = self._plan_one(adapter, rev, step, "exact")
+                if adapter.frappe_backend is not None:
+                    # BPL-033 slice 2: the engine backend writes no type change, so it refuses one at plan.
+                    self.assertEqual((res["verdict"], res["steps"][0].get("reasonCode")), ("rejected", "unsupported_value_type"))
+                    continue
                 self.assertEqual(res["verdict"], "needs_gate_approval", res)
                 self.assertEqual(res["steps"][0]["disposition"], "gated")
 
@@ -349,7 +359,8 @@ class TestPropertyMustBeAPointer(_Base):
             self._seed_with_relation(adapter, f"idemp_f7_reln_{name}")
             site = adapter._need_site(adapter.store.get_site(TENANT))
             # Control: a well-formed step on the seeded relation passes this rule, so the refusals below are this rule's.
-            self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
+            with _plan_rule_only():
+                self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
             for prop in ("/options/0", "/options/x/y", "/target/x"):
                 with self.subTest(adapter=name, prop=prop):
                     self.assertEqual(adapter._judge(site, _rel_step(prop), {"customer"})[:2], ("blocked", "unsupported_value_type"))
@@ -377,7 +388,8 @@ class TestSettablePropertiesAllowList(_Base):
         for name, adapter in self._adapters():
             self._seed_with_relation(adapter, f"idemp_f7_allow_{name}")
             site = adapter._need_site(adapter.store.get_site(TENANT))
-            self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
+            with _plan_rule_only():
+                self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
             for step in steps + [_rel_step(p) for p in relation]:
                 with self.subTest(adapter=name, kind=step["kind"], prop=step["params"]["property"]):
                     self.assertEqual(adapter._judge(site, step, {"customer"})[:2], ("blocked", "unsupported_value_type"))
@@ -409,7 +421,7 @@ class TestSettablePropertiesAllowList(_Base):
             site = adapter._need_site(adapter.store.get_site(TENANT))
             for prop in sorted(SETTABLE_PROPERTIES["field.set_property"] - {"type", "options", "target"}):
                 step = {**_field_step(1, "customer", "ref_link", kind="field.set_property"), "params": _set("/" + prop, True)}
-                with self.subTest(adapter=name, prop=prop):
+                with self.subTest(adapter=name, prop=prop), _plan_rule_only():
                     self.assertNotEqual(adapter._judge(site, step, {"customer"})[1], "unsupported_value_type")
 
 

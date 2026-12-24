@@ -1521,7 +1521,7 @@ class ChangeEngineAdapter:
                 # BPL-033 (#917 round 2): replacing a report the record holds with no entity (a legacy site) could not be
                 # undone (its restore would deploy a report with no entity), so a later failure would lock the site.
                 unbuilt_code = "unsupported_value_type"
-            reason = ("blocked", unbuilt_code) if unbuilt_code else None
+            reason = ("blocked", unbuilt_code) if unbuilt_code else self._engine_field_reason(site, step)
             reason = reason or (
                 self._storage_reason(segs, defn)
                 if ddl != "none" or kind in ("field.add", "entity.add")
@@ -1546,15 +1546,27 @@ class ChangeEngineAdapter:
         elif kind != "settings.set" and elem is _MISSING:
             return "blocked", "subject_missing", ddl
         if kind.endswith("set_property"):
-            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: /cardinality or /kind of a relation
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: a property the engine backend does not write
             if unbuilt_code:
                 return "blocked", unbuilt_code, ddl
 
+        engine_reason = self._engine_field_reason(site, step) if kind.endswith(("set_property", "quarantine")) else None
+        if engine_reason:
+            return engine_reason[0], engine_reason[1], ddl
         if ddl == "semantic":
             return "gated", "storage_not_additive", ddl
         if support == "gated":
             return "gated", "protected_subject", ddl
         return "ok", None, ddl
+
+    def _engine_field_reason(self, site: SiteRecord, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice 2: the engine backend's plan answer for a field or relation add, set_property or quarantine, read on
+        the engine with execute's own checks (a field the adapter did not place, a /unique it does not hold), or None."""
+        inspect = getattr(self.frappe_backend, "inspect_property_plan", None) if self.frappe_backend is not None else None
+        kind = step["kind"]
+        if not callable(inspect) or not kind.startswith(("field.", "relation.")):
+            return None
+        return inspect(site.tenant_id, step) if kind.endswith((".add", "set_property", "quarantine")) else None
 
     def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
         """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""

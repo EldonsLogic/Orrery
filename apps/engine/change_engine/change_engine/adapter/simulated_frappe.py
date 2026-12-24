@@ -572,6 +572,12 @@ class SimulatedFrappeDB:
                     tbl[dep_id]["outcome_json"] = outcome_json
                 return ()
             if "SELECT COUNT(*)" in q_upper:
+                if "DEPLOYMENT_ID LIKE %S" in q_upper:  # BPL-033 slice 2: a field this site's guarded writer created
+                    *site_ids, dt, fn, pattern = p
+                    prefix = pattern.replace("\\", "").rstrip("%")
+                    return [(sum(1 for r in tbl.values() if r.get("site_id") in site_ids
+                                 and (r.get("doctype"), r.get("fieldname"), r.get("status")) == (dt, fn, "APPLIED")
+                                 and str(r.get("deployment_id")).startswith(prefix)),)]
                 if "IN ('RECOVERY_REQUIRED', 'PREPARED')" in q_upper:
                     cnt = sum(1 for r in tbl.values() if r.get("status") in ("RECOVERY_REQUIRED", "PREPARED"))
                 elif len(p) == 2:

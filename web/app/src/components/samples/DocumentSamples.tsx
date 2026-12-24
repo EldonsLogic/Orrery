@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { documents, type Documents } from '../../samples/samples';
-import { Alert, Card, Select } from '../../ui';
+import { Alert, Button, Card, Select } from '../../ui';
 import practice from '../practice/Practice.module.css';
 import styles from './Samples.module.css';
 
@@ -12,11 +12,34 @@ const QR = ['seller', 'vatNumber', 'time', 'total', 'vat'] as const;
 // The documents give their margins to the printer only; on screen the same 14 mm goes above and below.
 const onScreen = (html: string) => html.replace('</head>', '<style>@media screen{body{padding-block:14mm}}</style></head>');
 
-/** The document at its own size in a frame that runs nothing: styles cannot cross it. A narrow screen scrolls it sideways. */
+const WIDTH = 720; // the least width of `.sheet`, where its text still has room
+const HEIGHT = 960; // the height of `.sheet`
+
+/** The document in a frame that runs nothing: styles cannot cross it. A narrow screen shows the whole page smaller, and at full size on request. */
 function Sheet({ html, title }: { html: string; title: string }) {
+  const t = useTranslations('demoDocuments');
+  const place = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(WIDTH);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!place.current || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(([entry]) => setRoom(entry!.contentRect.width));
+    watch.observe(place.current);
+    return () => watch.disconnect();
+  }, []);
+  const narrow = room > 0 && room < WIDTH;
+  const scale = narrow && !full ? room / WIDTH : null;
   return (
-    <div dir="rtl" role="region" aria-label={title} tabIndex={0} className={styles.paper}>
-      <iframe sandbox="" srcDoc={onScreen(html)} title={title} className={styles.sheet} />
+    <div ref={place} className={styles.fit}>
+      {narrow ? (
+        <div className={styles.size}>
+          <Button variant="secondary" onClick={() => setFull(!full)}>{t(full ? 'fit' : 'fullSize')}</Button>
+          {full ? <p className={practice.note}>{t('sideways')}</p> : null}
+        </div>
+      ) : null}
+      <div dir="rtl" role="region" aria-label={title} tabIndex={0} className={styles.paper} style={scale ? { blockSize: `${HEIGHT * scale}px`, overflow: 'hidden' } : undefined}>
+        <iframe sandbox="" srcDoc={onScreen(html)} title={title} className={styles.sheet} style={scale ? { transform: `scale(${scale})` } : undefined} />
+      </div>
     </div>
   );
 }

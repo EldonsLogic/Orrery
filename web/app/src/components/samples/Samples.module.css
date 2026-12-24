@@ -4,7 +4,19 @@
   max-inline-size: 32rem;
 }
 
-/* The document up to the width of its paper, never narrower than its text stays readable. Its own styles stay inside the frame. */
+.fit {
+  min-inline-size: 0;
+}
+
+.size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-block-end: var(--space-1);
+}
+
+/* The document up to the width of its paper. On a narrower screen the page is made smaller as a whole (DocumentSamples.tsx). Its own styles stay inside the frame. */
 .paper {
   max-inline-size: 794px;
   overflow-x: auto;
@@ -33,8 +45,9 @@
   display: block;
   box-sizing: border-box;
   inline-size: 100%;
-  min-inline-size: 720px; /* a narrower screen scrolls the frame */
+  min-inline-size: 720px; /* at full size a narrower screen scrolls the frame */
   block-size: 960px; /* the height these one-line examples need */
+  transform-origin: 100% 0; /* the paper starts at its right edge in both languages */
   border: var(--hairline);
 }
 

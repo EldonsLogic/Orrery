@@ -3835,7 +3835,10 @@
     "vat": "VAT",
     "qrNote": "This is the phase 1 QR code of the Saudi e-invoicing rules.",
     "note": "Preview: companies can print these documents once a native Arabic reader, and for the UAE a tax lawyer, have checked them. This example was not sent to a tax authority.",
-    "unreadable": "This example could not be shown."
+    "unreadable": "This example could not be shown.",
+    "fullSize": "Full size",
+    "fit": "Fit the screen",
+    "sideways": "The page is wider than the screen: move it sideways."
   },
   "demoFiles": {
     "title": "Bring your files",

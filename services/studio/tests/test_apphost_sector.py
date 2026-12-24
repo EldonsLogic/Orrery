@@ -389,9 +389,9 @@ def test_a_no_with_the_kind_of_business_at_another_question_waits_for_a_yes(host
     if mode == "no ai":
         host.deps.runtime.talk = None
     reply = say(host, "no, we are a small shop")
-    assert "You told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
+    assert "- Kind of business: you told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
     reply = say(host, "no")
-    assert "10/35" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
+    assert "Do you have a separate finance department?" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
 
 
 def test_other_and_then_i_dont_know_is_for_a_person_without_words(plain_host):  # noqa: F811

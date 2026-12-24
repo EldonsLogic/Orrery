@@ -171,6 +171,34 @@ describe('tax invoice and receipt', () => {
     choose('receipt');
     shown(documents!.receipt.html);
   });
+
+  it.each([
+    ['en', 'Full size', 'Fit the screen', 'The page is wider than the screen: move it sideways.'],
+    ['ar', 'الحجم الكامل', 'ملاءمة الشاشة', 'الصفحة أعرض من الشاشة: حرّكها أفقيًا.'],
+  ] as const)('fits a phone as a whole, and opens at full size (%s)', async (locale, full, fit, sideways) => {
+    let width = 360;
+    let tell = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(f: (all: unknown[]) => void) { tell = () => f([{ contentRect: { width } }]); }
+      observe() { tell(); }
+      disconnect() {}
+    });
+    await mount(<DocumentSamples />, locale);
+    const paper = host.querySelector<HTMLElement>('[role="region"]')!;
+    const frame = host.querySelector('iframe')!;
+    expect([frame.style.transform, paper.style.blockSize]).toEqual(['scale(0.5)', '480px']); // the whole page, half as large
+    expect(text()).not.toContain(sideways);
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === full)!;
+    act(() => button.click());
+    expect([frame.style.transform, paper.style.blockSize, button.textContent]).toEqual(['', '', fit]);
+    expect(text()).toContain(sideways);
+    expect(paper.tabIndex).toBe(0); // the arrow keys move it
+    act(() => button.click());
+    expect(frame.style.transform).toBe('scale(0.5)');
+    width = 794;
+    act(() => tell());
+    expect([frame.style.transform, host.querySelectorAll('button').length]).toEqual(['', 0]); // a wide screen shows it as it is
+  });
 });
 
 describe('bring your files', () => {

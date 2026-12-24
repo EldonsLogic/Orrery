@@ -24,6 +24,7 @@ One check waits for #898: the language mark on each chat line (`demo.test.tsx`, 
 - Red before the fixes: 3 cases (401 on sign-out; the notice in en and ar).
 - `check_docs.py` 0 errors, `scan_secrets.py` 0 hits, `check_repo_hygiene.py` OK.
 - Full suites, lint and build: GitHub's runs on the pull request.
+- The first `web` run stopped at lint: the cut of `patient.test.ts` had left an unused constant (`live`, line 7). The line is removed; the plan-page pull request brings it back with its tests. ESLint, the four style checks and `tsc` then passed here.
 
 ## Decisions
 - None new. ADR-0141 comes with the storage pull request.

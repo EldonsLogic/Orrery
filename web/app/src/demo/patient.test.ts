@@ -4,7 +4,6 @@ import { demoNext } from './api';
 import { approveItems, readCompany } from './company';
 import { BUSY_MS, BUSY_TRIES, patientFetch } from './patient';
 
-const live = { url: '', token: '', online: true };
 const busy = () => new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429 });
 let answers: Array<() => Response>;
 beforeEach(() => {

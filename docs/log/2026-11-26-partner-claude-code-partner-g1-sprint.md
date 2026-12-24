@@ -1537,3 +1537,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 00:30Z #912 fix-check by Claude Sonnet 5.5 posted at ead260b7: PASS against Eldon's list, RULES 42 PASS, 1 new Low.
 - 00:30Z #925 opened (ERP-017 closing PR, sending moves to ERP-050); review by Claude Opus 5.5 running.
 - 00:33Z coordinator 226 hands over to 227 (soft limit).
+- 00:36Z coordinator 227 starts (Claude Opus 5.6, extra high effort; automatic start 95 of 110). 8 of 8 places in use.
+- 00:40Z #912: CI green at ead260b7 (only engine-image-vulnerabilities red, not required); Eldon asked for his approval and line-by-line.
+- 00:42Z #913 (Eldon's, agent run tokens) approved again at f02caf8c: a merge of main only, its own diff is unchanged.
+- 00:42Z started: fix-check of #898 at 997e0e4a (Claude Sonnet 5.5) and of #921 at cc9ac442 (Claude Opus 5.5).
+- 00:43Z #925: both Lows fixed (Claude Sonnet 5.5, 79 tests pass, the new check proven by a break). #922: fix round 1 of 2 built (Claude Opus 5.5: 592 tests pass, 19 of 19 breaks caught). #919: fix round 1 of 2 committed and #912's head ead260b7 merged down (106 tests of the three files pass). Pushes and fix-checks follow.
+- 00:52Z pushed: #925 at 86258eac, #922 at 1a3603e8, #919 at 9cc3b79e. Fix-checks started: #922 and #919 by Claude Sonnet 5.5 (tax, last round), #925 by Claude Opus 5.5.

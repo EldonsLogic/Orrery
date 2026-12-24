@@ -269,9 +269,120 @@ def memory() -> dict:
     return {"masking": masking, "notes": notes}
 
 
+# --- platform controls -----------------------------------------------------------------------------------------------
+
+def _budget() -> dict:
+    from services.gateway.budget_store import Attribution, LocalBudgetStore
+    from services.gateway.metering import BudgetLayer, BudgetPolicy, BudgetRefusedError
+
+    store = LocalBudgetStore()
+    layers = (BudgetLayer("tenant", "t_demo", BudgetPolicy(max_total_tokens=100_000)),)
+
+    def reserve(tokens):
+        return store.reserve("t_demo", layers, cost_micro_usd=0, tokens=tokens, attribution=Attribution(), ttl_s=None)
+
+    store.commit(reserve(90_000).hold_id, tenant_id="t_demo", cost_micro_usd=0, tokens=90_000)
+    try:
+        reserve(20_000)
+    except BudgetRefusedError as e:
+        return {"limit": e.limit_value, "used": e.current_value, "asked": e.projected_value - e.current_value,
+                "allowed": False}
+    raise AssertionError("the request over the limit was not refused")
+
+
+def _audit() -> dict:
+    from auditstore import AuditEvent, AuditIntegrityError, FakeAuditStore
+    from auditstore.fake import FakeTamperer
+
+    store = FakeAuditStore()
+    actions = ("plan.approved", "invoice.approved", "user.invited")
+    for action in actions:
+        store.append("t_demo", {"action": action})
+    passed = store.verify("t_demo")
+    second = store.read("t_demo")[1]
+    FakeTamperer(store).replace("t_demo", 1, AuditEvent(
+        second.tenant_id, second.seq, second.prev_hash, '{"action":"invoice.deleted"}', second.event_hash))
+    try:
+        store.verify("t_demo")
+    except AuditIntegrityError as e:
+        return {"entries": list(actions), "passed": passed, "changed": 2, "changedTo": "invoice.deleted",
+                "code": e.code}
+    raise AssertionError("the changed entry was not found")
+
+
+def _identity():
+    """A made-up identity service with two companies and one person of our team, to get real verified claims."""
+    from identity import (AuditLog, Channel, IdentityService, InMemoryRepository, Membership, Person, Realm,
+                          RealmConfig, StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
+
+    class Nobody:
+        def roles_for(self, tenant_id, person_id):
+            return ()
+
+        def permissions_for(self, tenant_id, person_id):
+            return frozenset()
+
+    repo = InMemoryRepository()
+    idn = IdentityService(
+        repo=repo, roles=Nobody(), audit=AuditLog(), clock=lambda: 1_900_000_000,
+        customer=RealmConfig(Realm.CUSTOMER, "https://id.example.test", "platform-app",
+                             TestOnlyHmacSha256Signer(os.urandom(32), "c1")),
+        staff=RealmConfig(Realm.STAFF, "https://staff-id.example.test", "platform-staff",
+                          TestOnlyHmacSha256Signer(os.urandom(32), "s1")))
+    claims = []
+    for tenant, person in (("t-a", "u-a"), ("t-b", "u-b")):
+        repo.put_tenant(TenantState(tenant))
+        repo.put_person(Person(person, person, frozenset({Channel("email", f"{person}@example.test")})))
+        repo.put_membership(Membership(person, tenant))
+        token = idn.issue_customer_token(person, tenant, mfa_satisfied=True, auth_time=1_900_000_000)
+        claims.append(idn.verify_customer_token(token.access_token, tenant))
+    repo.put_staff(StaffIdentity("s-1", "s-1", mfa_enrolled=True))
+    token = idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=1_900_000_000)
+    return idn, claims, idn.verify_staff_human_token(token.access_token)
+
+
+def _switch(idn, companies, staff) -> dict:
+    from featureflags import (AuditSealer, EvalContext, FlagAdmin, FlagDef, FlagEvaluator, InMemoryFlagStore,
+                              Registry)
+
+    registry = Registry([FlagDef("ui.new_viewer", "rollout")])
+    store = InMemoryFlagStore(AuditSealer({"k1": os.urandom(32)}, "k1"))
+    admin = FlagAdmin(idn, registry, store)
+    evaluator = FlagEvaluator(registry, store, lambda: 1_900_000_000)
+    admin.set_global(staff, "ui.new_viewer", True, "Open to every company")
+
+    def now():
+        return [evaluator.is_enabled(EvalContext.from_claims(c, 1_900_000_000), "ui.new_viewer") for c in companies]
+
+    before = now()
+    admin.engage_kill(staff, "flag", "Stop the feature", key="ui.new_viewer")
+    return {"before": before, "after": now()}
+
+
+def _usage(companies) -> dict:
+    from metering import (Allowance, InMemoryMeterAudit, InMemoryMeterStore, MeteringService, Plan,
+                          StaticPlanDirectory)
+
+    meter = ("storefront", "orders", "AE")
+    plan = Plan("sample", {(*meter, None): Allowance(free=100, mode="hard", warn_bp=8000)})
+    service = MeteringService(StaticPlanDirectory({"t-a": plan}), InMemoryMeterStore(), lambda: 1_900_000_000,
+                              InMemoryMeterAudit())
+    service.record(companies[0], *meter, 84, "order-batch-1")
+    more = service.record(companies[0], *meter, 20, "order-batch-2")
+    used = service.usage(companies[0], *meter)
+    return {"used": used.used, "allowance": used.free, "asked": 20, "allowed": more.allowed}
+
+
+def controls() -> dict:
+    with imports():
+        idn, companies, staff = _identity()
+        return {"budget": _budget(), "audit": _audit(), "switch": _switch(idn, companies, staff),
+                "usage": _usage(companies)}
+
+
 # --- the files and their checks --------------------------------------------------------------------------------------
 
-MAKERS = {"documents": documents, "files": files, "connections": connections, "memory": memory}
+MAKERS = {"documents": documents, "files": files, "connections": connections, "memory": memory, "controls": controls}
 
 
 @cache
@@ -329,6 +440,15 @@ def test_masking_keeps_the_name_and_the_password_note_is_in_no_file():
         assert "sara@example.com" not in message["after"] and not re.search(r"\d{4}", message["after"])
     assert [n["outcome"] for n in made("memory")["notes"]] == ["kept", "kept", "setAside", "refused"]
     assert "tulip" not in sample_text()["memory"]
+
+
+def test_each_control_stops_what_it_should():
+    controls_ = made("controls")
+    assert controls_["budget"]["used"] + controls_["budget"]["asked"] > controls_["budget"]["limit"]
+    assert controls_["audit"]["passed"] == 3 and controls_["audit"]["code"] == "AUD-003"
+    assert controls_["switch"] == {"before": [True, True], "after": [False, False]}
+    assert controls_["usage"]["used"] == 84 and controls_["usage"]["allowed"] is False
+    assert not re.search(r"[0-9a-f]{32}", sample_text()["controls"])
 
 
 def test_the_imports_of_an_example_are_taken_out_again():

@@ -1,14 +1,18 @@
 /* The judge demo's example pages (WEB-062). The page, its headings, notes and cards are those of the practice company
    (components/practice/Practice.module.css); here is only what those pages do not have. Foundation tokens only. */
 .choose {
-  max-inline-size: 28rem;
+  max-inline-size: 32rem;
 }
 
-/* The document at the width of its paper, scaled down to fit a narrow screen. Its own styles stay inside the frame. */
+/* The document up to the width of its paper, never narrower than its text stays readable. Its own styles stay inside the frame. */
 .paper {
-  inline-size: 100%;
   max-inline-size: 794px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+
+.paper:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
 }
 
 /* The paper first; what its QR holds stands beside it where there is room, else below it. */
@@ -27,9 +31,10 @@
 
 .sheet {
   display: block;
-  inline-size: 794px;
+  inline-size: 100%;
+  min-inline-size: 720px; /* a narrower screen scrolls the frame */
+  block-size: 960px; /* the height these one-line examples need */
   border: var(--hairline);
-  transform-origin: 0 0; /* its box is dir="ltr" */
 }
 
 .pairs {
@@ -66,4 +71,17 @@
   background: var(--page-band);
   font-weight: var(--text-strong-weight);
   white-space: nowrap;
+}
+
+.page .lines {
+  padding-inline-start: var(--space-2);
+}
+
+/* A marked row's button: the icon carries the colour of its status, the words say it. */
+.ask > svg {
+  color: var(--color-warning);
+}
+
+.stopped > svg {
+  color: var(--color-danger);
 }

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { files, type FileRow, type Files, type Finding, type Status } from '../../samples/samples';
-import { Alert, Badge, Button, Select, Table, type TableColumn } from '../../ui';
+import { Alert, Badge, Button, Icon, Select, Table, type TableColumn } from '../../ui';
 import practice from '../practice/Practice.module.css';
 import styles from './Samples.module.css';
 
@@ -49,8 +49,9 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
         r.findings.length === 0 ? (
           <Badge tone={TONE[r.status]}>{t(r.status)}</Badge>
         ) : (
-          <Button variant="secondary" size="sm" aria-pressed={chosen?.row === r.row} aria-label={t('open', { status: t(r.status), row: r.row })} onClick={() => setOpen(r.row)}>
-            <Badge tone={TONE[r.status]}>{t(r.status)}</Badge>
+          <Button variant="secondary" className={styles[r.status]} aria-pressed={chosen?.row === r.row} aria-label={t('open', { status: t(r.status), row: r.row })} onClick={() => setOpen(r.row)}>
+            <Icon name={r.status === 'stopped' ? 'statusStopped' : 'statusWaiting'} />
+            {t(r.status)}
           </Button>
         ),
     },

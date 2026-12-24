@@ -12,9 +12,10 @@ import DocumentsPage from '../../app/(app)/documents/page';
 import FilesPage from '../../app/(app)/files/page';
 import MemoryPage from '../../app/(app)/memory/page';
 import NotificationsPage from '../../app/(app)/notifications/page';
-import { connections, documents, files, memory, readConnections, readDocuments, readFiles, readMemory } from '../../samples/samples';
+import ControlsPage from '../../app/(staff)/console/controls/page';
+import { connections, controls, documents, files, memory, readConnections, readControls, readDocuments, readFiles, readMemory } from '../../samples/samples';
 import built from '../practice/fixture.json';
-import { Connections, Memory } from './Cases';
+import { Connections, Controls, Memory } from './Cases';
 import { DocumentSamples } from './DocumentSamples';
 import { FileCheck } from './FileCheck';
 
@@ -33,6 +34,7 @@ const PAGES = {
   notifications: ['demoNotifications', NotificationsPage],
   connections: ['demoConnections', ConnectionsPage],
   memory: ['demoMemory', MemoryPage],
+  controls: ['demoControls', ControlsPage],
 } as const;
 
 let root: Root | null = null;
@@ -110,7 +112,7 @@ it('says live, connected, sent or saved only to say that it is not so', () => {
   const sentences = blocks.flat().flatMap((s) => s.split(/(?<=\.)\s+/));
   expect(sentences.filter((s) => /\b(live|connected|sent|saved)\b/i.test(s))).toEqual([
     'This example was not sent to a tax authority.',
-    'Seshna can also read an Odoo system; none is connected here.',
+    'A reader for Odoo is built and tested on made-up data; no Odoo system is connected here.',
     'No WhatsApp, SMS or email account is connected here.',
   ]);
 });
@@ -121,12 +123,13 @@ describe('the example files', () => {
     [readFiles, files],
     [readConnections, connections],
     [readMemory, memory],
+    [readControls, controls],
   ] as const)('are drawn only with their whole shape (%#)', (read, data) => {
     expect(data).not.toBeNull();
     expect(read({})).toBeNull();
     expect(read(Object.fromEntries(Object.keys(data!).map((k) => [k, null])))).toBeNull();
   });
-  it.each([DocumentSamples, FileCheck, Connections, Memory])('that do not have it give a plain sentence (%#)', async (Page) => {
+  it.each([DocumentSamples, FileCheck, Connections, Memory, Controls])('that do not have it give a plain sentence (%#)', async (Page) => {
     await mount(<Page data={null} />);
     expect(text()).toContain('This example could not be shown.');
     expect(host.querySelectorAll('select, iframe, table')).toHaveLength(0);
@@ -138,14 +141,20 @@ describe('tax invoice and receipt', () => {
     await mount(<DocumentSamples />);
     const frame = () => host.querySelector('iframe')!;
     expect(frame().getAttribute('sandbox')).toBe('');
-    expect(frame().getAttribute('srcdoc')).toBe(documents!.saudi.html);
+    // The product's own document, with only a margin above and below it on screen.
+    const shown = (html: string) => expect(frame().getAttribute('srcdoc')!.replace(/<style>@media screen[^<]*<\/style>/, '')).toBe(html);
+    shown(documents!.saudi.html);
+    expect(frame().getAttribute('srcdoc')).toContain('body{padding-block:14mm}');
+    const paper = host.querySelector<HTMLElement>('[role="region"]')!; // scrolls sideways on a phone, by keyboard too
+    expect(paper.tabIndex).toBe(0);
+    expect(paper.getAttribute('aria-label')).toBe(frame().title);
     expect(frame().title).toBe('The document: Tax invoice, Saudi Arabia');
     expect(host.querySelector('dl')!.textContent).toContain(documents!.saudi.qr!.vatNumber);
     choose('uae');
-    expect(frame().getAttribute('srcdoc')).toBe(documents!.uae.html);
+    shown(documents!.uae.html);
     expect(host.querySelector('dl')).toBeNull();
     choose('receipt');
-    expect(frame().getAttribute('srcdoc')).toBe(documents!.receipt.html);
+    shown(documents!.receipt.html);
   });
 });
 
@@ -155,6 +164,8 @@ describe('bring your files', () => {
     expect(text()).toContain('Ready: 3. Needs your answer: 4. Stopped: 3.');
     const why = () => host.querySelector('[role="status"]')!.textContent;
     expect(why()).toContain('This row is in the file twice.');
+    expect(button('Stopped: row 11').children.length).toBe(1); // an icon and the words: no chip inside the button
+    expect(button('Stopped: row 11').querySelector('svg')).not.toBeNull();
     act(() => button('Stopped: row 11').click());
     expect(why()).toContain('The file says 150.00. Quantity times price is 105.00.');
     expect(why()).toContain('It does not go in.');
@@ -235,9 +246,12 @@ describe('the cases', () => {
   it('show a message before and after masking, and what the memory did with each note', async () => {
     await mount(<Memory />);
     expect(text()).toContain('+971 50 123 4567');
+    const note = 'The assistant in this demo keeps no such notes.';
+    expect(text()).not.toContain(note);
     expect([...host.querySelectorAll('[role="status"] bdi')].map((b) => b.textContent)).toEqual(['[pd:phone]', '[pd:email]', '[pd:iban]']);
     choose('document');
     expect(did()).toContain('Set aside.');
+    expect(text()).toContain(note);
     choose('password');
     expect(did()).toContain('Refused: it looks like a password.');
     expect(text()).toContain('The note is not shown here.');
@@ -253,5 +267,16 @@ describe('the cases', () => {
       ),
     );
     expect(select().value).toBe('en');
+  });
+  it('show each control stopping something', async () => {
+    await mount(<Controls />);
+    expect(text()).toContain('100,000');
+    expect(did()).toContain('refused before it ran');
+    choose('audit');
+    expect(text()).toContain('An invoice was approved, changed to: An invoice was deleted');
+    choose('switch');
+    expect(did()).toContain('Company 2: on, then off');
+    choose('usage');
+    expect(did()).toContain('none of them was counted');
   });
 });

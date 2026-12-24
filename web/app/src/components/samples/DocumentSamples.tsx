@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { documents, type Documents } from '../../samples/samples';
 import { Alert, Card, Select } from '../../ui';
@@ -9,24 +9,14 @@ import styles from './Samples.module.css';
 
 const KINDS = ['saudi', 'uae', 'receipt'] as const;
 const QR = ['seller', 'vatNumber', 'time', 'total', 'vat'] as const;
-// The paper in CSS pixels: an A4 sheet's width, and the height these one-line examples need.
-const WIDTH = 794;
-const HEIGHT = 960;
+// The documents give their margins to the printer only; on screen the same 14 mm goes above and below.
+const onScreen = (html: string) => html.replace('</head>', '<style>@media screen{body{padding-block:14mm}}</style></head>');
 
-/** The document in a frame that runs nothing: its styles cannot reach this page, and this page's cannot reach it. */
+/** The document at its own size in a frame that runs nothing: styles cannot cross it. A narrow screen scrolls it sideways. */
 function Sheet({ html, title }: { html: string; title: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const el = box.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / WIDTH || 1)));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
   return (
-    <div ref={box} dir="ltr" className={styles.paper} style={{ blockSize: HEIGHT * scale }}>
-      <iframe sandbox="" srcDoc={html} title={title} className={styles.sheet} style={{ blockSize: HEIGHT, transform: `scale(${scale})` }} />
+    <div dir="ltr" role="region" aria-label={title} tabIndex={0} className={styles.paper}>
+      <iframe sandbox="" srcDoc={onScreen(html)} title={title} className={styles.sheet} />
     </div>
   );
 }

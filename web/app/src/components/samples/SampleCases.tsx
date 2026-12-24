@@ -5,12 +5,11 @@ import { Alert, Badge, Card, Select, type BadgeTone } from '../../ui';
 import practice from '../practice/Practice.module.css';
 import styles from './Samples.module.css';
 
-export type Case = { id: string; name: string; came: ReactNode; tone: BadgeTone; verdict: string; why: ReactNode };
+export type Case = { id: string; name: string; came: ReactNode; tone: BadgeTone; verdict: string; why: ReactNode; note?: string };
 
 type Props = {
   title: string;
   intro: string;
-  note?: string;
   choose: string;
   came: string;
   did: string;
@@ -20,8 +19,8 @@ type Props = {
   first?: string;
 };
 
-/** Choose a case: what came in, what the code did with it and why (WEB-062). */
-export function SampleCases({ title, intro, note, choose, came, did, unreadable, cases, first }: Props) {
+/** Choose a case: what came in, what Seshna did with it and why (WEB-062). */
+export function SampleCases({ title, intro, choose, came, did, unreadable, cases, first }: Props) {
   const [id, setId] = useState<string>(); // until then `first`, which may follow the language
   const chosen = cases?.find((c) => c.id === (id ?? first)) ?? cases?.[0];
   return (
@@ -56,7 +55,7 @@ export function SampleCases({ title, intro, note, choose, came, did, unreadable,
               <div className={styles.text}>{chosen.why}</div>
             </Card>
           </div>
-          {note ? <p className={practice.note}>{note}</p> : null}
+          {chosen.note ? <p className={practice.note}>{chosen.note}</p> : null}
         </>
       ) : (
         <Alert tone="warning" title={unreadable} />

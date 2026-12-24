@@ -27,7 +27,7 @@ const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
 const FIRST = 5; // of what waits in the practice company; the approvals page lists all of it
-const GO = [['/approvals/', 'approvals'], ['/notifications/', 'notifications'], ['/records/customer/', 'records'], ['/ask/', 'ask']] as const;
+const GO = [['/approvals/', 'approvals'], ['/notifications/', 'notifications'], ['/records/customer/', 'records'], ['/ask/', 'ask'], ['/reminders/', 'reminders']] as const;
 
 /** The exact amount: text as given, a number with the decimals its currency has. */
 const exact = ({ amount, currency }: Money) =>

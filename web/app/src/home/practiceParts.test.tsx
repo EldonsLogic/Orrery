@@ -25,14 +25,14 @@ import answers from './practiceParts.fixture.json';
 type Answer = (typeof answers)['after'];
 // The answers differ in which names they carry; the pages read each as one shape.
 const data = answers as unknown as Record<keyof typeof answers, Answer>;
-const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[] }));
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[] }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
   const mine = /^\/(home|reports|departments)\//;
   return {
     ...real,
     demoPageOf: (path: string) =>
-      mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
+      pages.missing.includes(path) ? undefined : mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
   };
 });
 vi.mock('next/navigation', () => ({ usePathname: () => '/home/' }));
@@ -91,6 +91,7 @@ const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], [
 beforeEach(() => {
   pages.group = 'practice';
   pages.extra = [];
+  pages.missing = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal('scrollTo', () => undefined);
@@ -371,10 +372,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
+    pages.missing = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect(links()).toEqual(expect.arrayContaining(['/records/customer/', '/records/sales_invoice/']));
     expect(links()).not.toContain('/reminders/');
-    pages.extra = ['/reminders/'];
+    pages.missing = [];
     await mount(dept('sales'), locale);
     expect(links()).toContain('/reminders/');
     await mount(dept('purchasing'), locale);
@@ -510,7 +512,6 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   );
 
   it('the link to the reminders carries the name of that page', async () => {
-    pages.extra = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
   });

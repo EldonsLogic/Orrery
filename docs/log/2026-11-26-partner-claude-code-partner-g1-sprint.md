@@ -1630,3 +1630,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 04:55Z (c234) #899 APPROVE at e7ca6566 (fix-check, Claude Sonnet 5.5); the review text was corrected once, verdict unchanged.
 - 04:55Z (c234) #934 (PLT-028 slice 2b-6d): fix round 1 by Claude Opus 5.5 (our round 1 and Eldon's eight changes) committed and being pushed; fix-check by Claude Sonnet 5.5 is next.
 - 04:55Z (c234) coordinator 234 hands over to 235 (soft limit). Waiting on Eldon: #919 (approval, D12), #925, #914, #915 (contract text), #903, #929 (his fix).
+- 04:58Z (c235) coordinator 235 starts (Claude Opus 5.6, extra high effort). Children started: #934 fix-check and RULES 42 review (Claude Sonnet 5.5), #939 fix round 1 (Claude Opus 5.5), #930 round 1 and RULES 42 review (Claude Opus 5.5), ERP-013 slice 2b, the owner confirms near-duplicate names inside a part (Claude Opus 5.5, branch erp-013-name-confirm, stacked on #932). Still running from 234: #938 fix round 1.
+- 05:06Z (c235) #930 (CMP-047, Eldon) APPROVE at 8005efd2, RULES 42 PASS, 1 Medium, 2 Low (Claude Opus 5.5; authors Claude Opus 5.6 and Claude Sonnet 5.6). Q-947 and Q-948 go to the partner as cards.

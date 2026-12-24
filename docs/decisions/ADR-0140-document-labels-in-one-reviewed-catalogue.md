@@ -24,6 +24,10 @@ That catalogue also holds legally required wording: the invoice titles ("Tax Inv
 - The Arabic UAE title, TRN and supply-date labels take their words from Article 59 of Cabinet Decision 52 of 2017 (Arabic text, accessed 2026-12-16); the link is in [uae-tax-invoice.md](../compliance/uae-tax-invoice.md).
 - A file the loader refuses stops every print and every other Jinja render on the site until it is fixed (read in Frappe 15.126.0; see the loader's docstring). A wrong word in a well-formed file still loads: the CI test and the review catch it, not the loader.
 
+## Answers after review
+
+2026-12-24, on this record. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Eldon's side: yes (general word); partner: pending. [Q-933](../open-questions.md) is answered: option (a), with one check by a native Arabic reader before the first real invoice.
+
 ## Consequences
 - A wording change needs no code change but renews the pinned hashes it moves, in a reviewed PR.
 - An approval also renews the ERP-016 tests that name an unreviewed key (`test_erp_016_branded_templates.py`).

@@ -356,6 +356,8 @@ describe('each of the three pages', () => {
     const css = readFileSync(`${__dirname}/SlowNote.module.css`, 'utf8');
     const after = Number(/animation: reveal 0s linear (\d+)s forwards/.exec(css)![1]);
     expect(css).toMatch(/\.slow \{[^}]*visibility: hidden;/);
+    expect(css).toMatch(/\.slow \{[^}]*position: fixed;[^}]*inset-block-end: 0;/);
+    expect(css).toMatch(/@keyframes reveal \{\s*to \{\s*visibility: visible;/);
     expect(after * 1000).toBeGreaterThan(WAIT_MS);
     expect(after).toBeLessThanOrEqual(30);
     expect(css).toMatch(/\.slow \[lang='en'\],\s*:global\(html\[lang='en'\]\) \.slow \[lang='ar'\] \{\s*display: none;/);

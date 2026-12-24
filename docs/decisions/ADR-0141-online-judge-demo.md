@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before the partner's agreement, both reviews and that decision.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day). The partner said yes to item 7 on 2026-12-24 ([answer on #943](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8028701929)): all screens and the practice company are shown, marked as made up. That card did not name the part of item 6, which still needs the partner's yes, nor the limits of item 8, for which the partner has asked for no change. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before the partner's agreement, both reviews and that decision.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until

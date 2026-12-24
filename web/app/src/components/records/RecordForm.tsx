@@ -23,6 +23,8 @@ export type RecordFormProps = {
   save?: Save;
   /** Said under the title, in place of the read-only line. */
   note?: ReactNode;
+  /** Said after the note or the read-only line. */
+  also?: ReactNode;
   /** A new record takes one line: an item and a quantity, under the name this record's lines have for it. */
   line?: { quantity?: string };
 };
@@ -104,7 +106,7 @@ function Totals({ totals, label }: { totals: ReadonlyArray<TotalLine>; label: st
   );
 }
 
-export function RecordForm({ data, entityId, caller, recordId, scope, save = submitAction, note, line }: RecordFormProps) {
+export function RecordForm({ data, entityId, caller, recordId, scope, save = submitAction, note, also, line }: RecordFormProps) {
   const td = useTranslations('records.demo');
   const t = useTranslations('records.form');
   const ta = useTranslations('records.actions');
@@ -126,7 +128,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
   const plural = pick(entity.pluralLabels, locale, entityId);
   const { fields, totals } = splitTotals(data, model);
   const lines = buildLines(data, entityId, caller, locale, recordId);
-  const activity = recordId ? buildActivity(data, entityId, caller, locale, recordId) : null;
+  const activity = recordId ? buildActivity(data, entityId, caller, locale, recordId) : [];
   const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
   const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions); // an event with a date and no time
 
@@ -212,6 +214,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
 
       {note ?? null}
       {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
+      {also}
       {result ? (
         <Alert ref={answer} tabIndex={-1} tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
           {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? (e.fieldId === 'demo_item' ? td('item') : e.fieldId)}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
@@ -255,25 +258,21 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
             <Card as="section" aria-label={t('totals')} className={styles.section}><Totals totals={totals} label={t('totals')} /></Card>
           ) : null}
         </div>
-        {activity ? (
+        {activity.length ? (
           <aside className={styles.detailSide} aria-labelledby="record-activity">
             <Card className={styles.section}>
               <h2 id="record-activity" className={styles.sectionTitle}><Icon name="history" />{t('activity')}</h2>
-              {activity.length ? (
-                <ol className={styles.timeline}>
-                  {activity.map((a) => (
-                    <li key={a.key} className={styles.event}>
-                      <span className={styles.eventText}>
-                        {t(`event.${a.event}`, { name: a.by })}
-                        {a.stateLabel ? <> <StatusBadge label={a.stateLabel} tone={a.tone} /></> : null}
-                      </span>
-                      <time dateTime={a.at} className={styles.eventTime}>{(a.at.length === 10 ? day : when).format(new Date(a.at))}</time>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className={styles.caption}>{t('activityEmpty')}</p>
-              )}
+              <ol className={styles.timeline}>
+                {activity.map((a) => (
+                  <li key={a.key} className={styles.event}>
+                    <span className={styles.eventText}>
+                      {t(`event.${a.event}`, { name: a.by })}
+                      {a.stateLabel ? <> <StatusBadge label={a.stateLabel} tone={a.tone} /></> : null}
+                    </span>
+                    <time dateTime={a.at} className={styles.eventTime}>{(a.at.length === 10 ? day : when).format(new Date(a.at))}</time>
+                  </li>
+                ))}
+              </ol>
             </Card>
           </aside>
         ) : null}

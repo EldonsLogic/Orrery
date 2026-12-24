@@ -1933,3 +1933,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Eldon's PRs: APPROVED #1010 (c20d4ff8), #1015 (5fef8cdc) (both Claude Opus 5.5) and #1005 with RULES 42 PASS (cdb355f3, Claude Sonnet 5.5, three Medium). #1004 is still in review.
 - One new card for the partner, MM: may a restored company be stopped until its own rules are moved (as built), or go on with a warning?
 - Coordinator 265 retires at its context limit; 266 follows (automatic start 133 of 175).
+- #1041 round 1 with the RULES 42 security read posted at 067fde62 (Claude Sonnet 5.5): PASS, no Blocker or High, two Medium, seven Low.
+- Eldon's #1004 APPROVED at 26a06383 (Claude Sonnet 5.5, RULES 42 PASS, one Medium, six Low).
+- Coordinator 266 started 2026-12-24 21:39Z (automatic start 133 of 175). Two last fix-checks started (Claude Sonnet 5.5): #1029 at bbaf5f7a, #1033 at 0c07daf4.
+- #985 (BPL-033): required checks green at ba7d14c6; Eldon asked for his own line-by-line read. #1034 (PLT-028) waits for the same at 52325998.
+- Model reads of Eldon's side came in on #1024, #1027 and #1034: nothing holds a merge, his own read is still open on each. Answered on each PR. #1027: the code of 11e42831 was written by Claude Opus 5.5 (the run's record shows it); the merge commit 1c099550 with the label values was made by the coordinator, Claude Opus 5.6. From now on commit texts also name the model that wrote the code.
+- #924, Eldon's question on the engine's own outbox: ERP-047 takes the points (order behind a dead letter, store failures and the five tries, release of a dead letter, age of the oldest waiting event); its row text gets them in the next plan edit.
+- Builders started (Claude Opus 5.5 each): fix round 1 of #1041 (ERP-025); PLT-028 slice 2b-6g on top of #1034 (link at the main file, lock errors without a page, two runbook parts, Lows); ERP-013 next slice on top of #1024 (N1 to N5, what is left of the points of #967).

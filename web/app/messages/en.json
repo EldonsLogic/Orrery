@@ -629,7 +629,7 @@
       "noneOther": "The sample month has no records of this kind. In your plan, these people can add them: {who}.",
       "noneNobody": "The sample month has no records of this kind.",
       "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
-      "visitTotals": "Tax and totals stay empty on a document you add, because the system works them out.",
+      "visitTotals": "Line amounts, tax and totals stay empty on a document you add, because the system works them out.",
       "imported": "{count, plural, one {# record added} other {# records added}}",
       "held": {
         "title": "Waiting for a person",

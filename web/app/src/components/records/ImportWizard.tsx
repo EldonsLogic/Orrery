@@ -53,16 +53,25 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
   useEffect(() => {
     if (result) answer.current?.focus();
   }, [result]);
+  // "Go back" from the last step takes away what had the focus: it goes to the button that leads on again.
+  const onward = useRef<HTMLButtonElement>(null);
+  const cameBack = useRef(false);
+  useEffect(() => {
+    if (step === 'preview' && cameBack.current) onward.current?.focus();
+    cameBack.current = false;
+  }, [step]);
+  const backToPreview = () => { cameBack.current = true; setResult(null); setStep('preview'); };
   const entity = data.entities.find((e) => e.id === entityId);
   const back = entity ? (
     <a className={styles.back} href={recordHref(entityId)}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a>
   ) : null;
   if (!plan) return <p role="alert">{t('noAccess')}</p>; // deny by default: no create tool for this caller
+  const heading = t('title', { entity: entity ? pick(entity.pluralLabels, locale, entityId) : plan.title });
   if (!canRunImport(plan)) {
     return (
       <div className={`${styles.screen} ${styles.narrow}`}>
         {back}
-        <header className={styles.pageHead}><h1 className={styles.title}>{t('title', { entity: plan.title })}</h1></header>
+        <header className={styles.pageHead}><h1 className={styles.title}>{heading}</h1></header>
         <Alert tone="warning">{plan.blockedRequired.length ? t('blocked', { fields: plan.blockedRequired.join(', ') }) : t('needsApproval')}</Alert>
       </div>
     );
@@ -147,7 +156,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
       {back}
       <header className={styles.pageHead}>
         <div className={styles.headText}>
-          <h1 className={styles.title}>{t('title', { entity: plan.title })}</h1>
+          <h1 className={styles.title}>{heading}</h1>
           <p className={styles.caption}>{t('stepOf', { n: at + 1, total: STEPS.length })}</p>
         </div>
       </header>
@@ -223,7 +232,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
             <Button variant="secondary" onClick={() => setStep('map')}>{t('back')}</Button>
             <span className={styles.stepActionsEnd}>
               {preview.invalidCount ? <Button variant="secondary" onClick={report}><Icon name="download" />{t('report.download')}</Button> : null}
-              <Button disabled={preview.validCount === 0} onClick={() => setStep('confirm')}>{t('next')}</Button>
+              <Button ref={onward} disabled={preview.validCount === 0} onClick={() => setStep('confirm')}>{t('next')}</Button>
             </span>
           </div>
         </Card>
@@ -236,7 +245,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
             {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{badLine ? `${t('preview.line')} ${badLine}. ` : null}{labelOf(e.fieldId)}: {te(e.code)}</p>) : tf(`result.${result.status}`)}
           </Alert>
           <div className={styles.stepActions}>
-            {result.status === 'saved_demo' || result.status === 'waiting_for_gateway' ? null : <Button variant="secondary" onClick={() => { setResult(null); setStep('preview'); }}>{t('back')}</Button>}
+            {result.status === 'saved_demo' || result.status === 'waiting_for_gateway' ? null : <Button variant="secondary" onClick={backToPreview}>{t('back')}</Button>}
             <a className={styles.textLink} href={recordHref(entityId)}>{entity ? pick(entity.pluralLabels, locale, entityId) : t('back')}</a>
           </div>
         </Card>
@@ -248,7 +257,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
             ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
           ]}
           sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
-          busy={busy} onConfirm={() => void confirm()} onCancel={() => setStep('preview')} />
+          busy={busy} onConfirm={() => void confirm()} onCancel={backToPreview} />
       ) : null}
     </div>
   );

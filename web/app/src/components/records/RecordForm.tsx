@@ -54,8 +54,8 @@ function Lines({ lines, totals, emptyText, totalsLabel }: { lines: LinesModel; t
     render: (r) => <CellView cell={r.cells.find((x) => x.columnId === c.id)} />,
   }));
   return (
-    <Card as="section" className={styles.section}>
-      <h2 className={styles.sectionTitle}>{lines.title}</h2>
+    <Card as="section" aria-labelledby={`lines-${lines.id}`} className={styles.section}>
+      <h2 id={`lines-${lines.id}`} className={styles.sectionTitle}>{lines.title}</h2>
       <Table className={styles.linesTable} caption={lines.title} captionHidden columns={columns} rows={lines.rows as Row[]} rowKey={(r) => r.key}
         empty={<p className={styles.emptyLine}>{emptyText}</p>} />
       {lines.rows.length ? <LineCards lines={{ ...lines, columns: told }} /> : null}
@@ -214,7 +214,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
       {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
       {result ? (
         <Alert ref={answer} tabIndex={-1} tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
-          {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? e.fieldId}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
+          {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? (e.fieldId === 'demo_item' ? td('item') : e.fieldId)}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
           {created && result.status === 'saved_demo' ? (
             <> <a className={styles.cellLink} href={recordHref(entityId, result.recordId)}>{td('open', { id: result.recordId })}</a></>
           ) : null}

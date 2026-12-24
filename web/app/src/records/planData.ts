@@ -1,6 +1,6 @@
 // WEB-062: the records of the judge's own practice company: `GET /v1/demo/records` (services/studio/practice/records.py), same
 // origin, proved by the session cookie. Checked before it is drawn. What the visitor adds or changes is laid over it from this
-// tab's sessionStorage; it is never sent. Amounts stay text; the only sum made here is a line's quantity times its price.
+// tab's sessionStorage; it is never sent. Amounts stay text and none is worked out here.
 import { readCompany, type Refusal, type Text } from '../demo/company';
 import { executable } from './actions';
 import { checkCell, type StoreRules } from './importModel';
@@ -21,8 +21,17 @@ const each = (v: unknown, ok: (x: Record<string, unknown>) => boolean): boolean 
 const text = (v: unknown): v is Text => is(v) && typeof v.en === 'string' && typeof v.ar === 'string';
 const named = (x: Record<string, unknown>) => typeof x.id === 'string' && text(x.labels);
 
+// Larger than a month of this practice company can hold: an id of 64, a text of 600, 18 digits of an amount, a list of 5,000.
+const sized = (v: unknown, key = ''): boolean => {
+  if (typeof v === 'string') return v.length <= (key === 'id' ? 64 : 600);
+  if (Array.isArray(v)) return v.length <= 5000 && v.every((x) => sized(x));
+  if (!is(v)) return true;
+  if (typeof v.currency === 'string' && typeof v.value === 'string' && !/^-?\d{1,18}(\.\d{1,6})?$/.test(v.value)) return false;
+  return Object.entries(v).every(([k, x]) => sized(x, k));
+};
+
 const sound = (b: unknown): boolean =>
-  is(b) && b.standIn === true && b.realSystemBuilt === false && typeof b.planDigest === 'string' && /^[A-Z]{3}$/.test(String(b.currency)) &&
+  sized(b) && is(b) && b.standIn === true && b.realSystemBuilt === false && typeof b.planDigest === 'string' && /^[A-Z]{3}$/.test(String(b.currency)) &&
   Array.isArray(b.period) && b.period.length === 2 && b.period.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d))) &&
   each(b.entities, (e) => named(e) && typeof e.kind === 'string' && each(e.fields, (f) => named(f) && typeof f.type === 'string')) &&
   each(b.workflows, (w) => typeof w.id === 'string' && typeof w.entity === 'string' && each(w.states, named)) && each(b.roles, named) &&
@@ -94,7 +103,7 @@ export function listColumns(data: RecordsData, type: string, columns: ListModel[
   return at ? [...rest.slice(0, at), ...main, ...rest.slice(at)] : kept;
 }
 
-type Line = { table: string; item: FieldDef; quantity?: FieldDef; price?: FieldDef; amount?: FieldDef };
+type Line = { table: string; item: FieldDef; quantity?: FieldDef; price?: FieldDef };
 /** The parts of a type's line table, when a line names an item: the form then takes one item and a quantity. */
 export function lineOf(data: Pick<RecordsData, 'entities'>, type: string): Line | undefined {
   const table = data.entities.find((e) => e.id === type)?.relations?.find((r) => r.kind === 'child_table');
@@ -103,7 +112,7 @@ export function lineOf(data: Pick<RecordsData, 'entities'>, type: string): Line 
   const typed = (f: FieldDef) => f.computed === undefined && !f.readOnly;
   return table && item && {
     table: table.id, item, quantity: fields.find((f) => f.type === 'decimal' && typed(f)),
-    price: fields.find((f) => f.type === 'money' && typed(f)), amount: fields.find((f) => f.type === 'money' && !typed(f)),
+    price: fields.find((f) => f.type === 'money' && typed(f)),
   };
 }
 
@@ -113,13 +122,7 @@ const full = (value: string, currency: string): Money => {
   const [whole = '0', part = ''] = value.split('.');
   return { value: digits ? `${whole}.${part.padEnd(digits, '0')}` : value, currency };
 };
-const times = (price: Money, quantity: string): Money => {
-  const part = price.value.split('.')[1] ?? '';
-  const units = String(BigInt(price.value.replace('.', '')) * BigInt(quantity)).padStart(part.length + 1, '0');
-  return { ...price, value: part ? `${units.slice(0, -part.length)}.${units.slice(-part.length)}` : units };
-};
-
-/** The next number after `last` that no record has: an edited record stands at the end of the list, whatever its number is. */
+/** The next number after `last` that no record has: the last record of a list need not have the highest number. */
 const nextId = (type: string, last: string | undefined, used: ReadonlySet<string>): string => {
   const [, prefix, from] = /^(.*?)(\d+)$/.exec(last ?? '') ?? ['', `${type.split('_').map((w) => w[0]).join('').toUpperCase()}-`, '0000'];
   let digits = from!;
@@ -176,11 +179,11 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
       const item = view.rows.item?.find((r) => r.id === typed.demo_item);
       const quantity = typed.demo_qty ?? '';
       const price = item?.[line.price?.id === 'unit_cost' ? 'cost_price' : 'selling_price'] as Money | undefined;
-      if (!item || !/^[1-9]\d{0,3}$/.test(quantity) ) return refused;
-      row[line.table] = [{
-        [line.item.id]: item.id, ...(line.quantity && { [line.quantity.id]: quantity }), ...(line.price && price && { [line.price.id]: price }), // an item may have no price yet
-        ...(line.amount && price && { [line.amount.id]: times(price, quantity) }),
-      }];
+      if (!item || !/^[1-9]\d{0,3}$/.test(quantity)) return refused;
+      // The price can come from this tab's storage, which is not trusted.
+      if (price && !/^\d+(\.\d+)?$/.test(price.value)) return { visit, result: { status: 'invalid', errors: [{ fieldId: 'demo_item', code: 'notNumber' }] } };
+      // The line's amount stays empty, like the document's totals: the system works them out.
+      row[line.table] = [{ [line.item.id]: item.id, ...(line.quantity && { [line.quantity.id]: quantity }), ...(line.price && price && { [line.price.id]: price }) }]; // an item may have no price yet
     }
     const first = view.workflows.find((w) => w.id === entity.workflow && w.entity === type)?.states.find((s) => s.kind === 'initial');
     if (!recordId && first) row.state = first.id;
@@ -188,7 +191,8 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
     made.push(row as RecordRow);
     rules.keep(row);
   }
-  const next = { ...visit, [type]: [...(visit[type] ?? []).filter((r) => !made.some((m) => m.id === r.id)), ...made] };
+  const kept = visit[type] ?? []; // an edited record keeps its place among them
+  const next = { ...visit, [type]: [...kept.map((r) => made.find((m) => m.id === r.id) ?? r), ...made.filter((m) => !kept.some((r) => r.id === m.id))] };
   try {
     sessionStorage.setItem(KEY, JSON.stringify({ planDigest: plan.planDigest, rows: next }));
   } catch {

@@ -270,7 +270,9 @@ def gaps_section(gap: dict) -> dict:
         rows = []
         for r in reqs:
             if r["status"] != "covered" and len(rows) < MAX_ITEMS * 2:
-                kind = r["kind"]
+                # A kind of business without a list of its needs (WEB-062): the row says that a person has to look at them.
+                open_needs = any(_d(x).get("code") == "needs_not_listed" for x in _list(r.get("reasons")))
+                kind = "business" if open_needs else r["kind"]
                 # DSC-032: a ref longer than GAP_REF_CAP is marked `cut`, so two long refs that share their first
                 # GAP_REF_CAP characters are never shown as the same item without a marker.
                 ref, ref_cut = clean_cut(r.get("ref"), GAP_REF_CAP)

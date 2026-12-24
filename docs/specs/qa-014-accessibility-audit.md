@@ -3,13 +3,13 @@
 Status: draft
 Owner: eldon
 Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
-Result: 13 findings (0 critical, 3 high, 6 medium, 4 low). 13 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
+Result: 20 findings (0 critical, 3 high, 10 medium, 7 low). 20 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
 | A-01 | 1.4.3 | `components/chat/Chat.module.css:11-45` | High | Eleven CSS variables used here do not exist in the generated tokens (`--color-primary-label`, `--color-text-muted`, `--color-border`, `--color-border-control`, `--color-surface-raised`, `--color-disabled-*`, `--border-width`). The user bubble fell back to dark text on the primary blue (about 2.4:1), borders vanished, textarea border missing. The token lint does not catch undefined variables. | Fixed: mapped to existing tokens (`--color-background` on primary, `color-mix` of `--color-text`). Fixed: `web/scripts/check-css-vars.mjs` (in `pnpm lint`) fails on any `var(--x)` not defined in the tokens, a global stylesheet, a TSX inline style key or the same file; an explicit fallback is allowed. |
 | A-02 | 3.3.1, 4.1.3 | `ui/Field.tsx:~46`, `ui/Checkbox.tsx:~35` | High | Field error text was linked by `aria-describedby` but never announced when it appeared. | Fixed: `role="alert"` on the error node. |
-| A-03 | 2.1.2, 2.4.3, 4.1.2 | `components/records/ConfirmWrite.tsx:49` | High | `role="dialog" aria-modal` with no focus move, no Escape, no focus containment, focus not restored. | Fixed: focus first button on open, Escape cancels (not while busy), Tab wraps, focus restored on close. Background content is still not `inert` (see A-09). |
+| A-03 | 2.1.2, 2.4.3, 4.1.2 | `components/records/ConfirmWrite.tsx:49` | High | `role="dialog" aria-modal` with no focus move, no Escape, no focus containment, focus not restored. | Fixed: focus moves into the dialog on open (its title since A-16), Escape cancels (not while busy), Tab wraps, focus restored on close. Background content is still not `inert` (see A-09). |
 | A-04 | 1.4.3 | `ui/control.module.css` (placeholder) | Medium | Placeholder at 55% text colour is about 4.0:1 on the surface, below 4.5. | Fixed: 70%. |
 | A-05 | 4.1.3 | `components/chat/Messages.tsx:15` | Medium | Live log re-announces on every streamed token (`aria-relevant="additions text"`). | Fixed: `aria-busy` while any message streams, so the final text is read once. Verify with VoiceOver/NVDA. |
 | A-06 | 2.4.2 | `app/layout.tsx:11` | Medium | One static `<title>` for every route (login, chat, records, console). | Fixed: `components/RouteTitle.tsx` sets the title per route from `pwa.pageTitle.*` (en, ar) plus the product name. Static export keeps the default title in the HTML until hydration. |
@@ -45,6 +45,39 @@ The same file also mounts these screens in the browser DOM, in Arabic and Englis
 | Reports | table report, dashboard, no visible reports, refused run |
 | Console (inside the staff shell) | denied session; tenants (list, no matches, view audit pending and failed, entry refused, entered with grant banner, banner low and critical); grants (list, empty, without the request right, form errors, pending cap, request not sent, view audit pending and failed); audit (list, empty, view audit pending and failed) |
 
-The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are not in this run.
+The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are covered by the screens added on 2026-12-24 (below).
 
-Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
+Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and the screens added on 2026-12-24, and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
+
+### Screens added on 2026-12-24
+`web/app/src/ui/axe.screens.tsx` adds these to the run, in Arabic and English. They also hold axe `heading-order` and `empty-heading`, at most one `h1`, no unexplained "incomplete" result, and keyboard focus where the table says.
+
+| Area | Screens |
+|---|---|
+| CRM | pipeline, leads, lead (with and without activity), opportunity, not found, empty pipeline and leads, denied |
+| Inbox | list, no match, empty, thread, blocked thread, not found, denied |
+| Projects | board, timeline, calendar, empty, denied |
+| Manufacturing | work orders, work order (with and without lines), BOMs, BOM, not found, empty lists, denied |
+| Marketing | campaigns, campaign (with and without messages), segments, consent, not found, three empty states, denied |
+| Email builder | library (and empty), builder, one block of each type selected, send step, send requested, not found, denied |
+| Payroll | runs (and empty), run, approval step, send back step, payslip (both document languages), exports, Qatar WPS, Egypt forms, not found, denied |
+| Settings | branding (loaded, colour refused, load failed, denied), document templates (loaded, buyer check failed, load failed, denied) |
+| Onboarding | every step, focus after the last Next and after Back to the first step |
+| Component requests (staff) | list, three request details, empty, failed, denied, view audit pending and failed, confirm prompt and cancel (focus) |
+| Pack publishing (staff) | list, each draft, confirm step, confirm and cancel (focus), empty, failed |
+
+| ID | WCAG | Where | Severity | Finding | Status / fix |
+|---|---|---|---|---|---|
+| A-14 | 2.5.3 | `payroll/PayrollViews.tsx` payslip link | Medium | Visible text "View"; accessible name "Open the payslip of {name}" did not contain it, so voice control could not target the link by what is on screen. | Fixed: `payroll.payslip.open` starts with the visible word in both languages. |
+| A-15 | 1.3.1, 2.4.6 | `factory/RequestDetail.tsx` | Medium | A second `h1` on the component requests page for the open request (found by the added one-`h1` check). | Fixed: the record is `h2`, its sections `h3` and `h4`; `Factory.module.css` gives the record title the same style it had. |
+| A-16 | 2.4.3 | `factory/ReviewActions.tsx`, `packpublish/PackDetail.tsx`, `records/ConfirmWrite.tsx`, `payroll/PayrollViews.tsx` | Medium | Asking for a decision turned the used button off and left focus behind the confirm prompt; Cancel removed the focused button, so focus fell to `<body>`. | Fixed: focus goes to the confirm prompt, a dialog named by its title, so a held Enter key cannot confirm; Tab reaches the confirm button, then Cancel. After Cancel or a refusal it returns to the button used; after an accepted decision, or if that button is off or gone, it goes to the heading. If the person has moved focus meanwhile, it stays where they put it. In the record confirm dialog (record writes and import) focus goes to its title, and in the payroll approval step to the question; Cancel on the payroll step leaves focus on the Send back button. |
+| A-17 | 2.4.3 | `onboarding/OnboardingFlow.tsx` | Low | Next on the step before last and Back to the first step removed the focused control, so focus fell to `<body>`. | Fixed: focus moves to the step title. |
+| A-18 | 2.5.3 | `chat/Messages.tsx` source link | Medium | Visible text "Sales order SO-00001"; accessible name "Open SO-00001" did not contain it. | Fixed: the link is named by its visible text. |
+| A-19 | 2.5.3 | `shell/UserMenu.tsx` | Low | The button shows the initials; its accessible name did not contain them. | Fixed: the name contains the initials. |
+| A-20 | 2.4.3 | `factory/FactoryScreen.tsx`, `packpublish/PackPublishScreen.tsx` | Low | On a phone, opening an item hid the list and Back removed itself, so focus fell to `<body>` both ways. | Fixed: focus goes to Back, and from Back to the row, or to the page title if the row has left the list. |
+
+Not shown by this run:
+- Open: after Cancel or Escape on the import confirm step, focus falls to `<body>` (the button that opened it is gone), as before the held-Enter change.
+- axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for every named link and button on the added screens.
+- The same comparison is not applied to the earlier screens. All seven shell cases fail it, on the workspace switcher (`shell/WorkspaceSwitcher.tsx`), where the decorative letter is glued to the workspace name. The visible name is in the accessible name, so this is not treated as a fault; axe in a real browser still lists it. The plain text comparison also trips on the notification button, whose hidden text it cannot tell from visible text.
+- Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.

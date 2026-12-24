@@ -30,9 +30,16 @@ describe('draft fetch', () => {
   it('sends the bearer token and no cookies, and passes the draft on', async () => {
     const f = reply(200, { status: 'draft', blueprint: shaped });
     vi.stubGlobal('fetch', f);
-    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: shaped });
+    await expect(fetchDraft(live)).resolves.toEqual({ status: 'draft', blueprint: shaped, origins: null, notCovered: 'bad' });
     expect(f.mock.calls[0]?.[0]).toBe(`${live.url}/v1/discovery/draft`);
     expect(f.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { authorization: `Bearer ${live.token}` } });
+  });
+  it('shows the plan the owner approved as approved, and believes no other state', async () => {
+    const meta = { buildState: 'draft' };
+    vi.stubGlobal('fetch', reply(200, { status: 'draft', blueprint: { ...shaped, meta }, buildState: 'owner_approved' }));
+    await expect(fetchDraft(live)).resolves.toMatchObject({ blueprint: { meta: { buildState: 'owner_approved' } } });
+    vi.stubGlobal('fetch', reply(200, { status: 'draft', blueprint: { ...shaped, meta }, buildState: 'live' }));
+    await expect(fetchDraft(live)).resolves.toMatchObject({ blueprint: { meta: { buildState: 'draft' } } });
   });
   it.each([401, 403, 500])('shows an error on %i and never a fixture', async (code) => {
     vi.stubGlobal('fetch', reply(code, { status: 'draft', blueprint: {} }));

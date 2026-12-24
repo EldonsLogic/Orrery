@@ -25,6 +25,23 @@
           "defaultIfUnknown": {"value": null, "note": {"ar": "لا يوجد افتراضي؛ يجب أن يجيب المالك.", "en": "No default; the owner must answer."}}
         },
         {
+          "id": "q_sector",
+          "text": {"ar": "ما نوع نشاط شركتكم؟", "en": "What kind of business do you run?"},
+          "type": "choice",
+          "required": false,
+          "fillsBy": "interview",
+          "options": [
+            {"value": "trading_distribution", "labels": {"ar": "تجارة: جملة أو استيراد أو توزيع", "en": "Trading: wholesale, import or distribution"}},
+            {"value": "retail", "labels": {"ar": "محل أو متجر", "en": "Shop"}},
+            {"value": "restaurant", "labels": {"ar": "مطعم أو مقهى", "en": "Restaurant or café"}},
+            {"value": "services", "labels": {"ar": "خدمات أو وكالة", "en": "Services or agency"}},
+            {"value": "manufacturing", "labels": {"ar": "مصنع", "en": "Factory"}},
+            {"value": "other", "labels": {"ar": "نشاط آخر، بكلماتكم", "en": "Something else, in your own words"}}
+          ],
+          "pointers": ["/company/industry"],
+          "defaultIfUnknown": {"value": null, "note": {"ar": "لا يوجد افتراضي؛ يُسأل مرة أخرى ثم يُترك مفتوحًا، وتبقى الخطة خطة شركة تجارية.", "en": "No default; asked again, then left open, and the plan stays the one for a trading company."}}
+        },
+        {
           "id": "q_country",
           "text": {"ar": "في أي دولة تعملون؟", "en": "Which country do you operate in?"},
           "type": "choice",

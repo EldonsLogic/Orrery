@@ -19,7 +19,7 @@ import test_plt_028_audit_spool_checks as checks  # noqa: E402
 import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b6b as slice2b6b  # noqa: E402
 
-from gateway.spool import EpochFenced, SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
+from gateway.spool import EpochFenced, SpoolCorrupt, SpoolError, SpoolFile, SpoolNotServing  # noqa: E402
 from gateway.spool import reads, stops  # noqa: E402
 from gateway.spool.reads import ReadCalls  # noqa: E402
 from gateway.spool.spool import _under_one_page  # noqa: E402
@@ -194,10 +194,9 @@ class TruncateTests(Case):
         self.clear()
         s = self.start()
         os.rename(self.db, self.db + ".away")
-        with self.assertRaises(SpoolError):
+        with self.assertRaises(SpoolCorrupt):  # slice 2b-6d, Q-927 (5): the truncation is a write, and stops at once
             s.truncate_wal()
-        self.assertEqual((len(self.slept), s.state, s.pages[-1]),
-                         (10, "serving", ("wal_not_truncated", "tenant: the database file is gone")))
+        self.assertEqual((len(self.slept), s.state, s.pages[-1]), (0, "corrupt", ("corrupt", "main_file_gone")))
 
     def test_a_copy_in_place_of_the_file_is_not_truncated(self) -> None:
         """Its owner row is the same, but the writer keeps the file it opened: a row that is only in the log would never
@@ -218,7 +217,7 @@ class TruncateTests(Case):
         is cut. The log stays as it is."""
         for change, error, attempts in ((lambda s: s.fail_closed("test"), SpoolNotServing, 0),
                                         (lambda s: s._set_state("key_missing", "test"), SpoolNotServing, 0),
-                                        (lambda s: os.truncate(self.db, 1), SpoolError, 10),
+                                        (lambda s: os.truncate(self.db, 1), SpoolCorrupt, 0),  # 2b-6d
                                         (lambda s: self.put_copy_in_place(), EpochFenced, 0)):
             self.clear()
             self.slept.clear()
@@ -231,6 +230,8 @@ class TruncateTests(Case):
             self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
             if error is EpochFenced:
                 self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+            if error is SpoolCorrupt:
+                self.assertEqual((s.state, s.reason), ("corrupt", "main_file_cut"))
             s.close()
 
     def test_not_while_the_file_closes(self) -> None:
@@ -337,9 +338,10 @@ class LateRowsTests(Case):
 
 class FileGoneTests(Case):
     def test_no_rows_come_out_of_a_file_that_is_gone_or_empty(self) -> None:
-        """Round 2 of #892. The call fails, and the writer, which keeps the file it opened, goes on without a marker.
-        The WAL may hold the only copy of a record: SQLite deletes it when it opens a main file of 0 or 1 byte, also
-        read-only. One byte under a page is refused too."""
+        """Round 2 of #892. The call fails, and the writer, which keeps the file it opened, goes on without a marker
+        after a read; the truncation is a write and stops it (Eldon's item 29 on #934). The WAL may hold the only copy
+        of a record: SQLite deletes it when it opens a main file of 0 or 1 byte, also read-only. One byte under a page
+        is refused too."""
         def move() -> None:
             os.rename(self.db, self.db + ".away")
 
@@ -359,10 +361,20 @@ class FileGoneTests(Case):
                     replace()
                     with self.assertRaises(SpoolError) as caught:
                         call(s)
-                    self.assertNotIsInstance(caught.exception, SpoolNotServing)
                     self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
-                    self.assertEqual((s.state, list(Path(self.dir).glob("*.failed"))), ("serving", []))
-                    self.assertEqual([p[0] for p in s.pages].count("main_file_lost"), 1)  # also after 11 attempts
+                    self.assertEqual(list(Path(self.dir).glob("*.failed")), [])
+                    if name == "truncate_wal":  # slice 2b-6d, Q-927 (5): a write, so the writer stops at once
+                        state, reason = {"gone": ("corrupt", "main_file_gone"),  # an empty file is a new inode
+                                         "empty": ("fenced", "main_file_replaced")}.get(how,
+                                                                                         ("corrupt", "main_file_cut"))
+                        self.assertIsInstance(caught.exception, SpoolNotServing)
+                        self.assertEqual((s.state, s.reason, Path(self.db + ".corrupt").exists()),
+                                         (state, reason, state == "corrupt"))
+                        self.assertNotIn("main_file_lost", [p[0] for p in s.pages])
+                    else:
+                        self.assertNotIsInstance(caught.exception, SpoolNotServing)
+                        self.assertEqual(s.state, "serving")
+                        self.assertEqual([p[0] for p in s.pages].count("main_file_lost"), 1)
                     s.close()
 
     def test_it_pages_once_until_the_file_is_back(self) -> None:
@@ -481,20 +493,22 @@ class CloseTests(Case):
                 self.put_copy_in_place() if how == "replaced" else os.rename(self.db, self.db + ".away")
                 pages = len(s.pages)
                 s.close()
-                self.assertEqual(s.pages[pages:], [("main_file_lost", f"tenant: {how}; the -wal is left as it is")])
+                stop = ("fenced", "main_file_replaced") if how == "replaced" else ("corrupt", "main_file_gone")  # 2b-6d
+                lost = ("main_file_lost", f"tenant: {how}; the -wal is left as it is")
+                self.assertEqual(s.pages[pages:], [stop, lost])
                 self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
                 s = self.start()
                 if how == "replaced":
                     self.assertEqual((s.state, self.rows("SELECT seq, body FROM records")), ("serving", records))
-                else:
-                    self.assertEqual((s.state, s.reason), ("corrupt", "journal_without_database"))
+                else:  # slice 2b-6d: the `.corrupt` marker, before the `-wal` without its file is seen
+                    self.assertEqual((s.state, s.reason), ("corrupt", "corrupt_marker_present"))
                 s.close()
 
     def test_a_file_that_goes_during_the_checkpoint_is_paged(self) -> None:
         """It cannot be saved, but it is not silent."""
         s = self.start()
         self.fill_file(s, 1)
-        real, answers = SpoolFile._main_file_at_close, []
+        real, answers = SpoolFile._main_file_now, []
 
         def check(self_):
             answers.append(real(self_))
@@ -502,7 +516,7 @@ class CloseTests(Case):
                 return "gone"
             return answers[-1]
 
-        with mock.patch.object(SpoolFile, "_main_file_at_close", check):
+        with mock.patch.object(SpoolFile, "_main_file_now", check):
             s.close()
         self.assertEqual(s.pages[-1], ("main_file_lost", "tenant: gone during the checkpoint, so the -wal may be in a "
                                                          "file without a name"))

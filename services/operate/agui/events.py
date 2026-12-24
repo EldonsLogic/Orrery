@@ -29,8 +29,12 @@ _ID = re.compile(r"^[A-Za-z0-9_\-:.]{1,128}$")
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,47}(\.[a-z][a-z0-9_]{0,47}){1,3}$")
 _PATCH_OPS = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 # Engine names, class names, SQL and traces must never be on the wire (ADR-0016).
-ENGINE_MARKERS = re.compile(r"frappe|erpnext|doctype|\btab[A-Z]|traceback|\bsql\b|\.py\b|site_config|/apps/",
-                            re.IGNORECASE)
+# A table name is "tab" and a capital ("tabSales"); "table" and "Tabuk" are ordinary words. A word ends where Latin letters, digits
+# and "_" end: Arabic joins "and" and "the" to it ("وtabSales", "الـSQL"), and `\b` sees no border there.
+ENGINE_MARKERS = re.compile(r"frappe|erpnext|doctype|(?<![a-z0-9_])(?-i:[Tt]ab[A-Z])|traceback|(?<![a-z0-9_])sql(?![a-z0-9_])|\.py(?![a-z0-9_])"
+                            r"|site_config|/apps/", re.IGNORECASE)
+_ENGINE = re.compile(r"frappe|erpnext", re.IGNORECASE)
+_ESCAPES = re.compile(r"\\(?:[bfnrt]|u00[01][0-9a-f])")  # how JSON text writes a line break, a tab and other controls
 
 
 def _s(v, n=MAX_FIELD_CHARS) -> bool:
@@ -80,6 +84,23 @@ def _valid(ev: dict, custom_names=ALLOWED_CUSTOM_NAMES) -> bool:
     return False
 
 
+def _marked(v) -> bool:
+    """`v` holds one of `ENGINE_MARKERS`. Its JSON text writes a line break as a backslash and "n", which would join a word
+    to that letter, so it is searched a second time with each such escape as a space."""
+    blob = json.dumps(v, ensure_ascii=False)
+    return bool(ENGINE_MARKERS.search(blob) or ENGINE_MARKERS.search(_ESCAPES.sub(" ", blob)))
+
+
+def _names_ours(out: dict, own) -> bool:
+    """The event holds one of `ENGINE_MARKERS`. In a chat text, a place that the runtime gave as the user's own words (`own`,
+    [start, end] pairs) may hold one ("Cairo SQL"), but never the engine's name. All else is checked as if `own` was empty."""
+    if not _marked(out):
+        return False
+    if not own or _ENGINE.search(out["delta"]) or _marked({**out, "delta": ""}):
+        return True
+    return any(not any(a <= m.start() and m.end() <= b for a, b in own) for m in ENGINE_MARKERS.finditer(out["delta"]))
+
+
 def sanitize(ev, custom_names=ALLOWED_CUSTOM_NAMES) -> dict | None:
     """Return a clean copy of an allow-listed event, or None when it must be dropped.
     Each endpoint passes its own Custom names, so the chat runtime can never emit update-stream events."""
@@ -90,7 +111,7 @@ def sanitize(ev, custom_names=ALLOWED_CUSTOM_NAMES) -> dict | None:
         if not _valid(ev, custom_names):
             return None
         out = {k: v for k, v in ev.items() if k not in ("rawEvent", "timestamp")}
-        if ENGINE_MARKERS.search(json.dumps(out, ensure_ascii=False)):
+        if _names_ours(out, out.pop("own", None) if out["type"] == "TEXT_MESSAGE_CONTENT" else None):
             return None
         return out
     except (TypeError, ValueError, RecursionError):

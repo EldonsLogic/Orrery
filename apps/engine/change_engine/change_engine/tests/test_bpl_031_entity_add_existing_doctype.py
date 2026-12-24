@@ -597,8 +597,10 @@ class TestRereviewExistingFieldConstraints(unittest.TestCase):
                                  steps=[step(True, False)], post_conditions=post, diff_hash="sha256:" + ("c" * 64))
         v2 = _make_artifact(bp_id="example-trading-001", kind="forward", base=v1["blueprint"]["target"], target=rev2,
                             steps=[step(False, True)], post_conditions=post, diff_hash="sha256:" + ("b" * 64), inverse=inverse)
-        res = _apply(adapter, tenant, v2, "bpl031_u_v2")
-        self.assertFalse(res["ok"] and res["result"]["status"] == "applied", "an unenforced unique property was reported applied")
+        # BPL-033 slice 2: the plan reads the engine field, so the unenforced unique is refused at plan, never applied.
+        plan = adapter.call("plan", _ctx(tenant), {"artifact": v2})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["result"]["steps"]],
+                         [("blocked", "unique_or_index")], plan)
         with backend._site_session(tenant):
             self.assertFalse(getattr(sim.get_meta("Customer").get_field("custom_vat_number"), "unique", 0))
         fields = adapter.store.get_site(tenant).config["entities"][0]["fields"]

@@ -757,6 +757,13 @@ class ReservedSlotNames(unittest.TestCase):
                                         msg=name):
                 self.layout_with(name)
 
+    def test_a_slot_named_like_a_note_of_its_own_layout_is_refused(self):
+        self.assertEqual(bd.QUOTE.layout.notes, ("not_tax_document",))
+        for name in bd.QUOTE.layout.notes:
+            with self.assertRaisesRegex(be.EmailTemplateError, "used by the template itself",
+                                        msg=name):
+                self.layout_with(name)
+
     def test_an_ordinary_new_slot_is_still_allowed(self):
         self.assertTrue(self.layout_with("reference"))
 

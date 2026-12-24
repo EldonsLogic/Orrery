@@ -130,7 +130,8 @@ class EmailTemplateError(ValueError):
 class Layout:
     """What differs between templates. A row's copy key is its slot name; ``amount`` shows with
     its currency. ``dates`` are real dates in the order of their slots in ``slots``, the second
-    never before the first. A slot may not be named like anything the template uses itself."""
+    never before the first. A slot may not be named like anything the template uses itself, or
+    like one of its own notes."""
 
     template_id: str  # the send contract's templateId pattern needs the 'etp_' prefix
     version: int
@@ -144,8 +145,8 @@ class Layout:
         """Refuses a layout that would silently skip a check or hide a value."""
         names = set(self.slots)
         date_slots = {name for name, slot in self.slots.items() if slot == DATE}
-        taken = sorted(name for name in names
-                       if name in _reserved_names() or name.startswith(_COPY_PREFIX))
+        taken = sorted(name for name in names if name in _reserved_names()
+                       or name in self.notes or name.startswith(_COPY_PREFIX))
         if taken:
             fault = f"slot name {taken} is used by the template itself"
         elif set(self.rows) != names - {"customer_name", "currency"}:

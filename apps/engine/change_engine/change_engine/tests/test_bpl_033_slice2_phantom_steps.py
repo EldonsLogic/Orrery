@@ -21,6 +21,7 @@ Offline, on the simulated engine (which runs the engine's own default check). Sy
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import sqlite3
@@ -1211,3 +1212,250 @@ class TestADefaultTheEngineWouldRefuse(UndoSite):
                                                            parent="customer", impact="data_shape", ddl="additive"))
         held = getattr(self.eng.get_meta("Customer").get_field("custom_flag"), "default", None)
         self.assertEqual((engine_cint(held), str(held)), (1, "1"))
+
+
+# --- Fix round 3 of #938 (Eldon's change A): a field that a step only puts back is not judged ---------------------------
+
+MEMO = {"id": "memo", "type": "string", "labels": {"en": "memo", "ar": "memo"}, "default": "d"}
+UNJUDGED = mock.patch.object(FrappeRuntimeBackend, "_default_refusals", lambda *a, **k: set())
+
+
+def older_site_takes_default():
+    """How an older site took a default: neither the plan nor the write judged it (before fix round 2)."""
+    stack = contextlib.ExitStack()
+    stack.enter_context(UNJUDGED)
+    stack.enter_context(mock.patch.object(FrappeRuntimeBackend, "_refuse_illegal_default", lambda *a, **k: None))
+    return stack
+
+
+def field_step(seq: int, kind: str, field: dict, phase: int) -> dict:
+    return full_step(seq, kind, f"/entities/customer/fields/{field['id']}", field, phase, parent="customer",
+                     impact="destructive" if kind.endswith("quarantine") else "data_shape",
+                     ddl="additive" if kind.endswith(".add") else "none")
+
+
+class TestAFieldOnlyPutBackIsNotJudged(UndoSite):
+    """Eldon's change A on #938: a removal on an older site whose record (or engine) holds a default the engine would
+    refuse, then a later step fails: the way back only puts the field back (no default is written), so it is not judged
+    on that default and the site never locks. A field the step really makes is still judged (the N1 tests below)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add({**entity("customer"), "fields": [ACTIVE, MEMO]})]], old_code=False)
+
+    def older(self, step: dict, back: dict, key: str, patches) -> None:
+        art = artifact([step], base=revision(self.revision), target=self.revision + 1,
+                       inverse=artifact([back], kind="inverse", base=revision(self.revision + 1), target=self.revision))
+        with patches:
+            out = self.run_artifact(art, key)
+        self.assertEqual(out["status"], "applied", out)
+        self.revision += 1
+
+    def older_yes(self) -> None:
+        """The record holds the yes/no default "yes" (the engine reads it as 0 and stores it)."""
+        self.older(prop_step(1, "/default", False, "yes", "active"), prop_step(1, "/default", "yes", False, "active"),
+                   "idemp_bpl033_s2_fix3_yes", older_site_takes_default())
+        self.assertEqual(record_field(self, "customer", "active")["default"], "yes")
+
+    def older_type(self, to: str) -> None:
+        """A text field with a default took `/type` to yes/no or choices, and the old code wrote nothing."""
+        step = full_step(1, "field.set_property", "/entities/customer/fields/memo", {}, 6, parent="customer",
+                         impact="data_shape", ddl="semantic")
+        step["params"] = {"property": "/type", "before": "string", "after": to}
+        back = {**step, "params": {"property": "/type", "before": to, "after": "string"}}
+        stack = contextlib.ExitStack()
+        stack.enter_context(OLD_CODE)
+        stack.enter_context(older_engine_takes_type())
+        stack.enter_context(UNJUDGED)
+        self.older(step, back, f"idemp_bpl033_s2_fix3_type_{to}", stack)
+        self.assertEqual((record_field(self, "customer", "memo")["type"], record_field(self, "customer", "memo")["default"]),
+                         (to, "d"))
+
+    def removal(self, field_id: str) -> dict:
+        held = record_field(self, "customer", field_id)
+        return self.forward(field_step(1, "field.quarantine", held, 15), field_step(2, "field.add", held, 5))
+
+    def seen(self, field_id: str) -> tuple:
+        """The field as the engine shows it (a restore writes hidden, mandatory and read only as setters), and the record."""
+        return field_meta(self.eng, "Customer", f"custom_{field_id}"), copy.deepcopy(
+            self.adapter.store.get_site(bpl027.TENANT).config)
+
+    def assert_comp(self, field_id: str, key: str) -> None:
+        before = self.seen(field_id)
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(self.removal(field_id), key)
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(self.seen(field_id), before)
+
+    def assert_back(self, field_id: str, key: str) -> None:
+        before, fwd = self.seen(field_id), self.removal(field_id)
+        self.assertEqual(self.run_artifact(fwd, key)["status"], "applied")
+        self.assertEqual(field_meta(self.eng, "Customer", f"custom_{field_id}")["hidden"], 1)
+        out = self.run_artifact(fwd, key + "_back", operation="rollback")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self.assertEqual(self.seen(field_id)[0], before[0])
+
+    def test_a_recorded_yes_no_default_yes_compensates(self) -> None:
+        self.older_yes()
+        self.assert_comp("active", "idemp_bpl033_s2_fix3_c_yes")
+
+    def test_a_recorded_yes_no_default_yes_rolls_back(self) -> None:
+        self.older_yes()
+        self.assert_back("active", "idemp_bpl033_s2_fix3_b_yes")
+
+    def test_an_older_type_change_to_yes_no_or_choices_on_a_text_field_compensates(self) -> None:
+        for to in ("boolean", "select"):
+            with self.subTest(type=to):
+                self.setUp()
+                self.older_type(to)
+                self.assert_comp("memo", f"idemp_bpl033_s2_fix3_c_{to}")
+
+    def test_an_older_type_change_rolls_back(self) -> None:
+        for to in ("boolean", "select"):
+            with self.subTest(type=to):
+                self.setUp()
+                self.older_type(to)
+                self.assert_back("memo", f"idemp_bpl033_s2_fix3_b_{to}")
+
+    def test_an_engine_holding_the_word_true_rolls_back(self) -> None:
+        """Eldon's third case: the engine still holds "True" (an older write); the removal and its rollback apply."""
+        self.older(prop_step(1, "/default", False, True, "active"), prop_step(1, "/default", True, False, "active"),
+                   "idemp_bpl033_s2_fix3_true", contextlib.nullcontext())
+        rows = self.eng.current_site_db().rows["tabProperty Setter"]
+        row = next(r for r in rows.values() if (r.get("field_name"), r.get("property")) == ("custom_active", "default"))
+        row["value"] = "True"
+        self.assertEqual(self.eng.get_meta(ACTIVE_FIELD[0]).get_field(ACTIVE_FIELD[1]).default, "True")
+        self.assert_back("active", "idemp_bpl033_s2_fix3_b_true")
+
+    def test_the_failing_step_last_then_a_second_plan_applies(self) -> None:
+        """Brief item 4: the removal, a label step, and the failing step last; compensated and ready. A second plan of
+        the same removal then applies (the field still counts as placed by the adapter)."""
+        self.older_yes()
+        held = record_field(self, "customer", "active")
+        label = prop_step(2, "/labels/en", "memo", "note", "memo")
+        inverse = artifact([full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3),
+                            prop_step(2, "/labels/en", "note", "memo", "memo"), field_step(3, "field.add", held, 5)],
+                           kind="inverse", base=revision(8), target=self.revision)
+        fwd = artifact([field_step(1, "field.quarantine", held, 15), label,
+                        full_step(3, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                       base=revision(self.revision), target=8, inverse=inverse)
+        before = self.seen("active"), field_meta(self.eng, "Customer", "custom_memo")
+        self.adapter.fault("execute", step_seq=3)
+        out = self.run_artifact(fwd, "idemp_bpl033_s2_fix3_last")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual((self.seen("active"), field_meta(self.eng, "Customer", "custom_memo")), before)
+        again = self.run_artifact(self.removal("active"), "idemp_bpl033_s2_fix3_again")
+        self.assertEqual((again["status"], again["site"]["state"]), ("applied", "ready"), again)
+        self.assertEqual(self.eng.get_meta(ACTIVE_FIELD[0]).get_field(ACTIVE_FIELD[1]).hidden, 1)
+
+    def test_two_adds_of_one_field_judge_only_the_first(self) -> None:
+        """The second add of a field the first add makes only puts it back: not judged; the first add still is."""
+        good = {"id": "level", "type": "boolean", "labels": {"en": "level", "ar": "level"}, "default": False}
+        bad = {**good, "default": "yes"}
+        self.assertEqual(self.backend.default_refusals(
+            bpl027.TENANT, [field_step(1, "field.add", good, 5), field_step(2, "field.add", bad, 5)]), set())
+        self.assertEqual(self.backend.default_refusals(
+            bpl027.TENANT, [field_step(1, "field.add", bad, 5), field_step(2, "field.add", good, 5)]), {0})
+
+    def test_a_field_the_engine_holds_is_not_judged_but_a_new_one_is(self) -> None:
+        """Point 1 on execute: a `field.add` of a held field with a refused default restores it, writing no default; a
+        new field with that default is refused before any write."""
+        self.older_yes()
+        held = record_field(self, "customer", "active")
+        self.backend.execute_step(bpl027.TENANT, field_step(1, "field.quarantine", held, 15))
+        self.backend.execute_step(bpl027.TENANT, field_step(1, "field.add", held, 5))
+        self.assertEqual(self.eng.get_meta(ACTIVE_FIELD[0]).get_field(ACTIVE_FIELD[1]).hidden, 0)
+        before = engine_view(self.eng)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, field_step(1, "field.add", {**held, "id": "fresh"}, 5))
+        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_a_native_field_of_the_bare_id_is_left_alone_and_not_judged(self) -> None:
+        """The way back of a built-in type (the undo of `entity.quarantine`) names a field the type holds natively under
+        its bare id (`customer_name`), with a default an older record may hold: `entity.add` leaves that field alone, so
+        it is not judged at plan, at readiness or at the write; a field of a new id with that default still is."""
+        native = {"id": "customer_name", "type": "boolean", "labels": {"en": "n", "ar": "n"}, "default": "yes"}
+        step = entity_add({**entity("customer"), "fields": [native]}, seq=1)
+        before = engine_view(self.eng)
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [step]), set())
+        self.backend.check_ready(bpl027.TENANT, [step])
+        self.backend.execute_step(bpl027.TENANT, step)
+        self.assertEqual(engine_view(self.eng), before)
+        fresh = entity_add({**entity("customer"), "fields": [{**native, "id": "fresh"}]}, seq=1)
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [fresh]), {0})
+
+
+class TestABuiltInTypeNextToAHandField(UndoSite):
+    """Eldon's fourth case: a built-in type is added next to a hand-made field with a text default: accepted, and the
+    field is left alone."""
+
+    def test_accepted_and_left_alone(self) -> None:
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            f.get_doc({"doctype": "Custom Field", "dt": "Customer", "fieldname": "custom_flag", "label": "flag",
+                       "fieldtype": "Check", "default": "True"}).insert(ignore_permissions=True)
+        self.legacy_site([[entity_add({**entity("customer", ("flag", "boolean"), ("vat_number", "string"))})]],
+                         old_code=False)
+        held = self.eng.get_meta("Customer").get_field("custom_flag")
+        self.assertEqual((held.fieldtype, held.default), ("Check", "True"))
+        self.assertIsNotNone(self.eng.get_meta("Customer").get_field("custom_vat_number"))
+
+
+BAD_FIELDS = {"choice": {"id": "stage", "type": "select", "labels": {"en": "stage", "ar": "stage"}, "default": "lead",
+                         "options": choices("open", "won")},
+              "yesno": {"id": "vip", "type": "boolean", "labels": {"en": "vip", "ar": "vip"}, "default": "yes"}}
+
+
+class TestAnEntityAddWithARefusedDefault(UndoSite):
+    """N1 of our fix check 2: `entity.add` of a new type and of a built-in type with a choice default outside its choices
+    or a yes/no default "yes" is refused at plan, at readiness and at the write, nothing written."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[]], old_code=False)
+
+    def test_refused_at_plan_at_readiness_and_at_the_write(self) -> None:
+        for entity_id in ("widget", "customer"):
+            for name, fld in BAD_FIELDS.items():
+                with self.subTest(entity=entity_id, field=name):
+                    step = entity_add({**entity(entity_id, ("note", "string")), "fields": [fld], "relations": []}, seq=1)
+                    before = engine_view(self.eng)
+                    plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision),
+                                                                   target=self.revision + 1)})
+                    self.assertEqual(plan["verdict"], "rejected", plan)
+                    self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                                     [("blocked", "unsupported_value_type")])
+                    for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                                  lambda: self.backend.execute_step(bpl027.TENANT, step)):
+                        with self.assertRaises(FrappeBackendError) as err:
+                            check()
+                        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+                        self.assertTrue(err.exception.side_effect_free)
+                    self.assertEqual(engine_view(self.eng), before)
+
+    def test_the_simulated_engine_refuses_a_new_type_holding_a_choice_outside_its_choices(self) -> None:
+        """N1: the simulated engine runs the engine's check on every field of a new type at its insert, as the engine
+        does (`validate_fields`); a yes/no "yes" passes there, as the engine reads it as 0."""
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            fields = [{"fieldname": "custom_note", "fieldtype": "Data"},
+                      {"fieldname": "custom_stage", "fieldtype": "Select", "options": "open\nwon", "default": "lead"}]
+            with self.assertRaises(ValueError):
+                f.get_doc({"doctype": "DocType", "name": "Gadget", "module": "x", "custom": 1,
+                           "fields": fields}).insert(ignore_permissions=True)
+            self.assertNotIn("Gadget", f.current_site_db().doctype_meta)
+            f.get_doc({"doctype": "DocType", "name": "Gizmo", "module": "x", "custom": 1,
+                       "fields": [{"fieldname": "custom_vip", "fieldtype": "Check", "default": "yes"}]}
+                      ).insert(ignore_permissions=True)
+
+    def test_the_simulated_engine_checks_every_field_of_the_type_on_a_custom_field_save(self) -> None:
+        """N1: a Custom Field insert or a Property Setter save is refused while another field of the type holds a choice
+        default outside its choices (the engine validates the whole type on each save)."""
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            f.current_site_db().rows["tabCustom Field"]["Customer-custom_stage"] = {
+                "name": "Customer-custom_stage", "dt": "Customer", "fieldname": "custom_stage", "fieldtype": "Select",
+                "options": "open\nwon", "default": "lead"}
+            for doc in ({"doctype": "Custom Field", "dt": "Customer", "fieldname": "custom_other", "fieldtype": "Data"},
+                        {"doctype": "Property Setter", "doc_type": "Customer", "field_name": "customer_name",
+                         "property": "hidden", "value": 1, "property_type": "Check"}):
+                with self.subTest(doctype=doc["doctype"]), self.assertRaises(ValueError):
+                    f.get_doc(doc).insert(ignore_permissions=True)

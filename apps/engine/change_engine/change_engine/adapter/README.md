@@ -75,7 +75,8 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
   order (a choice an earlier `option.add` adds counts; a choice taken away while it is the default does not pass). A
   yes/no default passes only unset, true, false, 0, 1, '0' or '1'. A `set_property` is also judged on its `before`, and
   the plan walks the stored inverse after the forward, so neither compensation nor rollback writes a default that is no
-  longer a choice. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0).
+  longer a choice. A `field.add` or `entity.add` whose field the engine still holds only puts that field back; it writes
+  no default, so its default is not judged. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0).
 - **No undo the engine would refuse.** `field.quarantine` of a field, and `entity.quarantine` of a mapped entity with a
   field, whose type has no engine type (an older site took `/type` = `attachment` and wrote nothing) are refused at plan,
   judged on the record's element.

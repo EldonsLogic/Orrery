@@ -97,3 +97,12 @@ Unknown.
   and not written; the time-zone sentence is gone with the time compare).
 - Tests: 5 BPL-033 files, SEC-022 follow-ups 4, 5, 7 and BPL-031: 281 passed, 1398 subtests. 18 deliberate breaks in
   one scratch copy, all caught (two survived at first, two tests added); copy deleted.
+
+## Fix round 3 (one push asked by Eldon)
+- Change A: a `field.add` or `entity.add` whose field the engine still holds only puts it back and writes no default, so
+  plan, readiness and the write no longer judge its default (his points 1 and 2, plus the bare-id native field
+  `entity.add` leaves alone, in the plan and at the write). His four cases: clean, clean, rolled back, accepted.
+- README sentence in his words. Simulated engine: the default check runs on every field of the type, a new type's
+  insert included (N1). Tests for his list, N1, two adds of one field, the failing step last and a second plan.
+- Tests: the ten files, 294 passed, 1408 subtests. 9 breaks in one scratch copy, all caught (one survived at first, a
+  test added); copy deleted. N3 and N4 wait for the next slice.

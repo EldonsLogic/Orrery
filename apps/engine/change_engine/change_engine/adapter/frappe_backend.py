@@ -1240,7 +1240,8 @@ class FrappeRuntimeBackend:
                     fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or "field"))
                     if (defn.get("unique") or defn.get("indexed")) and not self._held_fields(f, doctype, [fieldname], set(), {}):
                         raise self._refuse("unique_or_index")  # before `_ensure_doctype_exists` writes; Q-603
-                    if self._definition_default_illegal(doctype, fieldname, defn):
+                    if not self._held_fields(f, doctype, [fieldname], set(), {}) and self._definition_default_illegal(
+                            doctype, fieldname, defn):  # fix round 3 (Eldon A): a held field is only put back, no default
                         raise self._refuse("unsupported_value_type")  # fix round 2 (Eldon 18): the engine would refuse it
                     self._refuse_missing_link_targets(f, doctype, [defn], set())
                     made_type = not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
@@ -1535,15 +1536,17 @@ class FrappeRuntimeBackend:
                 if state_of(key) is None and _engine_field_type_known(defn or {"type": "string"}):
                     fdef = self._to_frappe_field_def(key[0], key[1], defn or {"type": "string"})
                     states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
-                judged.append(states[key])
+                    judged.append(states[key])  # fix round 3 (Eldon A): only a field the step really makes
             elif kind == "entity.add":
                 doctype = entity_to_doctype(_step_entity_id(step))
                 for fld in [x for x in defn.get("fields") or [] if isinstance(x, dict)]:
                     key = (doctype, _sanitize_custom_fieldname(str(fld.get("id") or "field")))
-                    if state_of(key) is None and _engine_field_type_known(fld):
+                    # fix round 3 (Eldon A): only a field the step really makes; a native field of the bare id is left
+                    # alone too (`_add_entity`'s holders), so it is not made either
+                    if state_of(key) is None and state_of((doctype, str(fld.get("id")))) is None and _engine_field_type_known(fld):
                         fdef = self._to_frappe_field_def(doctype, key[1], fld)
                         states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
-                    judged.append(states[key])
+                        judged.append(states[key])
             elif kind == "field.set_property" and params.get("property") in ("/default", "/options"):
                 key = self._step_field(step)
                 st = state_of(key)
@@ -1811,8 +1814,8 @@ class FrappeRuntimeBackend:
         meta_now = f.get_meta(doctype) if exists else None
         for fld in [x for x in defn.get("fields") or [] if isinstance(x, dict)]:  # fix round 2 (Eldon 18), before any write
             fieldname = _sanitize_custom_fieldname(str(fld.get("id") or "field"))
-            if (meta_now is None or meta_now.get_field(fieldname) is None) and self._definition_default_illegal(
-                    doctype, fieldname, fld):
+            held = meta_now is not None and any(meta_now.get_field(n) is not None for n in (fieldname, str(fld.get("id"))))
+            if not held and self._definition_default_illegal(doctype, fieldname, fld):  # fix round 3: as its holders
                 raise self._refuse("unsupported_value_type")
         if not is_contract_mapped_entity(entity_id):
             if exists and not self._adapter_owns_doctype(f, doctype):

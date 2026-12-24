@@ -353,6 +353,7 @@ class SimulatedSiteDB:
                 self.ddl_statements.append(stmt)
                 self.table_columns[target_tbl].append(SimulatedColumnDesc(fname, sql_t))
         elif dt == "DocType":
+            self._check_defaults([SimpleNamespace(**f) for f in doc.get("fields") or []])  # fix round 3 (N1): before any write
             target_dt = name
             target_tbl = f"tab{target_dt}"
             fields = doc.get("fields") or []
@@ -386,30 +387,32 @@ class SimulatedSiteDB:
     def _check_illegal_default(self, tbl: str, name: str, doc: dict[str, Any]) -> None:
         """BPL-033 fix round 2: the engine's own default check (`check_illegal_default`, frappe v15.131.0
         core/doctype/doctype/doctype.py:1370-1391), run as the engine runs it when a Custom Field is inserted or a Property
-        Setter is saved (`validate_fields_for_doctype`): the field as it would read afterwards. A refused save raises and
-        stores nothing; a Check default the engine cannot read (`"True"`) passes and reads as 0, as `cint` reads it."""
-        if tbl == "tabCustom Field":
-            field: Any = SimpleNamespace(**doc)
-        else:
-            prev = self.rows[tbl].get(name)
-            self.rows[tbl][name] = doc
-            try:
-                field = SimulatedMeta(self, doc["doc_type"]).get_field(doc.get("field_name") or "")
-            finally:
-                if prev is None:
-                    del self.rows[tbl][name]
-                else:
-                    self.rows[tbl][name] = prev
-        if field is None:
-            return
-        fieldtype, default, options = (getattr(field, k, None) for k in ("fieldtype", "default", "options"))
-        if fieldtype == "Check" and engine_cint(default or "0") not in (0, 1):
-            raise ValueError("Default for 'Check' type of field must be either '0' or '1'")
-        if fieldtype == "Select" and default:
-            if not options:
-                raise ValueError("Options must be set before setting the default value.")
-            if default not in str(options).split("\n"):
-                raise ValueError("Default value must be in the list of options.")
+        Setter is saved (`validate_fields_for_doctype`): on every field of the type as it would read afterwards (fix round
+        3, N1: the engine checks the whole type, doctype.py:1235-1250, 1734). A refused save raises and stores nothing; a
+        Check default the engine cannot read (`"True"`) passes and reads as 0, as `cint` reads it."""
+        prev = self.rows[tbl].get(name)
+        self.rows[tbl][name] = doc
+        try:
+            fields = SimulatedMeta(self, doc["dt"] if tbl == "tabCustom Field" else doc["doc_type"]).fields
+        finally:
+            if prev is None:
+                del self.rows[tbl][name]
+            else:
+                self.rows[tbl][name] = prev
+        self._check_defaults(fields)
+
+    @staticmethod
+    def _check_defaults(fields: list[Any]) -> None:
+        """The engine's rule on each field; a DocType insert runs it on the fields it carries (fix round 3, N1)."""
+        for field in fields:
+            fieldtype, default, options = (getattr(field, k, None) for k in ("fieldtype", "default", "options"))
+            if fieldtype == "Check" and engine_cint(default or "0") not in (0, 1):
+                raise ValueError("Default for 'Check' type of field must be either '0' or '1'")
+            if fieldtype == "Select" and default:
+                if not options:
+                    raise ValueError("Options must be set before setting the default value.")
+                if default not in str(options).split("\n"):
+                    raise ValueError("Default value must be in the list of options.")
 
 
 def engine_cint(value: Any) -> int:

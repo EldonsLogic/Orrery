@@ -1898,7 +1898,7 @@
     },
     "approval": {
       "title": "Sent for approval",
-      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything posts.",
+      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything is entered.",
       "open": "Open the approval inbox"
     },
     "clarify": {
@@ -2827,6 +2827,73 @@
     "languages": {
       "ar": "العربية",
       "en": "English"
+    }
+  },
+  "demo": {
+    "short": "Demo: made-up details only",
+    "more": "More",
+    "signIn": {
+      "title": "Try Seshna",
+      "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "passcode": "Passcode",
+      "passcodeHint": "It came with the link.",
+      "submit": "Open the demo",
+      "submitting": "Opening the demo",
+      "errorTitle": "The demo did not open",
+      "error": {
+        "wrong_passcode": "That passcode is not right. Copy it again from the instructions.",
+        "too_many_tries": "Too many wrong passcodes. Wait 15 minutes, then try again.",
+        "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
+        "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
+        "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      }
+    },
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now.",
+    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "restart": {
+      "open": "Start again",
+      "ask": "Delete your answers and everything made from them, and start again?",
+      "yes": "Delete and start again",
+      "no": "Keep them",
+      "error": "That did not work. Wait a few seconds, then try again."
+    },
+    "loading": "Opening the demo",
+    "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
+    "chat": {
+      "title": "Tell me about the company",
+      "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
+      "example": "Use the sample company",
+      "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
+      "hidden": "[hidden]",
+      "placeholder": "Write your message",
+      "next": {
+        "label": "What you can do next",
+        "confirm": "Yes, that's right",
+        "usual": "Use the usual settings",
+        "usualReply": "usual settings",
+        "plan": "Read your plan",
+        "approval": "Go to your decision",
+        "try": "Try your plan",
+        "practice": "See your practice company"
+      }
+    },
+    "phone": {
+      "title": "Test phone",
+      "body": "In real use, this code is only on the owner's phone. It is shown here so you can try the approval, so it does not prove who approves.",
+      "label": "Code now",
+      "next": "New code in {seconds, plural, one {# second} other {# seconds}}.",
+      "used": "This code was used.",
+      "error": "The code could not be loaded. Reload this page.",
+      "field": "Code from the test phone"
+    },
+    "retry": "Try again",
+    "signOut": {
+      "open": "Sign out",
+      "why": "On a shared computer, sign out when you finish.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "yes": "Delete and sign out"
     }
   },
   "settingsUsers": {

@@ -1,18 +1,26 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { followsStream } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
 import { suggestionKeys } from '../../chat/suggestions';
-import type { ChatPort } from '../../chat/types';
+import { plainText } from '../../chat/text';
+import type { ChatMessage, ChatPort } from '../../chat/types';
+import { demoNext, type DemoConversation } from '../../demo/api';
+import { NextSteps } from '../../demo/NextSteps';
 import { Mark } from '../../ui';
 import { ApprovalCard, ChatError, ClarifyPrompt, ConfirmCard } from './Cards';
 import { Composer } from './Composer';
 import { ActivityList, brand, MessageList, Thinking } from './Messages';
 import styles from './Chat.module.css';
 
-export type ChatScreenProps = { port: ChatPort; roles: ReadonlyArray<string> };
+export type ChatScreenProps = {
+  port: ChatPort;
+  roles: ReadonlyArray<string>;
+  /** The online judge demo: the interview only, opening on what was said before. */
+  demo?: DemoConversation;
+};
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -21,14 +29,48 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
  * column (the chat measure), Seshna turns at full width with the mark, the person's turns as a pill at the end side, and
  * the composer docked at the bottom in glass.
  */
-export function ChatScreen({ port, roles }: ChatScreenProps) {
+export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   const t = useTranslations('chat');
+  const td = useTranslations('demo');
   const { state, wait, send, cancel, respond, setMode } = useChat(port);
   const running = state.run !== 'idle';
   const keys = suggestionKeys(roles);
   const input = useRef<HTMLTextAreaElement>(null);
   const streaming = state.messages.some((m) => m.streaming);
   const last = state.messages.at(-1);
+
+  // The demo offers the next step below the latest message. The service names it, once the reply is complete; the steps
+  // belong to that message alone, so none stands under a newer one.
+  const online = demo !== undefined;
+  const count = state.messages.length;
+  const [offer, setOffer] = useState<{ at: number; steps: ReadonlyArray<string> }>({ at: -1, steps: [] });
+  useEffect(() => {
+    if (!online || running) return;
+    const abort = new AbortController();
+    void demoNext(abort.signal).then((steps) => !abort.signal.aborted && setOffer({ at: count, steps }));
+    return () => abort.abort();
+  }, [online, running, count]);
+  const steps = running || offer.at !== count ? [] : offer.steps;
+
+  // What takes the focus scrolls clear of the docked message box: the page's scroll padding is the box's real height,
+  // and none on a short screen, where the box is not docked.
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = dock.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const page = document.documentElement.style;
+    const fit = () => {
+      page.scrollPaddingBlockEnd = getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '';
+    };
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    window.addEventListener('resize', fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', fit);
+      page.scrollPaddingBlockEnd = '';
+    };
+  }, []);
 
   // Keep the newest turn in view as it arrives: scroll the page to its end, so the last turn sits just above the docked
   // composer (instantly when the reader prefers reduced motion).
@@ -42,16 +84,29 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   useEffect(() => {
-    if (state.messages.length === 0) return;
+    if (state.messages.length === 0 && steps.length === 0) return;
     // A new turn the reader just sent re-pins; otherwise follow only while pinned (instant, so a smooth scroll in flight cannot unpin).
     const sent = state.messages.length > turns.current && last?.role === 'user';
     turns.current = state.messages.length;
     if (sent) pinned.current = true;
     if (!pinned.current) return;
     window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
-  }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey]);
+  }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey, steps.length]);
 
-  const empty = state.messages.length === 0 && !running;
+  // Phones, emails and the like are stored as a marker (services/operate/privacy/mask.py); the reader sees a word.
+  const before = useMemo<ChatMessage[]>(
+    () => (demo?.turns ?? []).map((m, i) => ({ id: `before-${i}`, role: m.role, text: plainText(m.text).replace(/\[pd:[a-z]+\]/g, () => td('chat.hidden')), streaming: false })),
+    [demo, td],
+  );
+  // A conversation that comes back opens on its latest message.
+  const returning = before.length > 0;
+  const started = useRef(false); // by the sample company's button, which goes away with the greeting
+  useEffect(() => {
+    if (returning) window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+  }, [returning]);
+  const messages = before.length ? [...before, ...state.messages] : state.messages;
+  const empty = messages.length === 0 && !running;
+  const prompts = demo ? [{ key: 'example', label: td('chat.example'), text: td('chat.exampleText') }] : keys.map((k) => ({ key: k, label: t(`suggestions.${k}`), text: t(`suggestions.${k}`) }));
   return (
     <section aria-labelledby="chat-title" className={styles.page}>
       <h1 id="chat-title" className={styles.srOnly}>
@@ -61,20 +116,26 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {empty ? (
           <div className={styles.empty}>
             <Mark upper="solid" lower="solid" size={32} />
-            <h2 className={styles.emptyTitle}>{t('empty.title')}</h2>
-            <p className={styles.emptyIntro}>{t.rich('empty.intro', { brand })}</p>
+            <h2 className={styles.emptyTitle}>{demo ? td('chat.title') : t('empty.title')}</h2>
+            <p className={styles.emptyIntro}>{demo ? td('chat.intro') : t.rich('empty.intro', { brand })}</p>
             <ul className={styles.prompts} aria-label={t('empty.suggestions')}>
-              {keys.map((k) => (
-                <li key={k}>
-                  <button type="button" className={styles.prompt} onClick={() => send(t(`suggestions.${k}`))}>
-                    {t(`suggestions.${k}`)}
+              {prompts.map((p) => (
+                <li key={p.key}>
+                  <button type="button" className={styles.prompt} onClick={() => {
+                      started.current = online;
+                      send(p.text);
+                    }}>
+                    {p.label}
                   </button>
                 </li>
               ))}
             </ul>
           </div>
         ) : (
-          <MessageList messages={state.messages} />
+          <>
+            {demo?.older ? <p className={styles.system}>{td('chat.older')}</p> : null}
+            <MessageList messages={messages} />
+          </>
         )}
         {/* Approvals stay listed from earlier turns, so they come before the live run and its confirmation. */}
         {state.approvals.map((a) => (
@@ -97,9 +158,10 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
           ) : null}
         </div>
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
+        {online && !empty ? <NextSteps steps={steps} onSend={send} takeFocus={started.current} /> : null}
       </div>
-      <div className={styles.dock}>
-        <Composer ref={input} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
+      <div ref={dock} className={styles.dock}>
+        <Composer ref={input} demo={demo !== undefined} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>
     </section>
   );

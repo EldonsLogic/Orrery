@@ -32,6 +32,7 @@ from change_engine.print_formats import (
 from change_engine.print_formats.brand_tokens import BrandingError
 from change_engine.print_formats.bilingual_tax_invoice import (
     CompanyCountryMissing,
+    InvoiceReadRefused,
     _country_key,
     _names_uae,
 )
@@ -932,6 +933,32 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertEqual(self._codes(_posted(**{field: 1}, custom_uae_supply_date=None)),
                                  ("uae_tax_note_unsupported",))
+
+    def test_a_hidden_filled_field_only_the_uae_page_reads_is_refused(self):
+        """#965 review, point 1: the UAE page reads these fields itself, after the converter, so only the
+        invoice check at the print's entry point stops them for a person whose field levels hide them."""
+        class _LevelledSite(_Site):
+            session = _record(user="accounts.user@example.test")
+
+            def __init__(self, hidden):
+                super().__init__()
+                self.hidden = hidden
+
+            def get_meta(self, doctype):
+                levels = (self.hidden,) if doctype == "Sales Invoice" else ()
+                return _record(fields=[_record(fieldname=f, permlevel=1) for f in levels],
+                               get_table_fields=lambda: [])
+
+        for field, changes in (("terms", {}), ("rounding_adjustment", {}),  # 0.0 counts as filled
+                               ("custom_uae_reverse_charge", {}),
+                               (routing.SUPPLY_DATE_FIELD, {"is_return": 1})):  # a credit note
+            with self.subTest(field=field):
+                doc = _posted(**changes)
+                self.assertNotIn(getattr(doc, field), (None, ""))
+                doc.get_permlevel_access = lambda ptype: [0] if ptype == "read" else [0, 1]
+                with self.assertRaises(InvoiceReadRefused) as caught:
+                    self._print(doc, _LevelledSite(field))
+                self.assertEqual(caught.exception.code, "invoice_field_not_readable")
 
     def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
         source = Path(routing.__file__).with_name("uae_tax_invoice.py").read_text(encoding="utf-8")

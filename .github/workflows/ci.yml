@@ -2,7 +2,7 @@ name: CI
 
 # Cost control (the repo may be private on a free plan; Actions minutes are billed per job):
 # this file holds only the four cheap required checks. Pushes to main are audited by main-guard.yml,
-# tests live in tests.yml and web.yml (skipped for docs-only changes), and audit.yml runs weekly.
+# tests live in tests.yml (a docs-only change selects no suite) and web.yml, and audit.yml runs weekly.
 on:
   pull_request:
 

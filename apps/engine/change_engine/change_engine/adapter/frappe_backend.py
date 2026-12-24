@@ -262,8 +262,13 @@ def engine_refuses_default(fieldtype: Any, options: Any, default: Any) -> bool:
     return illegal_default(fieldtype, options, default)
 
 
-# Kinds whose subject is named by the pointer's second part alone (`/reports/<id>`, `/workflows/<id>`, `/roles/<id>`).
-NAMED_BY_POINTER_KINDS = ("report.", "workflow.", "role.")
+# Kinds whose subject is named by the pointer's second part alone (`/reports/<id>`, `/workflows/<id>`, `/roles/<id>`;
+# slice 4: `/locations/<id>`, and `/entities/<id>` for an entity added or quarantined).
+NAMED_BY_POINTER_KINDS = ("report.", "workflow.", "role.", "location.")
+NAMED_BY_POINTER_ENTITY_KINDS = ("entity.add", "entity.quarantine")
+# The Blueprint's id (`$defs/id` in contracts/blueprint.schema.json). Slice 4 (#953 fix check, item 3): an id the engine's
+# name rules fold onto another (letter case, a trailing or zero-width space) never reaches a name lookup.
+BLUEPRINT_ID_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")
 
 
 def named_subject_conflict(step: Any) -> bool:
@@ -272,17 +277,45 @@ def named_subject_conflict(step: Any) -> bool:
     `definition_conflict` at plan, at readiness and on execute: the plan's record, the engine read, the write and the undo
     must all be about one report (or workflow, or role)."""
     kind = step.get("kind") if isinstance(step, dict) else None
-    if not isinstance(kind, str) or not kind.startswith(NAMED_BY_POINTER_KINDS):
+    if not isinstance(kind, str) or not kind.startswith(NAMED_BY_POINTER_KINDS + NAMED_BY_POINTER_ENTITY_KINDS):
         return False
     segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
     subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
     params = step.get("params") if isinstance(step.get("params"), dict) else {}
     defn = params.get("definition")
-    if len(segs) != 2 or not segs[1] or subject.get("id") != segs[1]:
+    if len(segs) != 2 or not BLUEPRINT_ID_RE.fullmatch(segs[1]):
+        return True
+    # A location is written and undone by its pointer id alone (`execute_step`), so only its definition must agree.
+    if not kind.startswith("location.") and subject.get("id") != segs[1]:
         return True
     if isinstance(defn, dict) and (kind.endswith(".upsert") or "id" in defn):
         return defn.get("id") != segs[1]
     return False
+
+
+def field_subject_conflict(step: Any) -> bool:
+    """Slice 4 (#953 fix check, item 1): a field or relation step names one field, as the plan's `_judge` requires of a
+    forward step: the pointer is `/entities/<e>/fields|relations/<f>`, its one parent is `<e>`, `subject.id` is `<f>`, and
+    an add's definition is `<f>`. Execute reads the type from the parent and the field from `subject.id`, so a stored
+    inverse that named another field would act on it while the record changes the pointer's. Run on execute and on the
+    stored inverse at plan (readiness keeps its shape-only rule for a step with no subject)."""
+    kind = step.get("kind") if isinstance(step, dict) else None
+    if not isinstance(kind, str) or not kind.startswith(("field.", "relation.")) or kind == "field.reorder":
+        return False
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+    subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+    parents = subject.get("parents")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition")
+    coll = "fields" if kind.startswith("field.") else "relations"
+    if len(segs) != 4 or segs[0] != "entities" or segs[2] != coll or subject.get("id") != segs[3]:
+        return True
+    # fix round 1 (L7): Blueprint ids, so no id the engine's name rules fold onto another (`VAT_number`, `vat_number\n`)
+    if not (BLUEPRINT_ID_RE.fullmatch(segs[1]) and BLUEPRINT_ID_RE.fullmatch(segs[3])):
+        return True
+    if not (isinstance(parents, list) and len(parents) == 1 and isinstance(parents[0], dict) and parents[0].get("id") == segs[1]):
+        return True
+    return kind.endswith(".add") and not (isinstance(defn, dict) and defn.get("id") == segs[3])
 
 
 def report_columns(defn: dict[str, Any]) -> list[dict[str, Any]]:
@@ -334,7 +367,7 @@ def legacy_report_refusal(row: Any, legacy: dict[str, Any]) -> str | None:
         "chart_args": None,
     }
     if (row.get("module") != "Change Engine" or row.get("is_standard") != "No" or row.get("report_type") != "Report Builder"
-            or roles is None or held_roles != roles or held_json != expected_json or int(row.get("add_total_row") or 0)):
+            or roles is None or held_roles != roles or held_json != expected_json or str(row.get("add_total_row") or 0) != "0"):
         return "protected_subject"
     return None
 
@@ -370,12 +403,49 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # then writes it, before any intent or write: the check refuses there when that row is no longer what the old code
     # wrote, and the refusal leaves through the engine's `finally` that releases the locks.
     report_check: Callable[[Any], None] | None = None
+    # BPL-033 slice 4: set once this step committed a write through this adapter (one adapter per `execute_step`), so a
+    # clean refusal of a later write in the same step is never reported as side-effect free (`execute_step`).
+    wrote: bool = False
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
-        row = super().get_report(report_name)
+        try:
+            # slice 5 A: the base read raises on a failed read (None only when the engine says there is no report); it is
+            # read before any intent or write, so it is a side-effect-free `engine_unavailable` here, never a raw error
+            row = super().get_report(report_name)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if row is None:
+            # slice 4 fix round 1, kept: None only when the engine says so (a read that answers None for a report it holds
+            # would skip the check below and make the re-read before the write see a hand change that never happened)
+            try:
+                held = self._frappe.db.exists("Report", report_name)
+            except Exception as exc:
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+            if held:
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        else:
+            # fix round 1: the engine's row holds its times as datetimes (`modified`, `creation`, also in each role row),
+            # and the report engine stores this row in its JSON outcome (`baseline_snapshot`): times as their text form,
+            # which `report_changed` parses back (the engine's `as_dict` keeps datetimes: real bench, 2026-12-24)
+            row = json.loads(json.dumps(row, default=str))
         if self.report_check is not None:
             self.report_check(row)
         return row
+
+    def report_changed(self, report_name: str, base: dict[str, Any] | None) -> bool:
+        """BPL-033 slice 4: is the report no longer the row the report engine read under its locks (`base`, Step 5)? Read
+        again as a locking read of its name and `modified` (the latest committed row, not the transaction's snapshot),
+        just before the write. Fix round 1 (M3): the two `modified` values are compared as times (`_as_datetime`), never
+        as text, so a datetime and its text form, or a time with zero microseconds, are the same time. Raises when the
+        read fails or either time cannot be read: that is no change anyone saw (`REPORT_REREAD_FAILED`)."""
+        row = self._frappe.db.get_value("Report", report_name, ["name", "modified"], for_update=True)
+        held = bool(row and row[0])
+        if base is None or not held:
+            return (base is None) != (not held)  # a report that appeared or went away is a change; none on both sides is not
+        then, now = _as_datetime(base.get("modified")), _as_datetime(row[1])
+        if then is None or now is None or (then.tzinfo is None) != (now.tzinfo is None):
+            raise ValueError("the report's modified time cannot be compared")
+        return str(row[0]) != str(base.get("name")) or then != now
 
 
 def _engine_field_type_known(fld: Any) -> bool:
@@ -479,6 +549,10 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
             return "unsupported_value_type"
     elif kind == "relation.add":
         if not _one_reference(defn):
+            return "unsupported_value_type"
+        # slice 4: the engine's Link only restricts a delete (the schema default); `cascade` or `set_null` would be
+        # answered applied and not held (every template `cascade` is a child table, refused above)
+        if defn.get("onDelete", "restrict") != "restrict":
             return "unsupported_value_type"
     elif kind == "relation.quarantine":
         held = element if isinstance(element, dict) else params.get("definition")
@@ -1229,6 +1303,33 @@ class FrappeRuntimeBackend:
         except Exception as exc:
             raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
 
+    _REPORT_AUDIT_SQL = ("SELECT deployment_id, status, outcome_json, site_id FROM `tab{table}` "
+                         "WHERE site_id IN ({ids}) AND doctype = %s")
+
+    def _report_ours(self, f: Any, tenant_id: str, row: dict[str, Any]) -> bool:
+        """BPL-033 slice 4: did this adapter make the report the engine holds under this name? Read on the engine, as
+        `_adapter_placed` reads a field: the row is in the adapter's module and not standard, and an `APPLIED` audit row
+        of a report deployment (`dep_rep_`) for this site, on the report's type, names exactly the stored name. A report
+        made by hand, shipped with the engine, or held under another spelling is none of these. A failed read raises.
+        Not proven: a report of ours deleted and made again by hand in the adapter's module under the same name."""
+        name = row.get("name")
+        if not isinstance(name, str) or row.get("module") != "Change Engine" or row.get("is_standard") != "No":
+            return False
+        if not f.db.table_exists(self._AUDIT_TABLE):
+            return False
+        read_ids = _read_site_ids(tenant_id, f, self.site_resolver)
+        rows = f.db.sql(self._REPORT_AUDIT_SQL.format(table=self._AUDIT_TABLE, ids=", ".join(["%s"] * len(read_ids))),
+                        (*read_ids, row.get("ref_doctype")))
+        for deployment_id, status, outcome_json, site_id in rows or []:
+            try:
+                stored = json.loads(outcome_json or "null")
+            except (TypeError, ValueError):
+                continue
+            if (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and status == "APPLIED"
+                    and site_id in read_ids and isinstance(stored, dict) and stored.get("report_name") == name):
+                return True
+        return False
+
     def _restorable_report(self, f: Any, step: dict[str, Any]) -> str | None:
         """The engine report a no-entity `report.upsert` may enable again, or None: the report the step names exists, is
         disabled, and sits on the type a no-entity report was deployed on. A failed read raises."""
@@ -1369,8 +1470,8 @@ class FrappeRuntimeBackend:
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
-        if named_subject_conflict(step):
-            raise self._refuse("definition_conflict")  # fix round 1 (H1): before any session, nothing ran
+        if named_subject_conflict(step) or field_subject_conflict(step):
+            raise self._refuse("definition_conflict")  # fix round 1 (H1), slice 4: before any session, nothing ran
         pointer = step["pointer"]
         subject = step["subject"]
         params = step.get("params") or {}
@@ -1514,7 +1615,7 @@ class FrappeRuntimeBackend:
                     # BPL-033: dispatch on the Blueprint location kind. A branch or a department has no engine record
                     # yet (engine-adapter open question 11), so it is an explicit no-op, never a Warehouse.
                     if self._location_kind(defn.get("kind")) == "warehouse":
-                        wh_name = str(defn.get("id") or subject.get("id"))
+                        wh_name = segs[1]  # slice 4: the pointer id, which the definition's id equals
                         explicit_company = defn.get("company") or params.get("company")
                         existing, company = self._find_warehouse(
                             f,
@@ -1533,7 +1634,7 @@ class FrappeRuntimeBackend:
                             f.db.commit()
 
                 elif kind == "location.disable":
-                    loc_id = str(subject.get("id") or segs[-1])
+                    loc_id = segs[1]  # slice 4: the pointer id (`named_subject_conflict`), never another subject
                     defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
                     explicit_company = params.get("company") or defn.get("company")
                     # BPL-033 (review of PR #301): the kind is required. A disable never defaults to a Warehouse, because
@@ -1569,12 +1670,15 @@ class FrappeRuntimeBackend:
 
                 else:
                     raise self._refuse("unsupported_step_kind")  # second line behind the check above
-            except Exception:
+            except Exception as exc:
                 if hasattr(f, "db") and hasattr(f.db, "rollback"):
                     try:
                         f.db.rollback()
                     except Exception:
                         pass
+                # BPL-033 slice 4: a clean refusal after an earlier write of the same step leaves that write behind
+                if isinstance(exc, FrappeBackendError) and exc.side_effect_free and getattr(dep, "wrote", False):
+                    raise self._with_effects(exc) from None
                 raise
 
     def _write_options(
@@ -1597,9 +1701,9 @@ class FrappeRuntimeBackend:
         field = meta.get_field(fieldname)
         if field is None:
             raise self._refuse("protected_subject" if meta.get_field(segs[3]) is not None else "subject_missing")
-        if getattr(field, "fieldtype", None) != "Select" or not (
-            f.db.exists("Custom Field", {"dt": doctype, "fieldname": fieldname}) or self._adapter_owns_doctype(f, doctype)
-        ):
+        # slice 4 (Eldon's list on #938): only a select field the adapter placed (`_adapter_placed`, read on the engine), never
+        # one made by hand. Its default choice is never removed: `_refuse_illegal_default` below judges the new list.
+        if getattr(field, "fieldtype", None) != "Select" or not self._adapter_placed(f, tenant_id, doctype, fieldname):
             raise self._refuse("protected_subject")
         raw = getattr(field, "options", None)
         current = str(raw).split("\n") if raw else []
@@ -1792,6 +1896,10 @@ class FrappeRuntimeBackend:
                     self._refuse_unplaced_field(f, tenant_id, step, made)  # slice 2: set_property on a field not ours
                     if self._step_field(step) not in made:
                         self._refuse_unheld_constraint(f, step)
+                entity_id = _step_entity_id(step)
+                if (step.get("kind") == "entity.quarantine" and is_contract_mapped_entity(entity_id)
+                        and self._doctype_exists(f, entity_to_doctype(entity_id))):
+                    self._entity_fields_to_hide(f, tenant_id, entity_to_doctype(entity_id))  # slice 4: before step 1
                 if step.get("kind") not in ("location.upsert", "location.disable"):
                     continue
                 params = step.get("params") or {}
@@ -1799,10 +1907,9 @@ class FrappeRuntimeBackend:
                 if self._location_kind(defn.get("kind")) != "warehouse" or step["kind"] == "location.disable":
                     continue
                 explicit_company = defn.get("company") or params.get("company")
-                subject = step.get("subject") or {}
                 self._find_warehouse(
                     f,
-                    str(defn.get("id") or subject.get("id")),
+                    str(step.get("pointer") or "").split("/")[-1],  # slice 4: the pointer id, as on execute
                     company_name=explicit_company if isinstance(explicit_company, str) else None,
                     require_company=True,
                 )
@@ -2142,10 +2249,18 @@ class FrappeRuntimeBackend:
 
     def _quarantine_entity_fields(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str) -> None:
         """entity.quarantine on a built-in type: hide exactly the custom fields its entity.add created; data stays."""
+        for fieldname in self._entity_fields_to_hide(f, tenant_id, doctype):
+            self._quarantine_field(dep, tenant_id, doctype, fieldname)
+
+    def _entity_fields_to_hide(self, f: Any, tenant_id: str, doctype: str) -> list[str]:
+        """The journaled custom fields an entity.quarantine hides. Slice 4 (Eldon's list on #938): the journal row alone
+        proves nothing, so every one must be a field the adapter placed (`_adapter_placed`, read on the engine now),
+        checked for all before the first is hidden (here and at readiness); else the step is refused. A failed read raises."""
         meta = f.get_meta(doctype)
-        for fieldname in sorted(self._journaled_fields(f, doctype)):
-            if fieldname.startswith("custom_") and meta.get_field(fieldname) is not None:
-                self._quarantine_field(dep, tenant_id, doctype, fieldname)
+        hide = [n for n in sorted(self._journaled_fields(f, doctype)) if n.startswith("custom_") and meta.get_field(n) is not None]
+        if any(not self._adapter_placed(f, tenant_id, doctype, n) for n in hide):
+            raise self._refuse("protected_subject")
+        return hide
 
     @staticmethod
     def _doctype_exists(f: Any, doctype: str) -> bool:
@@ -2182,9 +2297,24 @@ class FrappeRuntimeBackend:
         if not fields:
             fields = [{"fieldname": "title", "fieldtype": "Data", "label": "Title"}]
         doc = f.get_doc({"doctype": "DocType", "name": doctype, "module": ADAPTER_DOCTYPE_MODULE, "custom": 1, "fields": fields})
-        doc.insert(ignore_permissions=True)
+        try:
+            doc.insert(ignore_permissions=True)
+        except Exception as exc:
+            raise self._type_refusal(f, doctype) from exc
         if hasattr(f.db, "commit"):
             f.db.commit()
+
+    @staticmethod
+    def _type_refusal(f: Any, doctype: str) -> FrappeBackendError:
+        """Slice 4: the engine refused the new type. Side-effect free only when, after a rollback, neither its DocType row
+        nor its table exists, read past the engine's table cache; a failed rollback, cache clear or read is not clean."""
+        try:
+            f.db.rollback()
+            f.clear_cache(doctype=doctype)  # fix round 1 (L10): no cached meta of the refused type stays behind
+            clean = not f.db.table_exists(doctype, cached=False) and not f.db.exists("DocType", doctype)
+        except Exception:
+            clean = False
+        return FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=bool(clean))
 
     @staticmethod
     def _has_docfield(dep: FrappeDeploymentAdapter, doctype: str, fieldname: str) -> bool:
@@ -2280,6 +2410,7 @@ class FrappeRuntimeBackend:
             raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
         if status not in ("APPLIED", "ALREADY_APPLIED"):
             raise FrappeBackendError("engine_unavailable", stage="execute")
+        dep.wrote = True  # type: ignore[attr-defined]
         return status == "APPLIED"
 
     def _quarantine_field(self, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str, fieldname: str) -> None:
@@ -2297,6 +2428,7 @@ class FrappeRuntimeBackend:
     ) -> None:
         if property_name not in PROPERTY_TYPE_MAP:
             return
+        dep.wrote = True  # type: ignore[attr-defined]  # set first: a delete that raised may still have gone through
         dep.delete_property_setter(doctype, fieldname, property_name)
         dep.clear_doctype_cache(doctype)
 
@@ -2362,7 +2494,17 @@ class FrappeRuntimeBackend:
         if status == "RECOVERY_REQUIRED":
             raise FrappeBackendError("recovery_required", stage="execute")
         if status not in ("APPLIED", "ALREADY_APPLIED"):
-            raise FrappeBackendError("engine_unavailable", stage="execute")
+            raise self._clean_refusal(outcome, "PROPERTY_SETTER_APPLY_FAILED")
+        dep.wrote = True  # type: ignore[attr-defined]
+
+    @staticmethod
+    def _clean_refusal(outcome: dict[str, Any], *dispositions: str) -> FrappeBackendError:
+        """BPL-033 slice 4: the engine said no at the write and the guarded writer read the target back as it was before
+        (`FAILED_CLEAN` with that writer's apply-failed disposition, never `AUDIT_PREPARE_FAILED` or another refusal that
+        read nothing back): side-effect free, so compensation puts the earlier steps back and the site stays usable.
+        `execute_step` takes the mark away when the same step wrote before. Every other outcome stays fail closed."""
+        clean = outcome.get("status") == "FAILED_CLEAN" and outcome.get("disposition") in dispositions
+        return FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=clean)
 
     def _deploy_workflow(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, defn: dict[str, Any]) -> None:
         wf_id = str(defn.get("id") or "workflow")
@@ -2483,18 +2625,23 @@ class FrappeRuntimeBackend:
         doctype = entity_to_doctype(entity_id)
 
         def check(row: Any) -> None:
-            reason = legacy_report_refusal(row, legacy) if legacy is not None else None
+            if legacy is not None:
+                reason = legacy_report_refusal(row, legacy)
+            else:  # slice 4 (#953 residual 3): a report the engine holds that we did not make is never overwritten
+                reason = "protected_subject" if isinstance(row, dict) and not self._report_ours(f, tenant_id, row) else None
             if reason:
                 raise self._refuse(reason)
 
-        check(self._read_report(f, report_id) if legacy is not None else None)
+        check(self._read_report(f, report_id))
         # SEC-022 (ADR-0051): validate the roles before any write; no roles is refused, never "All" (fail closed).
         visible = defn.get("visibleToRoles")
         if not isinstance(visible, list) or not visible:
             raise self._refuse("unsupported_value_type")
         roles = [self._managed_role(f, r)[0] for r in visible]
-        made_type = legacy is not None and not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
+        made_type = not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
         self._ensure_doctype_exists(f, doctype, {})
+        if made_type:
+            dep.wrote = True  # type: ignore[attr-defined]  # slice 4: a type made here is a write of this step
         columns = report_columns(defn)
 
         rep_payload = {
@@ -2505,8 +2652,7 @@ class FrappeRuntimeBackend:
             "roles": roles,
         }
         dep_id = self._next_id("dep_rep")
-        if legacy is not None:
-            dep.report_check = check  # type: ignore[attr-defined]
+        dep.report_check = check  # type: ignore[attr-defined]  # again under the report engine's locks
         try:
             outcome = execute_report_deployment(
                 db=dep,
@@ -2520,13 +2666,17 @@ class FrappeRuntimeBackend:
         except FrappeBackendError as exc:
             raise (self._with_effects(exc) if made_type else exc) from None  # a type made above is a write
         finally:
-            if legacy is not None:
-                dep.report_check = None  # type: ignore[attr-defined]
+            dep.report_check = None  # type: ignore[attr-defined]
         status = outcome.get("status")
         if status == "RECOVERY_REQUIRED":
             raise FrappeBackendError("recovery_required", stage="execute")
+        if status == "FAILED_CLEAN" and outcome.get("disposition") == "REPORT_CHANGED":
+            raise self._refuse("protected_subject")  # slice 4: changed since the locked read, nothing written
         if status != "APPLIED":
-            raise FrappeBackendError("engine_unavailable", stage="execute")
+            # fix round 1 (M2): a re-read that failed, timed out or deadlocked saw no hand change: `engine_unavailable`,
+            # clean (nothing written), unless this step made the type first (`dep.wrote`, `execute_step`)
+            raise self._clean_refusal(outcome, "REPORT_APPLY_FAILED", "REPORT_REREAD_FAILED")
+        dep.wrote = True  # type: ignore[attr-defined]
 
     def _resolve_country_defaults(self, f: Any, tenant_id: str) -> dict[str, str]:
         pack = "sa"

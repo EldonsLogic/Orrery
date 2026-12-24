@@ -12,7 +12,6 @@ import { createStorefront, within } from './service.mjs';
 
 const texts = Object.fromEntries(['ar', 'en'].map((lang) => [lang, JSON.parse(readFileSync(new URL(`../messages/${lang}.json`, import.meta.url), 'utf8'))]));
 const COOKIE = '__Host-cart';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 const MAX_BODY = 4096;
 const HEADERS = {
@@ -58,13 +57,11 @@ function hostTable(stores) {
 
 function cartOf(request) {
   const found = (request.headers.get('cookie') ?? '').split(';').map((c) => c.trim()).filter((c) => c.startsWith(`${COOKIE}=`));
-  const id = found.length === 1 ? found[0].slice(COOKIE.length + 1) : ''; // two carts: we do not pick one
-  return UUID.test(id) ? id : null;
+  return found.length === 1 ? found[0].slice(COOKIE.length + 1) : null; // two carts: we do not pick one
 }
 
 /** The body's fields, or null when it is not a small JSON object that holds only `allowed` fields. */
 async function fieldsOf(request, allowed) {
-  if (Number(request.headers.get('content-length')) > MAX_BODY) return null;
   const chunks = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
@@ -117,7 +114,6 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   const mayOrder = (slug) => local || stores[slug].currency !== 'EGP' || Boolean(stores[slug].eReceiptIssuer);
 
   const named = ({ courier, ...option }, lang) => ({ ...option, courier: texts[lang].couriers[courier] });
-  const isOpen = ({ slug, cart }) => shop.view(slug, cart).state === 'open';
 
   // kind: which limit counts the request. fields: all a body may hold. run gets { slug, cart, visitor, lang, query, body }.
   const routes = {
@@ -162,9 +158,9 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
         run: async (visit) => {
           if (!mayOrder(visit.slug)) return refuse('store_closed');
           // A repeated request finds the order it already made and holds nothing new, so it needs no new check.
-          if (isOpen(visit)) {
+          if (shop.view(visit.slug, visit.cart).state === 'open') {
             const refused = await checkPerson(visit.slug, visit.body.check);
-            if (refused && isOpen(visit)) return refused;
+            if (refused) return refused;
           }
           return shop.placeOrder(visit.slug, visit.cart);
         },
@@ -188,7 +184,7 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
     const slug = hosts.get(url.hostname);
     if (!slug) return say(refuse('store_not_found'));
     note.store = slug;
-    const path = Object.hasOwn(routes, url.pathname) ? routes[url.pathname] : null;
+    const path = routes[url.pathname];
     if (!path) return say(refuse('page_not_found'));
     const route = Object.hasOwn(path, request.method) ? path[request.method] : null;
     if (!route) return say(refuse('method_not_allowed'), { allow: Object.keys(path).join(', ') });

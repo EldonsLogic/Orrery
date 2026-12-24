@@ -221,6 +221,12 @@ test('one cart holds no more units than the store allows, 20 unless it says othe
   }
 });
 
+test('one line has a ceiling of its own, whatever the store allows', () => {
+  const { shop, filled } = limited({ maxUnitsPerCart: 5000 });
+  assert.equal(shop.setLine(SLUG, filled(), 'ITEM-A', 999).ok, true);
+  assert.equal(shop.setLine(SLUG, filled(), 'ITEM-A', 1000).code, 'cart_limit');
+});
+
 test('a store has a limit on live stock holds, freed when a hold ends', async () => {
   const { shop, fakes, clock, filled } = limited({ maxOpenHolds: 2 });
   const [a, b, c] = [filled(), filled(), filled()];

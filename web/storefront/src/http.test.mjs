@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { ReadableStream } from 'node:stream/web';
 import { test } from 'node:test';
 import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
@@ -53,8 +54,7 @@ test('a visitor goes from the catalogue to a placed cash on delivery order over 
   const { port, address } = server.address();
   assert.equal(address, '127.0.0.1');
   let cookie = '';
-  const send = (method, path, body) => new Promise((resolve, reject) => {
-    const host = `${TRADING}:${port}`;
+  const send = (method, path, body, host = `${TRADING}:${port}`) => new Promise((resolve, reject) => {
     const headers = { host, cookie, ...(method === 'GET' ? {} : { origin: `http://${host}`, 'content-type': 'application/json' }) };
     const call = httpRequest({ host: '127.0.0.1', port, method, path, headers }, async (res) => {
       if (res.headers['set-cookie']) cookie = res.headers['set-cookie'][0].split(';')[0];
@@ -82,13 +82,25 @@ test('a visitor goes from the catalogue to a placed cash on delivery order over 
     const cart = (await send('GET', '/v1/cart')).body;
     assert.equal(cart.state, 'cash_confirmed');
     assert.deepEqual(cart.order.amountDue, quote.amountDue);
-    // The transport: a body that is too big, and an address that brings a host of its own.
+    // The transport: a body that is too big, and a host or an address that brings more than it should.
+    assert.equal((await send('GET', '/nothing', undefined, `${TRADING}/v1/catalogue?`)).status, 400);
     assert.equal((await send('PUT', '/v1/cart/lines', { itemRef: 'x'.repeat(5000) })).status, 400);
     for (const path of ['//evil.test/v1/catalogue', 'http://demo-gifts.localhost/v1/catalogue']) assert.equal((await send('GET', path)).status, 400);
   } finally {
     server.closeAllConnections();
     server.close();
   }
+});
+
+test('the transport tells the visitor\'s address as it sees it, not as the visitor names it', async () => {
+  const server = await serve(async (request, { address }) => new Response(address));
+  const headers = { 'x-forwarded-for': '203.0.113.7', forwarded: 'for=203.0.113.7' };
+  const seen = await new Promise((resolve, reject) => {
+    httpRequest({ host: '127.0.0.1', port: server.address().port, headers }, (res) => { res.setEncoding('utf8').once('data', resolve); }).on('error', reject).end();
+  });
+  server.closeAllConnections();
+  server.close();
+  assert.equal(seen, '127.0.0.1');
 });
 
 test('the store comes from the host name and from nothing else', async () => {
@@ -212,7 +224,7 @@ test('a change is taken only from the store\'s own page', async () => {
     }
   }
   assert.equal((await shopper.send('GET', '/v1/cart')).body.state, 'held');
-  assert.equal((await shopper.send('GET', '/v1/order')).status, 405); // a link can never place or cancel anything
+  for (const method of ['GET', 'PATCH', 'toString']) assert.equal((await shopper.send(method, '/v1/order')).status, 405, method); // a link can never place or cancel anything
 });
 
 test('the same checkout sent again and again books one order', async () => {
@@ -242,7 +254,8 @@ test('two clicks at once, with a check that passes once, make one order', async 
   await shopper.send('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 1 });
   await shopper.send('PUT', '/v1/cart/delivery', BOSTA);
   const both = await Promise.all([1, 2].map(() => shopper.send('POST', '/v1/order', { check: 'person-1' })));
-  assert.equal(new Set(both.filter((r) => r.body.ok).map((r) => r.body.orderId)).size, 1);
+  assert.deepEqual(both.map((r) => r.body.code), [undefined, 'check_needed']);
+  assert.equal((await shopper.send('GET', '/v1/cart')).body.order.orderId, both[0].body.orderId);
   assert.equal(fakes.calls.stock.length, 1);
 });
 
@@ -270,6 +283,7 @@ test('no stock is held before the bot check says it is a person', async () => {
   }
   const asked = [];
   const { browser } = setup({ botCheck: { verify: async (question) => { asked.push(question); return { human: true }; } } });
+  for (const none of [null, '', 7, {}]) assert.equal((await browser().order(none)).body.code, 'check_needed'); // not even asked
   await browser().order('token');
   assert.deepEqual(asked, [{ store: 'demo-trading', action: 'place_order', token: 'token' }]); // and no address
 });
@@ -340,6 +354,15 @@ test('one visitor reaches a limit, others and the next minute do not', async () 
   assert.equal((await greedy.send('GET', '/v1/catalogue')).status, 200); // reading has a limit of its own
   clock.t += 60 * 1000;
   assert.equal((await greedy.send('POST', '/v1/cart')).status, 200);
+});
+
+test('one visitor gets a quarter of a store\'s stock holds, in however many browsers', async () => {
+  const table = { ...stores, 'demo-trading': { ...stores['demo-trading'], maxOpenHolds: 4 } };
+  const { browser } = setup({ table });
+  assert.equal((await browser().order('person-1')).body.ok, true);
+  const second = await browser().order('person-2');
+  assert.deepEqual([second.status, second.body.code], [429, 'visitor_limit']);
+  assert.equal((await browser(TRADING, '198.51.100.2').order('person-3')).body.ok, true);
 });
 
 test('a store that uses all it can get never stops another store', async () => {

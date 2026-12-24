@@ -148,7 +148,7 @@ class ToolSets:
             return self.override[0]
         tag = f"{t}|{kind}|{json.dumps(plan, sort_keys=True)}"
         release = {"revision": plan["meta"]["revision"], "blueprintHash": sha("b" + tag), "artifactHash": sha("a" + tag), "setDigest": sha("s" + tag)}
-        return {"tenantId": t, "blueprintId": plan["meta"]["id"], "kind": kind, "refusal": self.refusal, "items": list(self.items),
+        return {"tenantId": t, "blueprintId": plan["meta"]["id"], "kind": kind, "refusal": self.refusal, "items": self.items,
                 "release": None if self.refusal else release, **self.patch}
 
     def publish(self, t, kind, plan):

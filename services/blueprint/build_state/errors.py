@@ -19,5 +19,5 @@ class BuildStateError(Exception):
     def __init__(self, code: str, detail: str = "", items: tuple = ()):
         self.code = code if code in CODES else "BS-001"
         self.detail = detail  # an enumerated reason or an identity code, never content
-        self.items = tuple(items)  # BS-018: the uncovered item ids ; BS-019, BS-020: the assistant ids (validated identifiers, never content), for `{item}`
+        self.items = tuple(items)  # BS-018: the uncovered item ids; BS-019, BS-020: the assistant ids (validated identifiers, never content), for `{item}`
         super().__init__(f"{self.code}: {CODES[self.code]}")

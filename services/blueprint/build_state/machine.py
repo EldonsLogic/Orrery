@@ -868,7 +868,7 @@ class BuildStateMachine:
         live = [b.live for b in (self._load(t, bp) for bp in self._log.streams(t)) if b.state == "live"]
         if len(live) != 1:
             raise BuildStateError("BS-004", "live")
-        return dict(live[0])
+        return live[0]
 
     def verify_tenant(self, tenant_id) -> list:
         """(blueprint id, code) for every build of the tenant whose log fails; an unreadable manifest raises BS-011."""

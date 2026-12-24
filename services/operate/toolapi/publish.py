@@ -1,10 +1,11 @@
 """Publishing a plan's tool set (OPR-021; Q-157, Q-162; ADR-0116 items 6 and 7, Proposed): the `tool_sets` port of the build
 state machine, which asks before it builds a sandbox and before it goes live.
 
-`publish`: compile the plan -> the artifact is whole and made from exactly this plan -> make the tools with the manifests of
+`publish`: every check that needs no tools -> compile the plan -> the artifact is whole and made from exactly this plan -> make the tools with the manifests of
 the components it resolved -> validate the plan with those tools and the instruction catalogue -> sign the set, store it
 with everything it was made from and read it back (`releases.py`). A draft only sees BP-AST-014 and BP-AST-015 as
-warnings ("this check did not run"); here they refuse like an error. `verify`: the same checks on the stored set before
+warnings ("this check did not run"); here they refuse like an error. The compiler has no rule for `assistants` yet
+(CMP-ART-001), so it still refuses a plan with a sound assistant; the first checks name what is wrong before that. `verify`: the same checks on the stored set before
 an apply is sent again. Whatever cannot be checked is refused, with no set signed."""
 from __future__ import annotations
 
@@ -53,13 +54,13 @@ def _manifests(artifact: dict, registry) -> list:
 
 class Publisher:
     def __init__(self, *, releases: Releases, compiler: Callable, context: Callable, signer, key_id: str,
-                 tool_registry: dict | None = None, metrics: dict | None = None):
+                 tool_registry: dict | None = None):
         """`compiler(plan, kind)` -> `CompileResult` for "sandbox" or "live". `context(tenant_id)` -> the validator's context
         with the component registry and `instruction_keys`; no instruction catalogue exists yet, so a plan with an assistant
-        that needs one is refused (Q-157). `signer` and `key_id`: the key service (ADR-0038). `tool_registry` and `metrics`
-        are what `generate_tool_api` calls `registry` and `metrics`."""
+        that needs one is refused (Q-157). `signer` and `key_id`: the key service (ADR-0038). `tool_registry`
+        is what `generate_tool_api` calls `registry`."""
         self._releases, self._compile, self._context = releases, compiler, context
-        self._signer, self._key_id, self._tool_registry, self._metrics = signer, key_id, tool_registry, metrics
+        self._signer, self._key_id, self._tool_registry = signer, key_id, tool_registry
 
     def publish(self, tenant_id: str, kind: str, plan: dict) -> dict:
         return self._answer("publish", tenant_id, kind, plan,
@@ -86,6 +87,9 @@ class Publisher:
 
     def _make(self, tenant_id, kind, plan) -> dict:
         context = self._context(tenant_id)
+        issues = [i for i in plan_issues(plan, None, context) if i.code != "BP-AST-014"]  # the tools come below
+        if issues:
+            raise _refused(plan, issues)
         made = self._compile(copy.deepcopy(plan), kind)
         if not made.ok:
             raise _refused(plan, made.errors)
@@ -93,7 +97,7 @@ class Publisher:
         if check_artifact(artifact) or artifact["blueprint"]["target"]["hash"] != blueprint_hash(plan):
             raise PlanRefused("tools", ["artifact"])  # changed after it was compiled, or made from another plan
         manifests = _manifests(artifact, context.registry)
-        made = generate_tool_api(plan, self._tool_registry, manifests, metrics=self._metrics, compiled=artifact)
+        made = generate_tool_api(plan, self._tool_registry, manifests, compiled=artifact)
         if not made.ok:
             raise _refused(plan, made.errors)
         tool_set = made.definition_set()

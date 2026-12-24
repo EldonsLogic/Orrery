@@ -214,7 +214,7 @@ class Rehearsal:
     """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
     `cover_reports` (default) adds the library report components and the synthetic platform stub so nothing blocks production; without it the
     template's reports, roles and approvals stay uncovered and go-live must be refused (BPL-071, DSC-020)."""
-    def __init__(self, monkeypatch, store_path, cover_reports=True, environment="production"):
+    def __init__(self, monkeypatch, store_path, cover_reports=True, environment="production", assistants=None):
         self.environment = environment
         # Open questions Q-53 (canonical adapter id) and Q-77 (Studio drops the attachment field for the fake): the
         # fake names the engine "frappe" and lacks "attachment", the compiler output targets "change_engine".
@@ -231,6 +231,8 @@ class Rehearsal:
         tmpl = os.path.join(REPO, "services/discovery/templates/trading-distribution/blueprint.template.json")
         self.bps = Store(instantiate(tmpl, self.draft_input["answers"], now="2026-11-22T09:00:00Z"))
         self.bp, self.bp_id = self.bps.v, self.bps.v["meta"]["id"]
+        if assistants:   # the template drafts none; the gap report and the quote below are about the plan with them
+            self.bp["assistants"] = assistants
         self.gap = analyse(self.bp, manifests_with_report_library(self.bp) if cover_reports else [cmp.certify(m) for m in cmp.manifests()],
                            self.environment)
         self.quote = generate_quote(self.bp, self.gap, default_price_book(), now=NOW)
@@ -411,13 +413,13 @@ def test_e2e_discovery_to_simulated_month_with_golden_sale_to_live(w):
     assert w.m.verify_tenant(T) == [] and w.m.status(T, w.bp_id)["state"] == "live"
 
 
-def test_an_assistant_without_checked_instructions_stops_the_build(w):
+def test_an_assistant_without_checked_instructions_stops_the_build(monkeypatch, store_path):
     """OPR-021 (Q-157): no instruction catalogue exists yet, so a plan with an assistant that needs one is not built."""
-    role = next(r for r in w.bps.v["roles"] if r.get("function") == "sales")
-    w.bps.v["assistants"] = [{"id": "sales_assistant", "department": "sales", "labels": {"ar": "مساعد المبيعات", "en": "Sales assistant"},
-                              "roles": [role["id"]], "instructionsKey": "assistants.sales.instructions", "tools": [{"tool": "customer.list"}],
-                              "limits": {"perCall": {"maxToolCalls": 8, "maxRows": 100}, "perDay": {"maxToolCalls": 200, "maxWrites": 40}},
-                              "memory": {"scope": "session"}, "provenance": {"source": "template", "ref": "x@0.1.0", "humanEdited": False}}]
+    w = Rehearsal(monkeypatch, store_path, assistants=[{
+        "id": "sales_assistant", "department": "sales", "labels": {"ar": "مساعد المبيعات", "en": "Sales assistant"},
+        "roles": ["sales_rep"], "instructionsKey": "assistants.sales.instructions", "tools": [{"tool": "customer.list"}],
+        "limits": {"perCall": {"maxToolCalls": 8, "maxRows": 100}, "perDay": {"maxToolCalls": 200, "maxWrites": 40}},
+        "memory": {"scope": "session"}, "provenance": {"source": "template", "ref": "x@0.1.0", "humanEdited": False}}])
     assert RealValidator()(w.bps.v) == []   # the draft passes with warnings, so the owner can still approve it
     w.m.create("author", **w.args())
     w.decide()
@@ -581,9 +583,9 @@ def test_an_invalid_draft_stays_in_draft_at_the_owner_gate(w):
     assert w.m.status(T, w.bp_id)["state"] == "draft" and w.engine.calls == []
 
 
-def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeypatch):
+def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeypatch, store_path):
     monkeypatch.setenv("ADAPTER_HARNESS", "no_such_module:factory")   # would raise if the rehearsal went through make_harness()
-    h = Rehearsal(monkeypatch).engine.h
+    h = Rehearsal(monkeypatch, store_path).engine.h
     assert isinstance(h, FakeHarness) and h.requires_binding()
 
 

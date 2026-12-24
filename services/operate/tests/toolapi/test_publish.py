@@ -12,7 +12,7 @@ import pytest
 from conftest import OPERATE
 
 from toolapi.publish import Publisher, _manifests, plan_issues
-from toolapi.releases import PlanRefused, ReleaseStore, Releases, pin_of
+from toolapi.releases import PlanRefused, ReleaseStore, Releases, blueprint_hash, pin_of
 from toolapi.result import canonical, hash_tools
 from toolapi.signing import DOMAIN
 
@@ -46,12 +46,22 @@ def compile_plan(plan, kind, manifests=MANIFESTS, **kw):
     return compile_blueprint(plan, Registry.from_manifests(manifests), MAPPING, environment="sandbox", **kw)
 
 
+def compile_with_assistants(plan, kind):
+    """Stands in for the compile rule that `assistants` still needs (the compiler answers CMP-ART-001): they make no engine
+    step, so this is the artifact of the plan without them, made out to the whole plan."""
+    made = compile_plan({k: v for k, v in plan.items() if k != "assistants"}, kind)
+    if made.ok:
+        made.artifact["blueprint"]["target"]["hash"] = blueprint_hash(plan)
+        seal(made.artifact)
+    return made
+
+
 class World:
     def __init__(self, path):
         self.keys, self.audit, self.kid = KeyService(), [], KID
         self.store = ReleaseStore(path / "releases.db")
         self.trusted, self.instructions, self.manifests, self.pins = frozenset({KID}), {KEY}, MANIFESTS, {}
-        self.compile, self.tool_registry = compile_plan, None
+        self.compile, self.tool_registry = compile_with_assistants, None
 
     def context(self, tenant_id):
         return ValidationContext(registry=Registry.from_manifests(self.manifests).as_validation_context_registry(),
@@ -83,7 +93,8 @@ class World:
         """What somebody who can write the store, but holds no key, can do."""
         (pin, body), = [(p, b) for t, p, b in self.rows() if t == tenant]
         release = json.loads(body)
-        self.store.put(tenant, pin, json.dumps(fn(release) or release, ensure_ascii=False))
+        fn(release)
+        self.store.put(tenant, pin, json.dumps(release, ensure_ascii=False))
 
     def resign(self, release, kid=KID, **header):
         """Somebody who does hold a key signs other content."""
@@ -186,9 +197,24 @@ def test_a_plan_without_assistants_needs_neither(w, bp):
     assert w.publish(bp)["refusal"] is None
 
 
-def test_a_plan_the_compiler_refuses_is_not_published(w, bp):
+def test_a_plan_with_an_error_is_refused_before_it_is_compiled(w, bp):
+    w.compile = lambda plan, kind: 1 / 0
     bp["roles"][0]["permissions"][0]["entity"] = "nothing"
-    assert (w.publish(bp)["refusal"], w.rows()) == ("tools", [])
+    assert (w.publish(bp)["refusal"], w.rows()) == ("tools", []) and w.audit[-1]["codes"][0].startswith("BP-REF-001")
+    w.instructions = None
+    assert w.publish(with_assistants(bp, assistant()))["items"] == ["sales_assistant"]
+
+
+def test_what_the_compiler_or_the_generator_refuses_is_not_published(w, bp, _compiled):
+    """The real compiler has no rule for `assistants` yet, so today it stops every plan that has one. When the rule lands,
+    this line turns red and `compile_with_assistants` goes."""
+    w.compile = compile_plan
+    assert (w.publish(with_assistants(bp, assistant()))["refusal"], w.rows()) == ("tools", [])
+    assert w.audit[-1]["codes"] == ["CMP-ART-001 /assistants"]
+    del bp["assistants"]
+    w.compile, w.tool_registry = (lambda plan, kind: _compiled), {"source": "test", "entity_classes": {"sales_invoice": "plain"}}
+    assert (w.publish(bp)["refusal"], w.rows()) == ("tools", [])     # a registry may not lower a class
+    assert w.audit[-1]["codes"] == ["TAPI-REGISTRY-002 /registry/entity_classes/sales_invoice"]
 
 
 def _other_plan(a, plan):
@@ -281,7 +307,7 @@ CHANGES = {
     "the registry": (lambda r: r.update(registry={"source": "attacker", "entity_classes": {"customer": "ledger"}}), "TAPI-REGISTRY-003"),
     "a part more": (lambda r: r.update(note="x"), "parts"),
     "a part less": (lambda r: r.pop("manifests"), "parts"),
-    "not an object": (lambda r: ["x"], "parts"),
+    "every part": (lambda r: r.clear(), "parts"),
 }
 
 
@@ -362,7 +388,7 @@ def test_no_trusted_key_no_key_service_and_no_live_plan_are_refused(w, bp, _comp
     assert "TAPI-SIG-004" in stored_refusal(w.releases.live, A)
 
 
-@pytest.mark.parametrize("body", ["", "no json", "null", "[" * 100_000, "NaN"])
+@pytest.mark.parametrize("body", ["", "no json", "null", '["x"]', "[" * 100_000, "NaN"])
 def test_a_set_that_cannot_be_read_is_refused(w, bp, _compiled, body):
     w.compile = lambda plan, kind: _compiled
     w.publish(bp)

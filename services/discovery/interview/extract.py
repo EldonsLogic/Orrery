@@ -194,6 +194,12 @@ def _business(q: Question, text: str) -> Optional[str]:
     return named.pop() if len(named) == 1 and plain and (not rest or rest[0] in _PLACE or rest[0].startswith("بال")) else None
 
 
+# "50 thousand" is not 50, "2 months" is not 2 days and "not 3" is not 3: the question is asked again. `_norm` has made "آ" and "أ" "ا".
+_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
+                       r"|(?:و|ب)?(?:ال)?(?:مي[هة]|م[اي]?ئ[هة]|الف|الاف|تلاف|الفين|مليون|مليونين|ملايين|مليار|نص|نصف|اسبوع|اسبوعين|اسابيع"
+                       r"|شهر|شهرين|شهور|اشهر|سن[هة]|سنتين|سنين|سنوات))(?= |$)")
+
+
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
     if q.id == "q_sector":
@@ -214,7 +220,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)
-        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()):
+        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not asks(text) and not _NOT_BARE.search(n):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
 

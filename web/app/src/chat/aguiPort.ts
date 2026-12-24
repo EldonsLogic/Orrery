@@ -19,6 +19,9 @@ export type AguiPortOptions = {
   url: string;
   /** Left out only for the online demo (ADR-0141): same origin, the session cookie says who asks. */
   getToken?: () => string | Promise<string>;
+  /** Online demo only: the latest reply when the page opened. Then `threadId` names the latest reply this page has shown
+   * whole, and the service takes a message as an answer only when that is its latest one: never from a tab left behind. */
+  lastShown?: () => string | undefined;
   locale?: () => string;
   fetch?: typeof fetch;
   newId?: () => string;
@@ -56,9 +59,11 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
   const listeners = new Set<(e: ChatEvent) => void>();
   let current: { abort: AbortController; gen: number } | null = null;
   let gen = 0;
+  let shown: string | undefined;
 
   const emit = (g: number, e: ChatEvent) => {
     if (!current || current.gen !== g) return; // a stale run never reaches the screen
+    if (e.type === 'text_end') shown = e.messageId;
     [...listeners].forEach((l) => l(e));
   };
 
@@ -81,7 +86,7 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
     };
     try {
       const body = JSON.stringify({
-        threadId,
+        threadId: (opts.lastShown && (shown ?? opts.lastShown())) || threadId,
         runId,
         messages: [{ id: newId(), role: 'user', content: req.text }],
         tools: [],

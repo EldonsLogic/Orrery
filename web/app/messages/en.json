@@ -2893,6 +2893,7 @@
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
       "passcode": "Passcode",
       "passcodeHint": "It came with the link.",
+      "agree": "If you open the demo, you agree to this.",
       "submit": "Open the demo",
       "submitting": "Opening the demo",
       "errorTitle": "The demo did not open",
@@ -2905,7 +2906,7 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep what it receives for up to 30 days, or longer if its safety checks flag it. Start again and Sign out do not delete that copy.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep a copy of what it receives. It is kept in the United States for up to 30 days, longer in some cases, such as up to 2 years when its safety checks flag it. Start again and Sign out do not delete that copy.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

@@ -67,6 +67,10 @@
   color: var(--color-text-muted);
 }
 
+.intro a {
+  color: var(--color-primary);
+}
+
 .form {
   margin-block-start: var(--space-1);
 }

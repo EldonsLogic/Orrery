@@ -12,6 +12,9 @@ customer-facing host needs does not exist yet.
 
 ## Decision
 A second, separate host, `services/studio/online.py`. The local host (`apphost.py`) keeps its loopback lock.
+The first pull request of this work (#943) brings only the storage with its limits (`online_store.py`) and the test phone
+(`demo_phone.py`), and nothing in it uses them; `online.py` and the rest of what is described below come with later pull
+requests of WEB-062.
 
 1. **Purpose and data.** One made-up-data demo behind one shared login. No customer, no pilot, no real data. The screen says
    so, says that an AI service reads the messages, and says when answers are deleted. It is switched off when the event ends.
@@ -28,14 +31,19 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    company (item 7) has a short prompt of its own.
    A stored ledger reserves the worst-case cost of each call before it is sent: 0.25 US dollars per space, 1 for all spaces
    one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
+   For a hosted use, ADR-0139 (it comes to main with pull request #898) asks for our gateway service, a data processing
+   agreement, approved region routes and a security review. This host runs without the first three, for made-up data only.
+   The AI provider keeps what it receives for a time: it says up to 30 days, with exceptions, such as up to 2 years when its
+   safety systems flag it (ADR-0139 has the source). "Start again" and "Sign out" delete nothing there.
 6. **Storage.** SQLite on the host's encrypted disk: the interview answers with the owner's words, the visitor's
    conversation, the draft's creation time, counts and AI cost. Disk encryption and backups are host settings, UNVERIFIED
    until the host is set up. The conversation is both sides of the chat. `GET /v1/demo/conversation` serves it back to the
    space's own cookie, so it shows again after a page change or a reload. It holds the latest 100 messages, at most 40,000
    characters in all; older ones are dropped, and a message that names the engine is left out. Stored answers are untrusted
-   and pass the interview's own validation when read. Phone numbers, e-mails, IBANs and long numbers are masked before
-   storing, in the conversation, in the owner's quoted words and in typed answers such as the company name; company
-   registration and VAT numbers stay in their answers, because those questions ask for them. A space, with its answers and
+   and pass the interview's own validation when read. The common shapes of phone numbers, e-mails and IBANs, and most numbers of 8 digits or more, are
+   masked before storing, in the conversation, in the owner's quoted words and in typed answers such as the company name.
+   Names and short local phone numbers are not masked. Company registration and VAT numbers stay in their answers, because
+   those questions ask for them. A space, with its answers and
    conversation, is deleted 30 days after its last visit; "Start again" deletes both at once. Host backups last 7 more days.
    The sealed approval log is in memory only. What is stored is a mark for each decision: a digest of this space, the kind of
    decision, the plan and the planned price, keyed with the host's secret. After a restart the screen shows exactly that plan
@@ -64,7 +72,7 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
      records, reports and departments. Here the judge decides in the place of the plan's own approvers, and the page says so and that the decision changes
      this practice company only. These open only after this space's owner has approved the plan. Code computes them from that plan and made-up
      sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the words and our list
-     of questions. Phone numbers, e-mails, IBANs, long numbers, the names of the practice company's customers, suppliers and
+     of questions. The common shapes of phone numbers, e-mails and IBANs, every number written in digits, the names of the practice company's customers, suppliers and
      items, and its document numbers are hidden; other words a judge types, people's names and misspelt names included, go
      as typed. Records, figures, the plan and other judges' data are never sent with a question. The words of a question are
      not stored. A reminder is a text to
@@ -99,6 +107,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    going online. An address is stored only as a digest keyed for one day.
    Rule: questions and payment reminders have a line and a pace of their own, so that they can never hold up another
    judge's approval, and Sign out works at once, also while the AI is answering.
+   Not built yet: this rule, and the hiding of supplier and item names in a typed question (item 7). Both come with a later
+   pull request, and the host does not go online before both are on main.
 9. **Logs** hold event names, counts, timings, the start of a space's id and error types: no message, name, code, cookie
    or passcode. When a daily or total limit is reached, one founder gets one message a day per limit through a webhook whose address is a host secret; it names
    the limit and nothing about a judge.
@@ -119,7 +129,8 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
   header is checked, because the limits per visitor count by that address. The service refuses to start on a public address
   without that setting, and refuses every sign-in, with a message to a founder, when the header holds no usable visitor address.
   The last entry of the header counts: it is the one the host's own proxy added. IPv6 visitors count per /48 network.
-- When the event ends: delete the host, its disk, the AI key and the passcode.
+- When the event ends, Eldon deletes the host, its disk and its backups, the AI key and the passcode. Nothing on the host
+  does this by itself.
 
 ## Supersedes
 none

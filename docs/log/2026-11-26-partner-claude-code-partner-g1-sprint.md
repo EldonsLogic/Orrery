@@ -1771,3 +1771,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #953 at 8dcefcc6: last fix-check PASS and RULES 42 PASS by Sonnet 5.5 (13:00Z). python-tests was red there: the bench runner still expected 10 live tests instead of 11; one-line fix pushed after the check. #966: slice 3 merged in.
 - Eldon's #936 approved at 9e8383aa by Opus 5.5 (12:56Z), two Lows open.
 - Open for the partner: cards L, M, N, O and P (given 12:55Z).
+
+**Coordinator 251 (from 13:03Z).**
+- Eldon's #955 approved at cccae514 and #954 at 7fecc665 (delta checks by Opus 5.5, 13:04Z). On #954 one Medium is open and named first in the review: the example band sits in the document but above the invoice, so a picture cut to the invoice loses it. The partner was told.
+- Merged at their approved heads: #973 (Tier 1, plan and questions), #965 (ERP-025 slice 8a, Eldon renewed his line-by-line at 1f76f5e6, 13:07Z), #963 and #964 (ADR texts, all stay Proposed; Eldon's four Medium points on each go into the next change of those records, before any is accepted).
+- CMP-046 slice 3 (builder Opus 5.5): split into #975 (the one UAE VAT rate file and its reader, draft, nobody has signed) and #976 (print and posting compare the posted rate with the file). Round 1 and RULES 42 by Sonnet 5.5 run now.
+- #953 at 459c7ea4: `merge-bookkeeping` is red (not required, an older merge resolved by hand). Eldon is asked to renew his review when `python-tests` and `real-bench-tests` are green. #966 at 395e23ce: last delta check by Sonnet 5.5 runs.
+- Asked the partner: card Q (may a UAE invoice be entered while the VAT file is unsigned; built: yes, only the print refuses) and card R (how code knows which tax line is VAT; must be settled before the file is signed).

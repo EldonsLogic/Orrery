@@ -87,8 +87,8 @@ def test_drafts_change_nothing_and_wait_for_no_one(country, currency, vat):
         invoice = rows(bp, month, "sales_invoice", ids)[credit["sales_invoice"]]
         assert credit["customer"] == invoice["customer"] and Decimal(credit["total_amount"]["value"]) < Decimal(invoice["total_amount"]["value"])
         assert credit["credit_date"] >= invoice["invoice_date"] and lines(credit)[0][0] in [i for i, _ in lines(invoice)]
-        table = figures(bp, month, ids)["reports"]["tables"]["stock_on_hand"][0]["rows"]
-        there = {(r[0], r[1]): r[2] for r in table}
+        tables = {t["id"]: t["rows"] for t in figures(bp, month, ids)["reports"]["tables"]["stock_on_hand"]}
+        there = {(r[0], r[1]): r[2] for r in tables["by_warehouse"]}
         assert transfer["source_warehouse"] != transfer["destination_warehouse"]
         assert all(int(n) <= there[transfer["source_warehouse"], i] for i, n in lines(transfer))
 

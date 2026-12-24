@@ -12,6 +12,7 @@ One small push on the practice company's figures (PR 959) after the independent 
 - services/datasets/plan_stock.py, plan_month.py: `reorder_levels`. The items of a purchase order that waits for a person get as their reorder level what is left of them while it waits: opening stock, less the sales orders and plus the purchase orders nobody has to decide on. Every other item keeps the 20 of the dataset
 - services/studio/practice/stock.py, figures.py: `low_table`, the low items with their numbers, on the stock report and on the Inventory page, absent when none is low. The rule for "low" itself is unchanged
 - services/datasets/tests/test_plan_month.py, test_plan_stock.py, services/studio/tests/test_practice_stock.py, test_practice_splits.py, test_practice_figures.py
+- services/studio/tests/test_practice_bank.py, test_practice_beside.py: both took the stock report's first table, or no department table at all, for granted; they now ask by name. They were not run before the first push, and GitHub was red for it (14 tests); no figure was wrong
 
 ## Checks
 - Tests first: 38 of 307 failed without the change; 346 pass with it (some tests were added on the way). The story is held in SAR, AED, EGP and QAR for six sizes: 1, 2 and 50 branches, usual, low and large limits.

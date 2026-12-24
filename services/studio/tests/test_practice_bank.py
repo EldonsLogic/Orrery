@@ -106,7 +106,7 @@ def test_nothing_else_changes(country, currency, vat):
     for ids in ([], held(bp, month)):
         assert release(bp, month, ids) == release(bp, bare, ids)
         now, before = figures(bp, month, ids), figures(bp, bare, ids)
-        assert now["home"].pop("cash") and now["departments"].pop("tables") and before["departments"].pop("tables") == {}
+        assert now["home"].pop("cash") and now["departments"]["tables"].pop("accounting")   # the low items stay, equal in both
         assert now["departments"]["homes"]["accounting"]["figures"].pop()["metric_id"] == "finance.cash_position"
         assert set(before["names"]) <= set(now.pop("names")) and before.pop("names") and now == before
 

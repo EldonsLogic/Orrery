@@ -12,6 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 import os
 import sqlite3
+import stat
 from typing import Any, Callable, Iterator, NamedTuple, NoReturn
 import urllib.parse
 
@@ -72,11 +73,13 @@ class ReadCalls:
         of one of 0 or 1 byte, also on a read-only connection. By `stat` only: opening and closing the file here would
         end the locks of the writer's connection."""
         try:
-            found = os.stat(self.path)
+            found = os.stat(self.path, follow_symlinks=False)
         except FileNotFoundError:
             self._main_file_lost("gone")
         except OSError as exc:
             raise MainFileUnseen.of("the database file", exc) from exc
+        if stat.S_ISLNK(found.st_mode):  # #1034 item 3: never followed; another file, not a cut one
+            self._main_file_replaced()
         if found.st_size < self._page_bytes:
             self._main_file_lost(f"only {found.st_size} bytes long")
         self._main_file_paged = False

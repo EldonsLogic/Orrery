@@ -46,10 +46,10 @@ class Case(e.Case):
 
     @staticmethod
     def fds() -> int:
-        return len(os.listdir("/proc/self/fd"))
+        return len(os.listdir("/dev/fd"))  # #1034 L24: not Linux only
 
     def looks(self, fail_at: int | None = None) -> tuple[list[tuple[str, str]], list]:
-        """Patches the five looks; records each one at a path of the spool (the lock file left out: step 1), and makes
+        """Patches the looks; records each one at a path of the spool (the lock file too, #1034 item 7), and makes
         the one numbered `fail_at` raise EIO. Returns the list it fills and the patches."""
         seen: list[tuple[str, str]] = []
         fds: dict[int, str] = {}
@@ -57,7 +57,7 @@ class Case(e.Case):
 
         def ours(path) -> bool:
             path = str(path)
-            return path.startswith(self.dir) and not path.endswith(".lock")
+            return path.startswith(self.dir)
 
         def look(name, path):
             seen.append((name, os.path.basename(str(path))))

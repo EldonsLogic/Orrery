@@ -38,7 +38,12 @@ class MainFileUnseen(SpoolError):
     @classmethod
     def of(cls, what: str, exc: OSError) -> "MainFileUnseen":
         """Item 9 of #947: names the errno (EIO, ELOOP, EMFILE), never `str(exc)`, which holds the path."""
-        return cls(f"{what}: {errno.errorcode.get(exc.errno or 0, type(exc).__name__)}")
+        return cls(f"{what}: {error_name(exc)}")
+
+
+def error_name(exc: OSError) -> str:
+    """The short name of an OS error (EIO, EACCES), never `str(exc)`, which holds the path (#1034 item 15)."""
+    return errno.errorcode.get(exc.errno or 0, type(exc).__name__)
 
 
 class SpoolFailedClosed(SpoolNotServing):

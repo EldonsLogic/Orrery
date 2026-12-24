@@ -1,0 +1,89 @@
+# Engine adapter: property changes the engine holds
+
+BPL-033 slice 2 (Eldon's D21 on #917, D2 on #916). A `field.set_property` or `relation.set_property` step is either
+written on the engine and read back, or refused at plan with a stable code before anything is written. No step answers
+"applied" with nothing written, except where the engine already holds the value the step sets (a held `/unique`, a held
+`/type`, below). The list lives in `frappe_backend.py` (`WRITTEN_PROPERTIES`, `HELD_ONLY_PROPERTIES`,
+`UNSET_VALUES`); `tests/test_bpl_033_slice2_phantom_steps.py` walks every property the Blueprint schema allows and fails
+when one is accepted at plan and leaves the engine unchanged, or when its rollback does not put it back.
+
+| Path | Field | Relation | Why |
+|---|---|---|---|
+| `/labels` | written (refused when only the Arabic label changes) | same | the English label, the one label the engine holds (as `field.add` writes it) |
+| `/labels/en` | written | written | the engine label |
+| `/labels/ar` (and any other locale) | refused | refused | the engine holds one label; writing Arabic there replaced the English one |
+| `/required` | written | written | `reqd`; unset writes 0 when the field was created mandatory |
+| `/readOnly` | written | not a relation property | `read_only`; unset writes 0 |
+| `/default` | written (a yes/no default as 1 or 0; refused when the engine would refuse it, below) | not a relation property | `default`; unset writes empty when the field was created with one |
+| `/options` | written (not on a link field, see the plan check; refused when it leaves out the current default, below) | refused | `options`; unset writes empty |
+| `/unique` | only when the engine already holds the value, else refused at plan (`unique_or_index`) | not a relation property | constraint DDL is deployed nowhere (Q-603) |
+| `/indexed` | refused (not a Blueprint field property: the SEC-022 allow-list in `engine.py` refuses it before the backend is asked) | not a relation property | the backend's held-only check for it is never reached |
+| `/type` | refused, unless the engine field already holds the target type (then passes and writes nothing, see below) | not a relation property | a column type change; no undo restores the data exactly |
+| `/precision`, `/maxLength` | refused | not a relation property | column changes |
+| `/min`, `/max`, `/computed` | refused | not a relation property | the engine has no place for them (and no generated code) |
+| `/target` | refused | refused | retargets stored links |
+| `/visibleToRoles` | refused | not a relation property | rights go through `role.upsert` only |
+| `/onDelete` | not a field property | refused | the engine has no delete rule on a link field |
+| `/cardinality`, `/kind` | not a field property | refused | one link field cannot become another kind of relation |
+| `/id` | refused | refused | the engine field name cannot be renamed |
+
+Every refusal above is `unsupported_value_type` (except `/unique`: `unique_or_index`). `WRITTEN_PROPERTIES` also lists
+`/hidden`, `/description` and `/label` for older callers, but they are not Blueprint field properties: the SEC-022
+allow-list refuses them at plan, so they never reach apply. A property that is written is still refused when it is
+unset or set from nothing and the engine cannot unset it (its undo would fail and lock the site after a later failing
+step). An unset is one write or one delete, never both: when the field's own row (Custom Field, or the DocField of a
+type the adapter made) holds the unset value the property setter is removed, otherwise the unset value is written as the
+setter through the guarded writer; a row that cannot be read is refused before any write.
+
+**A refused property the engine already holds** (fix round 1 of #938; the coordinator's choice under the partner's
+delegation, for Eldon's line-by-line read): a `field.set_property` of `/type` passes, and writes nothing, when the engine
+field's type is exactly the one this backend makes for the target type, with no options (a Select or Link target never
+counts). `string` and `email` are both a Data field with no options, so a `/type` between them passes and writes nothing.
+`/precision`, `/maxLength` and `/target` also have an engine value (`precision`, `length`, a link's `options`) but are
+not extended in this round: they stay refused. It is read on the engine at plan, at readiness and on execute. This lets an older site, whose backend answered
+applied to a type change and wrote nothing, roll that artifact back: the record follows the engine. Another type on the
+engine, a missing field or any other refused property stays refused. Such a step wrote nothing, so if a later step fails
+its undo puts back the record alone (the export-hash compare still checks the record came back); the same holds for a
+held `/unique`.
+
+Two more rules, read on the engine at plan, at the readiness check and on execute:
+
+- **Only fields the adapter placed.** A property change or a removal (`field.quarantine`, `relation.quarantine`: they
+  write `hidden` and `reqd`) needs a field the engine holds (`unsupported_value_type` otherwise) that this adapter placed
+  (`protected_subject` otherwise): a field of a type it made, or the Custom Field the engine holds now when the guarded
+  field writer created it for this site: an `APPLIED` audit row of a `dep_cf_` deployment (read under the site's identity
+  and the older host-name alias; prefix, status, site, type and field checked with exact case in Python) whose outcome
+  stores exactly that Custom Field's `creation` (fix round 2 of #938). The writer reads `creation` back as the engine
+  stores it (DATETIME(6), microseconds included) and stores it in the same statement that marks the row `APPLIED`, while
+  the deployment's locks are held; a creation it cannot read holds the deployment for recovery. Later "ours" means the
+  same value, so no clock, time zone, change of country or restore moves it, and a field deleted and made again by hand
+  (a new `creation`) is not ours. The engine keeps `creation` on every later save of the field (Customize Form saves it
+  in place); a customization sync from an app's files copies `creation` from the file, and then the field is refused
+  (fails closed). An older `dep_cf_` row with no stored value (written before fix round 2) proves nothing, before or after a
+  change of country: the owner sees `protected_subject` on that field for good, and applying again does not repair it
+  (the restore asks the same rule); nothing is live, so no customer site holds such a row. A Custom Field with no
+  readable creation is not ours either. An `entity.add` on an existing type creates its fields through the same writer,
+  so its entity-field journal is no proof of its own. A `field.add` or `relation.add` whose field the engine already
+  holds is a restore, so it needs the same. A field placed by hand or shipped with the engine is never changed. Known
+  gap, as before this PR: the undo that removes a property setter matches the type, the field and the property only, so
+  a setter someone else made by hand on a field we placed is removed too.
+- **No default the engine would refuse** (Eldon 18, 25 on #938). The engine refuses to save a field whose choice
+  default is not one of its choices, or whose yes/no default is not 0 or 1, and that refusal at the write used to lock
+  the site. A step that would leave such a field is refused (`unsupported_value_type`) at plan, at the readiness check
+  and before the write, on the field as the earlier steps of the same artifact leave it: `field.add` and `entity.add`
+  definitions, `/default` and `/options` set and unset, and `option.add`, `option.quarantine` and `option.reorder`, in
+  order (a choice an earlier `option.add` adds counts; a choice taken away while it is the default does not pass). A
+  yes/no default passes only unset, true, false, 0, 1, '0' or '1'. A `set_property` is also judged on its `before`, and
+  the plan walks the stored inverse after the forward, so neither compensation nor rollback writes a default that is no
+  longer a choice. A `field.add` or `entity.add` whose field the engine still holds only puts that field back; it writes
+  no default, so its default is not judged. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0).
+- **No undo the engine would refuse.** `field.quarantine` of a field, and `entity.quarantine` of a mapped entity with a
+  field, whose type has no engine type (an older site took `/type` = `attachment` and wrote nothing) are refused at plan,
+  judged on the record's element.
+
+**Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; the next slice): `min`, `max`, `computed`,
+`visibleToRoles` and the Arabic label in a `field.add` or `entity.add` definition; `onDelete` in a `relation.add`;
+`/options` when only the labels of the choices change; branch and department locations. Gaps also remain in
+`entity.quarantine` (it does not ask the "only ours" rule before it hides a journaled field) and in the option steps,
+which run in dev and test only and do not yet ask the "only ours" rule (they no longer remove the choice that is the
+default).

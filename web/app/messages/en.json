@@ -1733,7 +1733,20 @@
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
       },
-      "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision."
+      "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
+      "sample": {
+        "visit_log": "Visit log",
+        "need_1b2c3d4e": "A text that tries to give orders (test)",
+        "price_list": "Price list",
+        "site_checklist": "Site checklist",
+        "asset_register": "Asset register",
+        "training_record": "Training record",
+        "meeting_notes": "Meeting notes",
+        "complaint_log": "Complaint log",
+        "duplicate_register": "Second asset register",
+        "payroll_runs": "Payroll runs",
+        "safety_incident": "Safety incident"
+      }
     },
     "realm": {
       "label": "Staff realm",
@@ -3002,6 +3015,11 @@
       "consent": "Consent",
       "recorded": "Recorded",
       "canReceive": "Marketing consent"
+    },
+    "sample": {
+      "spring_offer_v1": "Spring offer message",
+      "ramadan_greeting_v2": "Ramadan greeting",
+      "internal_test": "Internal test"
     }
   },
   "inbox": {
@@ -3061,6 +3079,9 @@
       "noWindow": "Only an approved template can be sent.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
+    },
+    "sample": {
+      "order_update_v1": "Order update"
     }
   },
   "emailBuilder": {

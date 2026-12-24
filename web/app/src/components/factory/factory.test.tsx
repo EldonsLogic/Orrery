@@ -129,6 +129,24 @@ describe('component factory screens', () => {
     }
   });
 
+  it('calls a request by its name in both languages, with its code small beside it', () => {
+    for (const [l, name] of [['en', 'Complaint log'], ['ar', 'سجل الشكاوى']] as const) {
+      const out = detail(rec('CR-718293041526a7b8'), l);
+      expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).toContain(name);
+      expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).not.toContain('CR-');
+      expect(out).toMatch(/data-code[^>]*>CR-718293041526a7b8</);
+      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} → ${messages[l].console.factory.status.in_review}`);
+    }
+    for (const r of fixtureRequests) for (const l of ['en', 'ar'] as const) expect(Object.keys(messages[l].console.factory.sample)).toContain(r.need.ref);
+  });
+
+  it('calls a real request by the name in its draft, and by what was asked for while it has none', () => {
+    const real = { ...fixturePort, sample: undefined };
+    const heading = (id: string) => detail(rec(id), 'en', reviewer, real).match(/<h2[^>]*>(.*?)<\/h2>/)?.[1];
+    expect(heading('CR-4e5f607182930415')).toContain('Visit log');
+    expect(heading('CR-5f60718293041526')).toContain('training_record');
+  });
+
   it('denies a role without the factory view permission and a session that is not staff', () => {
     expect(wrap(<FactoryScreen />, 'en', claims(['support']))).toContain(messages.en.console.factory.noAccess.title);
     const shell = renderToString(

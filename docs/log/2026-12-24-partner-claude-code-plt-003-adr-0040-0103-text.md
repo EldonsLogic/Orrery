@@ -14,7 +14,14 @@ Text-only update of two Proposed records (ADR-0040 and ADR-0103) and one passage
 - docs/architecture/tenant-provisioning.md: section 9 D-3 marked resolved (Q-832), pointing at ADR-0040 item 22.
 
 ## Decisions
-- None. Proposed owners (queue close) and the proposed item 21 reading are marked "both founders to confirm".
+- None. Fix round 1 decides nothing either: the unblocked-cancel rule and the queue-close timing are held strict and put to the founders. Proposed owners (queue close) and the proposed item 21 reading are marked "both founders to confirm".
+
+## Fix round 1 (coordinator brief c244, Claude Opus 5.5)
+After the RULES 42 review of PR #963 at d8da31fa (Claude Opus 5.6: diff PASS, ADR-0103 design FAIL on one High):
+- ADR-0040 item 22: the partner's Q-832 answer is labelled as option A ("A"), with the card's option text; a block with any security cause stays a security stop; agents never resume or cancel in any state; item 21's proposed reading relies on ADR-0103's close until `ready`; who may cancel a workflow that is not blocked is named as open, with both founders and a written reason required until they decide.
+- ADR-0103 (still Proposed; additions marked "added 2026-12-24"): every listed process must show a start-up record, written only by a distinct start-up step, that the ADR-0099 3.7 part A replacements and the new worker and scheduler gate were in effect before it served, else the check fails (reporting mechanism UNVERIFIED, Decision 4 bench test); workers attached to the queues are compared with the unit list; a new, replaced or restarted unit is held back until it passes (a unit check; admitted sites stay open); the "process started after" alternative is dropped; the closing rule and cancel run until `ready`; `delete_site` refuses unless the record is closed; "or cancel" restored from Q-832; the queue-close text settles who, not when; stale facts fixed (pinned v15.131.0, scheduler, weekly event, ERP-048 row, `doc_events` guard).
+- docs/architecture/tenant-provisioning.md: reviewer nicknames removed from the test table (ADR-0040 item 26).
+- The design needs a re-check by a different model before RULES 42 (b) can pass.
 
 ## Tokens or cost
 Unknown.

@@ -29,7 +29,9 @@ class Names(unittest.TestCase):
         for line in (f'JWT_SECRET = "{V}"', f"DB_PASSWORD='{V}'", f'client_secret: "{V}"', f'"password": "{V}"',
                      f'"dbPassword": "{V}",', f'SECRET_KEY = "{V}"', f'cfg["API_TOKEN"] = "{V}"', f'token := "{V}"',
                      f'"DB_PASSWORD" => "{V}"', f'aws.secret-access-key = "{V}"', f'PASSWORD_VALUE = b"{V}"',
-                     f'DB_PASS = "{V}"', f'"pass": "{V}"', f'credentials = "{V}"'):
+                     f'DB_PASS = "{V}"', f'"pass": "{V}"', f'credentials = "{V}"',
+                     f'SECRET_KEY_BASE = "{V}"', f'DB_PASSWORD_PROD = "{V}"', f'DB_PASSWORD_2 = "{V}"',
+                     f'DB_PASSWORD: str = "{V}"', f'token: Optional[str] = "{V}"', f'const apiToken: string = "{V}"'):
             with self.subTest(line=line.replace(V, "...")):
                 self.assertTrue(labels(line))
 
@@ -49,6 +51,17 @@ class Names(unittest.TestCase):
     def test_a_placeholder_word_in_the_name_does_not_hide_the_value(self):
         self.assertTrue(labels(f'TEST_DB_PASSWORD = "{V}"'))
 
+
+    def test_a_default_value_is_seen(self):
+        for line in (f'os.getenv("DB_PASSWORD", "{V}")', f'os.environ.get("API_KEY", "{V}")',
+                     f"os.environ.setdefault('DB_PASSWORD', '{V}')", f"password: ${{DB_PASSWORD:-{V}}}",
+                     f"${{DB_PASSWORD={V}}}", f'process.env.JWT_SECRET ?? "{V}"', f"process.env.JWT_SECRET || '{V}'"):
+            with self.subTest(line=line.replace(V, "...")):
+                self.assertTrue(labels(line, "a.yml"))
+        for line in ('os.getenv("DB_PASSWORD", "changeme-1a")', "${DB_PASSWORD:-}", "${DB_PASSWORD:?set it 1a}",
+                     'process.env.JWT_SECRET ?? ""', 'os.getenv("REGION", "me-central2")'):
+            with self.subTest(line=line):
+                self.assertEqual(labels(line, "a.yml"), [])
 
     def test_a_value_inside_a_longer_text_is_seen(self):
         for line in (f'url = "https://h/x?token={V}"', f'q = "api_key={V}&x=1"', f'dsn = "Server=x;Password={V};Port=1"',
@@ -140,6 +153,7 @@ class Tree(unittest.TestCase):
             with redirect_stdout(out):
                 self.assertEqual(SCAN.main([]), 1)
         self.assertIn("a.py:2", out.getvalue())
+        self.assertNotIn("new branch", out.getvalue())
         self.assertNotIn(V, out.getvalue())
 
     def test_the_example_settings_file_is_scanned_too(self):
@@ -198,6 +212,7 @@ class Commits(unittest.TestCase):
         self.assertIn(f"{leak[:9]} a.py", out)
         self.assertNotIn(V, out)
         self.assertEqual(self.scan(leak, head)[0], 0)  # a removed line is not a new leak
+        self.assertIn("new branch", out)  # editing the line again cannot clear this check
 
     def test_a_file_cannot_hide_behind_a_faked_header(self):
         head = self.commit("a.py", f'++ b/docs/brand/x.py\nDB_PASSWORD = "{V}"\n')
@@ -212,6 +227,30 @@ class Commits(unittest.TestCase):
         self.git("commit", "-qm", "c")
         code, out = self.scan(self.base, self.git("rev-parse", "HEAD"))
         self.assertEqual((code, out.count("possible")), (1, len(names)))
+
+    def test_a_quote_in_a_file_name_does_not_switch_off_the_settings_rule(self):
+        self.assertEqual(self.scan(self.base, self.commit('a"b.env', f"DB_PASSWORD={V}\n"))[0], 1)
+
+    def test_a_value_added_only_while_resolving_a_merge_is_seen(self):
+        main = self.git("branch", "--show-current")
+        self.git("switch", "-qc", "side")
+        self.commit("a.py", "x = 'side'\n")
+        self.git("switch", "-q", main)
+        self.commit("a.py", "x = 'main'\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "-q", "side")
+        merge = self.commit("a.py", f'DB_PASSWORD = "{V}"\n')
+        self.assertEqual(len(self.git("rev-list", "--parents", "-1", merge).split()), 3)
+        code, out = self.scan(self.base, self.commit("a.py", "x = 2\n"))
+        self.assertEqual((code, out.count("possible")), (1, 1))
+
+    def test_a_file_that_is_not_read_is_named_once(self):
+        self.commit("build/a.py", "x = 1\ny = 2\n")
+        self.commit("docs/brand/b c.svg", "<svg/>\n")
+        code, out = self.scan(self.base, self.commit("build/a.py", "x = 3\n"))
+        self.assertEqual(code, 0)
+        self.assertEqual([line for line in out.splitlines() if "not scanned" in line],
+                         ["not scanned: build/a.py", "not scanned: docs/brand/b c.svg"])  # newest commit first
 
     def test_an_unknown_commit_fails(self):
         self.assertEqual(self.scan("0" * 40, self.base)[0], 2)

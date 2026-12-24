@@ -12,21 +12,20 @@ The secret scan now sees the common ways a password is written that it missed, a
 The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `client_secret`, a JSON `"password":` key and unquoted values in settings files all passed (tried with made-up values on main at 95609db37). It also read only the final files: a secret added in one commit and removed in the next stayed in the public history unseen.
 
 ## Files touched
-- `scripts/scan_secrets.py`: added patterns (quoted value under a compound name or JSON key, unquoted value in a settings or Markdown file, `name=value` inside a text, password inside an address, Stripe live key, signed token), `--commits BASE HEAD`, `.env.example` and files that are not clean UTF-8 are no longer skipped, a list of eleven made-up test values each bound to its file and its hash. The earlier patterns are unchanged and still read a line to its end.
-- `scripts/tests/test_scan_secrets.py`: new, 27 tests; the first 16 were written before the script and failed on the old one.
+- `scripts/scan_secrets.py`: added patterns (quoted value under a compound name or JSON key, unquoted value in a settings or Markdown file, `name=value` inside a text, a default value as in `getenv("DB_PASSWORD", "...")`, password inside an address, Stripe live key, signed token), `--commits BASE HEAD`, `.env.example` and files that are not clean UTF-8 are no longer skipped, a list of eleven made-up test values each bound to its file and its hash. The earlier patterns are unchanged and still read a line to its end.
+- `scripts/tests/test_scan_secrets.py`: new, 31 tests; the first 16 were written before the script and failed on the old one.
 - `.github/workflows/ci.yml`: the `secret-scan` job fetches the history and scans the commits of the PR.
 - `docs/PLAN.md`: the INF-006 row names the three pipeline gaps the partner asked for.
 
 ## Checks
-- Full history of main (5,842 commits, merges counted, 20 seconds): 0 hits. With the list of made-up values switched off the first version found exactly those values, so the run does read the lines.
-- The 24 open pull requests, scanned the same way with the final version: 0 hits, so none turns red because of this change.
+- Full history of main (5,863 commits, merges counted, 38 seconds): 0 hits. With the list of made-up values switched off the first version found exactly those values, so the run does read the lines.
+- The 25 open pull requests, scanned the same way with the final version: 0 hits, so none turns red because of this change.
 - Tree scan: about 7 seconds, 8 before. About 10,000 random repeated inputs of 20,000 characters: none slower than 0.3 seconds, so no input was found whose time grows faster than its length.
-- Deliberate breaks in a scratch copy: eleven on the first version, 25 on the second, 4 on the third, 2 on the fourth. Two were missed at first (skipping `.env.example`, accepting a name instead of a full commit id); each got its own test.
+- Deliberate breaks in a scratch copy: eleven on the first version, 25 on the second, 4 on the third, 2 on the fourth, 9 on the fifth. Two were missed at first (skipping `.env.example`, accepting a name instead of a full commit id); each got its own test.
 
 ## Known limits
 - Under a compound name the value must hold a digit next to letters, a capital inside a word or one of `!@#%^&*+=`. A password of plain lower-case words, such as four joined words, still passes there; without this limit 32 ordinary test values and web settings in 16 files would be flagged.
 - A value that contains a word such as `test` or `example` still passes, as before.
-- Lines added only inside a merge commit are seen by the tree scan, not by the commit scan.
 - Not seen: a value under a bare `auth` name, `ENV NAME value` without a sign in a Dockerfile, passwords given as command options.
 - `docs/brand/`, `dist/`, `build/` and image names stay skipped, as before. A pull request runs its own copy of this script, so a change to the script needs a careful review.
 - GitHub's own secret scanning (GOV-026) stays the check for provider tokens.
@@ -41,6 +40,15 @@ The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `
   - Kept: L3 (skip rules older than this change, listed above) and L4 (a rare false alarm on names such as `existingSecret`).
 - Check of the fixes at dcd023c38, same reviewer: changes needed, 2 Medium, 2 Low, all caused by the fixes and all fixed. N1: `?token=` repeated on one line took time that grew with the square of its length (the author found the same in the signed-token pattern). N2: a value in a link was missed when a space, the end of the line, a backtick or a bracket followed it. N3: a file name with odd bytes could turn into a skipped path in the commit scan. N4: a wrong statement on the slowest input in this log.
 - Third check at 6d84cbd8a, same reviewer: N1 to N4 closed; 1 Medium, caused by the N2 fix: a value with a bracket or a comma among its first characters was cut and missed. Fixed: the value holds the same characters as at dcd023c38 again, only what may follow it was widened, so no earlier detection is lost.
+- Fourth check at 8367d360c, same reviewer: approve.
+
+## Review from Eldon's side at 8367d360c (Claude Sonnet 5.6): changes requested, 2 Medium, 3 Low, all fixed
+1. The help text told people to edit the line, but the commit scan stays red because the older commit is still read. In that mode it now says to use a new branch and a new pull request.
+2. Nine common forms passed: names with an ending (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`, `DB_PASSWORD_2`), a type between name and value, and default values. All are seen now. On 322,000 random lines nothing found at 8367d360c is lost.
+3. A value added only while resolving a merge was not seen by the commit scan. It is now (`--diff-merges=remerge`, git 2.35 or later), so that limit is gone from the list above.
+4. A file name with a quote switched off the rule for settings files. Fixed.
+5. The commit scan now prints `not scanned: <path>` once for each file it skips.
+The remark that the pull request text was out of date did not apply: it had been corrected before the review.
 
 ## Next step
 INF-006 (b): the Python tests report on every PR. It waits for the open pull requests that change `tests.yml`. Then (c), the dependency audit.

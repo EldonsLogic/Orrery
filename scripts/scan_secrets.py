@@ -33,12 +33,16 @@ PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|your[_-]|xxxx|dummy
 # "?token=..." passed. These see them. Such names are common in code and tests, so the value must also look made by a machine or
 # chosen as a password (LOOKS_REAL); a value of plain words under such a name still passes.
 _NAME = (r"(?<![A-Za-z0-9])[A-Za-z0-9_.-]{0,64}?"
-         r"(?:password|passwd|passphrase|(?<![A-Za-z])pass|pwd|credentials?|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?")
-QUOTED = re.compile(rf"""(?i){_NAME}["']?\]?\s*(?::=|=>|[:=])\s*[bru]{{0,2}}(["'])(?P<value>[^"'\s$<{{][^"'\s]{{7,}})\1""")
+         r"(?:password|passwd|passphrase|(?<![A-Za-z])pass|pwd|credentials?|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?"
+         r"(?:[_-](?:base|prod|production|staging|dev|old|new|[0-9]{1,3}))*")
+_TYPE = r"(?:\s*:\s*(?:string|str|bytes|Final(?:\[str\])?|Optional\[str\]|str \| None))?"
+QUOTED = re.compile(rf"""(?i){_NAME}["']?\]?{_TYPE}\s*(?::=|=>|[:=])\s*[bru]{{0,2}}(["'])(?P<value>[^"'\s$<{{][^"'\s]{{7,}})\1""")
 BARE = re.compile(rf"""(?i)^\s*(?:-\s+)?(?://[^\s=]{{1,200}}:)?(?:(?:export|env|arg|set)\s+)?{_NAME}\s*[:=]\s*(?P<value>[^\s"'$<{{(\[*&#][^\s"'#]{{7,}})\s*(?:#.*)?$""")
 # The value may hold a bracket or a comma, so these may follow it but do not cut it. "?" must stay among them: it also starts a
 # match, and without it a line of repeated "?token=" takes minutes.
 INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'&;$<{{(\[*%\\][^\s"'&;<{{(\\]{{7,}})(?=["'?&;)>,}}`\]\\\s]|$)""")
+DEFAULT = re.compile(rf"""(?i)(?:(?:getenv|environ\.get|environ\.setdefault|env\.get)\(\s*["']{_NAME}["']\s*,\s*["']|\$\{{{_NAME}:?[-=]"""
+                     rf"""|process\.env\.{_NAME}\s*(?:\?\?|\|\|)\s*["'])(?P<value>[^"'\s$<{{}}]{{8,}})""")
 URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]{0,20}://[^\s/:@"'<>{}$]{0,64}:(?P<value>[^\s/@"'<>{}$]{6,})@""")
 CONFIG = re.compile(r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.(?:ya?ml|ini|cfg|conf|cnf|toml|properties|env|sh|bash|md)|Dockerfile[^/]*|\.npmrc|\.pypirc)$")
 LOOKS_REAL = re.compile(r"[0-9].*[A-Za-z]|[A-Za-z].*[0-9]|[a-z][A-Z]|[!@#%^&*+=]")
@@ -78,7 +82,7 @@ def findings(rel, line):
             hits.append((label, m.group(0)))
     if not hits:
         for label, rx in (("secret in a named value", QUOTED), ("secret in a named value", BARE),
-                          ("secret inside a text", INNER), ("password in an address", URL)):
+                          ("secret inside a text", INNER), ("secret as a default", DEFAULT), ("password in an address", URL)):
             if rx is BARE and not CONFIG.search(rel):
                 continue
             for m in rx.finditer(line):
@@ -118,13 +122,14 @@ def read_commits(base, head):
     """The added lines of every commit of base..head. --text: a PR's own .gitattributes must not hide a file as binary."""
     return subprocess.run(
         ["git", "-c", "core.quotePath=false", "log", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
-         "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", f"{base}..{head}", "--"],
+         "--no-renames", "--diff-merges=remerge", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", f"{base}..{head}", "--"],
         cwd=ROOT, capture_output=True, check=True).stdout.split(b"\n")
 
 
 def commit_lines(log):
     """A secret removed again by a later commit is still in the history, so each commit is read, not only the result."""
     commit = rel = ""
+    unread = set()
     in_hunk = False  # an added line may itself look like a header
     for line in log:
         if line.startswith(b"commit "):
@@ -135,8 +140,14 @@ def commit_lines(log):
             in_hunk = True
         elif not in_hunk and line.startswith(b"+++ b/"):
             rel = line[6:].decode("utf-8", "replace").rstrip("\t")  # not decode(): a dropped byte could make it a skipped path
-        elif in_hunk and line.startswith(b"+") and not skipped(rel):
-            yield f"{commit} {rel}", rel, decode(line[1:])
+        elif not in_hunk and line.startswith(b'+++ "b/'):  # git quotes a name that holds a quote or a control character
+            rel = line[7:].decode("utf-8", "replace").rstrip('\t"')
+        elif in_hunk and line.startswith(b"+") and rel not in unread:
+            if skipped(rel):
+                unread.add(rel)
+                print(f"not scanned: {rel}")
+            else:
+                yield f"{commit} {rel}", rel, decode(line[1:])
 
 
 def main(argv=None):
@@ -161,7 +172,11 @@ def main(argv=None):
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"secret scan: cannot scan: {decode(getattr(exc, 'stderr', None) or b'').strip() or exc}")
         return 2
-    if hits:
+    if hits and args.commits:
+        print("The commit that added it stays in this pull request, so editing the line does not clear this check. "
+              "A real secret: rotate it first (SECURITY.md). A made-up one: put a word such as example, dummy or test in the value, "
+              "then open a new branch from main with the corrected files, and a new pull request.")
+    elif hits:
         print("A real secret: rotate it first (SECURITY.md); removing the line does not take it out of the history. "
               "A made-up one: put a word such as example, dummy or test in the value.")
     print(f"secret scan: {hits} hit(s){scope}")

@@ -1,0 +1,35 @@
+{
+ "budget": {
+  "limit": 100000,
+  "used": 90000,
+  "asked": 20000,
+  "allowed": false
+ },
+ "audit": {
+  "entries": [
+   "plan.approved",
+   "invoice.approved",
+   "user.invited"
+  ],
+  "passed": 3,
+  "changed": 2,
+  "changedTo": "invoice.deleted",
+  "code": "AUD-003"
+ },
+ "switch": {
+  "before": [
+   true,
+   true
+  ],
+  "after": [
+   false,
+   false
+  ]
+ },
+ "usage": {
+  "used": 84,
+  "allowance": 100,
+  "asked": 20,
+  "allowed": false
+ }
+}

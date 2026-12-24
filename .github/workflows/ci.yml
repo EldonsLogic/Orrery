@@ -36,10 +36,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # the commits step reads the history of the PR
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python3 scripts/scan_secrets.py
+      - name: Lines added by each commit of the PR (a secret removed again stays in the public history, INF-006)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/scan_secrets.py --commits "$BASE_SHA" "$HEAD_SHA"
 
   repo-hygiene:
     runs-on: ubuntu-latest

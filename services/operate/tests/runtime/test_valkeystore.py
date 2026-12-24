@@ -282,6 +282,22 @@ def test_a_hit_sent_again_keeps_its_first_time(server):
     time.sleep(0.1)
     store.take(w, "a", (), 1.0)
     assert server.admin.zscore(stored(w[0].key), "a") == first
+    owed = (Owed(w[0].key, 60.0, "x", 1.0),)
+    store.take((), "", owed, 1.0)
+    first = server.admin.zscore(stored(w[0].key), "x")
+    time.sleep(0.1)
+    store.take((), "", owed, 1.0)
+    assert server.admin.zscore(stored(w[0].key), "x") == first
+
+
+def test_the_time_limit_is_that_of_the_call_not_of_the_open_connection(server):
+    store = server.store()
+    store.check()  # opened with 5 seconds
+    server.admin.client_pause(1500, all=True)
+    start = time.monotonic()
+    assert fault(store.take, one(), "a", (), WAIT) == "timeout" and time.monotonic() - start < 1.0
+    time.sleep(1.5)
+    assert store.take(one(), "b", (), 1.0).counts[0][0] == 1  # not the late answer to "a"
 
 
 def test_the_wait_counts_every_hit_over_the_limit(server):
@@ -306,12 +322,13 @@ def test_a_server_clock_set_back(server):
     time.sleep(1.0)
     ahead = int(server.admin.hget("limits:memory", "last"))
     server.admin.hset("limits:memory", "last", ahead + 3_000_000)  # a little: time stands still until it is there
+    server.admin.zadd(stored(w[0].key), {"soon": ahead + 2_000_000})  # so a hit from just before the step still counts
     kept = store.take(w, "b", (), 1.0)
-    assert kept.memory_s >= 1.0 and kept.counts[0][0] == 2
+    assert kept.memory_s >= 1.0 and kept.counts[0][0] == 3
     server.admin.hset("limits:memory", "last", ahead + 3_600_000_000)  # an hour: hits from later go, and it says so
     server.admin.zadd(stored(w[0].key), {"later": ahead + 3_600_000_000})
     again = store.take(w, "c", (), 1.0)
-    assert again.memory_s == 0.0 and again.counts[0][0] <= 3
+    assert again.memory_s == 0.0 and server.admin.zscore(stored(w[0].key), "later") is None
 
 
 def test_a_wrong_password_and_a_user_with_too_few_rights(server):

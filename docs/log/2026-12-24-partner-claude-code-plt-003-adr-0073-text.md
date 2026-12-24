@@ -33,3 +33,10 @@ Unknown.
 
 ## Next step
 Different-model read of the diff, then Eldon's delta line-by-line review and his acceptance of the 3.2 and 3.6 residuals (PLT-003, CE-SEC-011); then the partner's yes to Accepted.
+
+## Fix round 2 (coordinator brief c248, Claude Opus 5.5; fix-check of #964 at 58ef4d95, Claude Opus 5.6)
+- Founder answers recorded: Q-949, Q-950 and Q-951, answered by both founders on 2026-12-24, option 1 each (the partner, verbatim "H. H1. A / H2. A / H3. A", PR #964 comment 8031116450; Eldon, PR #964 comment 8032610385, quoted word for word in the ADR). Only the principle each question asked is written as decided; the mechanisms this ADR built around them (record-once rule, repair, migration precondition, pending and filled ids, lease rule, test benches outside the kill rule) stay (P) for Eldon's line-by-line read.
+- Status stays Proposed: Eldon's line-by-line read and his word on the 3.2 and 3.6 risks are still to come, and Q-952 waits for the bench probe (header line).
+- N1 to N5 of the fix-check closed by text (Revision 5 table): the kill trade-off corrected; (P) two approved, logged repairs (a lost table restored from a backup; a record change only for a database that predates the id or the journal tables; with no backup, changes stay stopped) and the Step 3 discard case; a state row without an audit table refuses; CE-SEC-012 and CE-SEC-014 named as waiting; the migration starts only once the journal tables are recorded; the rebind runs under the one-worker lease; T27's migration part moves to CE-SEC-013.
+- `docs/open-questions.md` not edited (rows Q-949 to Q-952 are on main, #969); the answer lines for the next plan-edit PR are with the coordinator.
+- Decisions taken here: none.

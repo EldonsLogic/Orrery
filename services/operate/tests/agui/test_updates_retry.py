@@ -183,6 +183,13 @@ def test_the_stream_shows_the_whole_backlog_once_the_resolver_is_back(make, fail
     assert ids(evs) == ["thr_1", "thr_2", "thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
 
 
+def test_the_place_the_feed_has_scanned_to_does_not_pass_over_an_undecided_item(make):
+    """The feed looked all three up and says so; the authorizer has not decided about the second one yet."""
+    deps, _ = make()
+    evs, _ = collect(updates(deps, cfg=cfg_for(outbox(Flaky()), authorize=Flaky(2, times=1)), polls=3))
+    assert ids(evs) == ["thr_1", "thr_2", "thr_3"]
+
+
 def test_an_event_that_can_never_be_looked_up_is_given_up_and_the_rest_is_shown(make):
     deps, store = make()
     flaky = Flaky(2)

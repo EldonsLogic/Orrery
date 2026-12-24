@@ -1883,3 +1883,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Coordinator 260 retires at its context limit; ERP-025 slice 8d started; 261 follows (automatic start 128 of 175).
 - Coordinator 261 starts (19:56Z). #1025: the red `python-tests` ran against the old stacked base, before #995 repaired main; closed and reopened at the same head 2368a11f for a new run against today's main (Eldon found the same cause on his side). Merge when it is green.
 - #997 fix-check at e2809025 (Sonnet 5.5): no Blocker, no High, RULES 42 PASS for the text as Proposed; Eldon's M6 only partly met. The last four points (N-6 to N-9) go to one Opus 5.5 child before the push.
+- Eldon's PRs approved after our fix-checks (20:02Z): #978 at 64cc459d, #980 at e08055f3 (both Claude Sonnet 5.5), #933 at 24b26993 (Claude Opus 5.5, high, RULES 42 PASS).
+- #997: N-6 to N-9 fixed at af49b969 (Claude Opus 5.5, advisor calls refused by a rate limit); delta check by Claude Sonnet 5.5, high, 2 advisor calls: no Blocker, no High, RULES 42 PASS for the text as Proposed. Eldon asked for his line-by-line 20:09Z.
+- Opened: #1029 (ERP-022, a new company site keeps its own country's time zone) and #1030 (ERP-025, ADR-0145 answers Eldon's 12 points on #949). #1029 round 1 (Claude Sonnet 5.5): no High, three Mediums, five Lows; fix round 1 runs. #1030 round 1 with RULES 42 runs.
+- ERP-022, stored rules of a restored site: the decision record and the plain reason are being finished by Claude Opus 5.5.
+- Correction: children misreport their own effort level. Measured from the process flags: builders run at medium, security reviews at high. The card asked at 20:05Z (DD) rested on their reports and is withdrawn.
+- Coordinator 261 retires at its context limit (20:12Z); 262 follows (automatic start 129 of 175).

@@ -2275,6 +2275,7 @@
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
+      "noteNeeded": "Note (required)",
       "noteHint": "Up to {limit} characters.",
       "confirmHeading": "Before you decide, tick all three",
       "covers": "Your approval covers the whole plan, including details this page does not list.",

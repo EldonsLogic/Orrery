@@ -128,8 +128,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
   const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
-  // The form opens under the choice, on a phone mostly out of sight: the focus goes to the first thing to do in it, and the
-  // form comes in from its top. Not when the page opens on a choice: nothing moves on its own.
+  // The form opens under the choice, on a phone mostly out of sight: it comes in from its top, also when the page opens on
+  // a choice. The focus goes to the first thing to do in it only when the owner chose.
   const formBox = useRef<HTMLDivElement>(null);
   const [picks, setPicks] = useState(0);
   useEffect(() => {
@@ -142,8 +142,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const patch = (p: Partial<Form>) => form && setStored({ ...form, ...p });
 
   const [opened, setOpened] = useState(initialChoice === 'approve');
+  // A second tap on the same choice keeps what is filled in and only brings the owner back to the form.
   const pickChoice = (d: DecisionKey) => {
-    setStored(emptyForm(view, d));
+    if (d !== choice) setStored(emptyForm(view, d));
     setPicks((n) => n + 1);
     if (d === 'approve') setOpened(true);
   };
@@ -338,7 +339,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     return <>{sentence ?? inWords(gapKind(g), g.ref)}{same.length > 0 ? <span className={styles.muted}> {t('gap.both')}</span> : null}</>;
   };
   const gapCounts = (s: GapsSection) => {
-    const { counts } = gapLines(s);
+    const { counts } = gapLines(s, planItems);
     return t(counts.not_analysed ? 'ui.gapCountsUnchecked' : 'ui.gapCounts', counts);
   };
   /** A requirement id is `kind:ref`, both internal. */
@@ -353,7 +354,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   /** What keeps the plan from going live, by name. A part that is only partly covered counts when it is a legal one
    *  (`_blocks_row` in services/discovery/owner_approval/sections.py), or when nothing else does. */
   const missing = (s: GapsSection) => {
-    const items = gapLines(s).lines.map(([g]) => g); // rows joined in one line stand the same
+    const items = gapLines(s, planItems).lines.map(([g]) => g); // rows joined in one line stand the same
     const open = items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
     const rows = open.length > 0 ? open : items;
     if (!s.blocksProductionKey || rows.length === 0) return null;
@@ -368,7 +369,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
       <p className={styles.text}>{gapCounts(s)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
       <ul className={styles.rows}>
-        {gapLines(s).lines.map((line, i) => (
+        {gapLines(s, planItems).lines.map((line, i) => (
           <li key={i}>
             <Badge tone={line[0].status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={line[0].status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(line[0].statusKey)}</Badge> {gapRow(line)}
           </li>
@@ -442,11 +443,13 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     coverBar(formOpen);
     return () => coverBar(false);
   }, [coverBar, formOpen]);
+  const noteNeeded = deciding?.noteRequired ?? false;
   const note = (
     <TextField
       id={noteId}
       disabled={sending}
-      label={t('ui.note')}
+      required={noteNeeded}
+      label={t(noteNeeded ? 'ui.noteNeeded' : 'ui.note')}
       hint={t('ui.noteHint', { limit: view.noteLimit })}
       maxLength={view.noteLimit}
       value={form?.note ?? ''}
@@ -571,9 +574,10 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
                 <div className={styles.covers}>
                   <p>{t('ui.covers')}</p>
                   {whole ? <details className={styles.fold}><summary>{t('ui.notListed')}</summary>{notListed(whole)}</details> : null}
-                  <details className={styles.fold}><summary>{t('ui.addNote')}</summary>{note}</details>
+                  {noteNeeded ? null : <details className={styles.fold}><summary>{t('ui.addNote')}</summary>{note}</details>}
                 </div>
-              ) : note}
+              ) : null}
+              {approving && !noteNeeded ? null : note}
             </div>
             <div className={styles.fields}>
               {stepUp}

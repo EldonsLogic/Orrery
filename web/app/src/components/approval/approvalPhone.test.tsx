@@ -124,6 +124,64 @@ describe('after the choice', () => {
     expect(document.activeElement).toBe(host.querySelector('fieldset input'));
   });
 
+  it.each(LOCALES)('and keeps the ticks, the note and the code: it only moves the focus (%s)', async (l) => {
+    const port = fakePort();
+    mount(fixtureReview, l, { port });
+    const T = messages[l].ownerApproval;
+    const ticks = () => [...host.querySelectorAll<HTMLInputElement>('fieldset input')];
+    await click(button(T.decision.approve));
+    await click(fold(T.ui.addNote).querySelector('summary')!);
+    await type('as agreed');
+    await click(ticks()[0]!);
+    await click(ticks()[1]!);
+    const code = host.querySelector<HTMLInputElement>('#code')!;
+    code.value = '123456';
+    await click(button(T.decision.approve));
+    expect(document.activeElement).toBe(ticks()[0]);
+    expect(ticks().map((c) => c.checked)).toEqual([true, true, false]);
+    expect([fold(T.ui.addNote).open, host.querySelector<HTMLInputElement>('input[maxlength]')!.value]).toEqual([true, 'as agreed']);
+    expect([host.querySelector('#code') === code, code.value]).toEqual([true, '123456']);
+    await click(ticks()[2]!);
+    await click(button(T.ui.submit.replace('{decision}', T.decision.approve)));
+    expect(port.calls.map((c) => [c.decision, c.note, c.confirmations.length])).toEqual([['approve', 'as agreed', 3]]);
+  });
+
+  it.each(LOCALES)('another choice starts empty, and so does the first one after it (%s)', async (l) => {
+    const { m } = await open(l, 'approve');
+    await type('as agreed');
+    await click(host.querySelector('fieldset input')!);
+    await click(button(m.decision.request_changes));
+    expect(host.querySelector<HTMLInputElement>('input[maxlength]')!.value).toBe('');
+    await type('other');
+    await click(button(m.decision.approve));
+    expect(host.querySelector<HTMLInputElement>('input[maxlength]')!.value).toBe('');
+    expect(host.querySelectorAll('fieldset input:checked')).toHaveLength(0);
+  });
+
+  it.each(LOCALES)('a note that the approval asks for stands open and says so, and Send waits for it (%s)', async (l) => {
+    const port = fakePort();
+    mount({ ...fixtureReview, decisions: fixtureReview.decisions.map((d) => ({ ...d, noteRequired: d.key === 'approve' })) }, l, { port });
+    const T = messages[l].ownerApproval;
+    await click(button(T.decision.approve));
+    const note = host.querySelector<HTMLInputElement>('input[maxlength]')!;
+    const send = button(T.ui.submit.replace('{decision}', T.decision.approve));
+    expect([note.closest('details'), fold(T.ui.addNote), before(note, send)]).toEqual([null, undefined, true]);
+    expect([note.labels![0]!.textContent, note.required]).toEqual([T.ui.noteNeeded, true]);
+    for (const c of host.querySelectorAll('fieldset input')) await click(c);
+    expect(send.disabled).toBe(true);
+    await type('as agreed');
+    expect(send.disabled).toBe(false);
+    await click(button(T.decision.reject)); // here the note is free to leave out
+    expect([host.querySelector<HTMLInputElement>('input[maxlength]')!.labels![0]!.textContent, host.querySelector<HTMLInputElement>('input[maxlength]')!.required]).toEqual([T.ui.note, false]);
+  });
+
+  it('what opens under a name or under the choice is tall enough for a finger, and keeps its arrow', () => {
+    const css = readFileSync(join(__dirname, 'Approval.module.css'), 'utf8');
+    const rule = /\.fold > summary \{([^}]*)\}/.exec(css)![1]!;
+    expect(rule).toContain('min-block-size: var(--touch-target)');
+    expect(rule).not.toContain('display');
+  });
+
   it.each([[{ top: 500, bottom: 1300 }, 1], [{ top: 100, bottom: 700 }, 0]] as const)('brings the whole form into sight when its end is out of it (%j)', async (rect, times) => {
     const scroll = vi.fn();
     HTMLElement.prototype.scrollIntoView = scroll;
@@ -168,12 +226,15 @@ describe('one line per report', () => {
   const reports = plan.reports.map((r) => row('report', r.id));
   const rest = [row('component', 'restaurant.kitchen'), row('platform', 'platform.roles')];
   const count = (items: GapsSection['items']) => ({ covered: 43, partial: items.filter((g) => g.status === 'partial').length, uncovered: items.filter((g) => g.status === 'uncovered').length, not_analysed: items.filter((g) => g.status === 'not_analysed').length });
-  const withGaps = (items: GapsSection['items']): ReviewModel => ({ ...fixtureReview, sections: fixtureReview.sections.map((s) =>
-    s.id === 'gaps' ? { ...s, items, counts: count(items), blocksProductionKey: 'oa.gaps.blocks_production' }
-      : s.id === 'summary' ? { ...s, items: plan.reports.map((r) => ({ kind: 'report', kindKey: 'oa.kind.report', id: r.id, labels: { ...r.labels, cut: false }, untrustedText: true as const })) } as SummarySection : s) });
+  const withGaps = (items: GapsSection['items'], modulesToo = false, moreItems = 0): ReviewModel => ({ ...fixtureReview, sections: fixtureReview.sections.map((s) =>
+    s.id === 'gaps' ? { ...s, items, moreItems, counts: count(items), blocksProductionKey: 'oa.gaps.blocks_production' }
+      : s.id === 'summary' ? { ...s, items: [
+        ...plan.reports.map((r) => ({ kind: 'report', kindKey: 'oa.kind.report', id: r.id, labels: { ...r.labels, cut: false }, untrustedText: true as const })),
+        ...(modulesToo ? plan.components.map((c) => ({ kind: 'component', kindKey: 'oa.kind.component', id: c.id, labels: { en: '', ar: '', cut: false }, untrustedText: true as const })) : []),
+      ] } as SummarySection : s) });
   const lines = () => [...host.querySelectorAll('section[aria-labelledby="oa-gaps"] li')].map((x) => plain(x.textContent!));
   const text = (sel: string) => plain(host.querySelector(sel)!.parentElement!.textContent!);
-  const counts = (l: 'ar' | 'en', n: number) => messages[l].ownerApproval.ui.gapCounts.replace('{covered}', '43').replace('{partial}', '0').replace('{uncovered}', `${n}`);
+  const counts = (l: 'ar' | 'en', n: number, covered = 43, partial = 0) => messages[l].ownerApproval.ui.gapCounts.replace('{covered}', `${covered}`).replace('{partial}', `${partial}`).replace('{uncovered}', `${n}`);
 
   it('every report of the plan has its module, under the name this page joins them by', () => {
     expect(modules.map((g) => g.ref).sort()).toEqual(reports.map((g) => `reports.${g.ref}`).sort());
@@ -194,6 +255,26 @@ describe('one line per report', () => {
     for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, reports.length + rest.length));
     // the sentence on what keeps the plan back counts the same lines
     expect(text('#oa-glance')).toContain(m.glance.others.replace('{count}', `${reports.length + rest.length - 4}`));
+  });
+
+  it.each(LOCALES)('a covered report counts once too, like the lines, also when nothing is open (%s)', (l) => {
+    const [a, b] = reports;
+    const partly = { ...b!, status: 'partial', statusKey: 'oa.gap.status.partial' }; // its module is covered: two parts that stand differently
+    mount(withGaps([modules.find((x) => x.ref === `reports.${a!.ref}`)!, ...rest, a!, partly], true), l);
+    for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, 1 + rest.length, 43 - (reports.length - 2), 1));
+    act(() => root!.unmount());
+    host.remove();
+    mount(withGaps([], true), l);
+    expect(text('#oa-gaps')).toContain(counts(l, 0, 43 - reports.length));
+  });
+
+  it('a covered part is only taken off where the page can tell: not without the module, and not from a list that is cut short', () => {
+    mount(withGaps(rest), 'en');
+    expect(text('#oa-gaps')).toContain(counts('en', rest.length));
+    act(() => root!.unmount());
+    host.remove();
+    mount(withGaps(rest, true, 3), 'en');
+    expect(text('#oa-gaps')).toContain(counts('en', rest.length));
   });
 
   it.each(LOCALES)('a report and its module that stand differently stay two lines, and so does one without the other (%s)', (l) => {

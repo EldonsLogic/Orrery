@@ -19,22 +19,25 @@ The partner approved the local foundation in the DevOps thread on 2026-12-24 (ca
 - `infra/dev/docker/tests/test_inf_015_redis_auth.py`, `test_erp_040_pin_manifest.py`: the new stack is registered in their stack lists.
 - `infra/dev/docker/README.md`: section 4, and the "Known limits" line now says only the dev file lacks a worker and scheduler.
 
-## Real run (this machine, project `seshna-foundation`, image built from cache)
-- First `start`: site created, all containers healthy about 6 minutes in; the first try then timed out after the 589 s wait with the plain error naming worker and scheduler, because the probe read RQ's `job.worker_name`, which RQ clears when a job ends. Fixed: the probe now credits the worker whose finished-job count rose. `status` then: all six parts OK (3 s).
-- Negative checks on our own stack: worker stopped gives "worker FAIL container not running" and "scheduler FAIL tick cannot be confirmed" (47 s, the job wait); scheduler stopped gives "scheduler FAIL container not running"; scheduler restarted gives "no tick since the scheduler started yet" until a new tick.
-- A synthetic ToDo marker written, `stop` (2 s, volumes kept), `start` again: all OK in 93 s, marker still there (count 1).
-- No published host port (only container ports); all three networks internal; no process in engine, worker or scheduler has a secret in its arguments.
-- Left stopped with its volumes at the end.
+## Real run (this machine, image layers from cache)
+- First `start` of project `seshna-foundation`: site created, containers healthy about 6 minutes in, then it stopped at the time limit (589 s wait) with the plain error naming worker and scheduler. Cause: the probe read RQ's `job.worker_name`, which RQ clears when a job ends. Fixed: the probe credits the worker whose finished-job count rose. `status` then: all six parts OK (3 s).
+- First failure drills (worker stopped, then scheduler stopped): the worker line falsely failed after the worker restart ("not by this stack's worker"): a worker that registered after the snapshot was not credited. Fixed (count from zero).
+- Review round: `status` judged Redis from the engine only and one failure hid the others. Now each Redis is checked in its own container, the probe always prints, and a part that needs a broken one says "cannot be checked while X does not work". Drills on our own stack, each after the stack recovered: redis-cache stopped (only redis-cache and scheduler fail), redis-queue stopped (redis-queue, worker, scheduler), scheduler stopped (scheduler only), mariadb stopped (database, engine ping, worker, scheduler), engine stopped (engine, worker, scheduler), worker stopped (worker, scheduler: tick cannot be confirmed; 48 s for the job wait). Recovery after each restart: 3 to 138 s.
+- Persistence: a synthetic ToDo marker written, `stop` (2 s, volumes kept), `start`: all OK in 93 s, marker still there (count 1).
+- First start from nothing after all fixes, project `seshna-foundation-first`, while `seshna-foundation` was running: all six OK, 419 s (7 min wall clock), so two projects run side by side.
+- No published host port (only container ports); all three networks internal; no process in engine, worker or scheduler has a secret in its arguments; worker idle 68 MiB, scheduler 98 MiB, engine 253 MiB, database 223 MiB.
+- Both projects left stopped with their volumes (`seshna-foundation`, `seshna-foundation-first`).
 
 ## Checks
-- `infra/dev/docker/tests`: all modules run side by side. Pass: test_inf_019 (14), test_inf_015_redis_auth (18), test_inf_015_redis_hardening (16), test_erp_020 (9), test_erp_040 (7) and the rest. Not mine and failing the same way without this change: test_erp_046 and one test of test_ce_sec_005 (host pydantic v1 lacks `field_validator`), test_sec_004 import error when run as `tests.<module>` (passes with `discover -s tests`).
-- check_docs (0 errors, 1 warning), scan_secrets (0 hits), check_repo_hygiene OK, check_plan_independence OK.
-- Each new check broken on purpose in a scratch copy: 16 mutations, all caught (publish a port, engine_internal on the worker, DB password on the worker, dev build target, literal Redis password, weakened headless service, missing memory limit, 0644 secret file, removed mode check, secret folder in the repo, secret on a command line, unredacted output, no time limit, stop deleting volumes, worker off the Redis network, a different base image).
+- `infra/dev/docker/tests`, all modules side by side: test_inf_019 (15), test_inf_015_redis_auth (18), test_inf_015_redis_hardening (16), test_erp_020 (9), test_erp_040 (7) and the rest pass. Three fail identically on a clean copy of origin/main (checked): test_erp_046 and one test of test_ce_sec_005 (host pydantic v1 has no `field_validator`) and test_sec_004 (import error when run as `tests.<module>`; it passes with `discover -s tests`).
+- check_docs (0 errors), scan_secrets (0 hits), check_repo_hygiene OK, check_plan_independence OK.
+- Each new check broken on purpose in a scratch copy: 18 mutations, all caught (publish a port, engine_internal on the worker, DB password on the worker, dev build target, literal Redis password, weakened headless service, missing memory limit, 0644 secret file, removed mode check, secret folder in the repo, secret on a command line, unredacted output, no time limit, stop deleting volumes, worker off the Redis network, a different base image, per-part verdict removed, Redis not checked in its own container).
 
 ## Not done or not checked
-- Size: about 600 changed lines without the log, over the 400 guide; the slice is only worker, scheduler and status.
+- Size: about 650 changed lines without the log, over the 400 guide; the slice is only worker, scheduler and status.
 - Not pushed and no PR: the brief forbids it (RULES 51 asks for a push after each task; the orchestrator pushes).
-- A cold image build was not timed (the image came from cache).
+- A cold image build was not timed (layers came from cache).
+- With the database down the site line can still read "ok" (installed apps come from the cache); the engine line fails on its ping anyway.
 
 ## Next step
 INF-019 slice 2: backup and restore of the site with a timed, checked restore (new brief).

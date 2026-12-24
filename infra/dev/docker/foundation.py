@@ -55,38 +55,38 @@ if mode == "enable" and out["site"] == "ok":
     from frappe.utils.scheduler import enable_scheduler
     enable_scheduler()
     frappe.db.commit()
-if mode == "status" and out["site"] == "ok":
-    import redis
-    from frappe.utils.scheduler import is_scheduler_inactive
-    out["redis"] = {}
-    for key in ("redis_cache", "redis_queue"):
-        try:
-            out["redis"][key] = redis.Redis.from_url(frappe.conf[key], socket_timeout=5).ping()
-        except Exception as exc:
-            out["redis"][key] = type(exc).__name__
-    try:
+if mode == "status":
+    try:  # the engine answers through the route guard, whatever the state of the site
         req = urllib.request.Request("http://127.0.0.1:8000/api/method/ping", headers={"Host": site})
         out["ping"] = json.load(urllib.request.urlopen(req, timeout=10)) == {"message": "pong"}
     except Exception as exc:
         out["ping"] = type(exc).__name__
-    out["scheduler_inactive"] = is_scheduler_inactive(verbose=False)
-    last = frappe.db.sql("select max(last_execution) from `tabScheduled Job Type`")[0][0]
-    out["tick_age"] = (frappe.utils.now_datetime() - last).total_seconds() if last else None  # site clock
-    from rq import Worker
-    from frappe.utils.background_jobs import get_redis_conn
-    def done():  # RQ clears job.worker_name at the end; the worker's finished-job count names who ran it
-        return {w.name: (w.hostname, w.successful_job_count) for w in Worker.all(connection=get_redis_conn())}
-    before = done()
-    job = frappe.enqueue("frappe.ping", queue="short", timeout=60)
-    for _ in range(45):
-        if job.get_status(refresh=True) in ("finished", "failed"):
-            break
-        time.sleep(1)
-    out["job"] = job.get_status(refresh=True)
-    out["job_worker"] = ",".join(h for n, (h, c) in done().items() if c > before.get(n, (h, 0))[1])
-    out["job_result"] = job.return_value() if out["job"] == "finished" else None
-    if out["job"] != "finished":
-        job.delete()  # repeated checks must not pile up jobs
+if mode == "status" and out["site"] == "ok":
+    try:
+        from frappe.utils.scheduler import is_scheduler_inactive
+        out["scheduler_inactive"] = is_scheduler_inactive(verbose=False)
+        last = frappe.db.sql("select max(last_execution) from `tabScheduled Job Type`")[0][0]
+        out["tick_age"] = (frappe.utils.now_datetime() - last).total_seconds() if last else None  # site clock
+    except Exception as exc:
+        out["scheduler_inactive"] = type(exc).__name__
+    try:
+        from rq import Worker
+        from frappe.utils.background_jobs import get_redis_conn
+        def done():  # RQ clears job.worker_name at the end; the worker's finished-job count names who ran it
+            return {w.name: (w.hostname, w.successful_job_count) for w in Worker.all(connection=get_redis_conn())}
+        before = done()
+        job = frappe.enqueue("frappe.ping", queue="short", timeout=60)
+        for _ in range(45):
+            if job.get_status(refresh=True) in ("finished", "failed"):
+                break
+            time.sleep(1)
+        out["job"] = job.get_status(refresh=True)
+        out["job_worker"] = ",".join(h for n, (h, c) in done().items() if c > before.get(n, (h, 0))[1])
+        out["job_result"] = job.return_value() if out["job"] == "finished" else None
+        if out["job"] != "finished":
+            job.delete()  # repeated checks must not pile up jobs
+    except Exception as exc:
+        out["job"] = "not run (%s)" % type(exc).__name__
 print("PROBE " + json.dumps(out))
 '''
 
@@ -164,7 +164,11 @@ def has_volumes(project):
 
 
 def probe(project, env, mode, timeout=180):
-    result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", mode, stdin=PROBE, timeout=timeout)
+    try:
+        result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", mode, stdin=PROBE,
+                         timeout=timeout)
+    except Failure:
+        return {"site": f"probe timed out after {timeout} s"}
     for line in reversed(result.stdout.splitlines()):
         if line.startswith("PROBE "):
             return json.loads(line[6:])
@@ -191,18 +195,27 @@ def uptime(container_id):
 
 
 def check_all(project, env):
-    """One line per part: (part, works, plain detail)."""
+    """One line per part: (part, works, plain detail). A part that depends on a broken one says so."""
     rows = containers(project, env)
     running = {name: row.get("State") == "running" for name, row in rows.items()}
-    db = running.get("mariadb") and compose(project, env, "exec", "-T", "mariadb", "healthcheck.sh", "--connect",
-                                            "--innodb_initialized").returncode == 0
-    data = probe(project, env, "status") if running.get("engine") else {"site": "engine not running"}
-    results = [("database", bool(db), "answers" if db else "not answering")]
-    for part, key in (("redis-cache", "redis_cache"), ("redis-queue", "redis_queue")):
-        reply = data.get("redis", {}).get(key)
-        results.append((part, reply is True, "authenticated PING answered" if reply is True else f"no answer ({reply})"))
-    results.append(("engine", data.get("ping") is True and data["site"] == "ok",
-                    f"site {data['site']}, ping {'answered' if data.get('ping') is True else data.get('ping')}"))
+
+    def answers(service, *command):
+        return bool(running.get(service)) and compose(project, env, "exec", "-T", service, *command).returncode == 0
+
+    up = {"database": answers("mariadb", "healthcheck.sh", "--connect", "--innodb_initialized")}
+    for name in ("redis-cache", "redis-queue"):  # in its own container, with the password from its environment
+        up[name] = answers(name, "sh", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -qx PONG')
+    results = [("database", up["database"], "answers" if up["database"] else "not answering")]
+    results += [(name, up[name], "authenticated PING answered" if up[name] else "not answering")
+                for name in ("redis-cache", "redis-queue")]
+    data = probe(project, env, "status") if running.get("engine") else {"site": "not checked (engine not running)"}
+    ping = data.get("ping") is True
+    results.append(("engine", ping and data["site"] == "ok",
+                    f"ping {'answered' if ping else data.get('ping', 'not checked')}, site {data['site']}"))
+    down = [name for name in ("database", "redis-cache", "redis-queue") if not up[name]]
+    if not running.get("engine") or data["site"] != "ok":
+        down.append("engine")
+    blocked = f"cannot be checked while {', '.join(down)} does not work" if down else ""
     worker_id = rows.get("worker", {}).get("ID", "")[:12]
     job_ok = (running.get("worker", False) and data.get("job") == "finished" and data.get("job_result") == "pong"
               and bool(worker_id) and worker_id in data.get("job_worker", ""))
@@ -210,18 +223,27 @@ def check_all(project, env):
               "queued": "test job not taken by any worker"}.get(data.get("job"), f"test job {data.get('job')}")
     if data.get("job") == "finished" and not job_ok:
         detail = "test job finished, but not by this stack's worker"
-    results.append(("worker", bool(job_ok), detail if running.get("worker") else "container not running"))
+    if not running.get("worker"):
+        detail = "container not running"
+    elif blocked and not job_ok:
+        detail = blocked
+    results.append(("worker", bool(job_ok), detail))
     age, inactive = data.get("tick_age"), data.get("scheduler_inactive")
     if not running.get("scheduler"):
         results.append(("scheduler", False, "container not running"))
+    elif blocked:
+        results.append(("scheduler", False, blocked))
     elif inactive is not False:
         results.append(("scheduler", False, f"not enabled on the site ({inactive})"))
     elif not job_ok:
         results.append(("scheduler", False, "enabled; tick cannot be confirmed while the worker does not work"))
     else:
-        fresh = age is not None and age < min(TICK_WINDOW, uptime(rows["scheduler"]["ID"]))
+        since_start = uptime(rows["scheduler"]["ID"])
+        fresh = age is not None and age < min(TICK_WINDOW, since_start)
+        why = "" if fresh else (" (no tick since the scheduler started yet)" if age is None or age >= since_start
+                                else f" (no tick for over {TICK_WINDOW} s)")
         results.append(("scheduler", fresh, f"enabled, last scheduled job ran {age if age is None else int(age)} s "
-                        "ago" + ("" if fresh else " (no tick since the scheduler started yet)")))
+                        "ago" + why))
     return results
 
 
@@ -274,6 +296,7 @@ def start(project, timeout):
         raise Failure(f"The site {SITE} is {site}. It is not repaired automatically; inspect it or use another "
                       "--project.")
     probe(project, env, "enable")
+    deadline = time.monotonic() + timeout  # the site creation above has its own limit
     wait_for("the engine health check", lambda: containers(project, env).get("engine", {}).get("Health") == "healthy",
              deadline)
     must(compose(project, env, "up", "-d", "--no-deps", "worker", "scheduler", timeout=600),
@@ -287,7 +310,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("start", "stop", "status"))
     parser.add_argument("--project", default="seshna-foundation")
-    parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for health after the image build")
+    parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for health, after the image build and again after the site is ready")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project):
         parser.error("project: lowercase letters, digits, - and _ only")

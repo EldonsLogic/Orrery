@@ -174,6 +174,28 @@ class CommandTests(unittest.TestCase):
                 foundation.wait_healthy("proj", {}, 60)
         self.assertLess(len(checks), 20)
 
+    def test_each_part_is_judged_on_its_own(self):
+        """A broken part fails alone; the parts that need it say they cannot be checked."""
+        rows = {name: {"State": "running", "ID": "abc123def456" if name == "worker" else "x"}
+                for name in ("mariadb", "redis-cache", "redis-queue", "engine", "worker", "scheduler")}
+        for broken in ("mariadb", "redis-cache", "redis-queue"):
+            def fake_compose(project, env, *args, **kwargs):
+                return subprocess.CompletedProcess(args, 1 if broken in args else 0, "", "")
+            probe = {"site": "ok", "ping": True, "job": "not run (ConnectionError)", "scheduler_inactive": False}
+            with mock.patch.object(foundation, "containers", return_value=rows), \
+                    mock.patch.object(foundation, "compose", side_effect=fake_compose), \
+                    mock.patch.object(foundation, "probe", return_value=probe):
+                results = {part: (ok, detail) for part, ok, detail in foundation.check_all("proj", {})}
+            failed = {"mariadb": "database"}.get(broken, broken)
+            with self.subTest(broken=broken):
+                self.assertEqual({p for p, (ok, _) in results.items() if not ok}, {failed, "worker", "scheduler"})
+                for part in ("worker", "scheduler"):
+                    self.assertIn(f"cannot be checked while {failed}", results[part][1])
+        with mock.patch.object(foundation, "containers", return_value={**rows, "engine": {"State": "exited"}}), \
+                mock.patch.object(foundation, "compose", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            results = {part: ok for part, ok, _ in foundation.check_all("proj", {})}
+        self.assertEqual([p for p, ok in results.items() if not ok], ["engine", "worker", "scheduler"])
+
     def test_stop_keeps_the_data(self):
         foundation.load_secrets("proj", create=True)
         with mock.patch.object(foundation, "compose") as compose:

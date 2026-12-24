@@ -9,9 +9,10 @@ Plan IDs: WEB-062
 Cut the plan page and the approval page of the online demo (Tier 3) out of demo commit 2cb9d67a4 onto `web-062-demo-chat` at 8420ade97. Code is copied as it is.
 
 ## Files touched
-- `web/app/src/{approval,blueprint,components,demo,lib,ui}`, both message files and two demo logs: 31 files, +1,944 -294, plus this log.
+- `web/app/src/{approval,blueprint,components,demo,lib,ui}`, both message files and two demo logs: 31 files, +1,944 -294 (the two hand fixes change one line each), plus this log.
 - Three-way merged, base = merge of 55e8599ed and e7ca65660 (#899, already inside the demo commit): `LiveApproval.tsx`, `live.ts`, `OwnerApprovalView.tsx`, `BlueprintView.tsx`, `LiveBlueprint.tsx`, `PlanOrigins.tsx`, `shell.test.tsx`, `lib/live.test.tsx`. No conflicts.
 - By hand: `demo.test.tsx` gets three imports and the two tests at the end; #946's tests stay as they were.
+- By hand, found by `tsc`: `patient.test.ts` gets `const live` back (#946 had removed it as unused); `approval/live.test.tsx` loses the one line that expects the "Try your plan" title, which comes with its server part.
 - Left out: `TryPlan`, `tryOrder`, the texts `ownerApproval.try.*` and `ownerApproval.live.examples`.
 
 ## Decisions

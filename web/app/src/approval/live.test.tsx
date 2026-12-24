@@ -201,7 +201,6 @@ describe('approval page in live mode', () => {
       const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
       expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
       expect(host!.textContent).not.toContain(m.error['OA-005']);
-      expect(host!.textContent).toContain(m.try.title);
       expect(document.activeElement).toBe(host!.querySelector('h1'));
     });
     it.each([

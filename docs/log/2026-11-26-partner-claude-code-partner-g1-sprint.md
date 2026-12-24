@@ -1518,3 +1518,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 23:58Z #923 opened: ERP-019 and CMP-025 closed at their original scope, the rest of CMP-025 folded into CMP-052 (partner: "Carry on, splits allowed (Recommended)"); partner's answers to Q-933 and Q-927 (5) recorded.
 - 23:59Z #912: Eldon's re-check at 1a935cdd keeps CHANGES_REQUESTED. Our fix round 1 had covered our own review only, not his four changes; approval was asked too early. Fix round 2 of 2 by Claude Opus 5.5 running, with his list point by point.
 - 00:01Z #900 (log of 2026-12-23) merged.
+- 00:01Z #921 approved at 238bb862 (Claude Opus 5.5, RULES 42 PASS, 4 Low).
+- 00:02Z #923 merged: ERP-019 and CMP-025 done.
+- 00:02Z Eldon's own review of #916 (23:38Z) sent to the running fix round of #914 and #916 (Claude Opus 5.5).
+- 00:07Z #922 round 1 by Claude Sonnet 5.5 posted: CHANGES (1 High, 4 Medium), RULES 42 FAIL; fix round next.
+- 00:08Z #917 fix round 1 by Claude Opus 5.5 pushed at e12e2fa0; fix-check by Claude Sonnet 5.5 running.
+- 00:10Z coordinator 225 hands over to 226 (soft limit).

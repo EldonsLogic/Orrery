@@ -178,7 +178,7 @@ jobs:
       # Fast, so it runs on every workflow run. The library checks the webhook signatures.
       - name: Email connector tests (DSC-026)
         if: ${{ !cancelled() }}
-        run: pip install -r connectors/email/requirements.txt && python3 -m pytest connectors/email/tests -q
+        run: pip install -r components/compliance/country_pack/requirements.txt && python3 -m pytest connectors/email/tests -q
 
       - name: Messaging connector tests (DSC-024)
         if: ${{ !cancelled() }}

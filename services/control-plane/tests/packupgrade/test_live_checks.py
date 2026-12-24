@@ -287,6 +287,11 @@ def test_another_index_at_the_floors_number_refuses(r):
     refused(r.up("req:up-1"), "registry_unavailable", False)
 
 
+def test_a_floor_is_never_set_again_to_another_index_of_the_same_number(r):
+    r.index.put(idx(3, floor="0.2.0"))
+    refused(r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=3, actor=FOUNDER), "floor_equivocation", True)
+
+
 @pytest.mark.parametrize("where, change", [
     ("rows", {"tenantId": "tenant-g1"}), ("rows", {"countryCode": "AE"}), ("rows", {"pinSeq": 2}),
     ("pins", {"tenantId": "tenant-g1"}), ("pins", {"countryCode": "AE"}), ("pins", {"source": "else"})])

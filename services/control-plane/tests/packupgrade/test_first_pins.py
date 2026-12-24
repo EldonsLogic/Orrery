@@ -1,5 +1,5 @@
 """CMP-047: where a company's first country pack version comes from, and repo pins for sandbox and test companies
-(ADR-0149, Proposed). All data is fictional."""
+(ADR-0150, Proposed). All data is fictional."""
 import copy
 import json
 from pathlib import Path
@@ -352,7 +352,7 @@ def test_a_schedule_that_met_a_company_without_a_pin_goes_on_after_its_first_pin
 def test_the_very_first_version_of_a_market_still_waits_for_the_founders():
     """Every canary company got its first pin under this schedule, so none was moved from an older version and the
     canary test of ADR-0093 section 2 is not met: general stays closed. Whether a first pin counts as that test is a
-    founder question (ADR-0149); until then the schedule holds."""
+    founder question (ADR-0150); until then the schedule holds."""
     w, r = _wired()
     del r.store.pins[("tenant-c1", "SA")], r.store.rows[("tenant-c1", "SA")]["pinSeq"]
     sid = w.create()["schedule"]["id"]

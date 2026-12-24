@@ -15,10 +15,10 @@ Parts (a) and (b) of what README listed as open for CMP-047, and the check of th
 - services/control-plane/packupgrade/pinregistry.py: live checks (pack bytes, `compatibilityRange`, `migrationRequired`, company settings), everything read again just before the write, and findings of the #744 review.
 - services/control-plane/packupgrade/scheduler.py: stores the request id with the accountant's approval; the two pack policy refusals end a roll-back `rollback_blocked`.
 - services/control-plane/packupgrade/ports.py, fakes.py, README.md; tests under services/control-plane/tests/packupgrade.
-- docs/decisions/ADR-0149-first-country-pack-version-of-a-company.md (Proposed) and INDEX.md.
+- docs/decisions/ADR-0150-first-country-pack-version-of-a-company.md (Proposed) and INDEX.md.
 
 ## Decisions
-- ADR-0149 (Proposed): where a first version comes from. It holds two founder questions; the code refuses in both cases until they are answered.
+- ADR-0150 (Proposed): where a first version comes from. It holds two founder questions; the code refuses in both cases until they are answered.
 - Q-947 and Q-948 are not built here. `docs/open-questions.md` on main records both as answered with option (a) on 2026-12-24; the build is left for the next slice of this row.
 - Findings of the #744 review closed here: 1 (site class by staff only), 2 (index read again before the write), 3 (a repo pin no longer holds the market), 4 and 10 (transient codes), 5 (README), 6 and 7 (guard tests), 8 (malformed index entries and rows refuse), 11 (the pin is checked before a row goes to production).
 

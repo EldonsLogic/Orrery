@@ -1,4 +1,4 @@
-"""Where a company's first country pack version comes from (CMP-047, Tier 3 compliance; ADR-0149, Proposed).
+"""Where a company's first country pack version comes from (CMP-047, Tier 3 compliance; ADR-0150, Proposed).
 
 A signed first version is the one the market's accountant approved in a schedule, never a caller's choice and never the
 newest one; without one the call is refused. A repo pin names one draft pack that ships with the code, for sandbox and

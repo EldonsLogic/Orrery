@@ -179,7 +179,7 @@ def test_an_exit_from_a_give_back_alone_is_let_through_after_the_row(monkeypatch
 
 def test_an_exit_in_the_claim_leaves_the_claim_of_another_caller():
     r = only("whatsapp")
-    r.claims.claimed.add(("t1", "evt-1", "u1", "whatsapp"))
+    r.claims.rows["t1", "evt-1", "u1", "whatsapp"] = ("another attempt", True)
     r.claims.claim = raiser(SystemExit)
     with pytest.raises(SystemExit):
         send(r)

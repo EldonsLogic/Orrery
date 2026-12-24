@@ -1,0 +1,2 @@
+# PostgreSQL driver of the durable channel stores (OPR-015, ADR-0151). Apache-2.0, no dependency on Python 3.11+.
+asyncpg==0.32.0

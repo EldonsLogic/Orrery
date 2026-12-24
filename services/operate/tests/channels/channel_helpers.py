@@ -1,8 +1,8 @@
 import threading
 import time
 
-from fakes import (FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore,
-                   MemorySendGuards, MemoryTenantSettings)
+from fakes import (FakeAdapter, FakePeople, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore,
+                   MemoryConsentStore, MemorySendGuards, MemoryTenantSettings)
 
 from channels import ChannelConfig, ChannelService, Notification
 
@@ -36,6 +36,7 @@ class Rig:
         self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set(), push_tenants=set(tenants))
         self.audit_log, self.now = [], [1000.0]
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
+        self.people = FakePeople((t, f"u{i}") for t in tenants for i in range(1, 9))
         self.claims = MemoryClaimStore()
         self.guards = MemorySendGuards({PUSH_HOST})
         self.alerts = []
@@ -44,7 +45,8 @@ class Rig:
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.budget, claims=self.claims, guards=self.guards, alert=lambda e: self.alerts.append(e) or True)
+            spend=self.budget, claims=self.claims, guards=self.guards, alert=lambda e: self.alerts.append(e) or True,
+            people=self.people)
         args.update(kw)
         self.svc = ChannelService(**args)
 

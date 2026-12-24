@@ -1,0 +1,258 @@
+"""What only the PostgreSQL stores can get wrong (OPR-015, ADR-0151): rights, companies and regions kept apart, evidence
+that cannot be edited, and a server that is slow, gone or not ours."""
+import logging
+import re
+import ssl
+import threading
+import time
+
+import channels_pg
+import pytest
+from fakes import XorBox
+from test_channels_store_contract import A, NOW, OTHER, P1, P2, World, pg  # noqa: F401  (pg is a fixture)
+
+from channels import AddressVault, ChannelDatabase, StoreUnavailable, postgres_stores
+
+
+@pytest.fixture
+def w(pg):  # noqa: F811
+    pg.empty()
+    clock = [NOW]
+    world = World(pg.stores(lambda: clock[0]), clock, None, None)
+    world.db = pg
+    return world
+
+
+def as_app(w, sql):
+    return w.db.admin(sql, user=w.db.user, password=w.db.password)
+
+
+TABLES = ("store", "push_host", "send_limit", "tenant_setting", "consent", "binding", "opt_in", "claim", "budget_use",
+          "budget_attempt", "inbox", "link")
+
+
+@pytest.mark.parametrize("table", TABLES)
+def test_the_service_login_has_no_right_on_a_table(w, table):
+    for sql in (f"SELECT * FROM channels.{table}", f"DELETE FROM channels.{table}"):
+        with pytest.raises(Exception, match="permission denied"):
+            as_app(w, sql)
+
+
+def test_the_service_login_may_run_exactly_the_granted_functions(w):
+    run = {r[0] for r in as_app(w, "SELECT p.proname::text FROM pg_proc p WHERE p.pronamespace = 'channels'::regnamespace "
+                                "AND has_function_privilege(p.oid, 'EXECUTE')")}
+    called = set(re.findall(r'(?:_one|_rows)\("(\w+)"|channels\.(\w+)\(', __import__("inspect").getsource(
+        __import__("channels.postgres", fromlist=["x"]))))
+    assert run == {a or b for a, b in called} and not run & {"enter", "anywhere", "keep_consent"}
+
+
+def test_every_company_table_has_the_policy_and_no_policy_means_no_table_forgotten(w):
+    rows = w.db.admin("SELECT c.relname::text, c.relrowsecurity AND c.relforcerowsecurity, "
+                      "(SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid) FROM pg_class c "
+                      "WHERE c.relnamespace = 'channels'::regnamespace AND c.relkind = 'r'")
+    kept = {r[0] for r in rows if r[1] and r[2] == 1}
+    assert {r[0] for r in rows} == set(TABLES) and set(TABLES) - kept == {"store", "push_host", "send_limit"}
+
+
+def test_a_function_that_forgets_its_company_still_finds_only_its_own_rows(w):
+    w.link(P1, A)
+    w.link(OTHER, "+966500000009")
+    w.db.admin("""CREATE FUNCTION channels.careless(p_tenant text) RETURNS SETOF text LANGUAGE plpgsql SECURITY DEFINER
+                  SET search_path = pg_catalog, pg_temp AS $$ BEGIN PERFORM channels.enter(p_tenant);
+                  RETURN QUERY SELECT b.tenant_id FROM channels.binding b; END $$;
+                  ALTER FUNCTION channels.careless OWNER TO channels_owner""", script=True)
+    try:
+        assert [r[0] for r in w.db.admin("SELECT channels.careless('t1')")] == ["t1"]
+        for bad in ("*", "", "t1' OR '1'='1"):
+            with pytest.raises(Exception, match="bad company id"):
+                w.db.admin("SELECT channels.careless($1)", bad)
+    finally:
+        w.db.admin("DROP FUNCTION channels.careless", script=True)
+
+
+def test_a_consent_row_cannot_be_edited_deleted_or_revoked_twice(w):
+    w.link(P1, A)
+    for sql in ("DELETE FROM channels.consent", "UPDATE channels.consent SET text_version = 'v9', revoked_at = 1",
+                "UPDATE channels.consent SET language = 'en'"):
+        with pytest.raises(Exception, match="only added, or revoked once"):
+            w.db.admin(sql)
+    w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn")
+    with pytest.raises(Exception, match="only added, or revoked once"):
+        w.db.admin("UPDATE channels.consent SET revoked_at = NULL")
+
+
+def test_no_number_and_no_code_can_be_read_in_the_database_and_an_ended_link_keeps_none(w):
+    oid, _ = w.coded(P1, A, code="135790")
+    assert w.confirm(oid, code="135790") == "ok"
+    w.coded(P2, A, code="246801")
+    dump = lambda: "".join(repr(tuple(r)) for t in ("binding", "opt_in", "consent")  # noqa: E731
+                           for r in w.db.admin(f"SELECT * FROM channels.{t}"))
+    seen = dump()
+    assert not any(x in seen for x in (A, A[1:], "135790", "246801"))
+    w.s.opt_ins.stop("whatsapp", A)
+    left = w.db.admin("SELECT address_sealed, address_hash FROM channels.binding UNION ALL "
+                      "SELECT address_sealed, NULL FROM channels.opt_in")
+    assert left and all(tuple(r) == (None, None) for r in left)
+
+
+def test_a_sealed_number_moved_to_another_person_does_not_open(w):
+    w.link(P1, A)
+    w.link(P2, "+966500000002")
+    w.db.admin("UPDATE channels.binding b SET address_sealed = (SELECT x.address_sealed FROM channels.binding x "
+               "WHERE x.user_id = 'u1') WHERE b.user_id = 'u2'")
+    with pytest.raises(ValueError):
+        w.binding(P2)
+
+
+def test_a_withdrawal_waits_for_a_confirm_that_is_running_and_wins(w):
+    """The confirm holds its opt-in row; the withdrawal arrives meanwhile and must end what the confirm writes."""
+    import asyncio
+
+    import asyncpg
+
+    oid, _ = w.coded(P1, A)
+    vault = AddressVault(XorBox(), channels_pg.KEY)
+
+    async def confirm_slowly(started, go_on):
+        conn = await asyncpg.connect(**w.db.login())
+        tx = conn.transaction()
+        await tx.start()
+        answer = await conn.fetchval("SELECT channels.opt_in_confirm('t1','u1',$1,$2,'c-slow','notifications',1,$3,5,0)",
+                                     oid, vault.code(oid, "123456"), NOW)
+        started.set()
+        await asyncio.to_thread(go_on.wait, 60)
+        await tx.commit()
+        await conn.close()
+        return answer
+
+    started, go_on, answers = threading.Event(), threading.Event(), []
+    confirm = threading.Thread(target=lambda: answers.append(asyncio.run(confirm_slowly(started, go_on))))
+    confirm.start()
+    assert started.wait(60)
+    stop = threading.Thread(target=lambda: w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn"))
+    stop.start()
+    blocked = "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'"
+    end = time.monotonic() + 9
+    while not w.db.admin(blocked, w.db.name)[0][0] and time.monotonic() < end:
+        time.sleep(0.02)
+    go_on.set()
+    confirm.join(60)
+    stop.join(60)
+    assert answers == ["ok"] and w.binding() is None and w.consent().revoked_at == NOW
+
+
+def test_a_company_of_another_region_is_refused_before_anything_is_sent(w):
+    asked = []
+    db = w.db.connect(connect_args=lambda: asked.append(1) or w.db.login())
+    for region_of in (lambda t: "r2", lambda t: None, lambda t: 1 / 0):
+        s = postgres_stores(db, tenant_region=region_of, vault=None)
+        for call in (lambda: s.settings.whatsapp_cleared("t1"), lambda: s.claims.claim("t1", "e", "u", "push", "a"),
+                     lambda: s.inbox.items(P1, 5)):
+            with pytest.raises(StoreUnavailable):
+                call()
+    assert asked == []
+
+
+def test_another_regions_database_is_refused(w):
+    with pytest.raises(StoreUnavailable):
+        w.db.stores(lambda: NOW, region="r2", tenant_region=lambda t: "r2").claims.is_claimed("t1", "e", "u", "push")
+
+
+@pytest.mark.parametrize("more, less", [
+    ("GRANT SELECT ON channels.binding TO {u}", "REVOKE SELECT ON channels.binding FROM {u}"),
+    ("GRANT SELECT (address_hash) ON channels.binding TO channels_runtime",
+     "REVOKE SELECT (address_hash) ON channels.binding FROM channels_runtime"),
+    ("GRANT DELETE ON channels.claim TO PUBLIC", "REVOKE DELETE ON channels.claim FROM PUBLIC"),
+    ("GRANT channels_owner TO {u}", "REVOKE channels_owner FROM {u}"),
+    ("ALTER ROLE {u} BYPASSRLS", "ALTER ROLE {u} NOBYPASSRLS"),
+])
+def test_a_login_that_may_do_more_is_refused(w, more, less):
+    w.db.admin(more.format(u=w.db.user), script=True)
+    try:
+        with pytest.raises(StoreUnavailable):
+            w.db.stores(lambda: NOW).claims.is_claimed("t1", "e", "u", "push")
+    finally:
+        w.db.admin(less.format(u=w.db.user), script=True)
+    assert w.db.stores(lambda: NOW).claims.is_claimed("t1", "e", "u", "push") is False
+
+
+def test_a_failure_says_nothing_of_the_values(w, caplog):
+    with caplog.at_level(logging.WARNING, logger="seshna.channels"), pytest.raises(StoreUnavailable) as e:
+        w.s.inbox.put("t1", "u1", "secret-event", None, 1, "secret-hash", 60)  # breaks a NOT NULL: the driver names the row
+    said = caplog.text + repr(e.value) + repr(e.value.__cause__)
+    assert "NotNullViolationError/23502" in said and "secret" not in said
+
+
+def test_a_blocked_statement_ends_in_time_and_the_store_works_again(w):
+    import asyncio
+
+    import asyncpg
+
+    s = w.db.stores(lambda: NOW, attempt_seconds=0.4)
+    assert s.claims.claim("t1", "e", "u", "push", "a") is True
+
+    async def hold(ready, done):
+        conn = await asyncpg.connect(**{**w.db.login(), "user": "postgres",
+                                        "password": __import__("os").environ["CHANNELS_PG_PASSWORD"]})
+        async with conn.transaction():
+            await conn.execute("LOCK TABLE channels.claim IN ACCESS EXCLUSIVE MODE")
+            ready.set()
+            await asyncio.to_thread(done.wait, 60)
+        await conn.close()
+
+    ready, done = threading.Event(), threading.Event()
+    t = threading.Thread(target=lambda: asyncio.run(hold(ready, done)))
+    t.start()
+    assert ready.wait(60)
+    begin = time.monotonic()
+    with pytest.raises(StoreUnavailable):
+        s.claims.is_claimed("t1", "e", "u", "push")
+    took = time.monotonic() - begin
+    done.set()
+    t.join(60)
+    assert took < 5
+    assert w.s.claims.is_claimed("t1", "e", "u", "push") is True
+
+
+def test_lost_connections_are_replaced_within_the_call(w):
+    assert w.s.claims.is_claimed("t1", "e", "u", "push") is False
+    w.db.admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND application_name = 'channels'",
+               w.db.name)
+    assert w.s.claims.claim("t1", "e", "u", "push", "a") is True
+
+
+# --- without a server -------------------------------------------------------------------------------------------------
+GOOD = {"host": "db.example.test", "port": 5432, "user": "u", "password": "p", "database": "d"}
+
+
+def test_a_remote_server_needs_a_verified_name(monkeypatch):
+    asyncpg = pytest.importorskip("asyncpg")
+    tried = []
+
+    async def connect(**kw):
+        tried.append(kw["ssl"])
+        raise OSError
+
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    unchecked = ssl.create_default_context()
+    unchecked.check_hostname = False
+    good = ssl.create_default_context()
+    for tls in (False, True, "require", unchecked, good):
+        db = ChannelDatabase(region="r1", connect_args=lambda: {**GOOD, "ssl": tls})
+        with pytest.raises(StoreUnavailable):
+            db.call("x", "SELECT 1")
+        db.close()
+    assert tried == [good, good]  # one call, tried twice
+
+
+@pytest.mark.parametrize("args", [{**GOOD, "password": ""}, {**GOOD, "dsn": "postgres://x"},
+                                  {k: v for k, v in GOOD.items() if k != "host"}])
+def test_settings_that_are_not_complete_never_reach_the_driver(monkeypatch, args):
+    asyncpg = pytest.importorskip("asyncpg")
+    monkeypatch.setattr(asyncpg, "connect", lambda **kw: pytest.fail("connected"))
+    db = ChannelDatabase(region="r1", connect_args=lambda: args)
+    with pytest.raises(StoreUnavailable):
+        db.call("x", "SELECT 1")
+    db.close()
+    with pytest.raises(StoreUnavailable):
+        db.call("x", "SELECT 1")

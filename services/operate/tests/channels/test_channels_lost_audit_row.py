@@ -201,7 +201,7 @@ def test_extra_whatsapp_cost_is_charged_before_the_sent_row():
     r.opt_in("whatsapp")
     r.wa.send = lambda m: channels.SendResult(message_id="wa-1", cost_units=3)
     charge = r.budget.charge
-    r.budget.charge = lambda t, u: (order.append("charge"), charge(t, u))
+    r.budget.charge = lambda *a: (order.append("charge"), charge(*a))
     r.svc._audit = lambda e: order.append(e["outcome"])
     r.svc.notify(note())
     assert order.index("charge") < order.index("sent")
@@ -262,7 +262,7 @@ def test_interrupt_in_the_extra_charge_still_writes_the_sent_row_and_sends_once(
     sends = []
     r.wa.send = lambda m: (sends.append(m), channels.SendResult(message_id="wa-1", cost_units=3))[1]
 
-    def charge(t, u):
+    def charge(*a):
         raise interrupt
 
     r.budget.charge = charge

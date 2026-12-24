@@ -1,0 +1,31 @@
+# Session log: opr-015-stores-and-opt-in
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: OPR-015
+
+## Summary
+The channel has durable stores, a way to link a phone to a person and to end that at once, and an inbox as the way out. Nothing is switched on and no real adapter exists.
+
+## Brief given to the model (ADR-0031)
+"Row OPR-015 (reminders and messages from the assistant to a person's phone; Tier 3 where consent, identity or tenant separation is touched). Read section 13 of the design, `services/operate/channels/`, and #518, #666, #745, #918 with their open Lows. Build: (a) the durable stores in the pattern the other services use (PostgreSQL adapter with tenant separation, in-memory twin, the same contract tests for both); (b) the opt-in and binding of a phone to a person (proof that the phone belongs to the signed-in person, one-time and short-lived, STOP and withdrawal win at once, a leaver loses the binding); (c) the inbox as the way out when a message cannot be sent, and links that open only for the signed-in person; (d) the open Lows. The push and WhatsApp adapters need accounts and keys: leave them and list exactly what is needed. No real number or account anywhere."
+
+## Files touched
+- `services/operate/channels/`: `migrations/0001_channels.sql`, `postgres.py`, `people.py`, `phone.py`, `inbox.py` (new); `service.py`, `ports.py`, `models.py`, `errors.py`, `templates.py`.
+- `services/operate/tests/channels/`: five new test files, `channels_pg.py`, the doubles in `fakes.py`; three old tests follow the new port signatures.
+- `web/app/messages/{en,ar}.json`: consent texts, the code message, 13 refusals (Arabic not reviewed by a native reader).
+- `.github/workflows/tests.yml`: the store tests on a PostgreSQL 17 container; `services/operate/requirements.txt`, `NOTICE.md`, licence register: asyncpg.
+- ADR-0151 (new, Proposed), ADR-0143 (partner's yes, what is built), section 13, `services/operate/README.md`, the plan row.
+
+## Decisions
+- [ADR-0151](../decisions/ADR-0151-channel-stores-and-phone-link.md), Proposed.
+- The partner's yes to ADR-0143 is recorded there (PR #918, 2026-12-24).
+
+## Questions for the founders (in the PR, with a recommendation)
+1. Does a new version of the consent text need a fresh consent?
+2. Does "sign out everywhere" also unlink the phone? Built as yes.
+3. May one number belong to people in two companies (design question 1)? Built as no.
+
+## Next step
+OPR-015 stays `doing`. What is left is the last paragraph of section 13 of the design.

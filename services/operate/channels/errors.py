@@ -28,6 +28,22 @@ class ChannelFailure(Exception):
         self.detail = detail if detail in DETAILS else None
 
 
+# What a signed-in person reads while linking a phone or opening a link: `channels.person.<code>`. Each names the way out.
+PERSON = frozenset({
+    "signed_out", "confirm_identity", "not_offered", "phone_format", "too_many_codes", "code_not_sent", "code_wrong",
+    "code_closed", "phone_taken", "link_used", "link_expired", "link_unknown", "try_again",
+})
+
+
+class PersonRefused(Exception):
+    """A refusal for the person in front of the screen, as a code from `PERSON`; an unknown one becomes `try_again`."""
+
+    def __init__(self, code: str):
+        self.code = code if code in PERSON else "try_again"
+        self.message_key = f"channels.person.{self.code}"
+        super().__init__(self.code)
+
+
 def render(code: str) -> dict:
     code = code if code in TABLE or code == OUTCOME_UNKNOWN else "invalid_notification"
     return {"code": code, "message_key": f"channels.errors.{code}"}

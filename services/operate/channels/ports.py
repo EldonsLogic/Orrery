@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Protocol
 
-from .models import Binding, Consent, Outbound, SendResult
+from .models import Binding, Consent, InboxItem, Outbound, Person, SendResult
 
 
 class ChannelAdapter(Protocol):
@@ -70,43 +70,112 @@ class TenantSettings(Protocol):
     def push_enabled(self, tenant_id: str) -> bool: ...  # the tenant's own push switch; only literal True allows push
 
 
+class People(Protocol):
+    """Who is a member now, from the identity service. The channel stores never decide it."""
+
+    def member_version(self, tenant_id: str, user_id: str) -> int | None:
+        """The version of the person's membership, or None when they are not an active member of an open company. It
+        changes whenever every session of the person there ends: second factor changed, suspended, removed. A phone
+        link counts only for the version it was made under, so a leaver loses it at once and does not get it back."""
+        ...
+
+    def signed_in(self, claims, *, fresh: bool = False) -> Person:
+        """The person behind a live, verified session, or `PersonRefused`. `fresh` also asks for a recent sign-in with
+        a second factor."""
+        ...
+
+
 class BudgetStore(Protocol):
-    """Per-tenant WhatsApp spend for the current budget period, shared and durable in production.
+    """Per-tenant WhatsApp spend for the current budget period, shared and durable in production. Every call names the
+    attempt it is for, so a repeat changes nothing and a unit goes back to the period it came from.
 
     `reserve` is atomic: it adds `units` and returns True only when spent + units stays within the tenant's budget;
     otherwise it changes nothing and returns False. `charge` adds units already spent (the actual cost above a
-    reservation) without a limit check, because the message is already out."""
+    reservation) without a limit check, because the message is already out. `release` undoes the attempt's reservation
+    when nothing was sent, also one that was cut off and lands later."""
 
-    def reserve(self, tenant_id: str, units: int) -> bool: ...
+    def reserve(self, tenant_id: str, attempt_id: str, units: int) -> bool: ...
 
-    def charge(self, tenant_id: str, units: int) -> None: ...
+    def charge(self, tenant_id: str, attempt_id: str, units: int) -> None: ...
 
-    def release(self, tenant_id: str, units: int) -> None: ...  # undo a reservation when nothing was sent
+    def release(self, tenant_id: str, attempt_id: str) -> None: ...
 
 
 class ClaimStore(Protocol):
     """Idempotency ledger, shared and durable in production. `claim` is atomic: True only for the first claim of
     (tenant_id, event_id, user_id, channel), False for every later one. One event may notify several users. The
-    service releases a claim only when it refused before
-any send; once a send was attempted the claim is kept (at most once). `is_claimed` is the same question as a read: it
-    returns True or False and changes nothing, so a refusal can tell a redelivery from a first delivery.
+    service releases a claim only when it refused before any send; once a send was attempted the claim is kept (at most
+    once). `is_claimed` is the same question as a read: it returns True or False and changes nothing, so a refusal can
+    tell a redelivery from a first delivery.
 
-    A duty of the durable store: `claim` raises only when nothing was written. The service does not release a claim that
-    raised, so a written one would answer every redelivery `duplicate` and the message would never go out. That store
-    keeps a test of this."""
+    A claim belongs to its attempt. A `claim` that raised may still have been written, or land later, so the service
+    then releases it: `release` frees only that attempt's own claim, however often it is called, and a claim of that
+    attempt that lands afterwards holds nothing."""
 
     def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
 
-    def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
+    def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str, attempt_id: str) -> bool: ...
 
-    def release(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> None: ...
+    def release(self, tenant_id: str, event_id: str, user_id: str, channel: str, attempt_id: str) -> None: ...
+
+
+class OptInStore(Protocol):
+    """Opt-ins and the links they make. Times are the store's clock. Every step is atomic and names the signed-in person;
+    a step on somebody else's opt-in answers as if it did not exist."""
+
+    def start(self, person: Person, opt_in_id: str, channel: str, text_version: str, language: str) -> None: ...
+
+    def set_code(self, person: Person, opt_in_id: str, channel: str, phone: str, code: str, *, valid: float,
+                 offer_age: float, per_person: int, per_number: int) -> str:
+        """The one code of this opt-in: "ok", "gone" or "limited" (codes of the last day, for the person or for the
+        number across all companies). Keeps the number sealed and the code only as a keyed hash."""
+        ...
+
+    def confirm(self, person: Person, opt_in_id: str, code: str, consent_id: str, purpose: str, *, tries: int,
+                link_age: float) -> str:
+        """The right code, once and in time, writes the consent and the link in one step: "ok", "wrong", "taken" (another
+        person's live link has the number) or "gone"."""
+        ...
+
+    def holder(self, person: Person, opt_in_id: str) -> Person | None: ...  # who has that number; never shown
+
+    def close(self, tenant_id: str, user_id: str, channel: str | None, reason: str) -> None:
+        """Ends the open opt-ins, the consent and the link, and wipes the number. No channel: every one, and the inbox."""
+        ...
+
+    def stop(self, channel: str, phone: str) -> list[tuple[str, str]]: ...  # the same for a number, in every company
+
+    def sweep(self, *, opt_in_age: float, link_kept: float, link_age: float) -> None: ...
+
+
+class InboxStore(Protocol):
+    """A person's reminders. An item has a kind and a count, and a link opens it once, for that person only."""
+
+    def put(self, tenant_id: str, user_id: str, event_id: str, kind: str, count: int, link_hash: str,
+            valid: float) -> None: ...  # a repeated event keeps its item and gets one more link
+
+    def items(self, person: Person, limit: int) -> list[InboxItem]: ...  # newest first
+
+    def open(self, person: Person, link_hash: str) -> tuple[str, InboxItem | None]:
+        """("ok", item) once, then "used", "expired" after its time, or "unknown" for one that is not this person's."""
+        ...
+
+
+class SecretBox(Protocol):
+    """The key service's authenticated encryption, as for second-factor secrets: `open` raises when the bytes or the
+    context differ from those used to seal."""
+
+    def seal(self, plaintext: bytes, context: str) -> bytes: ...
+
+    def open(self, sealed: bytes, context: str) -> bytes: ...
 
 
 class AuditSink(Protocol):
-    """Writes one audit event. It must raise on any failure; a return value of False is also treated as a failure.
-    Any other return value means written. It must return or raise within a bounded time (placeholder 2 seconds):
-    a row after a send is retried up to `audit_retries` times inside `notify`. A late answer writes its row from the
-    send thread, so the sink, the alert and `BudgetStore.charge` must be safe to call from several threads."""
+    """Writes one audit event. It must raise on any failure; a return value of False, or an awaitable that nobody would
+    wait for, is also treated as a failure. Any other return value means written. It must return or raise within a
+    bounded time (placeholder 2 seconds): a row after a send is retried up to `audit_retries` times inside `notify`. A
+    late answer writes its row from the send thread, so the sink, the alert and `BudgetStore.charge` must be safe to
+    call from several threads."""
 
     def __call__(self, event: dict) -> object: ...
 

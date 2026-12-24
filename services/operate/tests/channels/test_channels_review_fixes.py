@@ -98,7 +98,7 @@ def test_budget_store_missing_or_faulty_refuses_whatsapp_and_push_still_goes(fau
     elif fault == "raises":
         r.budget.fail_reserve = True
     else:
-        r.budget.reserve = lambda t, u: "yes"
+        r.budget.reserve = lambda *a: "yes"
     d = by_channel(r.svc.notify(note()))
     assert d["whatsapp"].reason == "budget_exhausted" and r.wa.sent == []
     assert d["push"].status == "sent"

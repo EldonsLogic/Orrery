@@ -319,6 +319,24 @@ jobs:
         if: steps.filter.outputs.operate == 'true' && !cancelled()
         run: python3 -m pytest services/operate/tests -q -n auto
 
+      # A missing server or driver is an error here (REQUIRE_PG_TESTS); the step above skips these tests.
+      - name: Durable channel stores on PostgreSQL (OPR-015)
+        if: steps.filter.outputs.operate == 'true' && !cancelled()
+        env:
+          REQUIRE_PG_TESTS: "1"
+          PG_IMAGE: postgres@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205 # 17.12
+        run: |
+          set -euo pipefail
+          pip install -r services/operate/requirements.txt
+          CHANNELS_PG_PASSWORD="$(openssl rand -hex 16)"
+          export CHANNELS_PG_PASSWORD
+          trap 'docker rm -fv opr015-pg >/dev/null 2>&1 || true' EXIT
+          docker run -d --name opr015-pg --memory 512m -e POSTGRES_PASSWORD="$CHANNELS_PG_PASSWORD" -p 127.0.0.1::5432 "$PG_IMAGE"
+          CHANNELS_PG_PORT="$(docker port opr015-pg 5432/tcp | head -n 1 | sed 's/.*://')"
+          export CHANNELS_PG_PORT
+          timeout 90 bash -c 'until docker exec opr015-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
+          python3 -m pytest services/operate/tests/channels/test_channels_store_contract.py services/operate/tests/channels/test_channels_postgres.py -q
+
       - name: Operate tenant memory tests
         if: steps.filter.outputs.operate == 'true' && !cancelled()
         run: python3 -m pytest services/operate/memory/tests -q

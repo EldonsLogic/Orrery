@@ -62,6 +62,7 @@ class Binding:
     address: str
     verified_at: float
     active: bool = True
+    member_version: int | None = None  # the person's membership when they proved it (`People`); another one refuses
 
 
 @dataclass(frozen=True)
@@ -70,3 +71,29 @@ class Delivery:
     status: str  # "sent" | "refused" | "unknown"
     reason: str | None = None
     message_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Person:
+    """A signed-in member of one company, made by `People` from a verified session and never from a request."""
+    tenant_id: str
+    user_id: str
+    member_version: int
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the opt-in screen shows. The version and the language are recorded from here, not from the screen."""
+    opt_in_id: str
+    text_version: str
+    language: str
+    text: str
+
+
+@dataclass(frozen=True)
+class InboxItem:
+    event_id: str
+    kind: str
+    count: int
+    created_at: float
+    opened_at: float | None = None

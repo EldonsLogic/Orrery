@@ -3192,6 +3192,10 @@
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      },
+      "ended": {
+        "title": "This demo has ended.",
+        "text": "Write to <mail>hello@seshna.com</mail>."
       }
     },
     "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep what it receives for up to 30 days, or longer if its safety checks flag it. Start again and Sign out do not delete that copy.",

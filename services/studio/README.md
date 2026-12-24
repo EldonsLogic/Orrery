@@ -114,11 +114,12 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 | `DEMO_ORIGIN` | no | the exact address judges open, for example `https://demo.example.com`, without a path |
 | `DEMO_PASSCODE` | yes | random, 20 characters or more (make one with `openssl rand -hex 16`); a new one ends every session |
 | `DEMO_SECRET` | yes | 32 random characters or more, other than the passcode, given to nobody; a new one ends every session and approval |
+| `DEMO_END_DAY` | no | the day the demo ends, written `YYYY-MM-DD`. From its first moment on (UTC, the server's clock) nobody signs in and the AI is not called |
 | `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. Its last entry counts and must be the visitor's address alone, without a port. If it is missing, unreadable or an inner network address, every sign-in is refused, the log says `visitor_address_unreadable` and a founder is told. Check on the real host that two networks count apart (see below), and that a header sent by the visitor changes nothing |
 | `ANTHROPIC_API_KEY` | yes | a key used for this demo only, with its own monthly spending limit at the provider |
 | `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today, one address's share, no usable visitor address). Try it once by hand before the event |
 
-`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, names the address header and counts the spaces the database holds.
+`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, names the end day and the address header and counts the spaces the database holds.
 
 **Check the address header before the event:** type 11 wrong passcodes on one network; the last one says to wait. A wrong passcode from another network (a phone without Wi-Fi) must then still say "not right". If it says to wait, the header names the same address for everybody. One address may open 40 spaces and use 1 US dollar of AI a day; IPv6 visitors count together per /48 network.
 
@@ -127,15 +128,15 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 Do them in this order, and write no value of a secret anywhere but in the host's secret store.
 
 1. **Build** from the reviewed commit on `main`, by the host, from the repo. A build from a working folder would take untracked files with it.
-2. **Settings** (the table above). `DEMO_ORIGIN` is the one address the service answers to. `DEMO_PASSCODE` is what the judges type. `DEMO_SECRET` is what every session, approval and stored practice company is sealed with; it has to be a random value of its own. `DEMO_IP_HEADER` is where the limits per visitor get the visitor's address from. The start stops when one of these is missing or weak.
+2. **Settings** (the table above). `DEMO_ORIGIN` is the one address the service answers to. `DEMO_PASSCODE` is what the judges type. `DEMO_SECRET` is what every session, approval and stored practice company is sealed with; it has to be a random value of its own. `DEMO_END_DAY` is the first day on which the demo is closed. From then on every page leads to the sign-in page, which says in both languages that the demo has ended and where to write; "Sign out" still deletes, and the 30 days go on. A message that was sent before that moment is still answered. To go on longer, set a later day and restart. `DEMO_IP_HEADER` is where the limits per visitor get the visitor's address from. The start stops when one of these is missing or weak.
 3. **The AI key**: `ANTHROPIC_API_KEY`, made for this demo only, with a monthly spending limit at the provider, so that no mistake here can cost more. The start asks the provider about the key once: it stops when the provider refuses the key or the model, and goes on with `ai_unchecked` in the log when the provider cannot be reached.
 4. **The founder's alert**: `DEMO_ALERT_URL`, where one message a day per limit goes.
 5. **The disk** at `/data`: lasting, encrypted, writable by user 10001, backups kept for 7 days. It holds the answers, the approvals and what the AI has cost so far; on a temporary disk each restart would set the spending limit back.
 6. **HTTPS and the proxy**, the next section: whole requests, whole replies, a cap on connections and on requests per address, and no way around it. Without it a visitor could invent the address header, and every limit per address would be gone.
 7. **One instance** only, with 1 GB of memory or more. A second one would have a database and approvals of its own.
 8. **The health check** on `/healthz`, with a time limit of several seconds, so that a busy moment is no reason to restart.
-9. **Check it**: the `started` line must say `"ai": true` and `"alert": true` and name the header. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
-10. **When the event ends**: delete the host, its disk and backups, the AI key and the passcode.
+9. **Check it**: the `started` line must say `"ai": true` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
+10. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. Then delete the host, its disk and backups, the AI key and the passcode.
 
 ### A proxy in front is required
 

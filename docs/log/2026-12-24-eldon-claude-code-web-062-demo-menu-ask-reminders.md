@@ -42,6 +42,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merge: the record screens branch (PR 948). Its line about made-up data stays in the frame alone, where every page has it (`DemoScreens.tsx`).
 - `DemoSignIn.tsx`: a new sign-in in the same tab starts without the records that somebody typed before.
 - `online.py`: the session cookie is set again at each visit, so it lasts as long as the stored words.
+- `online.py`: the end day (`DEMO_END_DAY`), asked for by the partner on ADR-0141. The service does not start without it. From that day on every request but "Sign out" is answered with `ended`, and the sign-in page says it (`DemoSignIn.tsx`). After it, a start asks the AI provider nothing.
+- `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 
 ## Tokens or cost
 Unknown. No real AI call was made.

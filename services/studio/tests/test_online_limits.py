@@ -13,7 +13,7 @@ import pytest
 from services.studio import online, online_practice, pace
 from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
-from test_online import HOST_KEY, ORIGIN, PASS, Browser, Provider, make, static  # noqa: F401  (make and static are fixtures)
+from test_online import END, HOST_KEY, ORIGIN, PASS, STORY, Browser, Provider, make, static  # noqa: F401  (make and static are fixtures)
 
 READS = ("/v1/discovery/draft", "/v1/discovery/review", "/v1/demo/next", "/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures",
          "/v1/demo/conversation", "/v1/demo/phone")
@@ -286,7 +286,7 @@ def test_a_space_holds_three_sealed_plans_and_still_knows_every_decision(make):
 @pytest.mark.parametrize("secret,passcode", [("k" * 40, PASS), ("ab" * 20, PASS), (HOST_KEY, HOST_KEY)])
 def test_a_secret_that_is_easy_to_guess_or_the_passcode_itself_stops_the_host(static, secret, passcode):
     with pytest.raises(StudioConfigError, match="DEMO_SECRET"):
-        online.App(origin=ORIGIN, passcode=passcode, secret=secret, store=Store(":memory:"), static=static)
+        online.App(origin=ORIGIN, passcode=passcode, secret=secret, end_day=END, store=Store(":memory:"), static=static)
 
 
 @pytest.fixture()
@@ -304,7 +304,7 @@ def host(monkeypatch, tmp_path, static):
     sdk.Anthropic = lambda **kw: NS(models=NS(retrieve=retrieve))
     monkeypatch.setitem(sys.modules, "anthropic", sdk)
     for k, v in {"DEMO_ORIGIN": ORIGIN, "DEMO_PASSCODE": PASS, "DEMO_SECRET": HOST_KEY, "DEMO_DB": str(tmp_path / "h.sqlite"),
-                 "DEMO_STATIC": str(static), "DEMO_IP_HEADER": "X-Client", "ANTHROPIC_API_KEY": "made-up"}.items():
+                 "DEMO_STATIC": str(static), "DEMO_END_DAY": END, "DEMO_IP_HEADER": "X-Client", "ANTHROPIC_API_KEY": "made-up"}.items():
         monkeypatch.setenv(k, v)
     return sdk
 
@@ -338,6 +338,82 @@ def test_the_start_says_how_many_spaces_the_database_holds(host, capsys):
     app.store.close()
     online.create_app()
     assert events(capsys)[-1]["spaces"] == 2
+
+
+# ------------------------------------------------------------------ the end day
+LAST = {"en": "This demo has ended. Write to hello@seshna.com.", "ar": "انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com."}
+
+
+def ending(app, moment):
+    """`app` with a clock that the test moves, `moment` seconds before the end of the demo."""
+    now = [online.end_of("2100-01-01") - moment]
+    app._ends, app._clock = online.end_of("2100-01-01"), lambda: now[0]
+    return now
+
+
+def test_from_the_end_day_on_nobody_signs_in_the_ai_is_not_called_and_the_answer_says_why(make):
+    ai = Provider()
+    app = make(ai)
+    b, late = Browser(app).sign_in(), Browser(app, ip="203.0.113.10")
+    now = ending(app, 1)
+    b.say(STORY)
+    assert len(ai.calls) == 1 and b.call("GET", "/v1/demo/session").json == {"signedIn": True}
+    now[0] += 1  # midnight UTC
+    r = late.call("POST", "/v1/demo/sign-in", {"passcode": PASS})
+    assert r.status == 401 and r.json == {"error": {"code": "ended", "message": LAST}} and "Set-Cookie" not in r.headers
+    assert app.store.count() == 1
+    for method, path, body in [("GET", "/v1/demo/session", None), ("GET", "/v1/demo/conversation", None), ("GET", "/v1/demo/records", None),
+                               ("GET", "/v1/discovery/draft", None), *((("POST", p, {})) for p in POSTS if not p.endswith("sign-out"))]:
+        r = b.call(method, path, body)
+        assert (r.status, r.json["error"]["code"]) == (401, "ended"), path
+    assert b.send(STORY).status == 401 and len(ai.calls) == 1
+    assert b.call("GET", "/demo/").status == 200 and b.call("GET", "/healthz").status == 200  # the page that says it, and the host's check
+
+
+@pytest.mark.parametrize("zone", ["Asia/Dubai", "UTC", "America/New_York"])
+def test_the_end_day_begins_at_midnight_utc_wherever_the_server_stands(monkeypatch, zone):
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        assert online.end_of("2100-01-01") == 4_102_444_800
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_after_the_end_a_judge_can_still_delete_what_they_wrote_and_the_rest_goes_after_30_days(make):
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    a.say(STORY), b.say(STORY)
+    ending(app, 0)
+    held = "SELECT count(*) FROM spaces WHERE answers IS NOT NULL"
+    assert a.call("POST", "/v1/demo/sign-out", {}).status == 200 and app.store._db.execute(held).fetchone() == (1,)
+    later = app.store._now() + app.store.limits.keep_days * 86_400 + 1
+    app.store._clock, app._purged = lambda: later, 0
+    assert b.call("GET", "/healthz").status == 200 and app.store._db.execute(held).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("day", ["", " ", "soon", "2100-1-1", "2100-02-30", "01-01-2100", "21000101", "2100-W01-1", "2100-01-01T00:00", "2100-01-01\n",
+                                 "٢١٠٠-٠١-٠١", "4102444800"])
+def test_without_a_real_end_day_the_service_does_not_start(host, monkeypatch, day):
+    monkeypatch.setenv("DEMO_END_DAY", day)
+    with pytest.raises(StudioConfigError, match="DEMO_END_DAY"):
+        online.create_app()
+    monkeypatch.delenv("DEMO_END_DAY")
+    with pytest.raises(StudioConfigError, match="DEMO_END_DAY"):
+        online.create_app()
+    assert host.asked == []
+
+
+def test_a_restart_after_the_end_still_says_so_without_asking_the_provider(host, monkeypatch, capsys):
+    """By then the key may be deleted, and a service that does not start cannot tell a judge why."""
+    host.says = host.AuthenticationError
+    monkeypatch.setenv("DEMO_END_DAY", "2001-01-01")
+    b = Browser(online.create_app())
+    r = b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}, HTTP_X_CLIENT="203.0.113.9")
+    assert r.json["error"] == {"code": "ended", "message": LAST} and host.asked == []
+    said = events(capsys)[0]
+    assert said["event"] == "started" and said["ai"] is False and said["end_day"] == "2001-01-01"
 
 
 def test_a_refused_key_costs_our_own_ledger_nothing(make):

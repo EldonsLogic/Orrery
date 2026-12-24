@@ -74,7 +74,7 @@ assert online.__file__.startswith(sys.argv[1])
 page = pathlib.Path("out/demo/index.html")
 page.parent.mkdir(parents=True)
 page.write_text("x")
-b = T.Browser(online.App(origin=T.ORIGIN, passcode=T.PASS, secret=T.HOST_KEY, store=T.Store("db", T.Limits()),
+b = T.Browser(online.App(origin=T.ORIGIN, passcode=T.PASS, secret=T.HOST_KEY, end_day=T.END, store=T.Store("db", T.Limits()),
                          static=pathlib.Path("out").resolve(), send=T.Provider())).sign_in()
 b.to_plan()
 assert b.approve().status == 200

@@ -11,7 +11,7 @@ from services.studio import _paths as P
 from services.studio import online
 from services.studio.online_store import Store
 from services.studio.server import StudioConfigError
-from test_online import HOST_KEY, ORIGIN, PASS, Browser, make  # noqa: F401  (make is a fixture)
+from test_online import END, HOST_KEY, ORIGIN, PASS, Browser, make  # noqa: F401  (make is a fixture)
 
 LIST = json.loads((P.REPO / "web/app/demo-pages.json").read_text(encoding="utf-8"))
 
@@ -74,7 +74,7 @@ def test_a_missing_or_broken_page_list_stops_the_start(repo, static, name):
     else:
         repo.write_text(BROKEN[name], encoding="utf-8")
     with pytest.raises(StudioConfigError, match="demo-pages.json"):
-        online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(":memory:"), static=static)
+        online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
 
 
 def test_the_list_decides_and_nothing_in_the_code_adds_a_page(repo, make):

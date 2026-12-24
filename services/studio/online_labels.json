@@ -23,6 +23,10 @@
     "address": "Seshna judge demo: a sign-in was refused, because the host sent no usable visitor address in the header named in DEMO_IP_HEADER. Try to sign in yourself. If that fails, nobody can sign in: correct the setting and restart."
   },
   "refused": {
+    "ended": {
+      "en": "This demo has ended. Write to hello@seshna.com.",
+      "ar": "انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com."
+    },
     "not_approved": {
       "en": "Your practice company is made from the plan you approve. Approve your plan first, then open it.",
       "ar": "تُنشأ شركتك التجريبية من الخطة التي تعتمدها. اعتمد خطتك أولًا، ثم افتحها."

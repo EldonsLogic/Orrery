@@ -21,6 +21,7 @@ from services.studio.talk import NAMES, _norm, plain_yes_no
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 HOST_KEY = "a-made-up-key-for-these-tests-only"
+END = "9999-12-31"  # the demo of these tests goes on
 STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval, I'm the owner."
 FACTS = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", "ae", "in Dubai"),
          ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval"),
@@ -62,7 +63,7 @@ def static(tmp_path):
 @pytest.fixture()
 def make(tmp_path, static):
     def build(send=None, limits=Limits(), db="d.sqlite"):
-        return online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(str(tmp_path / db), limits), static=static, send=send)
+        return online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=Store(str(tmp_path / db), limits), static=static, send=send)
     return build
 
 
@@ -134,7 +135,7 @@ def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
     code = b.call("GET", "/v1/demo/phone").json["code"]
     r = b.approve(code)
     assert r.status == 200 and r.json["ok"] is True
-    assert b.call("GET", "/v1/demo/phone").json["code"] is None  # used once
+    assert b.call("GET", "/v1/demo/phone").json["code"] != code  # used once: none until the phone's next half minute
 
 
 def test_nothing_is_served_without_signing_in(make):
@@ -289,6 +290,23 @@ def test_the_conversation_is_deleted_with_the_space_after_30_days(make):
     a.app._purged = 0
     assert a.call("GET", "/v1/demo/conversation").status == 401
     assert store._db.execute("SELECT COUNT(*) FROM spaces").fetchone() == (0,)
+
+
+def test_a_reply_that_was_refused_comes_back_as_what_was_sent_and_its_question_takes_no_answer(make, monkeypatch):
+    b = Browser(make()).sign_in()  # no AI: one question at a time
+    b.say("hello")
+    b.say("Al Noor Trading")
+    space = b.app.spaces.get(b.app._sid({"HTTP_COOKIE": b.cookie}))
+    key, words = (space.tenant, online.SUBJECT), space.labels["en"]
+    known = lambda: list(space._sessions[key][0].answers)  # noqa: E731
+    with monkeypatch.context() as m:
+        m.setitem(words, "question", "`tabSales Order` {number} {total} {text}")
+        assert b.say("yes") == words["not_shown"]
+    assert b.conversation()["turns"][-2:] == [{"role": "owner", "text": "yes"}, {"role": "seshna", "text": words["not_shown"]}]
+    space._sessions[key] = (space._sessions[key][0], None)  # the mark of a question that was not shown
+    assert "Which country" in b.say("Qatar") and known() == ["q_company_name"]
+    b.say("Qatar")  # the question has been shown now
+    assert known() == ["q_company_name", "q_country"]
 
 
 @pytest.mark.parametrize("text", ["\u00efrappe", "\x0crappe"])  # the name appears only once escaped, as \u00ef + rappe
@@ -647,7 +665,7 @@ def test_an_ended_phone_session_is_rebuilt(make, monkeypatch):
 
 
 def test_unsafe_settings_stop_the_host(static):
-    ok = dict(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(":memory:"), static=static)
+    ok = dict(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
     for bad in ({"origin": "http://demo.example.test"}, {"origin": ORIGIN + "/x"}, {"passcode": "short"}, {"static": static / "chat"}):
         with pytest.raises(StudioConfigError):
             online.App(**{**ok, **bad})
@@ -776,18 +794,18 @@ def test_guesses_from_one_address_stop_being_answered(make, monkeypatch):
 @pytest.mark.parametrize("name", ["X Client", "X-Client:", "é", "X-Client, Y"])
 def test_a_header_setting_that_is_no_header_name_stops_the_host(static, name):
     with pytest.raises(StudioConfigError, match="DEMO_IP_HEADER"):
-        online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, store=Store(":memory:"), static=static, ip_header=name)
+        online.App(origin=ORIGIN, passcode=PASS, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static, ip_header=name)
 
 
 @pytest.mark.parametrize("passcode", ["a" * 20, "ab" * 10, "passcodepasscodepasscode"])
 def test_an_easy_passcode_stops_the_host(static, passcode):
     with pytest.raises(StudioConfigError, match="DEMO_PASSCODE"):
-        online.App(origin=ORIGIN, passcode=passcode, secret=HOST_KEY, store=Store(":memory:"), static=static)
+        online.App(origin=ORIGIN, passcode=passcode, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
 
 
 def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path, static):
     env = {"DEMO_ORIGIN": ORIGIN, "DEMO_PASSCODE": PASS, "DEMO_SECRET": HOST_KEY, "DEMO_DB": str(tmp_path / "c.sqlite"),
-           "DEMO_STATIC": str(static)}
+           "DEMO_STATIC": str(static), "DEMO_END_DAY": END}
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -990,7 +1008,7 @@ def test_a_new_passcode_ends_every_session(make):
     b = Browser(make()).sign_in()
     app = make()
     assert Browser(app).call("GET", "/v1/demo/session", HTTP_COOKIE=b.cookie).json["signedIn"] is True
-    app = online.App(origin=ORIGIN, passcode=PASS + "-new", secret=HOST_KEY, store=app.store, static=app.static)
+    app = online.App(origin=ORIGIN, passcode=PASS + "-new", secret=HOST_KEY, end_day=END, store=app.store, static=app.static)
     assert Browser(app).call("GET", "/v1/demo/session", HTTP_COOKIE=b.cookie).json == {"signedIn": False}
 
 

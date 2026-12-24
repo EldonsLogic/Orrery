@@ -22,11 +22,24 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     void demoSession(abort.signal).then((s) => {
       if (abort.signal.aborted) return;
       if (s?.signedIn) window.location.replace('/chat/');
+      else if (s?.ended) setError('ended');
       else setReady(true);
     });
     return () => abort.abort();
   }, [enabled]);
+  useEffect(() => {
+    if (error === 'ended') forgetVisit();
+  }, [error]);
   if (!enabled) return null;
+  if (error === 'ended') {
+    return (
+      <AuthShell title={t('signIn.ended.title')} brand={brand}>
+        <p className={auth.intro} role="status">
+          {t.rich('signIn.ended.text', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}
+        </p>
+      </AuthShell>
+    );
+  }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

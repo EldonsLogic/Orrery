@@ -5,7 +5,7 @@ sealed decisions live in memory; the plans a judge approved, rejected or sent ba
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
 Settings (environment): DEMO_ORIGIN, DEMO_PASSCODE, DEMO_SECRET (32 random characters or more, known to nobody),
-DEMO_DB, DEMO_STATIC, DEMO_IP_HEADER (the header in which the host's proxy puts the client address; required on a public
+DEMO_END_DAY (YYYY-MM-DD; from that day on, UTC, nobody signs in and the AI is not called), DEMO_DB, DEMO_STATIC, DEMO_IP_HEADER (the header in which the host's proxy puts the client address; required on a public
 address), ANTHROPIC_API_KEY (without it the interview asks one question at a time) and DEMO_ALERT_URL (where one founder
 hears that a limit is reached, see notify.py)."""
 from __future__ import annotations
@@ -24,6 +24,7 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,7 +40,6 @@ from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
-from .talk import split_own
 
 from build_state.canon import content_digest  # noqa: E402  (apphost put the packages on the path)
 from agui.audit import Auditor  # noqa: E402  (apphost put services/operate on the path)
@@ -207,15 +207,20 @@ class Space(DiscoveryRuntime):
 
     def _turn(self, ctx) -> list:
         key = (self.tenant, SUBJECT)
-        session, _ = self._sessions.get(key, (None, None))
-        if session is not None and session.answers:  # back from another page: the message counts, it is no greeting
+        session, thread = self._sessions.get(key, (None, None))
+        # back from another page: the message counts, it is no greeting; without a thread the last question was not shown
+        if session is not None and session.answers and thread is not None:
             self._sessions[key] = (session, ctx.thread_id)
         parts = super()._turn(ctx)
         words = self.labels["ar" if ctx.locale == "ar" else "en"]
         if words["done"] in parts and (state := self.decided(self.draft(ctx.principal)["blueprint"])):
             parts[parts.index(words["done"])] = words[f"done_{state}"]  # never "approve it" about a plan that was decided on
-        self._keep(("owner", ctx.user_text), ("seshna", split_own("\n\n".join(parts))[0]))
         return parts
+
+    def run(self, ctx):
+        events = list(super().run(ctx))  # what is kept is what was sent: a refused reply went out as a fixed sentence
+        self._keep(("owner", ctx.user_text), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
+        yield from events
 
     def _build(self, session) -> tuple:
         """The plan these answers make: every page reads it, so it is made once and kept while the answers stay the same. Kept
@@ -501,10 +506,20 @@ def in_background(job) -> None:
     threading.Thread(target=job, daemon=True).start()
 
 
+def end_of(day: str) -> float:
+    """The moment the demo ends: the start of `day` in UTC, on the server's clock."""
+    try:
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+            return datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:  # no such day
+        pass
+    raise StudioConfigError("DEMO_END_DAY must be a day written YYYY-MM-DD: from that day on nobody signs in")
+
+
 class App(Answers):
     """`later` gets work that nobody waits for (`_ahead`); without it that work is not done."""
 
-    def __init__(self, *, origin: str, passcode: str, secret: str, store: Store, static: Path, send=None, ip_header: str = "",
+    def __init__(self, *, origin: str, passcode: str, secret: str, end_day: str, store: Store, static: Path, send=None, ip_header: str = "",
                  clock=time.time, alert=None, later=lambda job: None):
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
@@ -520,6 +535,7 @@ class App(Answers):
             raise StudioConfigError(f"DEMO_SECRET needs at least {MIN_SECRET} characters")
         if len(set(secret)) < 8 or secret == passcode:
             raise StudioConfigError("DEMO_SECRET must be a random value of its own")
+        self._ends = end_of(end_day)
         self.origin, self.host, self._secret = origin, url.netloc, secret.encode("utf-8")
         self._passcode = hashlib.sha256(passcode.encode("utf-8")).digest()
         self.store, self.static = store, Path(static).resolve()
@@ -589,6 +605,9 @@ class App(Answers):
         if env.get("HTTP_ORIGIN", self.origin if method == "GET" else None) != self.origin \
                 or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin":
             raise Refused(403, "forbidden")
+        # 401, so every page that is still open leads to the sign-in page, which says it; deleting one's words goes on working
+        if path != "/v1/demo/sign-out" and self._clock() >= self._ends:
+            raise Refused(401, "ended")
         if path in ("/v1/demo/sign-in", "/v1/demo/session", "/v1/demo/sign-out"):  # no space is opened and no plan is made
             return route(env)
         sid = self._sid(env)
@@ -959,13 +978,13 @@ def demo_pages() -> tuple:
 
 def create_app() -> App:
     env = os.environ
-    missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_SECRET", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
+    missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_SECRET", "DEMO_END_DAY", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
     if missing:
         raise StudioConfigError("missing settings: " + ", ".join(missing))
     if env["DEMO_ORIGIN"].startswith("https:") and not env.get("DEMO_IP_HEADER"):
         raise StudioConfigError("DEMO_IP_HEADER is required on a public address: every limit per visitor depends on it")
     send = None
-    if env.get("ANTHROPIC_API_KEY"):
+    if env.get("ANTHROPIC_API_KEY") and time.time() < end_of(env["DEMO_END_DAY"]):  # after the end the key may be gone
         import anthropic  # only with a key: the interview also runs without the AI library
         from .demo_ai import TIMEOUT_S
         client = anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S)
@@ -975,9 +994,9 @@ def create_app() -> App:
         if good is None:  # their outage, not our mistake: the interview goes on without the AI until they are back
             log("ai_unchecked", type=why)
         send = transport(client, anthropic)
-    app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
-              static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
+    app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], end_day=env["DEMO_END_DAY"],
+              store=Store(env["DEMO_DB"], Limits()), static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
               alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
-    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
+    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

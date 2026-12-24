@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
 import { messages } from '../i18n';
 import { access, liveServices } from '../lib/live';
 import { createAguiPort } from '../chat/aguiPort';
@@ -72,6 +73,10 @@ describe('answers of the service', () => {
       await expect(demoPhone()).resolves.toBeNull();
       await expect(demoConversation()).resolves.toBeNull();
     }
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await expect(demoSession()).resolves.toEqual({ signedIn: false, ended: true });
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
+    await expect(demoSession()).resolves.toBeNull();
     await expect(demoLeave('restart')).resolves.toBe(false);
   });
   it.each([
@@ -132,6 +137,31 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(replace.mock.calls).toEqual([['/chat/']]);
     expect(sessionStorage.length).toBe(0); // the next person starts without them
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('says that the demo has ended, whom to write to, and offers no sign-in: on opening the page and on a late passcode', async () => {
+    const over = reply(401, { error: { code: 'ended' } });
+    const ended = async () => {
+      expect(host.querySelector('h1')!.textContent).toBe({ en: 'This demo has ended.', ar: 'انتهى هذا العرض التجريبي.' }[locale]);
+      expect(host.querySelector('a[href="mailto:hello@seshna.com"]')!.textContent).toBe('hello@seshna.com');
+      expect(host.querySelector('form, input, button, [role=alert]')).toBeNull();
+      expect(sessionStorage.length).toBe(0); // nothing typed in this tab waits for the next person
+      const found = await axe.run(host, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } });
+      expect(found.violations.map((v) => v.id)).toEqual([]);
+    };
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', over);
+    await mount(<DemoSignIn brand={null} />, locale);
+    await ended();
+    act(() => root?.unmount());
+    host.remove();
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', over);
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    await ended();
   });
 
   it('says on the sign-in page how long backups last, and that the AI provider keeps a copy which no button deletes', async () => {

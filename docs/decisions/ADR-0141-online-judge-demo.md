@@ -22,6 +22,9 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
 3. **Sign-in (exception to Q-896).** A long shared passcode opens a space. The browser holds a random `__Host-` cookie:
    HttpOnly, Secure, SameSite=Strict, set again at each visit so that it lasts as long as the stored words. The database holds only its digest, tied to the passcode: a new passcode ends every session. The page never holds a token. Every POST needs our own
    Origin. The screens and the service share one origin, so there is no cross-origin access.
+   **End day.** The host's settings name it (`DEMO_END_DAY`), and without one the service does not start. From that day on
+   (UTC, the server's clock) it takes no sign-in and makes no AI call, and the sign-in page says in both languages that the
+   demo has ended and where to write. "Sign out" and the 30 days go on deleting.
 4. **Approval (extends ADR-0133 beyond loopback, for this host only).** The real identity and MFA services still demand a
    fresh code for each decision, accept each code once and lock after repeated wrong codes. The code is shown to the signed-in
    judge in a box marked "Test phone", with the words "In real use, this code is only on the owner's phone". It shows how

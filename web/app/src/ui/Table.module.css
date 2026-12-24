@@ -1,16 +1,27 @@
 /* Data table (WEB-029). Foundation roles only. Rows 40 high (--row-compact), a sticky header in muted label type, hairline rules,
    row hover, figures in tabular digits at the logical end. The wrapper scrolls in both axes, so the header sticks inside it. */
-.wrap {
-  /* Positioned, so a visually hidden caption stays inside the scroller instead of widening the page. */
+
+/* The border sits on the frame, outside the scroller, so the signs can lie over its edges. No specificity: a screen's own
+   class (hide, size, full bleed) always wins. */
+:where(.frame) {
   position: relative;
-  overflow: auto;
-  overscroll-behavior-inline: contain;
+  display: flex;
+  flex-direction: column;
   border: var(--hairline);
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
 
-/* The wrapper is a keyboard tab stop so a wide table can be scrolled with the arrow keys. */
+.wrap {
+  min-block-size: 0;
+  /* Positioned, so a visually hidden caption stays inside the scroller instead of widening the page. */
+  position: relative;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  border-radius: inherit;
+}
+
+/* A wide table is a keyboard tab stop, so the arrow keys scroll it. */
 .wrap:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
@@ -69,8 +80,8 @@ tbody tr:last-child .cell {
 thead .cell {
   position: sticky;
   inset-block-start: 0;
-  /* Above the in-row links (z-index 1) that scroll beneath it (PR 376 review M1). */
-  z-index: 2;
+  /* Above the in-row links (z-index 1, PR 376 review M1) and the held first column that scroll beneath it. */
+  z-index: 3;
   block-size: var(--table-header-height);
   background: var(--color-surface);
   color: var(--color-text-muted);
@@ -117,4 +128,80 @@ thead .cell {
 
 tbody tr:has(.emptyCell):hover {
   background: transparent;
+}
+
+/* More to a side: the cut edge fades into the surface under an arrow. It shows also where the cut falls between two columns. */
+.more {
+  position: absolute;
+  inset-block: 0;
+  inline-size: var(--space-4);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.before {
+  inset-inline-start: var(--table-pin, 0);
+  background: linear-gradient(to left, transparent, var(--color-surface)); /* rtl-ok: mirrored below */
+}
+
+.after {
+  inset-inline-end: 0;
+  background: linear-gradient(to right, transparent, var(--color-surface)); /* rtl-ok: mirrored below */
+}
+
+[dir='rtl'] .before {
+  background: linear-gradient(to right, transparent, var(--color-surface)); /* rtl-ok: right-to-left counterpart */
+}
+
+[dir='rtl'] .after {
+  background: linear-gradient(to left, transparent, var(--color-surface)); /* rtl-ok: right-to-left counterpart */
+}
+
+/* Stays in view while the page scrolls down a long table. */
+.chip {
+  position: sticky;
+  inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-1));
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+  margin-block-start: var(--space-1);
+  margin-inline: auto;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+@media screen {
+  /* The first column stays at the start edge once the table has been scrolled, while it takes half the width at most. */
+  [data-pinned] tbody .cell:first-child:not(.emptyCell) {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 2;
+    background: var(--color-surface);
+    border-inline-end: var(--hairline);
+  }
+
+  [data-pinned] tbody tr:hover .cell:first-child:not(.emptyCell) {
+    background: linear-gradient(var(--state-hover), var(--state-hover)), var(--color-surface);
+  }
+
+  [data-pinned] thead .cell:first-child {
+    inset-inline-start: 0;
+    z-index: 4;
+    border-inline-end: var(--hairline);
+  }
+
+  /* A link reached by keyboard scrolls clear of the held column and of the sign. */
+  .wrap {
+    scroll-padding-inline: var(--table-pin, 0) var(--space-4);
+  }
+}
+
+@media print {
+  .more {
+    display: none;
+  }
 }

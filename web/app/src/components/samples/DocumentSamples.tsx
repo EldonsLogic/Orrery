@@ -13,7 +13,7 @@ const QR = ['seller', 'vatNumber', 'time', 'total', 'vat'] as const;
 // The first thing inside every document, on screen and in print: it is an example. Both languages, whatever the page's
 // language; to the right, where a narrow screen opens. A border and black text, so it holds in greyscale.
 const BAND = `<div class="sample-band" role="note"><p lang="ar" dir="rtl">${messages.ar.demoDocuments.band}</p><p lang="en" dir="ltr">${messages.en.demoDocuments.band}</p></div>`;
-const BAND_CSS = '.sample-band{max-width:182mm;margin:0 auto 4mm;padding:2mm 4mm;border:1mm solid var(--status-danger);font-size:13pt;font-weight:700}.sample-band p{margin:0;text-align:right}';
+const BAND_CSS = '.sample-band{display:flex;flex-direction:column;align-items:flex-start;max-width:182mm;margin:0 auto 4mm;padding:2mm 4mm;border:1mm solid;font-size:13pt;font-weight:700}.sample-band p{margin:0}';
 // The documents give their margins to the printer only; on screen the same 14 mm goes above and below.
 const onScreen = (html: string) =>
   html.replace('</head>', `<style>${BAND_CSS}@media screen{body{padding-block:14mm}}</style></head>`).replace(/<body[^>]*>/, (body) => body + BAND);

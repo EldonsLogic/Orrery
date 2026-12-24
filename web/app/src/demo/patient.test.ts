@@ -1,5 +1,7 @@
 // WEB-062: a page that finds the online demo busy asks again by itself. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchReview, livePort } from '../approval/live';
+import { fetchDraft } from '../components/blueprint/LiveBlueprint';
 import { demoNext } from './api';
 import { approveItems, readCompany } from './company';
 import { BUSY_MS, BUSY_TRIES, patientFetch } from './patient';
@@ -21,6 +23,9 @@ const after = async <T,>(p: Promise<T>) => {
 
 describe('a busy service', () => {
   it.each([
+    ['the plan', () => fetchDraft(live)],
+    ['the approval page', () => fetchReview(live)],
+    ['a decision', () => livePort(live, () => '123456').decide({} as never)],
     ['the next steps', () => demoNext()],
     ['the practice company', () => readCompany('practice', () => true)],
     ['an approval in it', () => approveItems(['A'], 'd')],

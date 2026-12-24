@@ -146,21 +146,83 @@ describe('approval page in live mode', () => {
 
   it.each(['en', 'ar'] as const)('asks for a one-time code when the host allows decisions (%s)', async (locale) => {
     vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
-    const text = await mount(locale);
+    await mount(locale);
     const m = messages[locale].ownerApproval;
-    expect(text).toContain(m.live.code);
+    expect(host!.querySelector('#oa-step-up-code')).toBeNull(); // the code is short-lived: asked for beside the send button
+    await act(async () => [...host!.querySelectorAll<HTMLButtonElement>('button')].find((b) => !b.disabled)!.click());
+    expect(host!.textContent).toContain(m.live.code);
     const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code');
     expect(field?.getAttribute('autocomplete')).toBe('one-time-code');
-    expect([...host!.querySelectorAll('button')].some((b) => !b.disabled)).toBe(true);
+    expect(field!.compareDocumentPosition([...host!.querySelectorAll('button')].at(-1)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([
     ['en', fixtureReview], ['ar', fixtureReview], ['en', off], ['ar', off],
-  ] as const)('always says the covered items and prices are examples (%s)', async (locale, view) => {
+  ] as const)('always says the covered items are examples (%s)', async (locale, view) => {
     vi.stubGlobal('fetch', answer({ status: 'review', view }));
     const text = await mount(locale);
     expect(messages[locale].ownerApproval.live.examples).toBeTruthy();
     expect(text).toContain(messages[locale].ownerApproval.live.examples);
+  });
+
+  it.each(['en', 'ar'] as const)('asks for a missing code in words that fit any phone (%s)', async (locale) => {
+    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
+    await mount(locale);
+    const m = messages[locale].ownerApproval;
+    const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+    await press(m.decision.approve);
+    for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+    await press(m.ui.submit.replace('{decision}', m.decision.approve));
+    expect(host!.querySelector('[role="alert"]')!.textContent).toBe(m.error.code_missing);
+    expect(m.error.code_missing).not.toMatch(/authenticator|المصادقة/);
+  });
+
+  describe('a tab left open while the plan was decided elsewhere', () => {
+    const approvedView = { ...off, state: { value: 'approved', labelKey: 'oa.state.approved' }, buildStateKey: 'oa.build.owner_approved', blockers: [{ key: 'already_decided', labelKey: 'oa.blocker.already_decided' }] };
+    async function send(code: string, later: () => Response) {
+      const m = messages.en.ownerApproval;
+      let reads = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? new Response(JSON.stringify({ error: { code } }), { status: 409 })
+        : reads++ === 0 ? new Response(JSON.stringify({ status: 'review', view: fixtureReview })) : later())));
+      await mount();
+      const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+      await press(m.decision.approve);
+      for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+      const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await press(m.ui.submit.replace('{decision}', m.decision.approve));
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      return { m, reads: () => reads };
+    }
+    it('shows the approved plan instead of asking again', async () => {
+      const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
+      expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
+      expect(host!.textContent).not.toContain(m.error['OA-005']);
+      expect(host!.textContent).toContain(m.try.title);
+      expect(document.activeElement).toBe(host!.querySelector('h1'));
+    });
+    it.each([
+      ['the host does not answer', () => new Response('', { status: 500 })],
+      ['the plan is another one now', () => new Response(JSON.stringify({ status: 'review', view: { ...fixtureReview, blueprintDigest: 'e'.repeat(64) } }))],
+    ])('keeps the page and the reason when %s', async (_, later) => {
+      const { m } = await send('OA-005', later);
+      expect(host!.textContent).toContain(m.error['OA-005']);
+      expect(host!.querySelector('fieldset')).not.toBeNull();
+    });
+    it.each(['step_up_failed', 'step_up_locked', 'OA-006'])('reads nothing again for a refusal that says it all (%s)', async (code) => {
+      const { reads } = await send(code, () => new Response('', { status: 500 }));
+      expect(reads()).toBe(1);
+    });
+  });
+
+  it.each(['en', 'ar'] as const)('opens on the title, with no notice above it (%s)', async (locale) => {
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: 'oa.gaps.blocks_production' } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    expect(text.startsWith(messages[locale].ownerApproval.title)).toBe(true);
   });
 
   it.each(['en', 'ar'] as const)('shows that the plan cannot go live yet (%s)', async (locale) => {
@@ -175,6 +237,28 @@ describe('approval page in live mode', () => {
     const text = await mount(locale);
     expect(text).toContain(messages[locale].ownerApproval.cost.not_production_eligible);
     expect(text).not.toContain(messages[locale].ownerApproval.ui.unknownLabel);
+  });
+
+  it.each([
+    ['en', 'AED 2,000 a month, planned'], ['ar', '\u2066AED\u00a02,000\u2069 شهريًا (سعر مخطط له)'],
+  ] as const)('shows the planned price and no other amount (%s)', async (locale, price) => {
+    const sections = fixtureReview.sections.map((s) => (s.id === 'cost' ? { id: 'cost', labelKey: s.labelKey, plannedKey: 'oa.cost.planned' } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    await mount(locale);
+    const section = host!.querySelector('section[aria-labelledby="oa-cost"]')!;
+    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price);
+  });
+
+  it.each(['en', 'ar'] as const)('says an open part in plain words and still shows one it has no words for (%s)', async (locale) => {
+    const item = (ref: string) => ({ kindKey: 'oa.gap.kind.platform', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref });
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, items: [item('platform.roles'), item('platform.other'), item('platform')], noneKey: null } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    const g = messages[locale].ownerApproval.gap;
+    expect(text).toContain(g.item.platform.roles);
+    expect(text).not.toContain('platform.roles');
+    expect(text).toContain(`${g.kind.platform}: platform.other`);
+    expect(host!.querySelectorAll('section[aria-labelledby="oa-gaps"] li')).toHaveLength(3);
   });
 
   it.each([

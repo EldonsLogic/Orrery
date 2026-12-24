@@ -11,9 +11,12 @@ import { createAguiPort } from '../chat/aguiPort';
 import { createFakePort } from '../chat/fake';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
+import { fixtureBlueprint } from '../blueprint/fixture';
+import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS, WAIT_MS, type DemoConversation } from './api';
 import { DemoSignIn } from './DemoSignIn';
+import { TestPhone } from './TestPhone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -362,5 +365,35 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
     expect(host.querySelector(`[aria-label="${d.chat.next.label}"]`)!.childElementCount).toBe(0);
     expect(host.textContent).toContain(asked);
+  });
+
+  it.each([
+    ['to the decision while it is open', ['plan', 'approval'], 'approval'],
+    ['to the practice company once approved', ['practice', 'try', 'plan'], 'practice'],
+    ['nowhere while that page is closed', ['try', 'plan'], null],
+    ['nowhere once rejected or sent back', ['plan'], null],
+    ['nowhere when the service cannot say', [], null],
+  ] as const)('ends the plan page with the way on: %s', async (_, next, on) => {
+    const f = vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/next') ? { next } : { status: 'draft', blueprint: fixtureBlueprint })));
+    vi.stubGlobal('fetch', f);
+    await mount(<LiveBlueprint services={{ url: '', token: '', online: true }} roles={['owner']} locale={locale} />, locale);
+    await vi.waitFor(() => expect(f.mock.calls.map((c) => c[0])).toContain('/v1/demo/next'));
+    await act(async () => undefined);
+    const found = [...host.querySelectorAll('a')].filter((a) => /^\/(approval|practice)/.test(a.getAttribute('href')!));
+    expect(found.map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual(on ? [[d.chat.next[on], on]] : []);
+    if (on) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('shows the code, says it proves nothing, and fetches the next one in time', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ code: ['111111', null, '333333'][n++], seconds: 3 }))));
+    await mount(<TestPhone decided={0} />, locale);
+    expect(host.textContent).toContain('111111');
+    expect(host.textContent).toContain(d.phone.body);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(host.textContent).toContain(d.phone.used);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(host.textContent).toContain('333333');
   });
 });

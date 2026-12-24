@@ -135,7 +135,7 @@ The grant is a binding payload: approving it binds every field above through the
 
 - Engaging is never blocked by approval: stopping is the safe direction. Releasing is a recorded action with a reason.
 - The switch is a flag checked on every agent call by the gateway and the engine adapter; it does not depend on the model, the agent runtime or the metering service being up.
-- Time to effect (from engage to the last accepted call) is decision D-6. Tests measure it; this spec gives no number.
+- Time to effect (from engage to the last accepted call) is decision D-6 (section 20). Tests measure it.
 - Engaging the platform-wide switch opens an incident ([incident-response.md](incident-response.md)).
 - The kill switch is not break-glass and grants nothing.
 
@@ -184,7 +184,7 @@ Every transition is an event. Only `active` may make calls; every other state re
 - An agent acting fully inside its grant can still produce misleading drafts that a busy human adopts. Draft-only moves the risk to approval fatigue; it does not remove it.
 - A careless owner can grant a broad role; the lint and the R4 approval reduce this, not prevent it.
 - Read access to C2 data is real exposure: a scoped agent can still summarise and surface sensitive data to the on-behalf-of user.
-- Revocation and kill-switch delay is bounded only by D-4 and D-6, which are not decided.
+- Revocation and kill-switch delay is bounded only by D-4 and D-6 (section 20), which wait for the partner's yes.
 - With two founders, platform-wide release by "two people" is weak separation (T52 pattern).
 - "Excessive agency" is a named risk in public LLM security guidance such as the OWASP Top 10 for LLM applications (UNVERIFIED: not checked this session); this spec has not been compared against it.
 
@@ -267,9 +267,9 @@ Every transition is an event. Only `active` may make calls; every other state re
 1. **D-1** A dedicated action-policy row for agent grants (grant, widen, renew, re-own) instead of reusing AP-PERM-01. Needs a SEC-019 follow-up; recommended.
 2. **D-2** Whether any tenant agent may draft any R4 action other than the platform discovery agents' AP-BPL-01 drafts. Recommended: no.
 3. **D-3** Default and maximum grant lifetime, renewal notice lead time, and how long a suspended agent waits before `retired`.
-4. **D-4** Maximum age of any cached grant or kill-switch state (zero means a lookup on every call).
+4. **D-4** Maximum age of any cached grant or kill-switch state (zero means a lookup on every call). Answer: zero, ask every time and remember nothing. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
 5. **D-5** Platform caps and default grant caps (calls, rows, drafts, cost per run, hour and day). Needs PLT-025 metering data first.
-6. **D-6** Target time to effect for each kill-switch level.
+6. **D-6** Target time to effect for each kill-switch level. Answer: at every level, no new step later than about 2 seconds after the stop. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
 7. **D-7** Maximum delegation depth, or whether delegation is allowed at all in the first release. Recommended for OPR-016: none.
 8. **D-8** Whether a chat run's on-behalf-of user must also hold permission to invoke that agent, or any member may invoke any agent visible to their role.
 

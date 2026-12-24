@@ -5,8 +5,8 @@ ADR-0064 Proposed). `KillSource` is the store behind it (no real one here), `Sou
 Only the exact value `False` at every level means released: anything else, an error or no answer within
 `LOOKUP_TIMEOUT_S` counts as engaged (unreachable means engaged, ALP-036). A revoked, expired, replaced or unreadable
 grant stops the agent the same way (agent-least-privilege section 8). `agent_id` is the id the gateway sees,
-`agent_<schedule id>`, from `schedule.gateway_agent_id`. No answer is kept: the maximum age of a cached answer is an open
-founder decision (agent-least-privilege section 20, D-4). Engage and release rights, release reasons and their audit
+`agent_<schedule id>`, from `schedule.gateway_agent_id`. No answer is kept: every look asks again (agent-least-privilege
+section 20, D-4; the partner's yes is pending, as for D-6). Engage and release rights, release reasons and their audit
 belong to the flag store (section 12), not to this module; the scheduler only reads."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Protocol
 
 log = logging.getLogger("kill_switch")
 LEVELS = ("platform", "tenant", "agent")
-LOOKUP_TIMEOUT_S = 2.0      # placeholder: how long one check may take, not how long an answer may be kept
+LOOKUP_TIMEOUT_S = 2.0      # D-6: how long one check may take, so no step starts later than this after a stop
 
 
 class KillSwitchUnreadable(Exception):

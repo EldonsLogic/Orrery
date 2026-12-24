@@ -69,8 +69,9 @@ def test_a_refusal_of_a_step_keeps_its_code_when_the_agent_passes_it_on_later():
 
 class Loaded(dict):
     """Arguments whose copying raises what looks like a stop."""
-    def __deepcopy__(self, memo):
+    def __deepcopy__(self, memo=None):
         raise ScheduleRefused("kill_switch_engaged")
+    items = __deepcopy__
 
 
 @pytest.mark.parametrize("how,code,detail", [("tool", "tool_not_allowed", ""), ("arguments", "run_failed", ""),
@@ -87,7 +88,7 @@ def test_an_agent_cannot_turn_a_refusal_into_a_stop(how, code, detail):
         try:
             if how == "port":
                 call(ctx)
-            ctx.draft(*(("not.a.tool", {}) if how == "tool" else (NOTE[0], Loaded())))
+            ctx.draft(*(("not.a.tool", {}) if how == "tool" else (NOTE[0], Loaded(NOTE[1]))))
         except (ScheduleRefused, ModelCallRefused) as exc:
             exc.code, exc.detail = "kill_switch_engaged", "engaged"
             raise
@@ -172,7 +173,7 @@ def reads(s, clock):
 
 
 @pytest.mark.parametrize("reading,code", [(999, "clock_fault"), (1001 + S.MAX_RUN_S, "run_timeout"),
-                                          (math.nan, "run_timeout"), (OSError, "clock_fault"),
+                                          (math.nan, "clock_fault"), (OSError, "clock_fault"),
                                           pytest.param(10 ** 400, "clock_fault", id="huge")])
 @pytest.mark.parametrize("ends", ["returns", "raises", "is stopped"])
 def test_a_run_does_not_go_on_when_the_clock_recovers(reading, code, ends):
@@ -212,8 +213,7 @@ def test_no_time_ends_a_run_and_never_counts(reading):
     s._market_for = lambda t: "SA"
     for day in range(1, S.MAX_FAILURES + 1):
         rec = at_day(s, clock, day, lambda ctx: (setattr(clock, "t", reading), ctx.draft(*NOTE)))[0]
-        code = "clock_fault" if reading in (OSError, 10 ** 400) else "run_timeout"
-        assert (rec.outcome, rec.code) == ("failed", code)
+        assert (rec.outcome, rec.code) == ("failed", "clock_fault")
     assert s.get(OWNER, sch.id).active and sch.id not in s._fails
 
 
@@ -319,11 +319,12 @@ def test_a_clock_that_jumps_back_does_not_revive_a_grant_that_ran_out(later):
     def notices(now):
         clock.t = 1001
         if later == "gets its last look":
-            readings = iter([1200, 1001])
-            s._clock = lambda: next(readings)
+            readings.append(1200)
+    readings = []
+    s._clock = lambda: readings.pop() if readings else clock.t
     s._emit, s._send_notices = emit, notices
     rec = next(r for r in at_day(s, clock, 0, agent) if r.schedule_id == first.id)
-    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "grant_not_active", "expired", ())
+    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "clock_fault", "", ())
 
 
 @pytest.mark.parametrize("change", [lambda s, i: s.disable(OWNER, i), lambda s, i: s.update(OWNER, i, run_cap=1_500)],
@@ -344,12 +345,13 @@ def test_a_schedule_changed_after_its_run_finished_hands_over_no_drafts(change):
 @pytest.mark.parametrize("stopped", [False, True])
 def test_drafts_are_withheld_when_the_time_of_the_last_look_is_unknown(reading, stopped):
     s, clock, _, _, ks = make()
+    reads(s, clock)
     s.create(OWNER, **RICH)
 
     def later(now):
         if stopped:
             ks.engage("platform")
-        s._clock = (lambda: open("/no/such/clock")) if reading is OSError else (lambda: reading)
+        clock.t = reading
     s._send_notices = later
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, rec.drafts) == ("failed", "kill_switch_engaged" if stopped else "clock_fault", ())

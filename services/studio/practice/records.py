@@ -2,18 +2,29 @@
 shape the record screens read (web/app/src/records/types.ts). The test month computes every amount and says what waits for a person,
 so a record can't differ from the practice page. A type the month has no records of has no rows. Code only, like this package.
 
-A name, a city and a `by` are {en, ar}; money is {value, currency}. The plan's own rights come along for every role."""
+A name, a city and a `by` are {en, ar}; money is {value, currency}. Text of the plan and the month is plain text, never markup. Every
+field comes along with the plan's own rights for each role: any use outside the demo must filter by role (`field_access`)."""
 from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
 
 from ...datasets.loader import load_market
-from .build import NOTICES, STAND_IN, PracticeError, check_plan, checked_output, make_tools
-from .month import INVOICES, ORDERS, check_month, minor_to_str, run_month, to_minor
+from . import approved_plan, closed
+from .build import NOTICES, STAND_IN, checked_output, make_tools
+from .month import (INVOICES, MAX_TEXT, MONEY, ORDERS, PERCENT, QUANTITY, UNSEEN, _date, _need, _number, check_month, minor_to_str, run_month,
+                    to_minor)
 from .stock import count_stock
 
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
+# The keys a record takes from the month as they stand, if the plan has the field. The rest of a record is worked out here.
+TAKEN = {"customer": ("customer_code", "customer_type", "customer_group", "vat_number", "cr_number", "phone", "email", "city",
+                      "payment_terms_days", "credit_limit", "disabled"),
+         "supplier": ("supplier_code", "supplier_type", "vat_number", "phone", "email", "city", "payment_terms_days", "disabled"),
+         "item": ("item_code", "item_group", "unit", "barcode", "cost_price", "selling_price", "vat_rate", "reorder_level", "disabled"),
+         "sales_order": ("branch", "warehouse"), "purchase_order": ("warehouse",), "sales_invoice": ("branch", "due_date"),
+         "purchase_invoice": ("supplier_invoice_number", "due_date"), "payment": ("method", "bank_reference")}
+ORDER_OF = dict(zip(INVOICES, ORDERS))
 VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
 SAMPLE = {"en": "The sample month", "ar": "الشهر التجريبي"}
 YOU = {"en": "You", "ar": "أنت"}   # who approves in the demo, whichever role of the plan is asked
@@ -25,6 +36,22 @@ RECORDED = {"id": "recorded", "kind": "final", "locksEditing": True, "labels": {
 
 def _keep(source: dict, *keys: str) -> dict:
     return {k: source[k] for k in keys if source.get(k) is not None}
+
+
+def _fits(field: dict, value, where: str):
+    """A value of the month, refused when it is not of the field's type."""
+    kind = field["type"]
+    if kind in ("money", "decimal", "percent"):
+        _number(value, {"money": MONEY, "decimal": QUANTITY, "percent": PERCENT}[kind], where, zero=True)
+    elif kind == "date":
+        _date(value, where)
+    elif kind in ("integer", "boolean"):
+        _need(type(value) is (int if kind == "integer" else bool), where)
+    elif kind == "select":
+        _need(value in [o["value"] for o in field["options"]], where)
+    else:
+        _need(isinstance(value, str) and len(value) <= MAX_TEXT and not UNSEEN.search(value), where)
+    return value
 
 
 def _entity(e: dict) -> dict:
@@ -58,11 +85,14 @@ def _steps(plan: dict, tools: list, entity: dict) -> tuple:
 def company_records(blueprint: dict, month: dict, released=(), *, approved_digest: str) -> dict:
     """`month` is a sample month, `released` the ids the owner approved so far and `approved_digest` the digest of the plan the
     owner approved, as for `release`. Raises PracticeError."""
-    plan, digest = check_plan(blueprint)
-    if digest != approved_digest:
-        raise PracticeError("PRACTICE-PLAN", "plan: not the approved one")
+    with closed():
+        return _records(*approved_plan(blueprint, approved_digest), month, list(released))
+
+
+def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
     tools = make_tools(plan)
     sample = check_month(month, plan)
+    month = sample.month   # from here on only the copy that was checked
     _, held, released = run_month(plan, sample, tools, digest, released)
     waits = {h["id"]: _keep(h, "reason", "approvers") for h in held}
     market = load_market(plan["company"]["country"])
@@ -73,7 +103,7 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
     flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
              for w in plan["workflows"]}
     opened = {"at": sample.period[0], "by": SAMPLE, "event": "created"}
-    arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery" and "order" in m} if stock else {}
+    arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery"} if stock else {}
 
     def minor(units: int) -> dict:
         return {"value": minor_to_str(units, sample.currency), "currency": sample.currency}
@@ -85,6 +115,12 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
         """The values whose field the plan has."""
         return {"id": ident, **{f["id"]: values[f["id"]] for f in entities[kind]["fields"] if values.get(f["id"]) is not None}}
 
+    def taken(kind: str, source: dict) -> dict:
+        """What the month itself says of a record (TAKEN)."""
+        said = {f["id"]: (f["type"], _fits(f, source[f["id"]], f"{kind} {source['id']} {f['id']}")) for f in entities[kind]["fields"]
+                if f["id"] in TAKEN[kind] and source.get(f["id"]) is not None}
+        return {k: money(v) if t == "money" else v for k, (t, v) in said.items()}
+
     def steps(kind: str) -> tuple:
         flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
         flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
@@ -95,12 +131,13 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
 
     for kind, source in MASTERS.items():
         for r in month[source] if kind in rows else []:
-            amounts = {f["id"]: money(r[f["id"]]) for f in entities[kind]["fields"] if f["type"] == "money" and f["id"] in r}
-            both = cities.get(r["id"], {})
-            city = both if r.get("city") in both.values() else r.get("city")
-            pieces = str(stock.totals[r["id"]]) if stock and kind == "item" else None
-            rows[kind].append({**fitting(kind, r["id"], {**r, **amounts, f"{kind}_name": r["name"], "city": city, "total_stock": pieces}),
-                               "history": [opened]})
+            values, both = taken(kind, r), cities.get(r["id"], {})
+            if values.get("city") in both.values():
+                values["city"] = both
+            values[f"{kind}_name"] = _keep(r["name"], "en", "ar")
+            if stock and kind == "item":
+                values["total_stock"] = str(stock.totals[r["id"]])
+            rows[kind].append({**fitting(kind, r["id"], values), "history": [opened]})
 
     for kind in (*ORDERS, *INVOICES, "payment"):
         if kind not in rows:
@@ -109,18 +146,24 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
         table = lines_of(kind)
         price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
         for d in month["documents"].get(kind, []):
-            doc, day = sample.docs[d["id"]], d["date"]
+            doc, day, where = sample.docs[d["id"]], d["date"], f"{kind} {d['id']}"
             party = "supplier" if doc["kind"] in ("purchase_order", "purchase_invoice", "payment_out") else "customer"
-            values = {**d, party: d["party"], "order_date": day, "invoice_date": day, "posting_date": day, "delivery_date": arrives.get(d["id"])}
+            values = {**taken(kind, d), party: d["party"], "order_date": day, "invoice_date": day, "posting_date": day,
+                      "delivery_date": arrives.get(d["id"])}
             if kind == "payment":
-                values.update({"amount": minor(doc["total"]), sample.docs[doc["against"]]["kind"]: doc["against"]})
+                values.update({"payment_type": "receive" if party == "customer" else "pay", "amount": minor(doc["total"]),
+                               sample.docs[doc["against"]]["kind"]: doc["against"]})
             else:
                 values.update(subtotal=minor(doc["total"] - doc["vat"]), vat_amount=minor(doc["vat"]), total_amount=minor(doc["total"]),
-                              discount_percent=d.get("discount_percent", "0"), sales_order=d.get("against"))
+                              discount_percent=d.get("discount_percent", "0"))
             settled = []
             if kind in INVOICES:
-                if d.get("due_date"):
-                    values["payment_terms_days"] = (date.fromisoformat(d["due_date"]) - date.fromisoformat(day)).days
+                if d.get("against") is not None:
+                    order = sample.docs.get(d["against"], {})
+                    _need((order.get("kind"), order.get("party")) == (ORDER_OF[kind], d["party"]), where + " against")
+                    values[ORDER_OF[kind]] = d["against"]
+                if d.get("due_date") is not None:
+                    values["payment_terms_days"] = (_date(d["due_date"], where + " due_date") - date.fromisoformat(day)).days
                 if d["id"] not in waits:   # nothing is paid or owed on an invoice that is not posted yet
                     paying = [(p["date"], i) for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits]
                     paid = sum(sample.docs[i]["total"] for _, i in paying)
@@ -150,7 +193,7 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
 
     for move, counts in stock.moves if stock else []:
         if move["kind"] == "delivery" and "delivery_note" in rows:   # a draft while its order waits
-            unasked("delivery_note", move["id"], move["date"], {**move, "sales_order": move.get("order"), "delivery_date": move["date"],
+            unasked("delivery_note", move["id"], move["date"], {**move, "sales_order": move["order"], "delivery_date": move["date"],
                                                                 "customer": sample.docs[move["invoice"]]["party"]}, move["lines"], counts)
 
     return checked_output({**STAND_IN, "notices": {"company": NOTICES["company"]}, "planDigest": digest, "period": list(sample.period),

@@ -5,16 +5,17 @@ Code only, from the same month and the same release as the practice page. A docu
 plan's currency. The report and department parts have the shapes of contracts/report-routes.md, the home part those of the
 web home port. What those shapes have no place for travels beside them: `tables` (columns, each with its unit, and rows; a cell of
 the unit "name" is an id of `names`), `without`, the plan's reports that have no figures, and `waiting`, what waits for a person beside
-a figure. A part the plan leaves out is absent.
+a figure. A part the plan leaves out is absent. Every figure comes along for every role: any use outside the demo must filter by role
+(`visibleToRoles`).
 The only words here come from the plan and the month; the rest are keys the web app translates."""
 from __future__ import annotations
 
 from functools import cached_property
 
-from . import release
+from . import approved_plan, closed
 from .bank import WORDS, count_money, money_table
-from .build import STAND_IN, check_plan, checked_output, make_tools
-from .month import ORDERS, _need, check_month
+from .build import STAND_IN, checked_output, make_tools
+from .month import ORDERS, _need, check_month, run_month
 from .stock import count_stock, stock_table
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
 
@@ -44,7 +45,7 @@ class _Books:
         self.entered = {i for i in self.docs if i not in waiting}
         self.has = {e["id"] for e in plan["entities"]}
         self.vat = plan["compliance"]["vat"]["registered"] is True
-        self._from = plan, month, sample, waiting
+        self._from = plan, sample.month, sample, waiting
 
     @cached_property
     def stock(self):
@@ -104,6 +105,14 @@ def _beside(books: _Books, shown) -> dict:
     return {metric: books.text(out[metric]) for metric in shown if out.get(metric)}
 
 
+def _vat(books: _Books) -> dict:
+    """The VAT of the entered invoices, for the plan's report and the department alike: each side the plan has invoices of, and what
+    is left to pay once it has both."""
+    sides = (("vat.output_vat", "sales_invoice"), ("vat.input_vat", "purchase_invoice"))
+    out = {metric: books.tax(kind) for metric, kind in sides if books.vat and kind in books.has}
+    return {**out, "vat.net_payable": out["vat.output_vat"] - out["vat.input_vat"]} if len(out) == len(sides) else out
+
+
 def _stock_figures(books: _Books) -> list:
     """The value at cost price and the number of items in stock, for the plan's report and the department alike."""
     stock = books.stock
@@ -148,10 +157,7 @@ def _department_figures(books: _Books) -> dict:
             figures.append(_money(books, "finance.payables_outstanding", books.owed("purchase_invoice", "payment_out"), False))
         if "payment" in has:
             figures.append(_money(books, "finance.money_received", sum(d["total"] for _, d in books.of("payment_in"))))
-        if books.vat:
-            figures.append(_money(books, "vat.output_vat", books.tax("sales_invoice")))
-            if "purchase_invoice" in has:
-                figures.append(_money(books, "vat.input_vat", books.tax("purchase_invoice")))
+        figures += [_money(books, metric, minor) for metric, minor in _vat(books).items() if metric != "vat.net_payable"]
         if books.money:
             figures.append(_money(books, "finance.cash_position", sum(books.money.balance.values()), False))
         out["accounting"] = figures
@@ -207,11 +213,8 @@ def _values(books: _Books, ref: str) -> list:
         return [_money(books, "finance.receivables_total", books.owed("sales_invoice", "payment_in"), False)]
     if ref == "finance.payables_aging" and "purchase_invoice" in has:
         return [_money(books, "finance.payables_total", books.owed("purchase_invoice", "payment_out"), False)]
-    if books.vat and "sales_invoice" in has and "purchase_invoice" in has:
-        out, inp = books.tax("sales_invoice"), books.tax("purchase_invoice")
-        values = {"vat.output_vat": out, "vat.input_vat": inp, "vat.net_payable": out - inp}
-        if ref in values:
-            return [_money(books, ref, values[ref])]
+    if ref in (vat := _vat(books)):
+        return [_money(books, ref, vat[ref])]
     if ref == "stock.on_hand_by_warehouse":
         return _stock_figures(books)
     return []
@@ -227,9 +230,9 @@ def _tables(books: _Books, ref: str) -> list:
 def _names(books: _Books, tables: list) -> dict:
     """The names, in both languages, of the ids these tables hold."""
     month = books._from[1]
-    parts = [month["customers"], month["suppliers"], month["items"], (month.get("stock") or {}).get("warehouses", []),
-             [{"id": i, "name": name} for i, name in WORDS.items()]]
-    known = {r["id"]: dict(r["name"]) for part in parts for r in part}
+    parts = [*({r["id"]: {k: r["name"][k] for k in ("en", "ar")} for r in month[part]} for part in ("customers", "suppliers", "items")),
+             books.stock.places if books.stock else {}, WORDS]
+    known = {i: dict(name) for part in parts for i, name in part.items()}
     _need(len(known) == sum(map(len, parts)), "one id for two names")
     used = {row[n] for t in tables for n, c in enumerate(t["columns"]) if c["unit"] == "name" for row in t["rows"]}
     return {i: name for i, name in known.items() if i in used}
@@ -288,11 +291,13 @@ def _home(books: _Books) -> dict:
 def figures(plan: dict, month: dict, released=(), *, approved_digest: str) -> dict:
     """`month` is the sample month of the plan, `released` the ids a person has approved so far and `approved_digest` the digest
     of the plan the owner approved. Raises PracticeError."""
-    result = release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
-    checked, digest = check_plan(plan)
-    books = _Books(checked, month, result)
-    reports, departments = _reports(books, checked), _departments(books, checked, set(released))
-    return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
-                           "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
-                           "home": _home(books), "reports": reports, "departments": departments,
-                           "names": _names(books, [t for part in (reports, departments) for found in part["tables"].values() for t in found])})
+    with closed():
+        checked, digest = approved_plan(plan, approved_digest)
+        sample = check_month(month, checked)
+        _, held, released = run_month(checked, sample, make_tools(checked), digest, list(released))   # the release of the practice page
+        books = _Books(checked, sample.month, {"held": held})
+        reports, departments = _reports(books, checked), _departments(books, checked, set(released))
+        return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
+                               "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
+                               "home": _home(books), "reports": reports, "departments": departments,
+                               "names": _names(books, [t for part in (reports, departments) for found in part["tables"].values() for t in found])})

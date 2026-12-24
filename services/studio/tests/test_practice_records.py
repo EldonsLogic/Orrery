@@ -9,7 +9,8 @@ from itertools import product
 import pytest
 
 from test_practice import TEMPLATE, apply_answers, digest_of, instantiate, plan, practise, release, sample_month
-from services.studio.practice import PracticeError, records
+from services.studio import practice
+from services.studio.practice import PracticeError, figures as figures_mod, records
 from services.studio.practice.records import MASTERS, VERBS
 from services.studio.server import ENGINE_NAME
 
@@ -107,7 +108,7 @@ def test_every_record_fits_the_plan_and_adds_up(name):
                     assert v in [x["id"] for x in out["rows"][f["target"]]], (r["id"], f["id"])
                 if f["type"] == "select":
                     assert v in [o["value"] for o in f["options"]], (r["id"], f["id"])
-            if "lines" in r and kind != "price_list":
+            if "lines" in r and "subtotal" in fields:
                 lines = total(r["lines"], "line_total") * (100 - Decimal(r.get("discount_percent", "0"))) / 100
                 inside = bp["compliance"]["vat"].get("pricesIncludeVat")
                 assert abs(lines - Decimal(r["total_amount" if inside else "subtotal"]["value"])) < Decimal("0.01")
@@ -187,6 +188,80 @@ def test_records_of_a_plan_that_is_not_the_approved_one_are_refused(approved, mo
     assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
     with pytest.raises(TypeError):
         records.company_records(bp, sample_month(plan()))
+
+
+def test_a_record_takes_nothing_from_the_month_but_the_keys_it_may():
+    """The month may carry any key; one named like a field of the plan is not shown for that (review of #945, M1)."""
+    bp = plan(branches=2)
+    month = sample_month(bp)
+    del month["stock"]
+    want, odd = company_records(bp, month), copy.deepcopy(month)
+    for docs in odd["documents"].values():
+        for d in docs:
+            d.update(outstanding_amount="5.00", paid_amount="7.00", subtotal="1.00", state="paid", notes="turned \u202e round", invoice_scan="x")
+    for d in odd["documents"]["sales_order"]:
+        d.update(against="nothing", sales_quote="QT-1", price_list="PL-1", delivery_date="2026-01-01", payment_terms_days=5)
+    for kind in ("customers", "suppliers", "items"):
+        for r in odd[kind]:
+            r.update(bank_iban="\u202e", total_stock="900", outstanding_amount="5.00")
+            r["name"]["note"] = "more"
+    assert company_records(bp, odd) == want
+
+
+@pytest.mark.parametrize("kind,change,where", [
+    ("customers", {"credit_limit": "detail"}, "customer CUST-001 credit_limit"),
+    ("customers", {"phone": "detail \u202e"}, "customer CUST-001 phone"),
+    ("customers", {"payment_terms_days": "detail"}, "customer CUST-001 payment_terms_days"),
+    ("items", {"disabled": "detail"}, "item ITEM-001 disabled"),
+    ("items", {"unit": "detail"}, "item ITEM-001 unit"),
+    ("items", {"reorder_level": "-1 detail"}, "item ITEM-001 reorder_level"),
+    ("sales_invoice", {"due_date": "detail"}, "sales_invoice INV-0001 due_date"),
+    ("sales_invoice", {"against": "PO-0001"}, "sales_invoice INV-0001 against"),
+    ("sales_invoice", {"against": "SO-0014"}, "sales_invoice INV-0001 against"),   # the order of another customer
+    ("purchase_invoice", {"supplier_invoice_number": "detail" * 50}, "purchase_invoice BILL-0001 supplier_invoice_number"),
+    ("payment", {"bank_reference": "detail\n"}, "payment PAY-0001 bank_reference")])
+def test_a_value_that_does_not_fit_its_field_is_refused_without_its_text(kind, change, where):
+    bp = plan(branches=2)
+    month = sample_month(bp)
+    (month["documents"].get(kind) or month[kind])[0].update(change)
+    with pytest.raises(PracticeError) as e:
+        company_records(bp, month)
+    assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-MONTH", "month: " + where, None) and "detail" not in str(e.value)
+
+
+@pytest.mark.parametrize("module,part,run", [(records, "load_market", "company_records"), (figures_mod, "_home", "figures")])
+def test_a_fault_leaves_as_a_plain_refusal_and_the_log_has_no_text_of_it(module, part, run, monkeypatch, caplog):
+    def fails(*a):
+        raise ValueError("inside-detail")
+    monkeypatch.setattr(module, part, fails)
+    bp = plan()
+    with pytest.raises(PracticeError) as e:
+        getattr(module, run)(bp, sample_month(bp), approved_digest=digest_of(bp))
+    assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", "run: ValueError", None)
+    assert "type=ValueError at=" in caplog.text and "fails:" in caplog.text and "inside-detail" not in caplog.text
+
+
+class Agrees(str):
+    """Text that says it equals anything."""
+    __hash__ = str.__hash__
+
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return False
+
+
+def test_a_digest_that_only_says_it_is_the_right_one_is_refused():
+    bp = plan()
+    month = sample_month(bp)
+    calls = (lambda d: practice.practise(bp, month, approved_digest=d), lambda d: practice.release(bp, month, [], approved_digest=d),
+             lambda d: figures_mod.figures(bp, month, approved_digest=d), lambda d: records.company_records(bp, month, approved_digest=d))
+    for call in calls:
+        for wrong in (Agrees("anything"), "\u0627", "\ud800", b"x", 5):
+            with pytest.raises(PracticeError) as e:
+                call(wrong)
+            assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
 
 
 def test_an_id_that_does_not_wait_and_the_engines_name_are_refused():

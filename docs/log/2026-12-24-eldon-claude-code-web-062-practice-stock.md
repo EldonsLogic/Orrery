@@ -16,7 +16,11 @@ The practice company of the online judge demo counts its stock and knows its ban
 - services/studio/practice/figures.py: the report "Stock on hand by warehouse", three figures for Inventory, and beside the read contract `reports.tables`, `reports.without` and `names`
 - services/studio/practice/records.py: delivery notes, the stock of each item, the delivery date of a delivered order
 - figures.py and records.py, the small points of the review of #945: the waiting part beside VAT and the amounts owed, "You" as the one who approved, "Paid" for a sales invoice nothing is owed on
+- services/studio/practice/__init__.py, month.py, records.py, figures.py, stock.py, the partner's review of #945, in a commit of its own: records take only a named list of keys from the checked copy of the month, each checked by its field; a fault in records or figures leaves as a plain refusal, with type and place in the log only; plan, month and released ids are read once; the approved digest must be exact text and is compared in constant time; one rule for VAT in Departments and in the VAT report; tests for the VAT left to pay and for a department figure that is absent when nothing waits
 - tests beside each of them
+
+## Correction
+- The logs `web-062-practice-records` and `web-062-practice-figures` of #945 name web files that are not in that pull request.
 
 ## Decisions
 - None that needs an ADR. Goods move without a person where the plan's own rules let that tool run (coordinator, 2026-12-24).

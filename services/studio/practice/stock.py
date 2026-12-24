@@ -10,10 +10,11 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from .build import AUTO_RUN
-from .month import _names, _need, _number, to_minor
+from .month import ID, INVOICES, MONEY, ORDERS, QUANTITY, _date, _names, _need, _number, to_minor
 
 WHOLE = re.compile(r"[0-9]{1,9}")
 TOOL = {"delivery": "delivery_note.submit", "receipt": "purchase_receipt.submit"}
+OF = dict(zip(TOOL, zip(ORDERS, INVOICES)))   # kind of move -> the kinds of the order and the invoice it belongs to
 
 
 def count_stock(month: dict, sample, waiting, tools: dict):
@@ -24,7 +25,7 @@ def count_stock(month: dict, sample, waiting, tools: dict):
     to_deliver      the same for the orders that do not wait, less their deliveries; None when the plan's orders name no warehouse
     totals          item -> pieces in all places
     costs, levels   item -> cost price in minor units, item -> reorder level; None when the plan's items have none
-    moves           (move, whether it counts) for every delivery and receipt
+    moves           (own copy of the move, whether it counts) for every delivery and receipt
     alone           kind of move -> whether it runs without a person"""
     stock = month.get("stock")
     if stock is None:
@@ -47,12 +48,17 @@ def count_stock(month: dict, sample, waiting, tools: dict):
         if order["id"] not in waiting:
             to_deliver.update(pieces(order["warehouse"], order["lines"], order["id"]))
     alone = {kind: any(t["name"] == name and t["risk_class"] in AUTO_RUN for t in tools["tools"]) for kind, name in TOOL.items()}
-    for move in stock["moves"]:
-        kind, order = move["kind"], move.get("order")
-        _need(kind in TOOL and move["invoice"] in sample.docs and (order is None or order in sample.docs), "stock move")
-        counts = (order if alone[kind] else move["invoice"]) not in waiting
-        moves.append((move, counts))
-        moved = pieces(move["warehouse"], move["lines"], move["id"])
+    seen = set()
+    for given in stock["moves"]:
+        kind, order, invoice, ident = given["kind"], given.get("order"), given["invoice"], given["id"]
+        _need(isinstance(ident, str) and ID.fullmatch(ident) and ident not in seen and kind in TOOL
+              and [sample.docs.get(i, {}).get("kind") for i in (order, invoice)] == [OF[kind][0] if order else None, OF[kind][1]], "stock move")
+        seen.add(ident)
+        _date(given["date"], f"{ident} date")
+        moved = pieces(given["warehouse"], given["lines"], ident)
+        counts = (order if alone[kind] else invoice) not in waiting
+        moves.append(({**{k: given[k] for k in ("id", "kind", "date", "warehouse", "invoice")}, "order": order,
+                       "lines": [{k: line[k] for k in ("item", "quantity")} for line in given["lines"]]}, counts))
         if counts and kind == "receipt":
             on_hand.update(moved)
         elif counts:
@@ -61,16 +67,16 @@ def count_stock(month: dict, sample, waiting, tools: dict):
                 to_deliver.subtract(moved)
     _need(min((*on_hand.values(), *to_deliver.values()), default=0) >= 0, "stock below zero")
 
-    def each(field: str, read):
-        found = {i: read(r[field]) for i, r in items.items() if field in r}
+    def each(field: str, pattern, read):
+        found = {i: read(Decimal(_number(r[field], pattern, f"item {i} {field}", zero=True))) for i, r in items.items() if field in r}
         return found if len(found) == len(items) else None
 
     totals = Counter()
     for (_, item), n in on_hand.items():
         totals[item] += n
     return SimpleNamespace(places=places, items=items, on_hand=on_hand, to_deliver=to_deliver if len(placed) == len(orders) > 0 else None,
-                           totals=totals, costs=each("cost_price", lambda v: to_minor(Decimal(v), sample.currency)),
-                           levels=each("reorder_level", Decimal), moves=moves, alone={k: alone[k] for k in {m["kind"]: 0 for m in stock["moves"]}})
+                           totals=totals, costs=each("cost_price", MONEY, lambda v: to_minor(v, sample.currency)),
+                           levels=each("reorder_level", QUANTITY, Decimal), moves=moves, alone={k: alone[k] for k in {m["kind"]: 0 for m, _ in moves}})
 
 
 def stock_table(stock, text) -> dict:

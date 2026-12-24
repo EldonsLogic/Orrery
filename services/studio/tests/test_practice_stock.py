@@ -188,6 +188,11 @@ def test_nothing_else_changes(country, currency, vat):
     (lambda s: s["moves"][0].update(lines=[{"item": "ITEM-999", "quantity": "1"}]), "DN-0001"),
     (lambda s: s["moves"][0].update(invoice="INV-9999"), "stock move"),
     (lambda s: s["moves"][0].update(kind="loss"), "stock move"),
+    (lambda s: s["moves"][0].update(invoice="BILL-0001"), "stock move"),   # a delivery goes with a sales invoice
+    (lambda s: s["moves"][0].update(order="INV-0001"), "stock move"),
+    (lambda s: s["moves"][0].update(id="DN \u202e"), "stock move"),
+    (lambda s: s["moves"][1].update(id="DN-0001"), "stock move"),
+    (lambda s: s["moves"][0].update(date="soon"), "DN-0001 date"),
     (lambda s: s["moves"].append({**s["moves"][0], "id": "DN-0099"}), "stock below zero")])   # more delivered than ordered
 def test_a_stock_that_cannot_be_is_refused_not_shown(change, where):
     bp = plan(branches=2, **VAT)

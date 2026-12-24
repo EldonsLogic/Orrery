@@ -44,23 +44,34 @@ describe('after the choice', () => {
     return { m, send: button(m.ui.submit.replace('{decision}', m.decision[key])), form: host.querySelector('#oa-decide')!.closest('section')! };
   };
 
-  it.each(LOCALES)('the ticks, what the approval covers, the code and Send follow it, in this order, with nothing long between (%s)', async (l) => {
+  const fold = (label: string) => [...host.querySelectorAll('details')].find((d) => d.querySelector('summary')!.textContent === label)!;
+  const type = (value: string) => act(async () => {
+    const note = host.querySelector<HTMLInputElement>('input[maxlength]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note, value);
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  it.each(LOCALES)('the ticks, what the approval covers, the code and Send follow it, in this order, with nothing long open between (%s)', async (l) => {
     const { m, send, form } = await open(l, 'approve');
     const ticks = [...form.querySelectorAll('fieldset input')];
-    const covers = [...form.querySelectorAll('p')].find((p) => p.textContent!.includes(m.ui.covers))!;
-    const steps = [button(m.decision.reject), ...ticks, covers, form.querySelector('#code')!, send];
+    const covers = [...form.querySelectorAll('p')].find((p) => p.textContent === m.ui.covers)!;
+    const steps = [button(m.decision.reject), ...ticks, covers, fold(m.ui.notListed), fold(m.ui.addNote), form.querySelector('#code')!, send];
     expect(ticks).toHaveLength(3);
     steps.slice(1).forEach((el, i) => expect(before(steps[i]!, el), `${i}`).toBe(true));
-    // the long list of what the page leaves out, and the note nobody has to write, come after Send
-    const long = form.querySelector('#oa-not-listed')!;
-    expect(long.textContent).toContain(m.summary.not_shown_notice);
-    expect(long.textContent).toContain(m.summary.not_shown.branding);
-    expect(before(send, long)).toBe(true);
-    expect(before(send, form.querySelector('input[maxlength]')!)).toBe(true);
-    // and one tap from the sentence above Send, with the focus
-    expect(covers.querySelector('a')!.getAttribute('href')).toBe('#oa-not-listed');
-    (long as HTMLElement).focus();
-    expect(document.activeElement).toBe(long);
+    expect(form.lastElementChild!.lastElementChild!.lastElementChild).toBe(send); // nothing to read or fill in below it
+    expect(form.querySelectorAll('details[open]')).toHaveLength(0);
+  });
+
+  it.each(LOCALES)('what the page leaves out opens in full right under that sentence, above Send (%s)', async (l) => {
+    const { m, form } = await open(l, 'approve');
+    const covers = [...form.querySelectorAll('p')].find((p) => p.textContent === m.ui.covers)!;
+    const more = fold(m.ui.notListed);
+    expect(covers.closest('details')).toBeNull(); // the sentence itself is always there
+    expect(covers.nextElementSibling).toBe(more);
+    for (const words of [m.summary.not_shown_notice, m.summary.not_shown.branding]) expect(more.querySelector('p')!.textContent).toContain(words);
+    await click(more.querySelector('summary')!);
+    expect(more.open).toBe(true);
+    expect(form.querySelector('a[href="#oa-not-listed"]')).toBeNull(); // it opens there; nothing jumps
   });
 
   it.each(LOCALES)('what the plan does not cover still stands before the choice (%s)', async (l) => {
@@ -79,24 +90,38 @@ describe('after the choice', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('a request for changes keeps its note above Send: it says what to change', async () => {
+  it('a request for changes shows its note at once, above Send: it says what to change', async () => {
     const { send, form } = await open('en', 'request_changes');
-    expect(before(form.querySelector('input[maxlength]')!, send)).toBe(true);
+    const note = form.querySelector('input[maxlength]')!;
+    expect(before(note, send)).toBe(true);
+    expect(note.closest('details')).toBeNull();
   });
 
-  it('a note written below Send goes with the approval', async () => {
+  it.each(LOCALES)('the note opens above Send, stays open while it is written, and goes with the approval even when shut again (%s)', async (l) => {
     const port = fakePort();
-    mount(fixtureReview, 'en', { port });
-    const T = messages.en.ownerApproval;
+    mount(fixtureReview, l, { port });
+    const T = messages[l].ownerApproval;
     await click(button(T.decision.approve));
+    const note = fold(T.ui.addNote);
+    await click(note.querySelector('summary')!);
+    for (const words of ['as', 'as agreed']) {
+      await type(words);
+      expect([fold(T.ui.addNote) === note, note.open, note.querySelector('input')!.value]).toEqual([true, true, words]);
+    }
     for (const c of host.querySelectorAll('fieldset input')) await click(c);
-    const note = host.querySelector<HTMLInputElement>('input[maxlength]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note, 'as agreed');
-      note.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    expect(note.open).toBe(true);
+    await click(note.querySelector('summary')!);
+    expect(note.open).toBe(false);
     await click(button(T.ui.submit.replace('{decision}', T.decision.approve)));
     expect(port.calls.map((c) => [c.decision, c.note, c.confirmations.length])).toEqual([['approve', 'as agreed', 3]]);
+  });
+
+  it.each(LOCALES)('a second tap on the same choice brings the owner back to the first thing to do (%s)', async (l) => {
+    const { m, send } = await open(l, 'approve');
+    act(() => host.querySelector<HTMLElement>('#code')!.focus());
+    expect(before(host.querySelector('fieldset input')!, send)).toBe(true);
+    await click(button(m.decision.approve));
+    expect(document.activeElement).toBe(host.querySelector('fieldset input'));
   });
 
   it.each([[{ top: 500, bottom: 1300 }, 1], [{ top: 100, bottom: 700 }, 0]] as const)('brings the whole form into sight when its end is out of it (%j)', async (rect, times) => {
@@ -106,6 +131,12 @@ describe('after the choice', () => {
     await open('en', 'approve');
     expect(scroll.mock.calls).toEqual(Array(times).fill([{ block: 'start' }]));
     box.mockRestore();
+  });
+
+  it.each(['approve', 'request_changes', 'reject'] as const)('the "Ask Seshna" bar is away for each choice (%s)', async (key) => {
+    mount(fixtureReview, 'en');
+    await click(button(messages.en.ownerApproval.decision[key]));
+    expect(bar.mock.lastCall).toEqual([true]);
   });
 
   it.each(LOCALES)('the "Ask Seshna" bar is away while the form is open, and back after it (%s)', async (l) => {
@@ -172,6 +203,13 @@ describe('one line per report', () => {
       { ...d!, cut: true }, { ...row('component', `reports.${d!.ref}`), cut: true }]), l); // a shortened name may belong to another report
     expect(lines()).toHaveLength(6);
     expect(lines().join()).not.toContain(m.gap.both);
+  });
+
+  it.each(LOCALES)('only a report and a module are joined: another part with the same id has its own line (%s)', (l) => {
+    const [a, b] = reports;
+    mount(withGaps([row('component', `reports.${a!.ref}`), row('entity', a!.ref), row('entity', `reports.${b!.ref}`), b!]), l);
+    expect(lines()).toHaveLength(4);
+    expect(lines().join()).not.toContain(messages[l].ownerApproval.gap.both);
   });
 
   it.each(LOCALES)('a part that nobody has checked yet is in the count too (%s)', (l) => {

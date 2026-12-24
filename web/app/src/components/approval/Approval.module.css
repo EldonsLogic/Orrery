@@ -402,12 +402,6 @@
   margin: 0;
 }
 
-/* What the approval can do without comes below Send. */
-.after {
-  padding-block-start: var(--space-2);
-  border-block-start: var(--hairline);
-}
-
 @media (min-width: 48rem) {
   .choose,
   .form {
@@ -417,10 +411,6 @@
   .form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
-  }
-
-  .after {
-    grid-column: 1 / -1;
   }
 }
 

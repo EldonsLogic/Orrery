@@ -226,6 +226,7 @@ bdi[dir="rtl"] { direction: rtl; }
 }
 .footer-ref { display: table-cell; text-align: right; }
 .footer-brand { display: table-cell; text-align: left; direction: ltr; }
+.party-card, .meta-value, .doc-footer { overflow-wrap: anywhere; }
 """
 
 

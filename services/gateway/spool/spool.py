@@ -5,9 +5,10 @@ TX0, TX1, TX2 and TX6; slice 2a adds TX3, TX4, TX7 and TX12 (`writes.py`); slice
 and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and TX9 (`buffer.py`), the in-memory
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
-(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls
-(`reads.py`). Not built: TX5, TX10, the late file and a real store. This module is not wired into the edge gateway; the
-PLT-024 in-memory audit sink is unchanged.
+(`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls and the WAL
+truncation (`reads.py`); slice 2b-6c adds TX5 (`prune.py`) and the ids that the spool issues itself (Q-925, option (a)).
+Not built: TX10, the late file and a real store. This module is not wired into the edge
+gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
@@ -23,17 +24,17 @@ import uuid
 
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
-    KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
-    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART,
+    TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, UNRECORDED_PAGE_NS,
 )
 
 from .admission import PhysicalGuard, admit
 from .aggregates import AggregateLoop
 from .buffer import BufferWrites
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, open_row_mac
-from .ledger import FifoLock, Ledger
+from .ledger import AuditIdsExhausted, FifoLock, Ledger
 from .recovery import (
     VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
 )
@@ -46,6 +47,7 @@ from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
 from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
+from .prune import Pruning
 from .stops import WriteStops
 from .store import AuditStore, StoreComparison
 from .writes import SliceTwoWrites
@@ -66,8 +68,21 @@ def _present(path: str) -> bool:
     return True
 
 
+def _under_one_page(path: str) -> bool:
+    """The main file is smaller than one of its own pages (bytes 16 and 17 of its header; 1 means 65,536). SQLite makes
+    no such file, and opening one of 0 or 1 byte would empty its `-wal`. Only for `start`, before SQLite has the file:
+    closing this descriptor would end the locks that SQLite holds on it in this process."""
+    size = os.path.getsize(path)
+    try:
+        with open(path, "rb") as file:
+            page = int.from_bytes(file.read(18)[16:], "big")
+    except OSError:  # then SQLite cannot open it either, and says so
+        page = 0
+    return size < max(65_536 if page == 1 else page, 512)
+
+
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                ReadCalls, SliceTwoWrites):
+                ReadCalls, Pruning, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -85,12 +100,16 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._buckets = SecurityBuckets()
         self._source_key: bytes | None = None
         self._unrecorded_paged_at: int | None = None
+        self.audit_ids_refused = 0  # fix round 1, M1: `issue_audit_id` calls refused at the cap; under the mutex
+        self._exhausted_paged_at: int | None = None
         self._aggregated_at = time.monotonic()
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
         self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
+        self._page_bytes, self._main_file_id = 0, (0, 0)  # set when the file is opened
+        self._main_file_paged = False  # under `_read_lock`
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
@@ -107,6 +126,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self.audit_drop_count = 0  # admitted records lost outside a crash; must stay 0 (5.2)
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
+        self.receipt_rejected_total = 0  # 6.3: `rejected` and `conflict` receipts applied by TX5; under the mutex
 
     # ------------------------------------------------------------------ start
     @classmethod
@@ -213,8 +233,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         try:
             if fresh:  # created owner-only; SQLite gives -wal and -shm the database file's mode (L5)
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            elif os.path.getsize(self.path) == 0:
-                self._stop_writer(STATE_CORRUPT, "empty_file")
+            elif _under_one_page(self.path):
+                self._stop_writer(STATE_CORRUPT, "file_under_one_page")
                 return
             uri = "file:" + urllib.parse.quote(self.path) + "?mode=rw"
             conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
@@ -228,6 +248,16 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if fresh:
                 self._create(active_key_id)
                 self._created = True
+            (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
+            try:  # a page field of 0 in the header passes `_under_one_page`, and SQLite reads page 1 from the log (N1)
+                cut = os.stat(self.path).st_size < self._page_bytes
+            except OSError:  # gone or not to be looked at: `_find_main_file` raises as before
+                cut = False
+            if cut:
+                self._stop_writer(STATE_CORRUPT, "file_under_one_page")
+                return
+            found = self._find_main_file()
+            self._main_file_id = found.st_dev, found.st_ino
             self._check_opened()
         except sqlite3.DatabaseError as exc:
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
@@ -266,6 +296,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 "prune_receipt_version, active_key_id) VALUES (1, 0, ?, 0, ?, 0, ?)",
                 (CHAIN_ZERO, CHAIN_ZERO, active_key_id),
             )
+            conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (active_key_id,))  # Q-925 (a)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -366,6 +397,65 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             "reason": UNKNOWN_AFTER_RESTART,
         }
 
+    # ------------------------------------------------------------------ audit ids (Q-925, option (a))
+    def issue_audit_id(self) -> str:
+        """Q-925, option (a) (both founders 2026-12-20): the spool issues the ids itself and accepts only one that it
+        issued in this run and that is not used yet. The wiring calls this once per request, on the file the request
+        belongs to.
+
+        Our readings, provisional (P, Q-938), not the founders': TX1, `begin_read`, TX3, TX12 and path R are the paths
+        that check it, and each file has its own issued set. An id is used once its record commits (TX1, TX3, TX12),
+        once it is buffered (path R) or once `begin_read` gives it a place; a call refused with nothing written leaves
+        it unused, and a rollback gives it back. Issued ids are kept in memory only.
+
+        Fix round 1, M1 (P): at most `ISSUED_UNUSED_CAP` ids issued and not used yet. Above it this raises
+        `AuditIdsExhausted` (503 `audit_unavailable` for the request), adds 1 to `audit_ids_refused` and pages
+        `audit_ids_exhausted` at most once per minute; no id is dropped. A request that ends without using its id
+        (refused, given up, client gone) gives it back with `release_audit_id`, in its `finally`.
+        """
+        audit_id = uuid.uuid4().hex
+        with self._ledger.mutex:
+            if len(self._ledger.issued) < ISSUED_UNUSED_CAP:
+                self._ledger.issued.add(audit_id)
+                return audit_id
+            self.audit_ids_refused += 1
+            now, paged = time.monotonic_ns(), self._exhausted_paged_at
+            page = paged is None or now - paged >= UNRECORDED_PAGE_NS
+            if page:
+                self._exhausted_paged_at = now
+        if page:
+            self._page("audit_ids_exhausted", f"{self.stream}: {ISSUED_UNUSED_CAP} ids issued and not used")
+        raise AuditIdsExhausted(f"{self.stream}: {ISSUED_UNUSED_CAP} audit ids are issued and not used yet")
+
+    def release_audit_id(self, audit_id: str) -> None:
+        """Fix round 1, M1 (P, Q-938): give back an id that was issued and not used; it is refused from then on.
+        Nothing happens for an id that is used, held by a read (`end_read` ends that) or unknown."""
+        with self._ledger.mutex:
+            self._ledger.issued.discard(audit_id)
+
+    def issued_unused(self) -> int:
+        """Q-925 (a): ids issued in this run and not used yet (a metric, bounded by `ISSUED_UNUSED_CAP`)."""
+        with self._ledger.mutex:
+            return len(self._ledger.issued)
+
+    def _check_issued(self, audit_id: str) -> None:
+        """Q-925 (a), before any work: refuses an id that this file did not issue in this run, or that is used."""
+        with self._ledger.mutex:
+            self._ledger.check_issued(audit_id)
+
+    def _take_read_or_spend(self, audit_id: str, tenant_id: str) -> bool:
+        """Inside TX3 or TX12, under the writer lock: take over the read that `begin_read` holds for this id and tenant
+        (True), or spend an issued id (False); a rollback undoes either. Never decided before the lock (H2)."""
+        with self._ledger.mutex:
+            if self._ledger.take_read(audit_id, tenant_id):
+                return True
+            self._ledger.spend(audit_id)
+            return False
+
+    def _spend(self, audit_id: str) -> None:
+        with self._ledger.mutex:
+            self._ledger.spend(audit_id)
+
     # ------------------------------------------------------------------ writes
     def write_intent(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any]) -> int:
         """TX1: commit the write-through intent and its open row before the handler. Returns its `seq`.
@@ -374,9 +464,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         `audit_unavailable` and the handler is never called.
         """
         self._check_ids(audit_id, tenant_id)  # preauth is refused below, after these checks
+        self._check_issued(audit_id)
         extra = rows.intent_fields(fields)
 
         def tx1(conn: sqlite3.Connection) -> int:
+            self._spend(audit_id)  # Q-925 (a); given back if this rolls back
             self._admit(conn, "W", tenant_id, audit_id)
             self._audit_id_unused(conn, audit_id)  # #825 M1: TX3 or TX12 may already have written this id
             head_seq, head_chain, key_id = self._head(conn)
@@ -623,13 +715,28 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def close(self) -> None:
         """Flush what is buffered for at most 30 s, then close. Records left over are paged and counted as dropped:
-        TX10, which would save them in the late file, is not built."""
+        TX10, which would save them in the late file, is not built.
+
+        While this writer still holds the file lock, each marker that could not be written is tried once more, except in
+        a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the file at the
+        path is still the one opened at start and at least one page long: else the checkpoint would empty the `-wal`
+        into a file that has no name any more, and the next start would find nothing. A marker still unwritten (not in
+        a fenced file), and a `-wal` so left alone, are paged after the locks are released, as the lost records are."""
         self._stop_flusher_and_drain()
+        unwritten, main_file = {}, None
         with self._writer_lock:
+            if self._lock_fd is not None and self.state != STATE_FENCED:
+                for suffix, reason in list(self._ledger.unwritten_markers.items()):
+                    self._write_marker(suffix, reason)
             if self._conn is not None:
                 try:
                     if self.state == STATE_SERVING:  # only a healthy file is checkpointed; others stay as found (M4)
-                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                        how = self._main_file_at_close()
+                        main_file = None if how is None else f"{how}; the -wal is left as it is"
+                        if how is None:
+                            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                            if self._main_file_at_close() is not None:  # it went in between: nothing can undo that
+                                main_file = "gone during the checkpoint, so the -wal may be in a file without a name"
                 except sqlite3.Error:
                     pass
                 try:
@@ -645,11 +752,34 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 lost = len(self._ledger.buffer) if self._lock_fd is not None else 0  # counted by the first close only
                 self.audit_drop_count += lost
                 counts = (self._ledger.refused - self._ledger.written).total() if self._lock_fd is not None else 0
+                if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
+                    unwritten = dict(self._ledger.unwritten_markers)
             self._lock_fd = None
         if lost:
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were never written")
         if counts:
             self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
+        for suffix, reason in unwritten.items():
+            self._page("marker_unwritten_at_close", f"{self.stream}: {suffix[1:]}: {reason}")
+        if main_file is not None:
+            self._page("main_file_lost", f"{self.stream}: {main_file}")
+
+    def _main_file_at_close(self) -> str | None:
+        """None: the file at the path is the one opened at start, and at least one page long. A plain `stat`, never an
+        open: closing a descriptor of the file would end the locks of the writer's connection. Not `_find_main_file`,
+        whose flag belongs to `_read_lock`, which is never taken after the writer lock. A file removed between this
+        `stat` and the checkpoint cannot be saved; `close()` asks again after the checkpoint, to page it."""
+        try:
+            found = os.stat(self.path)
+        except FileNotFoundError:
+            return "gone"
+        except OSError as exc:
+            return f"not to be looked at: {type(exc).__name__}"
+        if found.st_size < self._page_bytes:
+            return f"only {found.st_size} bytes long"
+        if (found.st_dev, found.st_ino) != self._main_file_id:
+            return "replaced"
+        return None
 
 
 def _classify(exc: BaseException) -> str:

@@ -90,11 +90,35 @@ def roomy_volume():
     return mock.patch.object(admission, "_measure", return_value=(0, 10**12))
 
 
+def issue_on_use():
+    """Q-925, option (a), in the suites written before it, which name their own ids: an id that a file has not seen in
+    this run is put among its issued ids when it is first checked; the spool's own rules then use it up, so a second use
+    in the same run is still refused, and a use after a restart still meets the file's own checks. The tests
+    of issuance itself (`strict_ids = True`, test_plt_028_audit_spool_slice2b6c.py) run without it."""
+    real = SpoolFile._check_issued
+
+    def spend(self, audit_id: str) -> None:
+        seen = self.__dict__.setdefault("_test_seen_ids", set())
+        if audit_id not in seen:
+            seen.add(audit_id)
+            with self._ledger.mutex:
+                self._ledger.issued.add(audit_id)
+        real(self, audit_id)
+
+    return mock.patch.object(SpoolFile, "_check_issued", spend)
+
+
 class SpoolTestCase(unittest.TestCase):
+    strict_ids = False  # True: only ids from `issue_audit_id` (Q-925 (a))
+
     def setUp(self) -> None:
         volume = roomy_volume()
         volume.start()
         self.addCleanup(volume.stop)
+        if not self.strict_ids:
+            ids = issue_on_use()
+            ids.start()
+            self.addCleanup(ids.stop)
         # Each reading of the bucket clock is a minute later, so no suite but the buckets' own meets a security bucket.
         clock = mock.patch.object(security, "_now_ns", itertools.count(0, 60 * 10**9).__next__)
         clock.start()
@@ -170,12 +194,13 @@ class StartTests(SpoolTestCase):
         self.assertTrue(s.ready)
         owner = self.rows("SELECT * FROM owner")[0]
         self.assertEqual((owner["instance_id"], owner["stream"], owner["epoch"], owner["schema_version"]),
-                         (INSTANCE, "tenant", 2, 1))
+                         (INSTANCE, "tenant", 2, 2))  # schema 2: `used_keys` (Q-925, option (a))
         cp = self.rows("SELECT * FROM checkpoint")[0]
         self.assertEqual((cp["head_seq"], cp["head_chain"], cp["pruned_through"], cp["pruned_chain"],
                           cp["active_key_id"]), (0, ZERO, 0, ZERO, "k7"))
+        self.assertEqual(self.rows("SELECT * FROM used_keys"), [{"key_id": "k7"}])
         tables = {r["name"] for r in self.rows("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertEqual(tables, {"owner", "checkpoint", "records", "open_intents", "usage"})
+        self.assertEqual(tables, {"owner", "checkpoint", "records", "open_intents", "usage", "used_keys"})
         for sql in ("INSERT INTO records VALUES (1,'intent','a','t','k7','ordinary',zeroblob(32),'{}')",
                     "INSERT INTO records VALUES (1,'intent','a','t','k7','write_through',zeroblob(32),'{}')",
                     "INSERT INTO open_intents VALUES ('a',1,'','k7',zeroblob(32),x'7b7d',1,zeroblob(32))"):
@@ -567,6 +592,8 @@ class CoverageTests(SpoolTestCase):
         conn.execute("UPDATE checkpoint SET head_seq = 3, head_chain = ?, active_key_id = ?",
                      (chain, "k2" if new_key_field else "k1"))
         conn.execute("INSERT INTO usage VALUES ('', 'band', 1), ('*', 'band', 1)")
+        if new_key_field:  # TX7 records the new key as used (Q-925, option (a))
+            conn.execute("INSERT INTO used_keys VALUES ('k2')")
         conn.execute("COMMIT")
 
     def test_key_rotation_then_writes_under_new_key(self) -> None:
@@ -630,6 +657,7 @@ def _child_main(directory: str, point: str) -> None:
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
     roomy_volume().start()  # the parent's patch does not reach this process
+    issue_on_use().start()
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS)
     if point.startswith("tx1"):

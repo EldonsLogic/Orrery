@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useId, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Icon, Table, VisuallyHidden, type TableColumn } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -10,8 +10,9 @@ import {
   MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, autoMap, buildImportPlan, canRunImport, checkMapping, errorReportCsv, validValues, validateRows,
   type ErrorCode, type PreviewRow,
 } from '../../records/importModel';
+import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
-import { submitAction, type SubmitResult } from '../../records/submitAction';
+import { submitAction, type Save, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
 import { formatNumber } from '../../lib/format';
 import type { Locale } from '../../i18n';
@@ -25,16 +26,17 @@ import styles from './Records.module.css';
 /** Only CSV files are read; the picker's accept filter does not apply to a dropped file. */
 export const isCsvFile = (f: { name: string; type: string }): boolean => /\.csv$/i.test(f.name) || f.type === 'text/csv';
 
-export type ImportWizardProps = { data: RecordsData; entityId: string; caller: Caller };
+export type ImportWizardProps = { data: RecordsData; entityId: string; caller: Caller; save?: Save; /** Said under the title. */ note?: ReactNode };
 type Step = 'upload' | 'map' | 'preview' | 'confirm';
 const STEPS: Step[] = ['upload', 'map', 'preview', 'confirm'];
 type FileError = 'tooBig' | 'excel' | 'unterminatedQuote' | 'empty' | 'tooManyRows' | 'unreadable';
 
 /** Import: upload, map, preview, confirm. Nothing is written until the last step is confirmed, and even then it goes through submitAction. */
-export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
+export function ImportWizard({ data, entityId, caller, save = submitAction, note }: ImportWizardProps) {
   const t = useTranslations('records.import');
   const te = useTranslations('records.import.errors');
   const tf = useTranslations('records.form');
+  const tp = useTranslations('records.plan');
   const locale = useLocale();
   const plan = buildImportPlan(data, entityId, caller, locale);
   const [step, setStep] = useState<Step>('upload');
@@ -48,7 +50,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
   const hintId = useId();
   const entity = data.entities.find((e) => e.id === entityId);
   const back = entity ? (
-    <a className={styles.back} href={`/records/${entityId}/`}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a>
+    <a className={styles.back} href={recordHref(entityId)}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a>
   ) : null;
   if (!plan) return <p role="alert">{t('noAccess')}</p>; // deny by default: no create tool for this caller
   if (!canRunImport(plan)) {
@@ -95,7 +97,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
     if (!preview || !plan?.action) return;
     setBusy(true);
     try {
-      setResult(await submitAction({ entityId, action: plan.action, values: {}, rows: validValues(preview) }));
+      setResult(await save({ entityId, action: plan.action, values: {}, rows: validValues(preview) }));
     } catch {
       setResult({ status: 'refused' });
     } finally {
@@ -143,6 +145,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
           <p className={styles.caption}>{t('stepOf', { n: at + 1, total: STEPS.length })}</p>
         </div>
       </header>
+      {note}
       {stepper}
       {fileError ? <Alert tone="warning" title={t('fileErrorTitle')}>{t(`fileError.${fileError}`)}</Alert> : null}
       {step === 'upload' ? (
@@ -219,17 +222,25 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
           </div>
         </Card>
       ) : null}
-      {step === 'confirm' && preview ? (
-        <>
-          {result ? <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>{tf(`result.${result.status}`)}</Alert> : null}
-          <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
-            changes={[
-              { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
-              ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
-            ]}
-            sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
-            busy={busy} onConfirm={() => void confirm()} onCancel={() => setStep('preview')} />
-        </>
+      {step === 'confirm' && result ? (
+        <Card className={styles.stepCard}>
+          <Alert tone={result.status === 'saved_demo' ? 'success' : result.status === 'waiting_for_gateway' ? 'info' : 'warning'}
+            title={result.status === 'saved_demo' ? tp('imported', { count: preview?.validCount ?? 0 }) : undefined}>
+            {tf(`result.${result.status === 'invalid' ? 'refused' : result.status}`)}
+          </Alert>
+          <div className={styles.stepActions}>
+            <a className={styles.textLink} href={recordHref(entityId)}>{entity ? pick(entity.pluralLabels, locale, entityId) : t('back')}</a>
+          </div>
+        </Card>
+      ) : null}
+      {step === 'confirm' && preview && !result ? (
+        <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
+          changes={[
+            { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
+            ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
+          ]}
+          sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
+          busy={busy} onConfirm={() => void confirm()} onCancel={() => setStep('preview')} />
       ) : null}
     </div>
   );

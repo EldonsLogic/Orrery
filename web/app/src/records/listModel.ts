@@ -1,6 +1,7 @@
 // List view model: columns, filters, search, sort, pagination and linked-record cells. Pure.
 import { hiddenFields, toolFor, usable } from './access';
 import { buildActions, type ActionModel } from './actions';
+import { recordHref } from './href';
 import { pick } from './labels';
 import type { Caller, EntityDef, FieldDef, Money, RecordRow, RecordsData, StateDef, ToolDef, WorkflowDef } from './types';
 
@@ -13,7 +14,7 @@ export type ListQuery = {
 };
 export const defaultQuery: ListQuery = { search: '', filters: {}, page: 1, pageSize: 5 };
 
-export type CellKind = 'text' | 'number' | 'money' | 'date' | 'link' | 'status';
+export type CellKind = 'text' | 'number' | 'money' | 'date' | 'link' | 'status' | 'boolean';
 export type Column = {
   id: string;
   label: string;
@@ -88,7 +89,7 @@ export function buildListModel(data: RecordsData, entityId: string, caller: Call
   const fields = entity.fields.filter((f) => !hidden.has(f.id) && f.type !== 'attachment');
 
   const cellKind = (f: FieldDef): CellKind =>
-    f.type === 'money' ? 'money' : NUMERIC.has(f.type) ? 'number' : f.type === 'date' || f.type === 'datetime' ? 'date' : f.type === 'link' ? 'link' : 'text';
+    f.type === 'money' ? 'money' : NUMERIC.has(f.type) ? 'number' : f.type === 'date' || f.type === 'datetime' ? 'date' : f.type === 'link' ? 'link' : f.type === 'boolean' ? 'boolean' : 'text';
   const columns: Column[] = fields.map((f) => {
     const kind = cellKind(f);
     return {
@@ -109,7 +110,7 @@ export function buildListModel(data: RecordsData, entityId: string, caller: Call
 
   const toRow = (r: RecordRow): ListRow => ({
     id: r.id,
-    href: get && usable(get, caller) ? `/records/${entityId}/${r.id}/` : undefined,
+    href: get && usable(get, caller) ? recordHref(entityId, r.id) : undefined,
     cells: columns.map((c): Cell => {
       if (c.id === 'state') return { columnId: c.id, kind: 'status', text: pick(stateOf(wf, r.state)?.labels, locale, r.state ?? ''), state: r.state, tone: stateTone(data, entityId, wf, r.state) };
       const f = fields.find((x) => x.id === c.id)!;
@@ -121,7 +122,7 @@ export function buildListModel(data: RecordsData, entityId: string, caller: Call
         const t = linkTarget(f);
         const open = linkOpen(f);
         // The linked record's name is shown only if the caller may open that entity; otherwise just its id.
-        return { columnId: c.id, kind: 'link', text: open ? display(data, t, data.rows[open]?.find((x) => x.id === s), s, caller) : s, href: open ? `/records/${open}/${s}/` : undefined };
+        return { columnId: c.id, kind: 'link', text: open ? display(data, t, data.rows[open]?.find((x) => x.id === s), s, caller) : s, href: open ? recordHref(open, s) : undefined };
       }
       return { columnId: c.id, kind: c.kind, text: f.type === 'select' ? optLabel(f, s) : s };
     }),

@@ -107,7 +107,7 @@ const validDate = (s: string): boolean => {
 
 /** Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty. */
 export function checkCell(f: ImportField, raw: string, data: RecordsData): { value: string } | { code: ErrorCode } {
-  const text = raw.trim();
+  const text = raw.trim().replace(/^'(?=[=+\-@])/, ''); // our own export puts the quote there (csvCell), so its files come back in
   if (text === '') return f.required ? { code: 'required' } : { value: '' };
   switch (f.type) {
     case 'integer': {

@@ -6,11 +6,18 @@ import { Button, Icon, Table, VisuallyHidden, type TableColumn } from '../../ui'
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { buildListModel, defaultQuery, type ListModel, type ListQuery, type ListRow } from '../../records/listModel';
+import { recordHref } from '../../records/href';
 import type { Caller, RecordsData } from '../../records/types';
 import { CellView } from './Cells';
 import styles from './Records.module.css';
 
-export type RecordListProps = { data: RecordsData; entityId: string; caller: Caller; initialQuery?: Partial<ListQuery> };
+export type RecordListProps = {
+  data: RecordsData; entityId: string; caller: Caller; initialQuery?: Partial<ListQuery>;
+  /** Fields without a column here; search still reads them. */
+  leaveOut?: ReadonlyArray<string>;
+  /** What an empty list says, when it is not the general sentence. */
+  noneBody?: string;
+};
 
 /** The list screen shows 25 rows a page (the model's own default stays 5 for its tests and callers). */
 export const LIST_PAGE_SIZE = 25;
@@ -21,7 +28,7 @@ const linkButton = (variant: 'primary' | 'secondary') => cx(button.root, button[
 function Cards({ model }: { model: ListModel }) {
   const by = (kind: string) => model.columns.find((c) => c.kind === kind);
   const status = by('status');
-  const subtitle = model.columns.find((c) => c.kind === 'text' || c.kind === 'link');
+  const subtitle = model.columns.find((c) => c.id.endsWith('_name')) ?? by('link') ?? by('text');
   const date = by('date');
   const amount = [...model.columns].reverse().find((c) => c.kind === 'money');
   const cell = (row: ListRow, id?: string) => (id ? row.cells.find((c) => c.columnId === id) : undefined);
@@ -75,11 +82,12 @@ export function RecordListSkeleton() {
   );
 }
 
-export function RecordList({ data, entityId, caller, initialQuery }: RecordListProps) {
+export function RecordList({ data, entityId, caller, initialQuery, leaveOut = [], noneBody }: RecordListProps) {
   const t = useTranslations('records.list');
   const locale = useLocale();
   const [query, setQuery] = useState<ListQuery>({ ...defaultQuery, pageSize: LIST_PAGE_SIZE, ...initialQuery });
-  const model = buildListModel(data, entityId, caller, locale, query);
+  const all = buildListModel(data, entityId, caller, locale, query);
+  const model = all && { ...all, columns: all.columns.filter((c) => !leaveOut.includes(c.id)) };
   if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default: no list tool for this caller
   const set = (patch: Partial<ListQuery>) => setQuery({ ...model.query, ...patch });
   const sortBy = (field: string) =>
@@ -124,7 +132,7 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
     <div className={styles.empty}>
       <Icon name="empty" size="md" className={styles.emptyIcon} />
       <p className={styles.emptyTitle}>{narrowed ? t('emptyTitle') : t('noneTitle')}</p>
-      <p className={styles.caption}>{narrowed ? t('emptyBody') : t('noneBody')}</p>
+      <p className={styles.caption}>{narrowed ? t('emptyBody') : (noneBody ?? t('noneBody'))}</p>
       {narrowed ? <Button variant="secondary" size="sm" onClick={clear}>{t('clearFilters')}</Button> : null}
     </div>
   );
@@ -138,11 +146,11 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
         </div>
         <div className={styles.headActions}>
           {model.createAction ? (
-            <a className={linkButton('secondary')} href={`/records/${entityId}/import/`}><Icon name="upload" />{t('import')}</a>
+            <a className={linkButton('secondary')} href={recordHref(entityId, 'import')}><Icon name="upload" />{t('import')}</a>
           ) : null}
-          <a className={linkButton('secondary')} href={`/records/${entityId}/export/`}><Icon name="download" />{t('export')}</a>
+          <a className={linkButton('secondary')} href={recordHref(entityId, 'export')}><Icon name="download" />{t('export')}</a>
           {model.createAction ? (
-            <a className={linkButton('primary')} href={`/records/${entityId}/new/`}><Icon name="plus" />{t('create')}</a>
+            <a className={linkButton('primary')} href={recordHref(entityId, 'new')}><Icon name="plus" />{t('create')}</a>
           ) : null}
         </div>
       </header>

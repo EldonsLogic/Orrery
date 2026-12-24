@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+// WEB-062: the judge's own practice company on the record screens. The service is a fake; no request leaves the test.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
+import { PlanRecordsPage, RecordListScreen, RecordPageScreen } from '../components/records/DemoScreens';
+import { SessionProvider } from '../components/shell/SessionProvider';
+import { messages, type Locale } from '../i18n';
+import { buildExportModel } from './exportModel';
+import { fixtureData } from './fixture/rows';
+import { recordHref } from './href';
+import { autoMap, buildImportPlan, validateRows } from './importModel';
+import { parseCsv } from './csv';
+import { idleColumns, planView, readPlanRecords, readVisit, type PlanRecords } from './planData';
+
+const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }) }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const both = (en: string, ar: string) => ({ en, ar });
+const aed = (value: string) => ({ value, currency: 'AED' });
+const SAMPLE = both('The sample month', 'الشهر التجريبي');
+const quote = { ...fixtureData.entities.find((e) => e.id === 'sales_invoice')!, id: 'sales_quote', labels: both('Quote', 'عرض سعر'), pluralLabels: both('Quotes', 'عروض الأسعار'), workflow: undefined };
+const quoteTools = fixtureData.tools.filter((t) => t.entity === 'customer').map((t) => ({ ...t, name: t.name.replace('customer', 'sales_quote'), entity: 'sales_quote', requires: { ...t.requires, roles: t.name === 'customer.create' ? ['sales_rep'] : t.requires.roles } }));
+const customers = [
+  { id: 'CUST-001', customer_name: both('Blue Window Grocery', 'بقالة النافذة الزرقاء'), phone: '+971 000 000 0011', credit_limit: aed('50000.00'), history: [{ at: '2026-10-01', by: SAMPLE, event: 'created' }] },
+  { id: 'CUST-002', customer_name: both('Dar Al Wafa Distribution', 'دار الوفاء للتوزيع'), phone: '+971 000 000 0012', credit_limit: aed('8000.00') },
+];
+const plan = {
+  standIn: true, realSystemBuilt: false, planDigest: 'd1', currency: 'AED', period: ['2026-10-01', '2026-10-31'],
+  entities: [...fixtureData.entities, quote], workflows: fixtureData.workflows, tools: [...fixtureData.tools, ...quoteTools],
+  roles: [{ id: 'owner', labels: both('Owner', 'المالك') }, { id: 'sales_rep', labels: both('Sales representative', 'مندوب مبيعات') }],
+  rows: {
+    customer: customers, sales_quote: [], sales_invoice: [],
+    item: [{ id: 'ITEM-001', item_code: 'ITEM-001', item_name: both('Notebook A5', 'دفتر ملاحظات A5'), unit: 'piece', selling_price: aed('15.05') }],
+    sales_order: [{
+      id: 'SO-0012', state: 'pending_approval', customer: 'CUST-002', order_date: '2026-10-26', total_amount: aed('75001.12'),
+      items: [{ item: 'ITEM-001', qty: '4983', rate: aed('15.05'), amount: aed('74994.15') }],
+      waiting: { reason: both('Large sales order approval', 'اعتماد أوامر البيع الكبيرة'), approvers: [both('General manager', 'المدير العام'), both('Owner', 'المالك')] },
+      history: [{ at: '2026-10-26', by: SAMPLE, event: 'state', to: 'pending_approval' }, { at: '2026-10-26', by: SAMPLE, event: 'created' }],
+    }],
+  },
+} as unknown as PlanRecords;
+
+const session = { status: 'ready' as const, displayName: '', claims: { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 }, memberships: [] };
+let root: Root | null = null;
+let host: HTMLElement;
+let answer: () => Response;
+const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+async function show(query: string, locale: Locale = 'en', node: ReactNode = <PlanRecordsPage />) {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  nav.at = new URLSearchParams(query);
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC"><SessionProvider initial={session}>{node}</SessionProvider></NextIntlClientProvider>));
+  await settle();
+  return host;
+}
+const type = (name: string, value: string) => {
+  const field = host.querySelector<HTMLInputElement>(`[name="${name}"]`) ?? [...host.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === value))!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+  });
+};
+const submit = async () => {
+  act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await settle();
+};
+
+beforeEach(() => {
+  sessionStorage.clear();
+  nav.push.mockReset();
+  answer = json(200, plan);
+  vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+  vi.stubGlobal('fetch', vi.fn(async () => answer()));
+});
+afterEach(() => { act(() => root?.unmount()); root = null; vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe('the answer of the service', () => {
+  it('is asked for once, without anything in the address, and drawn only when it is whole', async () => {
+    expect((await readPlanRecords()).kind).toBe('ready');
+    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: undefined }]]);
+    for (const broken of [{ ...plan, standIn: undefined }, { ...plan, realSystemBuilt: true }, { ...plan, rows: { customer: [{}] } }, { ...plan, tools: [{}] }, { ...plan, currency: 'aed' }, [], null]) {
+      answer = json(200, broken);
+      expect((await readPlanRecords()).kind).toBe('error');
+    }
+  });
+  it.each(['en', 'ar'] as const)('says what to do next when there are no records (%s)', async (l) => {
+    const m = messages[l].records.plan;
+    const states = [
+      [json(409, { error: { code: 'not_approved', message: both('x', 'x') } }), m.notApproved.text, '/approval/'],
+      [json(409, { ok: false, error: { code: 'PRACTICE-PLAN', message: both('Check your answers.', 'راجع إجاباتك.') } }), l === 'ar' ? 'راجع إجاباتك.' : 'Check your answers.', '/chat/'],
+      [json(500, {}), m.error.text, null],
+    ] as const;
+    for (const [reply, words, link] of states) {
+      answer = reply;
+      await show('', l);
+      expect(host.textContent).toContain(words);
+      expect(host.querySelector('a')?.getAttribute('href') ?? null).toBe(link);
+    }
+    answer = json(200, plan); // Try again
+    await act(async () => host.querySelector('button')!.click());
+    await settle();
+    expect(host.querySelector('h1')!.textContent).toBe(m.title);
+  });
+  it('sends a visitor without a session to the sign-in page and forgets their changes', async () => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    answer = json(401, { error: { code: 'signed_out' } });
+    await show('');
+    expect(replace).toHaveBeenCalledWith('/demo/');
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe('the pages', () => {
+  it.each(['en', 'ar'] as const)('lists every record type of the plan, with what waits (%s)', async (l) => {
+    await show('', l);
+    const cards = [...host.querySelectorAll('ul a')].map((a) => [a.getAttribute('href'), a.textContent]);
+    expect(cards.map(([h]) => h)).toEqual(['customer', 'item', 'sales_order', 'sales_invoice', 'sales_quote'].map((e) => `/records/?type=${e}`));
+    expect(cards[2]![1]).toContain(l === 'ar' ? 'بانتظار قرار شخص' : '1 waits for a person');
+    expect(host.textContent).toContain(l === 'ar' ? '31 أكتوبر 2026' : 'October 31, 2026');
+  });
+  it('shows a list, a record and its history in the language of the page, each with its own address', async () => {
+    await show('type=customer');
+    expect(host.textContent).toContain('Blue Window Grocery');
+    expect(host.querySelector('tbody a')!.getAttribute('href')).toBe('/records/?type=customer&id=CUST-001');
+    await show('type=customer', 'ar');
+    expect(host.textContent).toContain('بقالة النافذة الزرقاء');
+    await show('type=sales_order&id=SO-0012');
+    expect(host.textContent).toContain('Large sales order approval. Who approves: General manager, then Owner.');
+    expect(host.textContent).toContain('75,001.12');
+    expect([...host.querySelectorAll('ol li')].map((x) => x.textContent)).toEqual(['The sample month moved it to Pending approvalOct 26, 2026', 'The sample month created this recordOct 26, 2026']);
+    expect(host.querySelector('a[href="/records/?type=customer&id=CUST-002"]')!.textContent).toContain('Dar Al Wafa');
+  });
+  it('says who adds records the month has none of, and gives a way back from an address that leads nowhere', async () => {
+    const m = messages.en.records.plan;
+    await show('type=sales_quote');
+    expect(host.textContent).toContain('In your plan, these people can add them: Sales representative.');
+    for (const [q, words, way] of [['type=unknown', m.noType, '/records/'], ['type=customer&id=CUST-900', m.noRecord, '/records/?type=customer']] as const) {
+      await show(q);
+      expect(host.textContent).toContain(words);
+      expect(host.querySelector('a')!.getAttribute('href')).toBe(way);
+    }
+  });
+  it('follows its own links without loading the page, leaves every other click alone, and moves focus to the new heading', async () => {
+    await show('');
+    const link = host.querySelector<HTMLAnchorElement>('ul a')!;
+    const click = (init: MouseEventInit) => { const e = new MouseEvent('click', { bubbles: true, cancelable: true, ...init }); act(() => { link.dispatchEvent(e); }); return e.defaultPrevented; };
+    expect(click({ metaKey: true })).toBe(false);
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(click({})).toBe(true);
+    expect(nav.push).toHaveBeenCalledWith('/records/?type=customer');
+    nav.at = new URLSearchParams('type=customer');
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><SessionProvider initial={session}><PlanRecordsPage /></SessionProvider></NextIntlClientProvider>));
+    expect(document.activeElement).toBe(host.querySelector('h1'));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('gives the import to the signed-in owner, on the built addresses too', async () => {
+    for (const node of [undefined, <RecordPageScreen key="i" entityId="item" page="import" />]) {
+      await show('type=item&id=import', 'en', node);
+      expect(host.textContent).not.toContain(messages.en.records.import.noAccess);
+      expect(host.textContent).toContain(messages.en.records.plan.visit);
+      expect(host.querySelector('input[type="file"]')).not.toBeNull();
+    }
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await show('', 'en', <RecordPageScreen entityId="item" page="import" />); // the sample company, without the switch
+    expect(host.querySelector('input[type="file"]')).not.toBeNull();
+    await show('', 'en', <RecordListScreen entityId="item" />);
+    expect(host.querySelector('tbody a')!.getAttribute('href')).toBe('/records/item/ITM-001/');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('has no accessibility findings', async () => {
+    for (const q of ['', 'type=sales_order', 'type=sales_order&id=SO-0012', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export', 'type=sales_quote']) {
+      await show(q, 'ar');
+      const found = await axe.run(host, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } });
+      expect(found.violations.map((v) => v.id), q).toEqual([]);
+    }
+  });
+});
+
+describe('what the visitor adds stays in this tab', () => {
+  it('a new order: the plan\'s price, no tax or total, the next number, and it is there after a reload', async () => {
+    await show('type=sales_order&id=new');
+    expect(host.textContent).toContain(messages.en.records.plan.visitTotals);
+    for (const [name, value] of [['customer', 'CUST-001'], ['order_date', '2026-10-30'], ['demo_item', 'ITEM-001'], ['demo_qty', '3']] as const) type(name, value);
+    await submit();
+    expect(host.querySelector('a[href="/records/?type=sales_order&id=SO-0013"]')).not.toBeNull();
+    await show('type=sales_order&id=SO-0013');
+    expect(host.textContent).toContain('45.15');
+    expect(host.textContent).toContain('Owner created this record');
+    expect(readVisit('d1').sales_order![0]!.total_amount).toBeUndefined();
+    expect(readVisit('d2')).toEqual({}); // another plan
+    expect(fetch).toHaveBeenCalledTimes(2); // the two pages; nothing was sent
+  });
+  it('an edit keeps both languages of a name that did not change, and names the field that is wrong', async () => {
+    await show('type=customer&id=CUST-002');
+    type('phone', 'abc');
+    await submit();
+    expect(host.textContent).toContain(`Mobile: ${messages.en.records.import.errors.notPhone}`);
+    expect(sessionStorage.length).toBe(0);
+    type('phone', '+971 000 000 0099');
+    type('credit_limit', '9000');
+    await submit();
+    expect(host.textContent).toContain(messages.en.records.form.result.saved_demo);
+    await show('type=customer', 'ar');
+    expect(host.textContent).toContain('دار الوفاء للتوزيع');
+    expect(host.textContent).toContain('9,000.00');
+  });
+  it('a list goes out as CSV and comes back in', async () => {
+    const view = planView(plan, {}, 'en');
+    const caller = { roleIds: ['owner'] };
+    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.')!.csv).rows;
+    const importPlan = buildImportPlan(view, 'customer', caller, 'en')!;
+    expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
+    await show('type=customer&id=import');
+    const csv = `Customer name,Mobile\n${Array.from({ length: 200 }, (_, i) => `${'Very long shop name '.repeat(6)}${i},+971 000 000 0000`).join('\n')}`;
+    const file = { name: 'c.csv', type: 'text/csv', size: csv.length, text: async () => csv }; // jsdom's File has no text()
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 20)); });
+    for (const words of ['Next', 'Next', 'Confirm']) {
+      await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
+      await settle();
+    }
+    expect(host.textContent).toContain('200 records added');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await show('type=customer');
+    expect(host.textContent).toContain('202 records');
+  });
+  it('trusts nothing it finds in storage', () => {
+    for (const bad of ['{', '[]', '{"planDigest":"d1","rows":[1]}', '{"planDigest":"d1","rows":{"customer":[{"x":1}],"item":7}}']) {
+      sessionStorage.setItem('seshna.demo.records.v1', bad);
+      expect(readVisit('d1')).toEqual({});
+    }
+  });
+});
+
+it('leaves out only the columns that say nothing, and keeps the product addresses without the switch', () => {
+  const view = planView(plan, {}, 'en');
+  expect(idleColumns(view, 'item')).toEqual(['item_code']);
+  expect(idleColumns(view, 'customer')).toEqual(['vat_number']);
+  expect(idleColumns(view, 'sales_quote')).toEqual([]);
+  vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+  expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
+});

@@ -428,6 +428,50 @@ a.card:active {
   }
 }
 
+/* ---- All record types of a plan ---- */
+.typeGroup {
+  display: grid;
+  gap: var(--space-1_5);
+}
+
+.types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-8) * 4)), 1fr));
+  gap: var(--space-1_5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.type {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-0_5);
+  block-size: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.type:hover {
+  background: var(--state-hover);
+}
+
+.type:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.typeName {
+  font-weight: var(--text-label-weight);
+}
+
 /* ---- Empty, loading and pager ---- */
 .empty {
   display: grid;

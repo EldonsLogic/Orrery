@@ -3,6 +3,7 @@
 // Exception (WEB-062): in the demo build, customer and sales order writes are kept in this tab (demoStore).
 import { executable, type ActionModel } from './actions';
 import { demoEntity, demoSave } from './demoStore';
+import type { RowError } from './importModel';
 
 export type SubmitRequest = {
   entityId: string;
@@ -15,7 +16,11 @@ export type SubmitRequest = {
   /** Bulk import (WEB-024): one value map per row; the gateway call will take them in one idempotent request. Unused here. */
   rows?: ReadonlyArray<Readonly<Record<string, string>>>;
 };
-export type SubmitResult = { status: 'waiting_for_gateway' } | { status: 'refused' } | { status: 'saved_demo'; recordId: string };
+export type SubmitResult =
+  | { status: 'waiting_for_gateway' } | { status: 'refused' } | { status: 'saved_demo'; recordId: string }
+  | { status: 'invalid'; errors: ReadonlyArray<Pick<RowError, 'fieldId' | 'code'>> }; // the fields to correct, from the same checks as an import
+/** The write path of a screen, when it is not `submitAction`: the judge demo's own records (planData.ts). */
+export type Save = (request: SubmitRequest) => Promise<SubmitResult>;
 
 // TODO(PLT-009): replace the body with the gateway call (idempotency key, caller from the session, audit id).
 export async function submitAction(request: SubmitRequest): Promise<SubmitResult> {

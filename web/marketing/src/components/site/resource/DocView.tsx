@@ -19,9 +19,7 @@ function Section({ locale, s }: { locale: Locale; s: DocSection }) {
       {s.downloads && (
         <>
           <div className="s-doc-logo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="s-doc-logo-light" src="/brand/lockup-primary.svg" alt="Seshna" width="643" height="160" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="s-doc-logo-dark" src="/brand/lockup-dark.svg" alt="Seshna" width="843" height="360" />
           </div>
           <ul className="s-doc-links">

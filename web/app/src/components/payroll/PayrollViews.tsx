@@ -8,7 +8,7 @@ import { Alert, Badge, Button, Card, Table, TextField, type TableColumn } from '
 import { dayText } from '../../reports/format';
 import { runFor, type PayrollAccess } from './access';
 import { runs, type Issue, type Line, type Run, type RunStatus } from './fixture';
-import { Amount, Blocked, Code, Data, Frame, Money, Status, payslipHref, runHref, useText } from './parts';
+import { Amount, Blocked, Code, Data, EmptyLine, Frame, Money, Status, payslipHref, runHref, useText } from './parts';
 import styles from './Payroll.module.css';
 
 export function RunList({ access, rows }: { access: PayrollAccess; rows: readonly Run[] }) {
@@ -24,7 +24,7 @@ export function RunList({ access, rows }: { access: PayrollAccess; rows: readonl
   return (
     <Frame section="runs" exports={access.salaries} title={t('runs.title')} subtitle={t('sampleNotice')}>
       {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
-      <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={t('runs.empty')} />
+      <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={<EmptyLine>{t('runs.empty')}</EmptyLine>} />
     </Frame>
   );
 }
@@ -109,7 +109,7 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'return')
     body = (
       <Fragment key="return">
-        <TextField autoFocus required requiredMark={t('approval.required')} label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <TextField className={styles.reason} autoFocus required requiredMark={t('approval.required')} label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
           <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
           <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
@@ -192,7 +192,7 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
         columns={columns}
         rows={run.lines}
         rowKey={(l) => l.employeeId}
-        empty={t('runs.noPeople')}
+        empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
       />
       <Decision run={run} access={access} status={shown} onStatus={setStatus} />
     </Frame>

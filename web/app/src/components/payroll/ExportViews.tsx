@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { Alert, Button, Card, Table, type TableColumn } from '../../ui';
 import { exportRun, runFor, type PayrollAccess } from './access';
 import { type Line, type Market, type Run } from './fixture';
-import { Amount, Blocked, Code, Data, Frame, runHref, useText } from './parts';
+import { Amount, Blocked, Code, Data, EmptyLine, Frame, runHref, useText } from './parts';
 import styles from './Payroll.module.css';
 
 const EXPORTS = [
@@ -96,7 +96,7 @@ export function QatarWps({ access, rows }: { access: PayrollAccess; rows: readon
             ]}
             rows={run.lines}
             rowKey={(l) => l.employeeId}
-            empty={t('runs.noPeople')}
+            empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
           />
           <Download label={t('exports.qatarWps.download')} />
         </>
@@ -137,7 +137,7 @@ export function EgyptForms({ access, rows }: { access: PayrollAccess; rows: read
               ]}
               rows={run.lines}
               rowKey={(l) => l.employeeId}
-              empty={t('runs.noPeople')}
+              empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
             />
             <Download label={t('exports.egyptForms.downloadInsurance')} />
           </section>
@@ -153,7 +153,7 @@ export function EgyptForms({ access, rows }: { access: PayrollAccess; rows: read
               ]}
               rows={run.lines}
               rowKey={(l) => l.employeeId}
-              empty={t('runs.noPeople')}
+              empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
             />
             <Download label={t('exports.egyptForms.downloadTax')} />
           </section>
@@ -186,7 +186,7 @@ function WageFile({ access, rows, market, id }: { access: PayrollAccess; rows: r
             columns={[person, { key: 'net', header: t('fields.net'), numeric: true, render: (l: Line) => (l.pay ? <Amount value={l.pay.net} /> : null) }]}
             rows={run.lines}
             rowKey={(l) => l.employeeId}
-            empty={t('runs.noPeople')}
+            empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
           />
           <Download label={t(`exports.${id}.download`)} />
         </>

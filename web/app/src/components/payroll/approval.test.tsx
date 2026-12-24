@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-047: what each button of the approval card does once pressed. The held key on the approval question is in
 // records/confirmFocus.test.tsx.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -68,6 +70,14 @@ describe.each(['en', 'ar'] as const)('payroll decision (%s)', (l) => {
     await press(m.sendBack);
     expect(document.querySelector('label')!.textContent).toBe(`${m.reason} ${m.required}`);
     expect(document.querySelector('input')!.required).toBe(true);
+  });
+
+  it('lets the reason box fill the card, up to a readable width', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    expect(document.querySelector('input')!.parentElement!.className).toMatch(/reason/);
+    const css = readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8');
+    expect(css).toMatch(/\.reason \{[^}]*justify-self: stretch;[^}]*max-inline-size: var\(--measure\);/);
   });
 
   it('cancel approves nothing and returns focus to Approve', async () => {

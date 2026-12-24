@@ -34,3 +34,6 @@ Arabic copy still needs a native-speaker review (RULES 32). The layouts need the
 All points (1 Medium, 9 Low) closed in one push: status after month, separate click to approve, required reason, export page wording and sample notice, Arabic wording, tests. 105 tests pass (26 of them failed first).
 Row correction to "Next step" above: the Saudi wage file is CMP-016 and the UAE wage file is CMP-014 (CMP-015 carries Egypt and Qatar).
 The native-speaker read of the `payroll.*` Arabic is named in WEB-053. No open row holds connecting these screens to the payroll service.
+
+## Added after the second review round
+N2 (the reason box fills the card up to a readable width) and N3 (space around the empty sentence) closed; 109 tests pass (4 of them failed first). N1 (the shared table on a phone) stays open with WEB-029.

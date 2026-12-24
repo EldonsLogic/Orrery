@@ -157,6 +157,19 @@
   margin: 0;
 }
 
+/* The cards start-align their content; the reason takes a whole sentence. */
+.reason {
+  justify-self: stretch;
+  max-inline-size: var(--measure);
+}
+
+.emptyLine {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

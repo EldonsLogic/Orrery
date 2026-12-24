@@ -58,6 +58,9 @@ export function Status({ status }: { status: RunStatus }) {
   return <Badge tone={TONES[status]}>{t(`status.${status}`)}</Badge>;
 }
 
+/** The sentence of an empty table. The shared cell has no padding of its own. */
+export const EmptyLine = ({ children }: { children: ReactNode }) => <p className={styles.emptyLine}>{children}</p>;
+
 /** Denied and not-found keep a page heading; it never names a record. */
 export function Blocked({ title, message }: { title: string; message: 'denied' | 'deniedSalaries' | 'notFound' }) {
   const { t } = useText();

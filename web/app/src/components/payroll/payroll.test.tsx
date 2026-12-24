@@ -236,6 +236,17 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     expect(out).toContain(t.runs.noPeople);
     expect(out).not.toContain(t.runs.empty);
   });
+  it('sets every empty sentence on a line of its own with space around it', () => {
+    const none = runs.map((r) => ({ ...r, lines: [] }));
+    const line = (sentence: string) => new RegExp(`<p class="[^"]*emptyLine[^"]*">${sentence.replaceAll('.', '\\.')}</p>`);
+    expect(render(locale, <RunList access={owner} rows={[]} />)).toMatch(line(t.runs.empty));
+    for (const el of [<RunRecord key="r" access={owner} id="qa-2026-12" rows={none} />, ...[QatarWps, EgyptForms, SaudiMudad, UaeWps].map((View, i) => <View key={i} access={owner} rows={none} />)]) {
+      const out = render(locale, el);
+      expect(out).toMatch(line(t.runs.noPeople));
+      expect(out.split(t.runs.noPeople).length).toBe(out.split('emptyLine').length);
+    }
+    expect(readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8')).toMatch(/\.emptyLine \{[^}]*padding: var\(--space-/);
+  });
   it('puts the status right after the month in the run list', () => {
     const out = render(locale, <RunList access={owner} rows={runs} />);
     const heads = [...out.matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));

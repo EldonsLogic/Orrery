@@ -16,7 +16,7 @@ from pathlib import Path
 from .redact import verify_redacted
 
 CONTRACT_VERSION = "0.4.0"
-SUPPORTED_VERSIONS = ("0.3.0", "0.4.0")      # 0.4.0 only adds the `redact` transform, so 0.3.0 callers keep working
+SUPPORTED_VERSIONS = ("0.3.0", "0.4.0", "0.7.0")      # each only adds a transform (`redact`, `placeholder`): old callers keep working
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "model-call.schema.json"
 TIERS = ("small", "mid", "frontier")                    # weakest to strongest
 TRUST_ORDER = ("platform", "tenant_config", "user", "untrusted")

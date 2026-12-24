@@ -72,7 +72,7 @@ def conv(trust="user", role="user", turn=2, text="hi", **kw):
 def test_examples_validate_and_fake_reply_matches_schema():
     for f in sorted((CONTRACTS / "examples").glob("model-call-*.json")):
         valid(json.loads(f.read_text(encoding="utf-8")))
-    assert REQ["contract_version"] == "0.3.0" and SCHEMA["version"] == "0.4.0"   # 0.4.0 accepts both
+    assert REQ["contract_version"] == "0.3.0" and SCHEMA["version"] == "0.7.0"   # 0.7.0 accepts all three
     assert REQ["blocks"][0]["content_hash"] == content_hash(P_TEXT)
     assert REQ["blocks"][1]["content_hash"] == content_hash(T_TEXT)
     p = port()

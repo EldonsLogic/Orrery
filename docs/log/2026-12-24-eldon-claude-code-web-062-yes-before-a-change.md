@@ -27,7 +27,7 @@ The findings of the partner's first review of #955 and the open points of our ow
 
 Looked at and left: the country changes only through the list, with a yes; the limits and all other answers are stored only at their own question, or wait for a yes. An answer that the plan cannot be built with (a VAT number beside a No, a name that is too long) is asked again with the reason, as ADR-0139 says. "Not registered" still counts at once where the chat took a Yes from a VAT number and offered this reply (ADR-0139, P8): that Yes was never the owner's.
 
-Main at 81428130 is merged in. Two places met: `docs/decisions/INDEX.md` (by script) and one place in `services/studio/apphost.py`, resolved by hand: the line about answers that need a person keeps main's reason why a price list stays, and leaves out the kind of business, which has its own sentence.
+Main at 81428130 is merged in, and then main at 7d779eed (#938, #941: none of our files). In the first merge two places met: `docs/decisions/INDEX.md` (by script) and one place in `services/studio/apphost.py`, resolved by hand: the line about answers that need a person keeps main's reason why a price list stays, and leaves out the kind of business, which has its own sentence.
 
 ## Results
 - Tests first: 103 of 623 in the five touched test files were red on the unchanged code (one of them because main now asks for a longer key in a test). The new lines about "not sure" were tried against the old texts and were red too.

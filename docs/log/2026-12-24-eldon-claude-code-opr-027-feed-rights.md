@@ -36,6 +36,9 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - Low, ports.py: the comment no longer names a check that does not exist yet.
 - The role taken away during any of the four reads of a record is a test with the real identity service.
 - main came in through the first branch.
+- Checked locally: the agui tests (401 passed) and the identity tests (731 passed); each of the 15 new guards taken out once. 14 turned a test red. For one (an identity adapter that can record a number but cannot ask again) the test did not notice that the stream had ended at once; the test now demands a stream that ran.
+- Merged tree with #1004 at 26a063835, tried locally: the agui tests pass; test_gateway_caller.py fails in the one named test and passes with the one line changed.
+- Load measurement again, because calls.py changed: all five cells pass, 95 of 100 events within 2.21 to 2.93 s, longest silence 4.0 s.
 
 ## Tokens or cost
 Unknown.

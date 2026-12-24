@@ -109,5 +109,6 @@ def test_a_number_that_cannot_be_written_ends_the_stream_and_alerts(world, check
 @pytest.mark.parametrize("missing", ["verify_again", "record_count"])
 def test_a_verifier_that_cannot_do_both_records_every_check(world, checks, monkeypatch, missing):
     monkeypatch.setattr(IdentityAdapter, missing, None)
-    collect(world.stream(world.sign_in("u_1", "staff"), now=lambda: T0))
+    evs, _ = collect(world.stream(world.sign_in("u_1", "staff"), now=lambda: T0))
+    assert notes(evs) and evs[-1]["type"] == "RUN_FINISHED" and len(checks) > 3
     assert not any(checks) and len(records(world, "token.verify")) == len(checks) and not numbers(world)

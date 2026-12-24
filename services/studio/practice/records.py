@@ -158,7 +158,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                               discount_percent=d.get("discount_percent", "0"))
             settled = []
             if kind in INVOICES:
-                if d.get("against") is not None:
+                if d.get("against") is not None and ORDER_OF[kind] in rows:   # a plan without that order has nothing to link to
                     order = sample.docs.get(d["against"], {})
                     _need((order.get("kind"), order.get("party")) == (ORDER_OF[kind], d["party"]), where + " against")
                     values[ORDER_OF[kind]] = d["against"]

@@ -19,7 +19,7 @@ import { actionState } from '../../factory/model';
 import { fixturePort } from '../../factory/port';
 import { DepartmentPage } from '../departments/DepartmentPage';
 import { ReviewActions } from '../factory/ReviewActions';
-import { RecordExportScreen, RecordImportScreen } from '../records/DemoScreens';
+import { RecordPageScreen } from '../records/DemoScreens';
 import { BrandingScreen } from '../settings/branding/BrandingScreen';
 import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplatesScreen';
 import { Providers } from '../Providers';
@@ -76,7 +76,7 @@ describe('menu', () => {
       expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.practice, g.more]);
       const [plan, practice, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
       expect(plan).toEqual(['/chat/', '/blueprint/', '/approval/']);
-      expect(practice).toEqual(['/practice/']);
+      expect(practice).toEqual(['/practice/', '/records/']);
       for (const p of DEMO_PAGES.filter((x) => x.ready && x.group === 'more')) expect(more!.some((h) => demoPageOf(h) === p), p.path).toBe(true);
       for (const h of links()) expect(demoPageOf(h)?.ready, h).toBe(true);
       expect(await axeClean()).toEqual([]);
@@ -97,7 +97,7 @@ describe('menu', () => {
 describe('the line that says whose data this is', () => {
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/item/', n.more], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.console]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.console]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);
@@ -174,20 +174,10 @@ describe('pages that read differently online', () => {
     expect(host.querySelector('h1')).toBeTruthy();
     expect(host.textContent).not.toContain('Sample data');
   });
-  it('import and export open for the owner who sees their buttons, and send nothing', async () => {
-    for (const locale of ['en', 'ar'] as const) {
-      await online(<RecordImportScreen entityId="customer" />, locale);
-      expect(host.textContent).not.toContain(messages[locale].records.import.noAccess);
-      expect(host.querySelector('input[type="file"]')).toBeTruthy();
-      await online(<RecordExportScreen entityId="customer" />, locale);
-      expect(host.querySelector('h1')).toBeTruthy();
-      expect(host.querySelector('p[role="alert"]')).toBeNull();
-    }
-    expect(fetched).not.toHaveBeenCalled();
-  });
   it('an import ends on what happened, in place of the dialog, and the focus is there', async () => {
     const m = messages.en.records;
-    await online(<RecordImportScreen entityId="customer" />);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', ''); // the sample company; the judge's own records are in records/planData.test.tsx
+    await online(<RecordPageScreen entityId="customer" page="import" />);
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, 'files', { value: [Object.assign(new File([''], 'c.csv', { type: 'text/csv' }), { text: async () => 'Customer name\nTest Co\n' })] });
     await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
@@ -195,7 +185,7 @@ describe('pages that read differently online', () => {
     for (const name of [m.import.next, m.import.next, m.confirm.confirm]) await press(name);
     await settle();
     expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
-    expect(document.activeElement!.textContent).toBe(messages.en.shell.group.notSaved);
+    expect(document.activeElement!.textContent).toBe(m.form.result.waiting_for_gateway);
     expect(fetched).not.toHaveBeenCalled();
   });
   it.each(['en', 'ar'] as const)('saving a sample setting says that nothing was saved (%s)', async (locale) => {

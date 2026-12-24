@@ -47,7 +47,8 @@ const ICONS: Readonly<Record<string, IconName>> = {
   payroll: 'receipt',
   onboarding: 'statusDone',
   console: 'lock',
-  practice: 'departments',
+  practice: 'workflow',
+  records: 'file',
 };
 
 /** The online judge demo's menu (WEB-062): the product's own links, regrouped by demo-pages.json, in its order. */
@@ -95,10 +96,11 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
-  // The practice company, Getting started and the staff console are not in the product's menu; the demo shows them too.
+  // Records is one link here: the types are the judge's plan's, not the sample company's. The practice company, Getting
+  // started and the staff console are not in the product's menu; the demo shows them too.
   const sections = demo
     ? demoSections([
-        ...product.flatMap((s) => s.items),
+        ...product.flatMap((s) => (s.id === 'records' ? [{ id: 'records', label: t('sections.records'), href: '/records/' }] : s.items)),
         { id: 'practice', label: tpr('nav'), href: '/practice/' },
         { id: 'onboarding', label: tg('onboarding'), href: '/onboarding/' },
         { id: 'console', label: tg('console'), href: '/console/' },

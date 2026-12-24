@@ -1,0 +1,126 @@
+"""The records of the practice company (WEB-062): every record type of an approved plan, with the rows of its sample month, in the
+shape the record screens read (web/app/src/records/types.ts). The test month computes every amount and says what waits for a person,
+so a record can't differ from the practice page. A type the month has no records of has no rows. Code only, like this package.
+
+A name, a city and a `by` are {en, ar}; money is {value, currency}. The plan's own rights come along for every role."""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from ...datasets.loader import load_market
+from .build import NOTICES, STAND_IN, check_plan, checked_output, make_tools
+from .month import INVOICES, ORDERS, check_month, minor_to_str, run_month, to_minor
+
+MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
+VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
+SAMPLE = {"en": "The sample month", "ar": "الشهر التجريبي"}
+DRAFT = {"id": "draft", "kind": "initial", "labels": {"en": "Draft", "ar": "مسودة"}}
+WAITING = {"id": "waiting_for_person", "kind": "normal", "locksEditing": True, "labels": {"en": "Waiting for a person", "ar": "بانتظار قرار شخص"}}
+RECORDED = {"id": "recorded", "kind": "final", "locksEditing": True, "labels": {"en": "Recorded", "ar": "مسجّلة"}}
+
+
+def _keep(source: dict, *keys: str) -> dict:
+    return {k: source[k] for k in keys if source.get(k) is not None}
+
+
+def _entity(e: dict) -> dict:
+    """What the screens read of a record type."""
+    fields = [{**_keep(f, "id", "type", "labels", "required", "readOnly", "target", "maxLength", "precision"),
+               **({"computed": True} if f.get("computed") is not None else {}),
+               **({"options": [_keep(o, "value", "labels") for o in f["options"]]} if f.get("options") else {})} for f in e["fields"]]
+    return {**_keep(e, "id", "labels", "pluralLabels", "kind", "workflow"), "fields": fields,
+            "relations": [_keep(r, "id", "target", "cardinality", "kind", "labels") for r in e.get("relations", [])]}
+
+
+def _tool(t: dict) -> dict:
+    return {**_keep(t, "name", "kind", "risk_class", "agent_creatable", "entity", "field_access"), "requires": {"roles": t["requires"]["roles"]}}
+
+
+def _steps(plan: dict, tools: list, entity: dict) -> tuple:
+    """(the steps of a type the month has documents of, the step of a document that waits, the step it goes to). The steps are the
+    plan's own. A posting that waits gets one step more, and a type without steps gets three, so that its list can say it too."""
+    own = next((w for w in plan["workflows"] if w["id"] == entity.get("workflow")), None)
+    if own is None:
+        entity["workflow"] = entity["id"] + "_practice"
+        return {"id": entity["workflow"], "entity": entity["id"], "states": [DRAFT, WAITING, RECORDED]}, WAITING["id"], RECORDED["id"]
+    kinds = {t["id"]: t["kind"] for x in tools if x["entity"] == entity["id"] for t in x.get("transitions", [])}
+    first = next(s["id"] for s in own["states"] if s["kind"] == "initial")
+    gate = next((t["from"] for t in own["transitions"] if t.get("approval") and entity["id"] in ORDERS), WAITING["id"])
+    after = next((t["to"] for t in own["transitions"] if t["from"] == first and t["to"] != gate and kinds.get(t["id"]) == "advance"), first)
+    states = [_keep(s, "id", "kind", "locksEditing", "labels") for s in own["states"]] + ([WAITING] if gate == WAITING["id"] else [])
+    return {"id": own["id"], "entity": entity["id"], "states": states}, gate, after
+
+
+def company_records(blueprint: dict, month: dict, released=()) -> dict:
+    """`month` is a sample month and `released` the ids the owner approved so far, as for `release`. Raises PracticeError."""
+    plan, digest = check_plan(blueprint)
+    tools = make_tools(plan)
+    sample = check_month(month, plan)
+    _, held, released = run_month(plan, sample, tools, digest, released)
+    waits = {h["id"]: _keep(h, "reason", "approvers") for h in held}
+    owner = next((r["labels"] for r in plan["roles"] if r.get("function") == "owner"), SAMPLE)
+    market = load_market(plan["company"]["country"])
+    cities = {r["code"]: {"en": r["city_en"], "ar": r["city_ar"]} for r in market["customers"] + market["suppliers"]}
+    entities = {e["id"]: _entity(e) for e in plan["entities"]}
+    rows = {i: [] for i, e in entities.items() if e["kind"] != "child"}
+    flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
+             for w in plan["workflows"]}
+    opened = {"at": sample.period[0], "by": SAMPLE, "event": "created"}
+
+    def minor(units: int) -> dict:
+        return {"value": minor_to_str(units, sample.currency), "currency": sample.currency}
+
+    def money(amount) -> dict:
+        return minor(to_minor(Decimal(amount), sample.currency))
+
+    def fitting(kind: str, ident: str, values: dict) -> dict:
+        """The values whose field the plan has."""
+        return {"id": ident, **{f["id"]: values[f["id"]] for f in entities[kind]["fields"] if values.get(f["id"]) is not None}}
+
+    for kind, source in MASTERS.items():
+        for r in month[source] if kind in rows else []:
+            amounts = {f["id"]: money(r[f["id"]]) for f in entities[kind]["fields"] if f["type"] == "money" and f["id"] in r}
+            both = cities.get(r["id"], {})
+            city = both if r.get("city") in both.values() else r.get("city")
+            rows[kind].append({**fitting(kind, r["id"], {**r, **amounts, f"{kind}_name": r["name"], "city": city}), "history": [opened]})
+
+    for kind in (*ORDERS, *INVOICES, "payment"):
+        if kind not in rows:
+            continue
+        flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
+        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
+        table = next((r for r in entities[kind]["relations"] if r["kind"] == "child_table"), None)
+        price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
+        for d in month["documents"].get(kind, []):
+            doc, day = sample.docs[d["id"]], d["date"]
+            party = "supplier" if doc["kind"] in ("purchase_order", "purchase_invoice", "payment_out") else "customer"
+            values = {**d, party: d["party"], "order_date": day, "invoice_date": day, "posting_date": day}
+            if kind == "payment":
+                values.update({"amount": minor(doc["total"]), sample.docs[doc["against"]]["kind"]: doc["against"]})
+            else:
+                values.update(subtotal=minor(doc["total"] - doc["vat"]), vat_amount=minor(doc["vat"]), total_amount=minor(doc["total"]),
+                              discount_percent=d.get("discount_percent", "0"), sales_order=d.get("against"))
+            if kind in INVOICES:
+                if d.get("due_date"):
+                    values["payment_terms_days"] = (date.fromisoformat(d["due_date"]) - date.fromisoformat(day)).days
+                if d["id"] not in waits:   # nothing is paid or owed on an invoice that is not posted yet
+                    paid = sum(p["total"] for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits)
+                    values.update(paid_amount=minor(paid), outstanding_amount=minor(doc["total"] - paid))
+            row = fitting(kind, d["id"], values)
+            if table and d["lines"]:
+                row[table["id"]] = [{"item": n["item"], "quantity": n["quantity"], price: money(n["unit_price"]),
+                                     "line_total": money(Decimal(n["quantity"]) * Decimal(n["unit_price"]))} for n in d["lines"]]
+            held_first = d["id"] in waits or d["id"] in released
+            row["state"] = waiting if d["id"] in waits else after
+            row["history"] = [*([{"at": day, "by": owner, "event": "state", "to": after}] if d["id"] in released else []),   # latest first
+                              {"at": day, "by": SAMPLE, "event": "state", "to": waiting if held_first else after},
+                              {"at": day, "by": SAMPLE, "event": "created"}]
+            if d["id"] in waits:
+                row["waiting"] = waits[d["id"]]
+            rows[kind].append(row)
+
+    return checked_output({**STAND_IN, "notices": {"company": NOTICES["company"]}, "planDigest": digest, "period": list(sample.period),
+                           "currency": sample.currency, "entities": list(entities.values()), "workflows": list(flows.values()),
+                           "roles": [_keep(r, "id", "labels") for r in plan["roles"]],
+                           "tools": [_tool(t) for t in tools["tools"] if t["entity"] in rows and t["name"].split(".")[-1] in VERBS], "rows": rows})

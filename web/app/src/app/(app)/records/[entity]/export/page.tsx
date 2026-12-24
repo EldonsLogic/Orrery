@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { RecordExportScreen } from '../../../../../components/records/DemoScreens';
+import { RecordPageScreen } from '../../../../../components/records/DemoScreens';
 import { fixtureData } from '../../../../../records/fixture/rows';
 import styles from '../../../../../components/records/Records.module.css';
 
@@ -12,7 +12,7 @@ export default async function ExportPage({ params }: { params: Promise<{ entity:
   if (!fixtureData.entities.some((e) => e.id === entity && e.kind !== 'child')) notFound();
   return (
     <div className={styles.page}>
-      <RecordExportScreen entityId={entity} />
+      <RecordPageScreen entityId={entity} page="export" />
     </div>
   );
 }

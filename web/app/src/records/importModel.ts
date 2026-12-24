@@ -1,6 +1,7 @@
 // Bulk import model (WEB-024): column mapping, per-row validation, preview and error report. Pure; writes nothing.
 // Which fields may be imported follows the create tool's field_access for the caller's roles (deny by default).
 // The same rules apply as in the form: hidden, read-only and computed fields are never importable.
+import { plainText } from '../chat/text';
 import { hiddenFields, readOnlyFields, toolFor, usable } from './access';
 import { executable, modeFor, type ActionModel } from './actions';
 import { csvCell } from './csv';
@@ -105,9 +106,12 @@ const validDate = (s: string): boolean => {
   return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]!;
 };
 
-/** Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty. */
+/**
+ * Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty.
+ * Signs that nobody sees (direction overrides and isolates, zero width, control characters) are taken out first.
+ */
 export function checkCell(f: ImportField, raw: string, data: RecordsData): { value: string } | { code: ErrorCode } {
-  const text = raw.trim().replace(/^'(?=[=+\-@])/, ''); // our own export puts the quote there (csvCell), so its files come back in
+  const text = plainText(raw).trim().replace(/^'(?=[=+\-@])/, ''); // our own export puts the quote there (csvCell), so its files come back in
   if (text === '') return f.required ? { code: 'required' } : { value: '' };
   switch (f.type) {
     case 'integer': {

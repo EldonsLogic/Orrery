@@ -5,6 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
+import RecordsPage from '../app/(app)/records/page';
 import { PlanRecordsPage, RecordListScreen, RecordPageScreen } from '../components/records/DemoScreens';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { messages, type Locale } from '../i18n';
@@ -17,7 +18,9 @@ import { parseCsv } from './csv';
 import { listColumns, planView, readPlanRecords, readVisit, type PlanRecords, type Visit } from './planData';
 
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }) }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }), notFound: () => { throw new Error('not found'); },
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const both = (en: string, ar: string) => ({ en, ar });
@@ -132,6 +135,11 @@ describe('the answer of the service', () => {
 });
 
 describe('the pages', () => {
+  it('is not found without the switch: the product has no such page', () => {
+    expect(() => RecordsPage()).not.toThrow();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => RecordsPage()).toThrow('not found');
+  });
   it.each(['en', 'ar'] as const)('lists every record type of the plan, with what waits (%s)', async (l) => {
     await show('', l);
     const cards = [...host.querySelectorAll('ul a')].map((a) => [a.getAttribute('href'), a.textContent]);
@@ -270,6 +278,24 @@ describe('what the visitor adds stays in this tab', () => {
     expect(sessionStorage.length).toBe(0);
     await press(messages.en.records.import.back);
     expect(host.textContent).toContain(messages.en.records.import.preview.note);
+  });
+  it('invisible signs do not stay in a record that is typed or imported', async () => {
+    await show('type=customer&id=CUST-002');
+    type('phone', '+971 000\u200b 000 0099');
+    type('customer_name', 'Dar\u202e Al\u2066 Wafa\u200b Trading\ufeff');
+    await submit();
+    expect(readVisit('d1').customer![0]).toMatchObject({ customer_name: 'Dar Al Wafa Trading', phone: '+971 000 000 0099' });
+    await show('type=customer&id=import');
+    await choose('Customer name,Mobile\nBlue\u202e Door\u200b,+971 000 000 0013\n\u200b\u2066,+971 000 000 0014');
+    for (const words of ['Next', 'Next', 'Confirm']) {
+      await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
+      await settle();
+    }
+    expect(readVisit('d1').customer!.map((r) => r.customer_name)).toEqual(['Dar Al Wafa Trading', 'Blue Door']);
+    const view = planView(plan, {}, 'en');
+    const importPlan = buildImportPlan(view, 'customer', { roleIds: ['owner'] }, 'en')!;
+    const { rows } = validateRows([['\u200b\u2066']], ['customer_name'], importPlan, view);
+    expect(rows[0]!.errors.map((e) => e.code)).toContain('required'); // only signs that nobody sees is nothing typed
   });
   it('an edit keeps both languages of a name that did not change, and names the field that is wrong', async () => {
     await show('type=customer&id=CUST-002');

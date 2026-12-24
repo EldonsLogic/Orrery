@@ -25,6 +25,12 @@ describe('csv', () => {
     expect(csvCell('-5.5')).toBe('-5.5');
     expect(toCsv([['a,b', 'c']])).toBe('"a,b",c\r\n');
   });
+  it('neutralises a formula sign after a semicolon, a tab or a line break, where another spreadsheet starts a new cell', () => {
+    for (const [typed, written] of [
+      ['a;=1+1;b', `"a;'=1+1;b"`], ['a; +2', `"a; '+2"`], ['a\t@x', "a\t'@x"], ['a\n-b', `"a\n'-b"`], ['a\r\n=1', `"a\r\n'=1"`], ['\t=1', "'\t'=1"],
+      ['12; 13', '"12; 13"'], ['2026-10-01', '2026-10-01'], ['SO-0012; rev-2', '"SO-0012; rev-2"'],
+    ] as const) expect(csvCell(typed), JSON.stringify(typed)).toBe(written);
+  });
 });
 
 describe('import plan', () => {

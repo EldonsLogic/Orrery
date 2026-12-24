@@ -189,8 +189,7 @@ def test_a_need_is_never_priced(plain_host):  # noqa: F811
     say(plain_host, "restaurant")
     finish(plain_host)
     cost = next(s for s in review(plain_host)[1]["view"]["sections"] if s["id"] == "cost")
-    priced = json.dumps([v for k, v in cost.items() if k != "unpriced"])
-    assert "restaurant." not in priced and "restaurant.menu" in json.dumps(cost["unpriced"])
+    assert cost["plannedKey"] and "restaurant." not in json.dumps(cost)  # one planned price; the gap report names the needs
 
 
 # ---- something else, in the owner's own words
@@ -323,7 +322,7 @@ def test_the_first_message_that_already_says_it_is_listed_and_waits_for_a_yes(ho
     ai.on(text, [("q_sector", {"q_sector": "restaurant"}, text), ("q_country", {"country": "qa"}, "in Doha")])
     say(host, "hello")
     reply = say(host, text)
-    assert "What kind of business do you run? Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
+    assert "Kind of business: Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
     assert "Our plan today" not in reply  # nothing counts before the yes
     reply = say(host, "yes")
     assert reply.index("Saved.") < reply.index(FIT["en"].format(BUSINESS["restaurant"][0])) and "1/35" in reply
@@ -381,11 +380,12 @@ def test_a_plan_from_before_is_the_same_plan_and_says_that_nobody_was_asked(host
     before = apphost.apply_answers(
         apphost.instantiate(apphost.TEMPLATE, {"name_en": "Al Noor", "name_ar": "النور", "country": "sa", "vat_registered": True},
                             now="2026-12-20T00:00:00Z"), apphost.usual_settings(apphost.load_catalog())).blueprint
+    before["company"]["locale"]["currency"] = "SAR"  # the country's own, when the owner named none
     assert body["blueprint"] == before and body["notCovered"] == {"kind": "unknown"}  # an approval stays with it: same content
     ai.on("make it 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     say(host, "make it 3 branches")
     reply = say(host, "yes")
-    assert "2/35. What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
+    assert "What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
     say(host, "wholesale")
     say(host, "usual settings")
     assert draft(host)[1]["notCovered"] is None
@@ -431,6 +431,7 @@ def test_a_registered_company_keeps_its_tax_invoice(plain_host):  # noqa: F811
         apphost.instantiate(apphost.TEMPLATE, {"name_en": "Al Noor", "name_ar": "النور", "country": "sa", "vat_registered": True,
                                                "vat_number": "300012345600003"}, now="2026-12-20T00:00:00Z"),
         apphost.usual_settings(apphost.load_catalog())).blueprint
+    expected["company"]["locale"]["currency"] = "SAR"  # the country's own, when the owner named none
     assert body["blueprint"] == expected and "Tax invoice" in json.dumps(expected)
 
 

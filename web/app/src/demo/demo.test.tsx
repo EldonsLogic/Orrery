@@ -234,7 +234,7 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
 
   it('lists the plan screens first', async () => {
     await mount(<SideNav claims={{ personId: 'p', tenantId: 't', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 }} onNavigate={() => undefined} />, locale);
-    expect([...host.querySelector('section')!.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/$/, ''))).toEqual(['/chat', '/blueprint', '/approval']);
+    expect([...host.querySelector('section')!.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/$/, ''))).toEqual(['/chat', '/blueprint', '/approval', '/accountant']);
   });
 
   const port = (sent: string[] = []) => ({ send: (r: { text: string }) => void sent.push(r.text), cancel: () => undefined, respond: () => undefined, subscribe: () => () => undefined });

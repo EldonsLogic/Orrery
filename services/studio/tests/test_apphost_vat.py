@@ -17,6 +17,7 @@ STORE = "no, we are a store in Riyadh registered for VAT"
 FACTORY = "no, we are a factory in Jeddah, VAT registered"
 NUMBER = {"en": "What is your VAT registration number", "ar": "ما الرقم الضريبي"}
 REGISTERED = {"en": "Is your company registered for VAT?", "ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟"}
+FILING = "Do you file VAT returns monthly or quarterly?"
 IDK = {"en": "I don't know", "ar": "لا أعرف"}
 
 
@@ -65,7 +66,7 @@ def test_with_the_ai_it_reads_the_message_and_the_owner_checks_it(host, ai, type
 def test_with_the_ai_down_it_is_asked_again_too(host, typed):  # noqa: F811
     s = at(host, "q_vat_registered")
     reply = say(host, typed)
-    assert W["en"]["ai_down"] in reply and "31/35" in reply and "q_vat_registered" not in s.answers
+    assert W["en"]["ai_down"] in reply and REGISTERED["en"] in reply and "q_vat_registered" not in s.answers
 
 
 # ---- "No, we are a store ..., registered for VAT" after a No
@@ -81,9 +82,9 @@ def test_words_about_vat_after_the_last_question_ask_that_question_again(host, t
     assert not says_tax_invoice(host)
     before = dict(s.answers.get("q_sector") or {})
     reply = say(host, typed)
-    assert "31/35" in reply and REGISTERED["en"] in reply and W["en"]["saved"] not in reply and W["en"]["done"] not in reply
+    assert REGISTERED["en"] in reply and W["en"]["saved"] not in reply and W["en"]["done"] not in reply
     assert draft(host)[1] == {"status": "incomplete"} and dict(s.answers.get("q_sector") or {}) == before
-    assert "32/35" in say(host, "yes")  # and then the number, which the No had left out
+    assert NUMBER["en"] in say(host, "yes")  # and then the number, which the No had left out
     rest(host)
     assert says_tax_invoice(host)
 
@@ -133,8 +134,8 @@ def test_the_ai_sees_the_whole_sentence(host, ai):  # noqa: F811
     rest(host)
     ai.on(STORE, [("q_sector", {"q_sector": "retail"}, "we are a store in Riyadh"), ("q_vat_registered", {"vat_registered": True}, "registered for VAT")])
     reply = say(host, STORE)
-    assert len(ai.calls) == 1 and "What kind of business do you run? Shop" in reply and "You told me No before, and I read Yes now" in reply
-    assert "32/35" in say(host, "yes") and s.answers["q_vat_registered"]["values"] == {"vat_registered": True}
+    assert len(ai.calls) == 1 and "Kind of business: Shop" in reply and "you told me No before, and I read Yes now" in reply
+    assert NUMBER["en"] in say(host, "yes") and s.answers["q_vat_registered"]["values"] == {"vat_registered": True}
 
 
 # ---- the first question is the name
@@ -177,7 +178,7 @@ def test_the_vat_answer_for_the_old_country_is_asked_again(host, ai, old, new, a
     if finished:
         rest(host)
     reply = moved(host, ai, new)
-    assert W["en"]["vat_again"] in reply and "31/35" in reply and REGISTERED["en"] in reply
+    assert W["en"]["vat_again"] in reply and REGISTERED["en"] in reply
     assert not {"q_vat_registered", "q_vat_number"} & set(s.answers) and draft(host)[1] == {"status": "incomplete"}
     say(host, W["en"]["usual_reply"])
     assert says_tax_invoice(host) and VAT not in json.dumps(draft(host)[1])  # not without an own No for the new country
@@ -200,7 +201,7 @@ def test_an_answer_given_together_with_the_new_country_is_for_that_country(host,
         say(host, before)
     said = "We moved to Riyadh and are registered for VAT"
     reply = moved(host, ai, "sa", said, [("q_vat_registered", {"vat_registered": True}, said)])
-    assert W["en"]["vat_again"] not in reply and "32/35" in reply
+    assert W["en"]["vat_again"] not in reply and NUMBER["en"] in reply
     assert (s.answers["q_vat_registered"]["values"], s.answers["q_vat_registered"]["status"]) == ({"vat_registered": True}, "confirmed")
 
 
@@ -237,17 +238,17 @@ def test_a_company_that_is_or_may_be_registered_is_asked_for_it(plain_host, answ
 def test_when_the_no_becomes_a_yes_the_number_is_asked(host, ai, finished, way):  # noqa: F811
     s = at(host, "q_vat_registered")
     if way == "no":
-        assert "33/35" in say(host, "no")
+        assert FILING in say(host, "no")
     else:  # the No is said in place of the number
         say(host, "yes")
         say(host, "we are not registered")
-        assert "33/35" in say(host, "yes")
+        assert FILING in say(host, "yes")
     if finished:
         say(host, W["en"]["usual_reply"])
         assert not says_tax_invoice(host)
     ai.on("We registered last week", [("q_vat_registered", {"vat_registered": True}, "We registered last week")])
     say(host, "We registered last week")
-    assert "32/35" in say(host, "yes") and s.current == "q_vat_number"
+    assert NUMBER["en"] in say(host, "yes") and s.current == "q_vat_number"
     say(host, VAT)
     say(host, "yes")
     rest(host)

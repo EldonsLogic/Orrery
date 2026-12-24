@@ -98,7 +98,7 @@ describe('on the plan screens', () => {
     serve({ status: 'review', view: fixtureReview });
     const text = (await mount(<LiveApproval services={services} />)).textContent!;
     expect(text.indexOf('Kitchen')).toBeGreaterThan(-1);
-    expect(text.indexOf('Kitchen')).toBeLessThan(text.indexOf(messages.en.planOrigins.title));
+    expect(text.indexOf('Kitchen')).toBeLessThan(text.lastIndexOf(messages.en.planOrigins.title)); // the summary at the top names those lines too
   });
 });
 

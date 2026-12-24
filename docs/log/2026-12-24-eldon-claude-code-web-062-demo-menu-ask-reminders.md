@@ -63,6 +63,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Three pages more, from `web-062-demo-plan-tools` (#956): "For your accountant", "What Seshna may do" and "Search". The service has their three addresses, with the
   sign-in, our origin and host, the own space, the digest of the approval, no-store, the size of a body and the share of questions
   (`test_online_plan_pages.py`). A searched word is in no log and in no table.
+- The tests of #955 know three rules of this branch: questions are not counted once the rest may be skipped, the price is one planned sum, and the country's currency
+  is filled in. The example story in the chat names the kind of business, so the plan page does not say that nobody told us.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

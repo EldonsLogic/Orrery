@@ -165,7 +165,7 @@ def test_a_vat_number_is_kept_and_nothing_else_is_guessed_when_the_ai_fails(host
     assert list(session(host).answers) == ["q_vat_number"]  # the message is not taken for a company name
 
 
-@pytest.mark.parametrize("qid,text,shown", [("q_sales_order_threshold", "50,000", "50,000"), ("q_discount_threshold", "7.5", "7.5")])
+@pytest.mark.parametrize("qid,text,shown", [("q_sales_order_threshold", "50,000", "50,000"), ("q_discount_threshold", "7.5", "7.5%")])
 def test_with_the_ai_down_a_whole_number_is_shown_without_a_decimal(host, qid, text, shown):
     at(host, qid)
     assert f"{shown} (you said: “about {text}”)" in say(host, f"about {text}")

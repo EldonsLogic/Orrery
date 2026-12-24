@@ -26,6 +26,13 @@ def test_schema_is_valid():
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
 
 
+def test_the_contract_has_one_version():
+    version = SCHEMA["version"]
+    assert SCHEMA["$id"].endswith(f":{version}") and VECTORS["contractVersion"] == version
+    assert f"\nVersion: {version}\n" in (CONTRACTS / "report-routes.md").read_text(encoding="utf-8")
+    assert f"[report-routes.md](report-routes.md) | {version} |" in (CONTRACTS / "README.md").read_text(encoding="utf-8")
+
+
 def kind_of(doc):
     return next((kind for key, kind in MARKS.items() if key in doc), None)
 

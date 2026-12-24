@@ -22,6 +22,7 @@ A report drafted in the chat can be saved: the chat shows it in plain words, the
 - OPR-042 and OPR-039 checked against main: both are built (#635, #661). Open there: Eldon's acceptance of ADR-0112, and one clause in `contracts/tool-api.md` section 7 (a catalog entry's own `retryable` wins), which goes with the next Tool API version.
 - Saving is a switch, off by default: the partner's side answered on #1012 that the real adapter refuses a report of figures only at plan. Nobody is offered a save that could only fail after the yes.
 - After the re-check of 7b759303 (Claude Sonnet 5.6, RULES 42 passed, three Lows): a second order after `/change` is asked back, the switch answers before the role, and the report list tells the reader when it is cut (route contract 0.2.0, an optional `more`).
+- After the last check of 8a678c7e8 (same model, one Medium, one Low): the live page passed the list call on without its argument, so the line about the cut never showed there; it does now, tested through the page in both languages. The schema and the vectors name contract version 0.2.0 like the text, with a test.
 
 ## Checks
 The new tests were run against the code before the review fixes (red) and after them. Each guard was broken once in a scratch copy to see its test turn red. Results are in the PR.

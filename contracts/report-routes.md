@@ -62,7 +62,7 @@ Refusals: `RPT-001`, `RPT-004`, `RPT-005`, `RPT-007` as in the map of section 1.
 Refusals: `DEP-001`, `DEP-002`, `DEP-003` as in the map of section 1.
 
 ## 6. Reload
-No stream surface in 0.1.0: the screens fetch again on demand (ADR-0126 item 11). A `reports` surface on the async stream (OPR-027) is a later minor version.
+No stream surface yet: the screens fetch again on demand (ADR-0126 item 11). A `reports` surface on the async stream (OPR-027) is a later minor version.
 
 ## 7. Audit and limits
 Event `data.report_read` (kind `audit`, scope `tenant`, `data_class: operational`, in the reserved `data` domain), written under the session's tenant for every call with a verified session (OPR-046 adds it to [events.md](events.md) as a minor version). Data object, exactly these keys (unknown keys refused): `route` (`reports_list`, `report_run`, `departments_list`, `department_home`), `target_id` (report or department id, or null), `period` and `as_of` (run only, else null), `outcome` (`served` or `refused`), `code` (refusal code or null), `row_count` (integer), `correlation_id`. `target_id`, `period` and `as_of` are recorded only after they pass the `ID`, `MONTH` and `DAY` formats, otherwise null. Subject and session come from the envelope. Never a figure, label, title or record value.

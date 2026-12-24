@@ -214,7 +214,7 @@ describe('staff console', () => {
   it('has the demo notice and its own line for a judge', async () => {
     path.now = '/console/';
     await mount(layout);
-    expect(host.textContent).toContain(messages.en.demo.notice);
+    for (const p of ['type', 'keep', 'ai'] as const) expect(host.textContent).toContain(messages.en.demo.notice[p].text);
     expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
   });
@@ -231,7 +231,7 @@ describe('staff console', () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     await mount(layout);
     expect(host.textContent).toContain('inside');
-    expect(host.textContent).not.toContain(messages.en.demo.notice);
+    expect(host.textContent).not.toContain(messages.en.demo.notice.keep.text);
     expect(fetched).not.toHaveBeenCalled();
   });
 });

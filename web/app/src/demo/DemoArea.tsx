@@ -10,6 +10,7 @@ import { Alert, Button, Icon } from '../ui';
 import type { SessionState } from '../lib/session';
 import { forgetVisit } from '../records/planData';
 import { demoLeave, demoSession } from './api';
+import { DemoNotice as NoticePoints } from './DemoNotice';
 import styles from './Demo.module.css';
 
 // What the screens read to draw themselves for an owner. It grants nothing: the service decides from the cookie alone.
@@ -61,7 +62,7 @@ export function DemoNotice() {
           <summary>
             {t('short')} <span className={styles.more}><span className={styles.moreWord}>{t('more')}</span><Icon name="chevronDown" size="sm" /></span>
           </summary>
-          <p>{t('notice')}</p>
+          <NoticePoints />
           <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           <p>
             {t('signOut.why')}{' '}

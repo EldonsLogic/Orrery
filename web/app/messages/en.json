@@ -3205,6 +3205,7 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       },
       "ended": {
@@ -3212,7 +3213,23 @@
         "text": "Write to <mail>hello@seshna.com</mail>."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep a copy of what it receives. It is kept in the United States for up to 30 days, longer in some cases, such as up to 2 years when its safety checks flag it. Start again and Sign out do not delete that copy.",
+    "notice": {
+      "type": {
+        "label": "You type",
+        "text": "Made-up details only. An AI service reads your messages."
+      },
+      "keep": {
+        "label": "We keep",
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+      },
+      "ai": {
+        "label": "AI copy",
+        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+      },
+      "yes": {
+        "label": "Your yes"
+      }
+    },
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

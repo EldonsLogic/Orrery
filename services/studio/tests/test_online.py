@@ -1074,7 +1074,7 @@ def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_the_notice_says_when_answers_are_deleted_and_what_is_hidden(lang):
     """L4: the notice and the setting cannot drift."""
-    notice = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["notice"]
+    notice = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["notice"]["keep"]["text"]
     assert str(Limits().keep_days) in notice
 
 

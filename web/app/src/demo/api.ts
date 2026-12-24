@@ -19,15 +19,13 @@ const call = async (path: string, { signal, ...init }: RequestInit = {}): Promis
 };
 const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-/** `ended`: the demo's end day has come, so nobody signs in any more. */
 export type DemoSession = { signedIn: boolean; ended?: true };
-const codeOf = (body: Record<string, unknown> | null) => (body?.error as { code?: unknown } | undefined)?.code;
 
 /** Null when the service could not be reached. */
 export async function demoSession(signal?: AbortSignal): Promise<DemoSession | null> {
   try {
     const { status, body } = await call('session', { signal });
-    if (status === 401 && codeOf(body) === 'ended') return { signedIn: false, ended: true };
+    if (status === 401 && (body?.error as { code?: unknown } | undefined)?.code === 'ended') return { signedIn: false, ended: true };
     if (status !== 200 || typeof body?.signedIn !== 'boolean') return null;
     return { signedIn: body.signedIn };
   } catch {
@@ -66,16 +64,16 @@ export async function demoNext(signal?: AbortSignal): Promise<ReadonlyArray<stri
   }
 }
 
-export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable'] as const;
-export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'ended' | 'generic';
+export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable', 'ended'] as const;
+export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
 
 /** Null when signed in, otherwise why not. */
 export async function demoSignIn(passcode: string): Promise<SignInError | null> {
   try {
     const { status, body } = await post('sign-in', { passcode });
     if (status === 200) return null;
-    const code = codeOf(body);
-    return code === 'ended' ? code : (SIGN_IN_ERRORS.find((c) => c === code) ?? 'generic');
+    const code = (body?.error as { code?: unknown } | undefined)?.code;
+    return SIGN_IN_ERRORS.find((c) => c === code) ?? 'generic';
   } catch {
     return 'generic';
   }

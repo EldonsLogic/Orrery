@@ -28,3 +28,10 @@ Not measured.
 
 ## Next step
 Eldon's line-by-line review and a RULES 42 review of ADR-0145. Then slice 7b (engine act-as verifier, ERP-025) after #939 merges. The subject-to-memberRef lookup is Eldon's (SEC-024, ADR-0087 section 3a), not planned as ours.
+
+## Fix round 1
+Round 1 review (Claude Sonnet 5.5, RULES 42 FAIL at `99580314`): 2 High, 10 Medium, Lows. Fixer Claude Opus 5.5, two advisor calls. Every finding is closed in the text of ADR-0145 (now about 105 lines):
+- H2: the nonce is a primary-key row in the site's own database, committed in its own transaction before the user switch; Redis rejected (option F). Accept window `issued-at - 5` to `expires-at + 5`, lifetime 1 to 30 s. A database restore to an earlier point is the one gap, stated with what still holds.
+- H1: branding needs Eldon's change to `contracts/engine-adapter.md` section 1 and `compiled-artifact.schema.json:64`; documents stay neutral and 7f waits on it. The overnight label is unchanged.
+- M1 to M10 and the Lows: hook and method split checked against Frappe 15.131.0 source (`api/v1.py:39`, `__init__.py:653`, `app.py:239-246, 438-439, 453-461`, `sessions.py:403-435`); `S09` named with its readers-row change; label review and naming check in the switch-on list; `resolve_document_branding` and `sanitize_brand_logo` reused; encoding and header form fixed; spawned worker, leases; real reader codes; cheap count first; our body names; PLAN row text needed before code.
+- Not checked: Frappe on the engine image, render time and memory, CI.

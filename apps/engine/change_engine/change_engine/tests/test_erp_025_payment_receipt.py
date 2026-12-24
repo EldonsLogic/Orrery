@@ -16,7 +16,12 @@ from unittest import mock
 from change_engine.print_formats import UNREVIEWED_ARABIC_LABELS, LockedLayoutViolation
 from change_engine.print_formats import document_labels
 from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
-from change_engine.print_formats.document_text import MAX_TEXT, DocumentTextError, clean_text
+from change_engine.print_formats.document_text import (
+    MAX_MARKS,
+    MAX_TEXT,
+    DocumentTextError,
+    clean_text,
+)
 from change_engine.print_formats.payment_receipt import (
     PAYMENT_RECEIPT_SPEC,
     PaymentReceiptRefused,
@@ -365,7 +370,8 @@ class TestPaymentReceiptText(unittest.TestCase):
 
 
 class TestDocumentTextHelper(unittest.TestCase):
-    """The shared rule, equal to the customer statement's ``_text`` and the ERP-017 email set."""
+    """The shared rule, equal to the customer statement's ``_text``; the ERP-017 email set plus a
+    limit of 4 combining marks in a row, which the emails do not have."""
 
     def test_plain_text_is_stripped_and_kept(self):
         self.assertEqual(clean_text("f", "  Gulf <Office>  "), "Gulf <Office>")
@@ -388,6 +394,28 @@ class TestDocumentTextHelper(unittest.TestCase):
                         clean_text("f", value)
                     self.assertEqual(str(caught.exception), reason)
                     self.assertIsInstance(caught.exception, ValueError)
+
+    def test_more_than_4_combining_marks_in_a_row_are_refused(self):
+        """Eldon D9 (Medium): 4 marks on one letter pass, 5 are refused, wherever they stand."""
+        self.assertEqual(MAX_MARKS, 4)
+        for mark in ("\u0301", "\u0bcc", "\u17be", "\u0d4b", "\u20dd"):  # Mn, Mc, Mc, Mc, Me
+            with self.subTest(mark=hex(ord(mark))):
+                self.assertEqual(clean_text("f", "x" + mark * 4 + "y"), "x" + mark * 4 + "y")
+                for value in ("x" + mark * 5, "ab " + "\u0301\u0302" + mark * 3 + " c",
+                              "\u0bcc" * 60, "x" + "\u0301" * 139):
+                    with self.assertRaises(DocumentTextError) as caught:
+                        clean_text("f", value)
+                    self.assertEqual(str(caught.exception),
+                                     "f has more than 4 combining marks in a row")
+
+    def test_fully_vocalised_arabic_and_other_marked_scripts_pass(self):
+        """Measured runs: Arabic, Thai, Devanagari and pointed Hebrew 2 to 3; a Quranic stack 4."""
+        for value in (VOCALISED_ARABIC,
+                      "ذَٰلِكَ الْكِتَابُ لَا رَيْبَ ۛ فِيهِ ۛ هُدًى لِّلْمُتَّقِينَ",
+                      "ر\u0651\u064e\u0670\u0653", "น้ำ ที่ ปั้น กุ้ง", "ज़िंदगी श्रीमती",
+                      "בְּרֵאשִׁ֖ית שָׁלוֹם", "கௌசல்யா"):
+            with self.subTest(value=value):
+                self.assertEqual(clean_text("f", value), value)
 
     def test_the_cap_is_the_callers(self):
         self.assertEqual(clean_text("f", "abcd", max_len=4), "abcd")
@@ -421,6 +449,8 @@ class TestPaymentDateNotInTheFuture(unittest.TestCase):
 
 
 LONG_LATIN, LONG_ARABIC = "W" * 140, "ب" * 140
+SENTENCE_ARABIC = "تحويل بنكي من حساب الشركة لدى مصرف الراجحي فرع العليا"
+VOCALISED_ARABIC = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"
 
 
 def _runs(doc: str, char: str) -> list[int]:
@@ -497,6 +527,12 @@ class TestMoneyFieldsMustBePresent(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(_code(self, {**_receipt(), key: None}), "receipt_invalid")
 
+    def test_each_field_set_to_an_empty_string_is_refused_as_invalid(self):
+        """The Low kept open at 1a935cdd: "" is a field not read, not a difference or a tax."""
+        for key in ("deductions", "taxes", "total_taxes_and_charges", "difference_amount"):
+            with self.subTest(key=key):
+                self.assertEqual(_code(self, {**_receipt(), key: ""}), "receipt_invalid")
+
     def test_empty_tables_and_exact_zeros_print(self):
         for zero in (0, "0", "0.00", Decimal("0"), 0.0):
             with self.subTest(zero=zero):
@@ -551,6 +587,41 @@ class TestLongTextStaysOnThePage(unittest.TestCase):
         doc = _render(data)
         self.assertEqual(verify_payment_receipt_layout(doc), [])
         self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
+
+
+class TestCombiningMarksAndWordBreaks(unittest.TestCase):
+    """Eldon D9: a row of marks cannot be wrapped, and break points must not cut ordinary words."""
+
+    def test_a_row_of_marks_is_refused_in_number_method_and_reference(self):
+        for path in (("name",), ("mode_of_payment",), ("reference_no",)):
+            for value in ("\u0bcc" * 60, "x" + "\u0301" * 139):
+                with self.subTest(path=path, value=hex(ord(value[-1]))):
+                    self.assertEqual(_code(self, _set(_full(), path, value)), "receipt_invalid")
+
+    def test_the_longest_marked_text_allowed_prints_with_the_amount_whole(self):
+        value = ("க" + "\u0bcc" * 4) * 28  # 140 characters, 4 marks on every letter
+        for path in (("mode_of_payment",), ("reference_no",)):
+            with self.subTest(path=path):
+                doc = _render(_set(_full(), path, value))
+                self.assertEqual(verify_payment_receipt_layout(doc), [])
+                self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
+                self.assertIn("<wbr/>க", doc)
+                self.assertNotIn("<wbr/>\u0bcc", doc)
+
+    def test_ordinary_arabic_prints_without_a_break_point(self):
+        for value in (SENTENCE_ARABIC, VOCALISED_ARABIC):
+            for path in (("mode_of_payment",), ("reference_no",)):
+                with self.subTest(path=path, value=value[:5]):
+                    doc = _render(_set(_full(), path, value))
+                    self.assertNotIn("<wbr", doc)
+                    self.assertIn(value, doc)
+
+    def test_the_count_starts_again_after_a_space_only(self):
+        doc = _render({**_receipt(), "mode_of_payment": "a" * 19 + " " + "b" * 20 + "c"})
+        self.assertIn("a" * 19 + " " + "b" * 20 + "<wbr/>c", doc)
+        # A no-break space joins its neighbours, so it does not start the count again.
+        doc = _render({**_receipt(), "mode_of_payment": "a" * 15 + "\u00a0" + "b" * 15})
+        self.assertIn("a" * 15 + "\u00a0" + "b" * 4 + "<wbr/>" + "b" * 11, doc)
 
 
 _DROP = object()

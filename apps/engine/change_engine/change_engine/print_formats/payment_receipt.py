@@ -19,16 +19,17 @@ the same currency. Every case the receipt cannot show correctly is refused with 
 (``PaymentReceiptRefused.code``), never printed half right.
 
 ``deductions``, ``taxes``, ``total_taxes_and_charges`` and ``difference_amount`` must be present:
-a missing key or None is refused with ``receipt_invalid``, never read as zero (a list-style read
+a missing key, None or "" is refused with ``receipt_invalid``, never read as zero (a list-style read
 of payments does not carry the child rows). A posted record read whole carries both tables as
 lists (empty when there are none) and both currency fields as numbers, 0 when unused (the engine
 stores currency fields as numbers that default to 0; UNVERIFIED in a real record until wiring), so
 None means the record was not read whole and is refused.
 
-Method and reference print with a break point (``<wbr/>``) after every 20 characters, so 140
-characters without a space wrap inside their cell instead of widening the block that holds the
-amount. Each piece is escaped before the break points are joined in, so a break never falls inside
-an escaped character, and never between a letter and its combining mark.
+Method and reference print with a break point (``<wbr/>``) after every 20 characters without a
+space (the count starts again after each space), so 140 characters without a space wrap inside
+their cell instead of widening the block that holds the amount, and ordinary words are not cut.
+Each character is escaped on its own after any break point before it, so a break never falls
+inside an escaped character, and never between a letter and its combining mark.
 
 The locked layout spec is ``PAYMENT_RECEIPT_SPEC`` here; registering it in
 ``document_layout.DOCUMENT_KINDS`` is left to the owner of that file. Its own labels are
@@ -145,7 +146,7 @@ def _refuse_unshowable(data: Mapping[str, Any]) -> None:
     if data.get("paid_from_account_currency") != data.get("paid_to_account_currency"):
         raise PaymentReceiptRefused("receipt_currency_conversion_unsupported",
                                     "the payment converts between currencies")
-    missing = [key for key in _MONEY_FIELDS if data.get(key) is None]
+    missing = [key for key in _MONEY_FIELDS if data.get(key) in (None, "")]
     if missing:
         raise PaymentReceiptRefused("receipt_invalid", "the record lacks " + ", ".join(missing))
     if data.get("deductions") != []:
@@ -230,15 +231,15 @@ def _check_party(data: Mapping[str, Any], key: str) -> None:
 
 
 def _breakable(text: str) -> str:
-    """Escaped text with a ``<wbr/>`` after every 20 characters (marks stay on their letter)."""
-    pieces, piece = [], ""
+    """Escaped text with a ``<wbr/>`` after every 20 characters without a space."""
+    out, run = [], 0
     for char in text:
-        if len(piece) >= _BREAK_EVERY and unicodedata.category(char) not in ("Mn", "Mc", "Me"):
-            pieces.append(piece)
-            piece = ""
-        piece += char
-    pieces.append(piece)
-    return "<wbr/>".join(_esc(p) for p in pieces)
+        if run >= _BREAK_EVERY and unicodedata.category(char) not in ("Mn", "Mc", "Me"):
+            out.append("<wbr/>")
+            run = 0
+        out.append(_esc(char))
+        run = 0 if char == " " else run + 1
+    return "".join(out)
 
 
 def _payment_region(amount: str, currency: str, method: str, reference: str,

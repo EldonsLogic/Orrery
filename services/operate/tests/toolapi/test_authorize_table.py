@@ -116,18 +116,25 @@ def needs_approval(tool, judged):
     return judged["risk_class"] in ("R3", "R4") or a["required"] or a["conditional"] or a["rules"] != []
 
 
-def call(world, tool, move, role, rid, inside, **kw):
-    args = args_for(tool, inside, lambda entity: "IN", rid)
+def call(world, tool, move, role, rid, inside, named=None, **kw):
+    """`named` collects the entities of the records that the form itself needs (the customer of an order)."""
+    args = args_for(tool, inside, lambda entity: (named.add(entity) if named is not None else None) or "IN", rid)
     if move:
         args["transition_id"] = move
     return args, world.call(f"u-{role}", tool["name"], args, **kw)
 
 
+# The sample trading plan lets a warehouse keeper create these two, but not see the customer or supplier the form needs.
+# Refused until the founders answer (ADR-0153, question 2); a plan that mends it turns this red.
+UNSEEN = {("warehouse_keeper", "delivery_note.create"), ("warehouse_keeper", "purchase_receipt.create")}
+
+
 @pytest.mark.parametrize("name", PLANS)
 def test_role_scope_and_approval_for_every_tool(tmp_path, name):
     bp, registry = plan(name)
-    seen = Counter()
+    seen, unseen = Counter(), set()
     for role in bp["roles"]:
+        readable = {p["entity"] for p in role["permissions"] if "read" in p["actions"]}
         rid, scope, user = role["id"], role["scope"], f"u-{role['id']}"
         (tmp_path / rid).mkdir()
         world = World(bp, tmp_path / rid, registry)
@@ -136,8 +143,8 @@ def test_role_scope_and_approval_for_every_tool(tmp_path, name):
         for tool, judged, move in cases(world):
             named, verb = "id" in tool["input_schema"]["properties"], tool["name"].rpartition(".")[2]
             for at in ("IN", "OUT", "GONE", "THEIRS") if named else ("IN",):
-                before = len(world.data.calls)
-                args, resp = call(world, tool, move, rid, at, inside)
+                before, links = len(world.data.calls), set()
+                args, resp = call(world, tool, move, rid, at, inside, links)
                 sent, entity = set(args), tool["entity"]
                 if not may(bp, rid, tool, args) or sent & rules(bp, rid, entity, "hiddenFields") or \
                         sent & rules(bp, rid, entity, "readOnlyFields"):
@@ -146,6 +153,9 @@ def test_role_scope_and_approval_for_every_tool(tmp_path, name):
                     want = "permission_denied"
                 elif at in ("GONE", "THEIRS") or (at == "OUT" and scope["type"] != "company"):
                     want = "not_found"
+                elif links - readable:
+                    want = "not_found"
+                    unseen.add((rid, tool["name"]))
                 elif needs_approval(tool, judged):
                     want = "approval_required"
                 elif verb == "create" and scope.get("values") and not any(
@@ -164,9 +174,10 @@ def test_role_scope_and_approval_for_every_tool(tmp_path, name):
                 assert got == want, (name, rid, tool["name"], move, at, resp)
                 reached = len(world.data.calls) > before
                 assert reached == (want == "ok" or (want == "not_found" and verb == "list")), (rid, tool["name"], move, at)
-                if want == "not_found" and named:
+                if want == "not_found" and named and not links:
                     assert resp["error"]["details"] == {}
                 seen[want] += 1
+    assert unseen == (UNSEEN if name in ("trading", "template") else set())
     assert min(seen[k] for k in ("ok", "permission_denied", "not_found")) > 20, seen
     if name != "modules":
         assert seen["approval_required"] > 5, seen

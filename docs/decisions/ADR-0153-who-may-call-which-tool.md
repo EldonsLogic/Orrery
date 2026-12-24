@@ -26,8 +26,9 @@ Plan ID: OPR-004.
 ## Open for the founders
 The code refuses until these are answered. They are recorded in the PR.
 1. Which lists does everyone who may read them see whole (items, price lists)? Built: none (`shared` is empty). Recommended: `item` and `price_list`, read-only, as reviewed platform data; customers stay scoped.
-2. Who may work on a transfer between two warehouses? Built: only a person whose scope covers both. Recommended: keep it for writes; decide on reading with the first pilot.
-3. Q-584, the code for a failed role store: `permission_denied` stays until the gateway decision.
+2. May a warehouse keeper write a delivery note or a goods receipt by hand? The sample trading plan allows it, but the form needs a customer or supplier that the role may not see. Built: refused. Recommended: keep it refused; the note comes from the order, whose moves `deliver` and `receive_po` name no customer or supplier.
+3. Who may work on a transfer between two warehouses? Built: only a person whose scope covers both. Recommended: keep it for writes; decide on reading with the first pilot.
+4. Q-584, the code for a failed role store: `permission_denied` stays until the gateway decision.
 
 ## Alternatives rejected
 - Trust the roles in the session and check once: a removed right would keep working until the token ends (ADR-0060).

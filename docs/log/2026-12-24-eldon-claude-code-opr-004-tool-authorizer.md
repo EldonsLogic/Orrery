@@ -22,6 +22,7 @@ Built the authorizer behind the tool call service: who may call which tool, for 
 ## Decisions
 - ADR-0153, Proposed (the coordinator fixed the numbers 0149 to 0154 for tonight's open PRs).
 - First CI run (cb2c67421): five of my tests were wrong or too narrow (cancel verbs wait for the approval store, a fake that still answered `True`, a wrong tenant state, a warehouse of the wrong branch in the sample arguments), and four eval cases showed that the eval tools did not carry `agent_required`. Fixed. The CMP-046 step was red on main too.
+- Second CI run (c1d3018e5): the table test found that the sample trading plan lets a warehouse keeper create a delivery note and a goods receipt whose customer or supplier the role may not see. Refused, pinned in the test, asked as question 2 of ADR-0153.
 - PR #933 is open on `runtime/kill_switch.py`, `runtime/schedule.py` and their tests; this branch stays out of those files.
 - The publish and apply path for OPR-021 is left out for size; the PR lists what it needs.
 

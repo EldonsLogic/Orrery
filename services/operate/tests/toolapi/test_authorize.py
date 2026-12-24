@@ -149,6 +149,16 @@ def test_a_replay_needs_the_right_again(w):
     assert code(w.service.call(req)) == "permission_denied" and len(w.data.calls) == 1
 
 
+def test_a_replay_shows_only_what_the_person_may_see_now(w):
+    w.data.result = {"id": "C-1", "version": 1, "credit_limit": {"currency": "SAR", "value": "9000"}}
+    req = w.req("boss", "customer.create", args_for(w.tool("customer.create")))
+    assert "credit_limit" in w.service.call(req)["result"]
+    w.data.put("customer", "C-1", owner="boss")
+    w.resolver.roles[("t-a", "boss")] = ("sales_rep",)
+    again = w.service.call(req)
+    assert again["replayed"] is True and again["result"]["id"] == "C-1" and "credit_limit" not in again["result"]
+
+
 # ---- the tool ---------------------------------------------------------------------------------------------------------
 def test_a_renamed_or_edited_tool_is_refused(w):
     renamed, edited, extra = (copy.deepcopy(w.tools) for _ in range(3))
@@ -176,6 +186,16 @@ def test_the_plan_of_another_tenant_or_none_is_refused(w):
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) == "permission_denied" and why(w) == "plan_unreadable"
     del w.plans["t-a"]
     assert code(w.call("rep", "customer.get", {"id": "MINE"})) == "permission_denied" and w.data.calls == []
+
+
+def test_a_role_that_may_not_read_the_entity_gets_none_of_its_tools(bp, tmp_path):
+    p = next(p for r in bp["roles"] if r["id"] == "sales_rep" for p in r["permissions"] if p["entity"] == "customer")
+    p["actions"].remove("read")
+    world = World(bp, tmp_path)
+    world.member("rep", "sales_rep")
+    assert "sales_rep" in world.tool("customer.create")["requires"]["roles"]
+    r = world.call("rep", "customer.create", args_for(world.tool("customer.create")))
+    assert code(r) == "permission_denied" and why(world) == "role" and world.data.calls == []
 
 
 # ---- records ----------------------------------------------------------------------------------------------------------
@@ -366,6 +386,19 @@ def test_an_export_leaves_only_with_the_whole_company_and_no_hidden_field(bp, tm
     # a report could show the hidden price
     report = next(r["id"] for r in bp["reports"] if "accountant" in r["visibleToRoles"])
     assert code(world.call("books", "report.run", {"report_id": report})) == "permission_denied"
+
+
+def test_a_report_needs_the_scope_of_the_whole_company(bp, tmp_path):
+    for role in bp["roles"]:
+        for p in role["permissions"]:
+            p.pop("hiddenFields", None)
+    for entity in bp["entities"]:
+        for f in entity.get("fields") or []:
+            f.pop("visibleToRoles", None)
+    world = World(bp, tmp_path)
+    world.member("rep", "sales_rep")
+    assert code(world.call("rep", "report.run", {"report_id": "my_orders"})) == "permission_denied"
+    assert why(world) == "scope_not_provable" and world.data.calls == []
 
 
 # ---- switches -----------------------------------------------------------------------------------------------------------

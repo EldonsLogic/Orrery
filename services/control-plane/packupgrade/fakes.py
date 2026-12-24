@@ -98,6 +98,11 @@ class FakeStepUps:
         self.used[ref] = statement
         return True
 
+    def spent_on(self, ref, subject):
+        if self.boom:
+            raise OSError("identity down")
+        return self.used.get(ref) if self.refs.get(ref, (None,))[0] == subject else None
+
 
 class FakePinMover:
     """Like the real mover: `check_upgrade` refuses a target below the current pin, `rollback` refuses a version in
@@ -179,6 +184,7 @@ class FakePinStore:
 
     def __init__(self):
         self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
+        self.uses = set()  # approval uses, stored with their pin move
         self.on_commit = self.on_put_row = None
         self.lose_answer = self.fail_commit = self.fail_reads_after_commit = self.commit_tried = False
         self.lose_put = self.fail_put = self.fail_reads_after_put = self.put_tried = False
@@ -224,14 +230,19 @@ class FakePinStore:
             setattr(owner, name, None)
             hook()
 
-    def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result):
+    def approval_used(self, approval_use):
+        return approval_use in self.uses
+
+    def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result,
+                   approval_use=None):
         self._hook(self, "on_commit")
         self.commit_tried = True
         if self.fail_commit:
             raise OSError("store down")
         cur = self.rows.get((tenant_id, country))
-        if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests:
+        if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests or approval_use in self.uses:
             raise StoreConflict("conflict")
+        self.uses |= {approval_use} - {None}
         self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
         self.commits += 1

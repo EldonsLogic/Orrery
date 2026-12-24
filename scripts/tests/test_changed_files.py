@@ -41,7 +41,7 @@ class ChangedFiles(unittest.TestCase):
         """The lists of added files (--diff-filter=A) stay as they are: there a renamed log must not count as a new one."""
         files = [*(ROOT / ".github/workflows").glob("*.yml"), ROOT / "scripts/check_lanes.py", ROOT / "scripts/check_pr_trail.py"]
         lists = [(path.name, line.strip()) for path in files for line in path.read_text(encoding="utf-8").splitlines()
-                 if re.search(r"""git(\("| )diff\b.*--name-only""", line) and "--diff-filter=A" not in line]
+                 if re.search(r"""git(\("| )diff\b.*--(name-only|name-status|raw|numstat|stat|summary)\b""", line) and "--diff-filter=A" not in line]
         self.assertGreaterEqual(len(lists), 7)
         self.assertEqual([item for item in lists if "--no-renames" not in item[1]], [])
 

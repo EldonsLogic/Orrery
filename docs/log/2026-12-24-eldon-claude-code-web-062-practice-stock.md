@@ -1,0 +1,25 @@
+# Session log: web-062-practice-stock
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code (claude-opus-5-6)
+Plan IDs: WEB-062
+
+## Summary
+The practice company of the online judge demo counts its stock (server part; the pages follow in their own change). Built on `web-062-demo-figures` (#945).
+
+## Files touched
+- services/datasets/plan_stock.py, plan_month.py (one call): made-up opening stock for the plan's own warehouses, and the deliveries and receipts of the month's invoices, as `month["stock"]`; the documents stay as they were
+- services/studio/practice/stock.py: opening less delivered plus received, with the rule for when goods count read off the plan's tool list
+- services/studio/practice/figures.py: the report "Stock on hand by warehouse", three figures for Inventory, and beside the read contract `reports.tables`, `reports.without` and `names`
+- services/studio/practice/records.py: delivery notes, the stock of each item, the delivery date of a delivered order
+- tests beside each of them
+
+## Decisions
+- None that needs an ADR. Goods move without a person where the plan's own rules let that tool run (coordinator, 2026-12-24).
+
+## Tokens or cost
+Unknown.
+
+## Next step
+- WEB-062: the pages read the new keys; the shapes are in the coordinator's results folder.

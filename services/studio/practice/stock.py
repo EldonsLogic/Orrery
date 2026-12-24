@@ -1,0 +1,92 @@
+"""The stock of the practice company (WEB-062): the month's opening quantities, less what is delivered, plus what is received.
+
+Goods move without a person where the plan's own tool list lets the tool run; then a move waits only while its order waits. Without
+such a tool they move once a person has approved the invoice. Whole numbers and minor units only; below zero is an error."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from decimal import Decimal
+from types import SimpleNamespace
+
+from .build import AUTO_RUN
+from .month import _names, _need, _number, to_minor
+
+WHOLE = re.compile(r"[0-9]{1,9}")
+TOOL = {"delivery": "delivery_note.submit", "receipt": "purchase_receipt.submit"}
+
+
+def count_stock(month: dict, sample, waiting, tools: dict):
+    """`sample` is the checked month (month.check_month), `waiting` the ids that wait for a person. None when the month keeps no
+    stock, or a namespace:
+    places, items   id -> names, id -> the month's record
+    on_hand         (place, item) -> pieces
+    to_deliver      the same for the orders that do not wait, less their deliveries; None when the plan's orders name no warehouse
+    totals          item -> pieces in all places
+    costs, levels   item -> cost price in minor units, item -> reorder level; None when the plan's items have none
+    moves           (move, whether it counts) for every delivery and receipt
+    alone           kind of move -> whether it runs without a person"""
+    stock = month.get("stock")
+    if stock is None:
+        return None
+    places, items = _names(stock["warehouses"], "warehouses"), {i["id"]: i for i in month["items"]}
+
+    def pieces(place, lines, where: str) -> Counter:
+        found = Counter()
+        for line in lines:
+            _need(place in places and line["item"] in items, where)
+            found[place, line["item"]] += int(_number(line["quantity"], WHOLE, where))
+        return found
+
+    on_hand, to_deliver, moves = Counter(), Counter(), []
+    for row in stock["opening"]:
+        on_hand.update(pieces(row["warehouse"], [row], "opening stock"))
+    orders = month["documents"].get("sales_order", [])
+    placed = {o["id"]: o for o in orders if "warehouse" in o}
+    for order in placed.values():
+        if order["id"] not in waiting:
+            to_deliver.update(pieces(order["warehouse"], order["lines"], order["id"]))
+    alone = {kind: any(t["name"] == name and t["risk_class"] in AUTO_RUN for t in tools["tools"]) for kind, name in TOOL.items()}
+    for move in stock["moves"]:
+        kind, order = move["kind"], move.get("order")
+        _need(kind in TOOL and move["invoice"] in sample.docs and (order is None or order in sample.docs), "stock move")
+        counts = (order if alone[kind] else move["invoice"]) not in waiting
+        moves.append((move, counts))
+        moved = pieces(move["warehouse"], move["lines"], move["id"])
+        if counts and kind == "receipt":
+            on_hand.update(moved)
+        elif counts:
+            on_hand.subtract(moved)
+            if order in placed and order not in waiting:
+                to_deliver.subtract(moved)
+    _need(min((*on_hand.values(), *to_deliver.values()), default=0) >= 0, "stock below zero")
+
+    def each(field: str, read):
+        found = {i: read(r[field]) for i, r in items.items() if field in r}
+        return found if len(found) == len(items) else None
+
+    totals = Counter()
+    for (_, item), n in on_hand.items():
+        totals[item] += n
+    return SimpleNamespace(places=places, items=items, on_hand=on_hand, to_deliver=to_deliver if len(placed) == len(orders) > 0 else None,
+                           totals=totals, costs=each("cost_price", lambda v: to_minor(Decimal(v), sample.currency)),
+                           levels=each("reorder_level", Decimal), moves=moves, alone={k: alone[k] for k in {m["kind"]: 0 for m in stock["moves"]}})
+
+
+def stock_table(stock, text) -> dict:
+    """What lies in each warehouse, in the plan's order. `text` writes minor units as an exact decimal."""
+    columns = {"warehouse": "name", "item": "name", "on_hand": "count", "to_deliver": "count", "value": "money"}
+    if stock.to_deliver is None:
+        del columns["to_deliver"]
+    if stock.costs is None:
+        del columns["value"]
+    rows = []
+    for place in stock.places:
+        for item in stock.items:
+            if (place, item) in stock.on_hand:
+                n = stock.on_hand[place, item]
+                cells = {"warehouse": place, "item": item, "on_hand": n, "to_deliver": (stock.to_deliver or {}).get((place, item), 0),
+                         "value": text(n * stock.costs[item]) if stock.costs else None}
+                rows.append([cells[c] for c in columns])
+    return {"id": "by_warehouse", "columns": [{"id": c, "unit": u} for c, u in columns.items()], "rows": rows, "madeUp": True,
+            "alone": dict(stock.alone)}

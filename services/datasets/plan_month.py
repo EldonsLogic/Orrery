@@ -12,6 +12,7 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from .loader import load_market
 from .money import compute_totals, d, s
 from .names import MARKETS
+from .plan_stock import sample_stock
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEKEND = {"AE": ("sat", "sun")}  # the others rest on Friday and Saturday (services/blueprint/validator/defaults.py)
@@ -271,6 +272,8 @@ def sample_month(blueprint: dict) -> dict:
                  "purchase_order": purchases}
     documents = {kind: docs if kind in month.entities else [] for kind, docs in documents.items()}
     rate = month.rate_percent / 100
+    more = {"stock": sample_stock(month.entities, market, documents)}
     return {"period": list(PERIOD), "currency": month.currency, "prices_include_vat": month.included,
             "tax": {"code": "VAT" if rate else "ZERO", "rate": _value(rate) if rate else "0"},
-            "customers": month.customers, "suppliers": month.suppliers, "items": month.items, "documents": documents}
+            "customers": month.customers, "suppliers": month.suppliers, "items": month.items, "documents": documents,
+            **{part: made for part, made in more.items() if made}}   # a part the plan does not have is absent

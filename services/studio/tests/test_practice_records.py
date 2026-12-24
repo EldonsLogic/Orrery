@@ -16,7 +16,7 @@ from services.studio.server import ENGINE_NAME
 COUNTRIES = [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")]
 VAT = {"not registered": {}, "registered": {"vat_registered": True}, "prices include VAT": {"vat_registered": True, "inside": True}}
 PARTS_OFF = {"q_quotes": "sales_quote", "q_price_lists": "price_list", "q_stock_transfers": "stock_transfer"}
-FULL = {"sales_order", "sales_invoice", "purchase_order", "purchase_invoice", "payment", *MASTERS}   # what the month has records of
+FULL = {"sales_order", "delivery_note", "sales_invoice", "purchase_order", "purchase_invoice", "payment", *MASTERS}   # what the month has records of
 
 
 def company_records(bp, month, released=()):

@@ -11,6 +11,7 @@ from decimal import Decimal
 from ...datasets.loader import load_market
 from .build import NOTICES, STAND_IN, PracticeError, check_plan, checked_output, make_tools
 from .month import INVOICES, ORDERS, check_month, minor_to_str, run_month, to_minor
+from .stock import count_stock
 
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
 VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
@@ -65,11 +66,13 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
     owner = next((r["labels"] for r in plan["roles"] if r.get("function") == "owner"), SAMPLE)
     market = load_market(plan["company"]["country"])
     cities = {r["code"]: {"en": r["city_en"], "ar": r["city_ar"]} for r in market["customers"] + market["suppliers"]}
+    stock = count_stock(month, sample, set(waits), tools)
     entities = {e["id"]: _entity(e) for e in plan["entities"]}
     rows = {i: [] for i, e in entities.items() if e["kind"] != "child"}
     flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
              for w in plan["workflows"]}
     opened = {"at": sample.period[0], "by": SAMPLE, "event": "created"}
+    arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery" and "order" in m} if stock else {}
 
     def minor(units: int) -> dict:
         return {"value": minor_to_str(units, sample.currency), "currency": sample.currency}
@@ -81,24 +84,33 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
         """The values whose field the plan has."""
         return {"id": ident, **{f["id"]: values[f["id"]] for f in entities[kind]["fields"] if values.get(f["id"]) is not None}}
 
+    def steps(kind: str) -> tuple:
+        flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
+        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
+        return flow, waiting, after
+
+    def lines_of(kind: str):
+        return next((r for r in entities[kind]["relations"] if r["kind"] == "child_table"), None)
+
     for kind, source in MASTERS.items():
         for r in month[source] if kind in rows else []:
             amounts = {f["id"]: money(r[f["id"]]) for f in entities[kind]["fields"] if f["type"] == "money" and f["id"] in r}
             both = cities.get(r["id"], {})
             city = both if r.get("city") in both.values() else r.get("city")
-            rows[kind].append({**fitting(kind, r["id"], {**r, **amounts, f"{kind}_name": r["name"], "city": city}), "history": [opened]})
+            pieces = str(stock.totals[r["id"]]) if stock and kind == "item" else None
+            rows[kind].append({**fitting(kind, r["id"], {**r, **amounts, f"{kind}_name": r["name"], "city": city, "total_stock": pieces}),
+                               "history": [opened]})
 
     for kind in (*ORDERS, *INVOICES, "payment"):
         if kind not in rows:
             continue
-        flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
-        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
-        table = next((r for r in entities[kind]["relations"] if r["kind"] == "child_table"), None)
+        _, waiting, after = steps(kind)
+        table = lines_of(kind)
         price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
         for d in month["documents"].get(kind, []):
             doc, day = sample.docs[d["id"]], d["date"]
             party = "supplier" if doc["kind"] in ("purchase_order", "purchase_invoice", "payment_out") else "customer"
-            values = {**d, party: d["party"], "order_date": day, "invoice_date": day, "posting_date": day}
+            values = {**d, party: d["party"], "order_date": day, "invoice_date": day, "posting_date": day, "delivery_date": arrives.get(d["id"])}
             if kind == "payment":
                 values.update({"amount": minor(doc["total"]), sample.docs[doc["against"]]["kind"]: doc["against"]})
             else:
@@ -122,6 +134,18 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
             if d["id"] in waits:
                 row["waiting"] = waits[d["id"]]
             rows[kind].append(row)
+
+    def unasked(kind: str, ident: str, day: str, values: dict, lines: list, done: bool) -> None:
+        """A record no one is asked about: it is recorded, or still a draft."""
+        (flow, _, after), table = steps(kind), lines_of(kind)
+        rows[kind].append({**fitting(kind, ident, values), **({table["id"]: lines} if table else {}),
+                           "state": after if done else next(s["id"] for s in flow["states"] if s["kind"] == "initial"),
+                           "history": [{"at": day, "by": SAMPLE, "event": "created"}]})
+
+    for move, counts in stock.moves if stock else []:
+        if move["kind"] == "delivery" and "delivery_note" in rows:   # a draft while its order waits
+            unasked("delivery_note", move["id"], move["date"], {**move, "sales_order": move.get("order"), "delivery_date": move["date"],
+                                                                "customer": sample.docs[move["invoice"]]["party"]}, move["lines"], counts)
 
     return checked_output({**STAND_IN, "notices": {"company": NOTICES["company"]}, "planDigest": digest, "period": list(sample.period),
                            "currency": sample.currency, "entities": list(entities.values()), "workflows": list(flows.values()),

@@ -31,7 +31,7 @@ function MaybeLink({ entity, linkable, children }: { entity: string; linkable: R
 }
 
 /** One department's home: key figures, queues that need attention, quick starts and recent records. */
-export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: ReadonlyArray<string> }) {
+export function HomeView({ home, linkable, beside }: { home: DepartmentHome; linkable: ReadonlyArray<string>; /** WEB-062: said under a figure. */ beside?: (f: HomeFigure) => ReactNode }) {
   const t = useTranslations('departments');
   const locale = useLocale();
   const name = t(`names.${home.id}`);
@@ -55,6 +55,7 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
                     {figureText(f.value, locale, 'latn')}
                   </bdi>
                 </p>
+                {beside?.(f)}
                 <p className={styles.muted}>{basis(f)}</p>
               </Card>
             </li>
@@ -119,8 +120,8 @@ type State = { kind: 'loading' } | { kind: 'ready'; home: DepartmentHome } | { k
  * Department home screens (WEB-025). Port-based: the caller's visible departments and one home come from the port;
  * figures are shown as given (money is a string) and only formatted. Links go to the WEB-023 record list screens.
  */
-export function DepartmentsView(props: { port: DepartmentsPort; department?: DepartmentId; linkable?: ReadonlyArray<string>; notice?: ReactNode }) {
-  const { port, department, linkable = [], notice } = props;
+export function DepartmentsView(props: { port: DepartmentsPort; department?: DepartmentId; linkable?: ReadonlyArray<string>; notice?: ReactNode; after?: (home: DepartmentHome) => ReactNode; beside?: (home: DepartmentHome, f: HomeFigure) => ReactNode }) {
+  const { port, department, linkable = [], notice, after, beside } = props;
   const t = useTranslations('departments');
   const [ids, setIds] = useState<ReadonlyArray<DepartmentId> | null>(null);
   const [selected, setSelected] = useState<DepartmentId | null>(department ?? null);
@@ -174,7 +175,13 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
         </Alert>
       );
     }
-    return <HomeView home={state.home} linkable={linkable} />;
+    const { home } = state;
+    return (
+      <>
+        <HomeView home={home} linkable={linkable} beside={beside && ((f) => beside(home, f))} />
+        {after?.(home)}
+      </>
+    );
   };
 
   return (

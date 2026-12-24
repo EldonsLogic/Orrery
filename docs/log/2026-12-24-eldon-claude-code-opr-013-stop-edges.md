@@ -14,6 +14,12 @@ Next slice of the scheduler after #933: the open points of the last two reviews 
 - `services/operate/tests/runtime/test_schedule_edges.py` (new) and the older scheduler tests: new required ports in the helpers; a clock that reads NaN or is set back now says `clock_fault`.
 - `docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md` items 2, 4, 5, 7, 10, new 11; `docs/security/agent-least-privilege.md` sections 12, 17, 20; `services/operate/README.md`; `docs/PLAN.md` (row text).
 
+## Results
+- On the code of main 60 of the 69 new cases failed; the other 9 hold on both (the bounds of the Ctrl-C rule, the D-4 count, the slow answers of D-6).
+- 35 rules taken out one at a time on a copy: all 35 turned a test red. Two gaps in the tests were found that way and closed: a refusal at a reused memory address, and a test whose failure ended the test run with exit code 0.
+- Trial merge with #1004: no text conflict; its line in `fake_port` hides the ceiling that the scheduler names, so the ceiling tests build their own port.
+- The full suites run on GitHub.
+
 ## Decisions
 - N1: the operating-system signal tells a Ctrl-C from a raised `KeyboardInterrupt`. A host with its own handler still calls `announce_stop()`.
 - N4: no safe rule with one clock, so it stays closed and the audit says `clock_fault`. Schedules whose run had not started keep their slot for the next tick.

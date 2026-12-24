@@ -1,7 +1,6 @@
 """OPR-013 (ADR-0064 items 4, 7, 10 and 11, Proposed): what an agent leaves behind, a clock that is set back, a change
 during the last looks, Ctrl-C, the data-class ceiling, and the founders' answers D-4 and D-6."""
-import json
-import math
+import copy
 import signal
 import threading
 import time
@@ -12,8 +11,9 @@ from agentdefs.definition import load_definition
 from runtime import kill_switch as K
 from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
+from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler, gateway_agent_id
-from test_schedule import CLASSES, DAY, OWNER, call, digest_agent, refused
+from test_schedule import CLASSES, OWNER, REG, call, digest_agent, refused
 from test_schedule_kill import RICH, Alike, at_day, make, of, regrant, runs
 
 NOTE = ("customer_note.create", {"text": "x"})
@@ -32,11 +32,13 @@ def ends(rec):
 
 
 def tick_on(s, clock, day, agent):
-    """One tick; a stop signal that gets out of it fails the test and does not end the test run."""
+    """One tick; a stop signal that gets out of it fails the test and does not end the test run. It fails outside the
+    `except`: pytest must not meet the agent's exception while it writes the report."""
     try:
         return at_day(s, clock, day, agent)
     except S.HARD_STOP:
-        pytest.fail("one agent ended the tick of all")
+        pass
+    return pytest.fail("one agent ended the tick of all")
 
 
 # -- nothing of the agent is asked again once its run is over ----------------------------------------------------------
@@ -80,6 +82,16 @@ def test_an_exception_that_claims_to_be_a_refusal_is_the_agents_own_failure():
     for day in range(S.MAX_FAILURES):
         assert ends(at_day(s, clock, day, lambda ctx: (_ for _ in ()).throw(claim()))[0]) == ("run_failed", "", ())
     assert not s.get(OWNER, sch.id).active
+
+
+def test_a_refusal_made_where_an_old_one_was_is_not_taken_for_it():
+    meter = S._Meter(None, None, "run_1", S._TickTime(lambda: 0, 0), 0, None)
+    for _ in range(10_000):
+        meter.refuse("run_timeout")                                   # dropped at once: its place in memory is free again
+        own = ScheduleRefused("run_timeout")
+        if id(own) in meter._told:
+            break
+    assert id(own) in meter._told and meter.told(own) == ("run_failed", "")
 
 
 class Later(dict):
@@ -362,9 +374,21 @@ def test_a_tick_outside_the_main_thread_leaves_ctrl_c_alone(ctrl_c):
 
 
 # -- the data-class ceiling (ADR-0064 item 11, ALP-010, ALP-016) -------------------------------------------------------
+def ports_as_given(s):
+    """Model ports bound to the principal exactly as the scheduler hands it over (`fake_port` may add to it)."""
+    ports = []
+
+    def factory(principal, budgets):
+        b = {"tenant": 1_000_000, **budgets}
+        ports.append(FakeModelCallPort(principal=principal, registry=copy.deepcopy(REG), budgets=b, layers=tuple(b)))
+        return ports[-1]
+    s._factory = factory
+    return ports
+
+
 def test_a_run_names_the_ceiling_of_the_agents_own_definition():
-    s, clock, _, ports, _ = make()
-    asked = []
+    s, clock, _, _, _ = make()
+    asked, ports = [], ports_as_given(s)
     s._agent_classes = lambda t, role: (asked.append((t, role)), load_definition()["data_classes"])[1]
     s.create(OWNER, **RICH)
     seen = []
@@ -374,7 +398,8 @@ def test_a_run_names_the_ceiling_of_the_agents_own_definition():
 
 
 def test_the_gateway_refuses_what_is_above_the_ceiling():
-    s, clock, _, ports, _ = make()
+    s, clock, _, _, _ = make()
+    ports = ports_as_given(s)
     s._agent_classes = lambda t, role: ["C1"]
     s.create(OWNER, **RICH)
 

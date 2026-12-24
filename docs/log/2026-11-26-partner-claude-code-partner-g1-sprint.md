@@ -1803,3 +1803,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #971 (PLT-011 slice B, stop of a customer's AI calls while a cost is not written down): fix-check and RULES 42 PASS at f8b88f19 by Sonnet 5.5, three Low; the two contract sentences in the PR text made exact; Eldon asked 14:23Z.
 - #975 and #976 (CMP-046 slice 3): fix round 1 pushed at 1de8a76b and 7a90cc79; fix-check and RULES 42 PASS by Sonnet 5.5, posted 14:21Z; one new Medium (a missing test) and two Low go into slice 3c. Eldon asked for #975 at 14:23Z; #976 when its checks are green.
 - CMP-046 slice 3c (the accountant names the VAT account; the partner's answer "R. A"): builder started 14:22Z, Opus 5.5, on the head of #976.
+- #976: all checks green, Eldon asked 14:37Z; its PR text corrected (the invoice print test is fixed).
+- BPL-033 slice 5a = #979 (taking back our own update of an existing report through the revert endpoint; Eldon's ask on #953): 19 of 19 on the real engine, 0 skipped; round 1 and RULES 42 by Sonnet 5.5 PASS, posted 14:44Z: four Medium (a deleted reader role leaves the site held; the same content deployed twice; the adapter's record after an endpoint revert, a question for Eldon; Custom Role readers) and Lows. Fix round 1 is next.
+- BPL-033 slice 5b (the owner adds a field): builder running, Opus 5.5.
+- CMP-046 slice 3c = #982 (the accountant names the VAT account; draft file, unsigned): built by Opus 5.5, round 1 is next. Two cards for the partner: U (companies whose books lack the approved account number) and V (freight or fees next to the VAT).
+- Coordinator 253 retires at its context limit about 14:51Z; 254 carries on in this log.

@@ -83,6 +83,11 @@ export function withoutOf(part: unknown): Read<ReadonlyArray<LocalText>> {
 /** How many invoices are past their due date. */
 export const overdueOf = (part: unknown): Read<number> => (part === undefined ? undefined : isCount(part) ? part : 'broken');
 
+/** What customers owe once nothing waits, as a sum: `sum` less the payments that wait is `left`. */
+export type Owed = { sum: string; less: string; left: string };
+export const isOwed = (v: unknown): v is Owed => isObject(v) && [v.sum, v.less, v.left].every((x) => isMatch(x, AMOUNT));
+export const owedOf = (part: unknown): Read<Owed> => (part === undefined ? undefined : isOwed(part) ? part : 'broken');
+
 type Exact = { amount: string; currency: string };
 export type Cash = { value: Exact; bank: Exact; cash: Exact; waiting?: { in?: Exact; out?: Exact }; madeUp?: boolean };
 

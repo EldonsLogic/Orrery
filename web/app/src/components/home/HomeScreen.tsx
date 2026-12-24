@@ -10,6 +10,7 @@ import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
 import { PracticeState } from '../../home/PracticeState';
+import { OwedSum } from '../practice/OwedSum';
 import { BrokenPart, GoTo, PracticeNotice } from '../practice/PracticeParts';
 import type { Cash } from '../../home/practiceParts';
 import { figureText, periodText } from '../../reports/format';
@@ -103,7 +104,10 @@ function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale
         ) : null}
         {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays, n: formatNumber(locale, kpi.oldestDays, ns) })}</span> : null}
       </div>
-      {kpi.overdue === 'broken' ? <BrokenPart /> : null}
+      {kpi.after && kpi.after !== 'broken' && !('count' in kpi.value) ? (
+        <OwedSum owed={kpi.after} className={styles.caption} amount={(v) => <bdi className={styles.figure}>{figureText(v, locale, ns)}</bdi>} />
+      ) : null}
+      {kpi.overdue === 'broken' || kpi.after === 'broken' ? <BrokenPart /> : null}
     </li>
   );
 }

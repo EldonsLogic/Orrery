@@ -90,6 +90,7 @@ describe('the request', () => {
     ['does not say stand-in', 200, changed((d) => void delete (d as Partial<typeof d>).standIn), 'error'],
     ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
     ['a yes that is a word', 200, { ...fixture, vatRegistered: 'yes' }, 'error'],
+    ['a sum that is no amount', 200, { ...fixture, month: { ...fixture.month, owed: { sum: '1.00', less: 'much', left: '1.00' } } }, 'error'],
     ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
   ] as const)('reads %s', async (_name, status, body, kind) => {
     answer(status, body);
@@ -186,6 +187,15 @@ describe('the practice company', () => {
     // the company sentence is said above the page by GroupNotice, so the page does not say it again
     expect(host.textContent).not.toContain(fixture.notices.company[locale]);
     expect(await axeClean()).toEqual([]);
+  });
+  it.each(['en', 'ar'] as const)('leads from the invoices to what customers owe in the end (%s)', async (locale) => {
+    const said = { en: 'customers owe 3,202.75: 9,604.68 less 6,401.93 of payments that wait', ar: 'يبقى على العملاء 3,202.75: 9,604.68 ناقص 6,401.93 من الدفعات المنتظرة' }[locale];
+    const words = () => host.querySelectorAll('section')[1]!.textContent!.replace(/[\u200e\u200f]/g, '');
+    await mount(locale);
+    expect(words()).not.toContain(said);
+    answer(200, { ...fixture, month: { ...fixture.month, owed: { sum: '9604.68', less: '6401.93', left: '3202.75' } } });
+    await mount(locale);
+    expect(words()).toContain(said);
   });
   it('lists the orders the approval rules stopped first, with who approves in order', async () => {
     await mount();

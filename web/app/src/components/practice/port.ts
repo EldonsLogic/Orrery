@@ -3,6 +3,7 @@
 // whole shape the page reads and says of itself that it is a stand-in; amounts stay text.
 import { readCompany, type Refusal, type Text } from '../../demo/company';
 import { AMOUNT, isLocal } from '../../home/practice';
+import { isOwed, type Owed } from '../../home/practiceParts';
 import { isMatch, isText } from '../../lib/liveData';
 
 export type { Text };
@@ -17,7 +18,7 @@ export type Practice = {
   vatRegistered: boolean;
   notices: { company: Text; build: Text; teamCheck: Text; month: Text };
   build: { steps: Step[]; stepCount: number; checks: { total: number; passed: number }; leftOut: Text[]; tools: { total: number; readOnly: number; needPerson: number } };
-  month: { period: [string, string]; verdict: string; verdictLabel: Text; documents: number; orders: number; rows: Row[]; warnings: Array<{ label: Text }>; notTested: Text[] };
+  month: { period: [string, string]; verdict: string; verdictLabel: Text; documents: number; orders: number; rows: Row[]; /** What customers owe in the end, while a payment waits. */ owed?: Owed; warnings: Array<{ label: Text }>; notTested: Text[] };
   held: Held[];
   /** The ids this judge approved so far. */
   approved: string[];
@@ -56,6 +57,7 @@ const practice = shape({
     documents: count,
     orders: count,
     rows: list(shape({ metric: str, label: text, expected: amount, actual: (v) => v === null || amount(v), currency, status: str, statusLabel: text })),
+    owed: (v) => v === undefined || isOwed(v),
     warnings: list(shape({ label: text })),
     notTested: list(text),
   }),

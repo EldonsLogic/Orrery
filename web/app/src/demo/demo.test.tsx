@@ -16,6 +16,7 @@ import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
 import { fixtureBlueprint } from '../blueprint/fixture';
 import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
+import practiceFixture from '../components/practice/fixture.json';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { SideNav } from '../components/shell/SideNav';
 import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS, WAIT_MS, type DemoConversation } from './api';
@@ -510,6 +511,29 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const found = [...host.querySelectorAll('a')].filter((a) => /^\/(approval|practice)/.test(a.getAttribute('href')!));
     expect(found.map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual(on ? [[d.chat.next[on], on]] : []);
     if (on) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('says on the plan page whose the bar is, and what the practice company says of itself', async () => {
+    const bar = messages[locale].blueprint.bar;
+    const open = async (approved: boolean, practice: unknown) => {
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/v1/demo/practice') ? practice : String(url).endsWith('/next') ? { next: [] } : { status: 'draft', blueprint: fixtureBlueprint, ...(approved ? { buildState: 'owner_approved' } : {}) }))));
+      await mount(<LiveBlueprint services={{ url: '', token: '', online: true }} roles={['owner']} locale={locale} />, locale);
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      return host.textContent!;
+    };
+    const company = { ...practiceFixture, vatRegistered: true, approved: [], held: [] };
+    let out = await open(false, company);
+    expect(out).toContain(bar.real);
+    expect(out).toContain(bar.practiceLater);
+    out = await open(true, company);
+    expect(out).toContain(bar.real);
+    expect(out).toContain(bar.practice);
+    expect(host.querySelector('a[href^="/practice"]')!.textContent).toBe(bar.open);
+    // It says built and tested only when the practice company's own answer does.
+    for (const [part, broken] of [['build', { ...company, build: { ...company.build, checks: { total: 110, passed: 109 } } }], ['month', { ...company, month: { ...company.month, verdict: 'fail' } }], ['answer', null]] as const) {
+      expect(await open(true, broken), part).not.toContain(bar.practice);
+      expect(host.textContent, part).toContain(bar.real);
+    }
   });
 
   it('says in one short line what this is; the facts and the help open under it, and Start again stays in view', async () => {

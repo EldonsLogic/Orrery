@@ -328,6 +328,15 @@ def _warnings(view: dict, words) -> list:
     return out
 
 
+def owed_after(sample, waiting) -> dict:
+    """What customers will owe once nothing waits, as a sum a reader can follow: what is owed now and what waits, less the payments
+    that wait. Empty while no payment waits: then the two figures already agree."""
+    paid = {i: d["total"] for i, d in sample.docs.items() if d["kind"] == "payment_in"}
+    less = sum(total for i, total in paid.items() if i in waiting)
+    left = sum(d["total"] for d in sample.docs.values() if d["kind"] == "sales_invoice") - sum(paid.values())
+    return {k: minor_to_str(n, sample.currency) for k, n in (("sum", left + less), ("less", less), ("left", left))} if less else {}
+
+
 def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     """(month for the page, held postings, released ids in the order given)."""
     caller = {"user_id": "u_practice", "role_ids": sorted(r["id"] for r in plan["roles"])}
@@ -379,4 +388,6 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     month = {**STAND_IN, "period": list(sample.period), "verdict": view["verdict"], "verdictLabel": said,
              "documents": report["summary"]["records"], "orders": sample.orders, "rows": _figures(view, words),
              "warnings": warnings, "notTested": ([dict(NOT_POSTED)] if sample.orders else []) + [dict(BY_AGE)]}
+    if after := owed_after(sample, {h["id"] for h in held}):
+        month["owed"] = after
     return month, held, list(approved)

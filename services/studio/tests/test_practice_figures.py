@@ -211,6 +211,28 @@ def test_what_waits_stands_beside_vat_and_the_amounts_owed(country, currency, va
         assert Decimal(kpi.get("waiting", {"amount": 0})["amount"]) == owed["receivables"] and ("waiting" in kpi) is bool(owed["receivables"])
 
 
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_home_and_the_practice_page_say_by_one_sum_what_customers_owe_in_the_end(country, currency, vat):
+    plan, month = made(country, currency, vat)
+    held = [h["id"] for h in practise(plan, month)["held"]]
+    payments = {p["id"]: Decimal(p["amount"]) for p in month["documents"]["payment"] if p["against"] in totals(month, "sales_invoice")}
+    invoices = sum(n + v for n, v in totals(month, "sales_invoice").values())
+    seen = set()
+    for released in ([], [i for i in held if i not in payments], [i for i in held if i != "PAY-0001"], held):
+        month_page, home = release(plan, month, released)["month"], figures(plan, month, released)["home"]
+        kpi = next(k for k in home["kpis"] if k["id"] == "receivables")
+        waits = sum(a for i, a in payments.items() if i not in released)
+        assert kpi.get("after") == month_page.get("owed") and ("after" in kpi) is bool(waits)   # nothing to explain once no payment waits
+        if waits:
+            said = {k: Decimal(v) for k, v in kpi["after"].items()}
+            shown = Decimal(kpi["value"]["amount"]) + Decimal(kpi.get("waiting", {"amount": "0"})["amount"])
+            assert said == {"sum": shown, "less": waits, "left": invoices - sum(payments.values())} and shown - waits == said["left"]
+            assert said["left"] == next(Decimal(r["expected"]) for r in month_page["rows"] if r["metric"] == "receivables")
+            assert Decimal(home["cash"]["waiting"]["in"]["amount"]) == waits if "cash" in home else True
+        seen.add(bool(waits))
+    assert seen == {True, False} and "PAY-0001" in payments
+
+
 def test_vat_in_the_price_is_taken_out_of_sales():
     plan, month = made("ae", "AED", True, (("q_prices_include_vat", True),))
     assert month["prices_include_vat"] is True

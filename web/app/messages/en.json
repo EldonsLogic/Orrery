@@ -963,6 +963,12 @@
       "error": "Your draft could not be loaded. Check that the demo host is running, then reload this page.",
       "toChat": "Open the chat"
     },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: built and tested as soon as you approve this plan",
+      "open": "Open it"
+    },
     "title": "Business blueprint",
     "revision": "Version {n}",
     "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
@@ -3507,6 +3513,7 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
+    "owedAfter": "Once you approve everything, customers owe <left></left>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
       "approved": "Approved",

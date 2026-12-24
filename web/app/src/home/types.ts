@@ -1,6 +1,6 @@
 // Owner home view-model (WEB-029). Numbers come from code (the metrics layer later), words from i18n.
 import type { Locale } from '../i18n';
-import type { Cash, Read } from './practiceParts';
+import type { Cash, Owed, Read } from './practiceParts';
 
 export type LocalText = Readonly<Record<Locale, string>>;
 /** `amount` as text is an exact decimal and is shown as given; a number is shown with its currency's decimals. */
@@ -16,6 +16,8 @@ export type Kpi = {
   change?: number;
   /** Items that need attention, shown with the warning icon and a word. */
   overdue?: Read<number>;
+  /** WEB-062: how this figure and the payments that wait come together in the end. */
+  after?: Read<Owed>;
   /** Days the oldest item has waited. */
   oldestDays?: number;
   /** Month-end values for the last six months, oldest first; drawn as a sparkline only where a trend earns its place. */

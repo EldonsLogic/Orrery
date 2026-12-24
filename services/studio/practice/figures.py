@@ -15,7 +15,7 @@ from functools import cached_property
 from . import approved_plan, closed
 from .bank import WORDS, count_money, money_table
 from .build import STAND_IN, checked_output, make_tools
-from .month import ORDERS, _need, check_month, run_month
+from .month import ORDERS, _need, check_month, owed_after, run_month
 from .splits import LIST, branch_names, late_count, split_tables
 from .stock import count_stock, low_table, stock_table
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
@@ -291,6 +291,8 @@ def _home(books: _Books) -> dict:
             kpis[1]["waiting"] = money(sum(d["total"] for _, d in waiting))
         if late := late_count(books, "finance.receivables_aging"):   # absent when nothing is late
             kpis[1]["overdue"] = late
+        if after := owed_after(books.source[2], books.source[3]):
+            kpis[1]["after"] = after
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
     cash = {}
     if books.money:   # beside the kpis: the page takes three of them and no more

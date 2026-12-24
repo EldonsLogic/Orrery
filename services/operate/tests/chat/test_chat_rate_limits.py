@@ -1,4 +1,6 @@
 """SEC-009 (chat side): chat turns and new sessions are rate limited per tenant and user at the chat entry point."""
+import threading
+
 from chat_helpers import ALICE, BOB, OTHER, Audit, Factory, collect, last
 from agui.ports import Principal
 from chat import ChatFailure, ChatService, MemoryChatStore, Session, loop_runtime_factory, render_error
@@ -74,13 +76,15 @@ def test_a_second_message_while_the_limiter_is_asked_is_refused_not_run_twice():
         def admit(self, kind, *a):
             if kind == "turn" and not inner:
                 inner.append(None)
-                inner[0] = last(send(svc, ALICE, 2, sid))["code"]
+                t = threading.Thread(target=lambda: inner.append(last(send(svc, ALICE, 2, sid))["code"]), daemon=True)
+                t.start()
+                t.join(5)
             super().admit(kind, *a)
     inner = []
     svc, f, _, _ = make_limited(limiter=Slow(TickClock(step=0), RULES))
     sid = svc.open_session(ALICE).session_id
     assert last(send(svc, ALICE, 1, sid))["type"] == "RUN_FINISHED"
-    assert inner == ["chat_run_in_progress"] and len(f.setups) == 1
+    assert inner == [None, "chat_run_in_progress"] and len(f.setups) == 1
 
 
 def test_a_shared_count_refuses_with_the_same_text():

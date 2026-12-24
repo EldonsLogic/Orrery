@@ -142,30 +142,27 @@ class ChatService:
             raise ChatFailure("chat_message_too_long")
         session = self.open_session(p, session_id)
         lang = language.detect(text, session.locale)
-        thash, run_id, refused = _sha(text), self.ids.new_id("run"), None
+        thash, run_id = _sha(text), self.ids.new_id("run")
         with self._lock:  # dedup and the one-run rule are decided together
             rec = self.store.get_message(session, message_id)
             if rec is not None and rec.text_hash != thash:
                 raise ChatFailure("chat_message_id_conflict")
             replay = rec if rec is not None and rec.status == "done" else None
-            if replay is None:
-                if not self.store.begin_run(session, run_id, self.clock(), self.limits.run_ttl_s):
-                    raise ChatFailure("chat_run_in_progress")  # second message is rejected, not queued
-                try:  # only an accepted turn counts; a replay is free (SEC-009)
-                    self._admit(p, "turn")
-                except Exception as exc:
-                    self.store.end_run(session, run_id)  # same lock: undo the accepted run before refusing
-                    refused = exc
-                else:
-                    self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
-                    token = CancelToken()
-                    self._active[(session.tenant_id, session.session_id)] = (run_id, token)
-        if refused is not None:  # audited after the lock is released, so a flood cannot serialise other sends
-            self._audit_refusal(p, refused)
-            raise refused
+            if replay is None and not self.store.begin_run(session, run_id, self.clock(), self.limits.run_ttl_s):
+                raise ChatFailure("chat_run_in_progress")  # second message is rejected, not queued
         if replay is not None:
             yield from self._replay(session, replay, lang.locale)
             return
+        try:  # only an accepted turn counts; a replay is free (SEC-009)
+            self._admit(p, "turn")  # may wait for the shared count: the run is claimed, the lock is free
+        except Exception as exc:
+            self.store.end_run(session, run_id)
+            self._audit_refusal(p, exc)
+            raise
+        token = CancelToken()
+        with self._lock:
+            self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
+            self._active[(session.tenant_id, session.session_id)] = (run_id, token)
         final = {"status": "cancelled"}
         try:
             yield from self._run(p, session, message_id, text, thash, lang, run_id, token, final)

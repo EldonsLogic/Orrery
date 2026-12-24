@@ -1,4 +1,5 @@
 """SEC-009, Q-562: one count for all servers, and each server alone with its share while the store does not answer."""
+import asyncio
 import math
 import multiprocessing
 import threading
@@ -94,8 +95,10 @@ def test_store_adds_owed_hits_at_their_age_and_never_twice():
     for _ in range(3):  # a server that saw no answer sends them again
         store.take((), "", owed, 1)
     assert store.take(w, "a", (), 1).counts[0][0] == 2  # "x" once, "old" had already left the window
-    clock.t += 10
-    assert store.take(w, "b", owed[:1], 1).recorded  # "x" keeps its first time
+    clock.t += 5
+    store.take((), "", owed[:1], 1)  # sent once more: "x" keeps its first time
+    clock.t += 5
+    assert store.take(w, "b", (), 1).recorded
 
 
 # ---- one count for all servers -----------------------------------------------------------------------------------
@@ -245,12 +248,16 @@ def test_a_wrong_setup_refuses(bad):
     assert reason(SharedRateLimiter(Clock(), **kw)).reason == "policy_missing"
 
 
+def cancelled(*_):
+    raise asyncio.CancelledError
+
+
 def _reply(recorded=True, memory_s=86400.0, counts=((1, 0.0),)):
     return lambda *_: StoreReply(recorded, memory_s, counts)
 
 
 @pytest.mark.parametrize("lie", [
-    lambda *_: None, lambda *_: "OK", lambda *_: 1, lambda *_: (True, 86400.0, ((1, 0.0),)),
+    cancelled, lambda *_: None, lambda *_: "OK", lambda *_: 1, lambda *_: (True, 86400.0, ((1, 0.0),)),
     _reply(recorded=1), _reply(recorded="yes"), _reply(counts=()), _reply(counts=((1, 0.0), (1, 0.0))),
     _reply(counts=[(1, 0.0)]), _reply(counts=((1,),)), _reply(counts=((-1, 0.0),)), _reply(counts=(("1", 0.0),)),
     _reply(counts=((True, 0.0),)), _reply(counts=((0, 0.0),)), _reply(counts=((10 ** 30, 0.0),)),
@@ -270,7 +277,7 @@ def test_a_counter_the_store_dropped_is_noticed_by_the_server_that_filled_it():
     lims, store, _ = world((RateRule("turn", "user", 60, 6),))
     assert admitted(lims[:1], 4) == 4
     store.inner._keys.clear()  # evicted, and the store says nothing about it
-    assert admitted(lims[:1], 9) == 0  # 4 of its own are over the share of 3
+    assert admitted(lims[:1], 20) == 2  # not believed until its count can be true again: 6 in all
 
 
 # ---- the time limit ----------------------------------------------------------------------------------------------
@@ -292,6 +299,25 @@ def test_no_call_waits_longer_than_the_time_limit():
         assert threading.active_count() - before <= 9  # hung calls keep eight workers (and one sync timer) at most
     finally:
         free.set()
+
+
+def test_a_flood_during_an_outage_takes_only_its_own_share():
+    """Refused calls that still wait for the store must not take the places of another user of the same tenant."""
+    rules = (RateRule("turn", "user", 60, 4), RateRule("turn", "tenant", 60, 12))
+    (lim, _), store, _ = world(rules, wait_s=0.3)
+    free, got = threading.Event(), []
+    store.mode = lambda *_: free.wait(30)
+
+    def call(user):
+        if admitted([lim], 1, "turn", "t_a", user):
+            got.append(user)
+    try:
+        ts = [threading.Thread(target=call, args=(u,)) for u in ["u_1"] * 20 + ["u_2"]]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    finally:
+        free.set()
+    assert sorted(got) == ["u_1", "u_1", "u_2"]
 
 
 def test_an_answer_that_comes_too_late_is_counted_once():
@@ -371,6 +397,21 @@ def test_a_store_that_restarts_empty_gives_nobody_a_second_full_allowance():
     assert [admitted([lim], 9) for lim in lims] == [0, 2, 2]  # shares until it has seen a whole window
     clock.t += 60
     assert admitted(lims, 30) == 6
+
+
+def test_a_server_that_alone_loses_the_store_adds_at_most_its_share():
+    clock = Clock()
+    inner = MemoryCounterStore(clock, DAY)
+    near, far = Switch(inner), Switch(inner)
+    rules = (RateRule("turn", "user", 60, 6),)
+    one, two = (SharedRateLimiter(clock, s, 2, SECRET, rules, sync_every_s=FAR) for s in (near, far))
+    far.mode = down
+    assert (admitted([one], 9), admitted([two], 9)) == (6, 3)
+    far.mode = None
+    assert two.sync() is True
+    clock.t += 1
+    e = reason(one)  # nine hits in the store: a place is free when four of them have left
+    assert (e.reason, e.retry_after_s) == ("user_limit", 59)
 
 
 def test_a_restarted_server_finds_its_counts_in_the_store():

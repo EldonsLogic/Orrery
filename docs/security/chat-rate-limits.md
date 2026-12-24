@@ -4,7 +4,7 @@ Status: draft
 Owner: eldon
 Approved by: pending (partner review with a different model)
 
-Plan ID: SEC-009. Threats: T9 (cost abuse) and T16 (denial of service) in [threat-model.md](threat-model.md). Code: `services/operate/runtime/ratelimit.py`, wired in `services/operate/chat/service.py` and `chat/runner.py`. Budget source: the model-call contract [model-call.md](../../contracts/model-call.md) section 6 (PLT-026). The gateway side of SEC-009 (edge rate limits, WAF, per-tenant HTTP quotas) is not here; see section 7.
+Plan ID: SEC-009. Threats: T9 (cost abuse) and T16 (denial of service) in [threat-model.md](threat-model.md). Code: `services/operate/runtime/ratelimit.py` (one server) and `runtime/sharedlimit.py` (one count for all servers, section 7), wired in `services/operate/chat/service.py` and `chat/runner.py`. Budget source: the model-call contract [model-call.md](../../contracts/model-call.md) section 6 (PLT-026). The gateway side of SEC-009 (edge rate limits, WAF, per-tenant HTTP quotas) is not here; see section 8.
 
 ## 1. Rules
 1. Keys are (tenant, user) and (tenant) from the verified principal (`Principal.tenant_id`, `Principal.subject`; for tools the `ToolRequest` the loop builds from the verified `Caller`). No session id, login token, message id, tool argument or model output selects a key, so a new session or a second login does not reset a user's quota.
@@ -18,14 +18,14 @@ Plan ID: SEC-009. Threats: T9 (cost abuse) and T16 (denial of service) in [threa
 ## 2. Where the checks sit
 | Check | Where | Counts | Refusal seen by |
 |---|---|---|---|
-| Chat turn | `ChatService._send`, after message validation and after the one-run check accepted the run (a refusal releases the run in the same lock) | Each accepted new message. A send refused as `chat_run_in_progress` costs nothing | Client: `RUN_ERROR` `chat_rate_limited` with the wait in minutes (`errors.chat_rate_limited`, en and ar), or `chat_limit_unavailable` for a fault (`errors.chat_limit_unavailable`, not retryable) |
+| Chat turn | `ChatService._send`, after message validation and after the one-run check accepted the run. The limiter is asked outside the chat lock, so a slow store holds up one session only; until it answers, another message in that session gets `chat_run_in_progress`, and a refusal releases the run | Each accepted new message. A send refused as `chat_run_in_progress` costs nothing | Client: `RUN_ERROR` `chat_rate_limited` with the wait in minutes (`errors.chat_rate_limited`, en and ar), or `chat_limit_unavailable` for a fault (`errors.chat_limit_unavailable`, not retryable) |
 | New session | `ChatService.open_session`, only when it creates a session | Each created session; resuming one is free | Caller: `ChatFailure` with the same two codes |
 | Tool call | `RateLimitedTools` around the Tool API port; `loop_runtime_factory` always wraps (its `limiter`, else defaults on its clock) | Each dispatched call, proposals included | Model: Tool API error `rate_limited` (with `retry_after_s` when retryable); the call is never sent and the run stops (`stop_reason: rate_limited`, code `budget_exceeded`) instead of spending model steps |
 | Budget | `BudgetGuard` around a model-call contract port | The port's reserve-then-commit check | Loop: `BudgetStop(reason)`, the run ends with `budget_exceeded` |
 
 The chat service and the runtime factory turn limits on by default. Pass the same `RateLimiter` to both so one instance holds every counter.
 
-Replays of a finished message id are free on purpose: they start no run, no model call and no tool call, and the client retries them after a dropped connection. They are bounded by the gateway-side request limits (section 7).
+Replays of a finished message id are free on purpose: they start no run, no model call and no tool call, and the client retries them after a dropped connection. They are bounded by the gateway-side request limits (section 8).
 
 ## 3. Proposed defaults (not facts)
 `DEFAULT_RULES` in `ratelimit.py`. These are proposed starting values chosen to sit well above one person typing and well below scripted flooding; they are not measured on real traffic. Eldon accepted them as the starting values on 2026-11-22 (Q-561): the same on every plan, changed per tenant only by the platform team, and revisited with pilot metering (PLT-025).
@@ -51,8 +51,30 @@ Pre-run refusals render in the service's default locale, as other pre-run chat e
 1. A tool `rate_limited`, including a limiter fault, ends the run as `budget_exceeded` with `budget_kind: rate_limited`, so the user reads the budget text for a rate limit.
 2. A host that passes custom rules without a `session` rule gets `chat_limit_unavailable` on every new session (fail closed).
 3. If `end_run` raises while releasing a refused turn, the user gets `internal_error` and the session stays blocked until the run TTL.
+4. The time limit of section 7 is per question to the store, not per request: a chat turn and each tool call ask once, a report call asks twice.
 
-## 7. Not covered here
-1. State is per process. A host with more than one instance needs a shared counter store; until then the effective limit is per instance. Decided (Q-562, both founders, 2026-11-23): counters go in the platform's shared cache, and if that cache is down each server counts on its own with every limit divided by the number of servers during the outage, so the effective limit does not multiply and chat keeps working instead of refusing everyone. Not built yet: it needs the shared cache. The fail-closed `store_error` here covers the in-process store only.
+## 7. One count for all servers (Q-562)
+Decided by both founders on 2026-11-23: counters go in the platform's shared cache, and if that cache is down each server counts on its own with every limit divided by the number of servers during the outage, so the effective limit does not multiply and chat keeps working. `SharedRateLimiter` in `runtime/sharedlimit.py` does this behind the same `admit`, so callers, refusal codes and texts stay as they are. No cache product is chosen, and no host builds this limiter yet: until one does, `RateLimiter` counts per process.
+
+1. **The store** is a port, `CounterStore.take`: one atomic step on the store's own clock that adds what is owed, drops expired hits and counts the new hit in every window or in none. Each hit has a random id and counts once, however often it is sent. `tests/runtime/counter_store_fake.py` shows the behaviour, and a real adapter must pass the contract tests in `tests/runtime/test_sharedlimit.py`.
+2. **Keys** are `<tenant digest>.<counter digest>`, HMAC-SHA256 under a server secret, cut to 128 bits. The store sees no tenant id, user id, kind or text. A call names only keys of its own tenant.
+3. **Time limit.** A call waits at most `STORE_WAIT_S` (0.25 s, proposed, not measured) for the store and holds no lock meanwhile. At most eight store calls are in flight per server, so a store that hangs cannot use up threads.
+4. **Share.** Without a usable answer, a server admits at most `limit // servers` hits per window, counting everything it admitted itself in that window, before the outage too. The check and the record are one step under the server's lock, and a refused call takes no place. A limit below the server count leaves no share: `store_error`, not retryable.
+5. **Server count.** `servers` is the most servers that can run at once, deploys included. Too high is safe. Too low is not, and no server can notice it alone. A missing or invalid count, secret or wait refuses every call with `policy_missing`, so it shows on the first call and not in the first outage.
+6. **An answer that cannot be true is no answer:** wrong types, negative, huge or past values, a verdict its own counts contradict, or fewer hits than this server put there itself (a counter dropped to save memory).
+7. **After an outage** each server hands over the hits it admitted alone, at their real age: those of the calling user and tenant with their next call, all others within about a second (`SYNC_EVERY_S`) without any call. A store that restarted empty says how long it has remembered; until that covers a window, servers keep to their share for that window as well.
+8. **Clocks.** Server clocks are never compared with each other or with the store's. The rules of section 1.4 hold for the server's own hits.
+9. An unusable store is logged as an error (`rate limit store not usable`, reason and server count, no ids, no raw error) at most once a minute per server.
+
+What it does not promise:
+- In a window that spans the moment an outage starts, or a store restarts empty, a user or tenant who moves to servers that have not seen them can get those servers' shares on top of what they had: less than two limits in all.
+- If only some servers lose the store, their shares come on top of the shared count until they hand over.
+- A server that restarts during an outage forgets what it admitted and starts with a new share.
+- A call this server refuses alone can still be counted in the store: its answer was lost, not believed, or was the first one after a restart. The error is on the strict side and ends with the window.
+
+Needed when the host exists: a cache in the approved region that runs one step over several keys atomically, never evicts a live counter (a full one refuses writes), has its own clock, sits on a private authenticated connection and answers well within the time limit; an adapter with its own network time limit that passes the contract tests; the largest number of servers from the deploy settings; one key secret of at least 32 bytes on all servers; an alert on the log line; and a load measurement of the time limit.
+
+## 8. Not covered here
+1. The connection to a real cache (section 7, last paragraph).
 2. Gateway side (partner lane, `services/gateway/`): edge and per-IP limits, WAF and CDN, per-tenant HTTP quotas covering the free paths here (replays, validation failures, history reads), OTP limits (T12), and the budget layers and reservation of the real model-call implementation (PLT-009, PLT-021).
 3. Per-tool limits and external-send limits (prompt-injection-defence section 5.5) stay with SEC-020 and OPR-004.

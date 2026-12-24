@@ -1,0 +1,29 @@
+# Session log: opr-004-metric-definitions
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: OPR-004
+
+## Summary
+`ReportBuilder` reads metric definitions only through `MetricService.definition()`, with the rights of the person who drafts or runs (the part of OPR-004 that was OPR-031). `_defs()` and its read of the private registry are removed.
+
+## Files touched
+- `services/operate/reports/builder.py`: `_definition()` replaces `_defs()`; a definition that raises or is malformed refuses `RPT-007`; `draft()` refuses `RPT-007` when the catalog cannot be read for any reason.
+- `services/operate/reports/README.md`: says where definitions come from; the follow-up is removed.
+- `services/operate/tests/reports/test_report_definitions.py`: new tests.
+
+## Results
+- Metric ids could not be probed before this change (both cases were `RPT-004`, `RPT-003` is raised nowhere) and cannot be now. The new tests also compare the refusal text and the calls made.
+- `run()` and `draft()` keep the check against the caller's `catalog()` before `definition()`: a failure in `definition()` is `RPT-007`, which for an unreadable id would tell the caller that it exists.
+- Neither the builder nor `MetricService` records whether a refused id was unknown or unreadable (`MET-001` for both), so no audit row holds the difference. Recording it would need a change in `services/operate/metrics/`.
+- No other code outside `services/operate/metrics/` reads the private registry (`git grep '_reg\b'`).
+- Against the old builder 32 of the 49 new tests fail: 27 on behaviour, 5 only because the test service has no registry to read. The tests on unknown and unreadable ids are pins, not a fix. 19 guard breaks, one at a time, each turned a test red.
+- For an owner, 500 drafts and runs (valid and refused) give the same output with the old and the new builder.
+- `services/operate/tests` 3961 passed, 1 skipped; `services/operate/memory/tests` 174 passed; `services/studio/tests/test_apphost_reports.py` 8 passed.
+
+## Decisions
+- None.
+
+## Next step
+OPR-004 stays open: the other parts of the row (data-class ceiling, redaction follow-up, the two port duties) are open.

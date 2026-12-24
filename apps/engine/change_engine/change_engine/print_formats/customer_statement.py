@@ -19,15 +19,17 @@ dated inside the period is netted into the opening by the engine (L561-575) whil
 omits it; such a statement is refused with ``statement_balance_disagrees`` (fails closed). The
 closing row is two sums, not a balance, so it carries the engine's own wording.
 
-The last line is ``ledger_balance_on_to_date``: the engine's ``get_balance_on`` (erpnext
-``accounts/utils.py`` L181-307) for ``account``, ``to_date``, ``party_type`` "Customer",
-``party`` and ``company``, in account currency. It is debit minus credit in account currency
-(L292-295), so above zero the customer owes. It is never the report's closing row and never ours:
-it must equal the printed closing debit minus closing credit, else
-``statement_closing_balance_disagrees``. That catches a report that puts the opening on the wrong
-side (Eldon: a foreign-currency customer whose true opening 51.00 shows as 49.00). It prints
-unsigned beside "Amount you owe" above zero and "Credit in your favour" below zero, and as 0.00
-beside "Nothing owed" at zero; the label comes only from the figure's sign.
+The last line is ``ledger_balance_on_to_date``: the sum of the ledger entries for ``account``,
+``to_date``, ``party_type`` "Customer", ``party`` and ``company``, debit minus credit in account
+currency (the entries the engine's ``get_balance_on``, erpnext ``accounts/utils.py`` L181-307,
+counts; the wiring sums them in ``document_reader._ledger_balance``), so above zero the customer
+owes. It is compared with the engine's closing row: it prints only when it equals the printed
+closing debit minus closing credit, else ``statement_closing_balance_disagrees``. That catches a
+report that puts the opening on the wrong side (Eldon: a foreign-currency customer whose true
+opening 51.00 shows as 49.00). It prints unsigned beside "Amount you owe" above zero and "Credit
+in your favour" below zero, and as 0.00 beside "Nothing owed" at zero; the label comes only from
+the figure's sign. (Corrected in ERP-025 slice 6 after Eldon's review of #939, item 4: the last
+figure is the sum of the ledger entries compared with the engine's closing row.)
 
 Duties of the caller (wiring slice; nothing here can see them, so they are written down):
 - The report gives floats and date objects, and this module refuses both. Convert each amount to
@@ -43,11 +45,10 @@ Duties of the caller (wiring slice; nothing here can see them, so they are writt
   carry them.
 - Pass the seller and customer cards of the rows' own ``company`` and ``party``; nothing here can
   see a wrong one.
-- Call ``get_balance_on`` with every argument given and never None (a None one is filled from the
-  request, L193-202), with a ledger, not group, account (a group account switches to company
-  currency, L251-262), and convert its float as above. It returns 0.0 for a date before every
-  fiscal year (L216-226), and rounds each row to the system currency precision (L291-297); either
-  can make the figure disagree, and then the statement is refused (fails closed, never corrected).
+- Give as ``ledger_balance_on_to_date`` the sum of the ledger entries the engine's
+  ``get_balance_on`` counts (never None arguments, a ledger, not group, account: a group account
+  switches it to company currency, L251-262), converted as above. Any difference from the
+  engine's closing row is refused (fails closed, never corrected).
 - Load the report with the reader's own rights; this module loads nothing.
 
 Each entry needs ``posting_date``, ``voucher_type``, ``voucher_subtype``, ``voucher_no``, the two
@@ -339,11 +340,11 @@ def _balance_row(key: str, sides: tuple[Decimal, Decimal], places: int) -> str:
 
 
 def _last_line(balance: Decimal, places: int) -> tuple[str, str]:
-    """The engine's balance on the end date: the label from its sign alone, the figure unsigned.
+    """The ledger sum on the end date: the label from its sign alone, the figure unsigned.
 
     Returns the label's key (render passes it to the page check) and the row. The label carries
     the direction, so a minus beside "Credit in your favour" would read as a double negative;
-    dropping the sign changes no digit of the engine's figure.
+    dropping the sign changes no digit of the figure.
     """
     key = _OWED if balance > 0 else _IN_FAVOUR if balance < 0 else _NOTHING
     ar, en = _pair(key)
@@ -407,9 +408,8 @@ def render_customer_statement_html(
     if (opening[0] + total[0], opening[1] + total[1]) != closing:
         raise StatementRefused("statement_balance_disagrees",
                                "the closing balance is not the opening plus the entries")
-    # The engine's get_balance_on for the end date (debit minus credit, account currency) must
-    # equal the printed closing row's difference: a second, independent engine figure. Anything
-    # else is refused, never corrected.
+    # The sum of the ledger entries for the end date (debit minus credit, account currency) must
+    # equal the engine's closing row's difference. Anything else is refused, never corrected.
     if balance != closing[0] - closing[1]:
         raise StatementRefused("statement_closing_balance_disagrees",
                                "the closing balance figure disagrees with the closing row")
@@ -423,8 +423,14 @@ def render_customer_statement_html(
              _balance_row("closing_totals", closing, places),
              last_row]
     head = _lines_head(list(_HEADINGS))
+    # Print engines repeat the <thead> on every page: later pages carry the customer's name.
+    running = _esc(str(data["customer"]["name"]).strip())
     lines = ('<table class="lines-table" data-locked-region="lines">'
-             f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
+             # Fixed layout takes widths from the first row; the name row spans all five, so the
+             # widths sit on columns (Eldon's review of #939, item 2).
+             f'<colgroup>{"<col/>" * 5}</colgroup><thead>'
+             f'<tr class="running-party"><td colspan="5">{running}</td></tr>'
+             f'<tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
     title = _pair("statement_title")
     meta = [(_pair("statement_from"), _ltr(start.isoformat())),
             (_pair("statement_to"), _ltr(end.isoformat())),

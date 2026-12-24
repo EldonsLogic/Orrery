@@ -1,0 +1,40 @@
+{
+ "cases": [
+  {
+   "id": "invoice",
+   "channel": "email",
+   "outcome": "allowed",
+   "code": null
+  },
+  {
+   "id": "reply",
+   "channel": "whatsapp",
+   "outcome": "allowed",
+   "code": null
+  },
+  {
+   "id": "neverAgreed",
+   "channel": "email",
+   "outcome": "refused",
+   "code": "EML-004"
+  },
+  {
+   "id": "askedToStop",
+   "channel": "email",
+   "outcome": "refused",
+   "code": "EML-005"
+  },
+  {
+   "id": "lateReply",
+   "channel": "whatsapp",
+   "outcome": "refused",
+   "code": "MSG-003"
+  },
+  {
+   "id": "link",
+   "channel": "whatsapp",
+   "outcome": "refused",
+   "code": "MSG-009"
+  }
+ ]
+}

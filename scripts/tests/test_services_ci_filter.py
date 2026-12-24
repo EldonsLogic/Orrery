@@ -20,7 +20,7 @@ def filter_script():
 class ServiceFilterTests(unittest.TestCase):
     """Assert suite selections rather than matching shell implementation text."""
 
-    def select(self, changed, failure='', event='pull_request', expected_code=0):
+    def select(self, changed, failure='', event='pull_request'):
         """Run the checked-in shell against a stub git executable."""
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
@@ -37,10 +37,7 @@ class ServiceFilterTests(unittest.TestCase):
                 'FAIL_COMMAND': failure, 'CHANGES_FILE': str(directory / 'changes'),
                 'EVENT_NAME': event, 'BASE_SHA': 'base', 'HEAD_SHA': 'head',
                 'GITHUB_OUTPUT': str(output)})
-            self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
-            if expected_code:
-                self.assertIn('Unmapped test', result.stdout)
-                return {}
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return dict(line.split('=', 1) for line in output.read_text().splitlines())
 
     def test_git_failures_and_empty_diffs_select_every_suite(self):
@@ -72,7 +69,28 @@ class ServiceFilterTests(unittest.TestCase):
         self.assertEqual(selected['blueprint'], 'false')
 
     def test_unmapped_test_cannot_silently_skip(self):
-        self.select('infra/new_suite/tests/test_new.py\n', expected_code=1)
+        """A test with no command is refused; one that was moved or deleted has nothing left to run (INF-006)."""
+        wired, moved, wiring = 'apps/engine/tests/test_wired.py', 'apps/engine/tests/test_moved.py', '.github/workflows/tests.yml'
+        cases = (('new test, not wired', {'infra/new_suite/tests/test_new.py': 'NEW = 1\n'}, 1),
+                 ('moved, wiring follows', {wired: None, moved: 'OLD = 1\n' * 20, wiring: f'run: {moved}\n'}, 0),
+                 ('moved, wiring forgotten', {wired: None, moved: 'OLD = 1\n' * 20}, 1),
+                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0))
+        for name, change, code in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                def commit(files):
+                    for path, text in files.items():
+                        file = Path(temp, path)
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.unlink() if text is None else file.write_text(text)
+                    for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'x']):
+                        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=temp, check=True)
+                    return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
+                base = commit({wired: 'OLD = 1\n' * 20, wiring: f'run: {wired}\n'})
+                result = subprocess.run(['bash', '-c', filter_script()], cwd=temp, text=True, capture_output=True,
+                    env={**os.environ, 'EVENT_NAME': 'pull_request', 'BASE_SHA': base, 'HEAD_SHA': commit(change),
+                         'GITHUB_OUTPUT': str(Path(temp, 'output'))})
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual('Unmapped test' in result.stdout, bool(code))
 
     def test_shared_contracts_and_cross_service_dependencies(self):
         """A dependency edit must exercise each downstream consumer."""
@@ -103,6 +121,63 @@ class ServiceFilterTests(unittest.TestCase):
         for path, suite in paths:
             with self.subTest(path=path):
                 self.assertEqual(self.select(path + '\n')[suite], 'true')
+
+    def test_what_the_demo_examples_are_made_from_selects_studio(self):
+        """WEB-062: the studio suite compares web/app/src/samples with what this code produces."""
+        for path in ('web/app/src/samples/documents.json', 'apps/engine/change_engine/change_engine/print_formats/x.py',
+                     'services/control-plane/identity.py'):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path + '\n')['studio'], 'true')
+
+    def test_a_change_to_only_an_example_starts_the_workflow(self):
+        """On main "!web/**" leaves web out, so the examples are named after it; pull requests have no filter."""
+        on_pull_request, on_push = self.triggers()
+        self.assertNotIn('paths', on_pull_request)
+        self.assertIn('- "!web/**"', on_push)
+        self.assertGreater(on_push.find('- "web/app/src/samples/**"'), on_push.find('- "!web/**"'))
+
+    def triggers(self):
+        workflow = (ROOT / '.github/workflows/tests.yml').read_text()
+        return workflow.split('\n  pull_request:', 1)[1].split('\njobs:')[0].split('\n  push:\n', 1)
+
+    def test_every_pull_request_gets_a_result(self):
+        """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
+        self.assertEqual(self.triggers()[0].strip(), '')
+        job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
+        self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+
+    def test_code_moved_into_the_documentation_selects_its_suite(self):
+        """INF-006: git reports a moved file by its new path only, unless told otherwise."""
+        with tempfile.TemporaryDirectory() as temp:
+            def git(*args):
+                return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'diff.renames=true', *args],
+                    cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
+            old, new = Path(temp, 'services/gateway/metering.py'), Path(temp, 'docs/metering.py')
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir()
+            old.write_text('RATE = 1\n' * 20)
+            git('init', '-q')
+            git('add', '-A')
+            git('commit', '-q', '-m', 'one')
+            base = git('rev-parse', 'HEAD')
+            git('mv', str(old), str(new))
+            git('commit', '-q', '-m', 'two')
+            head = git('rev-parse', 'HEAD')
+            for event in ('pull_request', 'push'):
+                with self.subTest(event=event):
+                    output = Path(temp, f'output-{event}')
+                    result = subprocess.run(['bash', '-c', filter_script()], cwd=temp, text=True, capture_output=True,
+                        env={**os.environ, 'EVENT_NAME': event, 'BASE_SHA': base, 'HEAD_SHA': head, 'PUSH_BEFORE': base,
+                             'PUSH_AFTER': head, 'GITHUB_OUTPUT': str(output)})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                    self.assertEqual((selected['gateway'], selected['scripts']), ('true', 'false'))
+
+    def test_a_change_without_code_selects_no_suite(self):
+        """INF-006: these pull requests now start the job, and it must stay short for them."""
+        for changed in ('docs/PLAN.md\n', 'README.md\nNOTICE.md\ndocs/log/x.md\n', 'web/app/src/page.tsx\nweb/pnpm-lock.yaml\n'):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.select(changed), dict.fromkeys(KEYS, 'false'))
 
     def test_brand_inputs_select_contrast_suite(self):
         """Both theme implementation and token edits affect contrast results."""

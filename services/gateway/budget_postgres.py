@@ -1,7 +1,8 @@
 """Durable regional budget store on PostgreSQL (PLT-011, ADR-0138) behind the `BudgetStore` port.
 
-The rules live in SQL functions (`migrations/0001_budget_store.sql`): each port operation is one statement and so one
-transaction, so a gateway that dies or hangs never holds a lock or leaves half a write. This module only calls them,
+The rules live in SQL functions (`migrations/0001_budget_store.sql`, replaced in part by `0002_sent_holds.sql`, and
+`0003_unsettled_charges.sql` for unsettled charges and the tenant latch): each port operation is one statement and so
+one transaction, so a gateway that dies or hangs never holds a lock or leaves half a write. This module only calls them,
 retries, and checks every answer. Every failure is `BudgetStoreUnavailable`, which the router turns into
 `budget_refused`/`meter_unavailable`; no driver text leaves this module.
 
@@ -14,6 +15,7 @@ asyncpg is imported on first use, so the gateway package works without it.
 from __future__ import annotations
 
 import asyncio
+import json
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime, timedelta
 import logging
@@ -33,11 +35,15 @@ from .budget_store import (
     CommitOutcome,
     Hold,
     HoldNotFound,
+    LatchLog,
     OverrunAlert,
     Spend,
+    TenantLatched,
+    UnsettledCharge,
     _new_hold_id,
+    new_op_id,
 )
-from .metering import LAYER_KINDS, BudgetLayer, BudgetRefusedError
+from .metering import LAYER_KINDS, BudgetLayer, BudgetPolicy, BudgetRefusedError
 from .pricing import require_non_negative_int
 
 _log = logging.getLogger(__name__)
@@ -47,7 +53,12 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 # (lock timeout); and 25006 (read only), because a commit can meet a demoted primary. Anything else (a refused login, a
 # missing right, the wrong region) fails at once.
 _RETRY_STATES = ("08", "40", "53", "57", "55P03", "25006")
-# A login that can do more than run the seven functions is a deployment mistake: refuse to work with it. It may be a
+# Errors after which the other idle connections are likely dead too (Eldon's #888 L1): no SQLSTATE (a broken socket,
+# or our own time limit on a full attempt), connection failures, and a server shutting down or restarting. 57014 (a
+# statement cancelled by its time limit) is not one of them: it ends only its own connection. Nor is our own clock on a
+# last attempt cut short by the deadline, which can end before the server's limit does (Eldon's #915 D9).
+_DEAD_SERVER_STATES = ("08", "57P01", "57P02", "57P03")
+# A login that can do more than run the eight functions is a deployment mistake: refuse to work with it. It may be a
 # member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
 # neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema.
 _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
@@ -62,9 +73,16 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
             OR EXISTS (SELECT FROM pg_attribute t, aclexplode(t.attacl) a
                        WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
         OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
-            AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve', 'commit_hold',
-                'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of'))"""
+            AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
+                'commit_hold', 'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
+                'record_unsettled', 'settle_due', 'event_written'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
+# Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
+_CONTENT_STATES = ("22", "23")
+
+
+class _Refused(BudgetStoreUnavailable):
+    """The database answered and refused this record for its content: trying it again changes nothing."""
 
 
 class _Database:
@@ -100,30 +118,42 @@ class _Database:
         end, pause = time.monotonic() + deadline_s, 0.05
         while True:
             try:
-                async with asyncio.timeout(min(self._attempt_s, max(0.0, end - time.monotonic()))):
-                    return await self._once(sql, args)
+                limit_s = min(self._attempt_s, max(0.0, end - time.monotonic()))
+                async with asyncio.timeout(limit_s):
+                    return await self._once(sql, args, limit_s >= self._attempt_s)
             except Exception as exc:
                 # Name and code only: driver text can carry a host, a user or row values.
                 state = getattr(exc, "sqlstate", None)
                 failure = f"{type(exc).__name__}/{state}"
-                retry = (str(state).startswith(_RETRY_STATES) if state is not None
-                         else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
-                                                   BudgetStoreUnavailable)))
+                refused = isinstance(exc, _Refused)
+                retry = not refused and (str(state).startswith(_RETRY_STATES) if state is not None
+                                         else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
+                                                                   BudgetStoreUnavailable)))
             # Raised outside the except block, so the driver's error is not chained to ours.
             if not retry or time.monotonic() + pause >= end:
                 _log.warning("budget store call failed: op=%s error=%s", op, failure)
-                raise BudgetStoreUnavailable("budget store unavailable")
+                raise _Refused("refused") if refused else BudgetStoreUnavailable("budget store unavailable")
             await asyncio.sleep(pause)
             pause = min(pause * 2, 1.0)
 
-    async def _once(self, sql: str, args: Sequence[Any]) -> list[Any]:
+    async def _once(self, sql: str, args: Sequence[Any], full: bool) -> list[Any]:
+        """One attempt. `full`: it had the whole attempt limit, so a live server answers by its own limit."""
         async with self._slots:
             conn = self._idle.pop() if self._idle else await self._connect()
             try:
                 rows = await conn.fetch(sql, *args)
-            except BaseException:
+            except BaseException as exc:
                 conn.terminate()  # its state is unknown: never reused
-                self._drop_idle()  # after a database restart the others are dead too
+                state = getattr(exc, "sqlstate", None)
+                if (str(state).startswith(_CONTENT_STATES) if state is not None
+                        else isinstance(exc, (ValueError, TypeError))):
+                    raise _Refused(f"{type(exc).__name__}/{state}") from None  # the other connections are fine
+                if state is None:
+                    # Cancelled on a shortened attempt: our clock, not the server, ended it, so the others are kept.
+                    if full or not isinstance(exc, asyncio.CancelledError):
+                        self._drop_idle()  # silent on a full attempt, or a broken socket: the others are dead too
+                elif str(state).startswith(_DEAD_SERVER_STATES):
+                    self._drop_idle()  # after a database restart the others are dead too
                 raise
             self._idle.append(conn)
             return rows
@@ -140,7 +170,9 @@ class _Database:
         if not (given["host"] in _LOOPBACK or (isinstance(tls, ssl.SSLContext) and tls.check_hostname
                                                and tls.verify_mode == ssl.CERT_REQUIRED)):
             raise ValueError("a remote budget store needs TLS with a verified server name")
-        limit = str(max(1, int(self._attempt_s * 1000)))
+        # Below our own time limit, so the server ends a blocked statement first with a SQLSTATE (57014 or 55P03)
+        # and the other idle connections are kept (Eldon's #915 change 2).
+        limit = str(max(1, int(self._attempt_s * 750)))
         conn = await asyncpg.connect(**given, server_settings={
             # The server gives up when this client does, and a commit is on disk before it is reported.
             "application_name": "gateway_budget", "statement_timeout": limit, "lock_timeout": limit,
@@ -202,8 +234,21 @@ class PostgresBudgetStore(BudgetStore):
         self._deadline_s = deadline_s
         self._settle_s = settle_deadline_s
         self._db = _Database(connect_args, attempt_timeout_s, max_connections)
+        # Unsettled charges the database has not taken yet (it was out). In memory only: they die with the process.
+        # PLT-028 seam: the audit spool will write each one to disk in `record_unsettled` and replay it on start.
+        self._pending: dict[str, UnsettledCharge] = {}
+        self._pending_lock = threading.Lock()
+        # Pending charges the database refused for their content: only their own tenant's calls try them again, so
+        # one bad record never costs every other tenant a failed write.
+        self._refused: set[str] = set()
+        self._latch_log = LatchLog(_log)
 
     def close(self) -> None:
+        with self._pending_lock:
+            lost = tuple(self._pending.values())
+        for charge in lost:  # never written to the store: lost with this process (README)
+            _log.error("unsettled budget charge lost at close, never written to the store: tenant=%s charge=%s "
+                       "reason=lost_at_close", charge.tenant_id, charge.charge_id)
         self._db.close()
 
     def _check_tenant(self, tenant_id: str) -> None:
@@ -226,11 +271,18 @@ class PostgresBudgetStore(BudgetStore):
         ttl = _positive(self._default_ttl_s if ttl_s is None else ttl_s)
         columns = _columns(layers)
         self._check_tenant(tenant_id)
+        self._flush(tenant_id)
         hold_id = _new_hold_id()
-        row = self._one("reserve", f"SELECT * FROM gateway_budget.reserve($1, $2, $3, {_LAYERS.format(4, 5, 6, 7)}, "
-                        "$8, $9, $10, $11, $12)",
-                        (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
-                         attribution.grant_id, timedelta(seconds=ttl)), self._deadline_s)
+        for settled in (False, True):
+            row = self._one("reserve", "SELECT * FROM gateway_budget.reserve_unless_latched($1, $2, $3, "
+                            f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
+                            (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
+                             attribution.grant_id, timedelta(seconds=ttl)), self._deadline_s)
+            if row["status"] != "latched" or row["hold_id"] != hold_id:
+                break
+            if settled or self._settle(tenant_id):  # settled once, then asked once more
+                raise TenantLatched("the tenant has an unsettled charge")
+        self._latch_log.clear(tenant_id)  # not latched: a later latch is logged again
         if row["status"] == "held" and row["hold_id"] == hold_id and isinstance(row["expires_at"], datetime):
             return Hold(hold_id, tenant_id, cost_micro_usd, tokens, row["expires_at"].timestamp())
         if (row["status"] != "exceeded" or row["scope"] not in columns[0]
@@ -244,19 +296,21 @@ class PostgresBudgetStore(BudgetStore):
             limit_kind=row["limit_kind"], limit_value=0 if shared else limit, current_value=0 if shared else current,
             projected_value=0 if shared else current + added)
 
-    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
+    def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
+               op_id: str | None = None) -> CommitOutcome:
         _amounts(cost_micro_usd, tokens)
         row = self._one("commit", "SELECT * FROM gateway_budget.commit_hold($1, $2, $3, $4, $5, $6)",
-                        (hold_id, tenant_id, _new_hold_id(), cost_micro_usd, tokens), self._settle_s)
+                        (hold_id, tenant_id, op_id or new_op_id(), cost_micro_usd, tokens), self._settle_s)
         if row["status"] == "not_found" and row["hold_id"] == hold_id:
             raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
         return _outcome("commit", row, hold_id, tenant_id, cost_micro_usd, tokens)
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
-                          tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
+                          tokens: int, attribution: Attribution, late: bool = False,
+                          op_id: str | None = None) -> CommitOutcome:
         _amounts(cost_micro_usd, tokens)
         columns = _columns(layers)
-        hold_id = _new_hold_id()  # also the operation id, the same on every retry
+        hold_id = op_id or new_op_id()  # also the hold id, the same on every retry
         try:
             row = self._one("charge", "SELECT * FROM gateway_budget.charge_unreserved($1, $2, $3, "
                             f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
@@ -267,6 +321,15 @@ class PostgresBudgetStore(BudgetStore):
             # The caller never learns this id, and an operator needs it to see whether the charge landed (README).
             _log.error("budget store charge has no known outcome: id=%s", hold_id)
             raise
+
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        self._check_tenant(tenant_id)  # before money is spent, as for a reservation
+        row = self._one("mark", "SELECT * FROM gateway_budget.mark_sent($1, $2, $3)", (hold_id, tenant_id),
+                        self._deadline_s)
+        if not isinstance(row["marked"], bool):
+            raise _odd("mark")
+        if not row["marked"]:
+            raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
 
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
         row = self._one("release", "SELECT * FROM gateway_budget.release_hold($1, $2, $3, $4)",
@@ -287,7 +350,8 @@ class PostgresBudgetStore(BudgetStore):
                        for key, has_cap in zip(("cost", "tokens"), capped)))
 
     def sweep(self) -> tuple[str, ...]:
-        """Housekeeping: caps do not depend on it. At most 1000 holds per call, so run it on a schedule."""
+        """Charges sent holds past their TTL their estimate once and ends unsent ones free; prunes old records. Caps
+        do not depend on it. At most 1000 holds per call, so run it on a schedule."""
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2)", (self.region, self._retention),
                              self._deadline_s)
         return tuple(row[0] for row in rows)
@@ -307,6 +371,114 @@ class PostgresBudgetStore(BudgetStore):
             held[row["dim"]][row["id"]] = Spend(_count("attribution", row["held_cost"]),
                                                 _count("attribution", row["held_tokens"]))
         return AttributionSummary(tenant_id, spent["agent"], spent["grant"], held["agent"], held["grant"])
+
+    def record_unsettled(self, charge: UnsettledCharge) -> None:
+        with self._pending_lock:  # pending from the start: this process refuses the tenant while the write runs
+            self._pending.setdefault(charge.charge_id, charge)
+        try:
+            due = self._write(charge, self._deadline_s)
+        except _Refused:
+            with self._pending_lock:
+                self._refused.add(charge.charge_id)
+            self._latch_log.tell(charge.tenant_id, (charge,), "refused_by_store")
+            return
+        except Exception:
+            self._latch_log.tell(charge.tenant_id, (charge,), "kept_in_process")
+            return
+        with self._pending_lock:
+            self._pending.pop(charge.charge_id, None)
+        if due:
+            self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
+
+    def _write(self, c: UnsettledCharge, deadline_s: float) -> bool:
+        try:  # a value that cannot be sent is this record's fault, not an outage
+            layers = _columns(c.layers) if c.hold_id is None else (None, None, None, None)
+            _amounts(c.cost_micro_usd, c.tokens)
+            _amounts(c.estimate.cost_micro_usd, c.estimate.tokens)
+            event = None if c.event is None else json.dumps(c.event, sort_keys=True)
+        except Exception:
+            raise _Refused("unsendable") from None
+        age = timedelta(seconds=max(0.0, time.monotonic() - c.started))  # since the operation was first tried
+        row = self._one("record", "SELECT * FROM gateway_budget.record_unsettled($1, $2, $3, $4, $5, $6, $7, "
+                        f"$8, {_LAYERS.format(9, 10, 11, 12)}, $13, $14, $15, $16, $17, $18, $19::jsonb, $20)",
+                        (c.charge_id, c.tenant_id, c.hold_id, c.cost_micro_usd, c.tokens, c.estimate.cost_micro_usd,
+                         c.estimate.tokens, *layers, c.attribution.agent_id, c.attribution.grant_id, c.late,
+                         c.call_id, c.charge_due, c.event_due, event, age), deadline_s)
+        if not isinstance(row["due"], bool):
+            raise _odd("record")
+        return row["due"]
+
+    def _flush(self, tenant_id: str, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
+        """Writes what the database did not take yet, before any reservation; refuses this tenant if one of its own is
+        still not written (or, with `refuse=False`, returns them). While the database is out a reservation waits for
+        at most one failed write: the failed charge goes last. A charge refused for its content is tried again only
+        for its own tenant (each of them, once per call of that tenant)."""
+        with self._pending_lock:
+            pending = [c for c in self._pending.values()
+                       if c.tenant_id == tenant_id or c.charge_id not in self._refused]
+        for charge in pending:
+            try:
+                self._write(charge, self._deadline_s)
+            except _Refused:
+                with self._pending_lock:
+                    self._refused.add(charge.charge_id)
+                continue  # the database is up: the next one may still go in
+            except Exception:
+                with self._pending_lock:
+                    if self._pending.pop(charge.charge_id, None) is not None:
+                        self._pending[charge.charge_id] = charge
+                break
+            with self._pending_lock:
+                self._pending.pop(charge.charge_id, None)
+                self._refused.discard(charge.charge_id)
+        with self._pending_lock:
+            own = tuple(c for c in self._pending.values() if c.tenant_id == tenant_id)
+        if own and refuse:
+            self._latch_log.tell(tenant_id, own, "not_written")
+            raise TenantLatched("an unsettled charge of the tenant is not written down yet")
+        return own
+
+    def _settle(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        rows = self._db.call("settle", "SELECT * FROM gateway_budget.settle_due($1, $2)", (self.region, tenant_id),
+                             self._settle_s)
+        left = tuple(_unsettled(row, tenant_id) for row in rows)
+        self._latch_log.tell(tenant_id, left)  # `stuck`, `meter` (event owed) or `commit` (the replay failed)
+        return left
+
+    def settle_unsettled(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        """As the port says; the tenant's charges this process has not written yet come first, so an operator sees
+        them, also while the database is out."""
+        self._check_tenant(tenant_id)
+        own = self._flush(tenant_id, refuse=False)
+        try:
+            return own + self._settle(tenant_id)
+        except BudgetStoreUnavailable:
+            if own:
+                return own
+            raise
+
+    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
+        self._check_tenant(tenant_id)
+        row = self._one("event", "SELECT * FROM gateway_budget.event_written($1, $2, $3)", (tenant_id, charge_id),
+                        self._deadline_s)
+        if not isinstance(row["done"], bool):
+            raise _odd("event")
+        return row["done"]
+
+
+def _unsettled(row: Any, tenant_id: str) -> UnsettledCharge:
+    flags = (row["late"], row["charge_due"], row["event_due"], row["hold_missing"])
+    if (row["tenant_id"] != tenant_id or not all(isinstance(f, bool) for f in flags)
+            or not (row["charge_due"] or row["event_due"])):
+        raise _odd("settle")
+    layers = tuple(BudgetLayer(k, i, BudgetPolicy(max_cost_micro_usd=c, max_total_tokens=t))
+                   for k, i, c, t in zip(*(row[n] or () for n in ("kinds", "ids", "max_cost", "max_tokens"))))
+    return UnsettledCharge(row["charge_id"], tenant_id, row["hold_id"], _count("settle", row["cost"]),
+                           _count("settle", row["tokens"]),
+                           Spend(_count("settle", row["est_cost"]), _count("settle", row["est_tokens"])), layers,
+                           Attribution(row["agent_id"], row["grant_id"]), row["late"], row["call_id"],
+                           row["charge_due"], row["event_due"], row["hold_missing"],
+                           None if row["event"] is None else json.loads(row["event"]))
 
 
 def _odd(op: str) -> BudgetStoreUnavailable:
@@ -345,8 +517,11 @@ def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens:
             or not isinstance(over_cap, bool)):
         raise _odd(op)
     over = _count(op, row["over_cost"]), _count(op, row["over_tokens"])
-    if over[0] > cost or over[1] > tokens or (late and over != (cost, tokens)) or (over_cap and over == (0, 0)):
+    # A late commit of a sent hold overruns only by what exceeds its estimate (Q-923), so for a commit `late` no longer
+    # means the whole cost is overrun. A late charge without a hold still is (#915 change 3).
+    if (over[0] > cost or over[1] > tokens or (op == "charge" and late and over != (cost, tokens))
+            or (over_cap and over == (0, 0))):
         raise _odd(op)
-    kinds = (("overrun",) if over != (0, 0) else ()) + (("platform_over_cap",) if over_cap else ())
+    kinds = (("overrun",) if over != (0, 0) or late else ()) + (("platform_over_cap",) if over_cap else ())
     return CommitOutcome(hold_id, late, *over, tuple(OverrunAlert(kind, tenant_id, hold_id, *over, late)
                                                      for kind in kinds))

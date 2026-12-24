@@ -22,9 +22,10 @@ if str(GATEWAY_PARENT) not in sys.path:
     sys.path.insert(0, str(GATEWAY_PARENT))
 
 from gateway import Attribution, BudgetLayer, BudgetPolicy, BudgetRefusedError, PostgresBudgetStore  # noqa: E402
+from gateway.budget_store import Spend, TenantLatched, UnsettledCharge, new_op_id  # noqa: E402
 
-MIGRATION = GATEWAY_PARENT / "gateway" / "migrations" / "0001_budget_store.sql"
-TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution")
+MIGRATIONS = sorted((GATEWAY_PARENT / "gateway" / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
+TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution", "unsettled")
 
 
 def missing() -> str | None:
@@ -55,7 +56,8 @@ class Database:
         self.name = f"plt011_{secrets.token_hex(6)}"
         self.user, self.password = f"{self.name}_gw", secrets.token_hex(16)
         self.admin(f"CREATE DATABASE {self.name}", database="postgres")
-        self.admin(MIGRATION.read_text(encoding="utf-8"), script=True)
+        for migration in MIGRATIONS:
+            self.admin(migration.read_text(encoding="utf-8"), script=True)
         self.admin("INSERT INTO gateway_budget.store_region (region) VALUES ('r1')")
         self.admin(f"CREATE ROLE {self.user} LOGIN PASSWORD '{self.password}' IN ROLE gateway_budget_runtime")
         self.admin(f"GRANT CONNECT ON DATABASE {self.name} TO {self.user}")
@@ -106,6 +108,9 @@ class Database:
     def count(self, where: str) -> int:
         return self.admin(f"SELECT count(*) FROM gateway_budget.hold WHERE {where}")[0][0]
 
+    def unsettled(self, where: str = "charge_due OR event_due") -> int:
+        return self.admin(f"SELECT count(*) FROM gateway_budget.unsettled WHERE {where}")[0][0]
+
     def wait_for(self, what: str, sql: str) -> None:
         """Wait for a state of the server itself, with a limit that only a broken test reaches."""
         end = time.monotonic() + 20
@@ -137,14 +142,14 @@ class Database:
 class LayerLock:
     """Another transaction holding one layer row, to stop a gateway statement in the middle."""
 
-    def __init__(self, db: Database, kind: str) -> None:
-        self._db, self._kind = db, kind
+    def __init__(self, db: Database, kind: str, sql: str | None = None) -> None:
+        self._db = db
+        self._sql = sql or f"SELECT FROM gateway_budget.layer WHERE kind = '{kind}' FOR UPDATE"
         self._loop = asyncio.new_event_loop()
 
     def __enter__(self) -> "LayerLock":
         self._conn = self._loop.run_until_complete(self._db.connect())
-        self._loop.run_until_complete(self._conn.execute(
-            f"BEGIN; SELECT FROM gateway_budget.layer WHERE kind = '{self._kind}' FOR UPDATE"))
+        self._loop.run_until_complete(self._conn.execute(f"BEGIN; {self._sql}"))
         return self
 
     def __exit__(self, *exc) -> None:
@@ -164,6 +169,7 @@ class Proxy:
         self._target = (db.host, db.port)
         self.fault: str | None = None
         self.fired = 0
+        self._open: list[socket.socket] = []
         self._server = socket.create_server(("127.0.0.1", 0))
         self.port = self._server.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
@@ -175,6 +181,7 @@ class Proxy:
             except OSError:
                 return
             server = socket.create_connection(self._target)
+            self._open += [client, server]
             state = {"drop_reply": False, "stalled": False}
             for src, dst, up in ((client, server, True), (server, client, False)):
                 threading.Thread(target=self._pump, args=(src, dst, up, state), daemon=True).start()
@@ -203,6 +210,15 @@ class Proxy:
             except OSError:
                 pass
 
+    def cut(self) -> None:
+        """The database goes away for good: no new connection, and every open one is lost."""
+        self.close()
+        for sock in self._open:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def close(self) -> None:
         if self._server.fileno() >= 0:
             self._server.shutdown(socket.SHUT_RDWR)  # wakes the accept call, which would keep the port open
@@ -210,8 +226,10 @@ class Proxy:
 
 
 def _work(spec: dict) -> None:
-    store = PostgresBudgetStore(region="r1", connect_args=lambda: spec["login"], tenant_region=region_of,
-                                default_ttl_s=600, deadline_s=30, settle_deadline_s=30, attempt_timeout_s=10)
+    login = {**spec["login"], "port": spec.get("port", spec["login"]["port"])}  # a test proxy, if given
+    wait = spec.get("wait", 30)
+    store = PostgresBudgetStore(region="r1", connect_args=lambda: login, tenant_region=region_of, default_ttl_s=600,
+                                deadline_s=wait, settle_deadline_s=wait, attempt_timeout_s=min(10, wait / 2))
 
     def say(word: object) -> None:
         print(word, flush=True)
@@ -245,12 +263,47 @@ def _work(spec: dict) -> None:
     elif spec["job"] == "one_call":  # the parent kills this process at a chosen step
         hold = store.reserve(tenant, layers, cost_micro_usd=10, tokens=1, attribution=who, ttl_s=600)
         say("reserved")
+        for step in spec.get("steps", [spec.get("end")]):
+            sys.stdin.readline()
+            if step == "mark":
+                store.mark_sent(hold.hold_id, tenant_id=tenant)
+                say("marked")
+                continue
+            if step == "commit":
+                store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=spec.get("cost", 10), tokens=1)
+            else:
+                store.release(hold.hold_id, tenant_id=tenant)
+            say("ended")
         sys.stdin.readline()
-        if spec["end"] == "commit":
-            store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=10, tokens=1)
-        else:
-            store.release(hold.hold_id, tenant_id=tenant)
-        say("ended")
+    elif spec["job"] == "record":  # writes an owed usage event down, then waits to be killed
+        store.record_unsettled(UnsettledCharge(spec["charge_id"], tenant, None, 5, 1, layers=layers,
+                                               charge_due=False, event_due=True))
+        say("recorded")
+        sys.stdin.readline()
+    elif spec["job"] == "reserve_once":
+        try:
+            store.reserve(tenant, layers, cost_micro_usd=1, tokens=1, attribution=who, ttl_s=600)
+            say("held")
+        except TenantLatched:
+            say("latched")
+    elif spec["job"] == "settle":
+        say(len(store.settle_unsettled(tenant)))
+    elif spec["job"] == "outage":  # a sent call and a charge without a hold, both failing while the database is out
+        hold = store.reserve(tenant, layers, cost_micro_usd=40, tokens=1, attribution=who, ttl_s=600)
+        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        say("marked")
+        sys.stdin.readline()  # the parent cuts the database off here
+        for charge in (UnsettledCharge(new_op_id(), tenant, hold.hold_id, 50, 1, Spend(40, 1), attribution=who),
+                       UnsettledCharge(new_op_id(), tenant, None, 7, 1, layers=layers, attribution=who)):
+            try:
+                if charge.hold_id:
+                    store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=50, tokens=1, op_id=charge.charge_id)
+                else:
+                    store.charge_unreserved(tenant, layers, cost_micro_usd=7, tokens=1, attribution=who,
+                                            op_id=charge.charge_id)
+            except Exception:
+                store.record_unsettled(charge)
+        say(len(store._pending))
         sys.stdin.readline()
 
 

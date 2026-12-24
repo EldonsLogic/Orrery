@@ -13,6 +13,7 @@ Supports two explicit modes:
 from __future__ import annotations
 
 import base64
+import contextlib
 from dataclasses import dataclass
 from datetime import time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -127,6 +128,20 @@ class UaeTaxInvoiceModeUnavailable(ValueError):
     def __init__(self, reason: str = "a UAE supplier cannot print in neutral mode; it needs the "
                                       "UAE tax invoice layout") -> None:
         super().__init__(f"{self.code}: {reason}")
+
+
+class InvoiceReadRefused(ValueError):
+    """The signed-in user may not read a record the invoice prints (ERP-025 slice 8).
+
+    ``code`` is stable: ``invoice_not_available`` (no signed-in user; or the invoice, the company,
+    the customer or one of their addresses is missing or not readable, one answer for both) or
+    ``invoice_field_not_readable`` (one of those records holds a filled field the user's
+    field-level rights hide). The reason names no record and no engine type.
+    """
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(f"{code}: {reason}")
+        self.code = code
 
 
 class CompanyCountryMissing(ValueError):
@@ -1764,13 +1779,151 @@ def _resolve_frappe_module(frappe_module: Any) -> Any:
     return None
 
 
-def _load_doc_safe(fm: Any, doctype: str, name: Any) -> Any:
-    if fm is None or not name:
-        return None
+_NOT_AVAILABLE = "invoice_not_available"
+
+
+def _reading_user(fm: Any) -> str:
+    """The engine session's user; no user or Guest is refused (a share key or a job without one)."""
+    user = getattr(getattr(fm, "session", None), "user", None)
+    if not isinstance(user, str) or user in ("", "Guest"):
+        raise InvoiceReadRefused(_NOT_AVAILABLE, "no signed-in user")
+    return user
+
+
+def _filled(value: Any) -> bool:
+    return value not in (None, "", [], ())
+
+
+def _hidden_fieldnames(fields: Any, levels: Any) -> frozenset[str]:
+    return frozenset(df.fieldname for df in fields if df.permlevel and df.permlevel not in levels)
+
+
+class _ReadableRecord:
+    """A record as the user may read it, without changing it: reading a field that the user's
+    field-level rights hide and that holds a value is refused (0 and False are values; only None,
+    an empty text or an empty list are blank); a child row follows its parent's levels. Fields that are never read never matter."""
+
+    def __init__(self, record: Any, hidden: frozenset[str],
+                 tables: Mapping[str, frozenset[str]]) -> None:
+        self._record, self._hidden, self._tables = record, hidden, tables
+
+    def __getattr__(self, name: str) -> Any:
+        value = _get_attr_or_key(self._record, name, _ABSENT)
+        if value is _ABSENT:
+            raise AttributeError(name)
+        if name in self._hidden and _filled(value):
+            raise InvoiceReadRefused("invoice_field_not_readable",
+                                     "a field of this invoice is hidden from you")
+        if name in self._tables and isinstance(value, (list, tuple)):
+            return [_ReadableRecord(row, self._tables[name], {}) for row in value]
+        return value
+
+    def get(self, name: str, default: Any = None) -> Any:
+        try:
+            return getattr(self, name)
+        except AttributeError:
+            return default
+
+
+_ABSENT = object()
+
+
+def _as_readable(fm: Any, doctype: str, doc: Any, user: str) -> Any:
+    """``doc`` itself when the user's field levels hide nothing in it, else a ``_ReadableRecord``.
+
+    The engine's own rule (``Document.apply_fieldlevel_read_permissions``): Administrator sees
+    every field, and a row of a child table follows its parent's levels.
+    """
+    if user == "Administrator":
+        return doc
+    meta = fm.get_meta(doctype)
+    tables = {t.fieldname: fm.get_meta(t.options).fields for t in meta.get_table_fields()}
+    if not any(df.permlevel for df in meta.fields) and not any(
+            df.permlevel for fields in tables.values() for df in fields):
+        return doc
+    levels = doc.get_permlevel_access("read")
+    hidden_rows = {name: _hidden_fieldnames(fields, levels) for name, fields in tables.items()}
+    return _ReadableRecord(doc, _hidden_fieldnames(meta.fields, levels),
+                           {name: rows for name, rows in hidden_rows.items() if rows})
+
+
+def _transient(fm: Any, exc: BaseException) -> bool:
+    """A lost or busy database or a time limit: raised again so the caller retries, never a final
+    refusal (ERP-025 slice 8b, review M2). Any other engine error stays a refusal."""
+    db = getattr(fm, "db", None)
+    kinds = [getattr(db, "OperationalError", None), getattr(db, "InternalError", None),
+             getattr(fm, "QueryTimeoutError", None), getattr(fm, "QueryDeadlockError", None)]
+    with contextlib.suppress(ImportError):
+        from pymysql.err import InterfaceError
+        kinds.append(InterfaceError)
+    with contextlib.suppress(ImportError):
+        from rq.timeouts import JobTimeoutException
+        kinds.append(JobTimeoutException)
+    return isinstance(exc, tuple(k for k in kinds if isinstance(k, type)))
+
+
+def _messages(fm: Any) -> Any:
+    log = getattr(getattr(fm, "local", None), "message_log", None)
+    return log if isinstance(log, list) else None
+
+
+def _readable(fm: Any, user: str, doctype: str, doc: Any) -> Any:
+    """``doc`` as the user may read it, or a refusal; messages the lookup queued are dropped."""
+    log = _messages(fm)
+    queued = len(log) if log is not None else 0
     try:
-        return fm.get_doc(doctype, name)
-    except Exception:
+        try:
+            allowed = doc is not None and fm.has_permission(doctype, "read", doc=doc, throw=False)
+        except Exception as exc:  # an engine error is a refusal, never a pass
+            if _transient(fm, exc):
+                raise
+            allowed = False
+        if not allowed:
+            raise InvoiceReadRefused(_NOT_AVAILABLE, "a record of this invoice is not available")
+        try:
+            return _as_readable(fm, doctype, doc, user)
+        except Exception as exc:
+            if _transient(fm, exc):
+                raise
+            raise InvoiceReadRefused("invoice_field_not_readable",
+                                     "a field of this invoice is hidden from you") from None
+    except InvoiceReadRefused:
+        if log is not None:  # a "not found" message would tell missing from not allowed
+            del log[queued:]
+        raise
+
+
+def _load_doc_safe(fm: Any, user: str, doctype: str, name: Any) -> Any:
+    """A record the invoice links to, read only with the signed-in user's rights.
+
+    A blank link gives None, as before. A link to a record that is missing or that the user may not
+    read is refused, never left out: a missing seller or buyer fact would change what the invoice
+    says (a buyer without a tax number or address prints as a simplified invoice).
+    """
+    if not name:
         return None
+    log = _messages(fm)
+    queued = len(log) if log is not None else 0
+    try:
+        doc = fm.get_doc(doctype, name)
+    except Exception as exc:
+        if _transient(fm, exc):
+            raise
+        doc = None
+        if log is not None:
+            del log[queued:]
+    return _readable(fm, user, doctype, doc)
+
+
+def _readable_invoice(doc: Any, fm: Any) -> Any:
+    """The invoice as the signed-in user may read it (on the engine), else ``doc`` unchanged.
+
+    The print view lets print-only, portal and share-key readers through, and an emailed
+    attachment skips its check, so the invoice is checked here too.
+    """
+    if fm is None or isinstance(doc, _ReadableRecord):
+        return doc
+    return _readable(fm, _reading_user(fm), "Sales Invoice", doc)
 
 
 def _extract_address_dict(addr_doc: Any, default_country: str = "") -> dict[str, Any]:
@@ -1874,26 +2027,28 @@ def sales_invoice_to_zatca_dict(
 
     fm = _resolve_frappe_module(frappe_module)
 
+    # ERP-025 slice 8: on the engine every record is read with the signed-in user's rights.
+    # Cards given as arguments are the caller's; only tests pass them.
+    doc = _readable_invoice(doc, fm)
+    user = _reading_user(fm) if fm is not None else ""
+
     company_name = _get_attr_or_key(doc, "company")
-    company_unloaded = False
-    if company_doc is None and company_name:
-        company_doc = _load_doc_safe(fm, "Company", company_name)
-        # The engine is there but the Company record is not: its country is unknown (PR 678, L1).
-        company_unloaded = fm is not None and company_doc is None
+    if company_doc is None and company_name and fm is not None:
+        company_doc = _load_doc_safe(fm, user, "Company", company_name)
 
     comp_addr_name = _get_attr_or_key(doc, "company_address")
-    if company_address_doc is None and comp_addr_name:
-        company_address_doc = _load_doc_safe(fm, "Address", comp_addr_name)
+    if company_address_doc is None and comp_addr_name and fm is not None:
+        company_address_doc = _load_doc_safe(fm, user, "Address", comp_addr_name)
 
     customer_id = _get_attr_or_key(doc, "customer")
-    if customer_doc is None and customer_id:
-        customer_doc = _load_doc_safe(fm, "Customer", customer_id)
+    if customer_doc is None and customer_id and fm is not None:
+        customer_doc = _load_doc_safe(fm, user, "Customer", customer_id)
 
     cust_addr_name = _get_attr_or_key(doc, "customer_address") or _get_attr_or_key(
         customer_doc, "customer_primary_address"
     )
-    if customer_address_doc is None and cust_addr_name:
-        customer_address_doc = _load_doc_safe(fm, "Address", cust_addr_name)
+    if customer_address_doc is None and cust_addr_name and fm is not None:
+        customer_address_doc = _load_doc_safe(fm, user, "Address", cust_addr_name)
 
     resolved_tz = (timezone or _get_attr_or_key(doc, "timezone") or "").strip()
     if not resolved_tz and fm is not None:
@@ -1969,9 +2124,6 @@ def sales_invoice_to_zatca_dict(
         resolved_mode = "zatca_sa" if (is_ksa_company or is_ksa_sar) else "neutral"
     else:
         resolved_mode = mode
-    if resolved_mode == "neutral" and company_unloaded:
-        # Without the country the neutral UAE refusal cannot run, so refuse (PR 678 round 1, L1).
-        raise ValueError("The supplier's company record could not be loaded; the invoice is not printed")
 
     explicit_inv_type = str(_get_attr_or_key(doc, "custom_zatca_invoice_type") or "").strip().lower()
     if explicit_inv_type in ("standard", "simplified"):
@@ -2114,6 +2266,25 @@ def sales_invoice_to_zatca_dict(
     return invoice_dict, resolved_mode
 
 
+def _refuse_unreadable_uae_rates(doc: Any, fm: Any) -> None:
+    """CMP-046: a UAE company's line rates that cannot be read are refused before the adapter, which
+    would stop with an error that has no code or fall back to another rate. Checked first, so the
+    Company record is read (with the user's rights, as the adapter reads it) only then; the Saudi
+    and neutral prints are unchanged. A credit or debit note keeps its own reason, as the router
+    gives it."""
+    from .uae_invoice_facts import _is_note, unreadable_line_rates  # imports this module
+
+    company = _get_attr_or_key(doc, "company")
+    if fm is None or not company or not unreadable_line_rates(doc):
+        return
+    record = _load_doc_safe(fm, _reading_user(fm), "Company", company)
+    if _country_to_iso(_get_attr_or_key(record, "country")) == "AE":
+        from .uae_invoice_routing import UaeInvoiceNotPrintable  # imports this module
+
+        code = "uae_tax_note_unsupported" if _is_note(doc) else "uae_vat_rate_not_standard"
+        raise UaeInvoiceNotPrintable([code])
+
+
 def render_frappe_sales_invoice_html(
     doc: Any,
     *,
@@ -2124,6 +2295,8 @@ def render_frappe_sales_invoice_html(
     compliance_profile: dict[str, Any] | None = None,
 ) -> str:
     """Jinja-callable entrypoint: convert an ERPNext Sales Invoice and render bilingual HTML."""
+    doc = _readable_invoice(doc, _resolve_frappe_module(frappe_module))  # the UAE print reads it too
+    _refuse_unreadable_uae_rates(doc, _resolve_frappe_module(frappe_module))
     invoice_dict, resolved_mode = sales_invoice_to_zatca_dict(
         doc,
         frappe_module=frappe_module,

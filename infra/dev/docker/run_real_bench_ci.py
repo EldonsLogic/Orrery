@@ -750,6 +750,8 @@ def run_real_bench_ci(
             "change_engine.tests.test_bpl_068_real_bench",
             "change_engine.tests.test_erp_037_branded_real_bench",
             "change_engine.tests.test_erp_030_net_total_discount",
+            "change_engine.tests.test_erp_025_document_reader_real_bench",
+            "change_engine.tests.test_erp_025_queued_invoice_email_real_bench",
             "-v",
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,

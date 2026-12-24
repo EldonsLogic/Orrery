@@ -15,8 +15,8 @@ describe('LangText', () => {
     expect(html(<LangText text="شركة النور" />)).toBe('<bdi lang="ar">شركة النور</bdi>');
     expect(html(<LangText text="Sample Trading" />)).toBe('<bdi lang="en">Sample Trading</bdi>');
   });
-  it('lets mixed text and digits inherit the page language', () => {
-    for (const s of ['شركة ABC', '12345', '']) expect(html(<LangText text={s} />)).not.toContain('lang=');
+  it('lets mixed text and digits inherit the page language, isolated all the same', () => {
+    for (const s of ['شركة ABC', '12345', '']) expect(html(<LangText text={s} />)).toBe(`<bdi>${s}</bdi>`);
   });
 });
 

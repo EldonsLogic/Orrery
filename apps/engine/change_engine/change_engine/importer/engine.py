@@ -7,8 +7,8 @@ import re
 
 from .backend import ImportBackend
 from .errors import ImportFailure
-from .validation import (MASTER_FIELDS, OPENING_FIELDS, at, bounded, business_key, canonical, prepare,
-                         one_part_source_digest, part_rows, prepare_parts, stage_part, text)
+from .validation import (MASTER_FIELDS, OPENING_FIELDS, _part_pointer, at, bounded, business_key, canonical,
+                         dataset_rows, prepare, one_part_source_digest, part_rows, prepare_parts, stage_part, text)
 
 
 class OpeningImporter:
@@ -342,6 +342,12 @@ class OpeningImporter:
             raise ImportFailure("IMP-AUTH")
         if [p["digest"] for p in parts] != plan["parts"]:
             raise ImportFailure("IMP-RECOVERY")  # a stored part no longer matches what was staged
+        offsets, seen = {}, {}  # B2 item 3: where each part's rows start in the merged lists (as prepare_parts)
+        for number, p in enumerate(parts, 1):
+            for entity, dataset in p["source"]["datasets"].items():
+                offsets.setdefault(entity, []).append((number, seen.get(entity, 0)))
+                seen[entity] = seen.get(entity, 0) + len(dataset_rows(dataset))
+        self._offsets = offsets
         return plan, result
 
     def _other_claim(self, tenant, company, claim):
@@ -502,7 +508,13 @@ class OpeningImporter:
                     self.backend.claim_opening(tenant, company, batch_id)
                 if not hmac.compare_digest(plan_hash, preview["plan_hash"]):
                     raise ImportFailure("IMP-CONFIRM")  # any change of any part voids the approval
-                self._write(tenant, plan, plan_hash, user_id)
+                try:
+                    self._write(tenant, plan, plan_hash, user_id)
+                except ImportFailure as exc:  # a posting refusal counts rows over all parts: give part and row
+                    where = exc.where or {}
+                    if where.get("rows") and "parts" not in where and where.get("list") in self._offsets:
+                        raise _part_pointer(exc, self._offsets) from None
+                    raise
             return {"status": "applied", "plan_hash": plan_hash}
         except Exception as exc:
             raise self._failed(exc, tenant, batch_id, plan_hash, user_id) from None

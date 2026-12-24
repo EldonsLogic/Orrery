@@ -182,8 +182,9 @@ def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_sta
 
 
 def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811
-    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold."""
-    text = "we are in dubai with 3 branches and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
+    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold.
+    The owner's "SQL" passes in the later events too."""
+    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
     ids = [q.id for q in CATALOG.questions if q.type == "boolean"][:9]
     ai.on(text, [(q, {CATALOG.get(q).keys[0]: True}, "many kinds of tiles") for q in ids])
     say(host, "hello")
@@ -197,7 +198,7 @@ def test_a_name_and_a_country_asked_again_show_the_answer_that_was_taken(host): 
     for text in ("hello", "Al Noor", "yes", *["we are based in Cairo"] * 4, "Egypt"):
         say(host, text)
     session(host).answers["q_company_name"].update(values={"name_en": long, "name_ar": long}, quote=long)
-    assert "1/34" in say(host, "usual settings")
+    assert "1/35" in say(host, "usual settings")
     say(host, "Al Noor Foods")
     say(host, "yes")
     got = rows(host)
@@ -270,7 +271,8 @@ def test_a_line_the_plan_does_not_hold_is_never_shown_as_said(qid):
     """The plan is built without this answer: the line must say that a person is needed, not repeat the answer."""
     template = plan({}).blueprint
     row = {r["id"]: r for r in origins(CATALOG, said({qid: ANSWERS[qid]}), template, ())}[qid]
-    in_plan = apply_answers(template, {qid: ANSWERS[qid]}).blueprint == template
+    done = apply_answers(template, {qid: ANSWERS[qid]})
+    in_plan = done.blueprint == template and not done.held  # a "no" to price lists changes nothing while quotes need one
     assert row["status"] == ("said" if in_plan else "held")
 
 
@@ -355,4 +357,5 @@ def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
     _, lines = built({**own, **said_vat}, held=tuple(said_vat))
     for qid in said_vat:
         assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words", "needs": "vat"}
-    assert not any("needs" in r for q, r in lines.items() if q not in said_vat)
+    assert lines["q_vat_registered"]["needs"] == "vat_check"  # nobody answered it: a person checks
+    assert not any("needs" in r for q, r in lines.items() if q not in (*said_vat, "q_vat_registered"))

@@ -243,6 +243,10 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-3);
   }
+
+  .tiles:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .tile {
@@ -274,7 +278,9 @@
   min-block-size: var(--text-kpi-line);
 }
 
+/* A long amount puts its currency under it, never across the tile's border. */
 .kpiValue {
+  flex-wrap: wrap;
   font-family: var(--font-heading);
   font-size: var(--text-kpi-size);
   line-height: var(--text-kpi-line);
@@ -283,6 +289,13 @@
 
 .kpiValue .currency {
   font-size: var(--text-small-size);
+}
+
+/* The word under one of two figures of the same size: what is entered, and what still waits. */
+.under {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0_5);
 }
 
 .spark {
@@ -331,6 +344,14 @@
   .columns {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   }
+}
+
+.side:empty {
+  display: none;
+}
+
+.columns:has(> .side:empty) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .side {
@@ -398,7 +419,7 @@
 
 @container (min-width: 36rem) {
   .row {
-    grid-template-columns: minmax(0, 1fr) var(--space-12) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(var(--space-12), max-content) auto;
     grid-template-areas: 'main amount review';
   }
 

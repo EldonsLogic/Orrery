@@ -31,8 +31,14 @@ class _Db:
         self.conn.execute(f"CREATE TABLE `tabChange Engine Policy Audit` ({AUDIT_COLUMNS})")
         self.fail_on = None
         self.commits = self.rollbacks = 0
+        self.statements = []
+
+    def writes(self):
+        """Statements that change a row, issued since the last reset (a rollback hides them from rows())."""
+        return [q for q in self.statements if q.lstrip().split()[0].upper() in ("DELETE", "UPDATE", "INSERT")]
 
     def sql(self, query, values=(), as_dict=False):
+        self.statements.append(query)
         if self.fail_on and self.fail_on in query:
             raise RuntimeError("disk full")
         if not self.conn.in_transaction:
@@ -154,10 +160,20 @@ class TestForeignRowsFailClosed(_Base):
             self.store.get_policies(doctype="Sales Invoice")
 
 
+def _code(error):
+    """The confirm code the refusal gives the operator."""
+    return re.search(r"confirm='([0-9a-f]{12})'", str(error)).group(1)
+
+
 class TestRekey(_Base):
     def rekey(self, **kwargs):
         self.frappe.local.site = NEW
         return store_module.rekey_site_policies(**kwargs)
+
+    def conflict_code(self):
+        with self.assertRaises(PolicyStoreError) as caught:
+            self.rekey(from_site=OLD, actor="ops")
+        return _code(caught.exception)
 
     def test_without_from_site_it_only_reports(self):
         self.save_as(OLD, _policy())
@@ -203,10 +219,12 @@ class TestRekey(_Base):
         self.copy_to_new("discount_amount > 5")
         with self.assertRaises(PolicyStoreError) as caught:
             self.rekey(from_site=OLD, actor="ops")
-        self.assertIn("DISCOUNT_BEFORE_VAT_SALES_INVOICE (condition_expr)", str(caught.exception))
+        self.assertIn("DISCOUNT_BEFORE_VAT_SALES_INVOICE: condition_expr restored='discount_amount > 0' "
+                      "current='discount_amount > 5'", str(caught.exception))
         self.assertEqual(len(self.db.rows()), 2)
-        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_restored")
+        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_restored", confirm=_code(caught.exception))
         self.assertEqual(report["replaced_current"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+        self.assertEqual(report["differing"], {"DISCOUNT_BEFORE_VAT_SALES_INVOICE": ["condition_expr"]})
         audit = self.store.get_audit_trail(policy_id="DISCOUNT_BEFORE_VAT_SALES_INVOICE")[-1]
         self.assertEqual(audit["action"], "REKEY_REPLACED_CURRENT")
         self.assertEqual(audit["payload_before"]["replaced_current"]["condition_expr"], "discount_amount > 5")
@@ -217,8 +235,9 @@ class TestRekey(_Base):
     def test_keep_current_drops_the_restored_copy(self):
         self.save_as(OLD, _policy(condition="discount_amount > 0"))
         self.copy_to_new("discount_amount > 5")
-        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_current")
+        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_current", confirm=self.conflict_code())
         self.assertEqual(report["dropped_restored"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+        self.assertEqual(report["differing"], {"DISCOUNT_BEFORE_VAT_SALES_INVOICE": ["condition_expr"]})
         latest = self.store.get_policy_revisions("DISCOUNT_BEFORE_VAT_SALES_INVOICE")[-1]
         self.assertEqual(latest["condition_expr"], "discount_amount > 5")
         self.assertEqual([(r[0], r[3]) for r in self.db.rows()], [(NEW, "discount_amount > 5")])
@@ -302,8 +321,9 @@ class TestPlainReasonAndOperatorMistakes(_Base):
     def test_rekey_refuses_inside_a_web_request(self):
         self.save_as(OLD, _policy())
         self.frappe.local.site, self.frappe.local.request = NEW, object()
-        with self.assertRaises(PolicyStoreError):
+        with self.assertRaises(PolicyStoreError) as caught:
             store_module.rekey_site_policies(from_site=OLD, actor="ops")
+        self.assertIn("refused inside a web request", str(caught.exception))
         self.assertEqual([r[0] for r in self.db.rows()], [OLD])
 
     def test_a_second_operator_who_finds_nothing_after_the_lock_is_refused(self):
@@ -319,12 +339,189 @@ class TestPlainReasonAndOperatorMistakes(_Base):
         self.copy_to_new("discount_amount > 5")
         self.db.conn.execute("UPDATE `tabChange Engine Policy` SET revision = 4 WHERE site_id = ?", (NEW,))
         self.frappe.local.site = NEW
-        report = store_module.rekey_site_policies(from_site=OLD, actor="ops", on_conflict="keep_restored")
+        with self.assertRaises(PolicyStoreError) as caught:
+            store_module.rekey_site_policies(from_site=OLD, actor="ops")
+        report = store_module.rekey_site_policies(from_site=OLD, actor="ops", on_conflict="keep_restored",
+                                                  confirm=_code(caught.exception))
         self.assertEqual(report["inactive_after"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
         self.assertEqual(self.db.conn.execute("SELECT revision FROM `tabChange Engine Policy`").fetchall()[0][0], 5)
         audit = self.store.get_audit_trail(policy_id="DISCOUNT_BEFORE_VAT_SALES_INVOICE")[-1]
         self.assertEqual((audit["revision"], audit["payload_before"]["revision"]), (5, 1))
 
+
+class TestFixRound1(_Base):
+    """#1033 review round 1: guards that must hold (L2), conflicts shown before any choice (M3), whole rows in the
+    audit (L1), plain text from the rule calls (L3), a text-file problem logged once (L4), the simulator (L7)."""
+
+    PID = "DISCOUNT_BEFORE_VAT_SALES_INVOICE"
+
+    def rekey(self, **kwargs):
+        self.frappe.local.site = NEW
+        self.db.statements.clear()
+        return store_module.rekey_site_policies(**kwargs)
+
+    def refused(self, needle, **kwargs):
+        before = self.db.rows()
+        with self.assertRaises(PolicyStoreError) as caught:
+            self.rekey(**kwargs)
+        self.assertIn(needle, str(caught.exception))
+        self.assertEqual(self.db.writes(), [], "refused before the first write")
+        self.assertEqual(self.db.rows(), before)
+        return caught.exception
+
+    # L2
+    def test_rekey_from_this_sites_own_name_is_refused_and_deletes_nothing(self):
+        self.save_as(OLD, _policy())
+        self.copy_to_new()
+        self.refused("No stored rules under 't-new.localhost'", from_site=NEW, actor="ops")
+        self.assertEqual([r[0] for r in self.db.rows()], [NEW, OLD])
+
+    def test_a_misspelt_on_conflict_is_refused(self):
+        self.save_as(OLD, _policy(condition="discount_amount > 0"))
+        self.copy_to_new("discount_amount > 5")
+        code = _code(self.refused("confirm=", from_site=OLD, actor="ops"))
+        self.refused("on_conflict must be", from_site=OLD, actor="ops", on_conflict="keep-current", confirm=code)
+
+    def test_a_re_keyed_name_over_140_characters_is_refused(self):
+        self.save_as(OLD, _policy(policy_id="P" * 130))
+        self.refused("longer than 140 characters", from_site=OLD, actor="ops")
+
+    # M3
+    def test_keep_needs_the_code_from_the_refusal_and_a_changed_row_makes_it_stale(self):
+        self.save_as(OLD, _policy(condition="discount_amount > 0"))
+        self.copy_to_new("discount_amount > 5")
+        shown = self.refused("condition_expr restored='discount_amount > 0' current='discount_amount > 5'",
+                             from_site=OLD, actor="ops")
+        code = _code(shown)
+        for choice in ("keep_restored", "keep_current"):
+            self.refused("confirm=", from_site=OLD, actor="ops", on_conflict=choice)
+            self.refused("confirm=", from_site=OLD, actor="ops", on_conflict=choice, confirm="0" * 12)
+        self.db.conn.execute("UPDATE `tabChange Engine Policy` SET required_role = 'Sales User' WHERE site_id = ?",
+                             (OLD,))
+        stale = self.refused("required_role restored='Sales User' current=None", from_site=OLD, actor="ops",
+                             on_conflict="keep_restored", confirm=code)
+        report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_restored", confirm=_code(stale))
+        self.assertEqual(report["differing"], {self.PID: ["condition_expr", "required_role"]})
+
+    def test_a_restored_rule_that_would_not_pass_as_a_new_rule_is_refused_before_any_write(self):
+        self.save_as(OLD, _policy())
+        self.save_as(OLD, _policy(policy_id="OTHER_RULE"))
+        self.db.conn.execute("UPDATE `tabChange Engine Policy` SET condition_expr = '__import__(\"os\")' "
+                             "WHERE policy_id = 'OTHER_RULE'")
+        self.db.conn.execute("INSERT INTO `tabChange Engine Policy` (name, policy_id, site_id, doctype, policy_type, "
+                             "governance_tier, condition_expr) VALUES ('x', 'TIER0_FAKE', ?, 'Sales Invoice', "
+                             "'FIELD_CONSTRAINT', 1, 'discount_amount > 0')", (OLD,))
+        self.db.conn.execute("INSERT INTO `tabChange Engine Policy` (name, policy_id, site_id, doctype, policy_type, "
+                             "governance_tier, condition_expr) VALUES ('y', 'TIER_ZERO_ROW', ?, 'Sales Invoice', "
+                             "'FIELD_CONSTRAINT', 0, 'discount_amount > 0')", (OLD,))
+        error = self.refused("would not pass as a new rule", from_site=OLD, actor="ops")
+        self.assertIn("OTHER_RULE:", str(error))
+        self.assertIn("TIER0_FAKE:", str(error))
+        self.assertIn("TIER_ZERO_ROW: Only Tier 1", str(error))
+
+    # L1
+    def test_every_deleted_row_can_be_put_back_whole_from_the_audit(self):
+        columns = [r[1] for r in self.db.conn.execute("PRAGMA table_info(`tabChange Engine Policy`)")]
+
+        def whole():
+            return {r["site_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM `tabChange Engine Policy`")}
+
+        for choice in ("keep_current", "keep_restored"):
+            with self.subTest(choice):
+                for table in ("`tabChange Engine Policy`", "`tabChange Engine Policy Audit`"):
+                    self.db.conn.execute(f"DELETE FROM {table}")
+                self.save_as(OLD, _policy(condition="discount_amount > 0"))
+                self.copy_to_new("discount_amount > 5")
+                self.db.conn.execute("UPDATE `tabChange Engine Policy` SET created_by = 'owner-' || site_id, "
+                                     "created_at = '2026-01-02 03:04:05', updated_by = 'editor', "
+                                     "updated_at = '2026-02-03 04:05:06'")
+                before = whole()
+                code = _code(self.refused("confirm=", from_site=OLD, actor="ops"))
+                self.rekey(from_site=OLD, actor="ops", on_conflict=choice, confirm=code)
+                audit = self.store.get_audit_trail(policy_id=self.PID)[-1]
+                lost = ({OLD: audit["payload_before"]} if choice == "keep_current"
+                        else {NEW: audit["payload_before"]["replaced_current"]})
+                for site, payload in lost.items():
+                    self.assertEqual({c: payload[c] for c in columns}, before[site])
+
+    # L3
+    def test_the_three_rule_calls_give_the_plain_text_in_the_persons_language(self):
+        import json
+        from change_engine.api import endpoints
+        from change_engine.guarded_apply import policy_enforcer
+        from change_engine.guarded_apply.policy_enforcer import policy_catalog
+        texts = json.loads(policy_enforcer._SITE_MISMATCH_COPY.read_text(encoding="utf-8"))["strings"]
+        self.assertTrue(all(texts[k]["reviewed"] is False for k in ("refusal", "refusal_read", "unavailable")))
+        original = endpoints.frappe
+        self.addCleanup(setattr, endpoints, "frappe", original)
+        self.addCleanup(policy_catalog.reset)
+        admin = {"caller_roles": ["System Manager"]}
+        calls = {
+            "refusal_read": lambda: endpoints.get_runtime_policies(doctype="Sales Invoice", **admin),
+            "refusal": lambda: endpoints.register_runtime_policy(_policy(), **admin),
+            "refusal ": lambda: endpoints.unregister_runtime_policy(self.PID, doctype="Sales Invoice", **admin),
+        }
+        self.save_as(OLD, _policy())
+        self.frappe.local.site = NEW
+        shown = []
+
+        def throw(text, exc):  # the double of frappe.throw: shows the text to the person, then raises
+            shown.append(text)
+            raise exc(text)
+
+        for lang, want in (("ar", "ar"), ("ar-SA", "ar"), ("en", "en"), (None, "en")):
+            endpoints.frappe = types.SimpleNamespace(local=types.SimpleNamespace(lang=lang), throw=throw)
+            for key, call in calls.items():
+                with self.subTest(lang=lang, call=key), self.assertLogs(level="ERROR"):
+                    shown.clear()
+                    with self.assertRaises(PolicyStoreError) as caught:
+                        call()
+                    self.assertEqual(shown, [texts[key.strip()][want]])
+                    self.assertEqual(str(caught.exception), texts[key.strip()][want])
+                    self.assertTrue(caught.exception.__suppress_context__)  # the raw error is not chained to it
+        self.db.fail_on = "site_id <> %s"
+        endpoints.frappe = types.SimpleNamespace(local=types.SimpleNamespace(lang="ar"))
+        with self.assertLogs(level="ERROR"), self.assertRaises(PolicyStoreError) as caught:
+            endpoints.get_runtime_policies(doctype="Sales Invoice", **admin)
+        self.assertEqual(str(caught.exception), texts["unavailable"]["ar"])
+
+    # L4
+    def test_an_unusable_text_file_is_logged_once(self):
+        from change_engine.guarded_apply import policy_enforcer
+        original = policy_enforcer._SITE_MISMATCH_COPY
+        self.addCleanup(setattr, policy_enforcer, "_SITE_MISMATCH_COPY", original)
+        self.addCleanup(setattr, policy_enforcer, "_copy_problem_logged", False)
+        policy_enforcer._copy_problem_logged = False
+        policy_enforcer._SITE_MISMATCH_COPY = original.with_name("missing.json")
+        mismatch = PolicySiteMismatchError(NEW, {OLD: 1})
+        with self.assertLogs("change_engine.guarded_apply.policy_enforcer", "ERROR") as logged:
+            self.assertEqual(policy_enforcer._store_refusal_reason(mismatch), policy_enforcer._GENERIC_STORE_REASON)
+        self.assertIn("missing.json", logged.output[0])
+        with self.assertNoLogs("change_engine.guarded_apply.policy_enforcer", "ERROR"):
+            self.assertEqual(policy_enforcer._store_refusal_reason(mismatch), policy_enforcer._GENERIC_STORE_REASON)
+
+    # L7
+    def test_the_simulated_runtime_shows_a_moved_site(self):
+        import os
+        from unittest import mock
+        from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):
+            sim = SimulatedFrappeRuntime()
+        sim.ensure_site(NEW).rows.setdefault("tabChange Engine Policy", {})[f"{OLD}::{self.PID}"] = {
+            "name": f"{OLD}::{self.PID}", "site_id": OLD, "policy_id": self.PID, "doctype": "Sales Invoice"}
+        sim.init(NEW)
+        store_module.frappe = sim  # the site comes from the runtime (tearDown puts the double back)
+        store = PolicyStore(frappe_module=sim)
+        with self.assertLogs("change_engine.guarded_apply.policy_store", "ERROR"):
+            with self.assertRaises(PolicySiteMismatchError) as caught:
+                store.get_policies(doctype="Sales Invoice")
+            self.assertEqual(caught.exception.foreign_sites, {OLD: 1})
+            with self.assertRaises(PolicySiteMismatchError):
+                store.get_policy(self.PID)
+        self.assertEqual(store._foreign_sites(NEW, doctype="ToDo"), {})
+        self.assertEqual(store._foreign_sites(NEW, policy_id="OTHER_RULE"), {})
+        self.assertEqual(sim.db.sql("SELECT site_id, COUNT(*) AS n FROM `tabChange Engine Policy` WHERE site_id <> %s "
+                                    "GROUP BY site_id", (NEW,)), [(OLD, 1)])
 
 if __name__ == "__main__":
     unittest.main()

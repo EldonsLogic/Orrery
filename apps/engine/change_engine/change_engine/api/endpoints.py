@@ -3412,6 +3412,22 @@ def enforce_runtime_policies_on_update_after_submit(doc, method=None, user_roles
     return result
 
 
+def _raise_policy_store_refusal(exc: Exception, read: bool = False) -> None:
+    """ERP-022 review L3: a rule call refused by the policy store raises PolicyStoreError with the plain text in the
+    person's language; the original error goes to the server log only (it may name the site or the cause)."""
+    from change_engine.guarded_apply.policy_enforcer import person_store_refusal
+    from change_engine.guarded_apply.policy_store import PolicyStoreError
+    logger.error("policy store refused a rule call", exc_info=exc)
+    lang = getattr(getattr(frappe, "local", None), "lang", None) if frappe is not None else None
+    text = person_store_refusal(exc, lang, read=read)
+    if frappe is not None and hasattr(frappe, "throw"):
+        try:
+            frappe.throw(text, exc=PolicyStoreError)
+        except PolicyStoreError as shown:
+            raise shown from None
+    raise PolicyStoreError(text) from None
+
+
 def get_runtime_policies(
     doctype: Optional[str] = None,
     stage: Optional[str] = None,
@@ -3423,14 +3439,18 @@ def get_runtime_policies(
     context only) and lifecycle stage. Built-in Tier 0 policies are always included.
     """
     _require_authorized_caller(kwargs)
-    from change_engine.guarded_apply.policy_store import policy_store
-    if doctype and not include_inactive:
-        policies = policy_catalog.get_active_policies(doctype, stage=stage)
-    else:
-        policies = [
-            p for p in policy_store.get_policies(doctype=doctype, stage=stage, active_only=not include_inactive)
-            if not policy_catalog.is_protected_policy_id(p.policy_id)
-        ]
+    from change_engine.guarded_apply.policy_store import PolicyStoreError, policy_store
+    try:
+        if doctype and not include_inactive:
+            policies = policy_catalog.get_active_policies(doctype, stage=stage)
+        else:
+            policies = [
+                p for p in policy_store.get_policies(doctype=doctype, stage=stage, active_only=not include_inactive)
+                if not policy_catalog.is_protected_policy_id(p.policy_id)
+            ]
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc, read=True)
+    if not (doctype and not include_inactive):
         for dt, pol_list in policy_catalog._policies.items():
             if doctype and dt != doctype:
                 continue
@@ -3452,12 +3472,15 @@ def register_runtime_policy(
     _require_admin_caller(kwargs)
     policy = _policy_from_request(policy_data)
     actor = _policy_actor(kwargs)
-    from change_engine.guarded_apply.policy_store import policy_store
+    from change_engine.guarded_apply.policy_store import PolicyStoreError, policy_store
     if policy_catalog.is_protected_policy_id(policy.policy_id):
         raise PermissionError(f"Policy id '{policy.policy_id}' is reserved for built-in Tier 0 invariants")
     from change_engine.guarded_apply.policy_expression import validate_condition
     validate_condition(policy.condition_expr)
-    saved_policy, audit = policy_store.save_policy(policy, actor=actor)
+    try:
+        saved_policy, audit = policy_store.save_policy(policy, actor=actor)
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc)
     policy_catalog.register_policy(saved_policy, actor=actor, persist=False)
     return {
         "success": True,
@@ -3479,7 +3502,11 @@ def unregister_runtime_policy(
     """
     _require_admin_caller(kwargs)
     actor = _policy_actor(kwargs)
-    removed = policy_catalog.unregister_policy(policy_id, doctype=doctype, actor=actor)
+    from change_engine.guarded_apply.policy_store import PolicyStoreError
+    try:
+        removed = policy_catalog.unregister_policy(policy_id, doctype=doctype, actor=actor)
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc)
     return {"success": True, "policy_id": policy_id, "removed": removed}
 
 

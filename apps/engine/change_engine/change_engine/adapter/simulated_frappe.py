@@ -724,6 +724,15 @@ class SimulatedFrappeDB:
             if "WHERE SITE_ID = %S AND POLICY_ID = %S" in q_upper:
                 return [copy.deepcopy(r) for r in site.rows["tabChange Engine Policy"].values()
                         if (r["site_id"], r["policy_id"]) == p]
+            if q_upper.startswith("SELECT SITE_ID, COUNT(*)"):  # ERP-022: rows under other site ids (a moved site)
+                own, *rest = p
+                doctype = rest.pop(0) if "AND DOCTYPE = %S" in q_upper else None
+                policy_id = rest.pop(0) if "AND POLICY_ID = %S" in q_upper else None
+                counts: dict[str, int] = {}
+                for r in site.rows.get("tabChange Engine Policy", {}).values():
+                    if r["site_id"] != own and doctype in (None, r["doctype"]) and policy_id in (None, r["policy_id"]):
+                        counts[r["site_id"]] = counts.get(r["site_id"], 0) + 1
+                return [{"site_id": k, "n": n} if as_dict else (k, n) for k, n in sorted(counts.items())]
 
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)

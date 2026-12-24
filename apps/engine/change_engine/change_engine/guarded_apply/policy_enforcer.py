@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, asdict
 from decimal import Decimal
 from enum import Enum
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Optional, Set, Union
@@ -38,19 +39,51 @@ _GENERIC_STORE_REASON = "Runtime policies could not be loaded; the change is ref
 _SITE_MISMATCH_COPY = Path(__file__).resolve().parents[1] / "i18n" / "policy_site_mismatch.json"
 
 
+_LOG = logging.getLogger(__name__)
+_copy_problem_logged = False
+
+
+def _site_mismatch_copy(key: str) -> Optional[Dict[str, str]]:
+    """One text of `i18n/policy_site_mismatch.json` with a non-empty `en` and `ar`, or None. A missing, broken or
+    incomplete file is logged once per process (ERP-022 review L4); the caller then keeps the generic text."""
+    global _copy_problem_logged
+    problem: Optional[str] = None
+    try:
+        copy = json.loads(_SITE_MISMATCH_COPY.read_text(encoding="utf-8"))["strings"][key]
+        if all(isinstance(copy.get(lang), str) and copy[lang] for lang in ("en", "ar")):
+            return copy
+        problem = f"text {key!r} lacks a non-empty en or ar"
+    except Exception as exc:
+        problem = f"{type(exc).__name__}: {exc}"
+    if not _copy_problem_logged:
+        _copy_problem_logged = True
+        _LOG.error("ERP-022: %s unusable (%s); people get the generic refusal text", _SITE_MISMATCH_COPY, problem)
+    return None
+
+
 def _store_refusal_reason(exc: Exception) -> str:
     """The reason a person reads when the policy store refuses. ERP-022: stored rules of a restored, copied or renamed
     site get a plain sentence in both languages (no site name, command or engine name); every other failure, and a
     missing or broken text file, keeps the generic text. The caller refuses either way."""
-    try:
-        from .policy_store import PolicySiteMismatchError
-        if isinstance(exc, PolicySiteMismatchError):
-            copy = json.loads(_SITE_MISMATCH_COPY.read_text(encoding="utf-8"))["strings"]["refusal"]
-            if isinstance(copy.get("en"), str) and isinstance(copy.get("ar"), str) and copy["en"] and copy["ar"]:
-                return f"{copy['en']}\n{copy['ar']}"
-    except Exception:
-        pass
+    from .policy_store import PolicySiteMismatchError
+    if isinstance(exc, PolicySiteMismatchError):
+        copy = _site_mismatch_copy("refusal")
+        if copy:
+            return f"{copy['en']}\n{copy['ar']}"
     return _GENERIC_STORE_REASON
+
+
+def person_store_refusal(exc: Exception, lang: Optional[str], read: bool = False) -> str:
+    """ERP-022 review L3: the text a rule call (list, save, remove) gives a person when the policy store refuses, in
+    the person's language (Arabic for an `ar` language, else English), never the raw error. A moved site gets
+    'refusal' ('refusal_read' for the list); any other store failure gets 'unavailable'. A missing text file falls
+    back to the generic English sentence."""
+    from .policy_store import PolicySiteMismatchError
+    key = ("refusal_read" if read else "refusal") if isinstance(exc, PolicySiteMismatchError) else "unavailable"
+    copy = _site_mismatch_copy(key)
+    if not copy:
+        return _GENERIC_STORE_REASON
+    return copy["ar"] if isinstance(lang, str) and lang.lower().startswith("ar") else copy["en"]
 
 
 class PolicyType(str, Enum):
@@ -430,6 +463,15 @@ class RuntimePolicyCatalog:
             p.policy_id == policy_id for pols in self._default_policies.values() for p in pols
         )
 
+    def validate_registrable(self, policy: RuntimePolicy) -> None:
+        """The checks a site rule passes before it is stored: a Tier 1 id that is not built in, and a condition the
+        evaluator accepts. Used by register_policy and by the ERP-022 re-key for restored rules."""
+        if not policy.policy_id or self.is_protected_policy_id(policy.policy_id):
+            raise PermissionError(f"Policy id '{policy.policy_id}' is reserved for built-in Tier 0 invariants")
+        if policy.governance_tier != 1:
+            raise PermissionError("Only Tier 1 policies can be registered; the tier is set by the platform")
+        validate_condition(policy.condition_expr)
+
     def register_policy(
         self,
         policy: RuntimePolicy,
@@ -441,11 +483,7 @@ class RuntimePolicyCatalog:
 
         Tier 0 invariants are built in and can never be replaced, shadowed or disabled here.
         """
-        if not policy.policy_id or self.is_protected_policy_id(policy.policy_id):
-            raise PermissionError(f"Policy id '{policy.policy_id}' is reserved for built-in Tier 0 invariants")
-        if policy.governance_tier != 1:
-            raise PermissionError("Only Tier 1 policies can be registered; the tier is set by the platform")
-        validate_condition(policy.condition_expr)
+        self.validate_registrable(policy)
 
         from .policy_store import get_current_site_id, policy_store
         if persist:

@@ -30,3 +30,11 @@ Unknown.
 
 ## Next step
 ERP-022: coordinator posts the PR (Tier 3: Eldon's line-by-line read and the security review). Follow-up rows proposed for the deployment audit table (fails open after a rename) and the action-policy file (latent), see ADR-0155. A real-bench check of the re-key on MariaDB is still owed.
+
+## Fix round 1 (coordinator 263, review c262: M1 to M3, L1 to L8)
+- `rekey_site_policies` now plans every row before the first write. A differing conflict lists each field with the restored and the current value and a short code; `keep_restored` or `keep_current` runs only with that code as `confirm` (a changed row makes it stale). The report lists the differing fields (`differing`). Restored rules that would survive pass `validate_registrable`, the checks `register_policy` uses (a stored tier 0 stays 0), and the name length; otherwise the whole run is refused (M3).
+- The audit payloads keep whole rows: name and who and when (L1). The web-request refusal says what it checks (L5).
+- Three new guard tests: own site name as `from_site`, a misspelt `on_conflict`, a name over 140 characters (L2).
+- `get_runtime_policies`, `register_runtime_policy` and `unregister_runtime_policy` show one text in the person's language through `frappe.throw` and raise `PolicyStoreError` from `i18n/policy_site_mismatch.json` (new `refusal_read` and `unavailable`, Arabic not yet reviewed) and log the original (L3). An unusable text file is logged once (L4). The simulated runtime answers the count query (L7).
+- ADR-0155: callers of `load_site_state` and what an empty answer leads to, for every operation; `provision_site` goes ahead as for a new tenant (M1), the rename and restore cases split (M2), one choice covers all conflicts, cancel not covered (L8), plan rows owed (L6).
+- 30 tests in the file (9 new); each of 18 fixes was removed once in a scratch copy and a test went red. Related files: 395 passed, 14 skipped.

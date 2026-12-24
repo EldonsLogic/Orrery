@@ -101,7 +101,20 @@ def _edit(name, old, new):
     return change
 
 
+def _moved_out(named):
+    """The old schema file, unchanged, one folder up; the list reaches it through `named`. Only its place is wrong."""
+    def change(rows, folder):
+        inside, outside = folder / rows[0]["schema"], folder.parent / f"{folder.name}-outside.json"
+        inside.rename(outside)
+        if named == "a link":
+            inside.symlink_to(outside)
+        else:
+            rows[0]["schema"] = str(outside) if named == "an absolute path" else f"../{outside.name}"
+    return change
+
+
 BROKEN = {
+    **{f"{x} leads out of the folder": _moved_out(x) for x in ("a relative path", "an absolute path", "a link")},
     "an older schema file was edited": _edit("blueprint-versions/blueprint-0.1.0.schema.json", '"title"', '"title" '),
     "the current file has another version": _edit("blueprint.schema.json", '"version": "0.16.0"', '"version": "0.17.0"'),
     "the current file accepts another version": _edit("blueprint.schema.json", '"const": "0.16.0"', '"const": "0.1.0"'),

@@ -58,3 +58,10 @@ Read at a907e7de by Claude Sonnet 5.6: PASS, 3 Low. Closed in one push, with mai
 - "Partner pending" now also stands at point 1 in `blueprint-versioning.md` and in the BPL-047 row.
 - The older gap of the second round is closed: a whole list of locations, components, entities, workflows, or of an entity's relations or components, counts as `destructive` when removed; an entity's whole list added is `data_shape`, a whole list of workflows, components or locations added stays `config`, as its items are. The review showed that the old label let no weaker approval through. An entity's whole `fields` list stays `config`: a plan without it is not valid.
 - The PR text has the full reading order, 33 items.
+
+## Fourth round: round 1 of the partner's side (2026-12-25)
+A model's read for the partner at 15589215 (Claude Sonnet 5.5, https://github.com/EldonsLogic/Orrery/pull/942#pullrequestreview-6501802450): no Blocker, High or Medium, 3 Low, RULES 42 PASS. The partner's own line-by-line read and the yes to the three points are still open.
+- L1: `validator/versions.py` resolves every path of the version list and refuses one that leads out of the list's folder (`../`, an absolute path, a link). The current file gets no hash at run time: its wording may still change, and a forgotten hash would stop every plan; the contract tests pin its shape.
+- L2: Q-87, Q-89 and Q-141 say "PART PENDING (partner)" at the front.
+- L3: the PR text names the merge order with #1006 and #1002. Found on the way: `test_0_16_0_changes_only_the_version_label` compared the wording too, although the current file may get other words without a new version. With this PR merged first, the one wording line of #1006 would have turned `main` red, and the frozen file may not be touched. The test now compares the two files without their wording; the frozen file stays held by its sha256.
+- Left alone: `accountant_view/view.py` builds a validator per call (speed only).

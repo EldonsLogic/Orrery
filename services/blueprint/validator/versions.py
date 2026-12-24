@@ -35,15 +35,20 @@ def parse_version(v: Any) -> tuple | None:
 
 @lru_cache(maxsize=4)
 def _load(path: str) -> dict[str, dict]:
-    rows = json.loads(Path(path).read_text(encoding="utf-8"))["versions"]
+    rows, folder = json.loads(Path(path).read_text(encoding="utf-8"))["versions"], Path(path).parent.resolve()
     out: dict[str, dict] = {}
     for i, row in enumerate(rows):
-        version, raw = row["schemaVersion"], (Path(path).parent / row["schema"]).read_bytes()
+        version, file = row["schemaVersion"], (folder / row["schema"]).resolve()
+        if not file.is_relative_to(folder):  # `../`, an absolute path or a link that leads out of `contracts/`
+            raise ValueError(f"blueprint-versions.json names a schema file outside its folder for {version}")
+        raw = file.read_bytes()
         schema, last = json.loads(raw), parse_version([*out][-1]) if out else (-1,)
         agrees = (parse_version(version) or (-1,)) > last \
             and schema["$defs"]["meta"]["properties"]["schemaVersion"] == {"const": version}
         if i == len(rows) - 1:
-            agrees = agrees and schema["version"] == version  # Q-88: one version number
+            # Q-88: one version number. No hash here: the current file may still get other words, and a forgotten hash
+            # would stop every plan. contracts/tests pins its shape.
+            agrees = agrees and schema["version"] == version
         else:
             agrees = agrees and hashlib.sha256(raw).hexdigest() == row["sha256"]
         if not agrees:

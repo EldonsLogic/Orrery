@@ -3247,17 +3247,17 @@
       },
       "keep": {
         "label": "We keep",
-        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or at once with Start again or Sign out. Backups keep them for 7 more days. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. The company that hosts the demo may log the address itself."
       },
       "ai": {
         "label": "AI copy",
-        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+        "text": "The AI provider may keep a copy of what it receives, abroad, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
       },
       "yes": {
         "label": "Your yes"
       }
     },
-    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "help": "A question about your data, or something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
       "ask": "Delete your answers and everything made from them, and start again?",

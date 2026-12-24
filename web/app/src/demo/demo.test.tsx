@@ -206,11 +206,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
             ['ما تكتبه', 'بيانات وهمية فقط. خدمة ذكاء اصطناعي تقرأ رسائلك.'],
             [
               'ما نحفظه',
-              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو الآن بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت مدة تصل إلى 30 يومًا بعد آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وتُحذف النسخ الاحتياطية بعد 7 أيام.',
+              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو فورًا بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وتبقى في النسخ الاحتياطية 7 أيام أخرى. وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت حتى مرور 30 يومًا على آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وقد تسجّل الشركة التي تستضيف العرض العنوان نفسه.',
             ],
             [
               'نسخة المزوّد',
-              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
+              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الخارج، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
             ],
             ['موافقتك', 'إذا فتحت العرض التجريبي فأنت توافق على ذلك.'],
           ]
@@ -218,11 +218,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
             ['You type', 'Made-up details only. An AI service reads your messages.'],
             [
               'We keep',
-              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days.',
+              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or at once with Start again or Sign out. Backups keep them for 7 more days. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. The company that hosts the demo may log the address itself.',
             ],
             [
               'AI copy',
-              'The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
+              'The AI provider may keep a copy of what it receives, abroad, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
             ],
             ['Your yes', 'If you open the demo, you agree to this.'],
           ];
@@ -233,6 +233,17 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const mail = host.querySelector('a[href="mailto:hello@seshna.com"]')!;
     expect(mail.textContent).toBe('hello@seshna.com');
     expect([follows(mail), follows(host.querySelector('input')!)]).toEqual([true, true]);
+    expect(mail.parentElement!.textContent).toMatch(locale === 'ar' ? /سؤال عن بياناتك/ : /question about your data/);
+  });
+
+  it('names in its notice only buttons that every page of the demo has', async () => {
+    const d = messages[locale].demo;
+    await mount(<DemoNotice />, locale);
+    const buttons = [...host.querySelectorAll('button')].map((b) => b.textContent);
+    for (const name of [d.restart.open, d.signOut.open]) {
+      expect(buttons).toContain(name);
+      for (const point of ['keep', 'ai'] as const) expect(d.notice[point].text).toContain(name);
+    }
   });
 
   it('takes the last refusal away while the next try runs', async () => {

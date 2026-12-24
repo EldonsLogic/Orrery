@@ -1075,7 +1075,29 @@ def test_phones_and_addresses_in_the_owners_words_are_not_stored(make):
 def test_the_notice_says_when_answers_are_deleted_and_what_is_hidden(lang):
     """L4: the notice and the setting cannot drift."""
     notice = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["notice"]["keep"]["text"]
-    assert str(Limits().keep_days) in notice
+    days = str(Limits().keep_days)
+    said = {"en": [f"Deleted {days} days after your last visit, or at once with Start again or Sign out.", "Backups keep them for 7 more days.",
+                   f"address until {days} days after your last visit, even after Start again or Sign out."],
+            "ar": [f"نحذفها بعد {days} يومًا من آخر زيارة لك، أو فورًا", "وتبقى في النسخ الاحتياطية 7 أيام أخرى.", f"حتى مرور {days} يومًا على آخر زيارة لك"]}
+    assert all(line in notice for line in said[lang])
+
+
+def test_the_words_go_at_once_and_the_scrambled_address_goes_with_the_row(make):
+    """What the notice and ADR-0141 item 6 say: Start again and Sign out delete the words at once; the digest of the address
+    stays with the row, because its AI cost counts for the address, and goes 30 days after the last visit."""
+    app = make(Provider())
+    last = app.store._now()
+    app.store._clock = lambda: last
+    one, two = Browser(app).sign_in(), Browser(app).sign_in()
+    one.say(STORY), two.say(STORY)
+    rows = lambda: app.store._db.execute("SELECT answers IS NOT NULL, practice IS NOT NULL, stamp IS NOT NULL, length(source) FROM spaces").fetchall()  # noqa: E731
+    assert [r[0] for r in rows()] == [1, 1]
+    assert one.call("POST", "/v1/demo/restart", {}).status == 200 and two.call("POST", "/v1/demo/sign-out", {}).status == 200
+    assert rows() == [(0, 0, 0, 64)] * 2 and "127.0.0.1" not in "".join(app.store._db.iterdump())
+    app.store._clock, app._purged = lambda: last + Limits().keep_days * 86_400 - 1, 0
+    assert one.call("GET", "/healthz").status == 200 and len(rows()) == 2
+    app.store._clock, app._purged = lambda: last + Limits().keep_days * 86_400, 0
+    assert one.call("GET", "/healthz").status == 200 and rows() == []
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])

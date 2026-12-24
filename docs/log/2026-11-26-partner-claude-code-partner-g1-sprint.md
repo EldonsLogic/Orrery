@@ -1543,3 +1543,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 00:42Z started: fix-check of #898 at 997e0e4a (Claude Sonnet 5.5) and of #921 at cc9ac442 (Claude Opus 5.5).
 - 00:43Z #925: both Lows fixed (Claude Sonnet 5.5, 79 tests pass, the new check proven by a break). #922: fix round 1 of 2 built (Claude Opus 5.5: 592 tests pass, 19 of 19 breaks caught). #919: fix round 1 of 2 committed and #912's head ead260b7 merged down (106 tests of the three files pass). Pushes and fix-checks follow.
 - 00:52Z pushed: #925 at 86258eac, #922 at 1a3603e8, #919 at 9cc3b79e. Fix-checks started: #922 and #919 by Claude Sonnet 5.5 (tax, last round), #925 by Claude Opus 5.5.
+- Correction: the pushes logged as 00:52Z were at 00:46Z.
+- 00:48Z #925 last fix-check by Claude Opus 5.5 posted at 86258eac: PASS; Eldon is asked when CI is green.
+- 00:50Z #898 approved at 997e0e4a (Claude Sonnet 5.5, RULES 42 PASS); 00:51Z #921 approved at cc9ac442 (Claude Opus 5.5, RULES 42 PASS).
+- 00:53Z #919 check by Claude Sonnet 5.5 posted at 9cc3b79e: our findings fixed, RULES 42 PASS, Eldon's changes 2 to 5 open; fix round 2 of 2 on his list started (Claude Opus 5.5, tax). Overnight choice, partner to confirm: the closing figure is the engine's own balance, as Eldon proposed.
+- 00:57Z #922 check by Claude Sonnet 5.5 posted at 1a3603e8: our findings fixed, RULES 42 PASS, Eldon's changes 1, 2, 4 and 5 open; fix round 2 of 2 on his list started (Claude Opus 5.5, tax).
+- 01:02Z coordinator 227 hands over to 228 (soft limit).

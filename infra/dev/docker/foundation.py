@@ -4,8 +4,8 @@
 
 `start` creates the local secrets on first run in a private file outside the repository (directory 0700, file
 0600; never printed, never on a command line: Compose and the containers get them by environment), starts the
-stack in a safe order, creates the synthetic site once and waits until every part really works. `status` checks
-each part. `stop` stops the containers and keeps the volumes. No command deletes a volume. No host port is used,
+stack in a safe order, creates the synthetic site once (later starts load the current code and apply its database
+updates) and waits until every part really works. `status` checks each part. `stop` stops the containers and keeps the volumes. No command deletes a volume. No host port is used,
 so it runs beside other stacks.
 """
 
@@ -40,6 +40,9 @@ if mode == "create":
                 "--mariadb-user-host-login-scope=%", "--db-root-password=" + e["DB_ROOT_PASSWORD"],
                 "--admin-password=" + e["ADMIN_PASSWORD"]] + [a for app in apps for a in ("--install-app", app)]
     sinks.run_bench_command()
+if mode == "migrate":
+    sys.argv = ["bench_helper", "frappe", "--site", site, "migrate"]
+    sinks.run_bench_command()
 out = {}
 try:
     if not os.path.isdir(site):
@@ -62,6 +65,12 @@ if mode == "status":
     except Exception as exc:
         out["ping"] = type(exc).__name__
 if mode == "status" and out["site"] == "ok":
+    try:
+        from frappe.modules.patch_handler import get_all_patches
+        done = set(frappe.get_all("Patch Log", filters={"skipped": 0}, pluck="patch"))
+        out["pending"] = len(set(get_all_patches()) - done)
+    except Exception as exc:
+        out["pending"] = type(exc).__name__
     try:
         from frappe.utils.scheduler import is_scheduler_inactive
         out["scheduler_inactive"] = is_scheduler_inactive(verbose=False)
@@ -209,9 +218,10 @@ def check_all(project, env):
     results += [(name, up[name], "authenticated PING answered" if up[name] else "not answering")
                 for name in ("redis-cache", "redis-queue")]
     data = probe(project, env, "status") if running.get("engine") else {"site": "not checked (engine not running)"}
-    ping = data.get("ping") is True
-    results.append(("engine", ping and data["site"] == "ok",
-                    f"ping {'answered' if ping else data.get('ping', 'not checked')}, site {data['site']}"))
+    ping, pending = data.get("ping") is True, data.get("pending")
+    behind = "" if data["site"] != "ok" or pending == 0 else f", database updates not applied: {pending} (run start)"
+    results.append(("engine", ping and data["site"] == "ok" and not behind,
+                    f"ping {'answered' if ping else data.get('ping', 'not checked')}, site {data['site']}{behind}"))
     down = [name for name in ("database", "redis-cache", "redis-queue") if not up[name]]
     if not running.get("engine") or data["site"] != "ok":
         down.append("engine")
@@ -279,6 +289,8 @@ def start(project, timeout):
     env = stack_env(load_secrets(project, create=True))
     began = time.monotonic()
     must(compose(project, env, "build", timeout=3600), "Building the engine image")
+    # A running process keeps the code it loaded, and no job may run while the database is updated.
+    must(compose(project, env, "stop", "engine", "worker", "scheduler", timeout=300), "Stopping the old processes")
     must(compose(project, env, "up", "-d", "mariadb", "redis-cache", "redis-queue", "engine", timeout=600),
          "Starting the database, Redis and the engine")
     deadline = time.monotonic() + timeout
@@ -292,7 +304,14 @@ def start(project, timeout):
         site = probe(project, env, "site")["site"]
         if result.returncode != 0 or site != "ok":
             raise Failure(f"Creating the site failed ({site}):\n{(result.stdout + result.stderr)[-1500:]}")
-    elif site != "ok":
+    elif site == "ok":
+        result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", "migrate", stdin=PROBE,
+                         timeout=1800)
+        site = probe(project, env, "site")["site"]
+        if result.returncode != 0 or site != "ok":
+            raise Failure(f"Applying the database updates failed ({site}); the worker and the scheduler stay "
+                          f"stopped:\n{(result.stdout + result.stderr)[-1500:]}")
+    else:
         raise Failure(f"The site {SITE} is {site}. It is not repaired automatically; inspect it or use another "
                       "--project.")
     probe(project, env, "enable")

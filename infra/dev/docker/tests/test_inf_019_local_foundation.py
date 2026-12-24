@@ -181,7 +181,8 @@ class CommandTests(unittest.TestCase):
         for broken in ("mariadb", "redis-cache", "redis-queue"):
             def fake_compose(project, env, *args, **kwargs):
                 return subprocess.CompletedProcess(args, 1 if broken in args else 0, "", "")
-            probe = {"site": "ok", "ping": True, "job": "not run (ConnectionError)", "scheduler_inactive": False}
+            probe = {"site": "ok", "ping": True, "pending": 0, "job": "not run (ConnectionError)",
+                     "scheduler_inactive": False}
             with mock.patch.object(foundation, "containers", return_value=rows), \
                     mock.patch.object(foundation, "compose", side_effect=fake_compose), \
                     mock.patch.object(foundation, "probe", return_value=probe):
@@ -195,6 +196,67 @@ class CommandTests(unittest.TestCase):
                 mock.patch.object(foundation, "compose", return_value=subprocess.CompletedProcess([], 0, "", "")):
             results = {part: ok for part, ok, _ in foundation.check_all("proj", {})}
         self.assertEqual([p for p, ok in results.items() if not ok], ["engine", "worker", "scheduler"])
+
+    def run_start(self, sites, migrate_exit=0):
+        """`start` with a fake Compose; returns its exit code and the steps in order."""
+        steps, sites = [], iter(sites)
+
+        def fake_compose(project, env, *args, stdin=None, **kwargs):
+            mode = args[-1] if stdin else ""
+            steps.append(mode or " ".join(args))
+            code, out = 0, ""
+            if mode == "site":
+                out = "PROBE " + json.dumps({"site": next(sites)})
+            elif mode == "migrate":
+                code = migrate_exit
+            elif args[0] == "ps":
+                out = json.dumps({"Service": "engine", "State": "running", "Health": "healthy"})
+            return subprocess.CompletedProcess(args, code, out, "")
+
+        with mock.patch.object(foundation, "compose", side_effect=fake_compose), \
+                mock.patch.object(foundation, "has_volumes", return_value=False), \
+                mock.patch.object(foundation, "wait_healthy", return_value=[]), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return foundation.main(["start", "--project", "proj"]), steps
+
+    def test_start_loads_the_current_code_and_updates_an_existing_site_first(self):
+        code, steps = self.run_start(["ok", "ok"])
+        self.assertEqual(code, 0)
+        app_stop = steps.index("stop engine worker scheduler")
+        engine_up = steps.index("up -d mariadb redis-cache redis-queue engine")
+        workers_up = steps.index("up -d --no-deps worker scheduler")
+        self.assertLess(app_stop, engine_up)
+        self.assertLess(engine_up, steps.index("migrate"))
+        self.assertLess(steps.index("migrate"), workers_up)
+        self.assertNotIn("create", steps)
+
+    def test_a_failed_update_stops_start_before_any_background_work(self):
+        for sites, migrate_exit in ((["ok", "ok"], 1), (["ok", "broken (X)"], 0)):
+            with self.subTest(sites=sites, migrate_exit=migrate_exit):
+                code, steps = self.run_start(sites, migrate_exit)
+                self.assertEqual(code, 2)
+                self.assertNotIn("up -d --no-deps worker scheduler", steps)
+
+    def test_a_new_site_is_created_and_not_updated(self):
+        code, steps = self.run_start(["missing", "ok"])
+        self.assertEqual(code, 0)
+        self.assertIn("create", steps)
+        self.assertNotIn("migrate", steps)
+
+    def test_status_fails_while_a_database_update_is_missing(self):
+        rows = {name: {"State": "running", "ID": "abc123def456"} for name in
+                ("mariadb", "redis-cache", "redis-queue", "engine", "worker", "scheduler")}
+        for pending, works in ((0, True), (2, False), (None, False)):
+            probe = {"site": "ok", "ping": True, "pending": pending, "job": "finished", "job_result": "pong",
+                     "job_worker": "abc123def456", "scheduler_inactive": False, "tick_age": 1}
+            with mock.patch.object(foundation, "containers", return_value=rows), \
+                    mock.patch.object(foundation, "uptime", return_value=100), \
+                    mock.patch.object(foundation, "compose", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                    mock.patch.object(foundation, "probe", return_value=probe):
+                results = {part: (ok, detail) for part, ok, detail in foundation.check_all("proj", {})}
+            with self.subTest(pending=pending):
+                self.assertEqual({p for p, (ok, _) in results.items() if not ok}, set() if works else {"engine"})
+                self.assertEqual("run start" in results["engine"][1], not works)
 
     def test_stop_keeps_the_data(self):
         foundation.load_secrets("proj", create=True)

@@ -182,8 +182,9 @@ def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_sta
 
 
 def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811
-    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold."""
-    text = "we are in dubai with 3 branches and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
+    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold.
+    The owner's "SQL" passes in the later events too."""
+    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
     ids = [q.id for q in CATALOG.questions if q.type == "boolean"][:9]
     ai.on(text, [(q, {CATALOG.get(q).keys[0]: True}, "many kinds of tiles") for q in ids])
     say(host, "hello")

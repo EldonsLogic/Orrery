@@ -85,6 +85,19 @@ def test_refuses_an_app_origin_beyond_loopback(origin):
         apphost.make_server(port=0, token=TOKEN, origin=origin)
 
 
+def test_a_question_that_was_never_shown_takes_no_answer(host, monkeypatch):
+    """A refused reply hides its question. The first one takes any text as the company's name."""
+    words = apphost.LABELS["en"]
+    with monkeypatch.context() as m:
+        m.setitem(words, "question", "`tabSales Order` {number} {total} {text}")
+        assert say(host, "hello") == words["not_shown"]
+    reply = say(host, "Al Noor Trading")
+    session = next(iter(host.deps.runtime._sessions.values()))[0]
+    assert words["resume"] in reply and apphost.load_catalog().questions[0].text["en"] in reply and session.answers == {}
+    say(host, "Al Noor Trading")  # the question has been shown now
+    assert "q_company_name" in session.answers
+
+
 @pytest.mark.parametrize("value", ["Frap" "pe Trading", "Sample \ud800 Trading"])
 def test_a_reply_that_cannot_be_sent_is_a_500_with_no_detail(host, monkeypatch, value):
     monkeypatch.setattr(host.deps.runtime, "draft", lambda principal: {"status": "draft", "blueprint": value})

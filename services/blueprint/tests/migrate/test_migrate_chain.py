@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from migrate import CURRENT_SCHEMA_VERSION, REGISTRY, OperatorGrant, Registry, migrate
+from migrate.__main__ import main
 from migrate.core import PRE_LIVE_FROZEN, parse_version
-from validator import validate, versions
+from validator import Report, validate, versions
+from validator.schema_step import run_schema
 
 REPO = Path(__file__).resolve().parents[4]
 C = REPO / "contracts"
@@ -95,14 +97,35 @@ def test_a_step_whose_result_breaks_the_next_schema_is_refused(spoil):
     assert all("0.1.0->0.16.0" in i.message for i in r.errors)
 
 
+def _unknown_entity(d):
+    """Fits the schema and breaks a rule (BP-REF-001)."""
+    d["roles"][0]["permissions"][0]["entity"] = "no_such_entity"
+    rep = Report()
+    run_schema(d, versions.schema_of(d), rep)
+    assert rep.ok
+
+
 def test_a_result_that_fits_the_schema_but_not_the_rules_is_refused():
     """The last document also passes the whole validator, not the schema alone."""
     def bad(d):
-        d["roles"][0]["inherits"] = ["no_such_role"]
-        d["meta"]["defaultLocale"] = "fr"
+        _unknown_entity(d)
         return d
     doc = _load()
     _refused(migrate(doc, registry=_reg(bad)), "MIG-VALID-001", doc, _load())
+
+
+@pytest.mark.parametrize("spoil", [lambda d: d.pop("company"), _unknown_entity])
+@pytest.mark.parametrize("state", ["draft", "owner_approved"])
+def test_a_document_already_at_the_version_passes_the_whole_validator_or_is_refused(spoil, state, tmp_path, capsys):
+    """Nothing to migrate is no reason to say ok: the first document breaks the schema, the second only a rule."""
+    doc = migrate(_load()).blueprint
+    doc["meta"]["buildState"] = state
+    assert migrate(doc).noop
+    spoil(doc)
+    _refused(migrate(doc), "MIG-VALID-001", doc, copy.deepcopy(doc))
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert main([str(path)]) == 1 and json.loads(capsys.readouterr().out)["ok"] is False
 
 
 def test_a_middle_step_is_checked_too(monkeypatch):

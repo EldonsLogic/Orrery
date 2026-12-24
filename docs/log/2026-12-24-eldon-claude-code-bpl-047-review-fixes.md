@@ -1,0 +1,35 @@
+# Session log: bpl-047-review-fixes
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: Claude Code / Claude Opus 5.6 (claude-opus-5-6)
+Plan IDs: BPL-047
+
+## Summary
+The findings of the security review of #942 (RULES 42, read by Claude Sonnet 5.6: PASS, 1 Medium, 6 Low) closed in one push. L3 stays as a written condition.
+
+## Files touched
+- M1: ADR-0144 decision 5 and open point 3, Q-87, the BPL-047 row, `docs/architecture/blueprint-versioning.md`: no stored plan is migrated until the build state machine can take a migrated revision. `test_bs_migrated_frozen.py` holds the refusal, `test_migrate_control_plane_only.py` holds that nothing calls the control plane's migration.
+- L1: `services/blueprint/migrate/core.py`: a document already at the target passes the whole validator or is refused.
+- L2: `services/blueprint/diff/bpdiff/engine.py`: a diff with a version on one side only is refused; the readers without a version check are named in the row and in ADR-0144.
+- L4: `services/blueprint/validator/schema_step.py`: NaN and Infinity are refused with their place.
+- L5: `services/blueprint/migrate/__main__.py`: half a surrogate pair is unreadable input, no traceback.
+- L6: `contracts/tests/test_blueprint_versions.py`: a hash of the current shape and rules, so a change without a new version is red.
+- L3: ADR-0144, a condition before the first step that changes content.
+
+## Decisions
+- None taken. ADR-0144 (Proposed) has a third open point for the founders: how a migrated plan can be approved again. Recommendation: one recorded `migrated` event that only the control plane can write.
+
+## Found on the way
+- A strict one-sided rule in the diff would have refused every first build: the compiler compares with an empty start that has no `meta`. The exception is now named in the call (`from_empty=True`).
+- The older test for "fits the schema, breaks a rule" used a document that also broke the schema, so it did not prove the full check after the last step. It now uses one that breaks a rule only.
+- Seen and left alone: the diff raises `IndexError` in `bpdiff/classify.py` when one side lacks the whole `entities` list. Such a plan is invalid, and the code is older than this PR.
+
+## Tests
+- Red first: 13 of the new cases (L1, L2, L4, L5) failed on the code before the fix. The three cases for M1 passed there: they hold a refusal that exists. The L6 test was shown red by changing a limit in the schema.
+- Touched test files and those around them (migration, diff, metrics, build state, validator input, version registry, three compiler files): 596 passed and one failed, a mistake in that new test; it and the chain tests again after the correction: 95 passed. Contract version tests: 33 passed.
+- 12 rules broken one at a time in a copy; each turned a named test red. One break first went unnoticed (the full check of a document already at the target); the test was corrected.
+- Not run here: full suites (CI), a real engine.
+
+## Next step
+Round 1 of the partner on #942 and Eldon's answers to the three open points of ADR-0144.

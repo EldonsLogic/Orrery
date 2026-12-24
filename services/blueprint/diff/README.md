@@ -17,6 +17,7 @@ v = diff_validated(a, b, ctx)   # ValidatedDiff: .diff, .base_report, .target_re
 ```
 
 - `apply` checks the base first: the SHA-256 of `a` as canonical JSON (sorted keys, no spaces, UTF-8) must equal `d["base"]["hash"]`, else `BPD-BASE-001`. Each operation also checks the current value against its recorded `before`; the result must equal `d["target"]["hash"]`.
+- `diff(a, b, from_empty=True)` is for the compiler's first build only: its empty start has no `meta`, so no schema version (else `BPD-INPUT-004`).
 - `diff_validated` runs the validator (`services/blueprint/validator`, imported, not edited) on both revisions. A diff against an invalid revision is still produced and flagged: `BPD-VALID-001` base invalid, `BPD-VALID-002` target invalid.
 
 ### Run
@@ -65,7 +66,7 @@ Top level: `schema` (`bpdiff/0.1.0`), `base` and `target` (`hash`, `revision`, `
 
 `BPD-<NOUN>-ADDED|REMOVED` when an element is added or removed (NOUN of the element: `LOCATION`, `COMPONENT`, `ENTITY`, `FIELD`, `OPTION`, `RELATION`, `BINDING`, `WORKFLOW`, `STATE`, `TRANSITION`, `GUARD`, `ROLE`, `PERMISSION`, `APPROVAL`, `CONDITION`, `STEP`, `REPORT`, `METRIC`, `FILTER`, `INTEGRATION`, `MAPPING`, `GLOSSARY-TERM`, `REDUCED-PERIOD`, `HOLIDAY-OVERRIDE`, and the module nouns in `bpdiff/model.py`, for example `SEGMENT`, `EMAIL-TEMPLATE`, `TEMPLATE-BLOCK`, `AB-TEST`); `BPD-<NOUN>-REORDERED`; `BPD-<NOUN>-CHANGED` for anything inside a subject (for sections without elements the noun is `COMPANY`, `COMPLIANCE`, `BRANDING`, `META`, `I18N`, or `BLUEPRINT`). Specific codes: `BPD-FIELD-TYPE-CHANGED`, `BPD-FIELD-REQUIRED-CHANGED`, `BPD-BRANDING-COLOUR-CHANGED`, `BPD-ROLE-SCOPE-CHANGED`, `BPD-<NOUN>-LABEL-CHANGED` (a label key changed inside an element).
 
-Error codes (`BpdError.code`): `BPD-INPUT-001` nesting over 64, `BPD-INPUT-002` not plain JSON (or unreadable file), `BPD-INPUT-003` root not an object, `BPD-INPUT-004` the revisions name different schema versions (migrate the older one first, ADR-0144), `BPD-BASE-001` base hash mismatch, `BPD-APPLY-001` operation does not fit (missing path, key clash, stale `before`), `BPD-APPLY-002` result hash differs from the recorded target, `BPD-DIFF-001` malformed diff.
+Error codes (`BpdError.code`): `BPD-INPUT-001` nesting over 64, `BPD-INPUT-002` not plain JSON (or unreadable file), `BPD-INPUT-003` root not an object, `BPD-INPUT-004` the revisions name different schema versions, or only one names a version (migrate the older one first, ADR-0144), `BPD-BASE-001` base hash mismatch, `BPD-APPLY-001` operation does not fit (missing path, key clash, stale `before`), `BPD-APPLY-002` result hash differs from the recorded target, `BPD-DIFF-001` malformed diff.
 
 ## Classification
 

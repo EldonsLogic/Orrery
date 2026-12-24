@@ -249,3 +249,17 @@ def test_only_the_migrate_package_and_tests_name_the_grant():
         if re.search(r"OperatorGrant", path.read_text(encoding="utf-8", errors="ignore")):
             hits.append(rel)
     assert hits == []
+
+
+def test_nothing_migrates_a_stored_plan_yet():
+    """The build state machine cannot take a migrated revision, so the control plane's service stays unused until open
+    point 3 of ADR-0144 is answered (BPL-047 row; tests/build_state/test_bs_migrated_frozen.py holds the refusal)."""
+    hits = []
+    for top in ("apps", "connectors", "evals", "scripts", "services"):
+        for path in (REPO / top).rglob("*.py"):
+            rel = path.relative_to(REPO)
+            if _SKIP_DIRS & set(rel.parts) or "tests" in rel.parts or "blueprintmigration" in rel.parts:
+                continue
+            if re.search(r"blueprintmigration|MigrationGrantService|migrate_stored", path.read_text(encoding="utf-8", errors="ignore")):
+                hits.append(rel.as_posix())
+    assert hits == []

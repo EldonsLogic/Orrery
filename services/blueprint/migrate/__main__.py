@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         doc = json.loads(args.blueprint.read_text(encoding="utf-8"))
+        json.dumps(doc, ensure_ascii=False).encode("utf-8")  # half a surrogate pair cannot be printed: a ValueError here
     except (OSError, ValueError, RecursionError) as exc:
         print(json.dumps({"ok": False, "errors": [{"code": "MIG-INPUT-002", "path": "/",
                                                       "message": f"cannot read input ({type(exc).__name__})"}]}))

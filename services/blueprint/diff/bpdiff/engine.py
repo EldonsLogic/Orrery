@@ -19,20 +19,22 @@ def _ref(bp: dict) -> dict:
             "id": ident if type(ident) is str else None}
 
 
-def diff(a: dict, b: dict) -> Diff:
+def diff(a: dict, b: dict, *, from_empty: bool = False) -> Diff:
     """Operations that turn revision `a` into revision `b`. Inputs are never modified.
 
     Arrays of id-keyed objects are matched by key (see model.KEYED), everything else by position
     or as a whole. Operation order is deterministic: objects by sorted key, arrays in order;
     inside a keyed array: nested changes of kept elements, removals (high index first), additions
     (low index first), then one reorder if the kept order still differs.
+    `from_empty`: `a` is the compiler's empty start of a first build, which has no `meta` and so no schema version.
     """
     validate_input(a)
     validate_input(b)
     va, vb = (d["meta"].get("schemaVersion") if type(d.get("meta")) is dict else None for d in (a, b))
-    if va is not None and vb is not None and not eq(va, vb):  # a new encoding is not a change anyone decided
-        raise BpdError("BPD-INPUT-004", "the two revisions name different schema versions in meta.schemaVersion; "
-                                        "migrate the older one first, then compare")
+    # a new encoding is not a change anyone decided, and a side without a version cannot be compared
+    if not eq(va, vb) and not (from_empty and "meta" not in a):
+        raise BpdError("BPD-INPUT-004", "the two revisions name different schema versions in meta.schemaVersion, or only "
+                                        "one names a version; add the missing one or migrate the older one, then compare")
     raw: list[tuple] = []
     _walk(a, b, (), (), raw)
     ops = [build_op(kind, path, before, after, index, make_labels(path, a, b))

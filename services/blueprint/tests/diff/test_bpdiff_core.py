@@ -278,3 +278,28 @@ def test_revisions_in_different_schema_versions_are_refused_both_ways():
             bpdiff.diff(a, b)
         assert e.value.code == "BPD-INPUT-004" and "meta.schemaVersion" in e.value.message
     assert bpdiff.diff(new, copy.deepcopy(new))["ops"] == []
+
+
+@pytest.mark.parametrize("drop", [lambda d: d["meta"].pop("schemaVersion"), lambda d: d.pop("meta")])
+def test_a_revision_without_a_version_against_one_with_is_refused_both_ways(drop):
+    old, new = h.base(), h.base()
+    drop(old)
+    for a, b in ((old, new), (new, old)):
+        with pytest.raises(bpdiff.BpdError) as e:
+            bpdiff.diff(a, b)
+        assert e.value.code == "BPD-INPUT-004" and "meta.schemaVersion" in e.value.message
+    assert bpdiff.diff(old, copy.deepcopy(old))["ops"] == []
+
+
+def test_only_the_empty_start_of_a_first_build_may_have_no_version():
+    """The compiler's start has no `meta` at all; a plan that lost its version stays refused."""
+    from compiler.steps import skeleton
+    plan = h.base()
+    empty = skeleton(plan)
+    assert "meta" not in empty and bpdiff.diff(empty, plan, from_empty=True)["ops"]
+    lost = h.base()
+    del lost["meta"]["schemaVersion"]
+    for a, b, kw in ((lost, plan, {"from_empty": True}), (plan, empty, {"from_empty": True}), (empty, plan, {})):
+        with pytest.raises(bpdiff.BpdError) as e:
+            bpdiff.diff(a, b, **kw)
+        assert e.value.code == "BPD-INPUT-004"

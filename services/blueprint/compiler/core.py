@@ -98,7 +98,7 @@ def _compile(bp: Any, registry: Any, mapping: Any, environment: str, features: A
              backward: bool = False) -> dict:
     resolved = _gates(bp, registry, mapping, environment)
     meta, target = bp["meta"], bp["meta"]["engineTarget"]
-    d = bpdiff.diff(skeleton(bp), bp)
+    d = bpdiff.diff(skeleton(bp), bp, from_empty=True)
     steps, skipped, issues = steps_from_ops(d["ops"], backward=backward)
     issues += split_gate(steps, features) + (forward_refs(steps) if backward else [])
     issues += [Issue("CMP-ART-006", key[1], "duplicate step key") for key in duplicate_step_keys(steps)]

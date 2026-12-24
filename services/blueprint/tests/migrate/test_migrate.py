@@ -159,3 +159,15 @@ def test_cli(tmp_path, capsys):
     capsys.readouterr()
     p = subprocess.run([sys.executable, "-m", "migrate", str(f)], cwd=BP, capture_output=True, text=True)
     assert p.returncode == 0 and json.loads(p.stdout)["ok"]
+
+
+@pytest.mark.parametrize("spoil", [lambda d: d["roles"][0]["labels"].update(en="a\ud800"), lambda d: d.update({"\ud800": 1})])
+def test_cli_refuses_half_a_character_without_a_crash(tmp_path, spoil):
+    """JSON can spell one half of a surrogate pair, UTF-8 cannot print it. In a label (valid otherwise) and in a key."""
+    d, f = fx(), tmp_path / "b.json"
+    spoil(d)
+    f.write_text(json.dumps(d), encoding="utf-8")
+    p = subprocess.run([sys.executable, "-m", "migrate", str(f)], cwd=BP, capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 1 and p.stderr == ""
+    out = json.loads(p.stdout)
+    assert out["ok"] is False and out["errors"][0]["code"] == "MIG-INPUT-002"

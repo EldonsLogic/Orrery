@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import date, datetime
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -54,6 +56,16 @@ def load_schema(ctx: ValidationContext | None, blueprint: Any) -> dict:
     return _load(str(ctx.schema_path)) if ctx and ctx.schema_path else schema
 
 
+def _not_finite(value: Any, path: tuple = ()) -> Iterator[tuple]:
+    """Paths of NaN and the infinities. Python's JSON reader takes them, JSON has no such number, and a field without a
+    type in the schema (an entity field's `default`) lets them through."""
+    if isinstance(value, float) and not math.isfinite(value):
+        yield path
+    elif isinstance(value, (dict, list)):
+        for k, v in value.items() if isinstance(value, dict) else enumerate(value):
+            yield from _not_finite(v, path + (k,))
+
+
 def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
     """Add BP-SCHEMA-001 errors. `version` and `x-validator-rules` are unknown keywords and are ignored."""
     if not isinstance(blueprint, dict):
@@ -66,6 +78,8 @@ def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
         report.error("BP-SCHEMA-001", ptr(*e.absolute_path), msg)
     if len(errs) > MAX_SCHEMA_ERRORS:
         report.error("BP-SCHEMA-001", "", f"{len(errs) - MAX_SCHEMA_ERRORS} more schema errors not shown")
+    for path in islice(_not_finite(blueprint), MAX_SCHEMA_ERRORS):
+        report.error("BP-SCHEMA-001", ptr(*path), "NaN and Infinity are not numbers a Blueprint can hold; write a finite number")
 
 
 def _resolve(schema: dict, root: dict) -> dict:

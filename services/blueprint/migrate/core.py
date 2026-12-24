@@ -7,7 +7,7 @@ MIG-REG-001 bad registration (malformed, not upward)      MIG-REG-002 duplicate 
 MIG-STATE-001 buildState is not draft and no flag         MIG-STEP-001 step raised or returned a non-object
 MIG-STEP-002 step touched meta.revision, id or buildState MIG-STEP-003 step set meta.schemaVersion itself
 MIG-VALID-001 the document fails the schema of its own version before the first step or after a step, or the result
-  fails the validator (a version without a schema in the registry fails too)
+  (also of a document that is already at the target) fails the validator; a version without a schema fails too
 MIG-STATE-002 allow_non_draft is not an OperatorGrant (BPL-047, Q-87)
 MIG-STATE-003 the control plane's verifier did not accept the OperatorGrant (or no verifier was supplied)
 MIG-STATE-004 a live Blueprint is not migrated with an OperatorGrant (refused; a stricter process is needed)
@@ -254,8 +254,9 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
         return _fail(Issue("MIG-VER-002", "/", f"target {target} is not a known version"))
     if parse_version(target) < parse_version(start):
         return _fail(Issue("MIG-VER-004", "/", f"downgrade {start} to {target} is not supported"))
-    if start == target:  # already there: no-op, still a copy
-        return MigrationResult(copy.deepcopy(blueprint), start, target, [], [])
+    if start == target:  # already there: no step, still checked and still a copy
+        problems = _invalid(blueprint, f"already {target}", full=True) if validate_result else []
+        return _fail(*problems) if problems else MigrationResult(copy.deepcopy(blueprint), start, target, [], [])
     frozen = meta.get("buildState") != "draft"
     if frozen and allow_non_draft is None:
         return _fail(Issue("MIG-STATE-001", "/meta/buildState",

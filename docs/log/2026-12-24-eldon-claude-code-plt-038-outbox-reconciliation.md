@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6 (author; no advisor, no sub-agents
 Plan IDs: PLT-038
 
 ## Summary
-The last part of PLT-038 on fakes: an event refused for good becomes a dead letter that holds up its own record only, `R-OUTBOX` reports waiting events, dead letters and sequence gaps per tenant, and the review findings of this row that were still open on main are closed. The row stays `doing` until the partner has named the row that takes the engine outbox (round 3).
+The last part of PLT-038 on fakes: an event refused for good becomes a dead letter that holds up its own record only, `R-OUTBOX` reports waiting events, dead letters and sequence gaps per tenant, and the review findings of this row that were still open on main are closed. The row goes to `done` with this PR; ERP-047 takes the engine's own outbox (round 4).
 
 ## Brief (ADR-0031 condition 4)
 From Eldon's coordinator session, shortened: finish PLT-038. An audit found one rest, `R-OUTBOX` (record-ownership.md 4.5 and 6.4). Check each audit statement against main. Tests first, on fakes and made-up data. (1) An event refused for good goes to a dead letter with reason, time and tenant; later events of other records go on; it never overtakes an earlier event of the same record; a passing fault is tried again and never dead-lettered. (2) The job reports the age of the oldest waiting event, dead letters and sequence gaps per tenant, under the time limit of #937. (3) Nothing of one tenant reaches another, no payload in logs, fail closed when a store does not answer. Rules as named constants with their source; a number that is a founder's choice gets a careful default and becomes a question in the PR. Only this plan row may change, to `done` if its whole scope is met. Draft PR only.
@@ -95,6 +95,9 @@ Checks of round 3:
 - With the change: 237 passed, and again three times. One older case compared the order of the alerts of a second night and was changed with the rule: a check that failed last night comes last.
 - 13 rules broken one at a time on a copy, from a green start: each made a test fail.
 - The whole control-plane suite runs on CI only.
+
+## Round 4: the partner's answer
+The third push passed its check (Claude Sonnet 5.6 at e4232c189, RULES 42 passed). The partner answered question 6 on 2026-12-24 (https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8047143971): ERP-047 takes the engine's own outbox, no new row. They add to that row in their next plan edit: order per record behind a dead letter, a store failure uses up no try, a way to release a dead letter, the age of the oldest waiting event. The event whose cause is not stored yet goes into the same row; they have not checked that point yet. Written into record-ownership 4.5 and section 8 point 11 (f); PLT-038 set to `done`. The ERP-047 row is not touched here. The partner's side on points (a) to (e) is still pending. Text only, main (7c32b3cca) merged; no code and no test changed.
 
 ## Tokens or cost
 Unknown.

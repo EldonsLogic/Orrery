@@ -46,10 +46,20 @@ Restricted feature-flag acts (`propose`, `approve`, one-person `release_kill`) s
 - README, before any route: a lost code is explained in plain words, an approver can read an open proposal, and whether `approve` asks for the proposer's role again is settled.
 - Tests first: 20 failed, 142 passed against the old code. Now 421 feature-flag tests and the control-plane suite, 1841, pass. Each new rule broken once on a copy: 24 of 24 red. With a lock put back (5 ways) the run ends red after 8 to 28 s; with the time limit taken out it was still hanging after 75 s.
 
+## Third round: two people lift a safety stop (both founders, 2026-12-24, comments on PR #935)
+Worker subagent of the coordinator, Claude Opus 5.6. `main` (db82adf99) merged first, in its own commit, without a conflict.
+- **Which stops:** the code's own list. A kill on a flag of `RESTRICTED_CATEGORIES` (`agent_authority`, `money`, `compliance`), on a tenant or on the platform. Until now one person could lift the first and the last of the three categories. A kill on a standard (`rollout`) flag is still lifted by one person with a ticket; the founders were asked about risky features only.
+- **How:** the existing `propose` and `approve`, no second mechanism. The request keeps its reason, 15 minutes, single use and the kill epoch; the lift is one sealed record with both names, the request another, joined by the first ticket reference.
+- **New:** a stop that is on can be set again; that is recorded and ends every open request (before, the second press wrote nothing and a request made earlier still lifted the stop). A press that meets another write is tried again, up to 5 times, and a refused press is noted. `withdraw_release` takes a request back. At approval the person who asked must still be active, with no sessions ended, and hold the role, and the same-person question is asked again after the payment.
+- This closes Eldon's answers 4 and 9 and points 1 to 4 of the next-slice list in the line-by-line of 05:32Z, and the partner's L1 (two more paths on the 300 s window named) and L2 (README says where an expired enable proposal is traced).
+- **With one holder of the role** the stop stays on. Written in docs/security/money-kill-release.md section 2.
+- Decision recorded in ADR-0047 F2 (Proposed, edited in place); ADR-0076 item 12 (Accepted) is unchanged and this goes further than it asks. No open question existed for this.
+- Tests first: 75 failed, 26 passed against the old code (`test_flags_sec026_two_people.py`). Now 524 feature-flag tests pass. Each rule broken once on a copy: 37 of 37 turn a named test red. Older tests in which one person lifted a stop on a restricted flag use a standard flag now. An older service-token test used an ended session, so it did not show that the kind is refused; it does now.
+- Left for the next slice: points 5 to 8 of the same list (a void request or a full quota costs a code; an unrelated flag change makes a one-person release fail; the refusal line names the target; four more README conditions before any address).
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
 - SEC-026: review-queue `claim`, staff-change approval and blueprint migration still use the 300 s window.
 - The approver's screen needs a read of an open proposal to show it and mint its ticket; none exists yet (written in the README as a condition for any route).
-- The proposer's role is not asked again at approval, only whether the account is active.

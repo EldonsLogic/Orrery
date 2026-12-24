@@ -131,3 +131,4 @@ class Proposal:
     expires_at: int
     bound: object = None  # (flag state or None, kill epoch) it was proposed against
     step_up: Optional[str] = None  # log reference of the proposer's spent ticket
+    session: Optional[int] = None  # the proposer's session version: ending their sessions ends the proposal

@@ -10,7 +10,7 @@ from featureflags import FlagError, approve_binding, propose_binding
 from featureflags.stepup import ticket_ref
 from featureflags.store import MAX_PER_PROPOSER
 from identity.mfa.stepup import ticket_hash
-from test_flags_sec026_stepup import ACTS, MONEY, R, act, snap, spent
+from test_flags_sec026_stepup import ACTS, K, MONEY, R, act, snap, spent
 
 SOON, LONG = 5, 30  # seconds a broken rule may cost
 
@@ -104,7 +104,7 @@ def test_a_kill_lands_while_identity_has_not_answered(w, name, slow):
     want = "FLG-015" if name == "approve" else "FLG-040"
     assert out["err"].code == want
     trace(w, want, t)
-    assert spent(w, c, t, b) and (name != "release" or R in w.store.kill_state().flags)
+    assert spent(w, c, t, b) and (name != "release" or K in w.store.kill_state().flags)
 
 
 # --- what changed while identity answered ------------------------------------------------------
@@ -149,8 +149,8 @@ LOST = {"role": (lambda w, sid: w.roles.held.discard((sid, "platform_admin")), "
         "token": (lambda w, sid: w.clock.advance(600), "FLG-010", "IDN-004")}
 
 
-@pytest.mark.parametrize("name", ACTS)
-@pytest.mark.parametrize("lost", LOST)
+@pytest.mark.parametrize("lost, name", [(lost, name) for lost in LOST for name in ACTS
+                                        if (lost, name) != ("role", "release")])  # a standard flag needs no role
 def test_a_person_who_lost_the_right_while_identity_answered_changes_nothing(w, name, lost):
     c, b, call = act(w, name)
     t, (change, code, reason) = w.ticket(c, b), LOST[lost]
@@ -165,14 +165,16 @@ def test_a_person_who_lost_the_right_while_identity_answered_changes_nothing(w, 
     assert spent(w, c, t, b)  # also with the right given back
 
 
-@pytest.mark.parametrize("change", [lambda w: staff_row(w, "s-1", active=False), lambda w: staff_row(w, "s-1", active="yes"),
-                                    lambda w: w.repo._staff.pop("s-1")])
-def test_a_proposer_disabled_while_identity_answered_applies_nothing(w, change):
+@pytest.mark.parametrize("change, code, why", [
+    (lambda w: staff_row(w, "s-1", active=False), "FLG-015", "proposer_inactive"),
+    (lambda w: staff_row(w, "s-1", active="yes"), "FLG-015", "proposer_inactive"),
+    (lambda w: w.repo._staff.pop("s-1"), "FLG-012", "link_lookup")])
+def test_a_proposer_disabled_while_identity_answered_applies_nothing(w, change, code, why):
     c, b, call = act(w, "approve")
     t, before, n = w.ticket(c, b), snap(w), len(w.store.denials())
     meanwhile(w, lambda: change(w))
-    assert refusal(lambda: call(c, t)) == "FLG-015"
-    trace(w, "FLG-015", t, "proposer_inactive")
+    assert refusal(lambda: call(c, t)) == code
+    trace(w, code, t, why)
     assert len(w.store.denials()) == n + 1 and snap(w)[:4] == before[:4] and spent(w, c, t, b)
 
 

@@ -10,7 +10,7 @@ JSON boolean or integer, `epoch` and `expires_at` are integers):
 - propose: `["flags.propose/v1", kind, flag_key, tenant_id, user_id, value, reason, epoch]`
 - approve: `["flags.approve/v1", proposal_id, kind, flag_key, tenant_id, user_id, value,
   reason, proposer, expires_at]`
-- one-person kill release: `["flags.kill.release/v1", flag_key, reason, epoch]`
+- one-person kill release (a standard flag): `["flags.kill.release/v1", flag_key, reason, epoch]`
 
 `epoch` is the kill epoch the person was shown: any kill engaged or released after that
 makes the ticket worthless, so a release meant for one incident cannot end the next.

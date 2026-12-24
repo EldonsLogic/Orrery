@@ -11,7 +11,9 @@ from identity.tokens import PrincipalKind, decode, encode
 
 
 def row(w, sid, **kw):
-    w.repo._store_staff(StaffIdentity(sid, sid, mfa_enrolled=True, **kw))  # unchecked test write
+    cur = w.repo.get_staff(sid)  # the sessions stay as they are: ended ones would refuse first
+    w.repo._store_staff(StaffIdentity(sid, sid, mfa_enrolled=True,  # unchecked test write
+                                      session_version=cur.session_version if cur else 1, **kw))
 
 
 def err(fn):
@@ -137,6 +139,7 @@ def _ignores_the_answer(w, real, pid, now, not_by, ask, pay):
 
 
 def _asks_about_another_proposal(w, real, pid, now, not_by, ask, pay):
+    w.roles.held.add(("s-3", "platform_admin"))  # so that the answer about the other one is a clean False
     ask(dataclasses.replace(w.store._proposals[pid], proposer="s-3"))
     return real(pid, now, not_by=not_by, same_human=lambda p: False, pay=pay)
 
@@ -182,7 +185,7 @@ def test_service_kind_staff_claims_cannot_approve(w):
     p = propose(w)
     w.clock.advance(1)
     now = w.clock()
-    tok, _ = encode(w.idn.staff, subject="s-2", tenant=None, session_version=1,
+    tok, _ = encode(w.idn.staff, subject="s-2", tenant=None, session_version=w.repo.get_staff("s-2").session_version,
                     mfa_satisfied=True, auth_time=now, now=now,
                     kind=PrincipalKind.SERVICE, session_id="s")
     svc = decode(tok, w.idn.staff, now=now, tenant=None)

@@ -152,7 +152,7 @@ def test_unused_release_proposal_is_void_after_any_kill_change(w, level, kw, kin
     assert (MONEY in k.flags) if level == "flag" else ("t-a" in k.tenants)
 
 
-def test_flag_release_proposal_only_for_money_flags(w):
+def test_flag_release_proposal_only_for_restricted_flags(w):
     w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
     assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear", key=K)) == "FLG-003"
 
@@ -195,12 +195,13 @@ def test_platform_release_needs_the_role_and_nothing_to_release_is_refused(w):
     assert code(lambda: w.admin.propose(w.fresh("s-3"), "release_platform_kill", "clear")) == "FLG-013"
 
 
-def test_kill_audited_and_idempotent(w):
+def test_kill_audited_also_when_it_is_set_again(w):
     s = w.staff()
     w.admin.engage_kill(s, "flag", "incident", key=K)
-    assert w.admin.engage_kill(s, "flag", "again", key=K) is None
-    r = w.store.audit()[0]
-    assert (r.action, r.flag_key, r.old, r.new, r.staff_id) == ("kill.engage.flag", K, False, True, "s-1")
+    w.admin.engage_kill(s, "flag", "again", key=K)
+    assert [(r.action, r.flag_key, r.old, r.new, r.staff_id, r.reason) for r in w.store.audit()] == [
+        ("kill.engage.flag", K, False, True, "s-1", "incident"), ("kill.engage.flag", K, True, True, "s-1", "again")]
+    assert w.store.kill_state().flags == {K} and w.store.kill_state().epoch == 2
 
 
 @pytest.mark.parametrize("kw", [
@@ -235,14 +236,14 @@ def test_money_flag_cannot_be_recategorised_out_of_money(w, to):
     assert MONEY in w.store.kill_state().flags
 
 
-def test_flag_counts_as_money_through_the_pin_alone(w):
-    """Definition says compliance, sealed pin says money: release needs two people."""
-    tax = "tax.new_pack_path"
-    w.store.pin_categories({tax: "money"})
-    assert w.registry.get(tax).category == "compliance"
-    w.admin.engage_kill(w.staff(), "flag", "incident", key=tax)
-    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=tax)) == "FLG-014"
-    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=tax)
+@pytest.mark.parametrize("category", ["agent_authority", "compliance", "money"])
+def test_flag_counts_as_restricted_through_the_pin_alone(w, category):
+    """Definition says rollout, sealed pin says restricted: release needs two people."""
+    w.store.pin_categories({K: category})
+    assert w.registry.get(K).category == "rollout"
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=K)) == "FLG-014"
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=K)
     assert w.admin.approve(w.fresh("s-2"), p.proposal_id).approved_by == "s-2"
 
 

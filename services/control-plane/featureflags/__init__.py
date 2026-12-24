@@ -3,7 +3,7 @@ A flag decides whether a code path is reached. The permission check, the human
 floor and the deterministic tax, ledger and payroll code still run behind it: a
 flag never grants a permission or role and never alters tax, ledger, payroll or
 e-invoice maths. Restricted flags gate paths that touch agent authority, money or
-compliance, so enabling one is a two-person change."""
+compliance, so enabling one and lifting a kill on one are two-person changes."""
 
 from .admin import FlagAdmin
 from .context import EvalContext

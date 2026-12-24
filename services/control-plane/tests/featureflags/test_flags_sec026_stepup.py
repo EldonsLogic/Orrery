@@ -27,9 +27,9 @@ def act(w, name):
     if name == "approve":
         p = w.admin.propose(w.fresh("s-1"), "percent", "ramp up", key=R, value=500)
         return w.fresh("s-2"), approve_binding(p), lambda c, t: w.admin.approve(c, p.proposal_id, t)
-    w.admin.engage_kill(w.staff(), "flag", "incident", key=R)
-    return (w.fresh("s-1"), release_binding(R, "all clear", w.store.kill_state().epoch),
-            lambda c, t: w.admin.release_kill(c, "flag", "all clear", key=R, step_up_ticket=t))
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    return (w.fresh("s-1"), release_binding(K, "all clear", w.store.kill_state().epoch),
+            lambda c, t: w.admin.release_kill(c, "flag", "all clear", key=K, step_up_ticket=t))
 
 
 def snap(w):
@@ -230,17 +230,17 @@ def test_ticket_is_bound_to_the_kill_epoch_shown(w, name):
 def test_release_ticket_from_one_incident_cannot_end_the_next(w):
     c, b, call = act(w, "release")
     t = w.ticket(c, b)
-    w.admin.release_kill(w.fresh("s-2"), "flag", "first one over", key=R)
-    w.admin.engage_kill(w.staff("s-3"), "flag", "second incident", key=R)
+    w.admin.release_kill(w.fresh("s-2"), "flag", "first one over", key=K)
+    w.admin.engage_kill(w.staff("s-3"), "flag", "second incident", key=K)
     refused(w, lambda: call(c, t))
-    assert R in w.store.kill_state().flags
+    assert K in w.store.kill_state().flags
 
 
-@pytest.mark.parametrize("other", [dict(key=K), dict(reason="other words")])
+@pytest.mark.parametrize("other", [dict(key="ui.user_beta"), dict(reason="other words")])
 def test_release_ticket_is_bound_to_flag_and_reason(w, other):
     c, b, _ = act(w, "release")
-    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
-    shown = dict(key=R, reason="all clear")
+    w.admin.engage_kill(w.staff(), "flag", "incident", key="ui.user_beta")
+    shown = dict(key=K, reason="all clear")
     t = w.ticket(c, release_binding(epoch=w.store.kill_state().epoch, **shown))
     sent = {**shown, **other}
     refused(w, lambda: w.admin.release_kill(c, "flag", sent["reason"], key=sent["key"], step_up_ticket=t))
@@ -265,6 +265,7 @@ PERCENT, PILOT = dict(kind="percent", key=R, value=500), dict(kind="user", key=R
     (PERCENT, dict(reason="other words")), (PERCENT, dict(proposer="s-3")), (PERCENT, dict(expires_at=2_000_000_000)),
 ])
 def test_approve_ticket_is_bound_to_what_the_approver_was_shown(w, shown, change):
+    w.roles.held.add(("s-3", "platform_admin"))  # the other proposer is a valid one too
     p = w.admin.propose(w.fresh("s-1"), reason="ramp up", **shown)
     c = w.fresh("s-2")
     t = w.ticket(c, approve_binding(p))
@@ -327,9 +328,9 @@ def test_other_refusals_leave_the_ticket_unspent(w):
     with pytest.raises(FlagError) as e:
         w.admin.approve(own, p.proposal_id, t)
     assert e.value.code == "FLG-015" and not spent(w, own, t, approve_binding(p))
-    b = release_binding(R, "all clear", 0)
+    b = release_binding(K, "all clear", 0)
     t = w.ticket(own, b)
-    assert w.admin.release_kill(own, "flag", "all clear", key=R, step_up_ticket=t) is None  # nothing engaged
+    assert w.admin.release_kill(own, "flag", "all clear", key=K, step_up_ticket=t) is None  # nothing engaged
     assert not spent(w, own, t, b)
 
 

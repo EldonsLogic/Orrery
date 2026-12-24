@@ -7,12 +7,13 @@ a proposer and a different approver, each holding the configured staff role and
 each spending their own single-use step-up ticket (SEC-026, ADR-0047 F2), bound to
 their session, the act, its target and what they were shown (`stepup.py`); a fresh
 sign-in alone pays for nothing. The approval is bound to the exact change (flag, new
-value, scope, expiry), is single use, and expires. The same two-person flow releases the platform-wide kill switch,
-a tenant kill, and a flag kill on a `money` flag (GOV-089, ADR-0076 item 12): one
-operator alone can never resume charges. Switching OFF, engaging any kill and
-releasing a kill on a non-money flag (step-up ticket, one person; role too for a
-restricted flag) need no second human. Every change is a sealed, append-only audit
-record; every refusal is noted as a denial.
+value, scope, expiry), is single use, and expires. The same two-person flow lifts every
+safety stop: the platform-wide kill switch, a tenant kill, and a kill on a restricted flag
+(GOV-089, ADR-0076 item 12; agent authority and compliance by both founders' decision of
+2026-12-24). With one person there is no other way: the stop stays on. Switching OFF,
+engaging any kill and releasing a kill on a standard flag (step-up ticket, one person) need
+no second human. Every change is a sealed, append-only audit record; every refusal is noted
+as a denial.
 
 Human only (Q-450, Q-431): claims carry a verified kind (PLT-034) and every caller
 must be of kind human (`require_human`), so a service token is refused for its
@@ -39,6 +40,7 @@ from .model import MAX_BP, MAX_ENTRIES, Proposal, valid_id, valid_key
 from .stepup import approve_binding, propose_binding, release_binding, ticket_ref
 
 PROPOSAL_TTL = 900
+ENGAGE_TRIES = 5  # a stop that meets another write is tried again
 _AGENT_TOKEN = re.compile(r"agent|svc|service|bot|system|automat|robot")
 
 
@@ -132,40 +134,52 @@ class FlagAdmin:
             self._deny(claims, action, code, reason=why, step_up=ticket_ref(ticket), step_up_paid=bool(paid))
             raise
 
-    def _require_role(self, claims, action, note=True) -> None:
+    def _holds_role(self, staff_id) -> bool:
         try:
-            ok = (self.restricted_role is not None and self.staff_roles is not None
-                  and self.staff_roles.has_role(claims.subject, self.restricted_role) is True)
+            return (self.restricted_role is not None and self.staff_roles is not None
+                    and self.staff_roles.has_role(staff_id, self.restricted_role) is True)
         except Exception:
-            ok = False
-        if not ok:
+            return False
+
+    def _require_role(self, claims, action, note=True) -> None:
+        if not self._holds_role(claims.subject):
             if note:
                 self._deny(claims, action, "FLG-013")
             raise FlagError("FLG-013")
 
-    def _ask_again(self, claims, action, role=True, proposer=None) -> None:
+    def _ask_again(self, claims, action, role=True, proposal=None) -> None:
         """Identity may answer a payment late, so before anything is written the people are asked
-        for again: the caller's session, token and (`role`) staff role, and whether the `proposer`
-        is still active. Runs inside `_noted`, which notes the refusal."""
+        for again: the caller's session, token and (`role`) staff role, and for a `proposal`
+        everything `_same_human` asks. Runs inside `_noted`, which notes the refusal."""
         self._staff(claims, action, note=False)
         if role:
             self._require_role(claims, action, note=False)
-        if proposer is not None:
-            row = self.idn.repo.get_staff(proposer)
-            if row is None or row.active is not True:
-                raise FlagError("FLG-015", "proposer_inactive")
+        if proposal is not None:
+            try:
+                same = self._same_human(claims, proposal)
+            except FlagError:
+                raise
+            except Exception:
+                same = None
+            if same is not False:
+                raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
 
     def _same_human(self, claims, proposal) -> bool:
         """PLT-047: asked at approval time. False only when identity says the approver
         is a different human from the proposer and from the user a user rule targets
         (no link either way or through a chain, no shared verified channel, not a
-        linked customer person); a lookup error raises, so the caller refuses."""
+        linked customer person); a lookup error raises, so the caller refuses. The
+        proposer must still count too: active, no sessions ended since, and the role."""
         proposer = self.idn.repo.get_staff(proposal.proposer)
         if proposer is None:
             # a proposer is always a staff account: no row is a failed lookup (review item 2)
             raise IdentityError("IDN-071", "link_lookup_failed")
         if proposer.active is not True:  # disabled since: the first of the two people is gone
             raise FlagError("FLG-015", "proposer_inactive")
+        if proposer.session_version != proposal.session:
+            raise FlagError("FLG-015", "proposer_sessions")
+        if not self._holds_role(proposal.proposer):
+            raise FlagError("FLG-015", "proposer_role")
         parties = (proposal.proposer,) + ((proposal.user_id,) if proposal.user_id else ())
         return self.idn.same_human_as_any(claims.subject, parties)
 
@@ -187,16 +201,10 @@ class FlagAdmin:
         from .model import RESTRICTED_CATEGORIES
         return d.restricted or self.store.pinned_category(d.key) in RESTRICTED_CATEGORIES
 
-    def _money(self, key) -> bool:
-        """A `money` flag by the definition or by the sealed pinned category
-        (either one is enough: fail closed). The store refuses any re-pin away
-        from `money`, so a code change cannot take a flag out of money."""
-        d = self.registry.get(key)
-        return (d is not None and d.category == "money") or self.store.pinned_category(key) == "money"
-
     def _two_person_release(self, level, key) -> bool:
-        """Releases that resume money or a whole tenant need two people."""
-        return level in ("platform", "tenant") or (level == "flag" and self._money(key))
+        """The safety stops: a kill on the platform, a tenant or a restricted flag
+        (`model.RESTRICTED_CATEGORIES`). Lifting one needs two people."""
+        return level in ("platform", "tenant") or (level == "flag" and self._restricted(self.registry.get(key)))
 
     def _def(self, key):
         d = self.registry.get(key)
@@ -252,7 +260,7 @@ class FlagAdmin:
                 raise FlagError("FLG-003")
             self._kill_args(level, key, tenant_id)
             if not self._two_person_release(level, key):
-                raise FlagError("FLG-003")  # a non-money flag kill: use release_kill
+                raise FlagError("FLG-003")  # a kill on a standard flag: use release_kill
             return None
         d = self._def(key)
         # an id the kind does not use is refused: the record and the tickets would name a
@@ -332,7 +340,7 @@ class FlagAdmin:
                 raise FlagError("FLG-040")  # it could never be approved, yet would cost the approver a code
             now = self._now()
             p = Proposal(secrets.token_urlsafe(16), kind, key, tenant_id, user_id, value, reason,
-                         staff.subject, now + PROPOSAL_TTL, bound, paid[0])
+                         staff.subject, now + PROPOSAL_TTL, bound, paid[0], staff.session_version)
             self.store.put_proposal(p, now)
             if two_person_release:  # a sealed trace even if it later expires or is voided
                 try:
@@ -402,7 +410,7 @@ class FlagAdmin:
             if not refs:  # same rule for the ticket: spent for exactly this proposal, or nothing applies
                 raise FlagError("FLG-011", "not_paid")
             self._validate(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
-            self._ask_again(staff, action, proposer=p.proposer)  # before the clock: this may take time too
+            self._ask_again(staff, action, proposal=p)  # before the clock: this may take time too
             version = self.store.version()  # before the bound check: a change in between fails the commit
             if p.expires_at <= self._now() or p.bound != self._state_of(p.kind, p.flag_key):
                 raise FlagError("FLG-015")  # it expired or the world changed since it was proposed
@@ -413,23 +421,41 @@ class FlagAdmin:
             return self._commit(version, plan, p.proposer, p.reason, p.flag_key, p.tenant_id,
                                 p.user_id, approved_by=staff.subject, step_ups=(p.step_up, refs[0]))
 
+    def withdraw_release(self, claims, proposal_id):
+        """The person who asked to lift a stop takes the request back. The stop stays on, so this
+        needs neither ticket nor role. The request goes first and the sealed record second: a
+        record that cannot be written is an error, but never leaves a request to confirm."""
+        staff = self._staff(claims, "withdraw")
+        with self._noted(staff, "withdraw", None, ()):
+            p = self.store.discard_proposal(proposal_id, by=staff.subject) if isinstance(proposal_id, str) else None
+            if p is None:
+                raise FlagError("FLG-015")
+            return self._event("kill.release.withdrawn", staff.subject, p.reason, p.flag_key, p.tenant_id,
+                               step_ups=(p.step_up,))
+
     # --- kill switch ---------------------------------------------------
     def engage_kill(self, claims, level, reason, *, key=None, tenant_id=None):
-        """Stopping is the safe direction: staff human with MFA, no step-up."""
+        """Stopping is the safe direction: one staff human with MFA, no step-up. Setting a stop that
+        is already on is recorded and moves the kill epoch, which ends every open request to lift
+        one. A stop that meets another write reads again, so a lift in the same moment never wins."""
         self._kill_args(level, key, tenant_id)
         staff = self._staff(claims, "kill.engage")
         reason = _clean_reason(reason)
-        version, k = self.store.version(), self.store.kill_state()
-        new, old = self._kill_change(k, level, key, tenant_id, True)
-        if old:
-            return None
-        plan = (f"kill.engage.{level}", False, True, None, new, False)
-        return self._commit(version, plan, staff.subject, reason, key, tenant_id, None)
+        for left in reversed(range(ENGAGE_TRIES)):
+            try:
+                version, k = self.store.version(), self.store.kill_state()
+                new, old = self._kill_change(k, level, key, tenant_id, True)
+                plan = (f"kill.engage.{level}", old, True, None, new, False)
+                return self._commit(version, plan, staff.subject, reason, key, tenant_id, None)
+            except FlagError as e:
+                if e.code != "FLG-040" or not left:
+                    self._deny(staff, "kill.engage", e.code, level=level, flag_key=key, tenant_id=tenant_id)
+                    raise
 
     def release_kill(self, claims, level, reason, *, key=None, tenant_id=None, step_up_ticket=None):
-        """Release of a kill on a non-money flag: staff human, step-up ticket minted
-        for `release_binding` (and the role for a restricted flag). The platform-wide switch, a
-        tenant kill and a kill on a `money` flag are released only through
+        """Release of a kill on a standard flag: staff human, step-up ticket minted
+        for `release_binding`. The platform-wide switch, a
+        tenant kill and a kill on a restricted flag are released only through
         propose/approve (kinds release_platform_kill, release_kill_tenant,
         release_kill_flag); a single operator is refused here and the refusal is
         noted, whatever their role and even if nothing is engaged (sealed in the
@@ -450,8 +476,6 @@ class FlagAdmin:
                 self._event("kill.release.refused", staff.subject, "single operator (FLG-014)",
                             key, tenant_id, once_key=(staff.subject, level, key, tenant_id, epoch))
             raise FlagError("FLG-014")
-        if level == "flag" and self._restricted(self.registry.get(key)):
-            self._require_role(staff, "kill.release")
         reason = _clean_reason(reason)
         version, k = self.store.version(), self.store.kill_state()
         new, old = self._kill_change(k, level, key, tenant_id, False)
@@ -460,7 +484,9 @@ class FlagAdmin:
         plan, paid = (f"kill.release.{level}", True, False, None, new, True), []
         with self._noted(staff, "kill.release", step_up_ticket, paid):
             paid.append(self._redeem(staff, step_up_ticket, release_binding, key, reason, k.epoch))
-            self._ask_again(staff, "kill.release", role=self._restricted(self.registry.get(key)))
+            self._ask_again(staff, "kill.release", role=False)
+            if self._two_person_release(level, key):  # the flag became restricted while identity answered
+                raise FlagError("FLG-014")
             return self._commit(version, plan, staff.subject, reason, key, tenant_id, None, step_ups=tuple(paid))
 
     def _kill_args(self, level, key, tenant_id):

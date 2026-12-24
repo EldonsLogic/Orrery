@@ -20,7 +20,7 @@ MAX_RELEASE_PROPOSALS = 5  # reserved, so incident recovery never competes with 
 MAX_RELEASE_PER_PROPOSER = 2  # so one role holder cannot fill the reserved bucket
 RELEASE_KINDS = frozenset({"release_platform_kill", "release_kill_flag", "release_kill_tenant"})
 # Sealed records that change no state: shown to staff, never in a tenant's view.
-EVENT_ACTIONS = frozenset({"kill.release.refused", "kill.release.proposed"})
+EVENT_ACTIONS = frozenset({"kill.release.refused", "kill.release.proposed", "kill.release.withdrawn"})
 _BODY = [f for f in AuditRecord.__dataclass_fields__ if f != "seal"]
 
 
@@ -360,7 +360,7 @@ class InMemoryFlagStore:
                                and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
             release = [q for q in self._proposals.values() if q.kind in RELEASE_KINDS]
             others = [q for q in self._proposals.values() if q.kind not in RELEASE_KINDS]
-            if p.kind in RELEASE_KINDS:  # every kill release: platform, tenant, money flag
+            if p.kind in RELEASE_KINDS:  # every two-person kill release: platform, tenant, restricted flag
                 full = (len(release) >= MAX_RELEASE_PROPOSALS
                         or sum(q.proposer == p.proposer for q in release) >= MAX_RELEASE_PER_PROPOSER)
             else:
@@ -409,12 +409,16 @@ class InMemoryFlagStore:
             del self._proposals[proposal_id]
             return p
 
-    def discard_proposal(self, proposal_id) -> None:
+    def discard_proposal(self, proposal_id, by=None):
         """Withdraw a proposal whatever the store's state. It only removes an
         entry, so it needs no outage check; used when the sealed record that must
-        accompany a proposal could not be written."""
+        accompany a proposal could not be written, and with `by` when that person takes
+        back their own open kill release. Returns the row removed, or None."""
         with self._lock:
-            self._proposals.pop(proposal_id, None)
+            p = self._proposals.get(proposal_id)
+            if by is not None and (p is None or p.proposer != by or p.kind not in RELEASE_KINDS):
+                return None
+            return self._proposals.pop(proposal_id, None)
 
     # --- pinned flag categories (sealed config) -------------------------
     def _pin_seal(self, key_id, flag_key, category):

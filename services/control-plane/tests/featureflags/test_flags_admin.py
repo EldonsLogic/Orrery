@@ -346,10 +346,12 @@ def test_unrelated_changes_do_not_void_a_proposal(w):
     assert w.admin.approve(w.fresh("s-2"), p.proposal_id).new is True
 
 
-def test_flag_kill_release_on_restricted_flag_needs_the_role(w):
+def test_flag_kill_release_on_restricted_flag_needs_the_role_of_both(w):
     w.admin.engage_kill(w.staff(), "flag", "incident", key=R)
-    assert code(lambda: w.admin.release_kill(w.fresh("s-3"), "flag", "clear it", key=R)) == "FLG-013"
-    assert w.admin.release_kill(w.fresh("s-1"), "flag", "clear it", key=R).new is False
+    assert code(lambda: w.admin.propose(w.fresh("s-3"), "release_kill_flag", "clear it", key=R)) == "FLG-013"
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear it", key=R)
+    assert code(lambda: w.admin.approve(w.fresh("s-3"), p.proposal_id)) == "FLG-013"
+    assert w.admin.approve(w.fresh("s-2"), p.proposal_id).new is False
 
 
 def test_spam_cannot_block_platform_kill_release(w):

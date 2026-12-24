@@ -2,9 +2,20 @@
 // session cookie and no script can read it. Every failure is an answer the screen can show.
 import { patientFetch } from './patient';
 
-const call = async (path: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
-  const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
-  return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+/** A service that hangs is given up after this long, the repeats of a busy one included, so that the page can say so. */
+export const WAIT_MS = 20_000;
+
+const call = async (path: string, { signal, ...init }: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
+  const limit = new AbortController();
+  const stop = () => limit.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, WAIT_MS);
+  try {
+    const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal });
+    return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+  } finally {
+    clearTimeout(timer);
+  }
 };
 const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -26,18 +37,20 @@ export async function demoSession(signal?: AbortSignal): Promise<DemoSession | n
 
 /** As many messages as the service sends (MAX_TURNS in online.py); a longer answer is cut to its latest ones. */
 export const MAX_TURNS = 100;
-/** What was said before this page opened. `older` is true when the service no longer holds the first messages. */
-export type DemoConversation = { turns: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }>; older: boolean };
+/** What was said before this page opened. `older` is true when the service no longer holds the first messages; `thread` is
+ * the id of the latest reply, which the next message names. */
+export type DemoConversation = { turns: ReadonlyArray<{ role: 'user' | 'assistant'; text: string }>; older: boolean; thread?: string };
 
 /** Null when it could not be read. The text is untrusted: it is shown as text only. */
-export async function demoConversation(signal?: AbortSignal): Promise<DemoConversation | null> {
+export async function demoConversation(signal?: AbortSignal): Promise<DemoConversation | 'signed_out' | null> {
   try {
     const { status, body } = await call('conversation', { signal });
+    if (status === 401) return 'signed_out';
     if (status !== 200 || !Array.isArray(body?.turns)) return null;
     const turns = (body.turns as Array<{ role?: unknown; text?: unknown } | null>).flatMap((m) =>
       (m?.role === 'owner' || m?.role === 'seshna') && typeof m.text === 'string' ? [{ role: m.role === 'owner' ? ('user' as const) : ('assistant' as const), text: m.text }] : [],
     );
-    return { turns: turns.slice(-MAX_TURNS), older: body.older === true || turns.length > MAX_TURNS };
+    return { turns: turns.slice(-MAX_TURNS), older: body.older === true || turns.length > MAX_TURNS, ...(typeof body.thread === 'string' ? { thread: body.thread } : {}) };
   } catch {
     return null;
   }

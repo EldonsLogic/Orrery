@@ -52,6 +52,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - "Ask your practice company" answers five questions more: stock on hand, money in the bank and the cash box, sales by customer, sales by branch, and when
   customers have to pay. Every figure is the one of Home, Reports and Departments, compared in the tests for each sample plan; opening balances and quantities are
   called made up. The two sentences that denied a bank account and a stock count are gone. What a button says is understood when it is typed.
+- The chat pull request (#946) at its new head is merged: the notice stands above the passcode, a hung service is given up after 20 seconds, and an old step never
+  answers a new question. On top of it stay the page of the end day and that a new sign-in forgets what the last person typed in this tab.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

@@ -23,7 +23,10 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       if (abort.signal.aborted) return;
       if (s?.signedIn) window.location.replace('/chat/');
       else if (s?.ended) setError('ended');
-      else setReady(true);
+      else {
+        if (!s) setError('generic');
+        setReady(true);
+      }
     });
     return () => abort.abort();
   }, [enabled]);
@@ -59,6 +62,10 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       <p className={auth.intro}>{t('signIn.intro')}</p>
       <form className={auth.form} method="post" action="/demo/" onSubmit={(e) => void submit(e)}>
         <Stack gap={2}>
+          <p className={auth.intro}>
+            {t('notice')} {t('signIn.agree')}
+          </p>
+          <p className={auth.intro}>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           {error ? (
             <Alert tone="danger" title={t('signIn.errorTitle')}>
               {t(`signIn.error.${error}`)}
@@ -68,7 +75,6 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
           <Button type="submit" size="lg" loading={busy} disabled={!ready}>
             {busy ? t('signIn.submitting') : t('signIn.submit')}
           </Button>
-          <p className={auth.intro}>{t('notice')}</p>
         </Stack>
       </form>
     </AuthShell>

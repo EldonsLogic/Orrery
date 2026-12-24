@@ -138,7 +138,6 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
       platform logs is UNVERIFIED.
     - *Notice:* it comes before the passcode on the sign-in page, so before the first word. It says in Arabic and English what
       is kept, where and for how long, how to delete it, what the AI provider may keep, and whom to write to: hello@seshna.com.
-      Not built yet: it comes with pull request #946 and the service.
     - *Ground (proposed; a founder must decide it before the host goes online):* the judge reads the notice and chooses to go on.
     - *Law:* which law applies, and whether this ground and the copy at the provider are allowed under it, is UNVERIFIED; no
       counsel has answered. What the repo has: [the PDPL of Saudi Arabia and of the UAE](../compliance/data-protection-and-residency.md),

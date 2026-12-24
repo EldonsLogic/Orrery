@@ -382,20 +382,17 @@ class SharedRateLimiter(RateLimiter):
                 self._owing.discard(x.key)
 
     def sync(self) -> bool:
-        """Hand the store what this server admitted alone, one call for each tenant. False while something is still
-        owed: the store does not answer, a tenant is busy or has more than one call takes. Runs by itself every
-        `sync_every_s` until nothing is owed."""
+        """Hand the store what this server admitted alone, one call for each tenant. A tenant without an answer is
+        passed over; when the store answers nobody it rests, and the others are passed over at once. False while
+        something is still owed. Runs by itself every `sync_every_s` until nothing is owed."""
         with self._lock:
             keys = list(self._owing)
         for _, of_tenant in groupby(sorted(keys), lambda key: key.split(".")[0]):
             mine = tuple(of_tenant)
             answer = self._ask(mine[0], (), "", lambda mine=mine: self._still_owed(mine))
-            if answer.busy:
-                continue
-            if answer.reply is None:
-                return False
-            with self._lock:
-                self._handed_over(answer.owed)
+            if answer.reply is not None:
+                with self._lock:
+                    self._handed_over(answer.owed)
         with self._lock:
             return not self._owing
 

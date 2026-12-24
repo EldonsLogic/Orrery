@@ -611,6 +611,13 @@ def test_a_closed_limiter_asks_nothing_more():
     lim.close()
 
 
+def test_a_call_after_close_does_not_start_the_timer():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), sync_every_s=0.05)
+    lim.close()
+    lim.admit("turn", "t_a", "u_1")  # its share, and a hit it would owe
+    assert lim._timer is None and store.inner.calls == []
+
+
 # ---- before, during and after an outage --------------------------------------------------------------------------
 def test_what_a_server_admitted_before_the_outage_counts_against_its_share():
     lims, store, _ = world((RateRule("turn", "user", 60, 6),))
@@ -684,6 +691,37 @@ def test_a_busy_tenant_does_not_hold_up_the_hand_over_of_the_others():
     assert lim.sync() is False and store.inner.total() == [1] * 5
     [lim._slots.give(busy) for _ in range(TENANT_WORKERS)]
     assert lim.sync() is True and store.inner.total() == [1] * 6
+
+
+def test_one_call_that_times_out_does_not_end_the_hand_over_of_the_others():
+    """A tenant whose call got its slot late, or takes too long, is passed over like a busy one."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=0.3)
+    store.mode = down
+    assert all(admitted([lim], 1, "turn", f"t_{i}", "u_1") for i in range(6))
+    first, gate = min(lim._owing), threading.Event()  # the pass goes by key
+
+    def slow_for_one(windows, hit, owed, timeout_s):
+        if owed[0].key == first:
+            gate.wait(30)
+        return store.inner.take(windows, hit, owed, timeout_s)
+    store.mode = slow_for_one
+    try:
+        assert lim.sync() is False and store.inner.total() == [1] * 5
+        assert lim._owing == {first}
+    finally:
+        gate.set()
+    store.mode = None
+    assert lim.sync() is True and store.inner.total() == [1] * 6
+
+
+def test_a_hand_over_gives_up_on_a_store_that_hangs():
+    """It goes on after a call without an answer, but the store rests after a few of them, for the hand-over too."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=0.05, rest_s=60)
+    store.mode = down
+    assert all(admitted([lim], 1, "turn", f"t_{i}", "u_1") for i in range(20))
+    asked, lim._faults = [], 0  # as if it had answered since
+    store.mode = lambda *a: (asked.append(1), keeps_its_limit(*a))
+    assert lim.sync() is False and len(asked) == REST_AFTER and len(lim._owing) == 20
 
 
 def test_a_store_that_restarts_empty_gives_nobody_a_second_full_allowance():

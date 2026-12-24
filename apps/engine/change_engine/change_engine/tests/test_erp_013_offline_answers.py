@@ -56,21 +56,24 @@ def test_line_value_not_rounded_from_quantity(backend):
 
 
 def test_derived_rate_uses_the_given_rate_precision():
-    assert derived_rate(Decimal("3"), Decimal("100.00"), 9) == Decimal("33.333333333")
-    assert derived_rate(Decimal("3"), Decimal("200.00"), 2) == Decimal("66.67")
-    assert derived_rate(Decimal("4"), Decimal("0"), 2) == Decimal("0.00")
+    assert derived_rate(Decimal("3"), Decimal("100.00"), 9, currency_precision=2) == Decimal("33.333333333")
+    assert derived_rate(Decimal("4"), Decimal("0"), 2, currency_precision=2) == Decimal("0.00")
+    # Eldon's review, change 1: 66.67 for 200.00 / 3 books 200.01, so it is refused.
+    with pytest.raises(ImportFailure) as exc:
+        derived_rate(Decimal("3"), Decimal("200.00"), 2, currency_precision=2)
+    assert exc.value.code == "IMP-PRECISION"
 
 
 def test_derived_rate_refuses_a_rate_that_rounds_to_zero():
     with pytest.raises(ImportFailure) as exc:
-        derived_rate(Decimal("1000"), Decimal("0.01"), 2)
+        derived_rate(Decimal("1000"), Decimal("0.01"), 2, currency_precision=2)
     assert exc.value.code == "IMP-PRECISION"
 
 
 @pytest.mark.parametrize("precision", [-1, 19, "9", True])
 def test_derived_rate_refuses_a_bad_precision(precision):
     with pytest.raises(ValueError):
-        derived_rate(Decimal("1"), Decimal("1.00"), precision)
+        derived_rate(Decimal("1"), Decimal("1.00"), precision, currency_precision=2)
 
 
 # Q-556: twins and blank-rendering symbols are refused on input.

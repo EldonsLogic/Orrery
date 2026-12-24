@@ -26,8 +26,12 @@ is authoritative and is compared and summed exactly, never recomputed from a
 quantity and a rate; the importer refuses a line value that is not at currency
 precision (more decimal places than the currency allows, trailing zeroes
 included: `IMP-PRECISION`). The unit rate is derived from the stated line value
-at the engine's rate precision when posting is built. A helper (`derived_rate`,
-half-up rounding per ADR-0033) exists, but no code calls it yet. The market
+at the engine's rate precision when posting is built, so totals reconcile
+exactly. Stock comparison sums the stated line values exactly, with no rounding
+(Q-551); a unit rate is only derived from them, half up (ADR-0033). A helper
+(`derived_rate`) exists, but no code calls it yet; it refuses a rate whose booked
+value (quantity times rate, half up at currency precision) does not give the
+stated line value back (`IMP-PRECISION`). The market
 accountant confirms this rule before live use, and the engine's own rounding
 stays UNVERIFIED until the bench run. Canonical approval includes source
 report, context, rows and precision. The complete DSC-019 report is mandatory;

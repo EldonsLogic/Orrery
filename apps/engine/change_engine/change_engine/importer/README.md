@@ -88,7 +88,19 @@ entity, row or mapping field is accepted.
 Master keys include tenant and company in storage. Keep the same key field on
 subsequent uploads: switching a name-only record to a new code is a different
 business key and requires prior owner resolution, never an automatic merge.
-Duplicate master keys and opening details that resolve to the same duplicate key return `IMP-DUPLICATE`.
+Duplicate master keys and opening details that resolve to the same duplicate key return `IMP-DUPLICATE`
+("Two records use the same code or name, or differ only in capitals, spaces or
+digits. Change one of them."; the Arabic text awaits native review). Twins in one
+batch are found before any balance line is matched to a record, so a twin is never
+reported as `IMP-REFERENCE`. Every stage's refusal names the list and the row
+numbers, never a value: `{"list": "Customer", "rows": [1, 3]}`. Rows count the rows
+of that list in the batch: row 1 is the first data row under the header, and blank
+sheet rows are not counted, so it is not always the spreadsheet's row number. A twin
+of a record that is already stored names only its own row and adds `"existing": true`.
+A false twin such as `AB-1` and `ab-1` is solved by giving one of them another
+code, also in every balance line that uses it. A record without a code whose name
+holds a sign such as `™` or `²` (which changes under `NFKC`) needs a code before a
+balance line can point to it: a link must not change under `NFKC` (`IMP-SCHEMA`).
 An opening batch may contain one trial-balance row per account, one AR row per
 customer and receivable control account, one AP row per supplier and payable
 control account, and one stock row per item and warehouse pair (live per-row
@@ -122,9 +134,12 @@ including excess trailing zeroes. Stock quantity must exceed zero and supports
 up to 18 decimal places. Under Q-551 (a) the stated stock line value `amount` is
 authoritative and may be zero; a unit rate is not an input (`IMP-SCHEMA`). The
 comparison and preview sum stated line values exactly; nothing is rounded from
-`qty * rate`. `derived_rate(qty, amount, rate_precision)` derives the unit rate
-half up (ADR-0033) at the engine's rate precision and refuses a rate that rounds to zero
-for a nonzero value (`IMP-PRECISION`), a quantity of zero or below, a negative
+`qty * rate`. `derived_rate(qty, amount, rate_precision, currency_precision=...)`
+derives the unit rate half up (ADR-0033) at the engine's rate precision. The engine
+books quantity times rate, so a rate whose booked value, rounded half up at
+currency precision, does not give the stated value back is refused
+(`IMP-PRECISION`; for example 200.00 for 3 pieces gives 66.67, which books 200.01),
+so totals reconcile exactly. It also refuses a quantity of zero or below, a negative
 value and any input that is not a finite `Decimal` (`IMP-NUMBER`). No code calls
 it yet; slice B uses it when posting is built. The engine's rate precision and its own
 stock rounding stay UNVERIFIED until the bench run. The market accountant has
@@ -149,8 +164,10 @@ the hidden mark and uploads again. Any other `Cf`
 or `Cc` character anywhere in text — including `Cf` default-ignorables such as
 `U+200B` (ZWSP), `U+00AD` (SHY), `U+2060` (WJ), `U+FEFF` (BOM), `U+180E` and
 Unicode tag characters — is rejected with `IMP-FORMULA`. All text also refuses blank-rendering symbols that are neither whitespace nor
-default-ignorable (`U+2800`, `U+1D159`, `U+FFFC`; a non-exhaustive list, UNVERIFIED
-completeness) and unassigned, private-use and surrogate code points (`IMP-SCHEMA`).
+default-ignorable (`U+2800`, `U+1D159`, `U+FFFC`, `U+13441`, `U+13442`; a
+non-exhaustive list, UNVERIFIED completeness) and unassigned, private-use and
+surrogate code points (`IMP-SCHEMA`). The new Saudi riyal sign `U+20C1` (Unicode 17)
+passes by name, because Python 3.12 still reports it as unassigned.
 Name fields also refuse
 leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`), non-`Cf` Unicode default-ignorable code points
 (such as `U+034F`, `U+115F`, `U+1160`, `U+3164` and variation selectors), and
@@ -253,7 +270,9 @@ such as a framework dict, duplicate JSON keys, `NaN`/`Infinity`, a number that
 overflows to infinity or is longer than 60 characters (`IMP-NUMBER`), a lone
 surrogate escape (`IMP-SCHEMA`), invalid UTF-8, a body over 8,000,000 UTF-8 bytes
 and nesting deep enough to exhaust recursion.
-`entry.call(importer, stage, body, ...)` runs one stage on it. No engine endpoint
+`entry.call(importer, stage, body, ...)` first asks the backend's own identity for a
+signed-in human with the import capability (`IMP-AUTH` otherwise, before the body
+is read, ADR-0046), then runs one stage on it. No engine endpoint
 calls it yet; production wiring stays refused until the bench evidence is
 recorded and ADR-0039 is Accepted.
 

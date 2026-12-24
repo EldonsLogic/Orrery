@@ -141,6 +141,11 @@ def test_quarantine_duplicate_owner_review_and_stale_report(backend):
     importer = OpeningImporter(backend)
     source = batch({"Customer": [{"customer_name": "Buyer"}, {"customer_name": "Buyer"}]})
     assert source["prevalidation"]["quarantine"]
+    # Eldon's review of #922, change 2: an exact twin is refused first, naming its rows.
+    refuses(importer, source, "IMP-DUPLICATE")
+    assert importer.preview(source)["errors"][0]["duplicate"] == {"list": "Customer", "rows": [1, 2]}
+    source = quarantined_batch()
+    assert source["prevalidation"]["quarantine"]
     refuses(importer, source, "IMP-REPORT")
     source = batch({"Customer": [{"customer_name": "مؤسسة النور"}, {"customer_name": "النور مؤسسة"}]})
     source["prevalidation"] = prevalidate(source["datasets"]["Customer"], {
@@ -432,8 +437,14 @@ def test_malformed_group_collections_are_not_clean_reports(backend):
     refuses(OpeningImporter(backend), source, "IMP-REPORT")
 
 
+def quarantined_batch():
+    """One row the report quarantines for a missing required field (PRE-501), not a twin."""
+    rows = [{"customer_name": "Buyer"}]
+    return batch({"Customer": rows}, prevalidation=prevalidate(rows, {"required": {"*": ["date"]}}).to_dict())
+
+
 def test_report_blocker_counts_are_visible_without_source_text(backend):
-    source = batch({"Customer": [{"customer_name": "Buyer"}, {"customer_name": "Buyer"}]})
+    source = quarantined_batch()
     error = OpeningImporter(backend).preview(source)["errors"][0]
     assert error["report_counts"]["quarantined"] == 1
     assert "Buyer" not in json.dumps(error)

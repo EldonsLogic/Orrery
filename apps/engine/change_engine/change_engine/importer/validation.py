@@ -59,7 +59,9 @@ DEFAULT_IGNORABLE_RANGES = (
 )
 # Q-556: symbols that render blank yet are neither whitespace nor default-ignorable.
 # Non-exhaustive (UNVERIFIED completeness); unassigned, private-use and surrogate code points are refused too.
-BLANK_RENDERING = frozenset({"\u2800", "\U0001D159", "\uFFFC"})
+BLANK_RENDERING = frozenset({"\u2800", "\U0001D159", "\uFFFC", "\U00013441", "\U00013442"})
+# Unicode 17 assigns U+20C1 SAUDI RIYAL SIGN; Python 3.12 still reports it unassigned, so it passes by name.
+ALLOWED_UNASSIGNED = frozenset({"\u20c1"})
 # Q-556: code twins compare after case folding, collapsing space runs and folding decimal digits
 # (every Unicode Nd digit, Arabic-Indic and Extended Arabic-Indic included) to ASCII.
 CODE_KEY_FIELDS = frozenset({"customer_code", "supplier_code", "item_code", "warehouse_name", "account_number"})
@@ -78,6 +80,14 @@ CURRENCIES = frozenset(CURRENCY_MINOR_UNITS)
 def fail(code="IMP-SCHEMA"):
     """Raise only a stable domain code across the untrusted input boundary."""
     raise ImportFailure(code)
+
+
+def twin(entity, *rows, existing=False):
+    """IMP-DUPLICATE naming the list and 1-based row numbers only (no value, no sheet name)."""
+    where = {"list": entity, "rows": list(rows)}
+    if existing:
+        where["existing"] = True  # the other record is already stored
+    raise ImportFailure("IMP-DUPLICATE", duplicate=where)
 
 
 def canonical(value) -> str:
@@ -155,7 +165,7 @@ def text(value, *, name_field: bool = False):
     if (value != value.strip()
             or any((ch.isspace() and ch != " ")
                    or ch in BLANK_RENDERING
-                   or unicodedata.category(ch) in {"Co", "Cn", "Cs"}
+                   or (unicodedata.category(ch) in {"Co", "Cn", "Cs"} and ch not in ALLOWED_UNASSIGNED)
                    or (ch not in ARABIC_FORMAT_MARKS and _is_default_ignorable(ch))
                    for ch in value)):
         fail("IMP-SCHEMA")
@@ -261,13 +271,17 @@ def master_context(rows, row_clears, lookup):
     changes = []
     master_update_fields = []
     for entity in MASTER_FIELDS:
+        first_row = {}
         for idx, (row, clears) in enumerate(zip(rows.get(entity, []), row_clears.get(entity, [])), 1):
             key = business_key(entity, row)
+            if key in first_row:
+                twin(entity, first_row[key], idx)  # before any link is matched
+            first_row[key] = idx
             before = lookup(entity, key)
             if before is not None:
                 key_field = _key_field(entity, row)
                 if before.get(key_field) != row[key_field]:
-                    fail("IMP-DUPLICATE")
+                    twin(entity, idx, existing=True)
                 after = dict(before)
                 after.update(row)
                 for field in clears:
@@ -289,16 +303,16 @@ def master_context(rows, row_clears, lookup):
             fail("IMP-REFERENCE")
     references = {}
     tb_controls = {kind: [] for kind in ("Receivable", "Payable", "Stock")}
-    tb_seen = set()
+    tb_seen = {}
     tb_account_keys = []
-    for row in rows.get("TrialBalance", []):
+    for idx, row in enumerate(rows.get("TrialBalance", []), 1):
         master = _resolve_master("Account", row["account"], incoming, lookup, references)
         if master.get("account_type") != row["account_type"]:
             fail("IMP-REFERENCE")
         acct_key = business_key("Account", master)
         if acct_key in tb_seen:
-            fail("IMP-DUPLICATE")
-        tb_seen.add(acct_key)
+            twin("TrialBalance", tb_seen[acct_key], idx)
+        tb_seen[acct_key] = idx
         tb_account_keys.append(acct_key)
         if row["account_type"] in tb_controls:
             tb_controls[row["account_type"]].append((acct_key, master))
@@ -306,9 +320,9 @@ def master_context(rows, row_clears, lookup):
     for entity in ("AR", "AP", "Stock"):
         fields = OPENING_LINKS[entity]
         control_type = CONTROL_TYPES[entity]
-        seen = set()
+        seen = {}
         detail_accounts[entity] = []
-        for row in rows.get(entity, []):
+        for idx, row in enumerate(rows.get(entity, []), 1):
             resolved_keys = []
             for field, target in fields:
                 master = _resolve_master(target, row[field], incoming, lookup, references)
@@ -325,28 +339,32 @@ def master_context(rows, row_clears, lookup):
                 acct_key = None
             resolved_key = tuple(resolved_keys) if entity == "Stock" else (*resolved_keys, acct_key)
             if resolved_key in seen:
-                fail("IMP-DUPLICATE")
-            seen.add(resolved_key)
+                twin(entity, seen[resolved_key], idx)
+            seen[resolved_key] = idx
             detail_accounts[entity].append(acct_key)
     return changes, references, master_update_fields, tb_account_keys, detail_accounts
 
 
-def derived_rate(qty, amount, rate_precision):
+def derived_rate(qty, amount, rate_precision, *, currency_precision):
     """Q-551: unit rate derived from the stated line value at the engine's rate precision.
 
     Rounds half up (ADR-0033); the engine's rate precision and rounding are UNVERIFIED
     until the bench run, so callers pass the precision in. No code calls this yet.
     qty and amount must be finite Decimals (qty above zero, amount not negative).
+    The engine books qty x rate, so a rate whose booked value at currency precision
+    does not give the stated value back is refused (IMP-PRECISION): totals reconcile exactly.
     """
-    if type(rate_precision) is not int or not 0 <= rate_precision <= 18:
-        raise ValueError("rate_precision must be an int from 0 to 18")
+    for precision in (rate_precision, currency_precision):
+        if type(precision) is not int or not 0 <= precision <= 18:
+            raise ValueError("rate_precision and currency_precision must be ints from 0 to 18")
     if (type(qty) is not Decimal or type(amount) is not Decimal or not qty.is_finite()
             or not amount.is_finite() or qty <= 0 or amount < 0):
         fail("IMP-NUMBER")
     with localcontext(Context(prec=128)):
         rate = (amount / qty).quantize(Decimal(1).scaleb(-rate_precision), rounding=ROUND_HALF_UP)
-    if amount and not rate:
-        fail("IMP-PRECISION")
+        booked = (qty * rate).quantize(Decimal(1).scaleb(-currency_precision), rounding=ROUND_HALF_UP)
+        if booked != amount:
+            fail("IMP-PRECISION")
     return rate
 
 
@@ -414,7 +432,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
     datasets = source["datasets"]
     if not isinstance(datasets, dict) or not datasets or set(datasets) - MASTER_FIELDS.keys() - OPENING_FIELDS.keys():
         fail()
-    rows, submitted_rows, row_clears, raw_rows, counts, duplicate = {}, {}, {}, [], {}, False
+    rows, submitted_rows, row_clears, raw_rows, counts = {}, {}, {}, [], {}
     for entity, dataset in sorted(datasets.items()):
         # DSC-019's optional rows/sheet wrapper is accepted without leaking sheet names.
         if isinstance(dataset, dict):
@@ -425,7 +443,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
             fail()
         if len(raw_rows) + len(dataset) > max_rows:
             fail("IMP-LIMIT")
-        rows[entity], submitted_rows[entity], row_clears[entity], counts[entity], seen = [], [], [], len(dataset), set()
+        rows[entity], submitted_rows[entity], row_clears[entity], counts[entity] = [], [], [], len(dataset)
         for raw in dataset:
             fields = MASTER_FIELDS.get(entity, OPENING_FIELDS.get(entity))
             allowed = fields if entity in MASTER_FIELDS else fields | {"currency", "posting_date"} | OPTIONAL_OPENING_FIELDS.get(entity, set())
@@ -443,10 +461,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                         row[k] = text(v, name_field=k in NAME_TEXT_FIELDS)
                 if not row:
                     fail()
-                key = business_key(entity, row)
-                if key in seen:
-                    duplicate = True
-                seen.add(key)
+                business_key(entity, row)  # a row with no key field fails here, as before
                 row_clears[entity].append(clears)
             else:
                 numeric = {"debit", "credit", "amount", "qty"}
@@ -468,8 +483,6 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
     changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
     totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts)
     report = check_report(source["prevalidation"], raw_rows, allow_name_groups=True)
-    if duplicate:
-        fail("IMP-DUPLICATE")
     detected_groups = verify_upstream(datasets, meta)
     upstream_names = {
         kind: {n for g in detected_groups if g["kind"] == kind for n in g["members"]}

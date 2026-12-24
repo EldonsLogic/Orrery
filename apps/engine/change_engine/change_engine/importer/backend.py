@@ -163,10 +163,17 @@ class SQLiteImportBackend:
                 raise ImportFailure("IMP-RECOVERY")
 
     def _stamp_key_rules(self):
-        """Stamp a store that still has no records; recheck under the write lock (another writer may have run)."""
+        """Stamp a store that still has no records; recheck under the write lock (another writer may have run).
+
+        Only an unmarked store is written; one that cannot be written (read-only) fails closed.
+        """
         with self.transaction():
-            if self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone() is None:
-                self.conn.execute("INSERT OR IGNORE INTO import_meta VALUES ('key_rules', ?)", (KEY_RULES_VERSION,))
+            if (self._key_rules_marker() is None
+                    and self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone() is None):
+                try:
+                    self.conn.execute("INSERT OR IGNORE INTO import_meta VALUES ('key_rules', ?)", (KEY_RULES_VERSION,))
+                except sqlite3.Error:
+                    raise ImportFailure("IMP-RECOVERY") from None
             if self._key_rules_marker() != KEY_RULES_VERSION:
                 raise ImportFailure("IMP-RECOVERY")
 

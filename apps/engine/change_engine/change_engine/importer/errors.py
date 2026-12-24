@@ -6,7 +6,8 @@ MESSAGES = {
     "IMP-CURRENCY": ("Batch currency does not match the company functional currency.", "عملة الدفعة لا تطابق العملة الوظيفية للشركة."),
     "IMP-LIMIT": ("Import size limit exceeded.", "تم تجاوز حد حجم الاستيراد."),
     "IMP-FORMULA": ("Spreadsheet formula content is blocked.", "تم حظر محتوى صيغ جدول البيانات."),
-    "IMP-DUPLICATE": ("Duplicate business key requires review.", "يتطلب مفتاح العمل المكرر مراجعة."),
+    "IMP-DUPLICATE": ("Two records use the same code or name, or differ only in capitals, spaces or digits. Change one of them.",
+                      "سجلان يستخدمان الرمز أو الاسم نفسه، أو يختلفان فقط في الأحرف الكبيرة أو المسافات أو الأرقام. غيّر أحدهما."),
     "IMP-REPORT": ("Prevalidation is missing, stale or requires owner review.", "التحقق المسبق مفقود أو قديم أو يتطلب مراجعة المالك."),
     "IMP-BALANCE": ("Opening debits and credits do not balance exactly.", "الأرصدة الافتتاحية المدينة والدائنة غير متوازنة بدقة."),
     "IMP-RECONCILE": ("Opening detail does not reconcile to its control account.", "تفاصيل الأرصدة الافتتاحية لا تتطابق مع حساب المراقبة."),
@@ -24,8 +25,11 @@ class ImportFailure(Exception):
     """Safe bilingual failure: never embed source cells or backend exceptions."""
 
     def __init__(self, code: str, *, report_counts: dict | None = None,
-                 name_groups: list[dict] | None = None, plan_hash: str | None = None):
+                 name_groups: list[dict] | None = None, plan_hash: str | None = None,
+                 duplicate: dict | None = None):
         self.code = code if code in MESSAGES else "IMP-WRITE"
+        # Where a twin sits: list name and 1-based row numbers only, never a value.
+        self.duplicate = duplicate
         self.report_counts = report_counts
         self.name_groups = name_groups
         self.plan_hash = plan_hash
@@ -38,4 +42,6 @@ class ImportFailure(Exception):
                 "ar_review": "unreviewed_arabic"}
         if self.report_counts is not None:
             result["report_counts"] = self.report_counts
+        if self.duplicate is not None:
+            result["duplicate"] = self.duplicate
         return result

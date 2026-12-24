@@ -1,4 +1,6 @@
-"""ERP-013 #922 fix round 1: Q-556 marks in names, key-rule marker, decimal digits, entry and rate guards (synthetic)."""
+"""ERP-013 #922 fix rounds 1 and 2: Q-556 marks, key-rule marker, digits, entry and rate guards, twins (synthetic)."""
+import json
+import os
 import sqlite3
 import unicodedata
 from decimal import Decimal
@@ -7,7 +9,8 @@ import pytest
 
 from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
 from change_engine.importer.backend import KEY_RULES_VERSION
-from change_engine.importer.entry import MAX_BODY_BYTES, load_batch
+from change_engine.importer import entry
+from change_engine.importer.entry import MAX_BODY_BYTES, call, load_batch
 from change_engine.importer.validation import business_key, derived_rate, number
 from change_engine.tests.test_erp_013_offline_answers import stock_batch
 from change_engine.tests.test_erp_013_opening_importer import apply, backend, batch, refuses  # noqa: F401
@@ -172,8 +175,8 @@ def test_non_decimal_digits_keep_todays_refusal(backend, code):
 # M3: tests the review found missing.
 
 def test_derived_rate_rounds_a_tie_half_up():
-    assert derived_rate(Decimal("4"), Decimal("0.01"), 3) == Decimal("0.003")  # half even would give 0.002
-    assert derived_rate(Decimal("2"), Decimal("1.00"), 0) == Decimal("1")      # half even would give 0
+    assert derived_rate(Decimal("4"), Decimal("0.01"), 3, currency_precision=2) == Decimal("0.003")  # half even: 0.002
+    assert derived_rate(Decimal("8"), Decimal("0.01"), 4, currency_precision=2) == Decimal("0.0013")  # half even: 0.0012
 
 
 @pytest.mark.parametrize("value,precision,ok", [
@@ -236,5 +239,167 @@ def test_entry_keeps_ordinary_numbers_and_surrogate_pairs():
 ])
 def test_derived_rate_refuses_bad_inputs_with_a_stable_code(qty, amount):
     with pytest.raises(ImportFailure) as exc:
-        derived_rate(qty, amount, 2)
+        derived_rate(qty, amount, 2, currency_precision=2)
     assert _code(exc) == "IMP-NUMBER"
+
+
+# Eldon change 1: the booked value qty x rate at currency precision must give the stated value back.
+
+@pytest.mark.parametrize("qty,amount,rate_precision", [
+    ("500000", "7500.00", 2),            # rate 0.02 books 10,000.00
+    ("1000000000", "123456789.01", 9),   # rate 0.123456789 books 123,456,789.00
+    ("3", "200.00", 2),                  # rate 66.67 books 200.01
+    ("2", "1.00", 0),                    # rate 1 books 2.00
+    ("1000", "0.01", 2),                 # rate 0.00 books 0.00
+])
+def test_derived_rate_refuses_a_rate_that_does_not_book_the_stated_value(qty, amount, rate_precision):
+    with pytest.raises(ImportFailure) as exc:
+        derived_rate(Decimal(qty), Decimal(amount), rate_precision, currency_precision=2)
+    assert _code(exc) == "IMP-PRECISION"
+
+
+def test_derived_rate_books_a_36_digit_value_exactly():
+    amount = Decimal("1" * 34 + ".00")
+    assert derived_rate(Decimal("1"), amount, 2, currency_precision=2) == amount
+
+
+@pytest.mark.parametrize("precision", [-1, 19, True, "2", None])
+def test_derived_rate_refuses_a_bad_currency_precision(precision):
+    with pytest.raises(ValueError):
+        derived_rate(Decimal("1"), Decimal("1.00"), 2, currency_precision=precision)
+
+
+# Eldon change 2: a twin is refused before links are matched, naming the list and rows, never a value.
+
+def _refusal(backend, source):
+    result = OpeningImporter(backend).preview(source)
+    assert not result["ok"]
+    error, = result["errors"]
+    assert error["code"] == "IMP-DUPLICATE"
+    assert error["messages"]["en"] == ("Two records use the same code or name, or differ only in capitals, "
+                                       "spaces or digits. Change one of them.")
+    return error
+
+
+def test_a_twin_in_the_batch_names_the_list_and_both_rows_even_with_balances(backend):
+    source = batch({
+        "Customer": [{"customer_code": "C1"}, {"customer_code": "C7"}, {"customer_code": "c1"}],
+        "Account": [{"account_number": "1100", "account_type": "Receivable"},
+                    {"account_number": "3000", "account_type": "Other"}],
+        "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
+                         {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
+        "AR": [{"customer": "C1", "amount": "5.00"}],
+    })
+    error = _refusal(backend, source)
+    assert error["duplicate"] == {"list": "Customer", "rows": [1, 3]}
+    assert "C1" not in json.dumps(error) and "c1" not in json.dumps(error)
+    with pytest.raises(ImportFailure) as exc:
+        OpeningImporter(backend).apply(source, confirmed_by="reviewer", plan_hash="0" * 64)
+    assert _code(exc) == "IMP-DUPLICATE" and exc.value.duplicate == {"list": "Customer", "rows": [1, 3]}
+    with pytest.raises(ImportFailure) as exc:
+        OpeningImporter(backend).confirm(source, confirmed_by="reviewer", owner_confirmed_distinct=["x"],
+                                         plan_hash="0" * 64)
+    assert _code(exc) == "IMP-DUPLICATE" and exc.value.duplicate == {"list": "Customer", "rows": [1, 3]}
+    assert backend.records(*COMPANY) == []
+
+
+def test_a_twin_of_a_stored_record_names_its_row_and_says_the_other_is_stored(backend):
+    importer = OpeningImporter(backend)
+    apply(importer, batch({"Customer": [{"customer_code": "AB-1"}]}, batch_id="m1"))
+    error = _refusal(backend, batch({"Customer": [{"customer_code": "C2"}, {"customer_code": "ab-1"}]},
+                                    batch_id="m2"))
+    assert error["duplicate"] == {"list": "Customer", "rows": [2], "existing": True}
+
+
+def test_balance_rows_twice_for_one_account_or_party_name_both_rows(backend):
+    accounts = [{"account_number": "1100", "account_type": "Receivable"},
+                {"account_number": "3000", "account_type": "Other"}]
+    tb = [{"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"},
+          {"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"}]
+    twice = batch({"Account": accounts, "TrialBalance": tb + [dict(tb[0], credit="0")]}, batch_id="tb")
+    assert _refusal(backend, twice)["duplicate"] == {"list": "TrialBalance", "rows": [1, 3]}
+    ar = [{"customer": "C1", "amount": "2.00"}, {"customer": "C1", "amount": "3.00"}]
+    lines = batch({"Customer": [{"customer_code": "C1"}], "Account": accounts, "TrialBalance": tb, "AR": ar},
+                  batch_id="ar")
+    assert _refusal(backend, lines)["duplicate"] == {"list": "AR", "rows": [1, 2]}
+
+
+def test_a_name_with_a_compatibility_sign_needs_a_code_before_a_balance_can_point_to_it(backend):
+    source = batch({
+        "Customer": [{"customer_name": "Acme\u2122"}],
+        "Account": [{"account_number": "1100", "account_type": "Receivable"},
+                    {"account_number": "3000", "account_type": "Other"}],
+        "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
+                         {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
+        "AR": [{"customer": "Acme\u2122", "amount": "5.00"}],
+    })
+    refuses(OpeningImporter(backend), source, "IMP-SCHEMA")
+
+
+# Eldon change 4: the entry asks who is signed in before it reads the body.
+
+class _Raising:
+    def identity(self):
+        raise RuntimeError("session store down")
+
+
+_HUMAN = {"user_id": "reviewer", "human": True, "tenant_id": "tenant-a", "companies": ["Synthetic Trading"],
+          "capabilities": ["opening_import"]}
+
+
+@pytest.mark.parametrize("identity", [
+    None, {}, dict(_HUMAN, human=False), dict(_HUMAN, human="yes"), dict(_HUMAN, user_id=""),
+    dict(_HUMAN, capabilities=[]), dict(_HUMAN, capabilities="opening_import"), "raise",
+])
+@pytest.mark.parametrize("stage", ["validate", "preview", "confirm", "apply"])
+def test_entry_refuses_without_a_signed_in_human_before_reading_the_body(monkeypatch, identity, stage):
+    def never(_body):
+        raise AssertionError("body read before the identity check")
+    monkeypatch.setattr(entry, "load_batch", never)
+    store = _Raising() if identity == "raise" else type("Store", (), {"identity": lambda self: identity})()
+    importer = OpeningImporter(store)
+    if stage in {"validate", "preview"}:
+        assert call(importer, stage, b"{")["errors"][0]["code"] == "IMP-AUTH"
+    else:
+        with pytest.raises(ImportFailure) as exc:
+            call(importer, stage, b"{")
+        assert _code(exc) == "IMP-AUTH"
+
+
+def test_entry_reads_the_body_after_a_signed_in_human(backend):
+    assert call(OpeningImporter(backend), "preview", b"{")["errors"][0]["code"] == "IMP-SCHEMA"
+
+
+# Eldon change 5: two blank hieroglyph signs refused; the new Saudi riyal sign passes.
+
+@pytest.mark.parametrize("sign", ["\U00013441", "\U00013442"])
+def test_blank_hieroglyph_signs_are_refused(backend, sign):
+    refuses(OpeningImporter(backend), batch({"Item": [{"item_code": "I1", "item_name": "Gift" + sign}]}),
+            "IMP-SCHEMA")
+
+
+def test_the_saudi_riyal_sign_passes_verbatim(backend):
+    name = "Gift card 100 \u20c1"
+    assert apply(OpeningImporter(backend), batch({"Item": [{"item_code": "I1", "item_name": name}]}))["status"] == "applied"
+    stored, = backend.records(*COMPANY)
+    assert stored["row"]["item_name"] == name
+
+
+# Round 2 Low: a read-only store fails closed with a stable code, or opens when already marked.
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores file modes")
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_read_only_empty_store_refuses_with_a_code_or_opens_when_marked(tmp_path, marked):
+    path = tmp_path / "ro.db"
+    SQLiteImportBackend(path).close()
+    if not marked:
+        with sqlite3.connect(path) as conn:
+            conn.execute("DELETE FROM import_meta")
+        conn.close()
+    os.chmod(path, 0o444)
+    if marked:
+        SQLiteImportBackend(path).close()
+    else:
+        with pytest.raises(ImportFailure) as exc:
+            SQLiteImportBackend(path)
+        assert _code(exc) == "IMP-RECOVERY"

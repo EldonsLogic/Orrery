@@ -82,11 +82,29 @@ def load_batch(body) -> dict:
     return source
 
 
+def _require_signed_in_human(importer) -> None:
+    """ADR-0046 order: ask the backend's own identity before the body is read (IMP-AUTH otherwise).
+
+    The stage still runs the importer's full tenant, company and capability checks afterwards.
+    """
+    try:
+        identity = importer.backend.identity()
+        ok = (isinstance(identity, dict) and identity.get("human") is True
+              and isinstance(identity.get("user_id"), str) and bool(identity["user_id"])
+              and isinstance(identity.get("capabilities"), (list, tuple, set, frozenset))
+              and "opening_import" in identity["capabilities"])
+    except Exception:
+        ok = False
+    if not ok:
+        raise ImportFailure("IMP-AUTH")
+
+
 def call(importer, stage: str, body, **kwargs):
     """Run one importer stage on a raw body. validate/preview return a refusal payload; others raise."""
     if stage not in STAGES:
         raise ValueError("unknown importer stage")
     try:
+        _require_signed_in_human(importer)
         source = load_batch(body)
     except ImportFailure as exc:
         if stage in {"validate", "preview"}:

@@ -52,3 +52,15 @@ Closes the round 1 review (H1, M1 to M4, L1, L2). No review from Eldon was on th
 - New test file `test_erp_013_review_fix1.py`, added to `.github/workflows/tests.yml`.
 - Tests: ERP-013 suites 592 passed. 19 deliberate breaks in a scratch copy, all caught.
 - Residuals not decided (Latin/Cyrillic look-alike codes, tatweel, case-only account names, warehouse_name as a code): one question row proposed to the coordinator as Q-946; open-questions.md not edited.
+
+## Fix round 2 on PR #922 (coordinator 227; Claude Opus 5.5, advisor consulted twice)
+Closes Eldon's line-by-line review of 00:17Z (changes 1 to 6) and the round 2 fix-check Low.
+- Change 1: `derived_rate` takes a required `currency_precision` and refuses a rate whose booked value (qty x rate, half up at currency precision) does not give the stated value back (`IMP-PRECISION`); this replaces the zero check. 66.67 for 200.00 / 3 is now refused (books 200.01). No caller yet.
+- Change 2: twins in one batch are found in `master_context` before any link is matched, so a twin with balances is `IMP-DUPLICATE`, not `IMP-REFERENCE`. Every `IMP-DUPLICATE` names the list and 1-based rows only (confirm and apply keep them through the coordinator's two-line `engine.py` change) (`{"list": "Customer", "rows": [1, 3]}`; a twin of a stored record adds `"existing": true`), never a value. New message text from the review; Arabic marked unreviewed. README: false twins and names with signs like `™` need a code. An exact twin row (`Buyer`, `Buyer`) now gets `IMP-DUPLICATE` with rows before the report's quarantine; the quarantine test now uses a missing required field.
+- Change 3: Eldon's sentence and the Q-551 clause "so totals reconcile exactly" in ADR-0045 (Proposed, status untouched).
+- Change 4: `entry.call` asks the backend's identity for a signed-in human with `opening_import` before the body is read (`IMP-AUTH`).
+- Change 5: `U+13441`, `U+13442` refused as blank; `U+20C1` passes by name in every field.
+- Change 6: already met in round 1 (str body test); a deliberate break confirms the test catches it.
+- Low: a read-only store is written only when unmarked; a write failure there is `IMP-RECOVERY`. A marked read-only store opens.
+- Tests: ERP-013 suites 645 passed. 17 deliberate breaks in a scratch copy, all caught. Docs, secrets, hygiene and plan independence checks pass.
+- Added by the coordinator (Claude Opus 5.6) before the push: `importer/engine.py`, confirm and apply keep the list name and row numbers when they rebuild a duplicate refusal (two lines, given by the fixer), and the twin test checks both calls.

@@ -585,7 +585,7 @@ class QuoteAndReceipt(unittest.TestCase):
         for zero in ("0", "0.00", "0,000.000"):
             with self.assertRaisesRegex(be.EmailTemplateError, "amount must be more than zero"):
                 send("payment_receipt", params={"amount": zero})
-        for small in ("0.01", "0.001", "10"):
+        for small in ("0.01", "10"):
             self.assertIn(small, send("payment_receipt", params={"amount": small}).html)
 
     def test_a_quote_for_nothing_is_allowed_as_a_free_offer(self):
@@ -696,6 +696,126 @@ class LayoutValidation(unittest.TestCase):
         for changes, message in cases:
             with self.assertRaisesRegex(be.EmailTemplateError, message, msg=sorted(changes)):
                 dataclasses.replace(good, **changes)
+
+    def test_dates_must_follow_the_order_of_their_slots(self):
+        good = bd.QUOTE.layout
+        with self.assertRaisesRegex(be.EmailTemplateError, "dates must follow the order"):
+            dataclasses.replace(good, dates=good.dates[::-1])
+        for dup in (("issue_date", "issue_date"), ("valid_until", "valid_until")):
+            with self.assertRaises(be.EmailTemplateError, msg=dup):
+                dataclasses.replace(good, dates=dup)
+        receipt = bd.PAYMENT_RECEIPT.layout  # one date: nothing to order, the duplicate is refused
+        with self.assertRaises(be.EmailTemplateError):
+            dataclasses.replace(receipt, dates=("payment_date", "payment_date"))
+        # the same slots, the later one listed first in ``slots``, is a different, valid order
+        flipped = {**{k: v for k, v in good.slots.items() if k not in good.dates},
+                   "valid_until": be.DATE, "issue_date": be.DATE}
+        self.assertTrue(dataclasses.replace(good, slots=flipped,
+                                            dates=("valid_until", "issue_date")))
+
+
+# Each pinned layout: (layout, renderer, a good set of params).
+ALL_LAYOUTS = {
+    "invoice_notice": (be._INVOICE_NOTICE, be.render_invoice_notice_email, PARAMS),
+    **{name: (tpl.layout, renderer, base) for name, (tpl, renderer, base) in DOCUMENTS.items()},
+    "payment_reminder": (bd.PAYMENT_REMINDER.layout, bd.render_payment_reminder_email, PARAMS),
+}
+
+
+class EveryLayoutRefusesWrongDateOrder(unittest.TestCase):
+    def test_the_later_date_set_before_the_earlier_is_refused_in_every_layout(self):
+        two_dates = 0
+        for name, (layout, renderer, base) in ALL_LAYOUTS.items():
+            earlier, later = layout.dates[0], layout.dates[-1]
+            if len(layout.dates) == 1:
+                # One date: there is no pair to put the wrong way round. A second date added to
+                # a layout must make this fail, so that it gets its own case here.
+                self.assertEqual(layout.dates, ("payment_date",), name)
+                continue
+            two_dates += 1
+            params = {**base, earlier: "2026-12-10", later: "2026-12-09"}
+            for lang in ("ar", "en"):
+                with self.assertRaisesRegex(be.EmailTemplateError,
+                                            f"{later} must not be before {earlier}", msg=name):
+                    renderer(language=lang, params=params, branding=BRAND)
+            params = {**base, earlier: "2026-12-10", later: "2026-12-10"}  # the same day is fine
+            self.assertTrue(renderer(language="en", params=params, branding=BRAND).html)
+        self.assertEqual(two_dates, 3)
+
+
+class ReservedSlotNames(unittest.TestCase):
+    def layout_with(self, name):
+        good = bd.QUOTE.layout
+        return dataclasses.replace(good, slots={**good.slots, name: be.NAME},
+                                   rows=(*good.rows, name))
+
+    def test_a_slot_named_like_something_the_template_uses_is_refused(self):
+        for name in ("primary", "align", "dir", "lang", "title", "logo", "marker", "font", "text",
+                     "panel", "surface", "brand_name", "rows", "notes", "heading_font", "subject",
+                     "v", "greeting", "intro", "closing", "l_greeting", "l_intro", "l_anything"):
+            with self.assertRaisesRegex(be.EmailTemplateError, "used by the template itself",
+                                        msg=name):
+                self.layout_with(name)
+
+    def test_an_ordinary_new_slot_is_still_allowed(self):
+        self.assertTrue(self.layout_with("reference"))
+
+    def test_a_placeholder_added_to_the_template_is_covered_without_editing_a_list(self):
+        self.assertTrue(self.layout_with("footer_note"))
+        with mock.patch.object(be, "_HTML", be._HTML.replace("</body>", "$footer_note</body>")):
+            with self.assertRaisesRegex(be.EmailTemplateError, "used by the template itself"):
+                self.layout_with("footer_note")
+        with mock.patch.object(be, "_TEXT", be._TEXT + "$text_tail\n"):
+            with self.assertRaisesRegex(be.EmailTemplateError, "used by the template itself"):
+                self.layout_with("text_tail")
+
+    def test_every_placeholder_of_every_template_string_is_reserved(self):
+        for text in (be._HTML, be._TEXT, be._LOGO):
+            for name in be.Template(text).get_identifiers():
+                with self.assertRaises(be.EmailTemplateError, msg=name):
+                    self.layout_with(name)
+
+
+class AmountFollowsTheCurrency(unittest.TestCase):
+    def amount(self, name, amount, currency):
+        layout, renderer, base = ALL_LAYOUTS[name]
+        return renderer(language="en", branding=BRAND,
+                        params={**base, "amount": amount, "currency": currency})
+
+    def test_a_fraction_has_exactly_the_places_of_its_currency(self):
+        for name in ALL_LAYOUTS:
+            for amount, currency in (("1,150.00", "SAR"), ("1150", "AED"), ("12.50", "EGP"),
+                                     ("1,150.000", "KWD"), ("0.001", "KWD"), ("5", "QAR")):
+                out = self.amount(name, amount, currency)
+                self.assertIn(f"{amount} {currency}", out.text, (name, amount, currency))
+            for amount, currency in (("1150.0", "SAR"), ("1,150.5", "SAR"), ("1,150.000", "SAR"),
+                                     ("0.001", "AED"), ("1,150.00", "KWD"), ("12.5", "KWD"),
+                                     ("1.234", "EGP")):
+                with self.assertRaisesRegex(be.EmailTemplateError, "amount .* decimal places",
+                                            msg=(name, amount, currency)):
+                    self.amount(name, amount, currency)
+
+    def test_a_currency_without_known_places_is_refused_and_not_echoed(self):
+        with self.assertRaises(be.EmailTemplateError) as caught:
+            self.amount("invoice_notice", "10.00", "XYZ")
+        self.assertIn("currency", str(caught.exception))
+        self.assertNotIn("XYZ", str(caught.exception))
+        for amount, currency in (("1150.0", "SAR"), ("1150.000", "SAR")):
+            with self.assertRaises(be.EmailTemplateError) as caught:
+                self.amount("invoice_notice", amount, currency)
+            self.assertNotIn(currency, str(caught.exception))
+            self.assertNotIn(amount, str(caught.exception))
+
+    def test_a_currency_with_no_minor_unit_takes_no_fraction(self):
+        with mock.patch.object(be, "CURRENCY_PLACES", {"JPY": 0}):
+            self.assertIn("1,150 JPY", self.amount("invoice_notice", "1,150", "JPY").text)
+            for bad in ("1,150.0", "1,150.00"):
+                with self.assertRaisesRegex(be.EmailTemplateError, "decimal places"):
+                    self.amount("invoice_notice", bad, "JPY")
+
+    def test_the_table_is_the_documents_not_a_second_one(self):
+        from change_engine.print_formats import document_reconciliation
+        self.assertIs(be.CURRENCY_PLACES, document_reconciliation.CURRENCY_PLACES)
 
 
 class TokensOnly(unittest.TestCase):

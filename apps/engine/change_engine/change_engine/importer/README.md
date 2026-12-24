@@ -337,8 +337,10 @@ claim holds at most `max_rows`, 10,000 rows).
    equal names needed this rule; a name already in a DSC-019 group gets no second group.
    Only the list's own rows are read, never a stored record of any company. This follows
    Eldon's recommendation of 2026-12-24 07:14Z for Q-556 (show the pair and let the owner
-   confirm it); his own answer follows, and an answer "refuse" changes this one rule into
-   `IMP-DUPLICATE`. Equal names across parts, and against stored customers, are not
+   confirm it); his own answer follows. An answer "refuse" needs more than turning this rule
+   into `IMP-DUPLICATE`: a name comparison under NFKC beside the code key, since full-width
+   letters and the two Unicode forms of one accented letter would still be a group that can
+   be confirmed. Equal names across parts, and against stored customers, are not
    compared yet (next slice, Eldon 7 and 41). A supplied DSC-019 report is still held to
    DSC-019's own groups only. A part stored before this rule that holds such a pair has no
    confirmation: the overall check refuses the set (`IMP-REPORT` with `parts`), and a stored
@@ -406,6 +408,98 @@ size limits (`IMP-LIMIT` names the list when one list is too long), the report
 checks (`IMP-REPORT`), authority and store refusals. A twin (`IMP-DUPLICATE`) names
 its list and rows but not yet the field. A cell holding only a hidden mark is named
 as an invisible sign too.
+
+## Live adapter on the engine site (slice B, switched off)
+
+`live.FrappeImportBackend` is the second `ImportBackend`. It runs inside the engine site
+and posts one approved opening (one part or a set of parts) in one database transaction,
+through the engine's own documents only. `LIVE_POSTING_ALLOWED` is `False` in
+`live_store.py`, and a test pins that; the check sits in the state store's own constructor,
+so neither the backend nor a state store built directly writes a row while it is off. Until slice C (bench evidence) is recorded and ADR-0039 is Accepted, the
+class can only be built for a bench run (`bench_evidence=True` on a `dev` or `test`
+engine). Capabilities come only from the trusted session; engine roles are never mapped.
+
+- **State.** `live_store.py` keeps the offline store's rows, refusal codes and
+  idempotency in `ce_import_*` tables on the site database, with times from
+  `UTC_TIMESTAMP(6)`. Keys and ids use a binary collation, so the engine's
+  case-insensitive collation cannot merge two keys the importer keeps apart. The tables
+  are made by `live_schema.ensure_tables` in the install and migrate hooks (`hooks.py`),
+  never during an import, because DDL ends a transaction (`database.py:451-457`). The
+  package loads its names lazily, so the hook imports on an engine without `services/`.
+- **One transaction.** `transaction()` refuses to start if writes are pending, if the
+  engine would commit after many writes (`auto_commit_on_many_writes`,
+  `database.py:443-445`), if the import, test or patch flags are set, or if nested. It
+  takes `SELECT … FOR UPDATE` on the one lock row first, so two callers queue: one site
+  is one tenant. It registers a before-commit callback, so any commit while posting
+  raises instead. A background job left for after the commit is refused. The one commit
+  comes at the end; any error rolls back everything, and a failed rollback gives
+  `IMP-RECOVERY`. Engine pop-up text is cleared (ADR-0016). Journal and claim reads
+  inside it lock.
+- **A rollback by someone else (M1).** A full engine rollback empties the commit queue
+  and drops our lock and rows (`database.py:1201-1216`). A before-rollback watcher then
+  puts the commit guard back and marks the transaction spoilt, so no later commit, ours
+  included, can persist the rest. It re-arms through the after-rollback queue, never the
+  queue it runs from (the engine's queue loop has no bound, `utils/__init__.py:1272-1276`),
+  and the guard re-arms it after a refused commit, because `commit()` empties both rollback
+  queues first (`database.py:1188-1193`). In the pinned frappe, no full rollback sits in the
+  insert, save or submit path: the 28 engine rollbacks among 31 hits (grep of `rollback(`
+  without tests, patches and commands) are in request and job handlers, data import, rename, workflow, email and desk
+  tools. The two in erpnext (`stock_controller.py:2145,2160`) are ledger-preview endpoints.
+  hrms and other apps were not read. A deadlock rolls back on the server with no engine call
+  (`database.py:246-251`, `QueryDeadlockError`), so no callback sees it: before the
+  commit our opening row is read again, and a missing one gives `IMP-RECOVERY`. A batch of
+  masters only has no opening row: there we rely on the deadlock error reaching us.
+- **An error from the commit (M2).** The engine raises from `commit()` either before the
+  COMMIT (a before-commit callback, the SQL) or after it (after-commit callbacks,
+  `database.py:1193-1199`). Our batch row is then read in a new transaction: found with its
+  plan, the opening is booked and the answer is `applied`; not found, it was rolled back
+  (`IMP-WRITE`); not readable, or a transaction without a batch row, the outcome is not known
+  (`IMP-RECOVERY`), never "rolled back".
+- **Masters.** Masters are engine documents saved with the calling user's own rights.
+  Links (groups, territory, unit, parent account or warehouse) are checked first and
+  refused with list, row and field. Any other engine refusal becomes `IMP-AUTH`,
+  `IMP-DUPLICATE` or `IMP-WRITE` with list and row, never engine text. `master()` reads
+  the importer's own folded key (Q-556). An item is site-wide in the engine, so one that
+  this importer did not make for this company is refused.
+- **Opening.** Each receivable or payable row becomes one opening invoice, in the
+  opening tool's own shape, with its own control account (Q-554). The tool itself is
+  never called: from 50 rows it queues and commits (`opening_invoice_creation_tool.py:247-294`).
+  Stock goes on one opening stock reconciliation at the derived rate (ADR-0045), and its
+  row account must be the warehouse's stock account. All other lines go on one opening
+  journal entry, with the temporary opening account taking the controls' net. Entries are
+  submitted with `_submit()`, frappe's own submit (`document.py:1253-1255`); the journal
+  entry and the stock reconciliation override `submit()` to queue above 100 lines
+  (`journal_entry.py:191-195`, `stock_reconciliation.py:1326-1338`; the queued job then
+  calls `submit()`, `submission_queue.py:95`), so more than 100 lines post in the foreground. A stock quantity with more decimals than the engine keeps
+  (the field's precision, else the site's float precision, else 3: `document.py:2926-2952`,
+  `meta.py:830-842`) is refused before the stock reconciliation is posted (after the invoices,
+  which then roll back) with `IMP-NUMBER` at its row, field `qty`: the engine would round it (`stock_reconciliation.py:621-624`, `:979`) and post another value.
+- **Due dates (M3, open).** Rows may state a date only if it equals the batch date (see
+  above), so every opening invoice gets the batch date as posting and due date: all
+  opening receivables and payables are due from day one, which drives ageing, dunning
+  and credit limits. Per-row due dates need a schema change and the accountant's answer
+  before live use (slice B2).
+- **Check before commit.** Before the commit, the ledger of this batch's vouchers is
+  read per account (`CAST … AS CHAR`, never floats). It must equal the approved trial
+  balance, with the temporary account at zero, and no repost or submission-queue row may
+  point at a voucher. Only this batch's vouchers count, by type, number and company.
+  Otherwise everything rolls back (`IMP-RECONCILE` or `IMP-RECOVERY`).
+  The prior-value audit and the journal are written in the same transaction.
+- **What a rollback does not undo (M4, open).** Only after-commit jobs are caught. A direct
+  `enqueue`, Redis writes (the global search queue, `global_search.py:416-419`) and caches
+  survive a rollback. Core erpnext at the pins has no direct enqueue in these paths; hrms
+  and other apps were not read. The bench checks the queue length around every opening it posts or refuses (tests 01 to 04,
+  06 and 08); master-only batches are not checked.
+- **A hand-posted opening at the same moment (L3, open).** The check for an opening
+  already in the ledger reads it without a lock that the engine's own documents take, so
+  an opening posted by hand in the same seconds is not serialised against ours. The lock
+  row covers only the importer.
+- **Schema version.** `ensure_tables` has none yet; a later column change needs one.
+
+Bench run: `tests/test_erp_013_live_bench.py`, inside the engine container with
+`services/` on the path. No CI job runs it: `.github/workflows/tests.yml` lists it as
+bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (next step). What it showed and what is still open is in the session log
+`docs/log/2026-12-24-partner-claude-code-erp-013-live-adapter.md`.
 
 ## Still open
 

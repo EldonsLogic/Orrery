@@ -469,14 +469,27 @@ engine). Capabilities come only from the trusted session; engine roles are never
   parsed or shown), so every such refusal says what it cannot name: `not_named` is
   `["field"]` when the row is known (a master, an invoice) and `["rows", "field"]` for a
   whole document (the journal entry, the stock reconciliation), and the message says so in
-  both languages. An update writes only the fields the import gives or clears: an empty
-  cell clears the field in the engine too (or puts back its default, such as the group
-  from the selling settings), and a field the import never gave (a group, territory or
-  parent set by hand) is left as the engine has it. A field the import gave earlier is
-  written again with the import's value. The audit's prior value of an update is the
-  engine document as read in the same transaction, just before our save: every field the
-  update may write (account type in our words, parents as the engine names them); our own
-  codes come from our record. The hashed plan is not changed. `master()` reads
+  both languages. An update writes only the fields this file changes against the last
+  import (#967 M1): an empty cell clears the field in the engine too (or puts back its
+  default, such as the group from the selling settings), and a field the file repeats or
+  never gave (a tax id, group, territory or parent set by hand) is left as the engine has
+  it; a file that repeats the old value never overwrites a value set by hand since. If the
+  file changes a field that the books hold with neither the last import's value nor the
+  file's (changed by hand since), the row is refused with `IMP-HAND-CHANGED`, list, row and
+  field, and nothing is written. The way out: put the same value in the books and in the
+  file (or send the last imported value again), then send the file again; resending the
+  file unchanged is refused again, because the refusal keeps the last import as it was.
+  It is refused at apply, not shown in the preview: the
+  preview and its plan hash know only our own record, and only the read of the engine
+  document inside the posting's transaction is current. An earlier value that no longer
+  resolves (a group deleted since) counts as changed by hand; so does a default that the
+  settings changed since. The account type, the item's stock flag and the company of an
+  account or warehouse are written only when the record is made (M2). The caller's write
+  right on the document is checked before anything of it is read. The audit's prior value
+  of an update is the engine document as read in the same transaction, just before our
+  save: every field the update may write (account type in our words, parents as the engine
+  names them); our own codes come from our record. The audit's value after takes what the
+  engine holds for every field the file did not write. The hashed plan is not changed. `master()` reads
   the importer's own folded key (Q-556). An item is site-wide in the engine, so one that
   this importer did not make for this company is refused.
 - **Opening.** Each receivable or payable row becomes one opening invoice, in the
@@ -511,7 +524,22 @@ engine). Capabilities come only from the trusted session; engine roles are never
   (Queued, In Progress or Failed) refuse the whole opening with `IMP-STOCK-LATER` and the
   Stock rows: with later stock movements the engine makes them with no voucher number
   (`stock_controller.py:2057-2068`, `:2569-2601`, `item_based_reposting`), and a background
-  job would change those later movements after our commit.
+  job would change those later movements after our commit. An old row of such a status
+  refuses too; the message says only that a revaluation is waiting, running or failed
+  (#967 L2; the pinned status options are Queued, In Progress, Completed, Skipped and
+  Failed, `repost_item_valuation.json:81`). The stock ledger of the stock reconciliation is
+  then read back per item and warehouse (#967 M3): one row per approved pair, none other,
+  with the quantity after the row equal to the approved quantity and the value and the
+  value difference equal to the approved amount. For a row without batch the engine sets
+  the quantity after the row to the row's quantity (`stock_reconciliation.py:978-979`),
+  asserts quantity and value, value = quantity × rate rounded to the currency
+  (`stock_ledger.py:1415-1428`, `:1449-1452`), and writes quantity, value and difference
+  before the submit returns (`stock_ledger.py:186`, `:220-244`, `:1517-1531`); the quantity
+  moved (`actual_qty`) is 0 there. The difference is what reaches the ledger, so stock held
+  there before the opening is refused too. A difference rolls back with `IMP-RECONCILE`,
+  Stock rows and field `qty` or `amount` (`not_named` for a missing, doubled or stray row).
+  A refusal that spans AR and AP rows names one list (the first, with its rows); `where`
+  carries one list by design and the parts mapping depends on it (#967 L3).
   The prior-value audit and the journal are written in the same transaction.
 - **What a rollback does not undo (M4).** Only after-commit jobs are caught. The global
   search entry the engine queues in Redis on every save (`global_search.py:233-277`,
@@ -527,9 +555,18 @@ engine). Capabilities come only from the trusted session; engine roles are never
   `IMP-OPENING-MANUAL` (a plain reason) if the company has an opening journal entry
   (`is_opening` or voucher type Opening Entry), opening invoices or an opening stock
   reconciliation, drafts included, or opening rows in the ledger, that the importer did not
-  post. It only reads; it never changes or deletes them. Still open: one entered by hand in
-  the same seconds as ours is not serialised against it (the lock row covers only the
-  importer).
+  post. It only reads; it never changes or deletes them. In the claim, inside the posting's
+  own transaction, these reads are locking reads (`FOR UPDATE`, #967): they see what others
+  committed and, under the database's default repeatable read, hold what they read until
+  our commit, so an opening entered by hand meanwhile waits for ours. Cost: sales and
+  purchase invoices and stock reconciliations have no index on `company` at the pins
+  (their doctype files; journal entry and ledger rows have one), so the lock holds those
+  whole tables, and the company's journal entries and ledger rows, while the opening posts;
+  other users' saves of those documents wait. The lock orders the two, it does not refuse
+  the second: an opening entered by hand that waited still saves after our commit, and the
+  books then hold both. Still counted open: the lock is not proven on the engine yet (no
+  bench test with two connections exists). Even once it is, nobody may enter opening
+  documents in the books while an import runs.
 - **Store version.** `ensure_tables` records the store's layout and key-rule versions in
   `ce_import_meta`, and only on an empty store; the store is refused (`IMP-RECOVERY`) at
   construction, before any read, if they are missing or differ.

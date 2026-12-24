@@ -17,8 +17,8 @@ from change_engine.importer import backend as backend_module
 from change_engine.importer import live_schema
 from change_engine.importer.live import FrappeImportBackend
 from change_engine.importer.validation import business_key, name_routes, prepare_parts, stage_part
-from change_engine.tests.test_erp_013_live_adapter import (OPENING, SESSION, FakeDB, fake_frappe, pending,
-                                                          posting_backend, posting_engine)
+from change_engine.tests.test_erp_013_live_adapter import (OPENING, SESSION, FakeDB, PermissionError_, fake_frappe,
+                                                          pending, posting_backend, posting_engine)
 from change_engine.tests.test_erp_013_opening_importer import batch
 from change_engine.tests.test_erp_013_opening_parts import part
 
@@ -201,9 +201,16 @@ def test_a_posting_refusal_in_a_claim_in_parts_names_part_and_row(store):
 
 
 # -- item 4: the audit's prior value from the engine document, and cleared fields ------------------------
+# #967 M1 and M2: an update writes only what this file changes against the last import; a value set by hand
+# stays, and a field changed by hand that this file changes too is refused with its field.
 class EngineDoc(SimpleNamespace):
     def get(self, field):
         return getattr(self, field, None)
+
+    def check_permission(self, permtype):
+        self.checked = getattr(self, "checked", []) + [permtype]
+        if getattr(self, "refuse", False):
+            raise PermissionError_()
 
     def update(self, values):
         self.updates.append(dict(values))
@@ -211,11 +218,13 @@ class EngineDoc(SimpleNamespace):
             setattr(self, k, v)
 
     def save(self):
+        self.saves = getattr(self, "saves", 0) + 1
         return self
 
 
 KEY = business_key("Customer", {"customer_code": "C1", "customer_name": "Alpha"})
 OURS = {"customer_code": "C1", "customer_name": "Alpha", "tax_id": "7"}
+ROW = {"list": "Customer", "rows": [1]}
 
 
 def updating(live, doc, ours=OURS):
@@ -226,68 +235,143 @@ def updating(live, doc, ours=OURS):
     live.frappe.db.get_single_value = lambda *a: "Default"
 
 
-def test_the_audit_prior_value_is_the_engine_document_as_read_before_our_write(live):
-    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="9", customer_group="Hand Group", updates=[])
-    updating(live, doc)
-    after = {**OURS, "tax_id": "8"}
+def audited(live, entity, key, before, after):
     plan = {"tenant_id": "t_erp013a", "batch_id": "b1", "company": "Co", "source_digest": "s" * 64,
-            "pending_plan_hash": None, "master_changes": [{"entity": "Customer", "key": KEY, "before": OURS,
+            "pending_plan_hash": None, "master_changes": [{"entity": entity, "key": key, "before": before,
                                                            "after": after}]}
     with live.transaction():
-        live._write_master("t_erp013a", "Co", "Customer", KEY, after, {"list": "Customer", "rows": [1]})
+        live._write_master("t_erp013a", "Co", entity, key, after, {"list": entity, "rows": [1]})
         live._journal_rows(plan, "h" * 64, "u", [])
     audit = [v for q, v in live.frappe.db.calls if q.startswith("INSERT INTO `ce_import_master_changes`")]
-    before = json.loads(audit[0][5])
-    assert before["tax_id"] == "9" and before["customer_group"] == "Hand Group"  # the engine's, edited by hand
+    assert plan["master_changes"][0]["before"] == before  # the hashed plan is never changed
+    return json.loads(audit[0][5]), json.loads(audit[0][6])
+
+
+def test_the_audit_prior_value_is_the_engine_document_as_read_before_our_write(live):
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", customer_group="Hand Group", updates=[])
+    updating(live, doc)
+    before, after = audited(live, "Customer", KEY, OURS, {**OURS, "tax_id": "8"})
+    assert before["tax_id"] == "7" and before["customer_group"] == "Hand Group"  # the engine's, edited by hand
     assert before["customer_code"] == "C1"  # our own key, which the engine does not hold
-    assert plan["master_changes"][0]["before"] == OURS  # the hashed plan is never changed
+    assert after["tax_id"] == "8" and after["customer_group"] == "Hand Group"  # what the books hold after
+    assert doc.updates == [{"tax_id": "8"}] and doc.checked == ["write"]
+
+
+def test_a_value_set_by_hand_stays_when_the_file_does_not_change_it(live):
+    """The reviewer's case: stored 7, set to 9 by hand. A new file without the column, or repeating 7, reaches the
+    backend as the merged row with 7 (validation.master_context), so both are this one case."""
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="9", updates=[])
+    updating(live, doc)
+    before, audit_after = audited(live, "Customer", KEY, OURS, dict(OURS))
+    assert doc.tax_id == "9" and doc.updates == [] and getattr(doc, "saves", 0) == 0  # nothing to write
+    assert before["tax_id"] == "9" and audit_after["tax_id"] == "9"  # the audit says what the books hold
+    live._write_master("t_erp013a", "Co", "Customer", KEY, dict(OURS), ROW)  # outside the transaction's reset
+    assert live._saved == [] and doc.updates == []  # nothing saved, nothing for search
+
+
+def test_an_earlier_value_that_no_longer_resolves_counts_as_changed_by_hand(live):
+    """The group the last import gave was deleted since; the books hold another; the file changes it: refused."""
+    ours = {**OURS, "customer_group": "Old Group"}
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", customer_group="Hand Group", updates=[])
+    updating(live, doc, ours=ours)
+    live.frappe.db.exists = lambda doctype, name: name != "Old Group"
+    error = code_of(live._write_master, "t_erp013a", "Co", "Customer", KEY, {**ours, "customer_group": "Retail"}, ROW)
+    assert (error.code, error.where["field"]) == ("IMP-HAND-CHANGED", "customer_group") and doc.updates == []
+
+
+@pytest.mark.parametrize("change", [{"tax_id": "8"}, {"tax_id": None}])
+def test_a_field_changed_by_hand_that_the_file_changes_too_is_refused_with_its_field(live, change):
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="9", updates=[])
+    updating(live, doc)
+    after = {k: v for k, v in {**OURS, **change}.items() if v is not None}
+    error = code_of(live._write_master, "t_erp013a", "Co", "Customer", KEY, after, ROW)
+    assert (error.code, error.where) == ("IMP-HAND-CHANGED", {"list": "Customer", "rows": [1], "field": "tax_id"})
+    assert doc.updates == [] and doc.tax_id == "9"
+    assert "9" not in json.dumps(error.where) and "9" not in error.to_dict()["messages"]["en"]  # never a value
+    assert "by hand" in error.to_dict()["messages"]["en"]
+
+
+def test_a_field_the_books_already_hold_as_the_file_gives_it_is_not_a_conflict(live):
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="8", updates=[])
+    updating(live, doc)
+    live._write_master("t_erp013a", "Co", "Customer", KEY, {**OURS, "tax_id": "8"}, ROW)
+    assert doc.updates == [{"tax_id": "8"}]
+
+
+def test_an_update_the_caller_may_not_write_is_refused_before_the_document_is_read(live):
+    doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="9", updates=[], refuse=True)
+    updating(live, doc)
+    error = code_of(live._write_master, "t_erp013a", "Co", "Customer", KEY, {**OURS, "tax_id": "8"}, ROW)
+    assert error.code == "IMP-AUTH" and live._priors == {} and doc.updates == []
 
 
 def test_a_master_made_in_this_batch_has_no_prior_value(live):
-    assert live._audit_before({"entity": "Customer", "key": KEY, "before": None, "after": OURS}) is None
+    change = {"entity": "Customer", "key": KEY, "before": None, "after": OURS}
+    assert live._audit_before(change) is None and live._audit_after(change) == OURS
 
 
 def test_a_field_the_update_clears_is_cleared_in_the_engine_too(live):
     doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", updates=[])
     updating(live, doc)
-    live._write_master("t_erp013a", "Co", "Customer", KEY, {"customer_code": "C1", "customer_name": "Alpha"},
-                       {"list": "Customer", "rows": [1]})
-    assert doc.updates == [{"customer_name": "Alpha", "tax_id": None}] and doc.tax_id is None
+    live._write_master("t_erp013a", "Co", "Customer", KEY, {"customer_code": "C1", "customer_name": "Alpha"}, ROW)
+    assert doc.updates == [{"tax_id": None}] and doc.tax_id is None
 
 
 def test_an_update_leaves_fields_it_never_gave_as_the_engine_has_them(live):
-    """Group, territory and type set by hand stay; only a field the row gives or clears is written."""
+    """Group, territory and type set by hand stay; only a field the file changes or clears is written."""
     doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", customer_group="Hand Group", updates=[])
     updating(live, doc)
-    live._write_master("t_erp013a", "Co", "Customer", KEY, {**OURS, "tax_id": "8"}, {"list": "Customer", "rows": [1]})
-    assert doc.updates == [{"customer_name": "Alpha", "tax_id": "8"}] and doc.customer_group == "Hand Group"
+    live._write_master("t_erp013a", "Co", "Customer", KEY, {**OURS, "tax_id": "8"}, ROW)
+    assert doc.updates == [{"tax_id": "8"}] and doc.customer_group == "Hand Group"
     with_group = {**OURS, "customer_group": "Retail"}
     doc2 = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", customer_group="Retail", updates=[])
     updating(live, doc2, ours=with_group)
-    live._write_master("t_erp013a", "Co", "Customer", KEY, OURS, {"list": "Customer", "rows": [1]})
-    assert doc2.updates == [{"customer_name": "Alpha", "tax_id": "7", "customer_group": "Default"}]  # cleared
-    made = live._master_values("Co", "Customer", OURS, {"list": "Customer", "rows": [1]})
+    live._write_master("t_erp013a", "Co", "Customer", KEY, OURS, ROW)
+    assert doc2.updates == [{"customer_group": "Default"}]  # cleared: its default
+    made = live._master_values("Co", "Customer", OURS, ROW)
     assert made == {"customer_name": "Alpha", "tax_id": "7", "customer_type": "Company",
                     "customer_group": "Default", "territory": "Default"}  # a new master takes the defaults
 
 
 def test_an_account_update_audits_type_and_parent_as_the_engine_has_them(live):
-    ours = {"account_number": "1100", "account_name": "Debtors", "account_type": "Receivable"}
+    """M2: type and company only on insert. The reviewer's case: an account set to Bank by hand stays Bank."""
+    ours = {"account_number": "1100", "account_name": "Debtors", "account_type": "Other"}
     key = business_key("Account", ours)
-    doc = EngineDoc(name="1100 - Debtors - CO", account_number="1100", account_name="Debtors",
-                    account_type="Receivable", parent_account="Moved By Hand - CO", updates=[])
+    doc = EngineDoc(name="1100 - Debtors - CO", account_number="1100", account_name="Debtors", company="Co",
+                    account_type="Bank", parent_account="Moved By Hand - CO", updates=[])
     updating(live, doc, ours=ours)
-    plan = {"tenant_id": "t_erp013a", "batch_id": "b1", "company": "Co", "source_digest": "s" * 64,
-            "pending_plan_hash": None, "master_changes": [{"entity": "Account", "key": key, "before": ours,
-                                                           "after": ours}]}
-    with live.transaction():
-        live._write_master("t_erp013a", "Co", "Account", key, ours, {"list": "Account", "rows": [1]})
-        live._journal_rows(plan, "h" * 64, "u", [])
-    assert doc.updates == [{"account_number": "1100", "account_name": "Debtors", "company": "Co",
-                            "account_type": "Receivable"}]  # the parent set by hand is not moved back
-    audit = [v for q, v in live.frappe.db.calls if q.startswith("INSERT INTO `ce_import_master_changes`")]
-    before = json.loads(audit[0][5])
-    assert before["parent_account"] == "Moved By Hand - CO" and before["account_type"] == "Receivable"
+    before, after = audited(live, "Account", key, ours, ours)
+    assert doc.updates == [] and doc.account_type == "Bank"  # neither type nor parent set back
+    assert before["parent_account"] == "Moved By Hand - CO" and before["account_type"] == "Bank"
+    assert after["account_type"] == "Bank"
+    renamed = {**ours, "account_name": "Trade Debtors"}
+    live._write_master("t_erp013a", "Co", "Account", key, renamed, {"list": "Account", "rows": [1]})
+    assert doc.updates == [{"account_name": "Trade Debtors"}]
+
+
+def test_an_item_or_warehouse_update_never_writes_the_stock_flag_or_company(live):
+    item = {"item_code": "SKU", "item_name": "Bolt"}
+    doc = EngineDoc(name="SKU", item_code="SKU", item_name="Bolt", is_stock_item=0, updates=[])
+    updating(live, doc, ours=item)
+    live._write_master("t_erp013a", "Co", "Item", business_key("Item", item), {**item, "item_name": "Bolt M8"},
+                       {"list": "Item", "rows": [1]})
+    assert doc.updates == [{"item_name": "Bolt M8"}] and doc.is_stock_item == 0
+    store = {"warehouse_name": "Main", "parent_warehouse": "Stores"}
+    live.frappe.db.answers["FROM `tabWarehouse`"] = [("Stores - CO",)]
+    wh = EngineDoc(name="Main - CO", warehouse_name="Main", parent_warehouse="Stores - CO", company="Co", updates=[])
+    updating(live, wh, ours=store)
+    live._write_master("t_erp013a", "Co", "Warehouse", business_key("Warehouse", store), {"warehouse_name": "Main"},
+                       {"list": "Warehouse", "rows": [1]})
+    assert wh.updates == [{"parent_warehouse": None}]  # L1: a cleared parent is cleared in the engine too
+
+
+def test_a_new_account_is_named_by_its_name_or_else_by_its_number(live):
+    live.frappe.db.answers["FROM `tabAccount`"] = [("Assets - CO",)]
+    base = {"account_number": "1100", "account_type": "Other", "parent_account": "Assets"}
+    made = live._master_values("Co", "Account", base, {"list": "Account", "rows": [1]})
+    assert made["account_name"] == "1100" and made["parent_account"] == "Assets - CO" and made["account_type"] == ""
+    named = live._master_values("Co", "Account", {**base, "account_name": "Debtors"}, {"list": "Account", "rows": [1]})
+    assert named["account_name"] == "Debtors" and named["company"] == "Co"
 
 
 # -- item 5: nothing of a refused opening is findable; what was committed is -----------------------------
@@ -447,3 +531,190 @@ def test_ensure_tables_stamps_only_an_empty_store(monkeypatch, state, stamps):
 
 def test_the_live_key_rules_version_equals_the_importers():
     assert live_schema.KEY_RULES_VERSION == backend_module.KEY_RULES_VERSION
+
+
+# -- #967 M3: the stock ledger per item and warehouse --------------------------------------------------
+def two_items():
+    rows = pending()
+    rows["Stock"] = [(1, {"item_code": "SKU", "warehouse": "Main", "account": "1300", "qty": "3", "amount": "60.00"}),
+                     (2, {"item_code": "SKU2", "warehouse": "Main", "account": "1300", "qty": "2", "amount": "40.00"})]
+    return rows
+
+
+def items_backend(monkeypatch, f):
+    backend = posting_backend(monkeypatch, f)
+    names = backend._docname
+    backend._docname = lambda t, c, target, value: "SKU2" if value == "SKU2" else names(t, c, target, value)
+    return backend
+
+
+def stock_refusal(monkeypatch, edit):
+    f = posting_engine()
+    f.sle_edit = edit
+    with pytest.raises(ImportFailure) as exc:
+        with (backend := items_backend(monkeypatch, f)).transaction():
+            live_post.post_opening(backend, OPENING, two_items())
+    assert "COMMIT" not in f.db.log and f.db.log[-1] == "ROLLBACK" and "Journal Entry" not in f.submitted
+    return exc.value
+
+
+def test_the_stock_ledger_per_item_and_warehouse_posts_when_it_equals_the_approved_rows(monkeypatch):
+    f = posting_engine()
+    assert len(live_post.post_opening(items_backend(monkeypatch, f), OPENING, two_items())) == 4
+    assert "SLE READ" in f.db.log
+
+
+def test_a_value_swapped_between_two_items_on_one_account_is_refused(monkeypatch):
+    """The ledger per account still matches (100 on the stock account); only the stock ledger per pair sees it."""
+    def swap(rows):
+        if len(rows) == 1 and rows[0]["item_code"] in ("SKU", "SKU2"):
+            value = Decimal("40.00") if rows[0]["item_code"] == "SKU" else Decimal("60.00")
+            rows[0].update(value=value, difference=value)
+        return rows
+
+    error = stock_refusal(monkeypatch, swap)
+    assert (error.code, error.where) == ("IMP-RECONCILE", {"list": "Stock", "rows": [1, 2], "field": "amount"})
+
+
+@pytest.mark.parametrize("edit,where", [
+    (lambda rows: [{**r, "qty": Decimal("4")} if r["item_code"] == "SKU" else r for r in rows],
+     {"list": "Stock", "rows": [1], "field": "qty"}),
+    (lambda rows: [{**r, "difference": Decimal("10.00")} if r["item_code"] == "SKU2" else r for r in rows],
+     {"list": "Stock", "rows": [2], "field": "amount"}),  # stock held there before: the difference reaches the GL
+    (lambda rows: [r for r in rows if r["item_code"] != "SKU2"], {"list": "Stock", "rows": [2], "not_named": ["field"]}),
+    (lambda rows: rows + [r for r in rows if r["item_code"] == "SKU"], {"list": "Stock", "rows": [1],
+                                                                       "not_named": ["field"]}),
+    (lambda rows: rows + [{**r, "item_code": "OTHER"} for r in rows if r["item_code"] == "SKU"],
+     {"list": "Stock", "not_named": ["rows", "field"]}),
+])
+def test_a_wrong_missing_doubled_or_stray_stock_ledger_row_is_refused(monkeypatch, edit, where):
+    error = stock_refusal(monkeypatch, edit)
+    assert (error.code, error.where) == ("IMP-RECONCILE", where)
+
+
+def test_cancelled_and_other_company_stock_ledger_rows_never_count(monkeypatch):
+    f = posting_engine()
+    f.sle_edit = lambda rows: rows + [{**r, "qty": Decimal("9"), "is_cancelled": 1} for r in rows] + [
+        {**r, "qty": Decimal("9"), "company": "Other Co"} for r in rows]
+    assert len(live_post.post_opening(items_backend(monkeypatch, f), OPENING, two_items())) == 4
+
+
+# -- #967 L5: the filters of the engine reads, run as SQL (in-memory SQLite stands in for the engine database) --
+class SQLiteEngine:
+    """Runs the real queries; `%s` becomes `?` and the lock clause is dropped (SQLite has none)."""
+
+    TABLES = {"tabJournal Entry": "company, docstatus, is_opening, voucher_type",
+              "tabSales Invoice": "company, docstatus, is_opening", "tabPurchase Invoice": "company, docstatus, is_opening",
+              "tabStock Reconciliation": "company, docstatus, purpose",
+              "tabGL Entry": "company, is_opening, is_cancelled",
+              "tabRepost Item Valuation": "item_code, warehouse, docstatus, based_on, status",
+              "tabStock Ledger Entry": "company, item_code, warehouse, voucher_type, voucher_no, is_cancelled, "
+                                       "qty_after_transaction TEXT, stock_value TEXT, stock_value_difference TEXT"}
+
+    def __init__(self):
+        import sqlite3
+
+        self.conn = sqlite3.connect(":memory:")
+        self.queries = []
+        for table, columns in self.TABLES.items():
+            self.conn.execute(f'CREATE TABLE "{table}" ({columns})')
+        self.db = SimpleNamespace(sql=self.sql)
+
+    def add(self, table, **row):
+        self.conn.execute(f'INSERT INTO "{table}" ({", ".join(row)}) VALUES ({", ".join("?" * len(row))})',
+                          tuple(row.values()))
+
+    def sql(self, query, values=(), as_dict=False):
+        self.queries.append(query)
+        cursor = self.conn.execute(query.replace(" FOR UPDATE", "").replace("`", '"').replace("%s", "?"),
+                                   tuple(values))
+        rows = cursor.fetchall()
+        if as_dict:
+            names = [d[0] for d in cursor.description]
+            return [dict(zip(names, r)) for r in rows]
+        return rows
+
+
+@pytest.mark.parametrize("table,row,found", [
+    ("tabGL Entry", {"company": "Co", "is_opening": "Yes", "is_cancelled": 1}, False),  # cancelled
+    ("tabGL Entry", {"company": "Co", "is_opening": "Yes", "is_cancelled": 0}, True),
+    ("tabGL Entry", {"company": "Other Co", "is_opening": "Yes", "is_cancelled": 0}, False),  # another company
+    ("tabSales Invoice", {"company": "Other Co", "docstatus": 1, "is_opening": "Yes"}, False),
+    ("tabSales Invoice", {"company": "Co", "docstatus": 2, "is_opening": "Yes"}, False),  # cancelled document
+    ("tabSales Invoice", {"company": "Co", "docstatus": 0, "is_opening": "Yes"}, True),  # a draft counts
+    ("tabJournal Entry", {"company": "Co", "docstatus": 1, "is_opening": "No", "voucher_type": "Opening Entry"}, True),
+    ("tabStock Reconciliation", {"company": "Co", "docstatus": 1, "purpose": "Stock Reconciliation"}, False),
+])
+@pytest.mark.parametrize("lock", [False, True])
+def test_the_hand_opening_read_applies_company_status_and_cancel_filters(table, row, found, lock):
+    engine = SQLiteEngine()
+    engine.add(table, **row)
+    assert live_check.hand_opening(engine, "Co", lock=lock) is found
+    assert all(q.endswith(" LIMIT 1 FOR UPDATE") == lock for q in engine.queries)
+
+
+@pytest.mark.parametrize("riv,sle,hit", [
+    ({"docstatus": 1, "status": "Queued"}, {"is_cancelled": 0}, True),
+    ({"docstatus": 2, "status": "Queued"}, {"is_cancelled": 0}, False),  # a cancelled repost row
+    ({"docstatus": 1, "status": "Queued"}, {"is_cancelled": 1}, False),  # a cancelled ledger row of the voucher
+    ({"docstatus": 1, "status": "Completed"}, {"is_cancelled": 0}, False),
+])
+def test_the_repost_read_applies_its_status_and_cancel_filters(riv, sle, hit):
+    engine = SQLiteEngine()
+    engine.add("tabRepost Item Valuation", item_code="SKU2", warehouse="Main - Co", based_on="Item and Warehouse", **riv)
+    engine.add("tabStock Ledger Entry", company="Co", item_code="SKU2", warehouse="Main - Co",
+               voucher_type="Stock Reconciliation", voucher_no="ST-001", **sle)
+    stock_rows = {("SKU", "Main - Co"): 1, ("SKU2", "Main - Co"): 2}
+    if not hit:
+        live_check.check_item_reposts(engine, ("Stock Reconciliation", "ST-001"), stock_rows)
+        return
+    error = code_of(live_check.check_item_reposts, engine, ("Stock Reconciliation", "ST-001"), stock_rows)
+    assert (error.code, error.where) == ("IMP-STOCK-LATER", {"list": "Stock", "rows": [2]})  # the second row
+    assert "waiting, running or has failed" in error.to_dict()["messages"]["en"]
+
+
+def test_the_stock_ledger_read_applies_company_voucher_and_cancel_filters():
+    engine = SQLiteEngine()
+    good = {"qty_after_transaction": "3.000000000", "stock_value": "60.000000000", "stock_value_difference": "60.0"}
+    engine.add("tabStock Ledger Entry", company="Co", item_code="SKU", warehouse="Main - Co",
+               voucher_type="Stock Reconciliation", voucher_no="ST-001", is_cancelled=0, **good)
+    for extra in ({"company": "Other Co"}, {"voucher_no": "ST-002"}, {"voucher_type": "Stock Entry"},
+                  {"is_cancelled": 1}):
+        row = {"company": "Co", "item_code": "SKU", "warehouse": "Main - Co", "voucher_type": "Stock Reconciliation",
+               "voucher_no": "ST-001", "is_cancelled": 0, **good, "qty_after_transaction": "9"}
+        engine.add("tabStock Ledger Entry", **{**row, **extra})
+    live_check.check_stock_ledger(engine, "Co", ("Stock Reconciliation", "ST-001"),
+                                  {("SKU", "Main - Co"): (1, "3", "60.00")})
+
+
+# -- #967 L5: the other surviving breakages -------------------------------------------------------------
+@pytest.mark.parametrize("doctype,list_", [("Sales Invoice", "AR"), ("Purchase Invoice", "AP")])
+def test_a_payment_ledger_short_by_a_cent_is_refused_too(monkeypatch, doctype, list_):
+    f = posting_engine()
+    f.ple_skew[doctype] = Decimal("-0.01")
+    error = code_of(live_post.post_opening, posting_backend(monkeypatch, f), OPENING, pending())
+    assert (error.code, error.where) == ("IMP-RECONCILE", {"list": list_, "rows": [1], "field": "amount"})
+
+
+def test_an_opening_of_our_own_store_holds_the_company_without_any_hand_opening(live):
+    live.frappe.db.answers["FROM `ce_import_records`"] = [{"x": 1}]
+    assert code_of(live._legacy_opening, "t_erp013a", "Co").code == "IMP-OPENING-CONFLICT"
+    query, values = next((q, v) for q, v in live.frappe.db.calls if "FROM `ce_import_records`" in q)
+    assert values[:2] == ("t_erp013a", "Co") and set(values[2:]) == {"TrialBalance", "AR", "AP", "Stock"}
+
+
+def test_the_claim_locks_its_hand_opening_read_until_the_commit_and_a_part_does_not(live):
+    """#967 race: the claim's read is a locking read in the posting's own transaction (not proven on the engine)."""
+    live.claim_opening("t_erp013a", "Co", "b1")  # inside the posting's transaction in apply (engine.py)
+    reads = [q for q, _ in live.frappe.db.calls if "`tab" in q and "SELECT 1" in q]
+    assert len(reads) == 5 and all(q.endswith("LIMIT 1 FOR UPDATE") for q in reads)
+    live.frappe.db.calls.clear()
+    live._legacy_opening("t_erp013a", "Co")
+    assert not [q for q, _ in live.frappe.db.calls if "FOR UPDATE" in q and "`tab" in q]
+
+
+def test_every_opening_document_is_kept_for_the_search_entries_after_the_commit(monkeypatch):
+    f = posting_engine()
+    backend = posting_backend(monkeypatch, f)
+    vouchers = live_post.post_opening(backend, OPENING, pending())
+    assert [tuple(v) for v in vouchers] == backend._saved  # the invoices too

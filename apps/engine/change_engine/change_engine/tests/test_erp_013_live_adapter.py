@@ -550,6 +550,7 @@ class PostingDB(FakeDB):
         self.gl, self.queued = [], {"Repost Item Valuation": set(), "Submission Queue": set()}
         self.warehouse_account = "1300 - Stock"
         self.ple, self.item_reposts = [], []  # B2: payment ledger rows; item-and-warehouse repost rows
+        self.sle = []  # #967 M3: stock ledger rows of submitted stock reconciliations
 
     def sql(self, query, values=(), as_dict=False):
         if "FROM `tabPayment Ledger Entry`" in query:
@@ -569,6 +570,15 @@ class PostingDB(FakeDB):
         if "`tabRepost Item Valuation` riv" in query:
             return [dict(item_code=i, warehouse=w) for i, w, status in self.item_reposts
                     if f"'{status}'" in query]  # the statuses the query names
+        if "FROM `tabStock Ledger Entry`" in query:
+            self.log.append("SLE READ")
+            rest = list(values)  # filters the query leaves out are not applied
+            company = rest.pop(0) if "company=%s" in query else None
+            pair = tuple(rest[:2]) if "voucher_type=%s AND voucher_no=%s" in query else None
+            return [{"item_code": r["item_code"], "warehouse": r["warehouse"], "qty": str(r["qty"]),
+                     "value": str(r["value"]), "difference": str(r["difference"])} for r in self.sle
+                    if company in (None, r["company"]) and pair in (None, (r["voucher_type"], r["voucher_no"]))
+                    and not ("is_cancelled=0" in query and r["is_cancelled"])]
         if "FROM `tabGL Entry`" in query and "voucher_no" in query:
             self.log.append("GL READ")
             values = list(values)
@@ -630,6 +640,10 @@ class Doc(SimpleNamespace):
             for item in self.items:
                 value = (Decimal(item["qty"]) * Decimal(item["valuation_rate"])).quantize(Decimal("0.01"))
                 book(engine.db.warehouse_account, value, 0), book(self.expense_account, 0, value)
+                engine.db.sle.extend(engine.sle_edit([{
+                    "company": self.company, "voucher_type": self.doctype, "voucher_no": self.name,
+                    "item_code": item["item_code"], "warehouse": item["warehouse"], "is_cancelled": 0,
+                    "qty": Decimal(item["qty"]), "value": value, "difference": value}]))
         else:
             for line in self.accounts:
                 book(line["account"], line["debit_in_account_currency"], line["credit_in_account_currency"])
@@ -652,6 +666,7 @@ def posting_engine(qty_places=3):
     f.db = PostingDB()
     f.submitted, f.skew, f.queue_after_submit, f.made = [], {}, [], []
     f.ple_skew, f.ple_party, f.ple_edit, f.fail_submit = {}, {}, (lambda row: row), set()
+    f.sle_edit = lambda rows: rows  # #967 M3: change, add or drop the stock ledger rows a submit makes
 
     def get_doc(values):
         doc = Doc(engine=f, **values)

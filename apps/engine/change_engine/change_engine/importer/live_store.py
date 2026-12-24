@@ -197,6 +197,10 @@ class LiveStateStore:
         """Hook: the prior value written to the audit (the subclass reads it from the engine document)."""
         return change["before"]
 
+    def _audit_after(self, change):
+        """Hook: the value after, written to the audit (the subclass reads what the engine document holds)."""
+        return change["after"]
+
     def _after_commit(self):
         """Hook: work that may only follow a commit that is known to have happened (best effort, never money)."""
 
@@ -233,14 +237,15 @@ class LiveStateStore:
                   (tenant_id, company, batch_id, source_digest, pending_plan_hash, canonical(sorted(group_ids)),
                    user_id))
 
-    def _legacy_opening(self, tenant_id, company):
+    def _legacy_opening(self, tenant_id, company, lock=False):
         """An opening of an earlier store holds the company (IMP-OPENING-CONFLICT); one entered by hand in the
-        engine, a draft included, holds it with its own plain reason (IMP-OPENING-MANUAL, B2 item 6). Read only."""
+        engine, a draft included, holds it with its own plain reason (IMP-OPENING-MANUAL, B2 item 6). Read only;
+        with `lock` the hand-opening read locks what it read until our commit (#967, the race)."""
         placeholders = ",".join(["%s"] * len(OPENING_FIELDS))
         if self._one(f"SELECT 1 AS x FROM `{T}records` WHERE tenant_id=%s AND company=%s AND entity IN "
                      f"({placeholders}) LIMIT 1", (tenant_id, company, *OPENING_FIELDS)):
             raise ImportFailure("IMP-OPENING-CONFLICT")
-        if hand_opening(self.frappe, company):
+        if hand_opening(self.frappe, company, lock=lock):
             raise ImportFailure("IMP-OPENING-MANUAL")
 
     def claim_opening(self, tenant_id, company, batch_id):
@@ -249,7 +254,7 @@ class LiveStateStore:
         if (staging and staging["batch_id"] != batch_id) or self._one(
                 f"SELECT 1 AS x FROM `{T}openings` WHERE tenant_id=%s AND company=%s FOR UPDATE", (tenant_id, company)):
             raise ImportFailure("IMP-OPENING-CONFLICT")
-        self._legacy_opening(tenant_id, company)  # after our own opening row: ours is never "by hand"
+        self._legacy_opening(tenant_id, company, lock=True)  # after our own opening row: ours is never "by hand"
         self._run(f"INSERT INTO `{T}openings` VALUES (%s,%s,%s)", (tenant_id, company, batch_id))
         self._opening = (tenant_id, company, batch_id)
 
@@ -270,7 +275,7 @@ class LiveStateStore:
         for change in plan["master_changes"]:  # prior-value audit, in the same transaction as the postings
             self._run(f"INSERT INTO `{T}master_changes` VALUES (%s,%s,%s,%s,%s,%s,%s)",
                       (plan["tenant_id"], plan["batch_id"], change["entity"], key_sha(change["key"]), change["key"],
-                       canonical(self._audit_before(change)), canonical(change["after"])))
+                       canonical(self._audit_before(change)), canonical(self._audit_after(change))))
 
     # -- Q-550 (a): parts --------------------------------------------------------------------------
     def claim_parts(self, tenant_id, company):

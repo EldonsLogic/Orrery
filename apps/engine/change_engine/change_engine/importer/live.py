@@ -41,6 +41,16 @@ SITE_WIDE = {"Item": "item_code", "Customer": "customer_name", "Supplier": "supp
 ACCOUNT_TYPES = {"Receivable": "Receivable", "Payable": "Payable", "Stock": "Stock", "Other": ""}
 DEFAULT_PARENT = {"Receivable": "default_receivable_account", "Payable": "default_payable_account",
                   "Stock": "default_inventory_account"}
+UPDATABLE_PARENT = {"Account": ("parent_account",), "Warehouse": ("parent_warehouse",)}
+
+
+def _blank(value):
+    """An empty engine value and a missing one are the same."""
+    return None if value in (None, "") else value
+
+
+def _engine_field(entity, field):
+    return FIELDS[entity][field][0] if field in FIELDS[entity] else field
 
 
 def _engine_prior(entity, doc):
@@ -71,6 +81,7 @@ class FrappeImportBackend(LiveStateStore):
     def _reset(self):
         self._pending = {}  # lines held by a failed or finished transaction never reach the next one
         self._priors = {}  # (entity, key) -> the engine document's values just before our update (item 4)
+        self._posts = {}  # (entity, key) -> the engine document's values just after our update (#967 M1)
         self._saved = []  # (doctype, name) saved in this transaction, for the search entries after the commit
 
     # -- identity and reads ---------------------------------------------------------------------------
@@ -156,57 +167,91 @@ class FrappeImportBackend(LiveStateStore):
             raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_account"})
         return parent
 
-    def _master_values(self, company, entity, row, where, previous=None):
-        """Engine values for a new master, or for an update of `previous` (our stored row).
+    def _value(self, company, entity, field, row, where):
+        """The engine value an import of `row` gives `field` (our name), resolved now."""
+        if entity == "Account" and field == "account_name":
+            return row.get("account_name") or row.get("account_number")
+        if entity == "Account" and field == "parent_account":
+            return self._group_account(company, row, where)
+        if entity == "Warehouse" and field == "parent_warehouse":
+            if not row.get(field):
+                return None
+            parent = self.frappe.db.sql("SELECT name FROM `tabWarehouse` WHERE company=%s AND is_group=1 AND "
+                                        "warehouse_name=%s", (company, row[field]))
+            if len(parent) != 1:
+                raise ImportFailure("IMP-REFERENCE", where={**where, "field": field})
+            return parent[0][0]
+        return self._link(entity, field, row.get(field), where)[1]
 
-        B2: an update writes only what the row gives or clears (a field of `previous` the row no longer has): a
-        cleared field takes its default, or none; a field the import never gave is left as the engine has it.
-        """
-        def touched(field):
-            return previous is None or field in row or field in previous
-
+    def _master_values(self, company, entity, row, where):
+        """Engine values for a new master; the type, stock flag and company are set here only (M2)."""
         values = {}
         for field, (engine_field, _, default) in FIELDS[entity].items():
-            if field in row or (isinstance(default, (tuple, str)) and touched(field)):
-                engine_field, value = self._link(entity, field, row.get(field), where)
-                values[engine_field] = value
-            elif previous is not None and field in previous:
-                values[engine_field] = None  # cleared, with no default: cleared in the engine too
+            if field in row or isinstance(default, (tuple, str)):
+                values[engine_field] = self._value(company, entity, field, row, where)
         if entity == "Item":
             values["is_stock_item"] = 1
         elif entity == "Warehouse":
             values["company"] = company
             if row.get("parent_warehouse"):
-                parent = self.frappe.db.sql("SELECT name FROM `tabWarehouse` WHERE company=%s AND is_group=1 AND "
-                                            "warehouse_name=%s", (company, row["parent_warehouse"]))
-                if len(parent) != 1:
-                    raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_warehouse"})
-                values["parent_warehouse"] = parent[0][0]
+                values["parent_warehouse"] = self._value(company, entity, "parent_warehouse", row, where)
         elif entity == "Account":
-            values.update(company=company, account_type=ACCOUNT_TYPES[row["account_type"]])
-            if touched("parent_account"):
-                values["parent_account"] = self._group_account(company, row, where)
-            if touched("account_name"):
-                values["account_name"] = row.get("account_name") or row["account_number"]
+            values.update(company=company, account_type=ACCOUNT_TYPES[row["account_type"]],
+                          parent_account=self._value(company, entity, "parent_account", row, where),
+                          account_name=self._value(company, entity, "account_name", row, where))
         return values
+
+    def _changes(self, company, entity, row, previous, where):
+        """#967 M1: an update writes only what this file changes against the last import (`previous`, our stored
+        row), a cleared field included (its default, or none); a field it repeats is never written again."""
+        changes = {}
+        for field in (*FIELDS[entity], *UPDATABLE_PARENT.get(entity, ())):
+            if entity == "Account" and field == "account_name":
+                moved = ((row.get("account_name") or row.get("account_number"))
+                         != (previous.get("account_name") or previous.get("account_number")))
+            else:
+                moved = _blank(row.get(field)) != _blank(previous.get(field))
+            if moved:
+                changes[field] = self._value(company, entity, field, row, where)
+        return changes
+
+    def _hand_changed(self, company, entity, field, doc, new, previous, where) -> bool:
+        """The books hold neither what the last import gave this field nor what this file gives it: changed by
+        hand since. An earlier value that no longer resolves (a group deleted since) counts as changed."""
+        now = _blank(doc.get(_engine_field(entity, field)))
+        if now == _blank(new):
+            return False
+        try:
+            return now != _blank(self._value(company, entity, field, previous, where))
+        except ImportFailure:
+            return True
 
     def _write_master(self, tenant_id, company, entity, key, row, where):
         known = self._record(tenant_id, company, entity, key)
-        values = self._master_values(company, entity, row, where,
-                                     previous=json.loads(known["row_json"]) if known else None)
         if known:  # an update of a master this importer made for this company, with its prior value audited
+            previous = json.loads(known["row_json"])
+            changes = self._changes(company, entity, row, previous, where)
+
             def update():
                 doc = self.frappe.get_doc(DOCTYPES[entity], known["docname"])
+                doc.check_permission("write")  # the caller's own rights before anything of the document is read
                 # Item 4: the prior value for the audit is the engine document as read in this transaction.
                 self._priors[(entity, key)] = _engine_prior(entity, doc)
-                doc.update(values)
-                doc.save()
+                for field, new in changes.items():  # #967 M1: never overwrite a value set by hand, silently
+                    if self._hand_changed(company, entity, field, doc, new, previous, where):
+                        raise ImportFailure("IMP-HAND-CHANGED", where={**where, "field": field})
+                if changes:
+                    doc.update({_engine_field(entity, field): new for field, new in changes.items()})
+                    doc.save()
+                self._posts[(entity, key)] = _engine_prior(entity, doc)
                 return doc.name
             name = self._engine_call(where, update)
-            self._saved.append((DOCTYPES[entity], name))
+            if changes:
+                self._saved.append((DOCTYPES[entity], name))
             self._run(f"UPDATE `{T}records` SET row_json=%s WHERE tenant_id=%s AND company=%s AND entity=%s "
                       "AND key_sha=%s", (canonical(row), tenant_id, company, entity, key_sha(key)))
             return name
+        values = self._master_values(company, entity, row, where)
         site_wide = SITE_WIDE.get(entity)
         if site_wide and row.get(site_wide) and self.frappe.db.exists(entity, {site_wide: row[site_wide]}):
             # Items and parties are site-wide in the engine (a party name gets a " - 1" twin, customer.py:129-136):
@@ -257,6 +302,13 @@ class FrappeImportBackend(LiveStateStore):
         if change["before"] is None or prior is None:
             return change["before"]
         return {**change["before"], **prior}
+
+    def _audit_after(self, change):
+        """#967 M1: a field this file did not write keeps the engine's value, so the audit says what the books hold."""
+        post = self._posts.get((change["entity"], change["key"]))
+        if change["before"] is None or post is None:
+            return change["after"]
+        return {**change["after"], **post}
 
     def _after_commit(self):
         """Item 5: the search entries of what this commit saved, queued only now (best effort, never money)."""

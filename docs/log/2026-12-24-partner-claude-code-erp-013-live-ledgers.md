@@ -64,3 +64,13 @@ Unknown.
 
 ## Next step
 ERP-013 B3: packaging of services/, the endpoint, roles after ADR-0039, and the bench file in run_real_bench_ci.py. Then C (ERP-041, runs at size). Due dates per row wait for the accountant.
+
+## Fix round 1 of #967 (review c245, Claude Sonnet 5.5; fixer Claude Opus 5.5)
+- M1: an update writes only what the file changes against the last import, or clears (`live.py` `_changes`). A field changed by hand since, that the file changes too, is refused at apply with `IMP-HAND-CHANGED`, list, row and field (`_hand_changed`); the preview cannot see the engine, so it is not shown there. The caller's write right is checked before the document is read. The audit's value after takes the engine's value for every field the file did not write (`_audit_after`). Nothing to write: no save, nothing queued for search.
+- M2: account type, stock flag and company only on insert.
+- M3: the stock ledger of the stock reconciliation is read back per item and warehouse (`live_check.check_stock_ledger`): one row per approved pair, quantity after = qty, value and value difference = amount; missing, doubled or stray rows refused. Engine source read in the pinned image (erpnext 15.129.2): `stock_reconciliation.py:978-979`, `stock_ledger.py:186`, `:220-244`, `:1415-1428`, `:1449-1468`, `:1517-1531`.
+- Race: the claim's hand-opening reads are locking reads (`FOR UPDATE`) in the posting's own transaction. Not proven on the engine; still counted open. Invoices and stock reconciliations have no index on `company` at the pins.
+- L1 cleared warehouse parent cleared. L2 message reworded (status options read: `repost_item_valuation.json:81`, no "Resumed"). L3 answered in text. L4 stays the founders' card.
+- L5: tests for the nine survivors; the SQL filters run against in-memory SQLite. 31 one-line breaks of the changed code, each caught (bytecode off).
+- Tests: the 12 ERP-013 CI files plus the bench file: 917 passed, 14 skipped. Bench not run after the fix (another builder's stack was up).
+- After the second advisor call: the IMP-HAND-CHANGED message gives the way out that works (same value in the books and the file); the README says the lock orders a hand opening after ours, it does not refuse it; no two-connection bench test exists.

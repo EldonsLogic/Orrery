@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from .errors import ImportFailure
-from .live_check import check_item_reposts, check_payment_ledger
+from .live_check import check_item_reposts, check_payment_ledger, check_stock_ledger
 from .validation import RATE_PRECISION, at, derived_rate
 
 CONTROL = {"Receivable", "Payable", "Stock"}
@@ -104,7 +104,7 @@ def post_opening(backend, plan, pending):
             doc = submit(where, _invoice(kind, company, row, party, account, temporary, cost_center, uom, label))
             invoices.append((kind, index, doc.doctype, doc.name, party_target, party, account, row["amount"]))
     stock = pending.get("Stock", [])
-    stock_rows = {}
+    stock_rows, approved = {}, {}
     if stock:
         items = []
         # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
@@ -124,12 +124,14 @@ def post_opening(backend, plan, pending):
                                 currency_precision=plan["currency_precision"])
             item = docname(row["item_code"], "Item", {**where, "field": "item_code"})
             stock_rows[(item, warehouse)] = index
+            approved[(item, warehouse)] = (index, row["qty"], row["amount"])
             items.append({"item_code": item, "warehouse": warehouse, "qty": str(row["qty"]), "valuation_rate": str(rate)})
         doc = submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company,
                                          "purpose": "Opening Stock", "posting_date": plan["posting_date"],
                                          "set_posting_time": 1, "expense_account": temporary,
                                          "cost_center": cost_center, "items": items})
         check_item_reposts(f, (doc.doctype, doc.name), stock_rows)
+        check_stock_ledger(f, company, (doc.doctype, doc.name), approved)  # #967 M3: per item and warehouse
     tb_rows = pending.get("TrialBalance", [])
     lines = journal_lines(tb_rows, docname, temporary)
     if lines:

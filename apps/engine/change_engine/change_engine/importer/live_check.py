@@ -18,14 +18,21 @@ HAND_OPENINGS = (
 )
 
 
-def hand_opening(f, company) -> bool:
-    """Item 6: an opening the importer did not post, in the ledger or as a document (a draft too). Read only."""
+def hand_opening(f, company, lock=False) -> bool:
+    """Item 6: an opening the importer did not post, in the ledger or as a document (a draft too). Read only.
+
+    #967 (the race): with `lock`, each read is a locking read (`FOR UPDATE`, as `journal()` reads our batch row),
+    so it sees what others committed and, under the engine database's default repeatable read, holds the rows
+    and gaps it read until our commit: an opening entered by hand meanwhile waits for us. Not proven on the
+    engine yet (README). Invoices and stock reconciliations have no index on `company`: their whole tables wait.
+    """
+    tail = " LIMIT 1 FOR UPDATE" if lock else " LIMIT 1"
     for doctype, condition in HAND_OPENINGS:
-        if f.db.sql(f"SELECT 1 FROM `tab{doctype}` WHERE company=%s AND docstatus<2 AND {condition} LIMIT 1",
+        if f.db.sql(f"SELECT 1 FROM `tab{doctype}` WHERE company=%s AND docstatus<2 AND {condition}{tail}",
                     (company,)):
             return True
-    return bool(f.db.sql("SELECT 1 FROM `tabGL Entry` WHERE company=%s AND is_opening='Yes' AND is_cancelled=0 "
-                         "LIMIT 1", (company,)))
+    return bool(f.db.sql("SELECT 1 FROM `tabGL Entry` WHERE company=%s AND is_opening='Yes' AND is_cancelled=0"
+                         + tail, (company,)))
 
 
 def check_item_reposts(f, voucher, stock_rows):
@@ -82,3 +89,44 @@ def check_payment_ledger(f, company, invoices):
         kind = found[0][0]
         raise ImportFailure("IMP-RECONCILE", where={"list": kind, "rows": [i for k, i in found if k == kind],
                                                    "field": "amount"})
+
+
+def check_stock_ledger(f, company, voucher, approved):
+    """#967 M3: the stock ledger of this opening's stock document, per item and warehouse, equals the approved row.
+
+    `approved` maps (item, warehouse) engine names to (1-based Stock row, qty, amount). For a reconciliation row
+    without batch the engine sets the quantity after the row to the row's quantity (stock_reconciliation.py:978-979)
+    and asserts quantity and value, value = quantity x rate rounded to the currency (stock_ledger.py:1415-1428,
+    :1449-1452), then writes quantity, value and the difference to the entry before the submit returns
+    (make_sl_entries -> repost_current_voucher, stock_ledger.py:186, :220-244; update_sle_valuation_fields,
+    :1517-1531). The quantity moved (`actual_qty`) is 0 here, so it is not read. The difference is what reaches
+    the general ledger, so stock already held there before the opening shows up in it.
+    """
+    rows = f.db.sql("""SELECT item_code, warehouse, CAST(qty_after_transaction AS CHAR) AS qty,
+        CAST(stock_value AS CHAR) AS value, CAST(stock_value_difference AS CHAR) AS difference
+        FROM `tabStock Ledger Entry` WHERE company=%s AND voucher_type=%s AND voucher_no=%s AND is_cancelled=0""",
+                    (company, voucher[0], voucher[1]), as_dict=True)
+    seen, wrong, stray = {}, {}, False
+    for r in rows:
+        pair = (r["item_code"], r["warehouse"])
+        seen[pair] = seen.get(pair, 0) + 1
+        if pair not in approved:
+            stray = True
+            continue
+        index, qty, amount = approved[pair]
+        if seen[pair] > 1:
+            wrong[index] = None
+        elif Decimal(r["qty"]) != Decimal(str(qty)):
+            wrong[index] = "qty"
+        elif Decimal(r["value"]) != Decimal(str(amount)) or Decimal(r["difference"]) != Decimal(str(amount)):
+            wrong[index] = "amount"
+    for pair, (index, _, _) in approved.items():
+        if pair not in seen:
+            wrong[index] = None
+    if stray and not wrong:
+        raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "not_named": ["rows", "field"]})
+    if wrong:
+        fields = set(wrong.values())
+        where = {"list": "Stock", "rows": sorted(wrong)}
+        where.update({"field": fields.pop()} if len(fields) == 1 and None not in fields else {"not_named": ["field"]})
+        raise ImportFailure("IMP-RECONCILE", where=where)

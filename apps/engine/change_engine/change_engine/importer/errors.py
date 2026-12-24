@@ -28,11 +28,18 @@ MESSAGES = {
                            "cancel or delete them in the books first.",
                            "لدى هذه الشركة أرصدة افتتاحية أُدخلت يدويًا (قيد افتتاحي أو فواتير افتتاحية أو مخزون "
                            "افتتاحي، بما في ذلك المسودات). لا يغيّرها الاستيراد ولا يحذفها: ألغها أو احذفها في الدفاتر أولًا."),
-    # ERP-013 B2 item 1: the engine would revalue later stock movements in the background after the commit.
-    "IMP-STOCK-LATER": ("Stock of these rows moved in these warehouses after the opening date. Posting the opening "
-                        "would change those later movements afterwards, so nothing was posted.",
-                        "تحرّك مخزون هذه الأسطر في هذه المستودعات بعد تاريخ الأرصدة الافتتاحية. ترحيلها كان سيغيّر "
-                        "تلك الحركات اللاحقة بعد ذلك، لذلك لم يُرحَّل شيء."),
+    # ERP-013 B2 item 1 (#967 L2): a revaluation row for these items and warehouses is queued, running or failed;
+    # the engine would change stock values after the commit. True for an old row too, so it says only that.
+    "IMP-STOCK-LATER": ("A stock revaluation for these rows is waiting, running or has failed in the books. Posting "
+                        "the opening now could change stock values afterwards, so nothing was posted.",
+                        "إعادة تقييم المخزون لهذه الأسطر منتظرة أو جارية أو فشلت في الدفاتر. ترحيل الأرصدة "
+                        "الافتتاحية الآن قد يغيّر قيم المخزون لاحقًا، لذلك لم يُرحَّل شيء."),
+    # #967 M1: the books hold a value set by hand since the last import, and this file changes the same field.
+    "IMP-HAND-CHANGED": ("This field was changed by hand in the books since the last import, and this file changes "
+                         "it too. Nothing was posted. Put the same value in the books and in the file, then send the "
+                         "file again.",
+                         "تغيّر هذا الحقل يدويًا في الدفاتر منذ آخر استيراد، وهذا الملف يغيّره أيضًا. لم يُرحَّل شيء. "
+                         "ضع القيمة نفسها في الدفاتر وفي الملف، ثم أرسل الملف مرة أخرى."),
     "IMP-REFERENCE": ("Unknown or inconsistent master reference.", "مرجع البيانات الأساسية غير معروف أو غير متسق."),
     "IMP-WRITE": ("Import failed; its transaction was rolled back.", "فشل الاستيراد وتم التراجع عن معاملته."),
     "IMP-RECOVERY": ("Import outcome requires operator recovery before retry.", "تتطلب نتيجة الاستيراد معالجة المشغل قبل إعادة المحاولة."),

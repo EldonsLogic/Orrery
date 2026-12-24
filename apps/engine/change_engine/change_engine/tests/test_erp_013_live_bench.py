@@ -178,6 +178,13 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         rate = frappe.db.sql("SELECT CAST(valuation_rate AS CHAR), CAST(amount AS CHAR) FROM `tabStock Reconciliation "
                              "Item` i JOIN `tabStock Reconciliation` s ON s.name=i.parent WHERE s.company=%s", (company,))
         print("ERP013-EVIDENCE stock rate and amount kept by the engine", rate)
+        # #967 M3: the stock ledger row of the pair, as the adapter reads it back before the commit.
+        sle = frappe.db.sql("SELECT CAST(actual_qty AS CHAR), CAST(qty_after_transaction AS CHAR), CAST(stock_value AS "
+                            "CHAR), CAST(stock_value_difference AS CHAR) FROM `tabStock Ledger Entry` WHERE company=%s "
+                            "AND voucher_type='Stock Reconciliation' AND is_cancelled=0", (company,))
+        print("ERP013-EVIDENCE test_01 stock ledger (moved, after, value, difference)", sle)
+        self.assertEqual([tuple(Decimal(v) for v in r[1:]) for r in sle],
+                         [(Decimal("3"), Decimal("100.00"), Decimal("100.00"))])
         # Retry after a lost reply: already applied, nothing posts twice.
         frappe.set_user(USER)
         again = _apply(company, source)
@@ -589,7 +596,8 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         self.assertEqual(_vouchers(company)["Sales Invoice"], 1)
 
     def test_13_an_update_audits_the_engine_value_and_a_cleared_field_is_cleared(self):
-        """B2 items 4 and 9: today's update behaviour, with the prior value read from the engine document."""
+        """B2 items 4 and 9, #967 M1: an update writes only what the file changes; a value set by hand stays, and a
+        file that changes it too is refused with its field. The prior value is read from the engine document."""
         company = "ERP013 Live Updates"
         _company(company, "E13L")
         _masters(company, "E13L", accounts=1)
@@ -605,16 +613,23 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
                            ).insert(ignore_permissions=True)
         frappe.db.set_value("Customer", customer, "customer_group", "E13L Hand Group")  # never given by the import
         frappe.db.commit()
-        second = [{"customer_code": "E13LC1", "customer_name": "E13L Buyer One", "tax_id": "E13L-TAX-2"}]
+        # The same file again (the reviewer's case): nothing it gives changed, so the value set by hand stays.
         frappe.set_user(USER)
-        self.assertEqual(_apply(company, _source(company, "E13L-u2", {"Customer": second}))["status"], "applied")
+        self.assertEqual(_apply(company, _source(company, "E13L-u2", {"Customer": first}))["status"], "applied")
         frappe.set_user("Administrator")
-        before = frappe.db.sql("SELECT before_json FROM ce_import_master_changes WHERE batch_id='E13L-u2'")[0][0]
-        self.assertEqual(json.loads(before)["tax_id"], "E13L-BY-HAND")
-        self.assertEqual(frappe.db.get_value("Customer", customer, "tax_id"), "E13L-TAX-2")
+        before, after = frappe.db.sql("SELECT before_json, after_json FROM ce_import_master_changes "
+                                      "WHERE batch_id='E13L-u2'")[0]
+        self.assertEqual((json.loads(before)["tax_id"], json.loads(after)["tax_id"]), ("E13L-BY-HAND", "E13L-BY-HAND"))
+        self.assertEqual(frappe.db.get_value("Customer", customer, "tax_id"), "E13L-BY-HAND")
         self.assertEqual(frappe.db.get_value("Customer", customer, "customer_group"), "E13L Hand Group",
                          "a field the import never gave is left as set by hand")
-        # An account moved by hand: the audit shows the engine's parent; the import's own parent is written again.
+        # A file that changes the field set by hand: refused with the field, nothing written.
+        second = [{"customer_code": "E13LC1", "customer_name": "E13L Buyer One", "tax_id": "E13L-TAX-2"}]
+        error = self._refused(company, "E13L-u2b", {"Customer": second})
+        self.assertEqual((error.code, error.where), ("IMP-HAND-CHANGED", {"list": "Customer", "rows": [1],
+                                                                          "field": "tax_id"}))
+        self.assertEqual(frappe.db.get_value("Customer", customer, "tax_id"), "E13L-BY-HAND")
+        # An account moved by hand: the audit shows the engine's parent, and the parent stays where it was moved.
         account = frappe.db.get_value("Account", {"company": company, "account_number": "E13L4000"})
         equity = frappe.db.get_value("Account", account, "parent_account")
         hand = frappe.get_doc({"doctype": "Account", "account_name": "E13L Hand Parent", "is_group": 1,
@@ -623,7 +638,8 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         moved.parent_account = hand.name
         moved.save(ignore_permissions=True)
         frappe.db.commit()
-        again = [{"account_number": "E13L4000", "account_name": "E13L Equity 0", "account_type": "Other"}]
+        again = [{"account_number": "E13L4000", "account_name": "E13L Equity 0", "account_type": "Other",
+                  "parent_account": "Equity"}]
         frappe.set_user(USER)
         self.assertEqual(_apply(company, _source(company, "E13L-a1", {"Account": again}))["status"], "applied")
         frappe.set_user("Administrator")
@@ -633,6 +649,10 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
               frappe.db.get_value("Account", account, "parent_account"))
         self.assertEqual(account_before["parent_account"], hand.name)
         self.assertEqual(account_before["account_type"], "Other")
+        self.assertEqual(frappe.db.get_value("Account", account, "parent_account"), hand.name, "not moved back")
+        # Back to the import's value by hand, then a file that clears it: cleared in the engine too.
+        frappe.db.set_value("Customer", customer, "tax_id", "E13L-TAX-1")
+        frappe.db.commit()
         third = [{"customer_code": "E13LC1", "customer_name": "E13L Buyer One", "tax_id": ""}]
         frappe.set_user(USER)
         self.assertEqual(_apply(company, _source(company, "E13L-u3", {"Customer": third}))["status"], "applied")

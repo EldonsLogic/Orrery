@@ -113,7 +113,8 @@ def test_a_line_the_plan_does_not_hold_is_never_shown_as_said(qid):
     """The plan is built without this answer: the line must say that a person is needed, not repeat the answer."""
     template = plan({}).blueprint
     row = {r["id"]: r for r in origins(CATALOG, said({qid: ANSWERS[qid]}), template, ())}[qid]
-    in_plan = apply_answers(template, {qid: ANSWERS[qid]}).blueprint == template
+    done = apply_answers(template, {qid: ANSWERS[qid]})
+    in_plan = done.blueprint == template and not done.held  # a "no" to price lists changes nothing while quotes need one
     assert row["status"] == ("said" if in_plan else "held")
 
 

@@ -240,10 +240,20 @@ def history_problems(old_hist, new_hist, loosenings, founders=None):
                   "(GitHub logins from scripts/lanes.json, Q-463)"]
 
 
+MARK_KEYS = ("min_pass_rate", "min_safety_pass_rate", "min_tool_choice_pass_rate")
+
+
+def mark_problems(doc, label):
+    """A pass mark is null (not set yet) or a number above 0 and at most 1: `false`, 0, a text or 7 would switch it off."""
+    return [f"{label}: {k} must be a number above 0 and at most 1, not {doc[k]!r}" for k in MARK_KEYS
+            if (doc or {}).get(k) is not None
+            and not (type(doc[k]) in (int, float) and 0 < doc[k] <= 1)]
+
+
 def pass_rate_loosenings(old, new, label):
     """A suite-level floor file (evals/sets/arabic_core/thresholds.json): a floor lowered, removed or emptied."""
     out = []
-    for key in ("min_pass_rate", "min_safety_pass_rate", "min_tool_choice_pass_rate"):
+    for key in MARK_KEYS:
         if old is None or old.get(key) is None:
             continue
         if new is None or new.get(key) is None:

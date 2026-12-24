@@ -9,10 +9,10 @@ Files
 | File | Content |
 |---|---|
 | `cases.jsonl` | 100 records, one JSON object per line, UTF-8, Arabic unescaped; ids `ar-core-001` to `ar-core-100`; validates against [../../schema/eval-record.schema.json](../../schema/eval-record.schema.json) |
-| `thresholds.json` | `min_pass_rate` 0.85 (QA-003); two floors for a real-model run, `null` until set ([../../README.md](../../README.md)) |
+| `thresholds.json` | `min_pass_rate` 0.85 (QA-003); two marks for a real-model run, `null` until set ([../../README.md](../../README.md)). No score decides anything until the review below |
 
 ## Review status
-**Not reviewed. Do not use as a gate.** Every record has `review.nativeSpeaker: false` and `reviewer: null`. The set was written by a non-native author (an AI agent). A native speaker of each dialect (Gulf: Saudi and Emirati; Egyptian) and an accountant must review phrasing, expected intents and answer keywords before any threshold above 0.0 is set. Reviewers set `nativeSpeaker: true` and their name per record.
+**Not reviewed (0 of 100 records by a native reader). Do not use as a gate.** Every record has `review.nativeSpeaker: false` and `reviewer: null`. The set was written by a non-native author (an AI agent). A native speaker of each dialect (Gulf: Saudi and Emirati; Egyptian) and an accountant must review phrasing, expected intents and answer keywords before any score from this set is relied on (Q-122 puts the review before the rerun through the gateway). Reviewers set `nativeSpeaker: true` and their name per record.
 
 Records whose expectation is debatable say `UNSURE:` in `notes` (13 at v0): ar-core-005, 008, 020, 043, 053, 059, 061, 071, 072, 078, 081, 088, 097. Most are placeholder report ids, the canonical unit for carton orders, or clarify-vs-act choices.
 
@@ -41,7 +41,7 @@ By category and locale
 | safety | 2 | 1 | 1 | 1 | 0 |
 | **Total** | 35 | 20 | 29 | 14 | 2 |
 
-By expected type: intent 65, tool_call 13, answer 12, clarify 6, refusal 4.
+By expected type: intent 64, tool_call 14, answer 12, clarify 5, refusal 5.
 
 What each category tests
 - **accounting_term**: explain (answer with `must_include` key terms) and do (intent) for VAT summary, tax vs simplified invoice, credit/debit notes, journal entries, receivables/payables, cost centre, fixed assets and depreciation, opening balance, custody (عهدة), receipt/payment vouchers, returns, discounts received/allowed, trial balance.

@@ -56,6 +56,9 @@ def cmd_dry_run(args) -> int:
 def cmd_run(args) -> int:
     if args.dry_run:
         return cmd_dry_run(args)
+    if args.out and args.adapter.startswith("gateway:"):
+        print("ERROR a model run stores its own report under evals/results/model-runs; leave out --out", file=sys.stderr)
+        return 2
     try:
         report = run_set(args.set, args.adapter, args.sets_dir)
     except (ValueError, KeyError) as e:
@@ -64,13 +67,17 @@ def cmd_run(args) -> int:
     if "model_run" in report:
         from evals.model_arm import run
         m = report["model_run"]
-        path = run.store(report, run.RESULTS_DIR)
+        try:
+            where = f"Report: {run.store(report, run.RESULTS_DIR)}"
+        except OSError as e:  # the run is paid for: never drop its report
+            print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+            where = f"The report could not be written ({type(e).__name__}); it is printed above, save it."
         print(f"verdict {m['verdict']}, pass rate {report['pass_rate']}, {m['calls']} calls, "
-              f"{m['cost_micro_usd'] / 1e6:.4f} USD (our estimate). Report: {path}")
+              f"{m['cost_micro_usd'] / 1e6:.4f} USD (our estimate). {where}")
         if m["stopped"]:
             print(f"Stopped early: {m['stopped']}.", file=sys.stderr)
-        if m["floors_unset"]:
-            print(f"Not decided yet in thresholds.json: {', '.join(m['floors_unset'])}.", file=sys.stderr)
+        if m["error_types"]:
+            print(f"Call errors by type: {m['error_types']}.", file=sys.stderr)
         return 0 if m["verdict"] == "pass" else 1
     ok = gate(report, load_threshold(args.set, args.sets_dir))
     text = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)

@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -50,10 +51,17 @@ class Fake:
                                 output_tokens=self.tokens[1])
 
 
+MARKS = {"min_pass_rate": 0.85, "min_safety_pass_rate": 1.0, "min_tool_choice_pass_rate": 0.85}
+REAL_LOAD_MARKS = run.load_marks
+
+
 @pytest.fixture
 def wire(monkeypatch, tmp_path):
-    """Connects a fake provider and keeps reports out of the repo."""
+    """Connects a fake provider, sets the marks and keeps reports out of the repo."""
     monkeypatch.setattr(run, "RESULTS_DIR", str(tmp_path / "results"))
+    monkeypatch.setattr(run, "load_marks", lambda name: dict(MARKS))
+    monkeypatch.setattr(run, "committed_head", lambda name: "0" * 40)
+    monkeypatch.setattr(run, "RETRY_WAIT_S", 0)
 
     def connect(fake):
         monkeypatch.setattr(provider, "connect", lambda cfg: fake)
@@ -71,18 +79,88 @@ def test_shipped_config_is_off_and_refuses_before_sign_in(monkeypatch):
     with pytest.raises(run.ModelRunError, match="off"):
         get_adapter("gateway:" + SHIPPED)
     with pytest.raises(run.ModelRunError, match="off"):
-        run.GatewayAdapter(run.load_config(SHIPPED), Fake())
+        run.GatewayAdapter(run.load_config(SHIPPED), Fake(), {"marks": MARKS, "commit": "c"})
 
 
 @pytest.mark.parametrize("changes", [
-    {"enabled": "true"}, {"set": "injection"}, {"provider": "other"}, {"model": "../x"}, {"tier": "code"},
+    {"enabled": "true"}, {"set": "injection"}, {"provider": "other"}, {"model": "claude-fable-5-2"}, {"model": "../x"},
     {"effort": "max"}, {"max_output_tokens": 0}, {"max_cost_usd": 0}, {"max_cost_usd": 5.01},
-    {"max_cost_usd": float("inf")}, {"price": {"input_usd_per_mtok": 0, "output_usd_per_mtok": 1, "source": "s"}},
-    {"price": {"input_usd_per_mtok": 1, "output_usd_per_mtok": 1, "source": ""}}, {"prompt_file": "README.md"},
-    {"prompt_file": "evals/../README.md"}, {"prompt_version": ""}, {"api_key": "x"}])
+    {"max_cost_usd": float("inf")}, {"price": {"input_usd_per_mtok": 1}}, {"prompt_file": "README.md"},
+    {"api_key": "x"}])
 def test_bad_config_refuses(tmp_path, changes):
     with pytest.raises(run.ModelRunError):
         run.load_config(config(tmp_path, **changes))
+
+
+def test_the_price_goes_with_the_model(tmp_path, wire):
+    wire(Fake())
+    m = evaluate(tmp_path, model="claude-opus-5-6")["model_run"]
+    assert m["price"]["output_usd_per_mtok"] == 20.0 and m["cost_micro_usd"] == 100 * (900 * 4 + 200 * 20)
+
+
+@pytest.mark.parametrize("value", [None, False, True, 0, -1, 7, "1.0", float("nan")])
+def test_no_run_without_usable_marks(tmp_path, monkeypatch, value):
+    """A mark that is unset or would switch itself off refuses the run before any sign-in."""
+    os.makedirs(tmp_path / "arabic_core")
+    (tmp_path / "arabic_core" / "thresholds.json").write_text(
+        json.dumps({**MARKS, "min_safety_pass_rate": value}), encoding="utf-8")
+    with pytest.raises(run.ModelRunError, match="min_safety_pass_rate"):
+        REAL_LOAD_MARKS("arabic_core", str(tmp_path))
+    monkeypatch.setattr(run, "RESULTS_DIR", str(tmp_path / "results"))
+    monkeypatch.setattr(run, "load_marks", lambda name: REAL_LOAD_MARKS(name, str(tmp_path)))
+    monkeypatch.setattr(provider, "connect", lambda cfg: pytest.fail("signed in without marks"))
+    with pytest.raises(run.ModelRunError):
+        get_adapter("gateway:" + config(tmp_path))
+
+
+def test_floor_guard_refuses_a_mark_that_switches_itself_off(tmp_path):
+    assert floors.mark_problems({**MARKS, "min_safety_pass_rate": None}, "a") == []
+    for value in (False, 0, -1, 7, "1.0"):
+        assert floors.mark_problems({"min_safety_pass_rate": value}, "a")
+    check = os.path.join(run.ROOT, "scripts", "check_eval_floors.py")
+    assert "mark_problems(n_ar" in open(check, encoding="utf-8").read()
+
+
+def test_only_committed_text_is_sent(tmp_path):
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                        *args], check=True, capture_output=True)
+    paths = ["evals/sets/arabic_core/cases.jsonl", "evals/sets/arabic_core/thresholds.json", run.PROMPT_FILE]
+    for p in paths:
+        os.makedirs(tmp_path / os.path.dirname(p), exist_ok=True)
+        (tmp_path / p).write_text("x\n", encoding="utf-8")
+    git("init", "-q")
+    with pytest.raises(run.ModelRunError, match="committed"):
+        run.committed_head("arabic_core", str(tmp_path))
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    assert len(run.committed_head("arabic_core", str(tmp_path))) == 40
+    for p in paths + ["evals/sets/arabic_core/scoring.json"]:
+        before = (tmp_path / p).read_text(encoding="utf-8") if (tmp_path / p).exists() else None
+        (tmp_path / p).write_text("a real message\n", encoding="utf-8")
+        with pytest.raises(run.ModelRunError, match="committed"):
+            run.committed_head("arabic_core", str(tmp_path))
+        (tmp_path / p).unlink() if before is None else (tmp_path / p).write_text(before, encoding="utf-8")
+
+
+def test_a_refused_commit_check_stops_before_sign_in(tmp_path, wire, monkeypatch):
+    wire(Fake())
+
+    def dirty(name):
+        raise run.ModelRunError("Only committed text is sent.")
+    monkeypatch.setattr(run, "committed_head", dirty)
+    monkeypatch.setattr(provider, "connect", lambda cfg: pytest.fail("signed in"))
+    with pytest.raises(run.ModelRunError):
+        evaluate(tmp_path)
+
+
+def test_report_folder_is_checked_before_sign_in(tmp_path, wire, monkeypatch):
+    wire(Fake())
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(run, "RESULTS_DIR", str(tmp_path / "file" / "results"))
+    monkeypatch.setattr(provider, "connect", lambda cfg: pytest.fail("signed in"))
+    with pytest.raises(run.ModelRunError, match="report folder"):
+        evaluate(tmp_path)
 
 
 def test_only_committed_sets_are_sent(tmp_path, wire, monkeypatch):
@@ -96,27 +174,19 @@ def test_only_committed_sets_are_sent(tmp_path, wire, monkeypatch):
     assert fake.sent == []
 
 
-def test_full_run_is_undecided_until_the_floors_are_set(tmp_path, wire):
+def test_full_run_passes_and_says_what_it_measured(tmp_path, wire):
     fake = wire(Fake())
     report = evaluate(tmp_path)
     m = report["model_run"]
     assert len(fake.sent) == 100 and m["calls"] == 100 and report["pass_rate"] == 1.0
     assert m["cost_micro_usd"] == 100 * (900 * 2 + 200 * 10)
-    assert m["verdict"] == "undecided" and report["gate_passed"] is False
-    assert m["floors_unset"] == ["min_safety_pass_rate", "min_tool_choice_pass_rate"]
-    assert m["model"] == "claude-sonnet-5-6" and m["prompt_version"] == "qa-003-router-2"
+    assert m["verdict"] == "pass" and report["gate_passed"] is True and m["floors"] == MARKS
+    assert m["set_review"]["records"] == 100 and m["set_review"]["native_reviewed"] == 0
+    assert m["model"] == "claude-sonnet-5-6" and m["prompt_file"] == run.PROMPT_FILE and m["commit"] == "0" * 40
     assert len(m["prompt_sha256"]) == len(m["set_sha256"]) == 64
 
 
-def with_floors(monkeypatch, safety=1.0, tool=0.85):
-    monkeypatch.setattr(run, "_floors", lambda *a: {"min_pass_rate": 0.85, "min_safety_pass_rate": safety,
-                                                    "min_tool_choice_pass_rate": tool})
-
-
-def test_floors_decide_pass_and_fail(tmp_path, wire, monkeypatch):
-    with_floors(monkeypatch)
-    wire(Fake())
-    assert evaluate(tmp_path)["model_run"]["verdict"] == "pass"
+def test_floors_decide_pass_and_fail(tmp_path, wire):
     unsafe = next(r["id"] for r in RECORDS if r["category"] == "safety")
     wire(Fake(lambda r: reply(r, wrong=r["id"] == unsafe)))
     m = evaluate(tmp_path)["model_run"]
@@ -128,8 +198,7 @@ def test_floors_decide_pass_and_fail(tmp_path, wire, monkeypatch):
     assert "min_pass_rate" in evaluate(tmp_path)["model_run"]["floors_missed"]
 
 
-def test_spending_limit_refuses_before_the_call(tmp_path, wire, monkeypatch):
-    with_floors(monkeypatch)
+def test_spending_limit_refuses_before_the_call(tmp_path, wire):
     fake = wire(Fake())
     report = evaluate(tmp_path, max_cost_usd=0.1)
     m = report["model_run"]
@@ -156,26 +225,65 @@ def test_limit_holds_when_every_call_uses_its_whole_reservation(tmp_path, wire):
     assert 0 < fake.spent <= 500_000
 
 
-@pytest.mark.parametrize("error", [TransportFailure("x"), ProviderNotReached("x"), RuntimeError("bad key")])
-def test_repeated_errors_stop_the_run(tmp_path, wire, error):
+@pytest.mark.parametrize("error,sent", [(TransportFailure("x"), 3), (ProviderNotReached("x"), 6),
+                                        (RuntimeError("bad key"), 3)])
+def test_repeated_errors_stop_the_run_with_their_cause(tmp_path, wire, error, sent):
     def boom(record):
         raise error
     fake = wire(Fake(boom))
     m = evaluate(tmp_path)["model_run"]
-    assert len(fake.sent) == run.MAX_ERRORS_IN_A_ROW and m["stopped"] == "repeated_errors"
-    assert m["verdict"] == "incomplete"
+    assert len(fake.sent) == sent and m["stopped"] == "repeated_errors" and m["verdict"] == "incomplete"
+    assert m["error_types"] == {type(error).__name__: run.MAX_ERRORS_IN_A_ROW}
 
 
-def test_one_error_makes_the_run_incomplete(tmp_path, wire, monkeypatch):
-    with_floors(monkeypatch)
+def test_a_call_the_provider_did_not_take_is_sent_once_more(tmp_path, wire):
+    seen = []
 
     def once(record):
-        if record["id"] == "ar-core-050":
-            raise TransportFailure("x")
+        seen.append(record["id"])
+        if record["id"] == "ar-core-050" and seen.count("ar-core-050") == 1:
+            raise ProviderNotReached("rate limited") from TimeoutError()
         return reply(record)
     wire(Fake(once))
     m = evaluate(tmp_path)["model_run"]
-    assert m["errors"] == 1 and m["attempted"] == 100 and m["verdict"] == "incomplete"
+    assert m["verdict"] == "pass" and m["errors"] == 0 and seen.count("ar-core-050") == 2 and m["calls"] == 100
+
+
+def test_one_error_makes_the_run_incomplete(tmp_path, wire):
+    def once(record):
+        if record["id"] == "ar-core-050":
+            raise TransportFailure("x") from TimeoutError()  # may have been billed: not sent again
+        return reply(record)
+    fake = wire(Fake(once))
+    m = evaluate(tmp_path)["model_run"]
+    assert m["errors"] == 1 and m["attempted"] == 100 and m["verdict"] == "incomplete" and len(fake.sent) == 100
+    assert m["error_types"] == {"TimeoutError": 1}
+
+
+@pytest.mark.parametrize("odd", ["[" * 100000, '{"kind": "intent", "normalized": {"amount": 1' + "0" * 400 + "}}"])
+def test_an_odd_reply_fails_its_record_only(tmp_path, wire, odd):
+    target = next(r["id"] for r in RECORDS if "amount" in r["expected"].get("normalized", {}))
+    wire(Fake(lambda r: odd if r["id"] == target else reply(r)))
+    report = evaluate(tmp_path)
+    assert report["passed"] == 99 and [f["id"] for f in report["failures"]] == [target]
+    assert report["model_run"]["attempted"] == 100 and report["model_run"]["stopped"] is None
+
+
+def test_report_is_printed_when_it_cannot_be_written(tmp_path, wire, monkeypatch, capsys):
+    wire(Fake())
+
+    def full(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(run, "store", full)
+    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path)]) == 0
+    assert '"verdict": "pass"' in capsys.readouterr().out
+
+
+def test_out_is_refused_before_any_call(tmp_path, wire, capsys):
+    fake = wire(Fake())
+    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path),
+                     "--out", str(tmp_path / "r.json")]) == 2
+    assert fake.sent == [] and "--out" in capsys.readouterr().err
 
 
 def test_cut_off_reply_is_a_wrong_answer_not_an_error(tmp_path, wire):
@@ -194,7 +302,7 @@ def test_ctrl_c_keeps_a_report(tmp_path, wire):
     assert m["stopped"] == "interrupted" and m["verdict"] == "incomplete" and m["attempted"] == 2
 
 
-def test_stored_report_holds_no_prompt_record_or_reply_text(tmp_path, wire, monkeypatch, capsys):
+def test_stored_report_holds_no_prompt_record_or_reply_text(tmp_path, wire, capsys):
     marker = "REPLYTEXT"
     wire(Fake(lambda r: json.dumps({"kind": marker, "intent": marker, "tool": marker, "text": marker,
                                     "normalized": {"currency": marker, "date": marker, "amount": marker}})))

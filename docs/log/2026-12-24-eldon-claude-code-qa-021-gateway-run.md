@@ -21,5 +21,8 @@ The `arabic_core` eval can run against a real model through the metered gateway:
 ## Tokens or cost
 No paid model call.
 
+## Review round (#1009, Claude Opus 5.6: 1 High, 5 Medium, 4 Low)
+All fixed. H1 is one commit of its own: it changes an evaluation rule and merges only with Eldon's word. Stored QA-003 scores are unchanged (opus 96, sonnet 94, haiku 85 of 100, before and after).
+
 ## Next step
-QA-021 left: the two floors, the one real run, the simulator rerun with engine-produced faults (Q-242, Q-362), the agent_behaviour real-model arm (Q-350), the report kept per release with the drop check (Q-460).
+QA-021 left: native and accountant review (Q-122), Eldon's two marks, the paid run, the agent_behaviour real-model arm (Q-350), the simulator rerun (Q-242, Q-362), the report per release (Q-460).

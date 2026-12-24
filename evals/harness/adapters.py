@@ -108,7 +108,7 @@ class ModelPortAdapter:
                 t = t[4:]
         try:
             o = json.loads(t)
-        except ValueError:
+        except (ValueError, RecursionError):
             return Response()
         if not isinstance(o, dict):
             return Response()
@@ -133,7 +133,8 @@ def get_adapter(name: str):
         config = run.load_config(name[len("gateway:"):])
         if config["enabled"] is not True:  # before any sign-in
             raise run.ModelRunError("The model run is off. Set `enabled` to true in your copy of the config.")
-        return run.GatewayAdapter(config, provider.connect(config))
+        prepared = run.prepare(config)  # marks, committed text and report folder: all before any sign-in
+        return run.GatewayAdapter(config, provider.connect(config), prepared)
     if name not in ADAPTERS:
         raise KeyError(f"unknown adapter '{name}'; available: {', '.join(sorted(ADAPTERS))}")
     return ADAPTERS[name]

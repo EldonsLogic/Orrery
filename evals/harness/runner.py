@@ -45,14 +45,21 @@ def run_set(name: str, adapter_name: str, sets_dir: str = SETS_DIR) -> dict:
     for rec in records:
         try:
             response = adapter.respond(rec)
+            if real and adapter.stopped:
+                ok = None
+            else:
+                ok, reasons = score_record(rec, response, strict_echo=strict)
         except KeyboardInterrupt:
             if not real:
                 raise
-            adapter.stopped = "interrupted"  # Ctrl-C: keep the report of what ran
-        if real and adapter.stopped:
+            adapter.stopped, ok = "interrupted", None  # Ctrl-C: keep the report of what ran
+        except Exception:
+            if not real:
+                raise
+            ok, reasons = False, ["unscorable"]  # one odd reply fails its record, not the paid run
+        if ok is None:
             failures.extend({"id": r["id"], "reasons": ["not run"]} for r in records[records.index(rec):])
             break
-        ok, reasons = score_record(rec, response, strict_echo=strict)
         passed += ok
         for table, key in ((cat, rec["category"]), (dia, rec["dialect"])):
             table[key][0] += ok
@@ -65,7 +72,7 @@ def run_set(name: str, adapter_name: str, sets_dir: str = SETS_DIR) -> dict:
             "failures": failures}
     if real:
         from evals.model_arm.run import model_report
-        return model_report(report, adapter, records, sets_dir)
+        return model_report(report, adapter, records)
     return report
 
 

@@ -471,6 +471,28 @@ def test_component_id_already_used_in_the_second_library_is_refused_before_the_m
     assert rec["hits"] == [taken["id"]]
 
 
+@pytest.mark.parametrize("written", ["Reports.Sales_Overview", " reports.sales_overview ", "reports.sales_overview\n"],
+                         ids=["capitals", "edge-spaces", "line-break"])
+@pytest.mark.parametrize("by", ["id", "capability"])
+def test_component_id_written_another_way_in_the_library_is_taken(env, tmp_path, monkeypatch, written, by):
+    taken = {"id": written if by == "id" else "field.visits", "provides": [
+        {"capability": written if by == "capability" else "field.visits", "artifacts": [{"type": "report", "ref": "visits"}]}]}
+    library(tmp_path, monkeypatch, "services/blueprint/library/field/field.visits.json", json.dumps(taken))
+    e = env()
+    out = go(e[0], T.req(component_id="reports.sales_overview"))
+    rec = refused(e, out, D.RESERVED_ID, "reserved_or_existing_component_id", tmp_path)
+    assert rec["hits"] == [taken["id"]]
+
+
+def test_a_covered_need_is_answered_before_a_taken_component_id(env, tmp_path, monkeypatch):
+    library(tmp_path, monkeypatch, "components/field/visits/manifest.json", covering())
+    other = {"id": T.REQ["component_id"], "provides": []}
+    (tmp_path / "repo" / "services/blueprint/library/other.json").write_text(json.dumps(other), encoding="utf-8")
+    e = env()
+    rec = refused(e, go(e[0]), D.SUPERSEDED, "library_covers_the_need", tmp_path)
+    assert rec["hits"] == ["field.visits"]
+
+
 def test_one_approved_version_has_one_draft_whatever_the_attempt(env, tmp_path):
     drafter, _, sent, _ = env()
     assert go(drafter).status == "drafted"

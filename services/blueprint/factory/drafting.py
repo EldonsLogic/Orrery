@@ -217,7 +217,7 @@ def covered_by(need: dict, cid: str) -> list[str]:
                 if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
                        for x in m.get("provides", []) for a in x["artifacts"]):
                     found.add(m["id"])
-                elif cid in (m["id"], *(x["capability"] for x in m.get("provides", []))):
+                elif cid in [n.strip().casefold() for n in (m["id"], *(x["capability"] for x in m.get("provides", [])))]:
                     taken.add(m["id"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Refused(UNREADABLE, "library_unreadable")

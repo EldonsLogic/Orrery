@@ -17,7 +17,7 @@ from .bank import WORDS, count_money, money_table
 from .build import STAND_IN, checked_output, make_tools
 from .month import ORDERS, _need, check_month, run_month
 from .splits import LIST, branch_names, late_count, split_tables
-from .stock import count_stock, stock_table
+from .stock import count_stock, low_table, stock_table
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
 
 DEPARTMENT_ROLES = {"sales": ("owner", "general_manager", "branch_sales_manager", "sales_rep", "accountant"),
@@ -204,6 +204,8 @@ def _departments(books: _Books, plan: dict, released: set) -> dict:
         homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
                        "figures": figures[dept], "attention": attention, "quick": [], "recent": recent}
     tables = {"accounting": [money_table(books.money, books.period[0], books.text)]} if books.money and "accounting" in homes else {}
+    if "inventory" in homes and books.stock and (low := low_table(books.stock)):
+        tables["inventory"] = low
     waiting = {dept: beside for dept in homes if (beside := _beside(books, [f["metric_id"] for f in figures[dept]]))}
     return {"departments": list(homes), "homes": homes, "tables": tables, "waiting": waiting}
 
@@ -232,7 +234,7 @@ def _values(books: _Books, ref: str) -> list:
 def _tables(books: _Books, ref: str) -> list:
     """The tables that answer one metric of the plan's report."""
     if ref == "stock.on_hand_by_warehouse" and books.stock:
-        return [stock_table(books.stock, books.text)]
+        return [*low_table(books.stock), stock_table(books.stock, books.text)]
     waiting = set(books.docs) - books.entered
     return split_tables(books, ref, lambda document, kind: _state(document, kind, waiting, books.released))
 

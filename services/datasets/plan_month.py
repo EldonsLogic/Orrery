@@ -13,7 +13,7 @@ from .loader import load_market
 from .money import d, s
 from .names import MARKETS
 from .plan_bank import PAID_ON, sample_bank, supplier_payment
-from .plan_stock import order_bills, sample_records, sample_stock
+from .plan_stock import order_bills, reorder_levels, sample_records, sample_stock
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEKEND = {"AE": ("sat", "sun")}  # the others rest on Friday and Saturday (services/blueprint/validator/defaults.py)
@@ -196,8 +196,9 @@ class _Month:
         return [(item, qty) for item, qty in quantities.items() if qty] or None
 
 
-def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list) -> None:
-    """One order each side of every total limit, and one order above every discount limit."""
+def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list) -> list:
+    """One order each side of every total limit, and one order above every discount limit. Returns the total limits: (entity, op, limit)."""
+    limits = []
     for rule in approvals:
         entity = (rule.get("appliesTo") or {}).get("entity")
         if entity not in ("sales_order", "purchase_order") or entity not in month.entities:
@@ -221,12 +222,14 @@ def _limit_orders(month: _Month, approvals: list, orders: list, purchases: list)
                 continue
             limit = _limit(rule, typed.get("amount") if typed else condition.get("value"))
             if field == "total_amount":
+                limits.append((entity, condition["op"], limit))
                 for other, above in enumerate((True, False)):
                     lines = month.near(prices, limit, above)
                     if lines:
                         add(lines, other)
             elif sales and limit < 100:
                 add([("ITEM-001", 20), ("ITEM-004", 10)], discount_percent=_value(min(limit + 1, Decimal(100))))
+    return limits
 
 
 def _cover_credit(month: _Month, orders: list) -> None:
@@ -276,7 +279,7 @@ def sample_month(blueprint: dict) -> dict:
                                          _workday(PAID_ON, month.weekend), f"SYN-{code}-{len(payments) + 1:04d}"))
 
     purchases = []
-    _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)
+    limits = _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)
     order_bills(month, bills, purchases)
     _cover_credit(month, orders)
 
@@ -284,7 +287,10 @@ def sample_month(blueprint: dict) -> dict:
                  "purchase_order": purchases}
     documents = {kind: docs if kind in month.entities else [] for kind, docs in documents.items()}
     rate = month.rate_percent / 100
-    more = {"stock": sample_stock(month.entities, market, documents), "bank": sample_bank(month.entities, code),
+    stock = sample_stock(month.entities, market, documents)
+    if stock:
+        reorder_levels(month, limits, documents, stock)
+    more = {"stock": stock, "bank": sample_bank(month.entities, code),
             "records": sample_records(month, market, documents)}
     return {"period": list(PERIOD), "currency": month.currency, "prices_include_vat": month.included,
             "tax": {"code": "VAT" if rate else "ZERO", "rate": _value(rate) if rate else "0"},

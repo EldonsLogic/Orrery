@@ -3,6 +3,8 @@ month's documents move. And the records beside the month's documents: the purcha
 quotes that became orders, a credit note and a stock transfer. Pure, like plan_month: no clock, no chance."""
 from __future__ import annotations
 
+from collections import Counter
+
 KEEPS_STOCK = {"stock_transfer", "delivery_note", "purchase_receipt"}   # with any of them the plan keeps stock
 HAVE_WAREHOUSE = ("sales_order", "delivery_note", "purchase_order", "purchase_receipt")
 ORDERED_ON = ("2026-10-01", "2026-10-08", "2026-10-15")   # each before its supplier invoice (plan_month.BILLS)
@@ -50,6 +52,29 @@ def sample_stock(entities: dict, market: dict, documents: dict):
 
 def _quantities(document: dict) -> list:
     return [{"item": line["item"], "quantity": line["quantity"]} for line in document["lines"]]
+
+
+def reorder_levels(month, limits: list, documents: dict, stock: dict) -> None:
+    """A company orders an item when it is down to its reorder level. So the items of a purchase order that waits for a person get as their
+    level what is left of them while it waits: the opening stock, less the sales orders and plus the purchase orders nobody has to decide on.
+    An item of which more is promised than that is low at any level and keeps its own, as every other item does."""
+    def waits(kind: str, order: dict) -> bool:
+        total = month.total(order["lines"])
+        return "discount_percent" in order or any(total > limit or op == "gte" and total == limit for of, op, limit in limits if of == kind)
+
+    left, wanted = Counter(), set()
+    for row in stock["opening"]:
+        left[row["item"]] += int(row["quantity"])
+    for kind, sign in (("sales_order", -1), ("purchase_order", 1)):
+        for order in documents[kind]:
+            if not waits(kind, order):
+                for line in order["lines"]:
+                    left[line["item"]] += sign * int(line["quantity"])
+            elif kind == "purchase_order":
+                wanted.update(line["item"] for line in order["lines"])
+    for item in month.items:
+        if item["id"] in wanted and "reorder_level" in item and left[item["id"]] >= 0:
+            item["reorder_level"] = str(left[item["id"]])
 
 
 def order_bills(month, bills: list, orders: list) -> None:

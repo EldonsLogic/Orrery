@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator  # noqa: E402
 
 from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio.practice import PracticeError, figures as figures_mod  # noqa: E402
-from test_practice import digest_of, plan as any_plan, practise, release  # noqa: E402
+from test_practice import digest_of, plan as any_plan, practise, release, small_month  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from instantiate import instantiate  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
@@ -263,6 +263,21 @@ def test_released_may_be_given_once():
     waiting = [h["id"] for h in practise(plan, month)["held"]]
     out = figures(plan, month, iter(waiting))
     assert out == figures(plan, month, waiting) and "approved" in json.dumps(out["departments"])
+
+
+@pytest.mark.parametrize("amount,refused", [("1200.00", False), ("1200.01", True)])
+def test_an_invoice_paid_with_more_than_it_is_refused(amount, refused):
+    """INV-1 is 1,200.00. One cent more would show as money the company owes its customer."""
+    plan, month = any_plan(), small_month()
+    for invoice in month["documents"]["sales_invoice"]:
+        invoice["branch"] = "hq"
+    month["documents"]["payment"][0]["amount"] = amount
+    if not refused:
+        assert figures(plan, month, ["INV-1", "PAY-1"])["waiting"] == 4
+        return
+    with pytest.raises(PracticeError) as stopped:
+        figures(plan, month, ["INV-1", "PAY-1"])
+    assert (stopped.value.code, stopped.value.where) == ("PRACTICE-MONTH", "month: more paid than owed")
 
 
 def test_no_figure_the_month_cannot_give():

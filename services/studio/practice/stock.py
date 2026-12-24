@@ -26,8 +26,11 @@ def count_stock(month: dict, sample, waiting, tools: dict):
     arriving        the same for the purchase orders that do not wait, less what is received of them
     totals          item -> pieces in all places
     values          (place, item) -> minor units at cost price, without VAT; None when the plan's items have no cost price
-    low             the items at their reorder level or below, once the goods still to deliver are taken off and the goods still to
-                    receive are added; None when the plan's items have no such level, or its orders no warehouse
+    promised, coming   item -> pieces in all places still to deliver, still to receive
+    left            item -> pieces in all places, once the goods still to deliver are taken off and the goods still to receive are added
+    levels          item -> its reorder level; None when the plan's items have none
+    low             the items with no more left than their reorder level; None without such levels, or when the plan's orders name no
+                    warehouse
     moves           (own copy of the move, whether it counts) for every delivery and receipt
     alone           kind of move -> whether it runs without a person"""
     stock = month.get("stock")
@@ -83,11 +86,28 @@ def count_stock(month: dict, sample, waiting, tools: dict):
     def net(total: int) -> int:   # cost prices may include VAT; then it is taken out by the rule of the invoices
         return total - _vat(total, sample.rate, True) if sample.included else total
     named = {kind: all("warehouse" in o for o in found) for kind, found in orders.items()}
+    left = {i: totals[i] - promised[i] + coming[i] for i in items}
     to_deliver, arriving = (ordered[kind] if orders[kind] and named[kind] else None for kind in OF)
     return SimpleNamespace(places=places, items=items, on_hand=on_hand, to_deliver=to_deliver, arriving=arriving,
                            totals=totals, values={cell: net(n * costs[cell[1]]) for cell, n in on_hand.items()} if costs else None,
-                           low=[i for i, n in levels.items() if totals[i] - promised[i] + coming[i] <= n] if levels and all(named.values()) else None,
+                           promised=promised, coming=coming, left=left, levels=levels,
+                           low=[i for i, n in levels.items() if left[i] <= n] if levels and all(named.values()) else None,
                            moves=moves, alone={k: alone[k] for k in {m["kind"]: 0 for m, _ in moves}})
+
+
+def low_table(stock) -> list:
+    """[the low items, all warehouses together, with the numbers that make them so], or nothing when none is low. The unit "number" may be
+    below zero, a "count" never is: more can be promised than there is and is ordered."""
+    columns = {"item": "name", "left": "number", "reorder_level": "count", "on_hand": "count", "to_deliver": "count", "arriving": "count"}
+    for column, part in (("to_deliver", stock.to_deliver), ("arriving", stock.arriving)):
+        if part is None:
+            del columns[column]
+    rows = []
+    for item in stock.low or ():
+        cells = {"item": item, "left": stock.left[item], "reorder_level": int(stock.levels[item]),   # pieces are whole, so part of one changes nothing
+                 "on_hand": stock.totals[item], "to_deliver": stock.promised[item], "arriving": stock.coming[item]}
+        rows.append([cells[c] for c in columns])
+    return [{"id": "low_stock", "columns": [{"id": c, "unit": u} for c, u in columns.items()], "rows": rows, "madeUp": True}] if rows else []
 
 
 def stock_table(stock, text) -> dict:

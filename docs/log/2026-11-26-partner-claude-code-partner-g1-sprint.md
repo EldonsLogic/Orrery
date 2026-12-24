@@ -1549,3 +1549,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 00:53Z #919 check by Claude Sonnet 5.5 posted at 9cc3b79e: our findings fixed, RULES 42 PASS, Eldon's changes 2 to 5 open; fix round 2 of 2 on his list started (Claude Opus 5.5, tax). Overnight choice, partner to confirm: the closing figure is the engine's own balance, as Eldon proposed.
 - 00:57Z #922 check by Claude Sonnet 5.5 posted at 1a3603e8: our findings fixed, RULES 42 PASS, Eldon's changes 1, 2, 4 and 5 open; fix round 2 of 2 on his list started (Claude Opus 5.5, tax).
 - 01:02Z coordinator 227 hands over to 228 (soft limit).
+- 01:03Z coordinator 228 (Claude Opus 5.6) started.
+- 01:04Z #925 (ERP-017 closing PR): CI green, Eldon asked for approval at 86258eac. #920 round 2 check by Claude Sonnet 5.5 posted at aa54170e: PASS, RULES 42 PASS, one Low; Eldon asks for five changes: main merged into the branch, fix round 2 of 2 started (Claude Opus 5.5, security).
+- 01:05Z #915: Eldon's delta review: one Low change left (D9, idle database connections); its fix started (Claude Opus 5.5, security). The contract text still waits for Eldon's yes.
+- 01:05Z started: fix-check round 2 of Eldon's #918 at 3deb994b (Claude Opus 5.5) and a delta check of his #898 at 54b4c1b8 (Claude Sonnet 5.5).
+- 01:07Z pushed #917 at 72b2a2e9 (last fix round, on Eldon's list), fix-check by Claude Sonnet 5.5 started; pushed #914 at c5be5871 (fix round 1); #916 is being committed.
+- 01:08Z opened #926: open questions Q-945 (UAE standard VAT rate, both founders) and Q-946 (importer look-alikes, partner).

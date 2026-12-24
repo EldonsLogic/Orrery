@@ -30,11 +30,13 @@ def test_it_runs_one_worker_without_root_and_names_no_secret():
     assert ignored[1] == "**" and {"**/.env", "**/.env.*", "**/*.sqlite*"} <= set(ignored)
 
 
-def test_every_package_has_one_exact_version():
-    lines = [x for x in (HERE / "requirements-online.txt").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"]
-    assert lines and all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9.]*", x) for x in lines)
+def test_every_package_has_one_exact_version_and_the_hashes_of_its_files():
+    text = (HERE / "requirements-online.txt").read_text(encoding="utf-8").replace("\\\n", " ")
+    lines = [x for x in text.splitlines() if x and x[0] != "#"]
+    assert lines and all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9.]*( +--hash=sha256:[0-9a-f]{64})+ *", x) for x in lines)
+    assert any("--require-hashes" in s and "requirements-online.txt" in s for s in STEPS)
     ai = (HERE / "requirements-ai.txt").read_text(encoding="utf-8")
-    assert next(x for x in lines if x.startswith("anthropic==")) in ai
+    assert next(x for x in lines if x.startswith("anthropic==")).split()[0] in ai
 
 
 def _matches(pattern: str, path: str) -> bool:

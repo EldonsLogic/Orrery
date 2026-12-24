@@ -210,7 +210,7 @@ def test_a_build_that_ends_after_start_again_leaves_nothing_behind(make, monkeyp
     plan = old.approved_plan()
 
     def late(plan, month):
-        b.app.spaces.drop(old.sid, erase=True)
+        b.app.spaces.drop(old.sid, b.app.store.erase)
         return answer(plan, n=1)
     monkeypatch.setattr(online_practice, "practise", late)
     old.make_practice(plan)

@@ -31,9 +31,10 @@ from urllib.parse import urlsplit
 from . import _paths as P
 from . import online_practice
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
-from .demo_ai import RATE, DemoAI, transport
+from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
+from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
@@ -56,6 +57,7 @@ MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
 ASSET_DIRS = ("_next", "icons", "fonts", "brand")
 NOT_PAGES = (*ASSET_DIRS, "v1", "healthz")  # addresses that are something else; the page list must not name them
 MAX_RUNTIMES = 200
+MAX_WORLDS = 3  # sealed decisions of one space held in memory, one per plan; every decision also has its mark in the store
 MAX_TURNS, MAX_TURNS_TEXT = 100, 40_000  # messages of one conversation that come back, and their characters in all
 SPEAKERS = ("owner", "seshna")
 SENT_BACK = ("rejected", "changes_requested")  # the flow's states that close a plan for good; the first one wins, as in the flow
@@ -92,8 +94,9 @@ def ledger(store: Store, sid: str, send, notify):
             raise ProviderNotReached("spending limit") from None
         try:
             r = send(route, request, ctx)
-        except ProviderNotReached:
+        except ProviderNotReached as exc:
             store.settle(hold, 0)
+            log("ai_not_reached", space=sid[:8], why=str(exc))  # one of the few words of demo_ai.transport
             raise
         store.settle(hold, compute_call_cost(RATE, input_tokens=r.input_tokens, output_tokens=r.output_tokens,
                                              cached_tokens=r.cached_tokens).cost_micro_usd)
@@ -116,6 +119,7 @@ class Space(DiscoveryRuntime):
     def __init__(self, store: Store, sid: str, send, keyed, notify):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
+        self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
         ai = DemoAI(ledger(store, sid, send, notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self.busy = threading.Lock()  # one message, decision or restart at a time
@@ -155,6 +159,27 @@ class Space(DiscoveryRuntime):
             parts[parts.index(words["done"])] = words[f"done_{state}"]  # never "approve it" about a plan that was decided on
         self._keep(("owner", ctx.user_text), ("seshna", "\n\n".join(parts)))
         return parts
+
+    def _build(self, session) -> tuple:
+        """The plan these answers make: every page reads it, so it is made once and kept while the answers stay the same. Kept
+        as text, so nobody who gets it can change it. One per space, gone with the space."""
+        def answers():
+            return json.dumps([session.to_dict(), self._stamps.get(session.id)], sort_keys=True)
+        if self._plan is None or self._plan[0] != answers():
+            made = super()._build(session)
+            if not made[0]:
+                return made
+            self._plan = answers(), json.dumps(made[0]), made[3]
+        _, plan, held = self._plan
+        return json.loads(plan), None, "", held
+
+    def _world(self, blueprint: dict):
+        world, key = super()._world(blueprint), content_digest(blueprint)
+        with self._lock:
+            self._worlds[key] = self._worlds.pop(key, world)  # the latest one last
+            for old in list(self._worlds)[:-MAX_WORLDS]:
+                del self._worlds[old]
+        return world
 
     def _settled(self, text: str) -> str:
         for words in (self.labels["en"], self.labels["ar"]):
@@ -353,14 +378,14 @@ class Spaces:
                     self._open.pop(old).closed = True
             return space
 
-    def drop(self, sid: str, erase: bool = False) -> None:
-        """Forgets the space; `erase` deletes its answers too, before any other request can build it from them again."""
+    def drop(self, sid: str, also=None) -> None:
+        """Forgets the space; `also`, the store's `erase` or `close_space`, runs before any other request can build it again."""
         with self._lock:
             space = self._open.pop(sid, None)
             if space is not None:
                 space.closed = True
-            if erase:
-                self.store.erase(sid)
+            if also:
+                also(sid)
 
 
 class Tries:
@@ -418,6 +443,8 @@ class App:
             raise StudioConfigError("DEMO_IP_HEADER must be one header name")
         if len(secret) < MIN_SECRET:
             raise StudioConfigError(f"DEMO_SECRET needs at least {MIN_SECRET} characters")
+        if len(set(secret)) < 8 or secret == passcode:
+            raise StudioConfigError("DEMO_SECRET must be a random value of its own")
         self.origin, self.host, self._secret = origin, url.netloc, secret.encode("utf-8")
         self._passcode = hashlib.sha256(passcode.encode("utf-8")).digest()
         self.store, self.static = store, Path(static).resolve()
@@ -429,7 +456,7 @@ class App:
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp, self._pages = page_policy(), demo_pages()
-        self._line = online_practice.Line()
+        self._line, self.pace = online_practice.Line(), Pace()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
     def __call__(self, env, start_response):
@@ -474,6 +501,7 @@ class App:
                  **{("GET", f"/v1/demo/{part}"): partial(self._practice, part) for part in online_practice.PARTS},
                  ("POST", "/v1/demo/practice/release"): self._release,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
+                 ("POST", "/v1/demo/sign-out"): self._sign_out,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
                  ("POST", "/v1/discovery/try"): self._try,
                  ("GET", "/v1/discovery/draft"): self._draft, ("GET", "/v1/discovery/review"): self._review,
@@ -484,7 +512,16 @@ class App:
         if env.get("HTTP_ORIGIN", self.origin if method == "GET" else None) != self.origin \
                 or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin":
             raise Refused(403, "forbidden")
-        return route(env)
+        if path in ("/v1/demo/sign-in", "/v1/demo/session"):  # no space is opened and no plan is made
+            return route(env)
+        sid = self._sid(env)
+        if sid is None:
+            raise Refused(401, "signed_out")
+        try:
+            with self.pace.one(sid, self._source(env), long=path == "/v1/agent/stream"):
+                return route(env)
+        except Busy:
+            raise Refused(429, "busy", 2) from None
 
     def _purge(self) -> None:
         now = self._clock()
@@ -737,14 +774,28 @@ class App:
         space = self._space(env)
         self._hold(space)
         try:
-            self.spaces.drop(space.sid, erase=True)
+            self.spaces.drop(space.sid, self.store.erase)
         finally:
             space.busy.release()
         log("restarted", space=space.sid[:8])
         return self._json(200, {"ok": True})
 
+    def _sign_out(self, env) -> tuple:
+        """Ends the session for good, so the next person at this computer finds nothing: no cookie opens the space again, and
+        what was made in it is deleted, since nobody could reach it any more."""
+        space = self._space(env)
+        self._hold(space)
+        try:
+            self.spaces.drop(space.sid, self.store.close_space)
+        finally:
+            space.busy.release()
+        log("signed_out", space=space.sid[:8])
+        return self._json(200, {"signedIn": False}, [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")])
+
     # ----- the screens -------------------------------------------------------------------------------------------
     def _page(self, path: str) -> tuple:
+        if any(ord(c) < 32 or ord(c) == 127 for c in path):  # a line break must not reach a header
+            raise Refused(404, "not_found")
         parts = path.split("/")[1:]
         top = parts[0]
         page = any(tuple(parts[:len(p)]) == p for p in self._pages)
@@ -804,9 +855,16 @@ def create_app() -> App:
     if env.get("ANTHROPIC_API_KEY"):
         import anthropic  # only with a key: the interview also runs without the AI library
         from .demo_ai import TIMEOUT_S
-        send = transport(anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S), anthropic)
+        client = anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S)
+        good, why = answers_for_us(client, anthropic)
+        if good is False:
+            raise StudioConfigError(f"ANTHROPIC_API_KEY or the model is refused by the provider ({why})")
+        if good is None:  # their outage, not our mistake: the interview goes on without the AI until they are back
+            log("ai_unchecked", type=why)
+        send = transport(client, anthropic)
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
               static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
               alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None)
-    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""))
+    log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
+        spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

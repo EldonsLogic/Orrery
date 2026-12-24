@@ -73,15 +73,27 @@ After the approval, `POST /v1/discovery/try` says who must approve a sales order
 
 `web/app/demo-pages.json` is the one list of pages, used by the menu and by the service: an entry opens its address and what is below it, only with `"ready": true`. Every other address leads to `/demo/`. A missing or wrong list stops the start.
 
-`GET /v1/demo/practice` answers the practice company of the approved plan: exactly `practise(plan, sample_month(plan))`, see "Practice company" above (`online_practice.py`). The plan and the month are the service's own; nothing in the request counts. Built once per space and plan, about half a second each, one at a time with three more waiting. Stored with the space (at most 60,000 characters, sealed for this space, plan and code version) and deleted with it: at once with "Start again", else 30 days after the last visit. The checks it counts are checks inside the practice company, not on a real system.
+The practice company of the approved plan ("Practice company" above) has three addresses, one stored answer behind them (`online_practice.py`), and one way to change it:
+
+| Address | What it answers |
+|---|---|
+| `GET /v1/demo/practice` | `practise(plan, sample_month(plan))`: build steps, checks, the month, what waits; plus `approved`, the ids approved so far, and `vatRegistered` |
+| `GET /v1/demo/records` | `company_records(plan, month, approved)`: the record types of the plan and their rows |
+| `GET /v1/demo/figures` | `figures(plan, month, approved)`: home, reports and departments |
+| `POST /v1/demo/practice/release` with `{"ids": [...]}` | approves those items and answers `{"approved": n, "waiting": n}`, counts of all of them. Read the three addresses again for the new figures |
+
+The plan and the month are the service's own. The browser names ids and nothing else; an id that the space's own month does not hold as waiting refuses the whole request, and one that was approved before changes nothing. All three parts are worked out together from one month and one list of approved ids, so no two pages can disagree. That takes about one second for a new plan and half a second for an approval, one at a time for all judges with three more waiting. It is stored with the space (at most 400,000 characters, sealed for this space, plan and code version; the approved ids have a seal of their own and outlive a new code version) and deleted with it: at once with "Start again" and "Sign out", else 30 days after the last visit. A new approval of a plan starts with nothing approved. The checks it counts are checks inside the practice company, not on a real system.
 
 | Answer | When | Body |
 |---|---|---|
-| 200 | the plan is approved | the practice company |
+| 200 | the plan is approved | see above |
 | 409 `not_approved` | no plan, no decision yet, sent back, or an answer changed since | `{"error": {"code", "message": {"en", "ar"}}}` |
+| 409 `not_waiting` | an id of the release waits no longer, or never did; nothing was approved | same shape |
 | 409 `PRACTICE-...` | this approved plan or its month cannot be run | the practice package's own plain text, same shape: show it as it is |
-| 429 `busy` (with `Retry-After`) | the line is full, or this space has another request running | same shape; try again after the wait |
-| 429 `daily_limit` | the space's messages of the day are used up; a build counts as one | same shape |
+| 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks once more by itself after two seconds, then offers "Try again" |
+| 429 `daily_limit` | the space's messages of the day are used up; a build and a release count as one each | same shape |
+
+**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 8 being answered, and two more wait up to two seconds for a place. The whole service: 12 of the 16 threads, so that `/healthz`, the pages and signing in always have one. The plan of a space is made once and kept in memory while its answers stay the same.
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
 
@@ -93,14 +105,29 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 |---|---|---|
 | `DEMO_ORIGIN` | no | the exact address judges open, for example `https://demo.example.com`, without a path |
 | `DEMO_PASSCODE` | yes | random, 20 characters or more (make one with `openssl rand -hex 16`); a new one ends every session |
-| `DEMO_SECRET` | yes | 32 random characters or more, given to nobody; a new one ends every session and approval |
+| `DEMO_SECRET` | yes | 32 random characters or more, other than the passcode, given to nobody; a new one ends every session and approval |
 | `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. Its last entry counts and must be the visitor's address alone, without a port. If it is missing, unreadable or an inner network address, every sign-in is refused, the log says `visitor_address_unreadable` and a founder is told. Check on the real host that two networks count apart (see below), and that a header sent by the visitor changes nothing |
 | `ANTHROPIC_API_KEY` | yes | a key used for this demo only, with its own monthly spending limit at the provider |
 | `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today, one address's share, no usable visitor address). Try it once by hand before the event |
 
-`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, and names the address header.
+`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, names the address header and counts the spaces the database holds.
 
 **Check the address header before the event:** type 11 wrong passcodes on one network; the last one says to wait. A wrong passcode from another network (a phone without Wi-Fi) must then still say "not right". If it says to wait, the header names the same address for everybody. One address may open 40 spaces and use 1 US dollar of AI a day; IPv6 visitors count together per /48 network.
+
+### Steps for the person who sets up the host
+
+Do them in this order, and write no value of a secret anywhere but in the host's secret store.
+
+1. **Build** from the reviewed commit on `main`, by the host, from the repo. A build from a working folder would take untracked files with it.
+2. **Settings** (the table above). `DEMO_ORIGIN` is the one address the service answers to. `DEMO_PASSCODE` is what the judges type. `DEMO_SECRET` is what every session, approval and stored practice company is sealed with; it has to be a random value of its own. `DEMO_IP_HEADER` is where the limits per visitor get the visitor's address from. The start stops when one of these is missing or weak.
+3. **The AI key**: `ANTHROPIC_API_KEY`, made for this demo only, with a monthly spending limit at the provider, so that no mistake here can cost more. The start asks the provider about the key once: it stops when the provider refuses the key or the model, and goes on with `ai_unchecked` in the log when the provider cannot be reached.
+4. **The founder's alert**: `DEMO_ALERT_URL`, where one message a day per limit goes.
+5. **The disk** at `/data`: lasting, encrypted, writable by user 10001, backups kept for 7 days. It holds the answers, the approvals and what the AI has cost so far; on a temporary disk each restart would set the spending limit back.
+6. **HTTPS and the proxy**, the next section: whole requests, whole replies, a cap on connections and on requests per address, and no way around it. Without it a visitor could invent the address header, and every limit per address would be gone.
+7. **One instance** only, with 1 GB of memory or more. A second one would have a database and approvals of its own.
+8. **The health check** on `/healthz`, with a time limit of several seconds, so that a busy moment is no reason to restart.
+9. **Check it**: the `started` line must say `"ai": true` and `"alert": true` and name the header. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
+10. **When the event ends**: delete the host, its disk and backups, the AI key and the passcode.
 
 ### A proxy in front is required
 

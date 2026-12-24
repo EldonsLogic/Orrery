@@ -23,6 +23,18 @@ def test_the_container_starts_the_worker_that_limits_slow_visitors():
     assert "--worker-class services.studio.worker.Worker " in COMMAND and "--keep-alive 0 " in COMMAND
 
 
+def test_a_short_answer_does_not_wait_behind_long_calculations(monkeypatch):
+    pytest.importorskip("gunicorn")
+    from services.studio import worker
+    before = sys.getswitchinterval()
+    monkeypatch.setattr(worker.ThreadWorker, "init_process", lambda self: None)
+    try:
+        worker.Worker.init_process(object.__new__(worker.Worker))
+        assert sys.getswitchinterval() <= 0.001
+    finally:
+        sys.setswitchinterval(before)
+
+
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # whatever proxy this computer uses
 
 
@@ -41,7 +53,7 @@ def port(tmp_path):
         port = s.getsockname()[1]
     flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
     server = subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
-        **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "correct-horse-battery", "DEMO_SECRET": "s" * 32,
+        **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": "correct-horse-battery", "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
         "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out")}, stderr=(tmp_path / "log").open("wb"))
     try:
         assert _healthy(port, 20)

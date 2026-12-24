@@ -55,6 +55,20 @@ def test_daily_limits_and_deletion():
     assert s.space_of("x" * 43) is None and s.space_of(None) is None
 
 
+def test_a_visit_is_written_down_once_a_minute_and_keeps_the_space():
+    clock = Clock()
+    s = Store(":memory:", Limits(), clock)
+    sid, token = s.open_space("a")
+    seen = lambda: s._db.execute("SELECT seen FROM spaces").fetchone()[0] - Clock.t  # noqa: E731
+    for wait, written in ((59, 0), (1, 60), (30, 60), (30, 120)):
+        clock.t += wait
+        assert s.space_of(token) == sid and seen() == written
+    clock.t += 30 * DAY - 1
+    assert s.space_of(token) == sid
+    clock.t += 30 * DAY - 1
+    assert s.space_of(token) == sid and s.purge() == []  # 60 days after the first visit
+
+
 def test_the_phone_shows_a_code_that_works_once():
     clock = Clock()
     phone = TestPhone("tnt_demo_a", "usr_a", clock=clock)

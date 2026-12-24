@@ -190,6 +190,20 @@ def test_ids_written_into_the_database_do_not_count(make, small, monkeypatch):
         assert b.call("GET", PATH).json["approved"] == []
 
 
+def test_approved_ids_of_another_judge_with_the_same_plan_do_not_count(make, small, monkeypatch):
+    app = make(Provider())
+    a, b = approved(app), Browser(app, "203.0.113.77").sign_in()
+    b.to_plan()
+    one, two = app.spaces.get(sid(a)), app.spaces.get(sid(b))
+    two._stamps = dict.fromkeys(two._stamps, next(iter(one._stamps.values())))  # drafted in the same second
+    assert b.approve().status == 200 and one.approved_plan() == two.approved_plan()
+    release(a, "INV-1")
+    waiting(b)
+    monkeypatch.setattr(online_practice, "CODE", "another version")  # so the company is made from the stored ids
+    app.store._db.execute("UPDATE spaces SET approvals = ?, approvals_seal = ? WHERE id = ?", (*kept(a)[2:], sid(b)))
+    assert b.call("GET", PATH).json["approved"] == [] and a.call("GET", PATH).json["approved"] == ["INV-1"]
+
+
 def test_one_judge_never_approves_for_another(make, small):
     app = make(Provider())
     a, b = approved(app), approved(app, ip="203.0.113.77")

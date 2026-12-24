@@ -8,6 +8,7 @@ and whole replies, and caps connections, prevents that (README, "A proxy in fron
 from __future__ import annotations
 
 import socket
+import sys
 import threading
 import time
 
@@ -15,6 +16,7 @@ from gunicorn.workers.gthread import ThreadWorker
 
 HEADER_SECONDS = 5  # the request line and headers
 SEND_SECONDS = 30  # one read, or one write of the whole reply
+TURN_SECONDS = 0.0005  # one thread calculates before another gets its turn; Python's own 5 ms make every short answer wait behind a few long ones
 CLOSE_SECONDS = 2  # after the reply: the visitor's time to hang up
 
 
@@ -41,6 +43,10 @@ def _hang_up(sock) -> None:
 
 
 class Worker(ThreadWorker):
+    def init_process(self):
+        sys.setswitchinterval(TURN_SECONDS)
+        super().init_process()
+
     def handle(self, conn):
         conn.late = threading.Timer(HEADER_SECONDS, cut, (conn.sock,))
         conn.late.daemon = True

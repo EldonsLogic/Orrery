@@ -164,7 +164,8 @@ class _Err(Exception):
 
 
 SDK = NS(RateLimitError=type("RateLimitError", (_Err,), {}), APIConnectionError=type("APIConnectionError", (_Err,), {}),
-         InternalServerError=type("InternalServerError", (_Err,), {}))
+         InternalServerError=type("InternalServerError", (_Err,), {}),
+         **{n: type(n, (_Err,), {}) for n in ("AuthenticationError", "PermissionDeniedError", "NotFoundError")})
 
 
 class Client:
@@ -225,6 +226,26 @@ def test_every_failure_raises_once_and_is_not_sent_again(client):
     with pytest.raises(Exception):
         connect(client).extract(request())
     assert len(client.sent) == 1
+
+
+@pytest.mark.parametrize("error,why", [("AuthenticationError", "refused"), ("PermissionDeniedError", "refused"), ("NotFoundError", "refused"),
+                                       ("RateLimitError", "rate limited")])
+def test_an_error_before_anything_was_read_is_told_apart_so_it_is_not_charged(error, why):
+    with pytest.raises(demo_ai.ProviderNotReached, match=why):
+        demo_ai.transport(Client(error=getattr(SDK, error)()), SDK)(NS(model_id="m"), NS(payload={"system": "", "user": "", "schema": {}}, max_output_tokens=1), None)
+
+
+@pytest.mark.parametrize("error,said", [(None, True), ("AuthenticationError", False), ("PermissionDeniedError", False), ("NotFoundError", False),
+                                        ("APIConnectionError", None), ("InternalServerError", None), ("RateLimitError", None)])
+def test_the_check_of_the_key_says_no_only_when_the_provider_does(error, said):
+    asked = []
+
+    def retrieve(model, timeout):
+        asked.append((model, timeout))
+        if error:
+            raise getattr(SDK, error)("a message of the provider")
+    assert demo_ai.answers_for_us(NS(models=NS(retrieve=retrieve)), SDK) == (said, error or "")
+    assert asked == [(demo_ai.MODEL, demo_ai.CHECK_S)]
 
 
 def test_a_call_past_the_cap_is_never_sent():

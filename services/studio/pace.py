@@ -1,0 +1,78 @@
+"""How much of the online judge demo one visitor may take at once (WEB-062, ADR-0141 item 8).
+
+Every request of a signed-in visitor may build a plan or open a space, and Python works out one thing at a time. So each
+passes three limits: one per space, a wide one per address, because judges may sit in one room behind one address, and one for
+the whole service, which always leaves threads for `/healthz`, the pages and signing in. A visitor who is over a limit of
+their own is refused before anything is counted for their address, so nobody uses up the share of the people beside them."""
+from __future__ import annotations
+
+import threading
+import time
+from collections import Counter, OrderedDict
+from contextlib import contextmanager
+
+SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
+ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 8
+ALL_AT_ONCE = 12  # of the 16 threads (Dockerfile), counting those that wait
+WAITING, PATIENCE = 2, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
+KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
+
+
+class Busy(Exception):
+    """Nothing was done for this request; it can be sent again."""
+
+
+class Pace:
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._room = clock, threading.Condition()
+        self._left: OrderedDict = OrderedDict()  # visitor -> (requests left, when that was true)
+        self._inside: Counter = Counter()  # visitor, or "all" -> requests being answered
+        self._waiting: Counter = Counter()
+
+    def _take(self, who: tuple, burst: int, per_second: float) -> bool:
+        now = self._clock()
+        left, then = self._left.pop(who, (burst, now))
+        left = min(burst, left + (now - then) * per_second)
+        self._left[who] = (left - 1 if left >= 1 else left, now)
+        while len(self._left) > KNOWN:
+            self._left.popitem(last=False)
+        return left >= 1
+
+    @staticmethod
+    def _add(counts: Counter, n: int, *keys) -> None:
+        for key in keys:
+            counts[key] += n
+            if not counts[key]:
+                del counts[key]
+
+    @contextmanager
+    def one(self, space: str, address: str, long: bool = False):
+        """A place for one request, or `Busy`. `long`: a chat message, which waits for the AI for seconds and costs little
+        here; it has limits of its own (one at a time per space, the day's messages, the AI money) and takes no place of its address."""
+        mine, ours = ("space", space), ("address", address)
+        places = (mine,) if long else (mine, ours)
+
+        def room() -> bool:
+            return self._inside[mine] < SPACE_AT_ONCE and (long or self._inside[ours] < ADDRESS_AT_ONCE)
+        with self._room:
+            if not self._take(mine, *SPACE_RATE) or not self._take(ours, *ADDRESS_RATE) or self._inside["all"] >= ALL_AT_ONCE:
+                raise Busy()
+            if not room():
+                if self._waiting[ours] >= WAITING:
+                    raise Busy()
+                self._add(self._waiting, 1, ours)
+                self._add(self._inside, 1, "all")
+                try:
+                    found = self._room.wait_for(room, PATIENCE)
+                finally:
+                    self._add(self._waiting, -1, ours)
+                    self._add(self._inside, -1, "all")
+                if not found:
+                    raise Busy()
+            self._add(self._inside, 1, "all", *places)
+        try:
+            yield
+        finally:
+            with self._room:
+                self._add(self._inside, -1, "all", *places)
+                self._room.notify_all()

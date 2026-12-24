@@ -20,6 +20,7 @@ MODEL = "claude-opus-5-5"
 PROMPT_VERSION = "web-062-3"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
 TIMEOUT_S = 45.0
+CHECK_S = 10.0  # the question about our key at the start; the server gives a start 30 seconds
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
 RATE = ModelRate(tier="frontier", model_id=MODEL, input_micro_usd_per_mtok=4_000_000,
                  output_micro_usd_per_mtok=20_000_000, cached_input_micro_usd_per_mtok=4_000_000,  # never under-counts
@@ -86,6 +87,22 @@ def _facts(reply: Any, questions: list) -> dict:
     return {"facts": facts, "other_requests": list(reply["other_requests"])}
 
 
+def _refused_us(sdk: Any) -> tuple:
+    return sdk.AuthenticationError, sdk.PermissionDeniedError, sdk.NotFoundError  # the key, its rights, or the model
+
+
+def answers_for_us(client: Any, sdk: Any) -> tuple:
+    """(True, "") when the provider knows our key and our model, (False, the kind of error) when it refuses one of them, (None,
+    the kind of error) when it cannot say now. Asked once, at the start; no text is sent and it costs nothing."""
+    try:
+        client.models.retrieve(MODEL, timeout=CHECK_S)
+    except _refused_us(sdk) as e:
+        return False, type(e).__name__
+    except Exception as e:
+        return None, type(e).__name__
+    return True, ""
+
+
 def transport(client: Any, sdk: Any):
     """The router's provider adapter. Its error mapping follows `TransportFailure`'s rule; anything unmapped (a bad
     request, a sign-in failure, a refusal, a cut-off reply) ends the call and is never sent again."""
@@ -96,6 +113,8 @@ def transport(client: Any, sdk: Any):
                 model=route.model_id, max_tokens=request.max_output_tokens, system=body["system"],
                 messages=[{"role": "user", "content": body["user"]}],
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": body["schema"]}})
+        except _refused_us(sdk) as e:  # nothing was read, so nothing was charged
+            raise ProviderNotReached("refused") from e
         except sdk.RateLimitError as e:  # answered before the request was accepted
             raise ProviderNotReached("rate limited") from e
         except (sdk.APIConnectionError, sdk.InternalServerError) as e:  # a timeout is a connection error here

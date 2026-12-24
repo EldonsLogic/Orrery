@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 DAY = 86_400
+SEEN = 60  # a visit is written down once a minute: every request asks for its space, and a write costs far more than a read
 
 
 class LimitReached(Exception):
@@ -98,11 +99,12 @@ class Store:
             return None
         now = self._now()
         with self._lock:
-            row = self._db.execute("SELECT id FROM spaces WHERE token = ? AND seen > ?",
+            row = self._db.execute("SELECT id, seen FROM spaces WHERE token = ? AND seen > ?",
                                    (self._hash(token), now - self.limits.keep_days * DAY)).fetchone()
             if row is None:
                 return None
-            self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))
+            if now - row[1] >= SEEN:
+                self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))
             return row[0]
 
     def count_message(self, sid: str) -> None:
@@ -147,6 +149,16 @@ class Store:
         with self._lock:
             self._db.execute("UPDATE spaces SET answers = NULL, stamp = NULL WHERE id = ?", (sid,))
             self.keep_practice(sid)
+
+    def close_space(self, sid: str) -> None:
+        """`erase`, and no cookie opens the space any more. The row stays until it is purged: its AI cost still counts for its address."""
+        with self._lock:
+            self.erase(sid)
+            self._db.execute("UPDATE spaces SET token = ? WHERE id = ?", (self._hash(secrets.token_urlsafe(32)), sid))
+
+    def count(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM spaces").fetchone()[0]
 
     def purge(self) -> list:
         """Deletes spaces not seen for `keep_days`; the ids deleted."""

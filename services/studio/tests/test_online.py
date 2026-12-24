@@ -20,7 +20,7 @@ from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
-HOST_KEY = "k" * 40
+HOST_KEY = "a-made-up-key-for-these-tests-only"
 STORY = "We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval, I'm the owner."
 FACTS = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", "ae", "in Dubai"),
          ("q_branches", "2", "2 branches"), ("q_sales_order_threshold", "75000", "Orders above 75,000 need my approval"),

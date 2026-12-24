@@ -32,8 +32,12 @@ def make_store():
         s.capabilities[(t, "con_main")] = {
             "tenantId": t, "environment": "sandbox", "siteClass": "sandbox",
             "apiKeyRef": "secret://tenant/%s/email/con_main/api_key" % t,
-            "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t}
+            "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t,
+            "rateLimit": {"maxPerSecond": 500, "maxPerDay": 5000},
+            "warmup": {"state": "warming", "marketingDailyCap": 50}}
+        s.send_budgets[t] = {"maxPerDay": 5000}
         s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
+        s.domain_warmups[(t, "news.example.test")] = {"state": "warming", "marketingDailyCap": 50}
         s.hash_keys[t] = {"key_v1": KEY}
         s.hash_key_current[t] = "key_v1"
         s.users[(t, "usr_sender")] = {"human": True}
@@ -586,3 +590,37 @@ def test_send_record_uses_the_explicit_current_key_not_dict_order():
     tx = base("transactional")
     tx["idempotencyKey"] = "01JF0000000000000000000003"
     refused("unavailable", s, confirm(s, tx))  # no current key: fail closed
+
+
+class LiveProvider(SandboxProvider):
+    """A stand-in for a live adapter: it would accept any message it is given."""
+
+    environment = "live"
+
+    def send(self, message):
+        self.outbox.append(dict(message))
+        return "live_%d" % len(self.outbox)
+
+
+def test_live_is_refused_before_anything_is_claimed_or_counted():
+    s, provider = make_store(), LiveProvider()
+    s.capabilities[(T, "con_main")].update(environment="live", siteClass="production")
+    send = base()
+    del send["sandbox"], send["testAllowlistRef"]  # a live send names neither
+    refused("EML-016", s, confirm(s, send), provider=provider)
+    assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
+    assert s.unsubscribe_tokens == []
+
+
+@pytest.mark.parametrize("environment", [
+    "Sandbox", "SANDBOX", " sandbox", "sandbox ", "sandbox\n", "sandbox\u200b",
+    "\u0455andbox", "sandb\u043ex", "\uff53andbox", "",  # Cyrillic dze and o, full-width s
+])
+def test_only_the_exact_word_sandbox_passes(environment):
+    s, provider = make_store(), LiveProvider()
+    provider.environment = environment  # provider and connection agree, so only the exact-word check is left
+    s.capabilities[(T, "con_main")]["environment"] = environment
+    send = base()
+    del send["sandbox"], send["testAllowlistRef"]
+    refused("EML-016", s, confirm(s, send), provider=provider)
+    assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}

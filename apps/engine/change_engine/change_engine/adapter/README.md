@@ -59,10 +59,18 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
   same value, so no clock, time zone, change of country or restore moves it, and a field deleted and made again by hand
   (a new `creation`) is not ours. The engine keeps `creation` on every later save of the field (Customize Form saves it
   in place); a customization sync from an app's files copies `creation` from the file, and then the field is refused
-  (fails closed). An older `dep_cf_` row with no stored value (written before fix round 2) proves nothing, before or after a
+  (fails closed), except that a sync file exported from our own field carries our exact `creation`, so a field
+  remade by hand from that file passes as ours (that needs bench rights, the same bar as editing the audit row, or a
+  person with write rights to customizations inside the engine, such as a System Manager, who imports that file). An
+  older `dep_cf_` row with no stored value (written before fix round 2) proves nothing, before or after a
   change of country: the owner sees `protected_subject` on that field for good, and applying again does not repair it
-  (the restore asks the same rule); nothing is live, so no customer site holds such a row. A Custom Field with no
-  readable creation is not ours either. An `entity.add` on an existing type creates its fields through the same writer,
+  (the restore asks the same rule); the way on is the same as below: restore the backup, or have a person with engine
+  rights delete that field by hand (its data goes with it), then apply again. Nothing is live, so no customer site holds
+  such a row. A Custom Field with no
+  readable creation is not ours either. A crash, or a `creation` that cannot be read, after the engine created the
+  field but before the row was marked `APPLIED` leaves a field with no `APPLIED` row: a retry and `field.quarantine`
+  both meet `protected_subject` for good; only deleting the field by hand on the engine (or a backup restore) clears
+  it, and the runbook `adapter-recovery-required.md` does not cover that case yet. An `entity.add` on an existing type creates its fields through the same writer,
   so its entity-field journal is no proof of its own. A `field.add` or `relation.add` whose field the engine already
   holds is a restore, so it needs the same. A field placed by hand or shipped with the engine is never changed. Known
   gap, as before this PR: the undo that removes a property setter matches the type, the field and the property only, so
@@ -77,9 +85,45 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
   the plan walks the stored inverse after the forward, so neither compensation nor rollback writes a default that is no
   longer a choice. A `field.add` or `entity.add` whose field the engine still holds only puts that field back; it writes
   no default, so its default is not judged. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0).
+  The field the engine holds (for `entity.add`, under its `custom_` name or natively under the bare id) is checked by
+  the engine's own rule at plan and readiness (slice 3; the engine checks every field of the type on each save): an
+  older yes/no default "True" or "yes", which the engine reads as 0, goes back; a choice default outside the choices is
+  still refused.
 - **No undo the engine would refuse.** `field.quarantine` of a field, and `entity.quarantine` of a mapped entity with a
   field, whose type has no engine type (an older site took `/type` = `attachment` and wrote nothing) are refused at plan,
   judged on the record's element.
+
+**`stock_on_hand` on an older site** (slice 3). The old code deployed a report with no entity on Sales Order (every
+site built from the trading template holds `stock_on_hand` that way). A `report.upsert` that gives it an entity
+replaces it in place only when the engine row still matches what the old code wrote for the record's definition on
+these points: enabled, on Sales Order, module Change Engine, not standard, a Report Builder report, read by the managed
+roles of its `visibleToRoles` (none taken away, none added), with the columns, filters (none), sort and total row the old
+code wrote (fix round 1). Letter head, prepared report, time limit and the script fields are not compared. It is
+compared at plan, and again at the write under the report engine's locks, in the session that writes it, before any
+intent or write. A report gone, disabled or on another type is refused (`unsupported_value_type`); one a person changed
+is refused (`protected_subject`) and stays as the person left it. The pointer, `subject.id` and `definition.id` of
+every report, workflow and role step must name one id (`definition_conflict`) at plan, readiness and execute, so the
+report read, the one written and the one an undo puts back are the same. If a later step of the same apply fails,
+compensation puts the report back from what the run kept, whatever the stored inverse holds: the record gets the
+definition it held, the engine gets the report back on Sales Order as it was (the compare proved it is what that
+definition rebuilds). Before it writes, compensation compares the engine row with what the fix wrote, readers included,
+before its first write and again under the report engine's locks (fix round 2): a report a person changed since the fix
+holds the run (`recovery_required`) and stays as the person left it. Known gaps: the report engine's lock is advisory, so
+a person saving that report on the engine between the report engine's read and its write is not excluded (closing it
+needs a change in `guarded_apply/report_engine.py`), on the fix and on its undo alike: what remains is that short moment
+between the compare and the write. A `report.upsert` of a report that already has an entity is not compared with the
+engine row, on the change and on its undo, so a hand change to that report is overwritten.
+The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
+never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
+
+**The way on for the owner** (fix round 1; these go into the owner sentences of the next slice, in English and Arabic):
+- The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that
+  undoes them; the report keeps its entity.
+- A half-done fix (the report already moved on the engine while the record still holds the old definition): the plan
+  refuses the fix again. Moving the report back by hand is not enough (its columns name its type and its readers
+  changed): restore the engine backup taken before that apply, then apply again.
+- A report a person changed (`protected_subject`): undo the hand change on the engine, or leave the report as it is and
+  take the fix out of the change.
 
 **Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; the next slice): `min`, `max`, `computed`,
 `visibleToRoles` and the Arabic label in a `field.add` or `entity.add` definition; `onDelete` in a `relation.add`;

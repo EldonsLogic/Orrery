@@ -104,6 +104,22 @@ class ServiceFilterTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.select(path + '\n')[suite], 'true')
 
+    def test_what_the_demo_examples_are_made_from_selects_studio(self):
+        """WEB-062: the studio suite compares web/app/src/samples with what this code produces."""
+        for path in ('web/app/src/samples/documents.json', 'apps/engine/change_engine/change_engine/print_formats/x.py',
+                     'services/control-plane/identity.py'):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path + '\n')['studio'], 'true')
+
+    def test_a_change_to_only_an_example_starts_the_workflow(self):
+        """"!web/**" leaves web out, so the examples are named after it in both triggers."""
+        workflow = (ROOT / '.github/workflows/tests.yml').read_text()
+        triggers = workflow.split('\njobs:')[0].split('paths:')[1:]
+        self.assertEqual(len(triggers), 2)
+        for trigger in triggers:
+            self.assertIn('- "!web/**"', trigger)
+            self.assertGreater(trigger.find('- "web/app/src/samples/**"'), trigger.find('- "!web/**"'))
+
     def test_brand_inputs_select_contrast_suite(self):
         """Both theme implementation and token edits affect contrast results."""
         for path in ('docs/brand/tools/derive_tenant_theme.py',

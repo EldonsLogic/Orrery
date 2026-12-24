@@ -203,7 +203,8 @@ def _owner_words(quote: str, text: str) -> Iterator[str]:
 # the answer may follow: then the owner is shown more.
 _SHORT_FORMS = set("approx assoc bldg constr contr corp dept dist equip estb excl govt incl intl mgmt misc natl prof sept".split())
 _TAKES_BACK = NO | {"not", "but", "لكن", "ولكن"}
-_STOP = re.compile(r"(?<![\w.])([^\W\d_]{4,})\.(?=\s+([^\W\d_]+))")
+_LETTER = r"(?:[^\W\d_][\u064B-\u0652]*)"  # with its Arabic vowel marks. A word never starts after a mark: that keeps `_STOP` fast
+_STOP = re.compile(rf"(?<![\w.\u064B-\u0652])({_LETTER}{{4,}})\.(?=\s+({_LETTER}+))")
 _PAUSE = re.compile(r"[,;:.!?،؛؟](?=\s)|\n")  # a very long sentence is never cut between two of these around the quote
 
 
@@ -391,8 +392,9 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
             q, values, quote = _checked(iv.catalog, item, source, text)
             if hits and not read_by_code(q, values, quote):
                 raise ValueRejected("the message is flagged, and code cannot read this answer in it")
-            # a registration number is read by code and stands alone: the rest of that message may hold other numbers
-            around = () if q.id in REGISTRATION else _around(item["quote"], quote, source)
+            around = _around(item["quote"], quote, source)
+            if q.id in REGISTRATION:  # `source` is the owner's own text here, and may hold other numbers
+                around = tuple(_HIDDEN.sub("…", hide_registration(getattr(port, "mask", str)(x), q.id)) for x in around)
         except (ValueRejected, OverflowError) as e:
             out.dropped += 1
             s.flag("ungrounded", None, f"fact dropped: {e}")

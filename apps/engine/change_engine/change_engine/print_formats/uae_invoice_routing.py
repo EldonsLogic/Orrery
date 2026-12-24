@@ -9,15 +9,17 @@ is computed here (ADR-0031):
   invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
-* the TRN pattern and the standard VAT rate come from the AE country pack. The pack carries no
-  rate (packs hold no dated values, Q-657; ADR-0142 point 3 is open), so an invoice with a
-  standard-rated line is refused;
+* the TRN pattern comes from the AE country pack. The standard VAT rate comes from the one UAE VAT
+  file the pack's ``tax.taxCodesRef`` names (Q-945, ADR-0142 point 3; ``uae_vat_rates``), for the
+  invoice's date of supply; the pack holds no rate (Q-657). Until that file is reviewed, an invoice
+  with a standard-rated line is refused;
 * outside dev and test the pack's status must be one the pack loader accepts in production, and its
   ``templateRef`` must name this layout: that reference is the release switch of ADR-0125 item 6.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 import functools
 import html
@@ -47,6 +49,7 @@ from .uae_tax_invoice import (
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
+from .uae_vat_rates import standard_rate
 
 _ZERO = Decimal(0)
 TEMPLATE_REF = f"apps/engine/change_engine/change_engine/print_formats/uae_tax_invoice.py#{KIND}"
@@ -107,14 +110,6 @@ def _ae_pack() -> dict[str, Any]:
         return _load_ae_pack()
     except (OSError, ValueError, KeyError, TypeError, re.error) as exc:
         raise UaeInvoiceNotPrintable(["uae_country_pack_unavailable"]) from exc
-
-
-def _standard_rate(pack: Mapping[str, Any]) -> Decimal | None:
-    """The pack's standard VAT rate as a fraction, written as text ("0.05"); None when absent."""
-    raw = pack["tax"].get("standardVatRate")
-    if not isinstance(raw, str) or re.fullmatch(r"0\.[0-9]{1,4}", raw) is None:
-        return None
-    return Decimal(raw) or None
 
 
 def _released(pack: Mapping[str, Any]) -> bool:
@@ -293,13 +288,17 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_rounded_total_unsupported")
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
-    rate = _standard_rate(pack)
     rates = {Decimal(line["vat_rate"]) for line in payload["lines"] if line.get("vat_rate")}
     taxed = {r for r in rates if r != _ZERO}
-    if taxed and rate is None:
-        codes.append("uae_standard_rate_unavailable")
-    elif taxed - {rate}:
-        codes.append("uae_vat_rate_not_standard")
+    if taxed and payload["supply_date"] is not None:
+        # The rate of the date of supply, so an invoice still prints after a later change. Compared
+        # with the posted rate, never put in its place. No date: refused above, no rate is chosen.
+        rate, missing = standard_rate(pack["tax"].get("taxCodesRef"),
+                                      date.fromisoformat(payload["supply_date"]))
+        if rate is None:
+            codes.append(missing)
+        elif taxed - {rate}:
+            codes.append("uae_vat_rate_not_standard")
     return codes
 
 

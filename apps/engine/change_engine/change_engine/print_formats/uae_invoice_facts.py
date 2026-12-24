@@ -13,7 +13,8 @@ answers code suggested. This module:
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
-  catalogue's words.
+  catalogue's words. Once the UAE VAT file is reviewed, a taxed line whose rate is not the file's
+  standard rate on the date of supply is refused too (``rate_refusals``, ADR-0142 point 3).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -22,10 +23,17 @@ document. Nothing here computes an amount (ADR-0031). The page reads the stored 
 from __future__ import annotations
 
 from datetime import date
+import re
 from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
-from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
+from .bilingual_tax_invoice import (
+    _country_to_iso,
+    _extract_doc_tax_rate,
+    _get_attr_or_key,
+    _line_vat_rate_and_source,
+)
+from .uae_vat_rates import standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
 BUYER_REGISTERED_FIELD = "custom_uae_buyer_vat_registered"
@@ -362,12 +370,41 @@ def missing_special_cases(doc: Any) -> list[str]:
     return [field for field in FLAG_FIELDS.values() if not _answer(doc, field)]
 
 
+def rate_refusals(doc: Any) -> list[str]:
+    """``["uae_vat_rate_not_standard"]`` when the reviewed UAE VAT file gives a standard rate for the
+    date of supply and a taxed line carries another, or a line's rate cannot be read; otherwise
+    empty. Each line's rate is read as the print reads it (the line's own, else the first tax row
+    with a rate); nothing is computed or corrected (ADR-0031). Without a usable rate (the file
+    missing, draft or not in force on that date, the AE pack unreadable, no valid date of supply)
+    posting is not refused here: the print refuses such an invoice, as it did before this check."""
+    from .uae_invoice_routing import _load_ae_pack  # the router imports this module
+
+    supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
+    if supplied is None:
+        return []
+    try:
+        ref = _load_ae_pack()["tax"].get("taxCodesRef")
+    except (OSError, ValueError, KeyError, TypeError, re.error):
+        return []
+    standard, _ = standard_rate(ref, supplied)
+    if standard is None:
+        return []
+    try:  # with a usable rate, a line rate that cannot be read is refused, never skipped
+        default = _extract_doc_tax_rate(doc)
+        rates = {_line_vat_rate_and_source(item, default)[0]
+                 for item in _get_attr_or_key(doc, "items") or []}
+    except (ValueError, TypeError, ArithmeticError):
+        return ["uae_vat_rate_not_standard"]
+    return ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
+
+
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
     """``before_submit`` hook: refuse posting with every reason. Nothing is filled here."""
     fm = frappe_module or _frappe()
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
+    codes += rate_refusals(doc)
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -385,4 +422,4 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
-           "print_blockers", "registered_default"]
+           "print_blockers", "rate_refusals", "registered_default"]

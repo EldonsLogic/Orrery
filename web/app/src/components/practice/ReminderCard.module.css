@@ -1,0 +1,5 @@
+/* The line of a look ahead on the reminders card (WEB-062). The reading place moves to it when the list changes; there is
+   nothing to press, so it shows no ring, like the title of an answer (Ask.module.css). */
+.ahead:focus {
+  outline: none;
+}

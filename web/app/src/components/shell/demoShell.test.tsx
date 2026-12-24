@@ -127,7 +127,7 @@ describe('menu', () => {
 describe('the line that says whose data this is', () => {
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.console]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);
@@ -173,7 +173,7 @@ describe('staff console', () => {
     path.now = '/console/';
     await mount(layout);
     expect(host.textContent).toContain(messages.en.demo.notice);
-    expect(host.textContent!.split(messages.en.shell.group.notice.console)).toHaveLength(2); // once
+    expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
   });
   it('asks nothing without the switch', async () => {

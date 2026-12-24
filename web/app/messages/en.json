@@ -2103,6 +2103,7 @@
     "person": "You described your business in your own words: <q>“{words}”</q>. We have no list for it, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
     "personNoWords": "None of our kinds of business is yours, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
     "unknown": "You have not told us what kind of business you run, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "notPriced": "What is missing has no price: the planned price is for this plan only.",
     "unavailable": "The list of what the plan does not cover could not be loaded. Reload this page before you decide."
   },
   "planOrigins": {
@@ -2170,6 +2171,7 @@
       "title": "Try your plan",
       "intro": "See who must approve an order or a discount. The answer comes from the approved plan.",
       "first": "You can try your plan here once you have approved it.",
+      "example": "This page is only an example: no order is created and nobody is asked.",
       "kind": {
         "label": "What to try",
         "sales_order": "A sales order",
@@ -2208,11 +2210,12 @@
       "assumed": "{count, plural, one {You did not talk about this in the chat, so the plan uses a usual setting:} other {You did not talk about these in the chat, so the plan uses usual settings:}}",
       "change": "{count, plural, one {To change it, say so in the chat.} other {To change them, say so in the chat.}} A changed plan needs a new approval.",
       "held": "You said something different about this, and your plan does not hold it. A person has to add it:",
-      "heldLine": "{line}: you said “{quote}”",
+      "heldLine": "{line}: you said “{quote}”.",
+      "heldUses": "The plan uses {value}.",
       "notBuilt": "What you type here is only an example: no order is created and nobody is asked. The answer shows what your approved plan says. No system has been built from it.",
       "error": {
-        "amount": "Type a number above zero, for example 80,000.",
-        "percent": "Type a percent from 0 to 100, for example 12.",
+        "amount": "Type a number above zero with at most two decimals, for example 80,000 or 80,000.50.",
+        "percent": "Type a percent from 0 to 100 with at most two decimals, for example 12 or 7.5.",
         "not_approved": "This plan is not approved. Reload the page and approve it first.",
         "generic": "That did not work. Wait a few seconds, then try again."
       }
@@ -2222,7 +2225,7 @@
       "trade_name": "Trading name"
     },
     "cost": {
-      "planned": "AED 2,000 a month, planned",
+      "planned": "AED 2,000 a month, planned, before VAT. This is not a final offer.",
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",

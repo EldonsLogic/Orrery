@@ -31,11 +31,12 @@ export function TryPlanPage({ services }: { services: LiveServices }) {
     <div className={styles.route}>
       <h1 className={styles.title}>{t('try.title')}</h1>
       {notice}
+      <p className={styles.muted}>{t('try.example')}</p>
     </div>
   );
   if (state.status === 'review') {
     return state.view.state?.value === 'approved'
-      ? <div className={styles.route}><TryPlan services={services} origins={state.origins} page /></div>
+      ? <div className={styles.route}><TryPlan services={services} page /></div>
       : titled(<Alert tone="info">{t('try.first')} <Link href="/approval/">{td('chat.next.approval')}</Link></Alert>);
   }
   if (state.status === 'loading') return titled(<Alert tone="info">{tb('loading')}</Alert>);

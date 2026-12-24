@@ -2,6 +2,7 @@
   "en": {
     "resume": "Let's set up your business. Answer one question at a time; reply \"I don't know\" to take the usual setting.",
     "retry": "I could not read that answer. Please try again, or reply \"I don't know\".",
+    "number_form": "Please write “{number}” with a dot before the decimals and commas only between thousands, like 1000.50 or 1,000.",
     "needed": "I need this answer for your draft. Please reply with just the answer.",
     "question": "{number}/{total}. {text}",
     "options": "Options: {options}",
@@ -10,6 +11,8 @@
     "done": "Thank you. Your Blueprint draft is ready: open Blueprint in the menu. To read it on the owner approval screen, go to /approval/.",
     "held_why_q_price_lists": "Quotes need a price list, so price lists stay in the draft.",
     "held": "These answers are recorded but are not in the draft yet. A person will go through them with you:",
+    "held_limit": "You said “{said}”. Until a person adds that, the plan uses the whole number below it: {plan}.",
+    "price_before_vat": "The price is before VAT. VAT is not included and has not been worked out.",
     "incomplete": "The questions are finished but the draft is missing required answers. Restart the demo host and try again.",
     "tell": "Tell me about your business in your own words: what you're called, which country you're in, how many branches you have, which orders need your approval, when customers pay. I'll pick out the facts, check them with you, and ask only about what's missing.",
     "understood": "Here is what I understood:",
@@ -53,6 +56,7 @@
   "ar": {
     "resume": "لنجهّز نظام شركتك. أجب عن سؤال واحد في كل مرة، أو اكتب «لا أعرف» لاعتماد الإعداد المعتاد.",
     "retry": "لم أفهم الإجابة. حاول مرة أخرى أو اكتب «لا أعرف».",
+    "number_form": "من فضلك اكتب «{number}» بنقطة قبل الكسور وبفواصل بين الآلاف فقط، مثل 1000.50 أو 1,000.",
     "needed": "أحتاج إلى هذه الإجابة لإعداد مسودتك. من فضلك اكتب الإجابة وحدها.",
     "question": "{number}/{total}. {text}",
     "options": "الخيارات: {options}",
@@ -61,6 +65,8 @@
     "done": "شكرًا لك. مسودة المخطط جاهزة: افتح «المخطط» من القائمة. ولقراءتها في شاشة اعتماد المالك، افتح ‎/approval/‎.",
     "held_why_q_price_lists": "عروض الأسعار تحتاج إلى قائمة أسعار، لذلك تبقى قوائم الأسعار في المسودة.",
     "held": "سجّلنا هذه الإجابات لكنها ليست في المسودة بعد، وسيراجعها معك أحد أعضاء الفريق:",
+    "held_limit": "قلت «{said}». إلى أن يضيف شخص هذا الرقم، تستخدم الخطة العدد الصحيح الذي يسبقه: {plan}.",
+    "price_before_vat": "السعر قبل الضريبة. ضريبة القيمة المضافة غير مشمولة فيه ولم تُحسب.",
     "incomplete": "انتهت الأسئلة لكن تنقص المسودة إجابات مطلوبة. أعد تشغيل خادم العرض وحاول مرة أخرى.",
     "tell": "حدّثني عن شركتك بكلماتك: ما اسمها، وفي أي بلد تعمل، وكم فرعًا لديك، وأي الطلبات تحتاج إلى موافقتك، ومتى يدفع العملاء. سأستخرج المعلومات وأراجعها معك، ثم أسأل عمّا ينقص فقط.",
     "understood": "هذا ما فهمته:",

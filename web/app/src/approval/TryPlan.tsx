@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { Button, Card, Select, TextField } from '../ui';
+import { Alert, Button, Card, Select, TextField } from '../ui';
 import { joinList, pick } from '../blueprint/format';
-import type { Origins } from '../blueprint/origins';
 import type { LiveServices } from '../lib/live';
 import { TRY_KINDS, tryOrder, type TryAnswer, type TryError, type TryKind, type TryRole } from './tryOrder';
 import styles from '../components/approval/Approval.module.css';
@@ -18,7 +17,7 @@ const LINES = {
 
 /** The owner types an order amount or a discount and sees who must approve it (WEB-062). Shown only on an approved plan:
  * as a part of the approval page, or with `page` as a page of its own, which then has the only heading and links to the plan. */
-export function TryPlan({ services, origins = null, page = false }: { services: LiveServices; origins?: Origins | null; page?: boolean }) {
+export function TryPlan({ services, page = false }: { services: LiveServices; page?: boolean }) {
   const t = useTranslations('ownerApproval.try');
   const tu = useTranslations('ownerApproval.ui');
   const to = useTranslations('planOrigins');
@@ -37,17 +36,18 @@ export function TryPlan({ services, origins = null, page = false }: { services: 
     setResult(await tryOrder(services, kind, typed));
     setBusy(false);
   };
+  const wrong = result === 'amount' || result === 'percent' ? result : null; // the typed number has to change
   // The button is off while the host answers and loses the focus: give it back, or go to the number that has to change.
   const field = useRef<HTMLInputElement>(null);
   const send = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const lost = !document.activeElement || document.activeElement === document.body;
-    if (result !== null && !busy && lost) (typeof result === 'string' ? field : send).current?.focus();
-  }, [result, busy]);
+    if (result !== null && !busy && lost) (wrong ? field : send).current?.focus();
+  }, [result, busy, wrong]);
   const shown = result !== null && typeof result === 'object' ? result : null;
   // The lines of the plan behind this answer that did not come from the visitor's words, or not yet as they said them.
   const behind = (status: 'assumed' | 'held') => shown && shown.rules.length > 0
-    ? LINES[shown.kind].filter((id) => id !== 'q_sales_approver' || shown.steps.length > 0).flatMap((id) => origins?.rows.filter((r) => r.id === id && r.status === status) ?? []) : [];
+    ? LINES[shown.kind].filter((id) => id !== 'q_sales_approver' || shown.steps.length > 0).flatMap((id) => shown.origins.rows.filter((r) => r.id === id && r.status === status)) : [];
   const usual = behind('assumed');
   const held = behind('held');
   const Title = page ? 'h1' : 'h2';
@@ -73,8 +73,9 @@ export function TryPlan({ services, origins = null, page = false }: { services: 
           ref={field}
           label={t(`field.${kind}`)}
           hint={t(`hint.${kind}`)}
-          error={typeof result === 'string' ? t(`error.${result}`) : undefined}
+          error={wrong ? t(`error.${wrong}`) : undefined}
           numeric
+          readOnly={busy}
           autoComplete="off"
           maxLength={24}
           value={typed}
@@ -85,6 +86,7 @@ export function TryPlan({ services, origins = null, page = false }: { services: 
         />
         <Button ref={send} type="submit" loading={busy}>{t('submit')}</Button>
       </form>
+      {typeof result === 'string' && !wrong ? <Alert tone="danger">{t(`error.${result}`)}</Alert> : null}
       <div role="status" className={styles.fields}>
         {shown && shown.rules.length === 0 ? <p>{t(`none.${shown.kind}`)}</p> : null}
         {shown && shown.rules.length > 0 ? (
@@ -110,14 +112,14 @@ export function TryPlan({ services, origins = null, page = false }: { services: 
                 <ul className={styles.list}>
                   {usual.map((r) => <li key={r.id}>{lineName(r.id)}: <bdi>{pick(r.value ?? { en: '', ar: '' }, locale, '')}</bdi></li>)}
                 </ul>
-                {origins?.canCorrect ? <p className={styles.muted}>{t('change', { count: usual.length })}</p> : null}
+                {shown.origins.canCorrect ? <p className={styles.muted}>{t('change', { count: usual.length })}</p> : null}
               </>
             ) : null}
             {held.length > 0 ? (
               <>
                 <p>{t('held')}</p>
                 <ul className={styles.list}>
-                  {held.map((r) => <li key={r.id}>{r.quote ? t('heldLine', { line: lineName(r.id), quote: isolate(r.quote) }) : lineName(r.id)}</li>)}
+                  {held.map((r) => <li key={r.id}>{r.quote ? t('heldLine', { line: lineName(r.id), quote: isolate(r.quote) }) : `${lineName(r.id)}.`}{r.value ? ` ${t('heldUses', { value: isolate(pick(r.value, locale, '')) })}` : null}</li>)}
                 </ul>
               </>
             ) : null}

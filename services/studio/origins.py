@@ -103,6 +103,11 @@ def _text(q, value, bp: dict):
     return {lang: (f"{currency}\u00a0" if currency else "") + _show(q, {q.id: value}, lang) + unit for lang in ("en", "ar")}
 
 
+def in_plan(q, bp: dict):
+    """What the plan holds on this question, as the screen shows it in both languages."""
+    return _text(q, READ[q.id](bp), bp)
+
+
 def _same(q, answer: dict, value) -> bool:
     """The plan holds what the owner answered."""
     if q.id == "q_company_name":

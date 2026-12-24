@@ -53,13 +53,13 @@ def who(got):
 
 @pytest.mark.parametrize("text,value", [
     ("80000", "80000"), (" 80,000 ", "80000"), ("80000.5", "80000.5"), ("٨٠٬٠٠٠", "80000"), ("٧٥٠٠٠٫٠١", "75000.01"),
-    ("999,999,999,999", "999999999999")])
+    ("999,999,999,999", "999999999999"), ("۸۰٬۰۰۰", "80000"), ("۷۵۰۰۰٫۰۱", "75000.01"), ("٨٠،٠٠٠", "80000")])
 def test_an_amount_is_read_as_typed(text, value):
     assert read_amount({"amount": text}) == ("sales_order", Decimal(value), None)  # only an amount: a sales order
     assert read_amount({"kind": "purchase_order", "amount": text}) == ("purchase_order", Decimal(value), None)
 
 
-@pytest.mark.parametrize("text", ["", "0", "0.00", "-5", "+5", "1e9", "8,00", "80,00,000", "1.234", "NaN", "Infinity", "80 000",
+@pytest.mark.parametrize("text", ["", "0", "0.00", "-5", "+5", "1e9", "8,00", "80,00,000", "1.234", "1,000.500", "٨،٥", "NaN", "Infinity", "80 000",
                                   "AED 5", "1" * 13, "1" * 400, "80000" + " " * 20, "٨٠,", "²", "80\n000", None, 80000, True, ["8"], {"a": 1}])
 def test_anything_else_is_not_an_amount(text):
     for kind in ("sales_order", "purchase_order"):
@@ -67,7 +67,7 @@ def test_anything_else_is_not_an_amount(text):
 
 
 @pytest.mark.parametrize("text,value", [("12", "12"), ("12%", "12"), (" 12 % ", "12"), ("7.5", "7.5"), ("0", "0"), ("0.00", "0"), ("100", "100"),
-                                        ("100.00", "100"), ("99.99", "99.99"), ("١٢٫٥٪", "12.5"), ("٠", "0")])
+                                        ("100.00", "100"), ("99.99", "99.99"), ("١٢٫٥٪", "12.5"), ("٠", "0"), ("۱۲٫۵٪", "12.5")])
 def test_a_discount_is_a_percent_from_0_to_100(text, value):
     assert read_amount({"kind": "discount", "percent": text}) == ("discount", Decimal(value), None)
 
@@ -106,6 +106,12 @@ def test_the_usual_rule_passes_to_the_owner_when_nobody_answers():
     got = tried(plan(), "80000.5")
     assert (got["amount"], got["limit"]) == ("80,000.50", "50,000")
     assert [(s["role"]["en"], s["hours"], s["then"]["en"]) for s in got["steps"]] == [("General manager", 48, "Owner")]
+
+
+def test_a_step_without_a_time_limit_passes_to_nobody():
+    bp = plan()
+    del rule(bp, "large_sales_order_approval")["steps"][0]["timeoutHours"]
+    assert [(s["hours"], s["then"]) for s in tried(bp, 80000)["steps"]] == [(None, None)]
 
 
 def test_steps_come_in_the_plans_order_and_the_plan_is_not_changed():
@@ -264,7 +270,17 @@ def test_a_rule_without_conditions_applies_to_every_order():
 def test_the_limit_shown_comes_from_a_rule_on_that_number_alone():
     bp = plan(q_sales_order_threshold=50000)
     rule(bp, "discount_approval")["conditions"].append({"field": "total_amount", "op": "gt", "value": 1000})
-    assert tried(bp, "80,000")["limit"] == "50,000"
+    assert tried(bp, "80,000")["limit"] is None and tried(plan(q_sales_order_threshold=50000), "80,000")["limit"] == "50,000"
+
+
+@pytest.mark.parametrize("condition", [{"field": "total_amount", "op": "gte", "value": 1000}, {"field": "total_amount", "op": "lt", "value": 9000},
+                                       {"field": "discount_percent", "op": "lt", "value": 5}])
+def test_no_limit_is_named_beside_a_second_rule_of_another_shape(condition):
+    """An order of 2,000 waited for an approval beside "your plan asks for approval above 50,000"."""
+    bp = plan(q_sales_order_threshold=50000)
+    bp["approvals"].append({**copy.deepcopy(rule(bp, "large_sales_order_approval")), "id": "second", "conditions": [condition]})
+    got = tried(bp, 2000)
+    assert (len(got["steps"]), got["limit"]) == (1, None)
 
 
 def test_the_smallest_limit_is_shown_and_none_that_is_not_the_whole_truth():
@@ -273,7 +289,7 @@ def test_the_smallest_limit_is_shown_and_none_that_is_not_the_whole_truth():
     bp["approvals"].append({**copy.deepcopy(first), "id": "second", "conditions": [{"field": "total_amount", "op": "gt", "value": 20000}]})
     assert (tried(bp, 30000)["limit"], len(tried(bp, 30000)["steps"])) == ("20,000", 1)
     bp["approvals"][-1]["conditions"].append({"field": "total_amount", "op": "gt", "value": 60000})  # both have to hold
-    assert (tried(bp, 30000)["limit"], tried(bp, 30000)["steps"]) == ("50,000", [])
+    assert (tried(bp, 30000)["limit"], tried(bp, 30000)["steps"]) == (None, [])
     del bp["approvals"][-1]["conditions"]  # every order needs this one
     assert (tried(bp, 1)["limit"], len(tried(bp, 1)["steps"])) == (None, 1)
 

@@ -21,7 +21,13 @@ NO = {"no", "n", "nope", "false", "لا", "كلا", "لأ", "لاء", "مو", "�
 UNKNOWN = ("i dont know", "i do not know", "not sure", "no idea", "dont know", "skip", "later",
            "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري",
            "مش متاكد", "مو عارف", "لا اعلم", "no clue", "لا اذكر", "مش فاكر", "لا فكرة", "no opinion")
-_NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+# A number as typed: its whole run of digits, commas and dots, so that it is never cut short ("1,000SAR" is not 1).
+RUN = r"\d(?:[.,]*\d)*"
+_RUN = re.compile(RUN)
+_NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
+# Commas stand between whole groups of three, a dot before the decimals. "7,5", "1,000,50" and "50.000" can be read in two ways.
+_CLEAR = re.compile(r"(?![1-9]\d{0,2}\.\d{3}$)(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?")
+_DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
 
 
 def detect_language(text: str, fallback: str = "en") -> str:
@@ -106,18 +112,22 @@ def over(text: str) -> bool:
 
 
 def number_copy(text: str) -> str:
-    """`comparison_copy` with the Arabic thousands and decimal marks as "," and "."."""
-    return comparison_copy(text).replace("\u066c", ",").replace("\u066b", ".")
+    """`comparison_copy` with the Arabic thousands and decimal marks as "," and ".", and the Arabic comma inside a number as ","."""
+    return re.sub(r"(?<=\d)\u060c(?=\d)", ",", comparison_copy(text).replace("\u066c", ",").replace("\u066b", "."))
+
+
+def number(run: str) -> Optional[float]:
+    """The number a run of digits and marks stands for, or None when its marks do not say which one: it is never guessed."""
+    return float(run.replace(",", "")) if _CLEAR.fullmatch(run) else None
 
 
 def numbers(text: str) -> list:
-    out = []
-    for m in _NUM.findall(number_copy(text)):
-        try:
-            out.append(float(m.replace(",", "")))
-        except ValueError:
-            pass
-    return out
+    return [n for run in _NUM.findall(number_copy(text)) if (n := number(run)) is not None]
+
+
+def unclear_number(text: str) -> str:
+    """The first number whose comma or dot may be a decimal or a thousands mark, or "". A date (1.5.2026) is not one."""
+    return next((run for run in _RUN.findall(number_copy(text)) if number(run) is None and ("," in run or _DOTS_AS_GROUPS.fullmatch(run))), "")
 
 
 # Everyday names of a country or a kind of business, beside the full label and the code of the question list.
@@ -254,7 +264,8 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
         nums = numbers(text)
         if q.id == "q_discount_threshold":
             n = _PERCENT.sub("", n)
-        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not asks(text) and not _NOT_BARE.search(n):
+        if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text) and not asks(text)
+                and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
 

@@ -40,7 +40,7 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
-from interview.extract import plain_yes_no  # noqa: E402
+from interview.extract import number_copy, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
@@ -51,9 +51,9 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from . import sector  # noqa: E402
-from .origins import origins, vat_open  # noqa: E402
+from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import Talk, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
+from .talk import Talk, _sentence, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
 from .try_plan import read_amount, try_order  # noqa: E402
 
 log = logging.getLogger("studio.apphost")
@@ -150,6 +150,9 @@ class DiscoveryRuntime:
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
+            unclear = unclear_number(ctx.user_text)
+            if unclear:  # it is never guessed, so its question comes back until it is answered
+                session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
             asked, unread, offered = session.current, False, session.id in self._offered
@@ -180,12 +183,12 @@ class DiscoveryRuntime:
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
             elif self.talk:
-                parts += self.talk.reply(session, ctx.user_text, words, lang)
+                parts += self.talk.reply(session, ctx.user_text, words, lang) + self._number_form(session, unclear, words)
                 unread = words["ai_down"] in parts and not self.talk.open(session)
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, ctx.user_text).accepted
                 if unread and asked and session.current == asked:
-                    parts.append(words[again(self.interviewer.catalog.get(asked))])
+                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, unclear, words)]
             if unread and vat and asked not in REGISTRATION and self._has_vat(session) and about_vat(ctx.user_text):
                 q, a = self.interviewer.catalog.get("q_vat_registered"), session.answers["q_vat_registered"]
                 if vat == "confirmed" and a["values"]["vat_registered"]:  # only the owner's yes to a change replaces it
@@ -222,7 +225,7 @@ class DiscoveryRuntime:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
-                    questions = [" ".join([self.interviewer.catalog.get(q).text[lang], words.get(f"held_why_{q}", "")]).strip()
+                    questions = [" ".join([self.interviewer.catalog.get(q).text[lang], self._held_why(session, blueprint, q, words, lang)]).strip()
                                  for q in held if q != sector.SECTOR]  # `sector.fit` said it
                     if questions:
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
@@ -238,6 +241,18 @@ class DiscoveryRuntime:
                 if self.talk and self.talk.can_finish(session):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
+
+    @staticmethod
+    def _number_form(session, unclear, words: dict) -> list:
+        """How to write the number that can be read in two ways; nothing when it is part of a name the owner gave."""
+        named = unclear and any(isinstance(v, str) and unclear in number_copy(v) for a in session.answers.values() for v in a["values"].values())
+        return [words["number_form"].format(number=unclear)] if unclear and not named else []
+
+    def _held_why(self, session, blueprint: dict, qid: str, words: dict, lang: str) -> str:
+        """Why an answer waits for a person. For a limit: the owner's words, and the stricter one the plan uses until then."""
+        if qid in (*MONEY, *PERCENT):
+            return words["held_limit"].format(said=_sentence(session.answers[qid]), plan=in_plan(self.interviewer.catalog.get(qid), blueprint)[lang])
+        return words.get(f"held_why_{qid}", "")
 
     @staticmethod
     def _has_vat(session) -> bool:
@@ -334,7 +349,8 @@ class DiscoveryRuntime:
 
     def try_plan(self, p: Principal, body: dict) -> tuple:
         """(status, payload). Who must approve an order or a discount, only on the plan the owner approved: a
-        changed answer makes another plan, which has to be approved first. Nothing is stored or built."""
+        changed answer makes another plan, which has to be approved first. The sources of the plan's lines come from the same
+        plan as the answer. Nothing is stored or built."""
         draft = self.draft(p)
         world = None
         if draft["status"] == "draft":
@@ -346,7 +362,7 @@ class DiscoveryRuntime:
         asked = read_amount(body)
         if asked.refused:
             return 400, {"error": {"code": asked.refused}}
-        return 200, {"ok": True, **try_order(draft["blueprint"], asked)}
+        return 200, {"ok": True, **try_order(draft["blueprint"], asked), **{k: draft[k] for k in ("origins", "canCorrect")}}
 
     def review(self, p: Principal) -> dict:
         draft = self.draft(p)

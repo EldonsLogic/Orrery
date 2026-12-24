@@ -12,11 +12,11 @@ from typing import NamedTuple
 ASKS = {"sales_order": ("sales_order", "total_amount", "amount"), "discount": ("sales_order", "discount_percent", "percent"),
         "purchase_order": ("purchase_order", "total_amount", "amount")}
 MAX_LENGTH = 24
-# 80000, 80,000 or 80000.50, in Western or Arabic digits and separators; at most 12 digits before the point
+# 80000, 80,000 or 80000.50, in Western, Arabic or Persian digits and separators; at most 12 digits before the point
 _AMOUNT = re.compile(r"(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})(?:\.[0-9]{1,2})?")
 _TYPED = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,6})?")  # the amount of the contract's typed money (ADR-0084), not below zero
 _PERCENT = re.compile(r"((?:100(?:\.0{1,2})?)|(?:[0-9]{1,2}(?:\.[0-9]{1,2})?)) ?%?")  # 0 to 100, with or without the sign
-_WESTERN = str.maketrans("٠١٢٣٤٥٦٧٨٩٬٫٪", "0123456789,.%")
+_WESTERN = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٬،٫٪", "0123456789" * 2 + ",,.%")
 _FIELDS = ("total_amount", "discount_percent")
 _HOLDS = {"gt": lambda a, b: a > b, "gte": lambda a, b: a >= b, "lt": lambda a, b: a < b, "lte": lambda a, b: a <= b,
           "eq": lambda a, b: a == b, "neq": lambda a, b: a != b}
@@ -95,7 +95,8 @@ def _conditions(rule: dict, currency) -> list:
 
 
 def try_order(bp: dict, asked: Asked) -> dict:
-    """The approval steps the plan asks for, in order, its limit, and the rules that decide. A sales order has no discount.
+    """The approval steps the plan asks for, in order, its limit, and the rules that decide. A limit is given only when every
+    rule is "above one number": then the smallest is the whole truth. A sales order has no discount.
     For a discount the amount is not known: rules on the amount alone are left out, and one that needs both is an error.
     No rules at all means that the plan has none on this."""
     entity, field, key = ASKS[asked.kind]
@@ -103,7 +104,7 @@ def try_order(bp: dict, asked: Asked) -> dict:
     known = {field: asked.value}
     if asked.kind == "sales_order":
         known["discount_percent"] = Decimal(0)
-    steps, limits, about, applied, always = [], [], [], [], False
+    steps, limits, about, applied, one_number = [], [], [], [], True
     for rule in bp["approvals"]:
         if (rule["appliesTo"]["entity"], rule["appliesTo"]["action"]) != (entity, "submit"):
             continue
@@ -111,9 +112,8 @@ def try_order(bp: dict, asked: Asked) -> dict:
         fields = {f for f, _, _ in conditions}
         if field in fields or not fields:
             about.append(_names(rule))
-            always = always or not fields  # then no number starts the approval
-            if [(f, op) for f, op, _ in conditions] == [(field, "gt")]:  # only then is one number the limit
-                limits.append(conditions[0][2])
+            limits += [limit for f, _, limit in conditions if f == field]
+            one_number = one_number and [(f, op) for f, op, _ in conditions] == [(field, "gt")]
         elif not fields <= set(known):
             continue
         if not all(_HOLDS[op](known[f], limit) for f, op, limit in conditions if f in known):
@@ -121,7 +121,8 @@ def try_order(bp: dict, asked: Asked) -> dict:
         if not fields <= set(known):
             raise ValueError("a rule that needs more than was asked")
         applied.append(_names(rule))
+        one_number = one_number and field in fields
         steps += [_step(bp, s) for s in sorted(rule["steps"], key=lambda s: s["order"])]
     percent = key == "percent"
     return {"kind": asked.kind, "amount": show(asked.value, percent), "currency": currency,
-            "steps": steps, "limit": show(min(limits), percent) if limits and not always else None, "rules": applied or about}
+            "steps": steps, "limit": show(min(limits), percent) if limits and one_number else None, "rules": applied or about}

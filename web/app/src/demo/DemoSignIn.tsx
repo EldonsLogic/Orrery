@@ -7,6 +7,7 @@ import auth from '../components/auth/Auth.module.css';
 import { onlineDemo } from '../lib/live';
 import { Alert, Button, Stack, TextField } from '../ui';
 import { demoSession, demoSignIn, type SignInError } from './api';
+import { DemoNotice } from './DemoNotice';
 
 /** The judges' sign-in page (ADR-0141). Renders nothing in every other build. */
 export function DemoSignIn({ brand }: { brand: ReactNode }) {
@@ -23,6 +24,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       if (s?.signedIn) window.location.replace('/chat/');
       else {
         if (!s) setError('generic');
+        else if (s.ended) setError('ended');
         setReady(true);
       }
     });
@@ -34,6 +36,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     e.preventDefault();
     const passcode = String(new FormData(e.currentTarget).get('passcode') ?? '');
     setBusy(true);
+    setError(null);
     const failed = await demoSignIn(passcode);
     if (!failed) return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
     setError(failed);
@@ -45,9 +48,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       <p className={auth.intro}>{t('signIn.intro')}</p>
       <form className={auth.form} method="post" action="/demo/" onSubmit={(e) => void submit(e)}>
         <Stack gap={2}>
-          <p className={auth.intro}>
-            {t('notice')} {t('signIn.agree')}
-          </p>
+          <DemoNotice agree />
           <p className={auth.intro}>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           {error ? (
             <Alert tone="danger" title={t('signIn.errorTitle')}>

@@ -57,7 +57,7 @@ const FORMULA_START = /^(?:[\t\r]|[\s\p{Cf}]*[=+\-@])/u;
 const UNSEEN = /^[\p{Zs}\p{Cf}]+/u;
 
 function guard(value: string): string {
-  const inner = value.replace(/([;\t][ "']*)(?=[=+\-@])/g, "$1'");
+  const inner = value.replace(/([;\t\r\n][ "']*)(?=[=+\-@])/g, "$1'");
   const body = value.replace(/^'+/, '');
   return FORMULA_START.test(body) && !NUMBER.test(body.replace(UNSEEN, '')) ? `'${inner}` : inner;
 }
@@ -65,8 +65,8 @@ function guard(value: string): string {
 /**
  * One cell for a CSV a person will open in a spreadsheet. A value that starts with = + - @, also behind spaces or signs that
  * nobody sees, or with a tab or CR, would run as a formula, so the cell gets a leading apostrophe (plain numbers are left
- * alone). A spreadsheet that splits at a semicolon or a tab starts a new cell there, so a formula sign after one gets it too,
- * also behind spaces or quotes. A value that already has an apostrophe in such a place gets one more, so that `csvValue` can
+ * alone). A spreadsheet that splits at a semicolon or a tab starts a new cell there, and a new row at a line break inside the
+ * value, so a formula sign after any of these gets it too, also behind spaces or quotes. A value that already has an apostrophe in such a place gets one more, so that `csvValue` can
  * give back exactly what was here. Quotes when needed.
  */
 export function csvCell(value: string): string {
@@ -76,7 +76,7 @@ export function csvCell(value: string): string {
 
 /** A cell of a file on its way in: the apostrophes `csvCell` adds come off. Text that `csvCell` would not have written stays. */
 export function csvValue(cell: string): string {
-  const inner = (s: string) => s.replace(/([;\t][ "']*)'(?=[=+\-@])/g, '$1');
+  const inner = (s: string) => s.replace(/([;\t\r\n][ "']*)'(?=[=+\-@])/g, '$1');
   return [inner(cell.replace(/^'/, '')), inner(cell)].find((value) => guard(value) === cell) ?? cell;
 }
 

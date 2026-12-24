@@ -2,7 +2,7 @@ name: CI
 
 # Cost control (the repo may be private on a free plan; Actions minutes are billed per job):
 # this file holds only the four cheap required checks. Pushes to main are audited by main-guard.yml,
-# tests live in tests.yml and web.yml (skipped for docs-only changes), and audit.yml runs weekly.
+# tests live in tests.yml (a docs-only change selects no suite) and web.yml, and audit.yml runs weekly.
 on:
   pull_request:
 
@@ -70,6 +70,9 @@ jobs:
         run: python3 scripts/check_licences.py
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)
         run: python3 scripts/check_export_allowlist.py
+      - name: Every dependency file is watched and audited (INF-006)
+        # Here and not only in Tests: a pull request that only adds a lockfile does not select the scripts suite.
+        run: python3 -m unittest scripts.tests.test_dependency_updates
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
@@ -89,7 +92,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           BASE_SHA=$(git merge-base "$BASE_SHA" "$HEAD_SHA")  # diff against the branch point, not the moved main
-          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          changed=$(git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
           outside=$(echo "$changed" | grep -v -E '^(docs/|\.github/)' || true)
           if [ -z "$outside" ]; then
             echo "Only docs/ and .github/ changed; log not required."

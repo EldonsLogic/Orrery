@@ -5,6 +5,7 @@
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { demoPageOf } from '../../lib/demoPages';
+import { PHONE_QUERY, useMedia } from '../../lib/useMedia';
 import { dayText, figureText } from '../../reports/format';
 import type { ColumnId, PracticeTable, Read, Tables } from '../../home/practiceParts';
 import { Alert, Icon, Table } from '../../ui';
@@ -33,6 +34,22 @@ export function Beside({ amount, currency }: { amount: string | undefined; curre
       <span className={styles.wait}>
         <Icon name="statusWaiting" /> <bdi dir="ltr">{currency} {figureText(amount, locale, 'latn')}</bdi> {t('kpis.waiting')}
       </span>
+    </span>
+  );
+}
+
+// The single figures of the made-up stock and cash; the value of stock is the one that is said to hold no VAT.
+const STOCK_VALUE = 'inventory.stock_value';
+const MADE_UP = [STOCK_VALUE, 'inventory.items_in_stock', 'inventory.low_stock_items', 'finance.cash_position'];
+
+/** Under one stock or cash figure: that it is made up. */
+export function MadeUp({ metric, vat }: { metric: string; vat: boolean }) {
+  const t = useTranslations('practiceHome');
+  if (!MADE_UP.includes(metric)) return null;
+  return (
+    <span className={styles.beside}>
+      {vat && metric === STOCK_VALUE ? <span>{t('figureBeforeVat')}</span> : null}
+      <span>{t('madeUp')}</span>
     </span>
   );
 }
@@ -81,6 +98,15 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
   const t = useTranslations('practiceHome');
   const locale = useLocale() as 'en' | 'ar';
   const has = (id: ColumnId) => table.columns.some((c) => c.id === id);
+  // On a phone the amount of an unpaid invoice stands before its due date, so it is seen without scrolling sideways. The
+  // columns themselves move, so a screen reader reads them in the order they are seen.
+  const phone = useMedia(PHONE_QUERY);
+  const columns = table.columns.map((c, n) => ({ ...c, n }));
+  if (phone && table.id === 'by_invoice') {
+    const due = columns.findIndex((c) => c.id === 'due');
+    const owed = columns.findIndex((c) => c.id === 'owed');
+    if (due >= 0 && owed > due) columns.splice(due, 0, ...columns.splice(owed, 1));
+  }
   const title = t(`tables.${table.id === 'by_customer' && has('owed') ? 'owedByCustomer' : table.id}`);
   const alone = Object.values(table.alone ?? {});
   // Deliveries and receipts that follow two different rules are not summed up in one sentence.
@@ -91,7 +117,7 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
     has('to_deliver') ? t('toDeliver') : null,
     table.id === 'orders' ? t('ordersAll') : null,
     table.id === 'money_moves' && table.madeUp ? t('cashMadeUp') : null,
-    vat && (has('sales') || has('waiting')) ? t('beforeVat') : null,
+    vat && (has('sales') || has('waiting') || has('value')) ? t('beforeVat') : null,
     vat && (has('amount') || has('owed')) ? t('withVat') : null,
     has('days_left') || has('days_late') ? t('daysFrom', { date: dayText(asOf, locale) }) : null,
   ].filter(Boolean);
@@ -110,14 +136,14 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
         className={cx(table.rows.length > 12 && styles.long)}
         captionHidden
         caption={title}
-        columns={table.columns.map((c, n) => ({
+        columns={columns.map((c) => ({
           key: c.id,
           header: c.unit === 'money' ? t('inCurrency', { name: t(`columns.${c.id}`), currency }) : t(`columns.${c.id}`),
           numeric: c.unit === 'money' || c.unit === 'count',
           rowHeader: c.id === (MAIN[table.id] ?? table.columns[0]!.id),
           wrap: NAMED.includes(c.id),
           className: NAMED.includes(c.id) ? styles.named : undefined,
-          render: (row: { cells: PracticeTable['rows'][number] }) => text(c.unit, row.cells[n]!),
+          render: (row: { cells: PracticeTable['rows'][number] }) => text(c.unit, row.cells[c.n]!),
         }))}
         rows={table.rows.map((cells) => ({ cells }))}
         rowKey={(_, i) => i}

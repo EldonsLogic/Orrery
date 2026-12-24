@@ -83,6 +83,7 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Load at bc73ad626 on this Mac: 19 judges at one address, nobody refused; approvals median 296 ms (883 before the plan memory); 60 companies take 130 MB.
 - Merged #959 at 82708ceb1 (stock without VAT, an item is low once the goods still to deliver are taken off, late invoices on Home). Ask names the same low items as the
   Inventory page, and its words say how they are counted.
+- Merged #958 at 2fec612a2 (labels, the new sample of figures, on a phone the amount before the due date).
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

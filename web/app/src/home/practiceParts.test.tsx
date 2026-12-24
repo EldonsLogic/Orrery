@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit 1ef14b357 (branch
-// web-062-practice-splits), for the sample plan of the United Arab Emirates: `before` (nothing approved), `after` (all
+// The fixtures are real answers of `figures()` of services/studio/practice at commit 82708ceb1 (branch
+// web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `after` (all
 // approved), `novat`, `one` and `fifty` branches, and `late` (payment terms of 7 days). The service is a fake.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
@@ -14,6 +14,7 @@ import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import type { DepartmentId } from '../departments/types';
+import { PHONE_QUERY } from '../lib/useMedia';
 import { dayText } from '../reports/format';
 import answers from './practiceParts.fixture.json';
 
@@ -311,6 +312,90 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 });
 
+describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale) => {
+  const p = messages[locale].practiceHome;
+  const say = {
+    en: { low: 'Items at or below their reorder level, once the goods still to deliver are taken off', overdue: '6 overdue', before: 'Before VAT', made: 'Made up', reminders: 'Payment reminders' },
+    ar: { low: 'أصناف تبلغ حد إعادة الطلب أو أقل بعد خصم المتبقي للتسليم', overdue: '6 متأخرة', before: 'قبل الضريبة', made: 'تجريبي', reminders: 'تذكيرات السداد' },
+  }[locale];
+  /** The card of a department or report figure, or the row of its table, by the figure's own name. */
+  const figure = (name: string) =>
+    [...host.querySelectorAll('li, tbody tr')].find((el) => el.querySelector('h3, th')?.firstChild?.textContent === name)!.textContent!;
+  const phone = () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === PHONE_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
+
+  it('low stock is counted once the goods still to deliver are taken off', async () => {
+    await mount(dept('inventory'), locale);
+    expect(figure(say.low)).toContain('3');
+  });
+
+  it('the made-up stock and cash are called so in one word', () => {
+    for (const text of [p.stockMadeUp, p.cashMadeUp]) {
+      if (locale === 'ar') expect(text).toContain('تجريبي');
+      expect(text).not.toContain('افتراضي');
+    }
+  });
+
+  it('the stock table and the value of stock say they are before VAT', async () => {
+    await mount(<ReportsPage />, locale);
+    expect(await report('stock_on_hand', data.after, locale)).toContain(p.beforeVat);
+    expect(figure(p.metrics.inventory.stock_value)).toContain(say.before);
+    expect(figure(p.metrics.inventory.items_in_stock)).not.toContain(say.before);
+    await mount(dept('inventory'), locale);
+    expect(figure(p.metrics.inventory.stock_value)).toContain(say.before);
+    expect(figure(say.low)).not.toContain(say.before);
+    serve(data.novat);
+    await mount(dept('inventory'), locale);
+    expect(host.textContent).not.toContain(say.before);
+  });
+
+  it('each single stock and cash figure says it is made up', async () => {
+    await mount(<ReportsPage />, locale);
+    await report('stock_on_hand', data.after, locale);
+    for (const name of [p.metrics.inventory.stock_value, p.metrics.inventory.items_in_stock]) expect(figure(name)).toContain(say.made);
+    await mount(dept('inventory'), locale);
+    for (const name of [p.metrics.inventory.stock_value, p.metrics.inventory.items_in_stock, say.low]) expect(figure(name)).toContain(say.made);
+    await mount(dept('accounting'), locale);
+    expect(figure(p.metrics.finance.cash_position)).toContain(say.made);
+    expect(figure(p.metrics.finance.money_received)).not.toContain(say.made);
+  });
+
+  it('home counts the late invoices as the report lists them', async () => {
+    serve(data.late);
+    expect(await mount(<HomeView />, locale)).toContain(say.overdue);
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect([...table(p.tables.by_invoice).querySelectorAll('thead th')].map((th) => th.textContent)).toContain(p.columns.days_late);
+    expect(rows(p.tables.by_invoice)).toHaveLength(6);
+  });
+
+  it.each([['receivables_aging', 'customer', data.after, 'days_left'], ['payables_aging', 'supplier', data.after, 'days_left'], ['receivables_aging', 'customer', data.late, 'days_late']] as const)(
+    '%s: on a phone the amount of an unpaid invoice stands before its due date (%s)',
+    async (id, party, from, days) => {
+      const read = async () => {
+        serve(from);
+        await mount(<ReportsPage />, locale);
+        await report(id, from, locale);
+        const t = table(p.tables.by_invoice);
+        return { heads: [...t.querySelectorAll('thead th')].map((th) => th.textContent), rows: rows(p.tables.by_invoice), head: [...t.querySelector('tbody tr')!.children].findIndex((c) => c.tagName === 'TH') };
+      };
+      const owed = `${p.columns.owed} (AED)`;
+      const wide = await read();
+      expect(wide.heads).toEqual([p.columns[party], p.columns.document, p.columns.due, p.columns[days], owed]);
+      phone();
+      const narrow = await read();
+      expect(narrow.heads).toEqual([p.columns[party], p.columns.document, owed, p.columns.due, p.columns[days]]);
+      expect(narrow.rows).toEqual(wide.rows.map(([a, b, due, n, amount]) => [a, b, amount, due, n]));
+      expect(narrow.head).toBe(1);
+      expect(await axeClean()).toEqual([]);
+    },
+  );
+
+  it('the link to the reminders carries the name of that page', async () => {
+    await mount(dept('sales'), locale);
+    expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
+  });
+});
+
 describe('other companies', () => {
   it('without VAT no page names it', async () => {
     serve(data.novat);
@@ -411,11 +496,9 @@ describe('a part that is missing', () => {
     expect(titles()).not.toContain(messages.en.practiceHome.tables.money_moves);
   });
 
-  it('overdue invoices show on Home when the service counts them', async () => {
-    without((a) => {
-      a.home.kpis.find((k: { id: string }) => k.id === 'receivables').overdue = 3;
-    });
-    expect(await mount(<HomeView />)).toContain('3 overdue');
+  it('an answer that counts no late invoice names none on Home', async () => {
+    serve(data.after);
+    expect(await mount(<HomeView />)).not.toContain('overdue');
   });
 });
 

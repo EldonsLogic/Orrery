@@ -16,7 +16,7 @@ import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
 import type { DepartmentHome, DepartmentId, HomeFigure } from '../../departments/types';
 import { Alert } from '../../ui';
-import { BrokenPart, Beside, GoTo, PracticeTables } from '../practice/PracticeParts';
+import { BrokenPart, Beside, GoTo, MadeUp, PracticeTables } from '../practice/PracticeParts';
 import { WaitingCall } from '../practice/WaitingCall';
 import { useSession } from '../shell/SessionProvider';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
@@ -86,7 +86,12 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
   const uncounted = dept === 'inventory' && !(data.departments.homes.inventory as { figures?: unknown[] } | undefined)?.figures?.length;
   const beside = (home: DepartmentHome, f: HomeFigure) => {
     const found = waitingOf(fresh.departments.waiting, home.id);
-    return found && found !== 'broken' ? <Beside amount={found[f.metric_id]} currency={f.currency} /> : null;
+    return (
+      <>
+        <MadeUp metric={f.metric_id} vat={fresh.vatRegistered} />
+        {found && found !== 'broken' ? <Beside amount={found[f.metric_id]} currency={f.currency} /> : null}
+      </>
+    );
   };
   const after = (home: DepartmentHome) => (
     <>
